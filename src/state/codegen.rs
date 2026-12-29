@@ -5837,42 +5837,20 @@ impl State {
                     self,
                 );
             }
-            Type::Vector(tp, _) => {
-                let typedef: &Type = tp;
-                let known = if matches!(typedef, Type::Unknown(_)) {
-                    u16::MAX
-                } else if matches!(typedef, Type::Text(_)) {
-                    self.database.vector(5)
-                } else {
-                    let name = typedef.name(stack.data);
-                    let mut tp_nr = self.database.name(&name);
-                    if tp_nr == u16::MAX {
-                        tp_nr = self.database.db_type(typedef, stack.data);
-                    }
-                    self.database.vector(tp_nr)
-                };
-                if known != u16::MAX {
-                    self.types.insert(self.code_pos, known);
-                }
-                stack.add_op("OpVarVector", self);
-            }
             // P188 — keyed collections as local vars share the
             // 4-byte u32 in-stack representation with vectors (a
             // record pointer).  Emit OpVarVector so the load reads
             // the same 4 bytes; field access / `+=` codegen handles
             // the per-collection-kind dispatch via record_finish.
-            Type::Sorted(_, _, _)
+            Type::Vector(_, _)
+            | Type::Sorted(_, _, _)
             | Type::Hash(_, _, _)
             | Type::Index(_, _, _)
             | Type::Radix(_, _, _)
             | Type::Trie(_, _, _) => {
-                let tp = stack.function.tp(variable);
-                let name = tp.name(stack.data);
-                let mut tp_nr = self.database.name(&name);
-                if tp_nr == u16::MAX {
-                    tp_nr = self.database.db_type(tp, stack.data);
-                }
-                let known = self.database.vector(tp_nr);
+                let known = self
+                    .database
+                    .noted_type(stack.data, stack.function.tp(variable));
                 if known != u16::MAX {
                     self.types.insert(self.code_pos, known);
                 }

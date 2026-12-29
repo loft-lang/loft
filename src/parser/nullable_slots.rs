@@ -386,12 +386,30 @@ impl Parser {
         // still asks the tag: an assert's proof may be false under `--production`.
         let proven = matches!(code.unspan(), Value::Var(v) if self.narrowed_non_null.contains(v));
         *code = self.emit_nullable_slot_read(syn, code.clone(), tp);
+        let pointer = Self::slot_view_type(code, pointer);
         *tp = if proven {
             pointer.base().clone()
         } else {
             pointer
         };
         true
+    }
+
+    /// The type of the slot read `read`, whose declared type is `pointer`: `@FR-B-View` — a read
+    /// that names the slot's holder first answers a view of that local, so a binding of it borrows
+    /// the holder.  Typed without it, the binding was freed as an owner of its own, behind a
+    /// run-time test of the two stores.
+    pub(super) fn slot_view_type(read: &Value, pointer: Type) -> Type {
+        match read.unspan() {
+            Value::Block(b)
+                if b.name == "nullable_slot_read"
+                    && pointer.depend().is_empty()
+                    && !b.result.depend().is_empty() =>
+            {
+                b.result.clone()
+            }
+            _ => pointer,
+        }
     }
 
     /// Read a tagged `__nullable<S>` slot back as the dense-or-absent value its declared

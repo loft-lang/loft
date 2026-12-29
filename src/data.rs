@@ -8080,6 +8080,24 @@ impl Data {
         Some((spec, nullable, spec.vector_narrow_width(nullable)?))
     }
 
+    /// The name [`Data::narrow_vector_content`] registers `content`'s row under, `None` for an
+    /// element that is not stored narrow.
+    #[must_use]
+    pub fn narrow_element_name(content: &Type) -> Option<String> {
+        if let Some((spec, nullable, n)) = Self::narrow_vector_element(content) {
+            return NarrowIntKind::of(n, nullable, true, spec.unsigned_wide())
+                .part_name(spec.part_min(n, nullable), nullable);
+        }
+        Self::is_function_element(content)
+            .then(|| NarrowIntKind::Int4.part_name(0, false))
+            .flatten()
+    }
+
+    /// Whether a vector stores `content` as a function's four-byte definition number.
+    fn is_function_element(content: &Type) -> bool {
+        matches!(content, Type::Function(..))
+    }
+
     pub fn narrow_vector_content(
         &self,
         content: &Type,
@@ -8112,7 +8130,7 @@ impl Data {
         // `database.int(0, false)` (Parts::Int with `size = 4`)
         // makes `vector_append` step through the storage in 4-byte
         // increments, matching `OpSetInt4`'s narrow writes.
-        if matches!(content, Type::Function(..)) {
+        if Self::is_function_element(content) {
             return Some(database.function(&self.function_slot_name(content)));
         }
         None

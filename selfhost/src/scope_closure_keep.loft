@@ -12,6 +12,7 @@
 // lifetime tracker (`@I60`).
 
 use ir;
+use own;
 use scope_fn;
 use scope_tuple_fn_mirror;
 use scope_backings;
@@ -104,7 +105,7 @@ pub fn make_cwalk(b: ir::Bundle, f: ir::Function) -> CWalk {
   lf: vector<boolean> = [];
   argument_confined = env_variable("LOFT_NO_ARGUMENT_CLOSURE_CONFINED") == null;
   for d in b.data.definitions {
-    lf += [argument_confined && binds::is_loft_defined(d)];
+    lf += [argument_confined && binds::loft_defined(b, d#index)];
   }
   CWalk {
     release_ops: release, fn_closure: scope_fn::def_nr(b, "OpFnRefClosure"), keep_temps: keep,
@@ -809,6 +810,10 @@ fn returns_or_calls(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> b
   if callee < 0 || arg < 0 || arg > 65535 {
     return false;
   }
+  told = own::placed_fact(b, callee, CLOSURE_PARAMS);
+  if told != null {
+    return (placed_bits(told!, arg) & RETURNS_OR_CALLS) != 0;
+  }
   def = b.data.definitions[callee]!;
   if !scope_fn::is_argument(def.variables, arg) || !(scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction) {
     return false;
@@ -832,6 +837,10 @@ fn only_called_in(b: ir::Bundle, w: CWalk, callee: integer, arg: integer, asked:
   if arg > 65535 {
     return false;
   }
+  told = own::placed_fact(b, callee, CLOSURE_PARAMS);
+  if told != null {
+    return (placed_bits(told!, arg) & ONLY_CALLED) != 0;
+  }
   def = b.data.definitions[callee]!;
   if !scope_fn::is_argument(def.variables, arg) {
     return false;
@@ -842,12 +851,61 @@ fn only_called_in(b: ir::Bundle, w: CWalk, callee: integer, arg: integer, asked:
   !escapes_in(b, w, def.code[0]!, arg, asked, false, false)
 }
 
+// Bits of `closure_param_facts`: the body only calls the parameter (`only_called_in`), and the body
+// hands it back or only calls it (`returns_or_calls`).
+const ONLY_CALLED = 1;
+const RETURNS_OR_CALLS = 2;
+
+// What the bundle calls the bits of a function placed from its header: `<parameter>:<bits>` for
+// each parameter that has any.
+pub const CLOSURE_PARAMS = "closure_params";
+
+// The bits `told` gives for parameter `p`: a parameter it does not name escapes, the reading that
+// keeps every run-time test.
+fn placed_bits(told: text, p: integer) -> integer {
+  for w in told.split(' ') {
+    if w.starts_with("{p}:") {
+      return (w["{p}:".size()..] as integer?) ?? 0;
+    }
+  }
+  0
+}
+
+pub struct ClosureParam {
+  pub p: integer,
+  pub bits: integer
+}
+
+// @PLN249 — what function `d`'s body does with each parameter that can carry a closure: the facts a
+// caller's confinement reads of a callee's body, written into its file's header so a caller placed
+// against it reads the same.  A parameter with neither bit is left out.
+pub fn closure_param_facts(b: ir::Bundle, d: integer) -> vector<ClosureParam> {
+  out: vector<ClosureParam> = [];
+  f = b.data.definitions[d]!.variables;
+  carriers = [for v in 0..scope_fn::count(f) if scope_fn::is_argument(f, v) && scope_displaced_closure::may_carry(b, scope_fn::tp(f, v), []) { v }];
+  if len(carriers) == 0 {
+    return out;
+  }
+  w = make_cwalk(b, f);
+  for p in carriers {
+    asked: vector<integer> = [];
+    bits = if only_called_in(b, w, d, p, asked) { ONLY_CALLED } else { 0 };
+    if returns_or_calls(b, w, d, p) {
+      bits += RETURNS_OR_CALLS;
+    }
+    if bits != 0 {
+      out += [ClosureParam { p: p, bits: bits }];
+    }
+  }
+  out
+}
+
 // `@FR-L-CapOwn` — does `callee` only call its closure parameter `arg`, and does that call answer
 // nothing that can carry a closure?  Then what `callee` answers is not the closure it was lent, nor
 // one that closure captured.  A callee with no body here is not vouched for.
 pub fn only_calls_argument(b: ir::Bundle, callee: integer, arg: integer) -> boolean {
   d = b.data.definitions[callee]!;
-  if arg >= len(d.attributes) || (d.code[0] ?? ir::NdNull) is NdNull {
+  if arg >= len(d.attributes) || ((d.code[0] ?? ir::NdNull) is NdNull && own::placed_fact(b, callee, CLOSURE_PARAMS) == null) {
     return false;
   }
   scalar = match scope_fn::base(d.attributes[arg]!.typedef[0] ?? ir::TyVoid) {
@@ -905,7 +963,10 @@ pub struct ClosureKeep {
   pub loop_built: vector<integer>,
   // The records each holder can name, read off its binds (`records_held`); a holder left out may
   // name any.
-  pub held: vector<scope_scan::VarList>
+  pub held: vector<scope_scan::VarList>,
+  // The records released on one route only (`one_holder_records`), read off the body before the
+  // scope pass changes it.
+  pub one_holders: vector<integer>
 }
 
 // Does record local `r` hold nothing after each of its builds, the closure having moved to the name
@@ -918,7 +979,7 @@ pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
     gated: false, one_name: false, moved_backings: [], given: [], records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
     capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [],
-    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], held: []
+    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], held: [], one_holders: []
   }
 }
 
@@ -977,6 +1038,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
   if env_variable("LOFT_NO_CLOSURE_KEEP") != null {
     return out;
   }
+  out.one_holders = one_holder_records(b, f, code);
   out.given = scope_called_closures::given_builds(b, f, code);
   // What the record captured stays with the frame, so no backing goes along.
   for r in scope_mixed_names::frame_builds(b, f, code) {
@@ -1118,6 +1180,7 @@ fn holders_given(k: ClosureKeep, b: ir::Bundle, f: ir::Function, n: ir::Node, da
 fn only_given(k: ClosureKeep) -> ClosureKeep {
   out = no_closure_keep();
   out.given = k.given;
+  out.one_holders = k.one_holders;
   out
 }
 
@@ -1125,7 +1188,7 @@ fn only_given(k: ClosureKeep) -> ClosureKeep {
 // null holds none, and a call's answer is a value of its own (`@FR-F-Ret`) unless the callee is
 // handed something that holds a closure.  Any other right-hand side may be the displaced closure (a
 // build that fills its record again, a field read, a callee handed `v`) and answers no.
-fn rhs_is_another_closure(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function) -> boolean {
+pub fn rhs_is_another_closure(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function) -> boolean {
   if env_variable("LOFT_NO_FRESH_FNREF_REBIND") != null {
     return false;
   }

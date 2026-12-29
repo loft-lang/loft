@@ -412,7 +412,7 @@ fn records_of(e: el::El, d: integer) -> integer {
 
 // `@FR-I-Snapshot`, `@FR-G-Mono` (`resolve_open_fields`): an instance `d` of template `g` at `[h ↦ bound]` takes the template's
 // records, every field of an open instance resolved to the field this instance reads.
-pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir::TypeT) {
+pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) {
   gi = records_of(e, g);
   if gi < 0 {
     return;
@@ -420,13 +420,13 @@ pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir
   w = e.walk_replace[gi]!;
   w.d = d;
   w.active = [];
-  w.writes = [for ev in w.writes { WriteEvent { seq: ev.seq, loop_nr: ev.loop_nr, loops: ev.loops, place: resolve_open(e, ev.place, h, bound) } }];
-  w.marks = [for m in w.marks { MarkedWrite { place: resolve_open(e, m.place, h, bound), keyed: m.keyed, key_def: m.key_def, keys: m.keys } }];
+  w.writes = [for ev in w.writes { WriteEvent { seq: ev.seq, loop_nr: ev.loop_nr, loops: ev.loops, place: resolve_open(e, ev.place, h, bound, all: all) } }];
+  w.marks = [for m in w.marks { MarkedWrite { place: resolve_open(e, m.place, h, bound, all: all), keyed: m.keyed, key_def: m.key_def, keys: m.keys } }];
   w.walks = [for ws in w.walks { WalkSite {
-    src_places: [for p in ws.src_places { resolve_open(e, p, h, bound) }],
-    direct_writes: [for p in ws.direct_writes { resolve_open(e, p, h, bound) }],
-    inserts: [for p in ws.inserts { resolve_open(e, p, h, bound) }],
-    rewrite: instance_rewrite(e, ws.rewrite, h, bound)
+    src_places: [for p in ws.src_places { resolve_open(e, p, h, bound, all: all) }],
+    direct_writes: [for p in ws.direct_writes { resolve_open(e, p, h, bound, all: all) }],
+    inserts: [for p in ws.inserts { resolve_open(e, p, h, bound, all: all) }],
+    rewrite: instance_rewrite(e, ws.rewrite, h, bound, all: all)
   } }];
   w.cursors = [for cs in w.cursors { CursorSite {
     seq: cs.seq,
@@ -435,42 +435,50 @@ pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir
     line: cs.line,
     cursor_dnr: cs.cursor_dnr,
     occurrence: cs.occurrence,
-    sub_expr: lower_open_sub_expr(e, cs.sub_expr, h, bound),
-    coll_tp: el_ex_generic::substitute_many(e, cs.coll_tp, [h], [bound]),
-    src_places: [for p in cs.src_places { resolve_open(e, p, h, bound) }]
+    sub_expr: lower_open_sub_expr(e, cs.sub_expr, h, bound, all: all),
+    coll_tp: bind_all(e, cs.coll_tp, h, bound, all),
+    src_places: [for p in cs.src_places { resolve_open(e, p, h, bound, all: all) }]
   } }];
   put(e, w);
 }
 
-fn lower_open_sub_expr(e: el::El, node: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {
+// `t` with every variable the instance binds replaced at once: `all` of them, or `h` alone.
+fn bind_all(e: el::El, t: ir::TypeT, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding>) -> ir::TypeT {
+  if len(all) == 0 {
+    return el_ex_generic::substitute_many(e, t, [h], [bound]);
+  }
+  el_ex_generic::substitute_many(e, t, [for a in all { a.holder }], [for a in all { a.bound }])
+}
+
+fn lower_open_sub_expr(e: el::El, node: ir::Node, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> ir::Node {
   u = el_ir::unspan(node);
   match u {
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "tvfield" && len(bl.operators) >= 3 {
-        inner_recv = lower_open_sub_expr(e, bl.operators[2]!, h, bound);
+        inner_recv = lower_open_sub_expr(e, bl.operators[2]!, h, bound, all: all);
         bl.operators[2] = inner_recv;
-        return el_ir::respan(node, el_ex_name::lower_open_field(e, bl, h, bound));
+        return el_ir::respan(node, el_ex_name::lower_open_field(e, bl, h, bound, all: all));
       }
     },
     _ => {}
   }
-  with_kids(node, [for c in el_ir::children(node) { lower_open_sub_expr(e, c, h, bound) }])
+  with_kids(node, [for c in el_ir::children(node) { lower_open_sub_expr(e, c, h, bound, all: all) }])
 }
 
 // `WalkReplaceFn::substitute_types`: the walked collection's type as the instance has it.
-fn instance_rewrite(e: el::El, rw: WalkRewrite, h: integer, bound: ir::TypeT) -> WalkRewrite {
+fn instance_rewrite(e: el::El, rw: WalkRewrite, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> WalkRewrite {
   r = rw;
-  r.coll_tp = el_ex_generic::substitute_many(e, rw.coll_tp, [h], [bound]);
+  r.coll_tp = bind_all(e, rw.coll_tp, h, bound, all);
   if !(el_ir::unspan(r.sub_expr) is NdNull) {
-    r.sub_expr = lower_open_sub_expr(e, r.sub_expr, h, bound);
+    r.sub_expr = lower_open_sub_expr(e, r.sub_expr, h, bound, all: all);
   }
   r
 }
 
 // (A field of an instance still open — bound to another type variable — stays the open step:
 // `resolve_open_fields` passes it over as an unbound one.)
-fn resolve_open(e: el::El, p: ReplacePlace, h: integer, bound: ir::TypeT) -> ReplacePlace {
+fn resolve_open(e: el::El, p: ReplacePlace, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> ReplacePlace {
   if !p.valid {
     return p;
   }
@@ -479,7 +487,7 @@ fn resolve_open(e: el::El, p: ReplacePlace, h: integer, bound: ir::TypeT) -> Rep
     if st.kind == el_walk_places::STEP_OPEN {
       // The instance's own read of the field: `lower_open_field` over a receiver that stands
       // for the place, answering `OpGetField(recv, offset, tp)` once the instance is closed.
-      lowered = el_ex_name::lower_open_field(e, ir::Block { name: "tvfield", operators: [ir::NdInt { n: st.struct_tp }, ir::NdInt { n: st.offset }, ir::NdVar { n: p.root }], result: [ir::TyVoid], scope: el_ir::NO_SCOPE, var_size: 0 }, h, bound);
+      lowered = el_ex_name::lower_open_field(e, ir::Block { name: "tvfield", operators: [ir::NdInt { n: st.struct_tp }, ir::NdInt { n: st.offset }, ir::NdVar { n: p.root }], result: [ir::TyVoid], scope: el_ir::NO_SCOPE, var_size: 0 }, h, bound, all: all);
       off = match el_ir::unspan(lowered) {
         NdCall { def_nr, args } => if (el::def(e, def_nr).name == "OpGetField" || el::def(e, def_nr).name == "OpGetDbRef") && len(args) >= 2 { match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 } } else { -1 },
         _ => -1

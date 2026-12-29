@@ -405,6 +405,7 @@ fn wrap(cx: RetainCx, v: ir::Node) -> ir::Node {
   ir::NdCall { def_nr: cx.retain, args: [v] }
 }
 
+// A generator placed from its header (@PLN249) is one too.
 fn is_generator(b: ir::Bundle, d: integer) -> boolean {
   binds::answers_generator(b, d)
 }

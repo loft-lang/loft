@@ -48,7 +48,6 @@ use el_ex_object;
 use el_ex_tuple;
 use el_ex_closure;
 use el_drop;
-use el_ex_vector;
 use el_tret;
 use el_ex_substitute;
 
@@ -314,7 +313,7 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
       vars.bare_literal = node;
     }
     hlc = el_ex_object::literal_context(e, hpt);
-    th_arg = el_ex_tuple::tuple_hint_type(e, hpt);
+    th_arg = el_ex_tuple::tuple_literal_hint(e, hpt);
     tup_hinted = !(th_arg is TyVoid) && (e.p.nodes[node] is STupleLit || e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch);
     // (A format string handed to a parameter an interpolation targets is read against that
     // parameter, its expectation set for this argument alone — @PLN124; a generic literal or
@@ -904,9 +903,13 @@ pub fn is_template_lambda(e: el::El, d: integer) -> boolean {
   d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).def_type == el::DT_GENERIC && starts_with(ir::def_label(el::def(e, d)), "n___lambda_")
 }
 
-pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, h: integer, bound: ir::TypeT, wrap_rows: &vector<integer>) -> integer {
-  wclosed = substitute_many(e, el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, [h], [bound]);
-  welem = el_types::without_deps(match el_types::base(wclosed) { TyVector { inner: wi } => wi, _ => ir::TyVoid });
+// `instance_vector_wrapper` (loft#2156): the wrapper of an instance's own element for a vector
+// backing over the variable.  `hs` and `bounds` are the variables still to bind, `h` the first of
+// them: a wrapper over more than one of them (`vector<(A, B)>`) goes to its final element at
+// once, so no wrapper of a half-bound element is made.
+pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, hs: vector<integer>, bounds: vector<ir::TypeT>, wrap_rows: &vector<integer>) -> integer {
+  whole = substitute_many(e, el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, hs, bounds);
+  welem = el_types::without_deps(match el_types::base(whole) { TyVector { inner: wi } => wi, _ => ir::TyVoid });
   if !e.first_pass {
     el_types::refuse_closure_carrying_collection(e, welem, e.at);
   }
@@ -1150,7 +1153,7 @@ pub fn instantiate_closure_record(e: el::El, vars: el_vars::Vars, rec: integer, 
     cv = el_vars::var(vars, a.name, el_vars::Written);
     // A shared vector's attribute names its ELEMENT, which for a `vector<T>` would bind to the
     // bare `T`: the vector itself is what the instance captures.
-    f_tp = if cv >= 0 && !el_definitions::mentions_type_var(e, el_vars::tp(vars, cv)) { el_vars::tp(vars, cv) } else { substitute_many(e, el_drop::shared_vector(e, rec, a.name) ?? (a.typedef[0] ?? ir::TyVoid), hs, bounds) };
+    f_tp = if cv >= 0 && !el_types::names_type_var(e, el_vars::tp(vars, cv)) { el_vars::tp(vars, cv) } else { substitute_many(e, el_drop::shared_vector(e, rec, a.name) ?? (a.typedef[0] ?? ir::TyVoid), hs, bounds) };
     stored = el_ex_closure::closure_attr_type(e, f_tp);
     ca = el::attribute(a.name, stored);
     ca.value_const = a.value_const;
@@ -1200,7 +1203,7 @@ pub fn instantiate_template_lambda(e: el::El, vars: el_vars::Vars, owner_d: inte
     el::set_returned(e, inst, ret_sub);
   }
   for h in hs {
-    _ = el_ex_instance::fill_instance(e, inst, d, h, bounds[h#index] ?? ir::TyVoid, closing: h#index + 1 == len(hs), all_hs: hs, all_bounds: bounds);
+    _ = el_ex_instance::fill_instance(e, inst, d, h, bounds[h#index] ?? ir::TyVoid, closing: h#index + 1 == len(hs), all_hs: hs, all_bounds: bounds, origin: d);
   }
   inst
 }

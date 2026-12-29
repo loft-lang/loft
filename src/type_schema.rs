@@ -23,6 +23,11 @@ pub trait StoreTypeOf {
     /// [`Parser::get_type`]: crate::parser::Parser
     #[must_use]
     fn keyed_type(&self, data: &Data, tp: &Type) -> u16;
+    /// The store type a dump names for a collection of type `tp`, or `u16::MAX` for one this
+    /// program never registered.  A question only: a debug note that registered what it looked
+    /// up put a type of no value into every table written after it.
+    #[must_use]
+    fn noted_type(&self, data: &Data, tp: &Type) -> u16;
 }
 
 impl StoreTypeOf for Stores {
@@ -110,6 +115,27 @@ impl StoreTypeOf for Stores {
             Type::Index(_, key, _) => self.name(&keyed_name("index", element, key)),
             _ => u16::MAX,
         }
+    }
+
+    fn noted_type(&self, data: &Data, tp: &Type) -> u16 {
+        let Type::Vector(elem, _) = tp.base() else {
+            return self.keyed_type(data, tp);
+        };
+        let content = if let Some(row) = Data::narrow_element_name(elem) {
+            self.name(&row)
+        } else if matches!(elem.base(), Type::Vector(..)) {
+            self.noted_type(data, elem)
+        } else if crate::data::is_keyed(elem.base()) {
+            self.keyed_type(data, elem)
+        } else {
+            let row = self.name(&elem.base().name(data));
+            if row == u16::MAX && data.type_def_nr(elem) != u32::MAX {
+                data.def(data.type_def_nr(elem)).known_type()
+            } else {
+                row
+            }
+        };
+        self.vector_row(content)
     }
 }
 

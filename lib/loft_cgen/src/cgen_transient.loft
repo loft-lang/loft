@@ -25,6 +25,7 @@ use cgen_types;
 use el_ir;
 use binds;
 use types;
+use cgen;
 use cgen::(Cx, type_ident);
 use opt_transient;
 use cgen_tables;
@@ -620,9 +621,10 @@ fn derives(x: Cx, v: ir::Node, tf: TrFn) -> boolean {
 }
 
 // `producer_buffer`: the buffer variable a call to a loft function returning a record hands it,
-// -1 for none.
-fn producer_buffer(b: ir::Bundle, f: integer, args: vector<ir::Node>) -> integer {
-  if f < 0 || f >= len(b.data.definitions) {
+// -1 for none.  A callee whose body the caller's unit does not see is no producer.
+fn producer_buffer(x: Cx, caller: integer, f: integer, args: vector<ir::Node>) -> integer {
+  b = x.b;
+  if f < 0 || f >= len(b.data.definitions) || !cgen::body_seen(x, caller, f) {
     return -1;
   }
   def = b.data.definitions[f]!;
@@ -653,14 +655,14 @@ fn returned(b: ir::Bundle, f: integer) -> ir::TypeT {
 // producer, released, minted or asked whether it is there?  `if c { return P { … }; } made(n)`
 // builds its early exit's record in the buffer it hands to `made` (`@FR-R-Place`'s callee clause),
 // so the buffer is a value there and no dead one.
-fn holds_a_value(b: ir::Bundle, n: ir::Node, bv: integer) -> boolean {
+fn holds_a_value(x: Cx, caller: integer, n: ir::Node, bv: integer) -> boolean {
   u = loop_shape::unspan(n);
   match u {
     NdVar { n: v } => v == bv,
     NdCall { def_nr, args } => {
-      quiet = QUIET_OPS.contains(def_name(b, def_nr)) || producer_buffer(b, def_nr, args) == bv;
+      quiet = QUIET_OPS.contains(def_name(x.b, def_nr)) || producer_buffer(x, caller, def_nr, args) == bv;
       for a in args {
-        if !(quiet && loop_shape::var_of(loop_shape::unspan(a)) == bv) && holds_a_value(b, a, bv) {
+        if !(quiet && loop_shape::var_of(loop_shape::unspan(a)) == bv) && holds_a_value(x, caller, a, bv) {
           return true;
         }
       }
@@ -668,21 +670,21 @@ fn holds_a_value(b: ir::Bundle, n: ir::Node, bv: integer) -> boolean {
     },
     _ => {
       match u {
-        NdSpan { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
-        NdCall { args: kids } => for kid in kids { if holds_a_value(b, kid, bv) { return true; } },
-        NdCallRef { args: kids } => for kid in kids { if holds_a_value(b, kid, bv) { return true; } },
-        NdBlock { block: blk } => for kid in blk[0]!.operators { if holds_a_value(b, kid, bv) { return true; } },
-        NdLoop { block: blk } => for kid in blk[0]!.operators { if holds_a_value(b, kid, bv) { return true; } },
-        NdInsert { items: kids } => for kid in kids { if holds_a_value(b, kid, bv) { return true; } },
-        NdTuple { items: kids } => for kid in kids { if holds_a_value(b, kid, bv) { return true; } },
-        NdParallel { arms: kids } => for kid in kids { if holds_a_value(b, kid, bv) { return true; } },
-        NdSet { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
-        NdReturn { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
-        NdDrop { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
-        NdYield { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
-        NdTuplePut { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
-        NdIf { cond: when, t: yes, f: no } => { if holds_a_value(b, when, bv) { return true; } if holds_a_value(b, yes, bv) { return true; } if holds_a_value(b, no, bv) { return true; } },
-        NdIter { create: made, next: walked, init: start } => { if holds_a_value(b, made, bv) { return true; } if holds_a_value(b, walked, bv) { return true; } if holds_a_value(b, start, bv) { return true; } },
+        NdSpan { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdCall { args: kids } => for kid in kids { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdCallRef { args: kids } => for kid in kids { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdInsert { items: kids } => for kid in kids { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdTuple { items: kids } => for kid in kids { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdParallel { arms: kids } => for kid in kids { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdSet { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdReturn { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdDrop { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdYield { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdTuplePut { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdIf { cond: when, t: yes, f: no } => { if holds_a_value(x, caller, when, bv) { return true; } if holds_a_value(x, caller, yes, bv) { return true; } if holds_a_value(x, caller, no, bv) { return true; } },
+        NdIter { create: made, next: walked, init: start } => { if holds_a_value(x, caller, made, bv) { return true; } if holds_a_value(x, caller, walked, bv) { return true; } if holds_a_value(x, caller, start, bv) { return true; } },
         _ => {}
       }
       false
@@ -695,14 +697,14 @@ QUIET_OPS: vector<text> = ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRecordIn",
 
 // `dead_buffers`: the hidden buffers `code` hands to a function answering a record of `groups`,
 // and does nothing else with (`holds_a_value`).
-fn dead_buffers(x: Cx, nodes: vector<ir::Node>, tf: TrFn, groups: vector<boolean>) {
+fn dead_buffers(x: Cx, caller: integer, nodes: vector<ir::Node>, tf: TrFn, groups: vector<boolean>) {
   for n in nodes {
     match n {
       NdCall { def_nr, args } => {
-        pb = producer_buffer(x.b, def_nr, args);
+        pb = producer_buffer(x, caller, def_nr, args);
         if pb >= 0 {
           g = -1;
-          if tr_var(x, returned(x.b, def_nr), g) == 1 && (groups[g] ?? false) && pb < len(tf.dead) && !holds_a_value(x.b, nodes[0]!, pb) {
+          if tr_var(x, returned(x.b, def_nr), g) == 1 && (groups[g] ?? false) && pb < len(tf.dead) && !holds_a_value(x, caller, nodes[0]!, pb) {
             tf.dead[pb] = true;
           }
         }
@@ -836,7 +838,7 @@ pub fn site_plan(x: Cx, d: integer) -> TrFn {
         rhs = loop_shape::unspan(inner);
         f = match rhs { NdCall { def_nr, args: _ } => def_nr, _ => -1 };
         cargs: vector<ir::Node> = match rhs { NdCall { def_nr: _, args } => args, _ => [] };
-        pb = if f >= 0 { producer_buffer(x.b, f, cargs) } else { -1 };
+        pb = if f >= 0 { producer_buffer(x, d, f, cargs) } else { -1 };
         if pb >= 0 {
           g = -1;
           k = tr_var(x, returned(x.b, f), g);
@@ -888,7 +890,7 @@ pub fn site_plan(x: Cx, d: integer) -> TrFn {
       tf.g[r] = g;
       tf.roots[r] = true;
       owner[r] = r;
-    } else if !holds_a_value(x.b, def.code[0]!, r) {
+    } else if !holds_a_value(x, d, def.code[0]!, r) {
       tf.dead[r] = true;
     }
   }
@@ -1180,7 +1182,7 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
   }
   nodes: vector<ir::Node> = [];
   walk_nodes(def.code[0]!, nodes);
-  dead_buffers(x, nodes, tf, groups);
+  dead_buffers(x, d, nodes, tf, groups);
   dead_witnesses(x.b, def, nodes, tf);
   for v in def.variables.variables {
     if v.argument || tf.dead[v#index]! {
@@ -2382,6 +2384,12 @@ pub fn call_args(x: Cx, w: W, d: integer, args: vector<ir::Node>, xs: vector<tex
     }
   }
   if params == 0 && !result {
+    return out;
+  }
+  // A twin is written from its function's body, which a unit has for its own file's functions
+  // alone (`cgen::body_seen`).
+  if !cgen::body_seen(x, w.index, d) {
+    refuse(w, "a transient twin of {def_name(x.b, d)}, in another file's unit");
     return out;
   }
   number_pending(x, w);

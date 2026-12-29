@@ -3,7 +3,7 @@
 
 use super::{
     AmpHead, DefType, HashSet, IntegerSpec, Level, LexItem, LexResult, Mode, OUTPUT_DEFAULT,
-    OutputState, Parser, Position, SKIP_TOKEN, SKIP_WIDTH, ToString, Type, Value,
+    OutputState, Parser, Position, RebuildWatch, SKIP_TOKEN, SKIP_WIDTH, ToString, Type, Value,
     diagnostic_format, to_default, v_block, v_if, v_set,
 };
 
@@ -1385,6 +1385,7 @@ impl Parser {
             let closure_d_nr = self.data.def(self.context).closure_record();
             let fnr = self.capture_attr(self.context, closure_d_nr, name);
             *code = self.closure_capture_read(closure_d_nr, fnr);
+            *code = self.captured_link_place(name, std::mem::replace(code, Value::Null));
             // @PLN93 (#511): a collection capture's stored attr is a `Reference` DbRef,
             // but the body must see the ORIGINAL collection type (from capture_context)
             // so `h[key]` / iteration type-check — the DbRef value read via OpGetDbRef is
@@ -1722,6 +1723,7 @@ impl Parser {
                 *code = Value::Var(v_nr);
             } else {
                 *code = self.get_field(closure_d_nr, fnr, Value::Var(self.closure_param));
+                *code = self.captured_link_place(name, std::mem::replace(code, Value::Null));
                 // A collection capture's stored attr is a `Reference` DbRef, but the body
                 // must see the original collection type (from capture_context) — the value
                 // (a 12-byte DbRef read via OpGetDbRef) is exactly what a collection var is.
@@ -3385,7 +3387,7 @@ impl Parser {
     ///
     /// Takes `&mut` and rewrites nothing: `visit_constant_vars` is the exhaustive walker,
     /// and a read-only twin of it would be a second list of the same facts.
-    fn constant_carries_no_slot(code: &mut Value) -> bool {
+    pub(super) fn constant_carries_no_slot(code: &mut Value) -> bool {
         let mut sentinel = false;
         crate::parser::definitions::visit_constant_vars(code, &mut |v| {
             if *v == u16::MAX {
@@ -3695,6 +3697,7 @@ impl Parser {
             } else if self.data.def_type(d_nr) == DefType::Constant {
                 let mut const_code = self.data.def(d_nr).code().clone();
                 let const_tp = self.data.def(d_nr).returned().clone();
+                self.read_untyped_constant = self.first_pass && const_tp.has_unknown();
                 // loft#962 — a constant reached before pass 2 has re-read its own
                 // declaration still holds pass 1's answer, and pass 1 resolves names
                 // against an incomplete table.  `create_var` has no frame at file scope,
@@ -7868,11 +7871,14 @@ impl Parser {
                 // — is written through its field after the re-init, so the #330 hoist below
                 // cannot reach it: watch for the author naming the local, or a view of it,
                 // inside it (see `Parser::rebuild_watch`).
+                // Any other member runs before the re-init, so it reads the old record; but a
+                // lambda in it that captures the local holds that record on, and `@FR-L-CapRebind`
+                // moves the local to a fresh store instead of refilling the one it holds.
+                let collection_member = primed && crate::parser::vectors::is_collection(&td_base);
                 let watch = match self_read_root {
                     Some((xv, off))
-                        if primed
-                            && off == crate::use_analysis::ANY_FIELD
-                            && crate::parser::vectors::is_collection(&td_base)
+                        if off == crate::use_analysis::ANY_FIELD
+                            && (collection_member || crate::keys::caprebind_mint())
                             && (matches!(self.vars.tp(xv).base(), Type::Reference(d, _) if *d == td_nr)
                                 || self.is_variant_of_local(xv, td_nr)) =>
                     {
@@ -7880,7 +7886,13 @@ impl Parser {
                     }
                     _ => None,
                 };
-                let outer_watch = watch.map(|xv| self.arm_rebuild_watch(xv));
+                let outer_watch = watch.map(|xv| {
+                    if collection_member {
+                        self.arm_rebuild_watch(xv)
+                    } else {
+                        self.arm_capture_watch(xv)
+                    }
+                });
                 let value_pos = *self.lexer.peek_pos();
                 // An enum field primed above was zeroed: the variant literal built in it
                 // needs no reset (`variant_place_reset`).
@@ -8770,9 +8782,27 @@ impl Parser {
     /// every variable viewing its store — the set `reads_place` asks of a staged field, so the
     /// two roads agree on what reads the destination (`@FR-R-InPlaceLiteral`).  Answers the
     /// outer watch, which the caller puts back.
-    fn arm_rebuild_watch(&mut self, dest: u16) -> (Vec<u16>, bool) {
-        let mut watch: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
-        watch.push(dest);
+    fn arm_rebuild_watch(&mut self, dest: u16) -> (RebuildWatch, bool) {
+        let mut vars: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
+        vars.push(dest);
+        let watch = RebuildWatch {
+            context: self.context,
+            vars,
+            captures_only: false,
+        };
+        (
+            std::mem::replace(&mut self.rebuild_watch, watch),
+            std::mem::replace(&mut self.rebuild_watch_hit, false),
+        )
+    }
+
+    /// [`Self::arm_rebuild_watch`] for a member that only a lambda capturing `dest` declines.
+    fn arm_capture_watch(&mut self, dest: u16) -> (RebuildWatch, bool) {
+        let watch = RebuildWatch {
+            context: self.context,
+            vars: vec![dest],
+            captures_only: true,
+        };
         (
             std::mem::replace(&mut self.rebuild_watch, watch),
             std::mem::replace(&mut self.rebuild_watch_hit, false),

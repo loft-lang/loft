@@ -28,6 +28,7 @@ use own;
 use binds;
 use el_ex_place;
 use el_group;
+use el_link_records;
 use scope_pure;
 use el_ex_object;
 use el_ex_member;
@@ -50,6 +51,7 @@ use el_diag;
 use el_def_package;
 use el_ex_proof;
 use el_ex_deliver_exit;
+use el_ex_generic;
 use el_ex_substitute;
 use el_ex_slot;
 
@@ -1169,24 +1171,22 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
   }
-  // A constant: its value inlined (a scalar's or a text's; a text expression rebinds its scratch `__work_N`, loft#744).
+  // A constant: its value inlined (whatever its type: a scalar's, a variant's, a null, a tuple's, a function's; a text expression rebinds its scratch `__work_N`, loft#744).
   if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::def(e, d).code) > 0 {
     ct = el::def(e, d).returned[0];
-    if el_convert::plain_scalar(ct) || ct is TyText {
-      ccode = el::def(e, d).code[0];
-      if ct is TyText && !(el_ir::unspan(ccode) is NdText) {
-        cdeps: vector<integer> = [];
-        for cv_i in 0..len(el::def(e, d).variables.variables) {
-          if el_ir::reads_var(ccode, cv_i) {
-            cwt = el_vars::work_text(vars);
-            ccode = el_ex_base::rename_var(ccode, cv_i, cwt);
-            cdeps += [cwt];
-          }
+    ccode = el::def(e, d).code[0];
+    if ct is TyText && !(el_ir::unspan(ccode) is NdText) {
+      cdeps: vector<integer> = [];
+      for cv_i in 0..len(el::def(e, d).variables.variables) {
+        if el_ir::reads_var(ccode, cv_i) {
+          cwt = el_vars::work_text(vars);
+          ccode = el_ex_base::rename_var(ccode, cv_i, cwt);
+          cdeps += [cwt];
         }
-        return ex(ccode, if len(cdeps) > 0 { ir::TyText { dep: cdeps } } else { ct });
       }
-      return ex(ccode, ct);
+      return ex(ccode, if len(cdeps) > 0 { ir::TyText { dep: cdeps } } else { ct });
     }
+    return ex(ccode, ct);
   }
   // A function's name read as a value: its definition number, typed as the function
   // (`fn_ref_arg_types`); a name bound as a value shadows it.
@@ -1541,6 +1541,11 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // A local the lambda being read captures: on the second pass its field of the closure record,
   // read through the `__closure` parameter (`capture_context`).
   if v < 0 {
+    rc = if made { el_link_records::record_capture(e, name) } else { null };
+    if rc != null {
+      el_vars::in_use(vars, e.closure_var, true);
+      return ex(el_link_records::slot_read(e, rc!), el_link_records::record_type(e, rc!));
+    }
     for c in e.captures {
       if c.name == name {
         if e.closure_var < 0 || e.closure_rec < 0 {
@@ -1566,9 +1571,11 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: name }], ctp_dep, "tvcapture"), ctp_dep);
         }
         cr = closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
+        cr.code = el_link_records::captured_place(e, c, cr.code);
         // `@FR-N-Store`: a shared record's field is its handle, which says nothing of absence;
-        // the capture is as nullable as the variable it names.
-        if !(cr.tp is TyOptional) && c.tp is TyOptional && el_ex_closure::record_type(e, c.tp) {
+        // the capture is as nullable as the variable it names.  (A slot held in the record itself
+        // has its own tag, which its readers ask.)
+        if !(cr.tp is TyOptional) && !is_nullable_wrapper(e, cr.tp) && c.tp is TyOptional && (el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp))) {
           cr.tp = ir::TyOptional { inner: cr.tp };
         }
         if cr.tp is TyOptional {
@@ -2077,11 +2084,13 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   ex(el_ir::v_block(ops, tp, "tvobject"), tp)
 }
 
-pub fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> integer {
+// The definition open instance `d` closes to at `[h ↦ bound]`, or at every variable of the instance
+// being filled (`all`): closed one variable at a time, a tuple of two made a half-bound record.
+pub fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> integer {
   if d < 0 || d >= len(e.b.data.definitions) {
     return d;
   }
-  tbinds = [el_types::TypeBinding { holder: h, bound: bound }];
+  tbinds = if len(all) > 0 { all } else { [el_types::TypeBinding { holder: h, bound: bound }] };
   if el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 {
     pd = el::def(e, d).parent;
     ct = el_types::close_open(e, ir::TyEnum { n: pd, is_ref: true, dep: [] }, tbinds);
@@ -2138,7 +2147,7 @@ pub fn closure_capture_read(e: el::El, vars: el_vars::Vars, rec: integer, cvar: 
   ex(got!, el_types::with_deps(cat, [cvar]))
 }
 
-pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
+pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> ir::Node {
   if len(bl.operators) < 3 {
     return ir::NdBlock { block: [bl] };
   }
@@ -2148,7 +2157,7 @@ pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT) 
   if open_d < 0 || fnr < 0 {
     return ir::NdBlock { block: [bl] };
   }
-  cd = close_open_def(e, open_d, h, bound);
+  cd = close_open_def(e, open_d, h, bound, all: all);
   if el_types::is_open_instance(e, cd) || (el::def(e, cd).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, cd).parent)) {
     ft = if fnr < len(el::def(e, cd).attributes) { el::def(e, cd).attributes[fnr]!.typedef[0] ?? ir::TyVoid } else { bl.result[0] ?? ir::TyVoid };
     return el_ir::v_block([ir::NdInt { n: cd }, ir::NdInt { n: fnr }, recv], ft, "tvfield");
@@ -2158,14 +2167,14 @@ pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT) 
 
 // The same read as a VALUE.  `@FR-L-Null-Which` — the template typed it as its declared `τ?`: an
 // instance's field stored as a tagged `__nullable<τ>` slot is read through its tag, as the twin's is.
-pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
-  read = lower_open_field(e, bl, h, bound);
+pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> ir::Node {
+  read = lower_open_field(e, bl, h, bound, all: all);
   open_d = match el_ir::unspan(bl.operators[0] ?? ir::NdNull) { NdInt { n: dn } => dn, _ => -1 };
   fnr = match el_ir::unspan(bl.operators[1] ?? ir::NdNull) { NdInt { n: fn0 } => fn0, _ => -1 };
   if open_d < 0 || fnr < 0 || match read { NdBlock { block } => block[0].name == "tvfield", _ => false } {
     return read;
   }
-  ft = el::def(e, close_open_def(e, open_d, h, bound)).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
+  ft = el::def(e, close_open_def(e, open_d, h, bound, all: all)).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
   if !is_nullable_wrapper(e, ft) {
     return read;
   }
@@ -2181,7 +2190,17 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   open_d = match el_ir::unspan(bl.operators[0]!) { NdInt { n: dn } => dn, _ => -1 };
   fnr = match el_ir::unspan(bl.operators[1]!) { NdInt { n: fn0 } => fn0, _ => -1 };
   recv = bl.operators[2]!;
-  val = bl.operators[3]!;
+  given = bl.operators[3]!;
+  // (The value with the type the template read it at, `tvselectarg`.)
+  val = given;
+  val_tp: vector<ir::TypeT> = [];
+  match given {
+    NdBlock { block: gvb } => if gvb[0]!.name == "tvselectarg" && len(gvb[0]!.operators) == 1 {
+      val = gvb[0]!.operators[0]!;
+      val_tp = [el_ex_generic::substitute_var(gvb[0]!.result[0] ?? ir::TyVoid, h, bound)];
+    },
+    _ => {}
+  }
   // (A fifth operand is the template's word on a keyed field's value, which the instance cannot
   // read off a call: 1 appends a vector value, `q.m += v`, 2 a keyed one; 3 replaces the field
   // from a vector value, `q.m = v`.)
@@ -2192,12 +2211,19 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   }
   cd = close_open_def(e, open_d, h, bound);
   if el_types::is_open_instance(e, cd) || (el::def(e, cd).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, cd).parent)) {
-    return el_ir::v_block([ir::NdInt { n: cd }, ir::NdInt { n: fnr }, recv, val] + (if append_kind > 0 { [ir::NdInt { n: append_kind }] } else { [] }), ir::TyVoid, "tvfieldset");
+    return el_ir::v_block([ir::NdInt { n: cd }, ir::NdInt { n: fnr }, recv, given] + (if append_kind > 0 { [ir::NdInt { n: append_kind }] } else { [] }), ir::TyVoid, "tvfieldset");
   }
   ft = el::def(e, cd).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
   read = field_get(e, cd, fnr, recv) ?? ir::NdNull;
   fb = el_types::base(ft);
   if fb is TyVector {
+    // `@FR-E-Asgn`: the field is emptied and refilled from the value, as the twin's write does.
+    if len(val_tp) == 1 && (el_types::base(val_tp[0]!) is TyVector) {
+      bound_w = el_ex_place::vector_field_bind(e, vars, el_ir::unspan(read), ft, ex(val, val_tp[0]!));
+      if !(bound_w.code is NdNull) {
+        return bound_w.code;
+      }
+    }
     elem = match fb { TyVector { inner } => inner, _ => ir::TyVoid };
     row = el_ex_vector::append_row(e, elem);
     vclears = el_group::clear_vector_at(e, vars, el_ir::unspan(read), ft);
@@ -2236,7 +2262,7 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
     if kempty {
       return kclear;
     }
-    vtp = match el_ir::unspan(val) { NdBlock { block: vb } => vb[0].result[0] ?? ir::TyVoid, _ => ir::TyVoid };
+    vtp = if len(val_tp) == 1 { val_tp[0]! } else { match el_ir::unspan(val) { NdBlock { block: vb } => vb[0].result[0] ?? ir::TyVoid, _ => ir::TyVoid } };
     if !(el_types::base(vtp) is TyVector) && append_kind != 3 {
       return el::cl(e, "OpReplaceKeyed", [val, rd, ir::NdInt { n: knr }]);
     }
@@ -2456,10 +2482,11 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
   el_ir::v_block(list + [r], obj_tp, "Object")
 }
 
-pub fn promote_monomorph_record_return(e: el::El, d: integer, from_open: boolean = false) {
-  if !from_open {
-    return;
-  }
+// `Parser::promote_monomorph_record_return`: a template delivers nothing, so an instance's record
+// literals, at its tail and at each `return`, are built into the buffer once its types are known
+// (`@FR-F-Ret`).  Any other answer, a call's among them, is handed up as the template has it, and the
+// result's type names no buffer.
+pub fn promote_monomorph_record_return(e: el::El, d: integer) {
   rba = attr_nr(el::def(e, d), "__retbuf");
   if rba < 0 {
     return;
@@ -2474,16 +2501,12 @@ pub fn promote_monomorph_record_return(e: el::El, d: integer, from_open: boolean
   saved_ctx = e.context;
   e.context = d;
   built = el_ex_deliver_exit::build_into_buffer(e, pv, code, rb, ret);
-  if built != null {
-    code = el_ex_deliver_exit::literal_exits_into_buffer(e, pv, built!, rb, ret);
-    if el_types::base(ret) is TyReference {
-      code = el_ex_deliver_exit::stage_exits(e, pv, code, rb);
-    }
-    e.b.data.definitions[d].variables = el_vars::stored(pv);
-    e.b.data.definitions[d].code = [code];
-    rbd = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [rba]);
-    e.b.data.definitions[d].returned = [if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd }];
+  code = el_ex_deliver_exit::literal_exits_into_buffer(e, pv, built ?? code, rb, ret);
+  if built != null && el_types::base(ret) is TyReference {
+    code = el_ex_deliver_exit::stage_exits(e, pv, code, rb);
   }
+  e.b.data.definitions[d].variables = el_vars::stored(pv);
+  e.b.data.definitions[d].code = [code];
   e.context = saved_ctx;
 }
 

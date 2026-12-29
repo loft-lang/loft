@@ -366,6 +366,17 @@ pub(crate) struct RangeCursorSpec {
     pub(crate) whole_enum: Option<(String, Type, bool)>,
 }
 
+/// `Parser::rebuild_watch`: the variables whose old value a member of a literal must not read once
+/// the literal is written over it.
+#[derive(Default)]
+pub(crate) struct RebuildWatch {
+    /// The function these are variables of: a lambda in the member numbers its own from 0 again.
+    pub(crate) context: u32,
+    pub(crate) vars: Vec<u16>,
+    /// Only a lambda that captures one counts: the member itself is read before the write.
+    pub(crate) captures_only: bool,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Parser {
     pub todo_files: Vec<(String, u16)>,
@@ -504,7 +515,7 @@ pub struct Parser {
     /// the old value through a view of the same place).  `var_usages` sets
     /// [`Self::rebuild_watch_hit`] when the author names one, and the literal is then built
     /// apart and bound instead.  Armed by `Parser::arm_rebuild_watch`.
-    pub(crate) rebuild_watch: Vec<u16>,
+    pub(crate) rebuild_watch: RebuildWatch,
     pub(crate) rebuild_watch_hit: bool,
     /// True while parsing the LHS of a tuple destructuring — `(a, b) = expr`.
     /// The names there are BINDINGS, exactly like the `x` in `x = expr`, so a
@@ -1340,7 +1351,7 @@ pub struct Parser {
     /// could not lower: pass 1 never renames one onto the return buffer, since the rename is
     /// pass 1's to make and pass 2's body may bind the local apart from it (loft#2912).
     pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
-    /// How many `=` pass 1 read into each local (function, variable) (`name_rebound_record`).
+    /// How many `=` and `+=` pass 1 read into each local (function, variable) (`name_rebound_record`).
     pub(crate) collection_binds: crate::fxhash::FxHashMap<(u32, u16), u32>,
     /// The bind of a call's record to a work-ref that the assignment being lowered reads a
     /// member of; it goes in front of that assignment (`name_rebound_record`).
@@ -1811,6 +1822,8 @@ pub struct Parser {
     forward_constants: HashSet<(u16, u32, u32)>,
     /// The constant just read was one of those (`Parser::note_swept_item` takes it).
     untyped_constant: bool,
+    /// Pass 1 read a constant that has no type yet, as the operand being parsed.
+    read_untyped_constant: bool,
     /// @PLN251 O2 — the body sweep's walk in mention order (`walk_order.rs`).
     walk: walk_order::Walk,
     /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
@@ -2323,6 +2336,23 @@ pub struct Parser {
     pub(crate) slot_links: SlotLinks,
     /// Pass 2: a field link's slot local and the field's known type, per function and link.
     pub(crate) slot_vars: HashMap<(u32, u16), (u16, i32)>,
+    /// The record each `&` link to a member of a linked group reads its field from
+    /// ([`Parser::hold_group_record`]), by function and link.
+    pub(crate) held_records: HashMap<(u32, u16), u16>,
+    /// The binds of the `&` links to collections that reach what is parsed now.
+    pub(crate) link_binds: link_records::LinkBinds,
+    /// What the block parsed last left of them; `None` where it leaves the function.
+    pub(crate) links_left: Option<link_records::LinkBinds>,
+    /// The writes through such a link, noted where its group is asked for.
+    pub(crate) link_writes: std::cell::RefCell<Vec<link_records::LinkWrite>>,
+    /// The links pass 1 saw bound again, to a list of another struct, in a loop they were not bound
+    /// in first: a bind further down may be the last one.
+    pub(crate) links_moved_in_loop: HashSet<(u32, String)>,
+    /// The struct whose list pass 1 saw each link bound to first; `u32::MAX` where it cannot say.
+    pub(crate) link_structs: HashMap<(u32, String), u32>,
+    /// The links the lambda being read captured, by name.
+    pub(crate) capture_links: HashMap<String, link_records::CapturedLink>,
+    pub(crate) capture_links_saved: Vec<HashMap<String, link_records::CapturedLink>>,
     /// `@FR-O-Detach` for a tuple — the snapshot an assignment's value must read instead of
     /// the tuple it writes (`Parser::snapshot_tuple_self_read`), run as a statement of its own
     /// ahead of the assignment by `parse_assign_op` (loft#2261).
@@ -2706,6 +2736,7 @@ mod hints;
 mod if_expr;
 mod imports;
 pub(crate) mod length_locals;
+mod link_records;
 mod link_write;
 mod list_unlink;
 mod match_arms;
@@ -2872,6 +2903,7 @@ impl Parser {
             swept_items: HashMap::new(),
             forward_constants: HashSet::new(),
             untyped_constant: false,
+            read_untyped_constant: false,
             walk: walk_order::Walk::default(),
             mentions: std::collections::BTreeMap::new(),
             #[cfg(test)]
@@ -2896,7 +2928,7 @@ impl Parser {
             inplace_hint_declined: false,
             inplace_place_declined: false,
             fresh_enum_field: false,
-            rebuild_watch: Vec::new(),
+            rebuild_watch: RebuildWatch::default(),
             rebuild_watch_hit: false,
             in_tuple_lhs: false,
             preset_rhs: None,
@@ -3321,6 +3353,14 @@ impl Parser {
             slot_bound_depth: HashMap::new(),
             slot_links: SlotLinks::default(),
             slot_vars: HashMap::new(),
+            held_records: HashMap::new(),
+            link_binds: HashMap::new(),
+            links_left: None,
+            link_writes: std::cell::RefCell::new(Vec::new()),
+            links_moved_in_loop: HashSet::new(),
+            link_structs: HashMap::new(),
+            capture_links: HashMap::new(),
+            capture_links_saved: Vec::new(),
             tuple_self_snapshot: None,
             ncc_default_end: None,
             last_place_discharge: false,

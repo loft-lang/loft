@@ -40,6 +40,12 @@ use scope_handles;
 use scope_store_flow;
 use loop_shape;
 
+// What the scan of function `d_nr` settled for the verdicts read after the pass.
+pub struct FrameFact {
+  pub d_nr: integer,
+  pub key: integer
+}
+
 // The definitions the pass keys on, looked up once per image.
 pub struct Ops {
   pub free_ref: integer,

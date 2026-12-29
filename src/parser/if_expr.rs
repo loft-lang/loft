@@ -383,7 +383,10 @@ impl Parser {
         let mut true_code = Value::Null;
         let write_state = self.vars.save_and_clear_write_state();
         self.vars.clear_write_state();
+        // The binds that reach the arms, and what each arm leaves (`Parser::link_binds`).
+        let links = self.link_binds.clone();
         let mut true_type = self.parse_block("if", &mut true_code, expected);
+        let true_links = self.links_left.take();
         // loft#2407, `@FR-Col-Cons` — an untyped `[]` (`Insert([Null])`, typed by an expectation
         // there is none of) takes its element from the other arm: read as unknown, as a `null`
         // arm is, so the `else` is read for its own type and the `[]` built as that vector.
@@ -425,6 +428,7 @@ impl Parser {
                 let old = self.name_capture(name, *v_nr);
                 neg_aliases.push((name.clone(), old));
             }
+            self.set_link_binds(links);
             self.vars.restore_write_state(&write_state);
             self.vars.clear_write_state();
             // A bare-`null` THEN arm has no type of its own — it adopts the sibling's,
@@ -476,6 +480,8 @@ impl Parser {
                     self.sibling_arm_expectation(&true_type)
                 };
                 let mut chain_type = self.parse_if_expecting(&mut false_code, &chain_expected);
+                let chain_links = std::mem::take(&mut self.link_binds);
+                self.join_link_binds(true_links.unwrap_or_default(), Some(chain_links));
                 // The same rule for an `else if` chain: its value is the nested `if`.
                 if self.mixed_null_spellings(&true_type, &chain_type, false) {
                     self.read_arm_through_tag(&mut true_code, &mut true_type);
@@ -531,6 +537,8 @@ impl Parser {
                     &mut false_code,
                     &self.sibling_arm_expectation(&true_type),
                 );
+                let false_links = self.links_left.take();
+                self.join_link_binds(true_links.unwrap_or_default(), false_links);
                 false_fact = std::mem::take(&mut self.operand_fact);
                 false_is_null_literal = self.block_tail_null_literal;
                 // `@FR-L-Null-Which` — a tagged `__nullable<S>` arm joined with a bare `null` leaves

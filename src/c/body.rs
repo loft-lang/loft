@@ -5468,8 +5468,9 @@ impl FnWriter<'_> {
 
     /// A statement that calls into a frame first records the line it calls from, which
     /// `stack_trace()` reports as the callee frame's `line` (`cr_call_site`, STACKTRACE.md).
+    /// A wrapped statement leaves it to the one it wraps, which is written as one of its own.
     fn note_site(&mut self, v: &Value, ind: usize) {
-        if let Value::Line(n) = v.unspan() {
+        if let Value::Line(n) = v {
             self.cur_line = *n;
             if self.cx.trace_sites && *n != 0 {
                 self.line(ind, &format!("loft_frame_site(cx, {n});"));
@@ -5487,10 +5488,7 @@ impl FnWriter<'_> {
                 }
             }
         } else if self.cur_line != 0
-            && !matches!(
-                v.unspan(),
-                Value::Block(_) | Value::Insert(_) | Value::Span(_)
-            )
+            && !matches!(v, Value::Block(_) | Value::Insert(_) | Value::Span(_))
             && crate::frame_calls::calls_a_frame(self.cx.data, v)
         {
             self.line(ind, &format!("loft_frame_site(cx, {});", self.cur_line));

@@ -3523,6 +3523,12 @@ impl Parser {
                     self.vars.defined(tmp);
                     let src = std::mem::replace(rhs.as_mut(), Value::Null);
                     let clear = self.cl("OpClearVector", &[Value::Var(lhs)]);
+                    // As the concrete `&vector<T>?` write: a nullable place takes an absence.
+                    let fill = if Self::nullable_place(&inner) {
+                        "OpReplaceVector"
+                    } else {
+                        "OpAppendVector"
+                    };
                     let write = Value::Insert(vec![
                         v_set(tmp, Value::Null),
                         self.cl(
@@ -3531,7 +3537,7 @@ impl Parser {
                         ),
                         clear,
                         self.cl(
-                            "OpAppendVector",
+                            fill,
                             &[Value::Var(lhs), Value::Var(tmp), Value::Int(rec_tp)],
                         ),
                     ]);

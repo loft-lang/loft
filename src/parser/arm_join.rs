@@ -596,15 +596,53 @@ impl Parser {
         // `LOFT_NO_MATCH_ARM_TEMPLATE_DEP=1` drops it again.
         let template =
             !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_TEMPLATE_DEP").is_some());
+        // An arm that answers a PART of a record it mints (`_ => { ey(k).e.tp }`, whose inner
+        // record is copied out into `__ref_N`) lends that record: the frame keeps and releases it
+        // (`@FR-O-Borrow`).  Dropped here, a join whose first arm owns its answer read as the owner
+        // of the part too, and the record was released twice (`@FR-H-FreeTwice`, loft#3429).
+        // `LOFT_NO_MATCH_ARM_PART_DEP=1` drops it again.
+        let part = !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_PART_DEP").is_some());
         kept.retain(|v| {
             !minted.contains(v)
                 || (fn_ref && self.vars.label(*v).starts_with("___clos_"))
                 || (template && self.vars.label(*v).starts_with("__fmt_"))
+                || (part && Self::hands_up_a_part_of(&self.data, arm, *v))
         });
         if kept.len() == deps.len() {
             return tp.clone();
         }
         tp.rewrap_deps(&kept)
+    }
+
+    /// Does `arm`, or a branch of it, answer a place inside the store `v` holds?  An arm that
+    /// answers a list literal whole hands its store over, so the literal counts as `v` only where
+    /// a place is read out of it.
+    fn hands_up_a_part_of(data: &crate::data::Data, arm: &Value, v: u16) -> bool {
+        // A block's last value, or what the local it names was set to in the block (`_ncr_1`).
+        fn tail<'a>(ops: &'a [Value], asks: &dyn Fn(&'a Value) -> bool) -> bool {
+            ops.split_last().is_some_and(|(last, before)| {
+                asks(last)
+                    || matches!(last.unspan(), Value::Var(held) if before.iter().any(|op| {
+                        matches!(op.unspan(), Value::Set(w, read) if w == held && asks(read))
+                    }))
+            })
+        }
+        let part = |value: &Value| Self::hands_up_a_part_of(data, value, v);
+        match arm.unspan() {
+            Value::Block(bl) => bl.name != "Vector" && tail(&bl.operators, &part),
+            Value::Insert(ops) => tail(ops, &part),
+            Value::If(_, t, f) => part(t) || part(f),
+            Value::Call(d, args) if crate::use_analysis::names_a_place(data, *d) => {
+                args.first().is_some_and(|base| match base.unspan() {
+                    Value::Var(held) => *held == v,
+                    Value::Block(bl) => tail(&bl.operators, &|value| {
+                        matches!(value.unspan(), Value::Var(held) if *held == v) || part(value)
+                    }),
+                    _ => part(base),
+                })
+            }
+            _ => false,
+        }
     }
 
     /// Fold one `match`/`if` arm into the branch JOIN — the deps it contributes

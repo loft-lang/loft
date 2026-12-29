@@ -550,6 +550,10 @@ impl Stores {
         sub: &[Content],
         free_source: bool,
     ) {
+        // A link to a member of an absent record names no collection: there is nothing to file into.
+        if coll.is_null() || coll.store_nr == u16::MAX {
+            return;
+        }
         let full = !sub.is_empty() && sub.len() == self.types[db as usize].keys.len();
         // @FR-Col-Assign, @FR-Col-Remove — an absent value leaves the place reading null, as
         // `c[k] = null` does: the record under the subscript is removed (loft#2470).  Without a

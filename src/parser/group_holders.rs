@@ -8,6 +8,7 @@
 //! groups may differ, so what is owed is made for each and the value's tag picks it.
 
 use super::{DefType, Parser, Parts, Type, Value, v_if};
+use crate::data::{Deps, v_set};
 use crate::use_analysis::through_null_arm;
 
 /// One record type a collection field may be read from.
@@ -41,12 +42,24 @@ impl Parser {
         let place = through_null_arm(&self.data, coll).unspan();
         match place {
             // A pattern's payload binding, or a `&` link: the field it was bound from.
-            Value::Var(v) => match self.vars.mv_field_origin.get(v) {
-                Some((origin, parent)) if !matches!(origin.unspan(), Value::Var(_)) => {
-                    self.group_holders(origin, Some(parent))
+            Value::Var(v) => {
+                self.note_link_write(*v);
+                match self.vars.mv_field_origin.get(v) {
+                    Some((origin, parent)) if !matches!(origin.unspan(), Value::Var(_)) => {
+                        self.group_holders(origin, Some(parent))
+                    }
+                    _ => Vec::new(),
                 }
-                _ => Vec::new(),
-            },
+            }
+            Value::Call(nr, args)
+                if self.data.def(*nr).name() == "OpGetDbRef"
+                    && matches!(args.first().map(Value::unspan), Some(Value::Var(c)) if *c == self.closure_param) =>
+            {
+                if let Some(Value::Int(off)) = args.get(1).map(Value::unspan) {
+                    self.note_captured_link_write(*off);
+                }
+                Vec::new()
+            }
             Value::Block(bl) if bl.name == Self::VARIANT_FIELD => match bl.operators.as_slice() {
                 [chain] => self.getter_holders(chain),
                 _ => Vec::new(),
@@ -109,15 +122,8 @@ impl Parser {
             return Vec::new();
         };
         let (off, content) = (*off as u16, *content as u16);
-        let enum_tp = match value {
-            Value::Var(v) => match self.vars.tp(*v).peel_link().base() {
-                Type::Enum(e, true, _) => self.data.def(*e).known_type(),
-                _ => return Vec::new(),
-            },
-            _ => match self.holder_type(value) {
-                Some(tp) => tp,
-                None => return Vec::new(),
-            },
+        let Some(enum_tp) = self.enum_of(value) else {
+            return Vec::new();
         };
         let Some(row) = self.database.types.get(enum_tp as usize) else {
             return Vec::new();
@@ -151,6 +157,17 @@ impl Parser {
             });
         }
         out
+    }
+
+    /// The schema type of the struct enum the place `value` holds, or of the record it is.
+    fn enum_of(&self, value: &Value) -> Option<u16> {
+        match value {
+            Value::Var(v) => match self.vars.tp(*v).peel_link().base() {
+                Type::Enum(e, true, _) => Some(self.data.def(*e).known_type()),
+                _ => None,
+            },
+            _ => self.holder_type(&self.vars, value),
+        }
     }
 
     /// The tags `value` is proven to bear where it stands: a match arm's root capture holds the
@@ -235,6 +252,87 @@ impl Parser {
         holders
             .iter()
             .any(|h| self.database.keyed_group_members(h.tp, h.off).len() >= 2)
+    }
+
+    /// Hold the record that `code`, a read of a member of a linked group, takes its field from:
+    /// `code` reads the field through a variable from then on, and the answer binds that variable.
+    /// A write through a `&` link or in a walk owes the other members, and what the path named may
+    /// be another record by then: an index has moved, or the link was bound again.  `tp` is the
+    /// type of the read, whose dependencies are the record's too.  `link` is the
+    /// link the read is bound to, whose variable moves with it (`u16::MAX` for a walk's source).
+    /// `None` where nothing is to be held.
+    pub(crate) fn hold_group_record(
+        &mut self,
+        code: &mut Value,
+        tp: &Type,
+        link: u16,
+    ) -> Option<Value> {
+        let holders = self.group_holders(code, None);
+        if !self.in_group(&holders) {
+            return None;
+        }
+        let first = &holders[0];
+        let (record, record_tp) = if first.value == Value::Null {
+            (first.base().unspan().clone(), first.tp)
+        } else {
+            let tp = self.enum_of(&first.value)?;
+            (first.value.clone(), tp)
+        };
+        let source = record.clone();
+        let def = (0..self.data.definitions()).find(|&d| {
+            self.data.def(d).known_type() == record_tp
+                && matches!(
+                    self.data.def_type(d),
+                    DefType::Struct | DefType::EnumValue | DefType::Enum
+                )
+        })?;
+        let deps = Deps::frame(tp.depend());
+        let view = if self.data.def_type(def) == DefType::Enum {
+            Type::Enum(def, true, deps)
+        } else {
+            Type::Reference(def, deps)
+        };
+        // Bound as the place it is, never as a value: `held = r` would copy the record.
+        let projection = matches!(&record, Value::Call(d, _)
+            if crate::use_analysis::is_projection_op(&self.data, *d));
+        let record = if projection {
+            record
+        } else {
+            let at = [record, Value::Int(0), Value::Int(i32::from(record_tp))];
+            self.cl("OpGetField", &at)
+        };
+        let view = self.viewing_its_holder(&record, view);
+        let known = (link != u16::MAX)
+            .then(|| self.held_records.get(&(self.context, link)).copied())
+            .flatten()
+            .filter(|&h| self.vars.tp(h).is_equal(&view));
+        let held = known.unwrap_or_else(|| {
+            // Named after its link: it fills the slot of a closure that captures the link, and a
+            // slot is matched to its local by name (`Function::holds_record_of`).
+            let name = if link == u16::MAX {
+                "held".to_string()
+            } else {
+                format!("held_{}", self.vars.name(link))
+            };
+            let held = self.create_unique(&name, &view);
+            self.vars.set_type(held, view.clone());
+            self.vars.set_skip_free(held);
+            self.vars.set_amp_link(held);
+            if link != u16::MAX {
+                self.held_records.insert((self.context, link), held);
+            }
+            held
+        });
+        self.vars.defined(held);
+        code.map_nodes(&mut |n| {
+            if n.unspan() == &source {
+                *n = Value::Var(held);
+            }
+        });
+        if link != u16::MAX {
+            self.vars.mv_field_origin.insert(link, (code.clone(), view));
+        }
+        Some(v_set(held, record))
     }
 
     /// Has a literal of `td_nr` that gave records to the fields `given` filed any in the group of

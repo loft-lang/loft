@@ -343,7 +343,7 @@ impl Parser {
 
     /// The value of `tp` the unguarded patterns of a match leave out, as the source spells it.
     pub(super) fn subject_hole(&self, rows: Vec<Cover>, tp: &Type) -> Option<String> {
-        if let Type::Tuple(elems) = tp.base()
+        if let Type::Tuple(elems) = tp.peel_link()
             && elems.iter().any(|t| t.base().is_unknown())
         {
             return None; // the first pass has not read the declaration yet

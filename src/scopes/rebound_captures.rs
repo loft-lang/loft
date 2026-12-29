@@ -16,6 +16,7 @@
 use crate::data::{Data, DefType, Value, v_if, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
+use std::collections::BTreeMap;
 
 /// One capture of a rebound local: the record local that holds it and the slot's offset.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,10 +28,10 @@ pub(super) struct Slot {
 /// The facts one function's rebound captures need.
 struct Rebound {
     /// Per captured local: the capture slots that can hold its store.
-    slots: HashMap<u16, Vec<Slot>>,
+    slots: BTreeMap<u16, Vec<Slot>>,
     /// Per captured local: the frame's backing locals — the variables whose `OpDatabase` mints
     /// the store the local names.
-    backings: HashMap<u16, Vec<u16>>,
+    backings: BTreeMap<u16, Vec<u16>>,
     /// A record capture's OWNER slot (`<capture>__own`, filled from the local's owner witness
     /// `__own_<capture>`): per `(record local, captured local)`, its offset.
     owners: HashMap<(u16, u16), i32>,
@@ -51,8 +52,8 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
         return None;
     }
     let database = data.def_nr("OpDatabase");
-    let mut slots: HashMap<u16, Vec<Slot>> = HashMap::default();
-    let mut backings: HashMap<u16, Vec<u16>> = HashMap::default();
+    let mut slots: BTreeMap<u16, Vec<Slot>> = BTreeMap::new();
+    let mut backings: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
     let mut owners: HashMap<(u16, u16), i32> = HashMap::default();
     let mut unbacked: HashSet<u16> = HashSet::default();
     code.any_node(&mut |n| {
@@ -87,9 +88,24 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
             }
             // `c = OpGetField(__vdb_N, 0, …)`: a collection local backed by a literal buffer;
             // `c = { OpDatabase(__ref_N, …); …; __ref_N }`: a record built in a work-ref.
+            // A `&` link to a member of a group reads its list from a record held for it, whose own
+            // bind names what the link is in.
+            Value::Set(h, rhs) if vars.holds_record_of(*h).is_some() && !rebound.contains(h) => {
+                let link = vars.holds_record_of(*h);
+                if let Some(c) = rebound.iter().find(|c| link == Some(vars.name(**c)))
+                    && let Some(b) = built_backing(rhs, database, data.def_nr("OpGetField"))
+                {
+                    let e = backings.entry(*c).or_default();
+                    if !e.contains(&b) {
+                        e.push(b);
+                    }
+                }
+            }
             Value::Set(c, rhs) if rebound.contains(c) => {
                 let (backing, backed) = assigned_backing(code, rhs, *c, vars, data);
-                if let Some(b) = backing {
+                if let Some(b) = backing
+                    && vars.holds_record_of(b).is_none()
+                {
                     let e = backings.entry(*c).or_default();
                     if !e.contains(&b) {
                         e.push(b);
@@ -135,7 +151,7 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
 
 /// Leaves in `slots` the records a let-go point must ask, and answers the confined ones among them.
 fn keep_owning_slots(
-    slots: &mut HashMap<u16, Vec<Slot>>,
+    slots: &mut BTreeMap<u16, Vec<Slot>>,
     code: &Value,
     vars: &Function,
     data: &Data,

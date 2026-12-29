@@ -50,8 +50,10 @@ use el_walk_replace;
 use el_ex_walk;
 use el_ex_loop;
 use el_ex_substitute;
+use el_link_records;
 use el_ex_elsewhere;
 use el_ex_slot;
+use el_group;
 
 // The first field of record `d_nr` with no fixed width, as a path (`Self::first_unserialisable_field`),
 // or "": binary I/O writes and reads fixed-width records only.
@@ -599,7 +601,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
     el::refuse(e, "a slice of a vector that is no local of plain scalars");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if (tv_elem || (place && heap_elem)) && el_types::elem_name(e, elem) != "" && el_schema::wrapper_def_of(e, elem, el_types::elem_name(e, elem)) < 0 {
+  if tv_elem && el_types::elem_name(e, elem) != "" && el_schema::wrapper_def_of(e, elem, el_types::elem_name(e, elem)) < 0 {
     el_schema::make_vector_def(e, elem, el_types::elem_name(e, elem), el::pos_at(e, if e.at >= 0 { e.at } else { 0 }), true, narrow_early: false);
   }
   subj = if sv >= 0 { ir::NdVar { n: sv } } else { el_ir::unspan(x.code) };
@@ -853,7 +855,7 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   step_v = if e.first_pass {
     -1
   } else {
-    el_ex_walk::split_loop_item_view(e, vars, lv, st.elem, ir::TyVector { inner: st.elem, dep: [] }, false, el_ex_walk::block_after_pos(e, h.body), el_ex_walk::body_and_filter(b.code, fc))
+    el_ex_walk::split_loop_item_view(e, vars, lv, st.elem, el_ex_walk::range_type(st.elem), false, el_ex_walk::block_after_pos(e, h.body), el_ex_walk::body_and_filter(b.code, fc))
   };
   el_walk_replace::finish(e, vars, walk_active, el_walk_replace::direct(st.idx, st.subj, ir::TyVector { inner: st.elem, dep: [] }, lv, step_v));
   cnt = el_vars::pop_loop(vars);
@@ -895,18 +897,22 @@ pub fn slice_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, rhs: intege
     rr0 = match x.code { NdIter { create: rc0 } => place_root(e, rc0), _ => -1 };
     if rr0 >= 0 {
       elem = el_types::with_deps(elem, [rr0]);
-      rnm = el_types::elem_name(e, elem);
-      st = if rhs >= 0 { el_ex_vector::slice_target(e, rhs) } else { -1 };
-      // (A slice that may be absent binds a `vector<T>?`, which declares nothing.)
-      if rnm != "" && st >= 0 && el::def_nr(e, "vector<{rnm}>") < 0 && slice_null_flag(vars, x) < 0 {
-        sat = match e.p.nodes[st] { SIndex { at } => at, _ => -1 };
-        // (`at` may name the token after the `[`.)
-        if sat > 0 && !(e.p.src[sat] is LBracket) && e.p.src[sat - 1] is LBracket {
-          sat -= 1;
-        }
-        if sat >= 0 && e.p.src[sat] is LBracket {
-          el_schema::make_vector_def(e, elem, rnm, el::pos_at(e, closing_bracket(e, sat) + 1), true, narrow_early: false);
-        }
+    }
+  }
+  // (Every element kind's vector is declared by the bind, and by no slice read where it stands:
+  // `len(b.xs[0..2])` declares nothing.)
+  if e.first_pass {
+    rnm = el_types::elem_name(e, elem);
+    st = if rhs >= 0 { el_ex_vector::slice_target(e, rhs) } else { -1 };
+    // (A slice that may be absent binds a `vector<T>?`, which declares nothing.)
+    if rnm != "" && st >= 0 && el_schema::wrapper_def_of(e, elem, rnm) < 0 && slice_null_flag(vars, x) < 0 {
+      sat = match e.p.nodes[st] { SIndex { at } => at, _ => -1 };
+      // (`at` may name the token after the `[`.)
+      if sat > 0 && !(e.p.src[sat] is LBracket) && e.p.src[sat - 1] is LBracket {
+        sat -= 1;
+      }
+      if sat >= 0 && e.p.src[sat] is LBracket {
+        el_schema::make_vector_def(e, elem, rnm, el::pos_at(e, closing_bracket(e, sat) + 1), true, narrow_early: false);
       }
     }
   }
@@ -2704,8 +2710,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
           if el_types::base(vinner) is TyVector && !vars.amp_vectors.contains(lv) {
             vars.amp_vectors += [lv];
           }
-          link_origin(e, vars, lv, a.code);
-          return ex(a.code, el_types::with_deps(el_types::without_deps(vinner), [lv]));
+          return ex(link_origin(e, vars, lv, a.code, a.tp), el_types::with_deps(el_types::without_deps(vinner), [lv]));
         }
         return ex(el::cl(e, "OpVarRef", [a.code]), vt);
       }
@@ -2839,21 +2844,19 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       if lv >= 0 && !vars.amp_vectors.contains(lv) {
         vars.amp_vectors += [lv];
       }
-      link_origin(e, vars, lv, a.code);
       if cap_vec_p1 {
         cvn = match a.code { NdVar { n: cvp2 } => cvp2, _ => -1 };
         if cvn >= 0 {
           return ex(a.code, el_types::with_deps(a.tp, [cvn]));
         }
       }
-      return a;
+      return ex(link_origin(e, vars, lv, a.code, a.tp), a.tp);
     }
     // A link to a KEYED local is its view the same way (`a = &h`: `a: hash<…>["h"] = h`), the
     // writes through it the collection's (`@FR-B-Ref-Uniform`).  A link to a keyed FIELD of a
     // local (`a = &b.h`) the same, its uses the field's (`Vars.field_links`).
     if keyed_kind(el_types::base(a.tp)) && (!(a.tp is TyOptional) || a.code is NdVar || place_root(e, el_ir::unspan(a.code)) >= 0) && (a.code is NdVar || place_root(e, el_ir::unspan(a.code)) >= 0) && len(el_types::deps(a.tp)) > 0 {
-      link_origin(e, vars, lv, a.code);
-      return a;
+      return ex(link_origin(e, vars, lv, a.code, a.tp), a.tp);
     }
     // A link to a FUNCTION-value local (`pd = &g`) is the local's slot the same way
     // (`@FR-B-Ref-Intro`: `&τ` for every τ): `OpCreateStack(g)`, typed `&fn(…)` — and such a
@@ -3679,29 +3682,22 @@ pub fn int_node(n: integer) -> ir::Node {
 
 // `field_read_parent_type` (loft#1664): a `&` link to a field of a local (`d = &p.data`) has
 // that field as its origin (`mv_field_origin`), so a write through the link to a member of a
-// linked group is spelled against the field.  Second pass only; any other base declines.
-pub fn link_origin(e: el::El, vars: el_vars::Vars, lv: integer, code: ir::Node) {
-  if e.first_pass || lv < 0 || vars.mv_origins.contains(lv) {
-    return;
+// linked group is spelled against the field.  The answer is the read the link is bound to: a member
+// of a group is read out of a held record (`el_group::hold`).  Second pass only.
+pub fn link_origin(e: el::El, vars: el_vars::Vars, lv: integer, code: ir::Node, tp: ir::TypeT) -> ir::Node {
+  if lv < 0 {
+    return code;
   }
-  match el_ir::unspan(code) {
-    NdCall { def_nr: ld, args: la } => {
-      if el::def(e, ld).name == "OpGetField" && len(la) == 3 {
-        match el_ir::unspan(la[0]!) {
-          NdVar { n: lr } => {
-            pd = struct_ref(e, el_types::base(el_vars::tp(vars, lr)));
-            if pd >= 0 {
-              vars.mv_origins += [lv];
-              vars.mv_origin_reads += [el_ir::unspan(code)];
-              vars.mv_origin_defs += [pd];
-            }
-          },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
+  held = el_group::hold(e, vars, code, tp, lv);
+  if held == null && !e.first_pass {
+    el_group::forget(vars, lv);
+    def = el_link_records::struct_read(e, vars, code);
+    if def >= 0 {
+      el_group::record_origin(vars, lv, el_ir::unspan(code), def);
+    }
   }
+  el_link_records::note_bind(e, vars, lv, code);
+  if held == null { code } else { held! }
 }
 
 // `is_amp_place`'s refusal of a `-> &T` call whose borrowed argument is a call result: the
@@ -3770,9 +3766,9 @@ fn amp_place_root(e: el::El, n: ir::Node) -> integer {
         return amp_place_root(e, args[0]!);
       }
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref {
-        ds = el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid);
-        if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(args) {
-          return amp_place_root(e, args[ds[0]!]);
+        p = el::def(e, def_nr).returned_ref_param;
+        if p < len(args) {
+          return amp_place_root(e, args[p]!);
         }
         for a in args {
           ra = amp_place_root(e, a);

@@ -18,6 +18,7 @@ use ir;
 use scope_fn;
 use scope_pure;
 use scope_pure_reuse;
+use scope_scan_set;
 use scope_text_replace;
 use ir_vr_shape;
 
@@ -289,7 +290,7 @@ fn holds(b: ir::Bundle, ops: vector<ir::Node>, i: integer, j: integer, w: intege
   if !plain_place(b, from[0]!, place) {
     return false;
   }
-  root = scope_text_replace::place_root(b, from[0]!);
+  root = scope_scan_set::place_root_var(b, from[0]!);
   holder = if root < 0 { -1 } else { scope_text_replace::owner_of(at.f, root) };
   if holder < 0 {
     return false;

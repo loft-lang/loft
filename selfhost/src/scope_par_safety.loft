@@ -13,12 +13,11 @@ use scope_fn;
 // marked are.  A recursion is taken as pure, a call of a function value is not.
 pub fn sub_rule_is_pure(b: ir::Bundle, d: integer) -> boolean {
   visited: vector<integer> = [];
-  walk_sub_rule_pure(b, d, visited, [], false)
+  walk_sub_rule_pure(b, d, visited, [])
 }
 
-// The same, over the callees not in `known` (pure ones); `visited` collects what it read.  `parsed`
-// asks a function placed from its header what its body answered before the scope pass.
-pub fn walk_sub_rule_pure(b: ir::Bundle, d: integer, visited: &vector<integer>, known: vector<integer>, parsed: boolean) -> boolean {
+// The same, over the callees not in `known` (pure ones); `visited` collects what it read.
+pub fn walk_sub_rule_pure(b: ir::Bundle, d: integer, visited: &vector<integer>, known: vector<integer>) -> boolean {
   if known.contains(d) || visited.contains(d) {
     return true;
   }
@@ -34,21 +33,21 @@ pub fn walk_sub_rule_pure(b: ir::Bundle, d: integer, visited: &vector<integer>, 
     return false;
   }
   // @PLN249 B10 — a callee placed from its header answers as its body did.
-  fact = own::placed_fact(b, d, "sub_rule_pure", parsed);
+  fact = own::placed_fact(b, d, "sub_rule_pure");
   if fact != null {
     return fact! != own::ABSENT;
   }
-  nodes_pure(b, def.code[0] ?? ir::NdNull, visited, known, parsed)
+  nodes_pure(b, def.code[0] ?? ir::NdNull, visited, known)
 }
 
-fn nodes_pure(b: ir::Bundle, n: ir::Node, visited: &vector<integer>, known: vector<integer>, parsed: boolean) -> boolean {
+fn nodes_pure(b: ir::Bundle, n: ir::Node, visited: &vector<integer>, known: vector<integer>) -> boolean {
   match n {
     NdCallRef => { return false; },
-    NdCall { def_nr } => if !walk_sub_rule_pure(b, def_nr, visited, known, parsed) { return false; },
+    NdCall { def_nr } => if !walk_sub_rule_pure(b, def_nr, visited, known) { return false; },
     _ => {}
   }
   for c in scope_fn::children(n) {
-    if !nodes_pure(b, c, visited, known, parsed) {
+    if !nodes_pure(b, c, visited, known) {
       return false;
     }
   }

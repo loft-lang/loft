@@ -322,6 +322,11 @@ to the other: a plain bind writes through the ended link, and a `&` makes the ea
 a copy into an unbound variable.  It is the falsifier of
 `binding/B-Scope/a-link-and-a-plain-bind-of-one-name-in-ended-scopes-are-two-bindings`.
 
+**`LOFT_NO_LINK_NULL_IN_PLACE=1`** (`@FR-B-Ref-Uniform`, parser, BOTH backends) writes `p = null`
+on a `&` collection as the null reference, not into the slot the link names: a local's store is
+released twice and a field keeps its list.  It is the falsifier of
+`binding/B-Ref-Uniform/a-null-written-through-a-link-to-a-collection-reaches-the-slot`.
+
 The copy rule meets a CAPTURED local at three switches, each the falsifier of a cell in
 `closures/L-CapHeap` or `closures/L-CapWrite`:
 

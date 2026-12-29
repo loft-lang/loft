@@ -12,6 +12,7 @@
 // split or a split table, a text push window, a cold exit.
 
 use ir;
+use el_ir;
 use cgen::(Cx);
 use loop_shape;
 use cgen_types;
@@ -675,18 +676,19 @@ fn borrowed_assign(x: Cx, w: W, var: integer, value: ir::Node, view: text, ind: 
 }
 
 // `held_texts`: the texts the function holds, each freed by its epilogue — its text locals,
-// then its text temporaries.
+// then its text temporaries.  The locals stand in the order C declares them, so no variable
+// number shows through.
 fn held_texts(w: W) -> vector<text> {
   texts: vector<text> = [];
-  for s in w.shapes {
-    v = s#index;
-    if s == "text" && !w.params[v]! && !w.links[v]! && !w.borrowed[v]! && !w.undeclared[v]! {
+  order = cgen_fn::c_order(w.ranks);
+  for v in order {
+    if w.shapes[v] == "text" && !w.params[v]! && !w.links[v]! && !w.borrowed[v]! && !w.undeclared[v]! {
       texts += [w.names[v]!];
     }
   }
   // The text members of the tuple locals, then of the tuple temporaries after the texts.
-  for s in w.shapes {
-    v = s#index;
+  for v in order {
+    s = w.shapes[v]!;
     if is_tuple(s) && !w.params[v]! && !w.links[v]! {
       tuple_text_leaves(w.names[v]!, s, texts);
     }
@@ -697,8 +699,10 @@ fn held_texts(w: W) -> vector<text> {
     }
   }
   // A tested borrow's own text, which its copying path fills.
-  for t in sorted_tested(w) {
-    texts += ["loft_own{t}"];
+  for t in order {
+    if tested_roots(w, t) != null {
+      texts += ["loft_own{t}"];
+    }
   }
   for t in w.temps {
     if is_tuple(t.shape) {
@@ -766,6 +770,77 @@ fn occurrences(whole: text, part: text) -> integer {
 
 fn is_ident_byte(c: integer) -> boolean {
   (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+// `FnWriter::rank_tokens`: under `LOFT_RENUMBER_VARS`, the variable number in each name the writer
+// builds from one (`loft_own<v>`, `loft_pa<v>_<k>`, …) becomes the variable's rank, as its own
+// name's does.
+pub fn rank_tokens(ranks: vector<integer>, body: text) -> text {
+  if !el_ir::renumbers_vars() {
+    return body;
+  }
+  kinds = ["loft_apv", "loft_apr", "loft_apo", "loft_avp", "loft_av", "loft_own", "loft_dcv", "loft_dvs", "loft_pa", "loft_pl"];
+  size = body.size();
+  out = "";
+  copied = 0;
+  i = 0;
+  #decreases size - i
+  while i < size {
+    c = body.byte_at(i);
+    // A literal or a comment is copied whole: a program's text is never a name.
+    if c == 34 || c == 39 {
+      i += 1;
+      #decreases size - i
+      while i < size && body.byte_at(i) != c {
+        i += if body.byte_at(i) == 92 { 2 } else { 1 };
+      }
+      i += 1;
+      continue;
+    }
+    if c == 47 && i + 1 < size && body.byte_at(i + 1) == 42 {
+      i += 2;
+      #decreases size - i
+      while i < size && !(body.byte_at(i) == 42 && i + 1 < size && body.byte_at(i + 1) == 47) {
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if c == 47 && i + 1 < size && body.byte_at(i + 1) == 47 {
+      #decreases size - i
+      while i < size && body.byte_at(i) != 10 {
+        i += 1;
+      }
+      continue;
+    }
+    if c != 108 || i + 6 >= size || body.byte_at(i + 4) != 95 || (i > 0 && is_ident_byte(body.byte_at(i - 1))) {
+      i += 1;
+      continue;
+    }
+    start = -1;
+    for k in kinds {
+      if start < 0 && i + k.size() < size && body[i..i + k.size()] == k {
+        start = i + k.size();
+      }
+    }
+    end = start;
+    #decreases size - end
+    while end >= 0 && end < size && body.byte_at(end) >= 48 && body.byte_at(end) <= 57 {
+      end += 1;
+    }
+    letter = end >= 0 && end < size && ((body.byte_at(end) >= 65 && body.byte_at(end) <= 90) || (body.byte_at(end) >= 97 && body.byte_at(end) <= 122));
+    if start < 0 || end == start || letter {
+      i += 1;
+      continue;
+    }
+    v = (body[start..end] as integer?) ?? -1;
+    r = if v >= 0 { ranks[v] ?? -1 } else { -1 };
+    out += body[copied..start];
+    out += "{if r >= 0 { r } else { v }}";
+    copied = end;
+    i = end;
+  }
+  out + body[copied..size]
 }
 
 // `park_work_texts` (`@FR-R-WorkPark`): a frame's work texts keep their room between its

@@ -83,9 +83,18 @@ pub fn has_method_slot(e: el::El, recv: ir::TypeT, name: text) -> boolean {
   false
 }
 
-pub fn reduce_decl_takes(e: el::El, types: vector<ir::TypeT>) -> boolean {
-  if len(types) != 3 {
+// Does the library's `reduce<T, U>` take a call with these argument types?  Asked with the
+// accumulator the fold names: a bare `[]` init says nothing (loft#956).
+pub fn reduce_decl_takes(e: el::El, given: vector<ir::TypeT>) -> boolean {
+  if len(given) != 3 {
     return false;
+  }
+  types: vector<ir::TypeT> = [for t in given { t }];
+  if el_types::is_unknown(el_types::base(given[1]!)) {
+    match el_types::base(given[2]!) {
+      TyFunction { args: fa } => if len(fa) > 0 { types[1] = fa[0]!; },
+      _ => {}
+    }
   }
   g = el::def_nr(e, "t_6vector_reduce");
   if g < 0 {

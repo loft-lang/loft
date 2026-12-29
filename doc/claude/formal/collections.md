@@ -645,6 +645,12 @@ growth step on append and on insert, exact reservations, a smaller reservation k
                 A collection field of a struct enum's value is in the group of the VARIANT the
                 value is: a write reaches that variant's members, and nothing of a variant that
                 keeps the collection without a group.
+                A write through a `&` link (binding.md B-Ref-Alias) to a member is such a
+                route, whatever path the link was bound by, and the group is that of the
+                record the path named AT THE BIND.  Where the binds that reach the write name
+                lists of two structs, and one of them is in a group, which members are owed is
+                not known: the write is REFUSED, and stands in the block that binds the link
+                or goes through a link of its own.  A read through that link stays free.
                 The struct is written as text, compared, hashed and pointed into ($ref) through
                 the member that owns the records, and the text may name any member when it is read.
                 Membership is the whole SET, not a pair: *at least one of THEM* is a question

@@ -1892,6 +1892,32 @@ impl Parser {
         Some((rec, fnr))
     }
 
+    /// loft#1540 — which of these captures carry a read-only value.  A name bound in the
+    /// enclosing scope answers with its own flag (a `const` parameter or local, or a view of
+    /// one, is marked value-const at its bind); a name that scope only relays answers with
+    /// what the enclosing lambda received.
+    fn const_captures(
+        &self,
+        ctx: &[(String, Type)],
+        outer_vars: &Function,
+    ) -> std::collections::HashSet<String> {
+        ctx.iter()
+            // Only a capture that SHARES the value: a scalar or `text` capture is copied or
+            // promoted to a cell, and a write to a `const` one is already refused where the
+            // closure's mutation is found (`Cannot modify const parameter 'p' from a closure`).
+            .filter(|(_, tp)| Self::names_callers_value(tp))
+            .filter(|(name, _)| {
+                let v = outer_vars.var(crate::variables::VarName::written(name));
+                if v == u16::MAX {
+                    self.capture_const.contains(name)
+                } else {
+                    outer_vars.is_value_const(v)
+                }
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     /// Install the capture scope a lambda body is parsed in, and return the enclosing one.
     ///
     /// The scope is the enclosing function's variables PLUS, when that function is itself a
@@ -2005,26 +2031,7 @@ impl Parser {
             .collect();
         let saved_own = std::mem::replace(&mut self.capture_own, owns);
         self.capture_own_saved.push(saved_own);
-        // loft#1540 — which of these captures carry a read-only value.  A name bound in the
-        // enclosing scope answers with its own flag (a `const` parameter or local, or a view of
-        // one, is marked value-const at its bind); a name that scope only relays answers with
-        // what the enclosing lambda received.
-        let consts: std::collections::HashSet<String> = ctx
-            .iter()
-            // Only a capture that SHARES the value: a scalar or `text` capture is copied or
-            // promoted to a cell, and a write to a `const` one is already refused where the
-            // closure's mutation is found (`Cannot modify const parameter 'p' from a closure`).
-            .filter(|(_, tp)| Self::names_callers_value(tp))
-            .filter(|(name, _)| {
-                let v = outer_vars.var(crate::variables::VarName::written(name));
-                if v == u16::MAX {
-                    self.capture_const.contains(name)
-                } else {
-                    outer_vars.is_value_const(v)
-                }
-            })
-            .map(|(name, _)| name.clone())
-            .collect();
+        let consts = self.const_captures(&ctx, outer_vars);
         let saved = std::mem::replace(&mut self.capture_const, consts);
         self.capture_const_saved.push(saved);
         // loft#1869 — which lambda each captured fn-ref local holds, read where the outer table is.
@@ -2044,6 +2051,9 @@ impl Parser {
         let held = self.held_by_captures(&ctx, outer_vars);
         let saved_held = std::mem::replace(&mut self.capture_held, held);
         self.capture_held_saved.push(saved_held);
+        let links = self.captured_links(&ctx, outer_vars, outer_context);
+        let saved_links = std::mem::replace(&mut self.capture_links, links);
+        self.capture_links_saved.push(saved_links);
         let saved_fn = std::mem::replace(&mut self.capture_fn_lambda, fn_lambdas);
         self.capture_fn_lambda_saved.push(saved_fn);
         (
@@ -2370,6 +2380,7 @@ that variable, field or element by its own name"
             self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
             self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
+            self.capture_links = self.capture_links_saved.pop().unwrap_or_default();
             self.capture_owner = outer_owner;
             self.captured_names = outer_captured;
             return Type::Unknown(0);
@@ -2402,6 +2413,10 @@ that variable, field or element by its own name"
 
         self.vars
             .append(&mut self.data.definitions[d_nr as usize].variables);
+        // `@FR-O-Borrow-Final`: a lambda's pass 2 starts from clean lists, as a function's does.
+        if !self.first_pass {
+            self.vars.strip_carried_deps();
+        }
         for (a_nr, a) in arguments.iter().enumerate() {
             if self.first_pass {
                 let v_nr = self.create_var(a.var_name(), &a.typedef);
@@ -2585,6 +2600,7 @@ that variable, field or element by its own name"
         self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
         self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
+        self.capture_links = self.capture_links_saved.pop().unwrap_or_default();
         self.capture_owner = outer_owner;
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
@@ -2924,6 +2940,7 @@ that variable, field or element by its own name"
             self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
             self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
+            self.capture_links = self.capture_links_saved.pop().unwrap_or_default();
             self.capture_owner = outer_owner;
             self.captured_names = outer_captured;
             return Type::Unknown(0);
@@ -2979,6 +2996,10 @@ that variable, field or element by its own name"
 
         self.vars
             .append(&mut self.data.definitions[d_nr as usize].variables);
+        // `@FR-O-Borrow-Final`: a lambda's pass 2 starts from clean lists, as a function's does.
+        if !self.first_pass {
+            self.vars.strip_carried_deps();
+        }
         for (a_nr, a) in arguments.iter().enumerate() {
             if self.first_pass {
                 let v_nr = self.create_var(a.var_name(), &a.typedef);
@@ -3150,6 +3171,7 @@ that variable, field or element by its own name"
         self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
         self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
+        self.capture_links = self.capture_links_saved.pop().unwrap_or_default();
         self.capture_owner = outer_owner;
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
@@ -3355,6 +3377,7 @@ that variable, field or element by its own name"
                     Type::Enum(syn, true, _) if inline_copy => Some(*syn),
                     _ => None,
                 };
+                self.note_watched_read(v_nr, true);
                 if v_nr != u16::MAX && !inline_copy {
                     captured_var_nrs.push(v_nr);
                     *self
@@ -3386,7 +3409,11 @@ that variable, field or element by its own name"
                             // slot's `DbRef`, so its text is read as the field's is.
                             self.store_text_link_place(v_nr)
                         } else {
-                            Value::Var(v_nr)
+                            let held = self.captured_link_fill(&cap_name);
+                            if let Some(h) = held {
+                                self.vars.set_captured(h);
+                            }
+                            Value::Var(held.unwrap_or(v_nr))
                         }
                     })
                 });
@@ -6794,13 +6821,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         //     backing while sending the elements to the field: the binding read back EMPTY and
         //     the field was APPENDED to rather than replaced.  A `=` is a rebind here as it is
         //     for every other right-hand side (`v = <other>`, `v = []`) and for the struct-view
-        //     sibling `c = o.i; c = In { … }`.
-        let binding_origin =
-            if is_field || (self.assign_replaces && self.assign_target == vec && vec != u16::MAX) {
-                None
-            } else {
-                self.resolved_group_write(vec)
-            };
+        //     sibling `c = o.i; c = In { … }`.  A `&` link is no such binding: a `=` writes
+        //     through it.
+        let binding_origin = if is_field
+            || (self.assign_replaces
+                && self.assign_target == vec
+                && vec != u16::MAX
+                && !self.vars.is_amp_container_link(vec))
+        {
+            None
+        } else {
+            self.resolved_group_write(vec)
+        };
         //
         // `vec` is deliberately KEPT — the binding is a real variable and everything below
         // that reads it (the pre-allocation, and the `vars` lookups under it) needs one; only
@@ -6848,7 +6880,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // `vector_db`'s rebind backing, whose `OpDatabase` is likewise conditional.
             self.vars.mark_inline_ref(vec);
         }
-        if !self.first_pass && !is_var && tuple_place.is_none() && self.keyed_local(vec) {
+        if !self.first_pass
+            && !is_var
+            && !substituted
+            && tuple_place.is_none()
+            && self.keyed_local(vec)
+        {
             let keyed_tp = self.vars.tp(vec).clone();
             if let Some(kt) = self.keyed_known_type(&keyed_tp) {
                 ls.push(v_set(vec, Value::Null));
@@ -7177,12 +7214,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// the mint is idempotent and a keyed local filled inside a loop keeps its records.
     ///
     /// An ARGUMENT is excluded: its store is the caller's, and the caller gives a null one
-    /// its slot before the call (`null_local_slot`, @C118).
+    /// its slot before the call (`null_local_slot`, @C118).  So is a `&` link, which owns no store
+    /// (`@FR-B-Ref-Repoint`): the write goes to the place it names.
     pub(crate) fn keyed_local_materialise(&mut self, vec: u16) -> Option<Value> {
         if self.first_pass
             || !self.keyed_local(vec)
             || !self.vars.tp(vec).peel_optional().1
             || self.vars.is_argument(vec)
+            // `LOFT_NO_LINK_WITHOUT_STORE=1` (STORE_RECORDS.md § The checks) mints one for a link.
+            || (self.vars.is_amp_container_link(vec)
+                && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_WITHOUT_STORE")))
         {
             return None;
         }
@@ -7665,17 +7706,33 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// Is `n` a call of a loft function given the holder of `place` — a prefix of it, `b` or
     /// `&b` for `b.ints` (`&b` lowers to `OpCreateStack(b)`)?  The callee reaches the place
     /// through it, and no read of the place stands in the caller to say so.  A call through a
-    /// function value may too ([`Self::closure_may_reach`]).
+    /// function value may too ([`Self::closure_may_reach`]), and so may one that is handed a
+    /// closure, which it can call.
     fn gives_holder_to_a_call(&self, n: &Value, place: &(u16, Vec<PlaceStep>)) -> bool {
         match n.unspan() {
             Value::Call(d, args) => {
                 !self.data.def(*d).name().starts_with("Op")
-                    && args.iter().any(|a| self.is_holder_of(a, place))
+                    && args.iter().any(|a| {
+                        self.is_holder_of(a, place)
+                            || self.is_closure_value(a) && self.closure_may_reach(place.0, true)
+                    })
             }
             Value::CallRef(_, args) => {
                 self.closure_may_reach(place.0, true)
                     || args.iter().any(|a| self.is_holder_of(a, place))
             }
+            _ => false,
+        }
+    }
+
+    /// Is `a` a function value that may carry captures: a local or parameter of a function type,
+    /// or a lambda written here with the record of what it captured?
+    fn is_closure_value(&self, a: &Value) -> bool {
+        match a.unspan() {
+            Value::Var(v) => matches!(self.vars.tp(*v).base(), Type::Function(..)),
+            Value::FnRef(_, clos, _) => *clos != u16::MAX,
+            Value::Block(b) => b.operators.last().is_some_and(|t| self.is_closure_value(t)),
+            Value::Insert(ops) => ops.last().is_some_and(|t| self.is_closure_value(t)),
             _ => false,
         }
     }
@@ -9925,7 +9982,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let Value::Call(_, ps) = val.unspan() else {
             return None;
         };
-        let parent = self.data.def(self.data.type_def_nr(parent_tp)).known_type();
+        // A captured link's list is read from the record in its slot, whose type the read says.
+        let parent = match self.data.type_def_nr(parent_tp) {
+            u32::MAX => self.holder_type(&self.vars, ps.first()?)?,
+            d => self.data.def(d).known_type(),
+        };
         // @PLN25 single-payload: appending to a NESTED collection field of a `__nullable<S>`
         // element (`b.items += […]` where `b` is a nullable element) — the field-access
         // unwrap already made `ps[0]` the dense-`S` payload sub-ref and `ps[1]` its
@@ -10011,9 +10072,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if self.first_pass || vec == u16::MAX {
             return None;
         }
+        self.note_link_write(vec);
         let (origin, parent) = self.vars.mv_field_origin.get(&vec)?.clone();
-        self.origin_is_group_member(&origin, &parent)
-            .then_some((origin, parent))
+        (self.origin_is_group_member(&origin, &parent)
+            || self.in_group(&self.group_holders(&origin, Some(&parent))))
+        .then_some((origin, parent))
     }
 
     pub(crate) fn new_record_field_op(&mut self, val: &Value, parent_tp: &Type, op: &str) -> Value {
@@ -10080,6 +10143,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // stored the DbRef as a 4-byte int.
         let shape = in_t.base();
         let is_field = self.is_field(val);
+        let captured = self.captured_link_record(val, parent_tp);
+        let parent_tp = captured.as_ref().unwrap_or(parent_tp);
         let ed_nr = self.data.type_def_nr(in_t);
         if ed_nr == u32::MAX && self.first_pass && crate::data::Data::type_has_unresolved(in_t) {
             // loft#944 — "never resolved" is the wrong word for it in pass 1: the element
@@ -11359,9 +11424,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.an_arm_answers(v, &[], &|e| match e.unspan() {
             Value::Var(x) => *x < self.vars.count() && self.vars.is_argument(*x),
             Value::Call(d, _) => {
-                crate::use_analysis::names_a_place(&self.data, *d)
-                    || (matches!(self.data.def(*d).def_type, DefType::Function)
-                        && crate::use_analysis::may_return_a_borrow(&self.data, *d))
+                !self.reads_built_store(e)
+                    && (crate::use_analysis::names_a_place(&self.data, *d)
+                        || (matches!(self.data.def(*d).def_type, DefType::Function)
+                            && crate::use_analysis::may_return_a_borrow(&self.data, *d)))
             }
             _ => false,
         })
@@ -11370,7 +11436,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// Does `test` hold for what an arm of `v` ends in?  A parser temporary a block binds and
     /// answers (`y.sub[0]!` is `{ _ncr_1 = y.sub[0]; …; _ncr_1 }`, `a ?? b` binds `__ncc_1`)
     /// stands for the value it was bound to.
-    fn an_arm_answers(
+    pub(super) fn an_arm_answers(
         &self,
         v: &Value,
         temps: &[(u16, &Value)],
@@ -11432,10 +11498,21 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                         || self.vars.promoted_from(*x) != u16::MAX)
             }
             Value::TupleGet(b, _) => *b < self.vars.count(),
-            Value::Call(d, _) => crate::use_analysis::names_a_place(&self.data, *d),
+            Value::Call(d, _) => {
+                crate::use_analysis::names_a_place(&self.data, *d) && !self.reads_built_store(e)
+            }
             // A tuple read off a record is the tuple of its members' reads.
             Value::Tuple(items) => items.iter().any(|i| self.compound_answers_place(i)),
             _ => false,
+        })
+    }
+
+    /// Does the projection `v` read out of the store a list literal, or a copy, built for
+    /// itself (`_vec_1 = OpGetField(__vdb_1, 0, …)`)?  What it answers is the value just made,
+    /// no place something else names, so a tuple member takes it as it is (`@FR-T-Cons`).
+    fn reads_built_store(&self, v: &Value) -> bool {
+        crate::use_analysis::view_source_place(&self.data, v).is_some_and(|(root, _)| {
+            root < self.vars.count() && self.vars.label(root).starts_with("__vdb_")
         })
     }
 

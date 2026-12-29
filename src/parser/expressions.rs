@@ -853,6 +853,30 @@ impl Parser {
         }
     }
 
+    /// A `__vdb_N` no statement names holds nothing: a list copied into a tuple member had it, and
+    /// the return that copies the member itself took the copy away again
+    /// (`tuple_member_copy_source`).  It takes no init and no release.
+    fn retire_unnamed_vdbs(&mut self, ls: &[Value]) {
+        let mut made: Vec<u16> = self.vars.work_references();
+        made.retain(|&r| {
+            self.vars.label(r).starts_with("__vdb_") && self.work_ref_takes_preamble(r)
+        });
+        if made.is_empty() {
+            return;
+        }
+        let mut named = crate::fxhash::FxHashSet::default();
+        for op in ls {
+            op.walk(&mut |n| {
+                named.extend(n.var_named_here());
+            });
+        }
+        for r in made {
+            if !named.contains(&r) {
+                self.vars.unregister_work_ref(r);
+            }
+        }
+    }
+
     /// The null inits of the work refs at the head of a body: the slot allocator wants a
     /// `first_def` for each (`work_ref_takes_preamble` says which).
     fn work_ref_preamble(&mut self, ls: &mut Vec<Value>) {
@@ -964,6 +988,9 @@ impl Parser {
             // file (its buffer is numbered on pass 2 when it is declared below).  Allowed: the
             // order of these hidden stores is nothing a program observes.  Guard:
             // `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`.
+            if !self.first_pass {
+                self.retire_unnamed_vdbs(ls);
+            }
             self.work_ref_preamble(ls);
             // Inline-ref temporaries (parse_part work-refs for chained ref calls):
             // Insert null-init for each temp immediately BEFORE the statement that
@@ -3167,9 +3194,20 @@ use a separate collection or add after the loop"
             code.unspan(),
             Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
         ) || Self::open_field_place(code).is_some()
-            || self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true)
         {
             return false;
+        }
+        let names = !self.first_pass
+            && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_MEMBER_COPY").is_some());
+        if names && self.has_no_one_lift(var_nr) {
+            self.name_arm_records(code);
+        }
+        if self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true) {
+            return false;
+        }
+        // Beside an arm that is copied the local owns, so no arm hands it a view.
+        if names {
+            self.name_arm_records(code);
         }
         let reads_itself = code.reads_var(var_nr);
         let mut hoists = Vec::new();
@@ -3739,6 +3777,17 @@ use a separate collection or add after the loop"
         self.group_clear(&holders)
     }
 
+    /// `@FR-Col-Group` — the clear of the keyed place the link `var` names: of its whole group,
+    /// where the link was bound to a member of one.
+    fn keyed_place_clear(&mut self, var: u16, kt: u16) -> Value {
+        let mut ops = self.keyed_group_clear(&Value::Var(var), kt, &Type::Null);
+        if ops.len() == 1 {
+            ops.remove(0)
+        } else {
+            Value::Insert(ops)
+        }
+    }
+
     /// The group re-index that must FOLLOW a whole-vector write into a struct
     /// field: one `OpIndexGroup` per VIEW member.
     ///
@@ -3799,13 +3848,36 @@ use a separate collection or add after the loop"
             matches!(v.unspan(), Value::Set(w, rhs)
                 if p.vars.is_caller_hidden_buf(*w) && *rhs.unspan() == *to.unspan())
         };
-        let (wrote, already_reset) = match &*code {
+        let (wrote, mut already_reset) = match &*code {
             Value::Insert(ls) => (
                 ls.iter().any(writes_field) || ls.iter().any(|o| fills_via_buffer(self, o)),
                 ls.iter().any(|o| resets_a_member(o, clear_keyed_nr)),
             ),
             other => (writes_field(other), false),
         };
+        // A whole write through a `&` link empties the list by the link's own clear.
+        if !already_reset && matches!(to.unspan(), Value::Var(_)) {
+            let clear_nr = self.data.def_nr("OpClearVector");
+            let clears = |v: &Value| {
+                matches!(v.unspan(), Value::Call(d, args)
+                    if *d == clear_nr && args[0].unspan() == to.unspan())
+            };
+            let at = match &*code {
+                Value::Insert(ls) => ls.iter().position(clears),
+                other => clears(other).then_some(0),
+            };
+            if let Some(at) = at {
+                let holders = self.group_holders(to, Some(parent_tp));
+                let resets = self.group_sibling_resets(&holders);
+                let mut ls = match std::mem::replace(code, Value::Null) {
+                    Value::Insert(ls) => ls,
+                    other => vec![other],
+                };
+                ls.splice(at..at, resets);
+                *code = Value::Insert(ls);
+                already_reset = true;
+            }
+        }
         if !wrote {
             return;
         }
@@ -5668,9 +5740,12 @@ use a separate collection or add after the loop"
         {
             #[allow(clippy::cast_possible_wrap)]
             let absent = crate::keys::DbRef::ABSENT_REC as i32;
-            let keyed = crate::parser::vectors::is_keyed(self.vars.tp(r));
-            if keyed {
-                let kt = self.vars.tp(r).clone();
+            let slot = match self.vars.tp(r).base() {
+                Type::RefVar(inner) => inner.as_ref().clone(),
+                _ => self.vars.tp(r).clone(),
+            };
+            if crate::parser::vectors::is_keyed(&slot) {
+                let kt = slot;
                 if let Some(kt) = self.keyed_known_type(&kt) {
                     let clear =
                         self.cl("OpClearKeyed", &[Value::Var(r), Value::Int(i32::from(kt))]);
@@ -5711,16 +5786,32 @@ use a separate collection or add after the loop"
         tp
     }
 
-    /// Is `code` the bind `r = null` of a nullable COLLECTION local that is not an argument
-    /// nor this variable's first bind — the shape the @C118 rewrite above replaces?
-    /// `Some(true)` when `r` is a `&`-linked vector, `Some(false)` otherwise, `None` when the
-    /// shape does not apply.
+    /// Is `code` the bind `r = null` of a nullable COLLECTION local, or of a `&` link or
+    /// parameter that names one, and not this variable's first bind — the shape the @C118
+    /// rewrite above replaces?  `Some(true)` when `r` shares its slot with another name (a
+    /// `&`-linked vector, a `&` link), `Some(false)` otherwise, `None` when the shape does not
+    /// apply.
     fn nulls_a_backed_collection_local(&self, code: &Value, r: u16) -> Option<bool> {
-        if self.first_pass
-            || r == u16::MAX
-            || self.vars.is_argument(r)
-            || !matches!(self.vars.tp(r), Type::Optional(_))
-            || !crate::parser::vectors::is_collection(self.vars.tp(r))
+        if self.first_pass || r == u16::MAX {
+            return None;
+        }
+        // `@FR-B-Ref-Uniform` — a `&` parameter or link names its caller's slot, so the null is
+        // written into that slot; the sentinel re-pointed the caller's name, whose store was
+        // then released twice, and a field handed over kept its old list.
+        // `LOFT_NO_LINK_NULL_IN_PLACE=1` writes the sentinel, as before.
+        let through_link = matches!(self.vars.tp(r).base(), Type::RefVar(_));
+        if through_link
+            && crate::env_once!(std::env::var_os("LOFT_NO_LINK_NULL_IN_PLACE").is_some())
+        {
+            return None;
+        }
+        let slot = match self.vars.tp(r).base() {
+            Type::RefVar(inner) => inner.as_ref(),
+            _ => self.vars.tp(r),
+        };
+        if (self.vars.is_argument(r) && !through_link)
+            || !matches!(slot, Type::Optional(_))
+            || !crate::parser::vectors::is_collection(slot)
         {
             return None;
         }
@@ -5735,8 +5826,10 @@ use a separate collection or add after the loop"
             return None;
         }
         Some(
-            self.amp_vector_locals
-                .contains(&(self.context, name.to_string())),
+            through_link
+                || self
+                    .amp_vector_locals
+                    .contains(&(self.context, name.to_string())),
         )
     }
 
@@ -6649,6 +6742,12 @@ use a separate collection or add after the loop"
         {
             self.name_rebound_record(*v, code, &mut s_type);
         }
+        if op == "+="
+            && self.first_pass
+            && let Value::Var(v) = to.unspan()
+        {
+            *self.collection_binds.entry((self.context, *v)).or_insert(0) += 1;
+        }
         // `@FR-Cap-Own` — note whether this assignment to a sandboxed local is a struct literal
         // built into it (`Parser::sandbox_built`); one other assignment anywhere in the body
         // makes the local's provenance unknown.
@@ -7020,11 +7119,16 @@ use a separate collection or add after the loop"
             // That is exactly what a MATERIALISED binding cannot promise — the
             // write, spelled against the field, could not follow the copy — so the two halves
             // had to land together or not at all.
-            if let Some(parent) = self.field_read_parent_type(code) {
+            if let Some(held) = self.hold_group_record(code, amp_source, var_nr) {
+                self.pending_link_slot.push(held);
+            } else if let Some(parent) = self.field_read_parent_type(code) {
                 self.vars
                     .mv_field_origin
                     .insert(var_nr, (code.clone(), parent));
+            } else {
+                self.vars.mv_field_origin.remove(&var_nr);
             }
+            self.note_link_bind(var_nr);
         }
         // The share aliases element writes and appends, but a WHOLE-VALUE write
         // (`pe = [2, 2]`) would mint a fresh store and re-point `pe` at it, leaving the
@@ -9432,10 +9536,7 @@ use a separate collection or add after the loop"
             if self.keyed_place(var_nr, f_type)
                 && let Some(kt) = self.keyed_type_id(place_type(f_type))
             {
-                let clear = self.cl(
-                    "OpClearKeyed",
-                    &[Value::Var(var_nr), Value::Int(i32::from(kt))],
-                );
+                let clear = self.keyed_place_clear(var_nr, kt);
                 if matches!(f_type, Type::Optional(_)) {
                     let reset = self.cl(
                         "OpSetInt4",
@@ -9753,10 +9854,7 @@ use a separate collection or add after the loop"
             // store the local now names (`1324-a-reassigned-capture-suppresses-the-store-the-
             // record-holds`); ordered mint-then-clear so the clear lands on the FRESH store.
             let clear = if self.keyed_place(var_nr, f_type) {
-                let clear = self.cl(
-                    "OpClearKeyed",
-                    &[Value::Var(var_nr), Value::Int(i32::from(kt))],
-                );
+                let clear = self.keyed_place_clear(var_nr, kt);
                 if matches!(f_type, Type::Optional(_)) {
                     let reset = self.cl(
                         "OpSetInt4",
@@ -9814,6 +9912,23 @@ use a separate collection or add after the loop"
             if matches!(code.unspan(), Value::Var(rhs) if *rhs == var_nr) {
                 *code = Value::Insert(Vec::new());
                 return Type::Void;
+            }
+            // `@FR-Col-Group` — through a `&` link to a member of a linked group: as the same
+            // write to the field itself, which reaches the other members.
+            if self.vars.is_amp_container_link(var_nr)
+                && let Some((origin, record)) = self.resolved_group_write(var_nr)
+            {
+                #[cfg(not(feature = "wasm"))]
+                let frees = self.call_gives_away_its_store(code);
+                #[cfg(feature = "wasm")]
+                let frees = false;
+                let tp_val = i32::from(kt) | if frees { 0x8000 } else { 0 };
+                if let Some(ops) =
+                    self.keyed_field_replace(&origin, &record, kt, tp_val, code, &s_type)
+                {
+                    *code = ops;
+                    return Type::Void;
+                }
             }
             // 0x8000 high bit frees the source store after the deep copy when
             // the RHS is a fresh-storage call (`s = build()`), matching
@@ -11330,7 +11445,7 @@ use a separate collection or add after the loop"
         let mut elem_tp = elem.clone();
         if let Some((syn, pointer)) = self.tagged_pointer_type(elem) {
             read = self.emit_nullable_slot_read(syn, read, elem);
-            elem_tp = pointer;
+            elem_tp = Self::slot_view_type(&read, pointer);
         }
         (read, elem_tp)
     }
@@ -15685,6 +15800,9 @@ use a separate collection or add after the loop"
             *code = Value::Insert(Vec::new());
             return true;
         }
+        let fill = Self::vector_fill_op(
+            Self::nullable_place(f_type) || Self::nullable_place(self.vars.tp(var_nr)),
+        );
         let clear = self.cl("OpClearVector", &[Value::Var(var_nr)]);
         // The clear runs BEFORE the copy, so a right-hand side that reads `v` must be
         // materialised into its own store first.  Only a dep-free (owned) variable is
@@ -15699,7 +15817,7 @@ use a separate collection or add after the loop"
         );
         if owned_var_rhs {
             let append = self.cl(
-                "OpAppendVector",
+                fill,
                 &[Value::Var(var_nr), code.clone(), Value::Int(rec_tp)],
             );
             *code = Value::Insert(vec![clear, append]);
@@ -15710,17 +15828,34 @@ use a separate collection or add after the loop"
         let tmp = self.create_unique("_refvec_rhs", &dep_free_tp);
         self.vars.defined(tmp);
         let mut ls = self.vector_db(&dep_free_tp.content(), tmp);
-        ls.push(self.cl(
-            "OpAppendVector",
-            &[Value::Var(tmp), rhs_saved, Value::Int(rec_tp)],
-        ));
+        ls.push(self.cl(fill, &[Value::Var(tmp), rhs_saved, Value::Int(rec_tp)]));
         ls.push(clear);
         ls.push(self.cl(
-            "OpAppendVector",
+            fill,
             &[Value::Var(var_nr), Value::Var(tmp), Value::Int(rec_tp)],
         ));
         *code = Value::Insert(ls);
         true
+    }
+
+    /// The operator that fills a vector place just cleared.  A nullable place may be given an
+    /// absent value (`@FR-B-Ref-Write`): the replace carries the absence into the slot, where an
+    /// append to the cleared place leaves an empty vector.
+    fn vector_fill_op(nullable: bool) -> &'static str {
+        if nullable {
+            "OpReplaceVector"
+        } else {
+            "OpAppendVector"
+        }
+    }
+
+    /// Is the place `tp` names nullable — a `τ?`, or a `&` link to one?
+    pub(crate) fn nullable_place(tp: &Type) -> bool {
+        match tp {
+            Type::Optional(_) => true,
+            Type::RefVar(inner) => Self::nullable_place(inner),
+            _ => false,
+        }
     }
 
     /// loft#1540 — mark `view` value-const when `source` READS it out of a value-const place,

@@ -71,13 +71,28 @@ fn fresh_field_copy(ops: Ops, stmt: ir::Node, target: integer) -> boolean {
   r.v == target && !r.whole && (raw! & COPY_FRESH_DEST) == 0
 }
 
+// The one statement the absent arm of an `If` holds, lines aside (`single_op`); `NdNull` for any
+// other statement, the arm itself where it holds more.
+fn absent_op(stmt: ir::Node) -> ir::Node {
+  arm = match scope_fn::unspan(stmt) { NdIf { f } => f, _ => return ir::NdNull };
+  match scope_fn::unspan(arm) {
+    NdBlock { block } => {
+      held = [for o in block[0]!.operators if !(scope_fn::unspan(o) is NdLine) { o }];
+      if len(held) == 1 { held[0]! } else { arm }
+    },
+    _ => arm
+  }
+}
+
 // `collect_fresh_fields`: the positions in `stmts` of the record copies into fields of the
 // element `target` that the mint at `at - 1` builds — every statement up to the
 // `OpFinishRecord` that closes the element.
 fn collect_fresh_fields(ops: Ops, stmts: vector<ir::Node>, at: integer, target: integer, out: vector<boolean>) {
   for k in at..len(stmts) {
     s = stmts[k]!;
-    if fresh_field_copy(ops, s, target) {
+    if fresh_field_copy(ops, s, target) || fresh_field_copy(ops, absent_op(s), target) {
+      // (The second is `@FR-R-ValueRecord`'s copy out of a nullable value record into a field of
+      // the element: its absent arm is a record copy into that field, as fresh as a bare one.)
       out[k] = true;
     } else if ir_pass_tree::is_call(s, ops.finish_record) {
       fa = ir_pass_tree::args_of(s);
@@ -88,7 +103,8 @@ fn collect_fresh_fields(ops: Ops, stmts: vector<ir::Node>, at: integer, target: 
   }
 }
 
-// `flag_fresh` on one statement: the copy's raw type, where it is an `Int` itself, flagged.
+// `flag_fresh` on one statement: the copy's raw type, where it is an `Int` itself, flagged — the
+// copy an absent arm holds where the statement is an `If`.
 fn flag(n: ir::Node) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: flag(inner) },
@@ -102,6 +118,8 @@ fn flag(n: ir::Node) -> ir::Node {
         _ => n
       }
     },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: t, f: flag(f) },
+    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, [for o in block[0]!.operators { if (scope_fn::unspan(o) is NdLine) { o } else { flag(o) } }])] },
     _ => n
   }
 }

@@ -96,4 +96,4 @@ registered	loft#1769	The port keeps the refusal where the Rust names an unimport
 registered	loft#1519	Cited by the Rust unit tests of a vector wrapper's naming (`vector_wrapper_is_per_element_def_not_per_spelling`); the port has no unit tests.
 registered	loft#956	Cited by a Rust unit test of a keyed collection's diagnostic spelling; the port has no unit tests.
 registered	loft#1411	the port sizes an element through a `&` in the closure file's `type_elm`, which peels the `&`	selfhost/src/el_ex_closure.loft
-registered	@PLN253	the per-file build has no port yet: a cycle member built alone is part of it (@PLN249 B11)
+registered	@PLN253	the port owes it: the borrows the body sweep gave a return (`Data::swept_borrows`, step 3f); the orders and the pinned classes are `el_ir::vars_by_use` and `own::pin_return_classes`
