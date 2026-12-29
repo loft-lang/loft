@@ -2040,13 +2040,9 @@ pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -
         items += [el_ir::v_block([el::cl(e, "OpGetInt4", [r, mpos]), el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(ta.typedef[0]), "fn_ref_field_read")];
       },
       TyVector { inner: mvin } => {
-        if !(ta.typedef[0] is TyOptional) {
-          mvkt = el_schema::vector_type(e, el_schema::content_type(e, mvin));
-          items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mvkt }])];
-        } else {
-          el::refuse(e, "a tuple field with a member that is no plain scalar or text");
-          return null;
-        }
+        // (An absent list is the null its place holds, so a `τ?` is read as its own type is.)
+        mvkt = el_schema::vector_type(e, el_schema::content_type(e, mvin));
+        items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mvkt }])];
       },
       TyTuple { elems: sub_e } => {
         sub_td = el_types::tuple_def_of(e, [for sm in sub_e { el_types::without_deps(sm) }]);

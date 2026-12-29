@@ -202,7 +202,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     if boxed_tagged && !e.first_pass {
       _ = el_vars::work_ref_p2(vars, el_types::with_deps(el_types::base(x.tp), []));
     }
-    if field_member && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(el_vars::tp(vars, place_root(e, el_ir::unspan(x.code))) is TyRefVar) && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
+    if field_member && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(el_vars::tp(vars, place_root(e, el_ir::unspan(x.code))) is TyRefVar) && (el_types::base(x.tp) is TyVector || (!(x.tp is TyOptional) && (x.tp is TyReference || keyed_kind(x.tp)))) {
       items += [x.code];
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [place_root(e, el_ir::unspan(x.code))])];
       continue;
@@ -210,13 +210,13 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     xb = el_types::base(x.tp);
     want_ptr = n#index < len(want_elems) && (el_types::base(want_elems[n#index]!) is TyReference) && el_types::deps(el_types::base(want_elems[n#index]!)).contains(el_types::MARKER);
     is_ptr_ref = (xb is TyReference && el_types::deps(xb).contains(el_types::MARKER)) || want_ptr;
-    copyable_local = !is_ptr_ref && (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || (!(x.tp is TyOptional) && xb is TyVector) || (xb is TyTuple && len([for tm in (match xb { TyTuple { elems: te } => te, _ => [] }) if !is_scalar(el_types::base(tm)) { 1 }]) > 0));
+    copyable_local = !is_ptr_ref && (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || xb is TyVector || (xb is TyTuple && len([for tm in (match xb { TyTuple { elems: te } => te, _ => [] }) if !is_scalar(el_types::base(tm)) { 1 }]) > 0));
     local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, NdBlock { block: tgb } => tgb[0].name == "tuple_tmp", _ => false };
     rec_d = match xb { TyReference { n: rdn } => rdn, TyEnum { n: edn, is_ref: er } => if er { edn } else { -1 }, _ => -1 };
     comp_copy_ok = !el_types::type_owns(e, x.tp, []) && (rec_d < 0 || !el_types::owns_droppable(e, rec_d, []) || leases_whole_type(e, x.tp));
     // (A tuple literal's own members were copied where it was built.)
     comp_place = comp_copy_ok && !(el_ir::unspan(x.code) is NdVar) && !(el_ir::unspan(x.code) is NdTuple) && !field_member && !child_member && !local_tup_get && compound_answers_place(e, vars, x.code);
-    if (!in_boxed_tail || (!(x.tp is TyOptional) && xb is TyVector) || xb is TyTuple) && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
+    if (!in_boxed_tail || xb is TyVector || xb is TyTuple) && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
       copy_idxs += [len(items)];
       items += [x.code];
       tps += [x.tp];
@@ -2295,8 +2295,9 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     return ex(el_ir::v_block(kops, owned_kt, "tuple_member_copy"), owned_kt);
   }
   match xb {
-    TyVector { inner } => if !is_opt {
-      vt = ir::TyVector { inner: inner, dep: [] };
+    TyVector { inner } => {
+      dvt = ir::TyVector { inner: inner, dep: [] };
+      vt = if is_opt { ir::TyOptional { inner: dvt } } else { dvt };
       tc = el_vars::create_unique(vars, "tupcopy", vt);
       if e.first_pass {
         return ex(ir::NdNull, el_types::with_deps(vt, [tc]));
@@ -2308,7 +2309,13 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
         return null;
       }
       ops = el_ex_literal::literal_store(e, vars, tc, rows!);
-      ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: tc }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
+      // A copy of an absent list is absent (`@FR-L-Null`): the replace carries the null and
+      // reads the source once.
+      if is_opt {
+        ops += [el::cl(e, "OpReplaceVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
+      } else {
+        ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: tc }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
+      }
       t = el_types::with_deps(vt, [tc]);
       return ex(el_ir::v_block(ops, t, "tuple_member_copy"), t);
     },

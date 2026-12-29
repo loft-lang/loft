@@ -1137,6 +1137,11 @@ record of `m` twice, in a plain function and in a generic one, for a record, a l
 index.  Where another variant kept a list at the same place and a number behind it, the write changed that
 number, or the program crashed (loft#3405).
 
+**A list that may be absent is copied into a tuple.**  `t = (1, p.ys)` with `ys: vector<T>?` held the
+list of `p` itself, and so did a tuple bound out of a record (`t = h.p`): an append to one side showed
+in the other, with nothing said.  Each has its own list now, as with a dense list, and an absent list
+stays absent (loft#3407).  `t = (1, mk().ys)` released the record of the call twice (loft#3263).
+
 **A nullable list returned out of a local record keeps its own values.**  A function answering
 `vector<T>?` that ended early in `return r.ys;`, with `r` a record of its own and `ys: vector<T>?`,
 handed out a view into the record it had just released; the next record the caller made could take
