@@ -1,0 +1,157 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what loft says about a program, to the letter: every message with its line and column, what the
+// program writes and its exit code, by the loft a test runs on.  The tests are `selfhost/tests/said*_test.loft`.
+//
+// `said/<name>.txt` holds the programs.  A case is `=== <name>`, the program, and then `--- run <code>` or
+// `--- check <code>` with everything that is said below it, up to the next `=== `.  `run` is
+// `loft --errors=compact <program>`; `check` is that with `--check`, for a program that is refused; `native` is
+// that with `--native`; and `both` says it interpreted and compiled.
+// More words on that line are for the run: `NAME=value` its environment, `--option` before the program.
+//
+// A place written `3:52|17` is said at either column.  The loft written in Rust names the place its reader had
+// come to, which is often behind the fault; the loft written in loft names the fault.
+//
+// `said/owed.txt` holds the cases the loft written in loft still answers otherwise, with the answer they are
+// owed; no test runs it, and it goes when it is empty (PORT_WORK, Part 10).
+
+use process;
+
+struct Case { name: text, how: text, code: integer, more: vector<text>, program: text, want: text }
+
+// One run of a case: its number and the words before the program.
+struct Go { at: integer, words: vector<text> }
+
+fn runs_of(how: text) -> vector<vector<text>> {
+  match how {
+    "check" => [["--check"]],
+    "native" => [["--native"]],
+    "both" => [["--interpret"], ["--native"]],
+    _ => [[]],
+  }
+}
+
+// The kind of the line that ends a program, "" for any other line.
+fn kind_of(line: text) -> text {
+  for k in ["run", "check", "native", "both"] { if line.starts_with("--- {k} ") { return k; } }
+  ""
+}
+
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn cases_of(name: text) -> vector<Case> {
+  dir = "said";
+  for at in ["selfhost/tests/said", "tests/said"] { if exists(at) { dir = at; } }
+  cases: vector<Case> = [];
+  now = Case { name: "", how: "", code: 0, more: [], program: "", want: "" };
+  below = false;
+  lines = (file("{dir}/{name}.txt").content() ?? "").split('\n');
+  // The file ends in a line end, behind which no line follows.
+  if len(lines) > 0 && lines[len(lines) - 1] == "" { lines.remove(len(lines) - 1); }
+  for line in lines {
+    if line.starts_with("=== ") {
+      if now.name != "" { cases += [now]; }
+      now = Case { name: line[4..], how: "", code: 0, more: [], program: "", want: "" };
+      below = false;
+    } else if !below && kind_of(line) != "" {
+      now.how = kind_of(line);
+      words = line.split(' ');
+      now.code = (words[2] ?? "") as integer? ?? -1;
+      for w in words { if w#index > 2 { now.more += [w]; } }
+      below = true;
+    } else if below {
+      now.want += "{line}\n";
+    } else if now.name != "" {
+      now.program += "{line}\n";
+    }
+  }
+  if now.name != "" { cases += [now]; }
+  cases
+}
+
+// The folder with all that is in it: a program run there leaves its log and its build.
+fn clear_dir(d: text) {
+  for f in file(d).files() { if f.format == Format.Directory { clear_dir(f.path); } else { _ = delete(f.path); } }
+  _ = delete(d);
+}
+
+// Is `got` the line `want`, at the one column or at the other?
+fn same_line(got: text, want: text) -> boolean {
+  if got == want { return true; }
+  bar = want.rfind("|") ?? -1;
+  if bar < 0 { return false; }
+  first = want[0..bar];
+  colon = first.rfind(":") ?? -1;
+  got == first || got == "{first[0..colon + 1]}{want[bar + 1..]}"
+}
+
+fn same(got: text, want: text) -> boolean {
+  if got == want { return true; }
+  a = got.split('\n');
+  b = want.split('\n');
+  if len(a) != len(b) { return false; }
+  for line in a { if !same_line(line, b[line#index]!) { return false; } }
+  true
+}
+
+// As many at a time as there are places: each is started, and then each is read.
+PLACES = 8;
+
+// On Windows a program takes a second to start, and what is said there is said by the same text: every
+// eighth case is run there, and all of them everywhere else.
+WINDOWS_STEP = 8;
+
+pub fn holds(name: text, least: integer) {
+  cases = cases_of(name);
+  assert(len(cases) >= least, "{name} has {len(cases)} cases, not {least}");
+  d = "{temp_dir() ?? "."}/loft-said-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  wrong = "";
+  many = 0;
+  all: vector<Go> = [];
+  step = if beside().ends_with(".exe") { WINDOWS_STEP } else { 1 };
+  for c in cases { if c#index % step == 0 { for w in runs_of(c.how) { all += [Go { at: c#index, words: w }]; } } }
+  from = 0;
+  #ends "from grows by PLACES in each round"
+  while from < len(all) {
+    open: vector<process::Lines> = [];
+    for g in all[from..min(from + PLACES, len(all))] {
+      c = cases[g.at]!;
+      at = "{d}/{c.name}.loft";
+      // (Its other run may be reading it.)
+      if !exists(at) { _ = file(at).write(c.program); }
+      run: process::Command = "{process::path(beside())}";
+      env = [for w in c.more if !w.starts_with("-") { w }];
+      if len(env) > 0 { run.argv = ["env"] + env + run.argv; }
+      for w in g.words + [for w in c.more if w.starts_with("-") { w }] + ["--errors=compact"] { run.argv += [w]; }
+      run.argv += [at];
+      open += [run.lines()];
+    }
+    for p in open {
+      g = all[from + p#index]!;
+      c = cases[g.at]!;
+      got = "";
+      #ends "the program's output ends when it does"
+      while true {
+        l = p.read_line();
+        if l == null { break; }
+        got += "{l}\n";
+      }
+      r = p.done();
+      got = "{got}{r.stderr}".replace("{d}/", "");
+      if !same(got, c.want) || r.code != c.code {
+        many += 1;
+        if many <= 5 { wrong += "\n== {c.name} {g.words.join(" ")}: exit {r.code}, not {c.code}\nsaid:\n{got}not:\n{c.want}"; }
+      }
+    }
+    from += PLACES;
+  }
+  clear_dir(d);
+  assert(many == 0, "{many} of the {len(cases)} of {name} differ{wrong}");
+}

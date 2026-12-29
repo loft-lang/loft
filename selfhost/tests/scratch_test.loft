@@ -10,9 +10,12 @@ use process;
 use crt;
 use scratch;
 
-// (4294967294 is past every process id; 1 runs, and may not be signalled by a user.)
+// A process that is always there and is another's: the first one, on Windows the system's own.
+fn first_pid() -> integer { if crt::windows() { 4 } else { 1 } }
+
+// (4294967294 is past every process id; the first one runs, and may not be signalled by a user.)
 fn test_a_process_runs_or_does_not_and_a_group_is_never_asked() {
-  assert(crt::pid_alive(crt::own_pid()) && crt::pid_alive(1), "this process and the first");
+  assert(crt::pid_alive(crt::own_pid()) && crt::pid_alive(first_pid()), "this process and the first");
   for no in [0, -1, -crt::own_pid(), 4294967294, 99999999999] { assert(!crt::pid_alive(no), "{no}"); }
 }
 
@@ -29,7 +32,7 @@ fn test_only_what_a_dead_process_left_is_dropped() {
   _ = mkdir_all("{d}/loft-made-armed-17-4294967294/deep");
   _ = file("{d}/loft-made-armed-17-4294967294/deep/t.c").write("left");
   _ = file("{d}/loft-made-serve-17-4294967294.out").write("left");
-  kept = ["loft-made-armed-17-{crt::own_pid()}", "loft-made-serve-17-1.out", "loft-made-probe_4294967294.c", "loft_native_4294967294.rs", "theirs-17-4294967294"];
+  kept = ["loft-made-armed-17-{crt::own_pid()}", "loft-made-serve-17-{first_pid()}.out", "loft-made-probe_4294967294.c", "loft_native_4294967294.rs", "theirs-17-4294967294"];
   for k in kept { _ = file("{d}/{k}").write("mine"); }
   // What a link points at is another's, also where the link itself is dropped.
   _ = mkdir_all("{d}/other");

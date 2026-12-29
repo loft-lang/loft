@@ -5752,6 +5752,31 @@ void loft_crt_unset_env(const char *name, int64_t nlen) {
     loft_crt_no_typed_keyed_on = -1;
 }
 
+#if defined(_WIN32)
+/* `arg` as a started program's C library reads it back from the one command line Windows has: `_spawnvp`
+ * only joins its words with spaces.  Quoted when empty or holding a blank, a quote escaped, the
+ * backslashes before one doubled (`loft_win_quote`). */
+static char *loft_crt_quoted(const char *arg) {
+    char *out = (char *) malloc(2 * strlen(arg) + 3), *o = out;
+    if (!out) return 0;
+    int quote = !*arg || strpbrk(arg, " \t") != 0;
+    size_t slashes = 0;
+    if (quote) *o++ = '"';
+    for (const char *p = arg; *p; p++) {
+        if (*p == '"')
+            for (size_t i = 0; i <= slashes; i++) *o++ = '\\';
+        slashes = *p == '\\' ? slashes + 1 : 0;
+        *o++ = *p;
+    }
+    if (quote) {
+        for (size_t i = 0; i < slashes; i++) *o++ = '\\';
+        *o++ = '"';
+    }
+    *o = 0;
+    return out;
+}
+#endif
+
 /* `Tree::Foreground`: the program `words` names — each word ended by a NUL — with this one's input,
  * output, terminal and process group, so it reads what is typed and shows what it writes as it
  * writes it.  Its exit code, 256 and the signal that ended it, 124 when it was still there after
@@ -5766,7 +5791,12 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
     for (int i = 0; i < n; i++, w += strlen(w) + 1) argv[i] = (char *) w;
     fflush(0);
 #if defined(_WIN32)
-    HANDLE h = (HANDLE) _spawnvp(_P_NOWAIT, argv[0], (const char *const *) argv);
+    char **line = (char **) calloc((size_t) n + 1, sizeof *line);
+    int made = line != 0;
+    for (int i = 0; made && i < n; i++) made = (line[i] = loft_crt_quoted(argv[i])) != 0;
+    HANDLE h = made ? (HANDLE) _spawnvp(_P_NOWAIT, argv[0], (const char *const *) line) : (HANDLE) -1;
+    for (int i = 0; line && i < n; i++) free(line[i]);
+    free(line);
     free(argv);
     if (h == (HANDLE) -1) return -1;
     DWORD code = 124;
