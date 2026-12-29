@@ -569,7 +569,7 @@ fn run_pure_closed(closed_path: text, prog_path: text, user_args: vector<text>) 
     dbg_st = bgen_image::stream_debug(b!, img.natives, true);
     debug_log::run_def_logged(b!, img, dbg_st, s, img.main, "main", log_cfg, false)
   } else {
-    ran = fill_run::run_main(img, s);
+    ran = fill_run::run_main(b!, img, s);
     if !ran || s.fault != "" {
       fill_run::release_halted_frames(b!, s);
     }
@@ -637,7 +637,7 @@ fn run_legacy(run_path: text, closed_path: text) {
   live_before = crt::live_stores();
   texts_before = crt::live_texts();
   fill_run::install_overrides(b!, s);
-  ok = fill_run::run_main(img!, s);
+  ok = fill_run::run_main(b!, img!, s);
   if !ok || s.fault != "" {
     fill_run::release_halted_frames(b!, s);
   }

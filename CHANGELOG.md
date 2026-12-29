@@ -1090,6 +1090,13 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**Two packages with an enum and a method of the same names each answer their own values.**  With
+`use shapes_a::*; use shapes_b::*;`, each with a `Shape` and an `area` per variant, `b.area(5)` on a value of
+the second package never ended.  It answered in 2026.12.0 (loft#3424).
+
+**A package's variant method can be called as a function.**  `area(a, 5)` is found where `a.area(5)` is, on a
+value of a package's enum.  A program with its own `area` for that enum keeps it (loft#3422).
+
 **A struct written over one that holds a closure releases what that closure captured.**  In a loop,
 `s.h = H { f: fn(q: integer) -> integer { x[0]! + q } }` kept the list `x` of every pass but the last in memory
 until the program ended; 2026.12.0 did not (loft#3420).  A struct made in the outer of two loops, whose closure the
