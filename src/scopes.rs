@@ -99,7 +99,8 @@ pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
 mod capture_keep;
 pub(crate) use capture_keep::{
-    after_keep, enabled as keeps_captures, kept_capture, rewrite_program as keep_captures,
+    TEXT_CELL, after_keep, enabled as keeps_captures, kept_capture,
+    rewrite_program as keep_captures,
 };
 mod closure_keep;
 mod confinement;

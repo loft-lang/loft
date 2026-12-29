@@ -13678,6 +13678,9 @@ use a separate collection or add after the loop"
                     && let Some(read) = self.text_payload_views.get(&(self.context, *v)).cloned()
                     && let Value::Call(_, read_args) = &read
                 {
+                    // The place the write goes to where only one branch gave the field a new
+                    // value (`scopes::capture_keep`, loft#3132).
+                    self.ensure_cell_struct(crate::scopes::TEXT_CELL, &Type::Text(Deps::none()));
                     // Marked, so the scope pass can drop it where `(B-View)` materialises the
                     // binding — the subject disturbed while the binding is still used — and
                     // tell it from an author's own `e.v = v`, which is the same op (loft#1665).

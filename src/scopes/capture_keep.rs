@@ -21,7 +21,9 @@
 //!
 //! A `text` payload's capture holds its characters already, and each write to it is written back
 //! into the subject (`Function::text_payload_views`).  A write reached after the place got its
-//! new value loses that write back; the ones in front of it keep theirs.
+//! new value loses that write back; the ones in front of it keep theirs.  Where only some paths
+//! gave the place its new value, the write back goes through a view of the text's slot, which
+//! those paths point at a cell of its own ([`write_through_places`]).
 use super::disturbance::{
     Disturbance, disturbance_site, disturbance_via, report_materialised_view,
 };
@@ -32,6 +34,12 @@ use crate::variables::Function;
 
 /// The prefix of the local that holds a capture's copy.
 const KEEP: &str = "__keep_capture_";
+
+/// The prefix of the local that views the slot of a `text` capture.
+const PLACE: &str = "__text_place_";
+
+/// The record of one text a view of a slot is pointed at once the slot has another value.
+pub(crate) const TEXT_CELL: &str = "__cell_text";
 
 /// `LOFT_NO_CAPTURE_KEEP=1` leaves every capture a view of its place, copied at its bind where
 /// the store under it is released.
@@ -258,6 +266,8 @@ pub(super) struct CaptureKeeps {
     /// The statements that read a `text` capture where it may have ended: a write back among them
     /// is dropped.
     pub(super) past: Vec<*const Value>,
+    /// The ends of a `text` capture that a later statement reads where not every path ended it.
+    halves: Vec<(*const Value, u16)>,
     /// The appends spelled against the field a linked group's capture projects
     /// (`Function::group_write_views`), where the capture may have ended.
     pub(super) grouped: Vec<*const Value>,
@@ -285,11 +295,18 @@ impl CaptureKeeps {
 
     /// The `text` capture `v` is read; answers whether it may have ended.
     pub(super) fn read_text(&mut self, v: u16) -> bool {
-        let ended = self.ended.get(&v).is_some_and(|e| !e.at.is_empty());
-        if ended {
-            self.past.push(self.at);
+        let Some(e) = self.ended.get(&v).filter(|e| !e.at.is_empty()) else {
+            return false;
+        };
+        self.past.push(self.at);
+        if !e.always {
+            for &at in &e.at {
+                if !self.halves.contains(&(at, v)) {
+                    self.halves.push((at, v));
+                }
+            }
         }
-        ended
+        true
     }
 
     /// `v` is read; answers whether it may have ended.
@@ -429,6 +446,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
         }
     }
     for (d, mut found) in plans {
+        let mut plan = write_through_places(data, d, &found);
         if !found.past.is_empty() {
             let past = found.past.iter().copied().collect();
             let mut dropped = Vec::new();
@@ -442,8 +460,8 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
             respell_appends(&mut code, &found.grouped, vars, data);
             data.definitions[d as usize].code = code;
         }
-        if !found.confirmed.is_empty() {
-            write_keeps(data, database, d, found.confirmed);
+        if !found.confirmed.is_empty() || !plan.stmts.is_empty() {
+            write_keeps(data, database, d, found.confirmed, &mut plan);
         }
     }
 }
@@ -546,10 +564,11 @@ fn write_keeps(
     database: &mut crate::database::Stores,
     d: u32,
     mut found: Vec<(*const Value, u16)>,
+    planned: &mut Plan,
 ) {
     found.sort_by_key(|&(_, v)| v);
     let mut keeps: Vec<(u16, u16)> = Vec::new();
-    let mut plan: HashMap<*const Value, Vec<Value>> = HashMap::default();
+    let plan = &mut planned.stmts;
     for (at, v) in found {
         let k = if let Some(&(_, k)) = keeps.iter().find(|(c, _)| *c == v) {
             k
@@ -594,14 +613,166 @@ fn write_keeps(
         }
     }
     let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-    insert_before(&mut code, &plan);
+    insert_before(&mut code, plan);
     // Null from the entry, so the release at the end holds on every path.
     if let Value::Block(b) = code.unspan_mut() {
-        for (_, k) in keeps.into_iter().rev() {
+        for k in keeps
+            .into_iter()
+            .map(|(_, k)| k)
+            .chain(planned.nulls.drain(..))
+            .rev()
+        {
             b.operators.insert(0, v_set(k, Value::Null));
         }
     }
     data.definitions[d as usize].code = code;
+}
+
+/// The statements to write in front of the ones that need them, and the locals that are null from
+/// the entry of the body.
+#[derive(Default)]
+struct Plan {
+    stmts: HashMap<*const Value, Vec<Value>>,
+    nulls: Vec<u16>,
+}
+
+/// `@FR-P-Cap-View` — a `text` capture written where only SOME paths gave its place a new value:
+/// on the others the write is the subject's.  The write back goes through a view of the slot,
+/// taken where the capture is bound, and a statement that ends the capture first points that view
+/// at a cell of its own:
+///
+/// ```text
+/// match e { A { t } => { if c { e = B; }  t += "y"; }, … }
+///
+///   __text_place_1 = <the slot of e.t>;  t = e.t
+///   if c { __text_place_1 = <a cell>;  e = B; }
+///   t += "y";  __text_place_1 = t
+/// ```
+///
+/// `LOFT_NO_TEXT_CAPTURE_PLACE=1` drops the write back on every path.
+fn write_through_places(data: &mut Data, d: u32, found: &CaptureKeeps) -> Plan {
+    let mut plan = Plan::default();
+    let cell = data.made_nr(TEXT_CELL);
+    if found.halves.is_empty()
+        || cell == u32::MAX
+        || crate::env_once!(crate::keys::env_set("LOFT_NO_TEXT_CAPTURE_PLACE"))
+    {
+        return plan;
+    }
+    let row = Value::Int(i32::from(data.def(cell).known_type()));
+    let get_field = data.def_nr("OpGetField");
+    let get_text = data.def_nr("OpGetText");
+    let past: HashSet<*const Value> = found.past.iter().copied().collect();
+    let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+    let mut captures: Vec<u16> = found.halves.iter().map(|&(_, v)| v).collect();
+    captures.sort_unstable();
+    captures.dedup();
+    for v in captures {
+        let mut binds = Vec::new();
+        text_binds(&code, v, get_text, &mut binds);
+        let count = {
+            let mut n = 0;
+            code.walk(&mut |s| n += usize::from(binds_text(s, v, get_text).is_some()));
+            n
+        };
+        // Only where each bind of the capture is a statement the view can stand in front of.
+        if binds.is_empty() || binds.len() != count {
+            continue;
+        }
+        let vars = &mut data.definitions[d as usize].variables;
+        let mut deps = Vec::new();
+        for (_, args) in &binds {
+            args[0].walk(&mut |n| {
+                if let Value::Var(x) = n
+                    && !deps.contains(x)
+                {
+                    deps.push(*x);
+                }
+            });
+        }
+        let own = Type::Reference(cell, crate::data::Deps::none());
+        let spare = vars.add_temp_var(&format!("{KEEP}{}", vars.count()), &own);
+        let mut viewed = own.depending(spare);
+        for x in deps {
+            viewed = viewed.depending(x);
+        }
+        let place = vars.add_temp_var(&format!("{PLACE}{}", vars.count()), &viewed);
+        vars.set_skip_free(place);
+        plan.nulls.push(spare);
+        for (at, args) in binds {
+            let slot = vec![args[0].clone(), args[1].clone(), row.clone()];
+            plan.stmts
+                .entry(at)
+                .or_default()
+                .push(v_set(place, Value::Call(get_field, slot)));
+        }
+        for &(at, _) in found.halves.iter().filter(|&&(_, c)| c == v) {
+            let made = vec![Value::Var(spare), row.clone()];
+            let slot = vec![Value::Var(spare), Value::Int(0), row.clone()];
+            plan.stmts.entry(at).or_default().extend([
+                Value::Call(data.def_nr("OpDatabase"), made),
+                Value::Call(
+                    data.def_nr("OpSetText"),
+                    vec![Value::Var(spare), Value::Int(0), Value::Text(String::new())],
+                ),
+                v_set(place, Value::Call(get_field, slot)),
+            ]);
+        }
+        write_back_to(&mut code, v, place, &past);
+    }
+    data.definitions[d as usize].code = code;
+    plan
+}
+
+/// The arguments of the `OpGetText` that `node` binds the capture `v` to.
+fn binds_text(node: &Value, v: u16, get_text: u32) -> Option<&Vec<Value>> {
+    match node {
+        Value::Set(x, rhs) if *x == v => match rhs.unspan() {
+            Value::Call(g, args) if *g == get_text && args.len() == 2 => Some(args),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The binds of `v` in `code` that are statements of a block.
+fn text_binds(code: &Value, v: u16, get_text: u32, out: &mut Vec<(*const Value, Vec<Value>)>) {
+    if let Value::Block(b) | Value::Loop(b) = code {
+        for o in &b.operators {
+            if let Some(args) = binds_text(o.unspan(), v, get_text) {
+                out.push((std::ptr::from_ref(o), args.clone()));
+            }
+        }
+    }
+    if let Value::Insert(ops) = code {
+        for o in ops {
+            if let Some(args) = binds_text(o.unspan(), v, get_text) {
+                out.push((std::ptr::from_ref(o), args.clone()));
+            }
+        }
+    }
+    code.for_each_child(&mut |c| text_binds(c, v, get_text, out));
+}
+
+/// The write backs of `v` among the statements `past` go to the slot `place` views.  They are no
+/// [`drop_write_backs`]'s any more: the block's name says so.
+fn write_back_to(code: &mut Value, v: u16, place: u16, past: &HashSet<*const Value>) {
+    let here = std::ptr::from_ref(&*code);
+    if let Value::Block(b) = code
+        && b.name == "text_mirror"
+        && (past.contains(&here)
+            || b.operators
+                .iter()
+                .any(|o| past.contains(&std::ptr::from_ref(o))))
+        && super::scan::mirrored_binding(b) == Some(v)
+        && let [Value::Call(_, args)] = b.operators.as_mut_slice()
+    {
+        args[0] = Value::Var(place);
+        args[1] = Value::Int(0);
+        b.name = "text_place";
+        return;
+    }
+    code.for_each_child_mut(&mut |c| write_back_to(c, v, place, past));
 }
 
 /// Insert the statements of `plan` in front of the statement each names.

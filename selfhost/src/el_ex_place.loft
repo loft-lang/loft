@@ -13,6 +13,7 @@ use el;
 use el_ir;
 use fold;
 use el_vars;
+use el_cell;
 use el_rebind;
 use el_types;
 use el_schema;
@@ -4206,13 +4207,19 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
 // re-evaluable (`OpGetText(subj, off)` with no user call).
 pub fn text_payload_mirror(e: el::El, vars: el_vars::Vars, v: integer, assign_code: ir::Node) -> ir::Node {
   out = assign_code;
-  if !e.first_pass && v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyText && starts_with(el_vars::label(vars, v), "_mv_") {
+  if v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyText && starts_with(el_vars::label(vars, v), "_mv_") {
     for mvo in vars.mv_origins {
       if mvo == v {
         mread = el_ir::unspan(vars.mv_origin_reads[mvo#index] ?? ir::NdNull);
         match mread {
           NdCall { def_nr: md, args: ma } => {
             if el::def(e, md).name == "OpGetText" && len(ma) == 2 && !el_ex_into::any_user_call(e, [ma[0]!]) {
+              if e.first_pass {
+                // The place the write goes to where only one branch gave the field a new value
+                // (`scope_capture_keep::write_through_places`, loft#3132).
+                _ = el_cell::ensure_cell(e, ir::TyText, el::pos_at(e, e.at));
+                break;
+              }
               mirror = el_ir::v_block([el::cl(e, "OpSetText", [ma[0]!, ma[1]!, ir::NdVar { n: v }])], ir::TyVoid, "text_mirror");
               out = match assign_code {
                 NdInsert { items } => ir::NdInsert { items: items + [mirror] },
