@@ -20,7 +20,7 @@ use type_json;
 use scope_call_writes;
 use scope_fn;
 use opt_non_sentinel;
-use post_scope_dead_stores;
+use written_params;
 use program_layouts;
 use type_rows;
 
@@ -1143,7 +1143,7 @@ fn write_header_for_source(
     fact_lines += ["@holders {holders.join(" ")}"];
   }
   param_walks = [for kind in 0..3 { param_walk::new(kind) }];
-  written_memo: vector<post_scope_dead_stores::WrittenParamsMemo> = [];
+  written_memo: vector<written_params::WrittenParamsMemo> = [];
   mint_nothing: vector<text> = [];
   answers = own::new_state(own::ops_of(b));
   from_defs: vector<integer> = own_defs + stub_defs;

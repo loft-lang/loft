@@ -6,7 +6,7 @@
 
 use ir;
 use per_file;
-use post_scope_dead_stores;
+use written_params;
 use call_groups;
 use el_buffer_exits;
 use el_closure_flow;
@@ -250,8 +250,8 @@ pub fn compute_c_refuses(b: ir::Bundle, st: per_file::PlacedState) -> vector<tex
 
 // The `@writes` line of function `d`: the parameters it writes through, its callees' writes
 // included, in order (`headers::written_params`, `@FR-R-ValueRecord`'s pointer-passing fact).
-pub fn writes_of_fn(b: ir::Bundle, d: integer, memo: &vector<post_scope_dead_stores::WrittenParamsMemo>) -> vector<integer> {
-  ps = [for p in post_scope_dead_stores::callee_written_params(b, d, memo, []) { p }];
+pub fn writes_of_fn(b: ir::Bundle, d: integer, memo: &vector<written_params::WrittenParamsMemo>) -> vector<integer> {
+  ps = [for p in written_params::callee_written_params(b, d, memo, []) { p }];
   ps.sort();
   ps
 }
