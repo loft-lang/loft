@@ -1,0 +1,203 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3195 — `@FR-G-Mono`, `@FR-F-Ret`: a generic answers a part of a record of its own, and the answer is
+// a value the caller owns, read after the record is gone, as the same code written at one type
+// gives it.
+//
+// Axes this file MOVES:  how the part is answered (as the last expression, by `return`, early, by a name,
+//                        a name bound twice, an arm beside a parameter, a block, through a link, by
+//                        another generic that hands a part of its parameter back), the type bound (a
+//                        number, a text, a record, a vector, a `hash`).
+// Axes it HOLDS FIXED:   one type variable, the record a literal built in the generic.
+//
+// @falsified-at: 4f46e552e7 — by hand, on both backends.
+//   CHANNEL: value and crash — the part is read in a store already released.
+//   WITNESS: `named` at a record.
+// HOLDS: `T-Proj/3194-a-generic-answers-a-member-of-a-tuple-in-its-own-record`, a member of a tuple.
+//   ARMED: run under `LOFT_STRICT_STORES=1`, the two rounds of each form leave no store behind.
+
+struct R { a: integer, n: text }
+struct K { k: text, v: integer }
+struct D<T> { c: T, d: T }
+struct O<T> { c: T, d: T? }
+
+fn shown(h: hash<K[k]>) -> text { s = ""; for e in h { s += "{e.k} {e.v}"; } s }
+fn pick<T>(x: T, y: T) -> T { y }
+fn take<T>(b: D<T>) -> T { b.d }
+
+fn answered<T>(x: T, y: T) -> T { b = D { c: x, d: y }; b.d }
+fn returned<T>(x: T, y: T) -> T { b = D { c: x, d: y }; return b.d; }
+fn early<T>(x: T, y: T) -> T { for i in 0..3 { b = D { c: x, d: y }; if i == 1 { return b.d; } } x }
+fn named<T>(x: T, y: T) -> T { b = D { c: x, d: y }; m = b.d; m }
+fn named_twice<T>(x: T, y: T) -> T { b = D { c: x, d: y }; m = b.d; n = m; n }
+fn bound_again<T>(x: T, y: T) -> T { m = x; b = D { c: x, d: y }; if len("a") == 1 { m = b.d; } m }
+fn part_again<T>(x: T, y: T) -> T { b = D { c: x, d: y }; m = b.c; if len("a") == 1 { m = b.d; } m }
+fn beside_a_parameter<T>(x: T, y: T) -> T { b = D { c: x, d: y }; if len("a") == 2 { x } else { b.d } }
+fn the_parameter<T>(x: T, y: T) -> T { b = D { c: x, d: y }; if len("a") == 1 { y } else { b.c } }
+fn a_block_per_arm<T>(x: T, y: T) -> T {
+  if len("a") == 1 { b = D { c: x, d: y }; b.d } else { c = D { c: y, d: x }; c.d }
+}
+fn a_match_arm<T>(x: T, y: T) -> T { match len("a") { 1 => { b = D { c: x, d: y }; b.d }, _ => x } }
+fn in_a_field<T>(x: T, y: T) -> T { b = D { c: x, d: { q = D { c: x, d: y }; q.d } }; b.d }
+fn an_argument<T>(x: T, y: T) -> T { pick(x, { b = D { c: x, d: y }; b.d }) }
+fn a_block_in_a_loop<T>(x: T, y: T) -> T { m = x; for _ in 0..3 { m = { b = D { c: x, d: y }; b.d }; } m }
+fn through_a_link<T>(x: T, y: T) -> T { b = D { c: x, d: y }; w = &b; w.d }
+fn taken<T>(x: T, y: T) -> T { take(D { c: x, d: y }) }
+fn taken_from_a_name<T>(x: T, y: T) -> T { b = D { c: x, d: y }; take(b) }
+fn taken_and_named<T>(x: T, y: T) -> T { b = D { c: x, d: y }; m = take(b); m }
+fn taken_by_an_arm<T>(x: T, y: T) -> T { b = D { c: x, d: y }; if len("a") == 1 { take(b) } else { b.c } }
+fn present<T>(x: T, y: T) -> T { b = O { c: x, d: y }; b.d ?? x }
+fn absent<T>(x: T, y: T) -> T { b = O { c: x, d: null }; b.d ?? y }
+
+#test
+fn test_number() {
+  x = 1;
+  y = 2;
+  for _ in 0..2 {
+    { r = answered(x, y); assert("{r}" == "2", "answered: {r}"); }
+    { r = returned(x, y); assert("{r}" == "2", "returned: {r}"); }
+    { r = early(x, y); assert("{r}" == "2", "early: {r}"); }
+    { r = named(x, y); assert("{r}" == "2", "named: {r}"); }
+    { r = named_twice(x, y); assert("{r}" == "2", "named_twice: {r}"); }
+    { r = bound_again(x, y); assert("{r}" == "2", "bound_again: {r}"); }
+    { r = part_again(x, y); assert("{r}" == "2", "part_again: {r}"); }
+    { r = beside_a_parameter(x, y); assert("{r}" == "2", "beside_a_parameter: {r}"); }
+    { r = the_parameter(x, y); assert("{r}" == "2", "the_parameter: {r}"); }
+    { r = a_block_per_arm(x, y); assert("{r}" == "2", "a_block_per_arm: {r}"); }
+    { r = a_match_arm(x, y); assert("{r}" == "2", "a_match_arm: {r}"); }
+    { r = in_a_field(x, y); assert("{r}" == "2", "in_a_field: {r}"); }
+    { r = an_argument(x, y); assert("{r}" == "2", "an_argument: {r}"); }
+    { r = a_block_in_a_loop(x, y); assert("{r}" == "2", "a_block_in_a_loop: {r}"); }
+    { r = through_a_link(x, y); assert("{r}" == "2", "through_a_link: {r}"); }
+    { r = taken(x, y); assert("{r}" == "2", "taken: {r}"); }
+    { r = taken_from_a_name(x, y); assert("{r}" == "2", "taken_from_a_name: {r}"); }
+    { r = taken_and_named(x, y); assert("{r}" == "2", "taken_and_named: {r}"); }
+    { r = taken_by_an_arm(x, y); assert("{r}" == "2", "taken_by_an_arm: {r}"); }
+    { r = present(x, y); assert("{r}" == "2", "present: {r}"); }
+    { r = absent(x, y); assert("{r}" == "2", "absent: {r}"); }
+  }
+  assert("{x} {y}" == "1 2", "the arguments stay");
+}
+
+#test
+fn test_text() {
+  x = "a";
+  y = "b";
+  for _ in 0..2 {
+    { r = answered(x, y); assert("{r}" == "b", "answered: {r}"); }
+    { r = returned(x, y); assert("{r}" == "b", "returned: {r}"); }
+    { r = early(x, y); assert("{r}" == "b", "early: {r}"); }
+    { r = named(x, y); assert("{r}" == "b", "named: {r}"); }
+    { r = named_twice(x, y); assert("{r}" == "b", "named_twice: {r}"); }
+    { r = bound_again(x, y); assert("{r}" == "b", "bound_again: {r}"); }
+    { r = part_again(x, y); assert("{r}" == "b", "part_again: {r}"); }
+    { r = beside_a_parameter(x, y); assert("{r}" == "b", "beside_a_parameter: {r}"); }
+    { r = the_parameter(x, y); assert("{r}" == "b", "the_parameter: {r}"); }
+    { r = a_block_per_arm(x, y); assert("{r}" == "b", "a_block_per_arm: {r}"); }
+    { r = a_match_arm(x, y); assert("{r}" == "b", "a_match_arm: {r}"); }
+    { r = in_a_field(x, y); assert("{r}" == "b", "in_a_field: {r}"); }
+    { r = an_argument(x, y); assert("{r}" == "b", "an_argument: {r}"); }
+    { r = a_block_in_a_loop(x, y); assert("{r}" == "b", "a_block_in_a_loop: {r}"); }
+    { r = through_a_link(x, y); assert("{r}" == "b", "through_a_link: {r}"); }
+    { r = taken(x, y); assert("{r}" == "b", "taken: {r}"); }
+    { r = taken_from_a_name(x, y); assert("{r}" == "b", "taken_from_a_name: {r}"); }
+    { r = taken_and_named(x, y); assert("{r}" == "b", "taken_and_named: {r}"); }
+    { r = taken_by_an_arm(x, y); assert("{r}" == "b", "taken_by_an_arm: {r}"); }
+    { r = present(x, y); assert("{r}" == "b", "present: {r}"); }
+    { r = absent(x, y); assert("{r}" == "b", "absent: {r}"); }
+  }
+  assert("{x} {y}" == "a b", "the arguments stay");
+}
+
+#test
+fn test_record() {
+  x = R { a: 1, n: "a" };
+  y = R { a: 2, n: "b" };
+  for _ in 0..2 {
+    { r = answered(x, y); assert("{r.n}" == "b", "answered: {r.n}"); }
+    { r = returned(x, y); assert("{r.n}" == "b", "returned: {r.n}"); }
+    { r = early(x, y); assert("{r.n}" == "b", "early: {r.n}"); }
+    { r = named(x, y); assert("{r.n}" == "b", "named: {r.n}"); }
+    { r = named_twice(x, y); assert("{r.n}" == "b", "named_twice: {r.n}"); }
+    { r = bound_again(x, y); assert("{r.n}" == "b", "bound_again: {r.n}"); }
+    { r = part_again(x, y); assert("{r.n}" == "b", "part_again: {r.n}"); }
+    { r = beside_a_parameter(x, y); assert("{r.n}" == "b", "beside_a_parameter: {r.n}"); }
+    { r = the_parameter(x, y); assert("{r.n}" == "b", "the_parameter: {r.n}"); }
+    { r = a_block_per_arm(x, y); assert("{r.n}" == "b", "a_block_per_arm: {r.n}"); }
+    { r = a_match_arm(x, y); assert("{r.n}" == "b", "a_match_arm: {r.n}"); }
+    { r = in_a_field(x, y); assert("{r.n}" == "b", "in_a_field: {r.n}"); }
+    { r = an_argument(x, y); assert("{r.n}" == "b", "an_argument: {r.n}"); }
+    { r = a_block_in_a_loop(x, y); assert("{r.n}" == "b", "a_block_in_a_loop: {r.n}"); }
+    { r = through_a_link(x, y); assert("{r.n}" == "b", "through_a_link: {r.n}"); }
+    { r = taken(x, y); assert("{r.n}" == "b", "taken: {r.n}"); }
+    { r = taken_from_a_name(x, y); assert("{r.n}" == "b", "taken_from_a_name: {r.n}"); }
+    { r = taken_and_named(x, y); assert("{r.n}" == "b", "taken_and_named: {r.n}"); }
+    { r = taken_by_an_arm(x, y); assert("{r.n}" == "b", "taken_by_an_arm: {r.n}"); }
+    { r = present(x, y); assert("{r.n}" == "b", "present: {r.n}"); }
+    { r = absent(x, y); assert("{r.n}" == "b", "absent: {r.n}"); }
+  }
+  assert("{x.n} {y.n}" == "a b", "the arguments stay");
+}
+
+#test
+fn test_list() {
+  x = [1];
+  y = [2, 3];
+  for _ in 0..2 {
+    { r = answered(x, y); assert("{r}" == "[2,3]", "answered: {r}"); }
+    { r = returned(x, y); assert("{r}" == "[2,3]", "returned: {r}"); }
+    { r = early(x, y); assert("{r}" == "[2,3]", "early: {r}"); }
+    { r = named(x, y); assert("{r}" == "[2,3]", "named: {r}"); }
+    { r = named_twice(x, y); assert("{r}" == "[2,3]", "named_twice: {r}"); }
+    { r = bound_again(x, y); assert("{r}" == "[2,3]", "bound_again: {r}"); }
+    { r = part_again(x, y); assert("{r}" == "[2,3]", "part_again: {r}"); }
+    { r = beside_a_parameter(x, y); assert("{r}" == "[2,3]", "beside_a_parameter: {r}"); }
+    { r = the_parameter(x, y); assert("{r}" == "[2,3]", "the_parameter: {r}"); }
+    { r = a_block_per_arm(x, y); assert("{r}" == "[2,3]", "a_block_per_arm: {r}"); }
+    { r = a_match_arm(x, y); assert("{r}" == "[2,3]", "a_match_arm: {r}"); }
+    { r = in_a_field(x, y); assert("{r}" == "[2,3]", "in_a_field: {r}"); }
+    { r = an_argument(x, y); assert("{r}" == "[2,3]", "an_argument: {r}"); }
+    { r = a_block_in_a_loop(x, y); assert("{r}" == "[2,3]", "a_block_in_a_loop: {r}"); }
+    { r = through_a_link(x, y); assert("{r}" == "[2,3]", "through_a_link: {r}"); }
+    { r = taken(x, y); assert("{r}" == "[2,3]", "taken: {r}"); }
+    { r = taken_from_a_name(x, y); assert("{r}" == "[2,3]", "taken_from_a_name: {r}"); }
+    { r = taken_and_named(x, y); assert("{r}" == "[2,3]", "taken_and_named: {r}"); }
+    { r = taken_by_an_arm(x, y); assert("{r}" == "[2,3]", "taken_by_an_arm: {r}"); }
+    { r = present(x, y); assert("{r}" == "[2,3]", "present: {r}"); }
+    { r = absent(x, y); assert("{r}" == "[2,3]", "absent: {r}"); }
+  }
+  assert("{x} {y}" == "[1] [2,3]", "the arguments stay");
+}
+
+// (`D<hash<…>>` holds one set of records under two names, `@FR-Col-Group`: a literal that fills both
+// answers the records of both, as a struct written for the hash does.)
+#test
+fn test_hash() {
+  x: hash<K[k]> = [K { k: "a", v: 1 }];
+  y: hash<K[k]> = [K { k: "b", v: 2 }];
+  for _ in 0..2 {
+    { r = answered(x, y); assert("{shown(r)}" == "a 1b 2", "answered: {shown(r)}"); }
+    { r = returned(x, y); assert("{shown(r)}" == "a 1b 2", "returned: {shown(r)}"); }
+    { r = early(x, y); assert("{shown(r)}" == "a 1b 2", "early: {shown(r)}"); }
+    { r = named(x, y); assert("{shown(r)}" == "a 1b 2", "named: {shown(r)}"); }
+    { r = named_twice(x, y); assert("{shown(r)}" == "a 1b 2", "named_twice: {shown(r)}"); }
+    { r = bound_again(x, y); assert("{shown(r)}" == "a 1b 2", "bound_again: {shown(r)}"); }
+    { r = part_again(x, y); assert("{shown(r)}" == "a 1b 2", "part_again: {shown(r)}"); }
+    { r = beside_a_parameter(x, y); assert("{shown(r)}" == "a 1b 2", "beside_a_parameter: {shown(r)}"); }
+    { r = the_parameter(x, y); assert("{shown(r)}" == "b 2", "the_parameter: {shown(r)}"); }
+    { r = a_block_per_arm(x, y); assert("{shown(r)}" == "a 1b 2", "a_block_per_arm: {shown(r)}"); }
+    { r = a_match_arm(x, y); assert("{shown(r)}" == "a 1b 2", "a_match_arm: {shown(r)}"); }
+    { r = in_a_field(x, y); assert("{shown(r)}" == "a 1b 2", "in_a_field: {shown(r)}"); }
+    { r = an_argument(x, y); assert("{shown(r)}" == "a 1b 2", "an_argument: {shown(r)}"); }
+    { r = a_block_in_a_loop(x, y); assert("{shown(r)}" == "a 1b 2", "a_block_in_a_loop: {shown(r)}"); }
+    { r = through_a_link(x, y); assert("{shown(r)}" == "a 1b 2", "through_a_link: {shown(r)}"); }
+    { r = taken(x, y); assert("{shown(r)}" == "a 1b 2", "taken: {shown(r)}"); }
+    { r = taken_from_a_name(x, y); assert("{shown(r)}" == "a 1b 2", "taken_from_a_name: {shown(r)}"); }
+    { r = taken_and_named(x, y); assert("{shown(r)}" == "a 1b 2", "taken_and_named: {shown(r)}"); }
+    { r = taken_by_an_arm(x, y); assert("{shown(r)}" == "a 1b 2", "taken_by_an_arm: {shown(r)}"); }
+    { r = present(x, y); assert("{shown(r)}" == "a 1b 2", "present: {shown(r)}"); }
+    { r = absent(x, y); assert("{shown(r)}" == "b 2", "absent: {shown(r)}"); }
+  }
+  assert("{shown(x)} {shown(y)}" == "a 1 b 2", "the arguments stay");
+}
