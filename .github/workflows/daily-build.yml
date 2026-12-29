@@ -335,8 +335,9 @@ jobs:
     # @windows-exempt: moves files that each system built and checked
     name: the daily release
     needs: [which, bundle]
-    # Also when a leg is red: the others are released, and a rerun of the red one adds it.
-    if: ${{ !cancelled() && needs.which.outputs.first == 'yes' }}
+    # Also when a leg is red, or GitHub had no machine for it and cancelled it: the others are
+    # released, the text names the one that is missing, and a rerun of that leg adds it.
+    if: ${{ always() && needs.which.outputs.first == 'yes' }}
     # Two days' runs that end together take turns at `daily`.
     concurrency:
       group: daily-publish
