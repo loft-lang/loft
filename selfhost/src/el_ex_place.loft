@@ -1026,13 +1026,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // set in place, its `enum` field the variant's ordinal.
   lit_sed = el_types::struct_enum_def(el_types::base(p.tp));
   unqualify_literal(e, rhs);
-  // (…a FIELD declared `E?` alike: Rust writes the literal into the inline field as it does into
-  // a dense one — the `?` is the field's tag 0, which the ordinal overwrites.  Not where the `?`
-  // is the receiver's, a nullable pointer or local.  A shared capture's handle, `OpGetDbRef(__closure,
-  // pos)`, names a record that is there.)
+  // (…a field or an element declared `E?` alike: its tag 0 is overwritten by the ordinal.  The
+  // place is named once for each write, so one that runs code is built apart and copied in,
+  // `@FR-E-Once`.)
   lit_recv = match el_ir::unspan(p.code) { NdCall { args: lra } => el_ir::unspan(lra[0] ?? ir::NdNull), _ => ir::NdNull };
-  lit_field_opt = p.tp is TyOptional && (!calls(e, lit_recv, "OpGetDbRef") || closure_field(e, lit_recv)) && !calls(e, lit_recv, "OpGetVector") && !calls(e, lit_recv, "OpVectorRef") && match lit_recv { NdVar { n: lrv } => !(el_vars::tp(vars, lrv) is TyOptional), _ => true };
-  if op == "=" && lit_sed >= 0 && (!(p.tp is TyOptional) || lit_field_opt) && calls(e, el_ir::unspan(p.code), "OpGetField") && el_ex_literal::variant_literal(e, rhs) {
+  if op == "=" && lit_sed >= 0 && calls(e, el_ir::unspan(p.code), "OpGetField") && el_ex_name::reads_only_value(e, p.code) && el_ex_literal::variant_literal(e, rhs) {
     lfs: vector<integer> = [];
     lvd = -1;
     match e.p.nodes[rhs] {
