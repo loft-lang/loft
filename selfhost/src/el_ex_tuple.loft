@@ -2293,7 +2293,8 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
         TyReference { n: cbd } => {
           if starts_with(el::def(e, cbd).name, "__tuple<") && index >= 0 && index < len(el::def(e, cbd).attributes) {
             cmt = el::def(e, cbd).attributes[index]!.typedef[0] ?? ir::TyVoid;
-            if e.first_pass && (cmt is TyText || el_convert::plain_scalar(cmt) || ((cmt is TyOptional) && (el_convert::plain_scalar(el_types::base(cmt)) || (el_types::base(cmt) is TyText) || struct_ref(e, el_types::base(cmt)) >= 0))) {
+            // (A generic's call holds no code yet on the first pass: any member is its type.)
+            if e.first_pass && (el_ir::unspan(x.code) is NdNull || cmt is TyText || el_convert::plain_scalar(cmt) || ((cmt is TyOptional) && (el_convert::plain_scalar(el_types::base(cmt)) || (el_types::base(cmt) is TyText) || struct_ref(e, el_types::base(cmt)) >= 0))) {
               cm0 = el_types::without_deps(cmt);
               return ex(ir::NdNull, if x_opt && !(cm0 is TyOptional) { ir::TyOptional { inner: cm0 } } else { cm0 });
             }

@@ -1984,6 +1984,14 @@ pub fn capture_span() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_SPAN"))
 }
 
+/// `(L-CapOwn)` — which local a closure record's slot holds is what its build took,
+/// never the first local of that name.  `LOFT_NO_CAPTURE_BY_BUILD=1` asks the name: two blocks that
+/// each declare it then share one answer, and the second one's value is released twice or never.
+pub fn capture_by_build() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_BY_BUILD"))
+}
+
 /// `@FR-O-Owner`, `@FR-L-CapOwn`, **DEFAULT ON**, both backends: what a droppable vector is bound to
 /// ahead of the closure that captures it is a local of its own, moved in where the closure is built,
 /// so one producer stands behind the store the closure takes (loft#2983).

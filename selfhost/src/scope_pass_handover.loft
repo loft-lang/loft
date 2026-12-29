@@ -495,7 +495,7 @@ fn owner_slot(b: ir::Bundle, f: ir::Function, r: integer, x: integer) -> integer
   if record < 0 {
     return -1;
   }
-  a = scope_capture_builds::capture_slot(b, f, record, "{scope_fn::name(f, x)}#exit");
+  a = scope_capture_builds::local_slot(b, f, record, x, "#exit");
   if a < 0 {
     return -1;
   }

@@ -628,7 +628,8 @@ impl Parser {
                 } else {
                     "__cursor_vector"
                 },
-                (**e).clone(),
+                // `@FR-L-Null-Tag` — a cursor yields values: an element stored tagged is `S?`.
+                self.element_value_type(e),
             ),
             Type::Text(_) if !rev_pending => ("__cursor_text", Type::Character),
             Type::Reference(..) if !rev_pending => {

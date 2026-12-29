@@ -1536,26 +1536,10 @@ impl Parser {
         // `vector<(integer, integer)>` (the loop variable IS a stored tuple, a record of the
         // vector) answered garbage on `--interpret`, and a text member crashed it; `--native`
         // did not compile either.
-        let promoted_src_def: Option<u32> = if self.first_pass {
-            None
-        } else if read_off_a_record {
-            Some(tuple_d_nr)
-        } else {
-            let src_tp = match val_code.unspan() {
-                Value::Call(d_nr, _) => Some(self.data.def(*d_nr).returned().clone()),
-                Value::Var(v) => Some(self.vars.tp(*v).clone()),
-                Value::Block(bl) => Some(bl.result.clone()),
-                Value::If(..) => self.record_answered(&val_code),
-                _ => None,
-            };
-            // `.base()` — a nullable stored tuple is the same record (`@FR-N-Shape`).
-            match src_tp.as_ref().map(Type::base) {
-                Some(Type::Reference(d, _)) if *d == tuple_d_nr => Some(tuple_d_nr),
-                _ => None,
-            }
-        };
-        if let Some(inner_d) = promoted_src_def {
-            let inner_kt = i32::from(self.data.def(inner_d).known_type());
+        if !self.first_pass
+            && (read_off_a_record || self.answers_stored_tuple(&val_code, tuple_d_nr))
+        {
+            let inner_kt = i32::from(self.data.def(tuple_d_nr).known_type());
             let field_ref = self.cl(
                 "OpGetField",
                 &[
@@ -1564,20 +1548,7 @@ impl Parser {
                     Value::Int(inner_kt),
                 ],
             );
-            // The store of a call's answer goes with the copy; one with a hook keeps the owner that
-            // runs it.
-            #[cfg(not(feature = "wasm"))]
-            let free = if self.call_gives_away_its_store(&val_code)
-                && !self.data.type_owns_droppable_anywhere(&Type::Reference(
-                    tuple_d_nr,
-                    crate::data::Deps::none(),
-                )) {
-                i32::from(crate::keys::COPY_FREE_SOURCE)
-            } else {
-                0
-            };
-            #[cfg(feature = "wasm")]
-            let free = 0;
+            let free = self.stored_tuple_free(&val_code, tuple_d_nr);
             return vec![self.cl(
                 "OpCopyRecord",
                 &[val_code, field_ref, Value::Int(inner_kt | free)],
@@ -1623,6 +1594,38 @@ impl Parser {
             );
         }
         ops
+    }
+
+    /// Does `source` answer the stored form of a tuple, the record of `tuple_d_nr`?
+    fn answers_stored_tuple(&self, source: &Value, tuple_d_nr: u32) -> bool {
+        let tp = match source.unspan() {
+            Value::Call(d_nr, _) => Some(self.data.def(*d_nr).returned().clone()),
+            Value::Var(v) => Some(self.vars.tp(*v).clone()),
+            Value::Block(bl) => Some(bl.result.clone()),
+            Value::If(..) => self.record_answered(source),
+            _ => None,
+        };
+        // `.base()` — a nullable stored tuple is the same record (`@FR-N-Shape`).
+        tp.is_some_and(|t| matches!(t.base(), Type::Reference(d, _) if *d == tuple_d_nr))
+    }
+
+    /// The bit that hands the store of the tuple record `source` answers to the copy of it: a
+    /// call's answer goes with the copy; one with a hook keeps the owner that runs it.
+    #[cfg(not(feature = "wasm"))]
+    fn stored_tuple_free(&self, source: &Value, tuple_d_nr: u32) -> i32 {
+        let hooked = self
+            .data
+            .type_owns_droppable_anywhere(&Type::Reference(tuple_d_nr, crate::data::Deps::none()));
+        if self.call_gives_away_its_store(source) && !hooked {
+            i32::from(crate::keys::COPY_FREE_SOURCE)
+        } else {
+            0
+        }
+    }
+
+    #[cfg(feature = "wasm")]
+    fn stored_tuple_free(&self, _source: &Value, _tuple_d_nr: u32) -> i32 {
+        0
     }
 
     /// The write of tuple member `i` at `elem_pos`: a link word as a field's
@@ -1749,6 +1752,12 @@ impl Parser {
                 Value::Int(enum_kt),
             ],
         );
+        // `@FR-L-Null-Which` — a member read off a slot has its tag with it: the slot is copied whole.
+        if self.in_slot_form(syn, value) {
+            return Some(vec![
+                self.cl("OpCopyRecord", &[value.clone(), slot, Value::Int(enum_kt)]),
+            ]);
+        }
         Some(self.emit_nullable_slot_write(syn, &slot, value.clone(), false))
     }
 
@@ -1885,10 +1894,9 @@ impl Parser {
             Type::Float => self.cl("OpSetFloat", &[ref_code.clone(), pos_v, value]),
             Type::Single => self.cl("OpSetSingle", &[ref_code.clone(), pos_v, value]),
             Type::Character => self.cl("OpSetCharacter", &[ref_code.clone(), pos_v, value]),
-            Type::Boolean => {
-                let v = v_if(value, Value::Int(1), Value::Int(0));
-                self.cl("OpSetByte", &[ref_code.clone(), pos_v, Value::Int(0), v])
-            }
+            // Written as a record's `boolean` field is: the byte keeps a `boolean?` member's null
+            // (`@FR-L-Null`), which a choice between 1 and 0 stored as `false`.
+            Type::Boolean => self.cl("OpSetBoolean", &[ref_code.clone(), pos_v, value]),
             Type::Text(_) => self.cl("OpSetText", &[ref_code.clone(), pos_v, value]),
             // A plain enum member is its tag byte, as a struct's enum field is (loft#1868: a
             // generic's tuple element of an enum type was refused here).

@@ -7,8 +7,9 @@
 //! delivers.
 
 use super::{
-    Argument, Data, HashMap, HashSet, Level, Parser, Type, Value, diagnostic_format,
-    find_field_written_vars, find_written_vars, lambda_mutated_captures, v_block,
+    Argument, Data, HashMap, HashSet, Level, Parser, Type, Value, callee_param_writes,
+    diagnostic_format, find_field_written_vars, find_written_vars_by, lambda_mutated_captures,
+    v_block,
 };
 
 impl Parser {
@@ -678,26 +679,43 @@ impl Parser {
         self.param_writes_final = cache;
     }
 
-    /// After parsing a function body, check that each `&` (`RefVar`) argument is actually
-    /// mutated somewhere in the body. If not, emit a compile error suggesting to drop the `&`.
-    /// Also check for redundant `const` annotations on primitive parameters that are never
-    /// written to — the `const` has no effect when the parameter is not modified.
-    #[expect(clippy::too_many_lines, reason = "inherited")]
-    /// `body_refused`: this body reported an error, so its code may lack the statement that
-    /// writes a `&` parameter — the refusal dropped it.
-    pub(super) fn check_ref_mutations(&mut self, arguments: &[Argument], body_refused: bool) {
-        let code = self.data.def(self.context).code().clone();
+    /// Is parameter `a` one whose diagnostics ask whether the body writes it: a `&` (the
+    /// refusal of a `&` nothing writes through), a `const` scalar (the advice to drop it), or any
+    /// under the coding-standard census?
+    fn asks_whether_written(&self, a: &Argument) -> bool {
+        if a.constant {
+            return matches!(
+                a.typedef.peel_link().base(),
+                Type::Integer(_) | Type::Float | Type::Single | Type::Boolean | Type::Character
+            ) || crate::cs_census::on();
+        }
+        matches!(a.typedef, Type::RefVar(_)) || (!self.default && crate::cs_census::on())
+    }
+
+    /// The parameters and locals the body `code` writes, and the parameters it links whole
+    /// (`cur = &l`).  `body_alone` leaves out what the functions it calls write: a lower bound.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one walk's facts, each step reads the last"
+    )]
+    fn params_written(
+        &mut self,
+        code: &Value,
+        body_alone: bool,
+    ) -> (crate::fxhash::FxHashSet<u16>, HashSet<u16>) {
         let mut written = crate::fxhash::FxHashSet::default();
         // The interprocedural param-write facts: the final ones of the functions read before
         // this one ([`Parser::param_writes_final`]), and what this check derives on top of them.
         let mut callee_cache = std::mem::take(&mut self.param_writes_final);
-        find_written_vars(
-            &code,
-            &self.data,
-            &self.vars,
-            &mut written,
-            &mut callee_cache,
-        );
+        let data = &self.data;
+        let mut callee_writes = |callee: u32| {
+            if body_alone {
+                Vec::new()
+            } else {
+                callee_param_writes(callee, data, &mut callee_cache)
+            }
+        };
+        find_written_vars_by(code, data, &self.vars, &mut written, &mut callee_writes);
         // Enhancement: when a for-loop variable is FIELD-WRITTEN (OpSet*
         // through the loop var, not just loop-advance Set), also mark the
         // collection it iterates over as written.  The dep chain is:
@@ -706,7 +724,7 @@ impl Parser {
         // OpCopyRecord, OpNewRecord etc.) — not plain Set (which is just
         // the loop-iterator advance).
         let mut field_written = crate::fxhash::FxHashSet::default();
-        find_field_written_vars(&code, &self.data, &mut field_written);
+        find_field_written_vars(code, &self.data, &mut field_written);
         let mut propagated: HashSet<u16> = HashSet::new();
         for &w in &field_written {
             if w < self.vars.next_var() {
@@ -822,16 +840,20 @@ impl Parser {
             }
             let mut unbound = code.clone();
             blank(&mut unbound, &self.data, &|d, n| link_bind(d, n).is_some());
-            find_written_vars(
+            find_written_vars_by(
                 &unbound,
-                &self.data,
+                data,
                 &self.vars,
                 &mut through_written,
-                &mut callee_cache,
+                &mut callee_writes,
             );
             find_field_written_vars(&unbound, &self.data, &mut through_written);
         }
-        self.keep_final_param_writes(callee_cache);
+        if body_alone {
+            self.param_writes_final = callee_cache;
+        } else {
+            self.keep_final_param_writes(callee_cache);
+        }
         let through: Vec<u16> = through_written
             .iter()
             .copied()
@@ -864,6 +886,32 @@ impl Parser {
             if v != u16::MAX {
                 written.insert(v);
             }
+        }
+        (written, linked_whole)
+    }
+
+    /// After parsing a function body, check that each `&` (`RefVar`) argument is actually
+    /// mutated somewhere in the body. If not, emit a compile error suggesting to drop the `&`.
+    /// Also check for redundant `const` annotations on primitive parameters that are never
+    /// written to — the `const` has no effect when the parameter is not modified.
+    #[expect(clippy::too_many_lines, reason = "inherited")]
+    /// `body_refused`: this body reported an error, so its code may lack the statement that
+    /// writes a `&` parameter — the refusal dropped it.
+    pub(super) fn check_ref_mutations(&mut self, arguments: &[Argument], body_refused: bool) {
+        let asked: Vec<u16> = (0..arguments.len())
+            .filter(|&i| self.asks_whether_written(&arguments[i]))
+            .map(|i| i as u16)
+            .collect();
+        if asked.is_empty() {
+            return;
+        }
+        let code = self.data.def(self.context).code().clone();
+        // What the callees write is read only where the body itself does not settle it: their
+        // facts are the whole call graph's below them, and a function on a call cycle has none
+        // to keep ([`Parser::keep_final_param_writes`]).
+        let (mut written, linked_whole) = self.params_written(&code, true);
+        if !asked.iter().all(|a| written.contains(a)) {
+            (written, _) = self.params_written(&code, false);
         }
         // The second route walks the lambda's own code and answers by parameter NAME, which
         // is what a `&` parameter needs — the lambda is its own definition (loft#1276).

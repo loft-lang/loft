@@ -17,7 +17,7 @@
 //
 // A closure built in a block the vector outlives, and only called there, never owns (loft#2994):
 // `if … { q = f(2); c = fn() { len(q) }; c() } len(q)` captures a view, and the vector is a local
-// no closure captures.  So does one of two arms that each capture a `q` of their own.
+// no closure captures.
 //
 // Closures like that ahead of one that leaves (loft#3079) are no place to cut: the vector's life is
 // cut at the first that leaves, and they capture views of the local it had until then.  Part of the
@@ -60,17 +60,7 @@ pub fn bind_apart(b: ir::Bundle, from: integer) {
       }
       c = Cut { get_field: scope_fn::def_nr(b, "OpGetField"), set_ref: scope_fn::def_nr(b, "OpSetDbRef"), minted: [] };
       code = d.code[0]!;
-      shared = shared_names(b, code, asked, d.variables, c);
-      // The last one first: each is declared ahead of those before it, and the scope releases its
-      // locals in the reverse of that order.
-      for q in rev(shared) {
-        lent = viewed([code], q, d.variables, c);
-        code = declared_ahead(lent.ops[0]!, lent.local, true).node;
-      }
       for q in asked {
-        if scope_fn::has(shared, q) {
-          continue;
-        }
         code = at_home(b, code, q, d.variables, c);
       }
       d.code = [scope_arm_binds::declared(code, c.minted)];
@@ -126,73 +116,6 @@ fn has_list(n: ir::Node, q: integer) -> boolean {
     NdInsert { items } => any_names(items, q),
     NdIf { cond, t, f } => !names(cond, q) && names(t, q) != names(f, q) && (has_list(t, q) || has_list(f, q)),
     _ => false
-  }
-}
-
-// The captured locals of `asked` that share their written name with another captured one: the `q`
-// of two arms.  A record finds its capture by that name, so it cannot tell which of them it holds,
-// and where every closure over any of them `stays`, none of the records owns.
-fn shared_names(b: ir::Bundle, code: ir::Node, asked: vector<integer>, f: ir::Function, c: Cut) -> vector<integer> {
-  out: vector<integer> = [];
-  for q in asked {
-    same = [for x in f.variables if scope_fn::is_captured(f, x#index) && scope_fn::written_name(f, x#index) == scope_fn::written_name(f, q) { x#index }];
-    if len(same) < 2 {
-      continue;
-    }
-    only = scope_closure_keep::make_cwalk(b, f);
-    lends = true;
-    for x in same {
-      if !scope_fn::has(asked, x) || !stays(b, [code], x, c, only) {
-        lends = false;
-        break;
-      }
-    }
-    if lends {
-      out += [q];
-    }
-  }
-  out
-}
-
-struct Ahead { node: ir::Node, done: boolean }
-
-// `n` with `p` declared ahead of all else in the innermost loop body that names it, or in the
-// function's: where a closure's record is released, which held the vector.  Not `done` where `n`
-// has neither.
-fn declared_ahead(n: ir::Node, p: integer, function: boolean) -> Ahead {
-  if !names(n, p) {
-    return Ahead { node: n, done: false };
-  }
-  match n {
-    NdSpan { pos, inner } => {
-      a = declared_ahead(inner, p, function);
-      return Ahead { node: ir::NdSpan { pos: pos, inner: a.node }, done: a.done };
-    },
-    _ => {}
-  }
-  kids: vector<ir::Node> = [];
-  done = false;
-  for k in scope_fn::children(n) {
-    if done {
-      kids += [k];
-      continue;
-    }
-    a = declared_ahead(k, p, false);
-    done = a.done;
-    kids += [a.node];
-  }
-  if done {
-    return Ahead { node: ir_pass_tree::with_children(n, kids), done: true };
-  }
-  decl = ir::NdSet { var: p, inner: ir::NdNull };
-  match n {
-    NdLoop { block } => Ahead { node: ir::NdLoop { block: [with_ops(block[0], [decl] + block[0].operators)] }, done: true },
-    NdBlock { block } => if function {
-      Ahead { node: ir::NdBlock { block: [with_ops(block[0], [decl] + block[0].operators)] }, done: true }
-    } else {
-      Ahead { node: n, done: false }
-    },
-    _ => Ahead { node: n, done: false }
   }
 }
 

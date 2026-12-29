@@ -8744,7 +8744,8 @@ use a separate collection or add after the loop"
             && self.first_pass
             && !keeps_record
             && var_nr != u16::MAX
-            && matches!(s_type, Type::Tuple(_))
+            && !matches!(s_type, Type::Optional(_))
+            && matches!(s_type.base(), Type::Tuple(_))
             && self.unboxes_stored_tuple(self.vars.tp(var_nr), &s_type)
         {
             self.vars.set_type(var_nr, s_type.without_deps());

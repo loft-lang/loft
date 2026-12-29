@@ -108,6 +108,9 @@ typedef struct { uint64_t *bits; uint32_t nwords; uint32_t live; uint32_t cap; }
 #ifndef LOFT_EXIT
 #define LOFT_EXIT(code) exit(code)
 #endif
+#ifndef LOFT_OP_MOVED_RELOCATE
+#define LOFT_OP_MOVED_RELOCATE(n) ((void) 0)
+#endif
 
 /* @PLN217 — a 64-bit word's bits by position.  A 32-bit core shifts a 64-bit value by a variable
  * amount through a library call (`__ashldi3`, `__lshrdi3`); taking the half the bit lies in is two
@@ -432,8 +435,9 @@ static FILE *loft_trace_file(loft_cx *cx) {
     /* `@FR-C-Publish`: opened loft_fs_loft_trace_file_once, by the first thread that traces (`loft_once_begin`). */
     if (loft_once_begin(&loft_fs_loft_trace_file_once)) {
         const char *p = getenv(LOFT_ALLOC_TRACE_ENV);
-        if (p && *p) loft_fs_loft_trace_file_f = fopen(p, "w");
-        if (loft_fs_loft_trace_file_f) setvbuf(loft_fs_loft_trace_file_f, 0, _IONBF, 0);
+        if (p && *p) loft_fs_loft_trace_file_f = strcmp(p, "-") == 0 ? stderr : fopen(p, "w");
+        if (loft_fs_loft_trace_file_f && loft_fs_loft_trace_file_f != stderr)
+            setvbuf(loft_fs_loft_trace_file_f, 0, _IONBF, 0);
         loft_once_end(&loft_fs_loft_trace_file_once);
     }
     return loft_fs_loft_trace_file_f;
@@ -1336,6 +1340,7 @@ static uint32_t loft_st_resize_inner(loft_cx *cx, loft_store_t *s, uint32_t rec,
         }
     }
     uint32_t nw = loft_st_claim(cx, s, size);
+    LOFT_OP_MOVED_RELOCATE((size_t) claim * 8 - 4);
     memcpy(s->buf + (size_t) nw * 8 + 4, s->buf + (size_t) rec * 8 + 4, (size_t) claim * 8 - 4);
     loft_st_delete(cx, s, rec);
     LOFT_TRACE("R %s %u %d %u\n", loft_trace_name(cx, s), rec, loft_st_i32(cx, s, nw, 0), nw);

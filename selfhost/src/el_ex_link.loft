@@ -2420,3 +2420,17 @@ pub fn amp_decl_rhs(e: el::El, vars: el_vars::Vars, v: integer, declared: ir::Ty
   }
   x
 }
+
+// The variable whose record a stash of `value` views, or -1 (`Parser::stash_views`): a projection
+// (`s.h`, `v[i]`) views its root (`@FR-B-View`), and a tuple's member stands in a holder of its
+// own, which its copy ends in and which releases it (`@FR-H-FreeTwice`).
+pub fn stash_views(e: el::El, value: ir::Node) -> integer {
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => if starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 { place_root(e, args[0]) } else { -1 },
+    NdTupleGet { var } => var,
+    NdBlock { block } => if block[0].name == "tuple_member_copy" || block[0].name == "tuple_member_move" {
+      match el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) { NdVar { n } => n, _ => -1 }
+    } else { -1 },
+    _ => -1
+  }
+}

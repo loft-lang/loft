@@ -983,14 +983,18 @@ impl Run<'_> {
     /// that held store is minted here, in a slot of each store the answer names, so the
     /// answer's cascade (`<type>_OpDropAll`, `end_slots`) ends it and a path that frees the
     /// answer without one leaves it live — a leak (loft#2873, an enum's drop that skipped
-    /// the variant holding a closure).  An answer that IS a closure needs no cascade: the free of
+    /// the variant holding a closure).  An answer that IS a closure, or a tuple with one in it
+    /// (whose store named here is the closure's record), needs no cascade: the free of
     /// its record releases the captures in it.  `LOFT_RECORDS_NO_ANSWER_HOLDS=1` mints none.
     pub(super) fn held_by_answer(&mut self, st: &mut State, node: &Value, d: u32, val: &Val) {
         if !self.holds.contains(&d)
-            || matches!(
-                self.data.def(d).returned().base(),
-                crate::data::Type::Function(..)
-            )
+            || match self.data.def(d).returned().base() {
+                crate::data::Type::Function(..) => true,
+                crate::data::Type::Tuple(ms) => {
+                    (ms.iter()).any(|m| matches!(m.base(), crate::data::Type::Function(..)))
+                }
+                _ => false,
+            }
             || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ANSWER_HOLDS").is_some())
         {
             return;

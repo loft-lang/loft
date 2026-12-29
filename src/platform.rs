@@ -3104,61 +3104,74 @@ pub fn tcp_port_handover() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn bind_tcp_handover(port: u16) -> Option<std::net::TcpListener> {
+    let t0 = std::time::Instant::now();
     // @PLN184 W1.3 — under the emulated Windows host the bind is Windows': no shared port.
     #[cfg(unix)]
     if !crate::file_access::Flavor::emulating() {
         use std::os::fd::FromRawFd;
         // SAFETY: plain socket calls on a descriptor this function owns until it is handed
         // to `TcpListener`, or closed on failure.
-        unsafe {
+        let r = unsafe {
             // CLOEXEC: kernel sockets belong to ONE process.  Without it, every spawned
             // child (the rebuild driver, the swap target) inherits this listening fd across
             // exec — the zombie copy stays in the SO_REUSEPORT group and eats load-balanced
             // SYNs into a backlog nobody accepts.
             let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
             if fd < 0 {
-                return None;
+                None
+            } else {
+                // Portable CLOEXEC: macOS has no SOCK_CLOEXEC socket flag — set the fd flag
+                // right after creation (single-threaded; no exec in between).
+                let _ = libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                let one: libc::c_int = 1;
+                let _ = libc::setsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_REUSEADDR,
+                    std::ptr::addr_of!(one).cast(),
+                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+                );
+                // During a build swap the NEW process binds the same port while the old one
+                // still serves; the overlap is what makes rollback trivial.
+                let _ = libc::setsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_REUSEPORT,
+                    std::ptr::addr_of!(one).cast(),
+                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+                );
+                // Zero-init then set fields: BSD's sockaddr_in has an extra sin_len a struct
+                // literal would have to cfg around.
+                let mut addr: libc::sockaddr_in = std::mem::zeroed();
+                addr.sin_family = libc::AF_INET as libc::sa_family_t;
+                addr.sin_port = port.to_be(); // sin_addr stays 0.0.0.0
+                if libc::bind(
+                    fd,
+                    std::ptr::addr_of!(addr).cast(),
+                    std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+                ) != 0
+                    || libc::listen(fd, 128) != 0
+                {
+                    libc::close(fd);
+                    None
+                } else {
+                    Some(std::net::TcpListener::from_raw_fd(fd))
+                }
             }
-            // Portable CLOEXEC: macOS has no SOCK_CLOEXEC socket flag — set the fd flag
-            // right after creation (single-threaded; no exec in between).
-            let _ = libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-            let one: libc::c_int = 1;
-            let _ = libc::setsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                libc::SO_REUSEADDR,
-                std::ptr::addr_of!(one).cast(),
-                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-            );
-            // During a build swap the NEW process binds the same port while the old one
-            // still serves; the overlap is what makes rollback trivial.
-            let _ = libc::setsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                libc::SO_REUSEPORT,
-                std::ptr::addr_of!(one).cast(),
-                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-            );
-            // Zero-init then set fields: BSD's sockaddr_in has an extra sin_len a struct
-            // literal would have to cfg around.
-            let mut addr: libc::sockaddr_in = std::mem::zeroed();
-            addr.sin_family = libc::AF_INET as libc::sa_family_t;
-            addr.sin_port = port.to_be(); // sin_addr stays 0.0.0.0
-            if libc::bind(
-                fd,
-                std::ptr::addr_of!(addr).cast(),
-                std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
-            ) != 0
-                || libc::listen(fd, 128) != 0
-            {
-                libc::close(fd);
-                return None;
-            }
-            return Some(std::net::TcpListener::from_raw_fd(fd));
-        }
+        };
+        crate::net_profile::record(
+            "listener/bind",
+            t0.elapsed(),
+            if r.is_some() {
+                crate::net_profile::Outcome::Ok
+            } else {
+                crate::net_profile::Outcome::Failed
+            },
+            None,
+        );
+        return r;
     }
     {
-        let t0 = std::time::Instant::now();
         let r = std::net::TcpListener::bind(("0.0.0.0", port));
         crate::net_profile::record(
             "listener/bind",

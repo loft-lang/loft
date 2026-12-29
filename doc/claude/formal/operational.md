@@ -94,7 +94,8 @@ short-circuiting logical operators `&&`/`||` (and their `and`/`or` spellings) re
 operand, and evaluate the right operand *only* when the left has not already decided the
 result. `??` does the same ((E-Coalesce) below): its right side is evaluated only when the
 left is null, so a call written there does not run unless it is needed. Every other binary
-op (arithmetic, comparison) evaluates both operands under E-Left.
+op (arithmetic, comparison, a text `+`) evaluates both operands under E-Left: a null left
+operand makes the result null (E-NullArg) and leaves no later operand out.
 
 An operand's value is its CONTENTS.  A text or vector variable that a later operand can write
 is taken into a temp of its own first (`scopes::args::copy_written_text_operands`,

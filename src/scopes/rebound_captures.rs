@@ -612,8 +612,8 @@ fn release_on_rebuild(code: &mut Value, facts: &Rebound, vars: &Function, data: 
 }
 
 /// Free the store slot `s` of a live record holds unless another name still holds it — the
-/// captured local `c`, one of its backings, or another record's slot for it.  A local of `ended`,
-/// whose block is over where the release stands, names nothing any more.
+/// captured local `c`, one of its backings, or another record's slot for it.  A local of a block
+/// whose scope is in `ended` names nothing where the release stands.
 fn release_unless_named(
     s: Slot,
     c: u16,
@@ -656,7 +656,7 @@ fn release_unless_named(
             Value::Call(data.def_nr("OpSetDbRef"), clear),
         ]);
     }
-    others.retain(|o| !matches!(o, Value::Var(x) if ended.contains(x)));
+    others.retain(|o| !matches!(o, Value::Var(x) if ended.contains(&vars.scope(*x))));
     for other in others.into_iter().rev() {
         test = v_if(
             Value::Call(distinct, vec![old.clone(), other]),
@@ -707,8 +707,7 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, d
         return;
     }
     let free = data.def_nr("OpFreeRef");
-    let ended = locals_of_loops(code, vars);
-    let releases = |op: &Value| -> Option<(u16, Vec<Value>)> {
+    let releases = |op: &Value, ended: &HashSet<u16>| -> Option<(u16, Vec<Value>)> {
         let Value::Call(d, args) = op.unspan() else {
             return None;
         };
@@ -722,15 +721,16 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, d
         for (c, ss) in &facts.slots {
             for s in ss {
                 if s.record == *w && facts.confined.contains(s) {
-                    out.push(release_unless_named(*s, *c, facts, vars, data, &ended, &[]));
+                    out.push(release_unless_named(*s, *c, facts, vars, data, ended, &[]));
                 }
             }
         }
         (!out.is_empty()).then_some((*w, out))
     };
-    lists_outside_loops(code, &mut |list| {
+    let blocks = scopes_of_blocks(code);
+    lists_outside_loops(code, &blocks, &mut |list, ended| {
         for at in 0..list.len() {
-            let Some((w, mut out)) = releases(&list[at]) else {
+            let Some((w, mut out)) = releases(&list[at], ended) else {
                 continue;
             };
             if at > 0
@@ -747,31 +747,39 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, d
     });
 }
 
-/// The locals whose block lies in a loop: behind the loop they have ended.
-fn locals_of_loops(code: &Value, vars: &Function) -> HashSet<u16> {
-    fn walk(n: &Value, in_loop: bool, scopes: &mut HashSet<u16>) {
-        let inner = in_loop || matches!(n.unspan(), Value::Loop(_));
-        if inner && let Value::Block(bl) | Value::Loop(bl) = n.unspan() {
+/// The scopes of every block of `code`.  (0 is no block's: a local of the whole function has it.)
+fn scopes_of_blocks(code: &Value) -> HashSet<u16> {
+    let mut scopes = HashSet::default();
+    code.walk(&mut |n| {
+        if let Value::Block(bl) | Value::Loop(bl) = n.unspan() {
             scopes.insert(bl.scope);
         }
-        n.for_each_child(&mut |c| walk(c, inner, scopes));
-    }
-    let mut scopes = HashSet::default();
-    walk(code, false, &mut scopes);
-    (0..vars.count())
-        .filter(|&v| scopes.contains(&vars.scope(v)))
-        .collect()
+    });
+    scopes.remove(&0);
+    scopes.remove(&u16::MAX);
+    scopes
 }
 
-/// Hand every block's statement list outside a `Loop` to `patch`.
-fn lists_outside_loops(code: &mut Value, patch: &mut dyn FnMut(&mut Vec<Value>)) {
+/// Hand every block's statement list outside a `Loop` to `patch`, with the scopes of the blocks
+/// that do not enclose it: a local of one of those names nothing there.
+fn lists_outside_loops(
+    code: &mut Value,
+    others: &HashSet<u16>,
+    patch: &mut dyn FnMut(&mut Vec<Value>, &HashSet<u16>),
+) {
     if matches!(code.unspan(), Value::Loop(_)) {
         return;
     }
     if let Value::Block(bl) = code.unspan_mut() {
-        patch(&mut bl.operators);
+        let mut outside = others.clone();
+        outside.remove(&bl.scope);
+        patch(&mut bl.operators, &outside);
+        for op in &mut bl.operators {
+            lists_outside_loops(op, &outside, patch);
+        }
+        return;
     }
-    code.for_each_child_mut(&mut |ch| lists_outside_loops(ch, patch));
+    code.for_each_child_mut(&mut |ch| lists_outside_loops(ch, others, patch));
 }
 
 /// Insert, before every statement `pick` answers for, the statements it answers — only for

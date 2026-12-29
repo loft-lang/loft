@@ -1557,6 +1557,57 @@ impl Parser {
         }
     }
 
+    /// `@FR-L-Null-Tag` — the tag is how a list STORES the `S?` its author wrote, so a variable
+    /// that names the list's element is `S?`; inside a template a `vector<U?>` holds `U`'s element
+    /// holder, and the variable is `U?`.  `None` for an element stored as it is written.
+    fn absent_element_of(data: &Data, held: &Type) -> Option<Type> {
+        let record = if data.is_nullable_wrapper(held) {
+            data.nullable_struct_payload(held)?
+        } else if let Type::Reference(holder, _) = held.base() {
+            data.element_holder_var(*holder)?
+        } else {
+            return None;
+        };
+        Some(Type::optional(Type::Reference(
+            record,
+            crate::data::Deps::none(),
+        )))
+    }
+
+    /// What `T` is where the template names it alone and the argument is of type `concrete_tp`.
+    fn whole_binding_of(data: &Data, concrete_tp: &Type) -> Type {
+        match concrete_tp {
+            // `null`, a call answering nothing and a value poisoned by its own report
+            // name no type: they bind nothing, as in a literal's fields (D4).  A
+            // short lambda answering only `null` bound `U` to `null` and minted
+            // `Grid<null>`, whose element had no layout (@PLN165 D11).
+            Type::Null | Type::Void | Type::Never => Type::Unknown(0),
+            // A tuple a callback returns is delivered boxed (loft#1349); the variable is
+            // the TUPLE the author wrote, whichever form the argument arrives in —
+            // bound to the box on one pass and the tuple on the other, it minted two
+            // `Grid<(integer, text)>` (@PLN165 D11).
+            Type::Reference(cd, _) if data.boxed_tuple(*cd).is_some() => data
+                .boxed_tuple(*cd)
+                .map_or(Type::Unknown(0), |t| t.without_deps()),
+            other => other.without_deps(),
+        }
+    }
+
+    /// The members of a tuple, on the stack or stored; `None` for every other type.
+    fn tuple_members_of(data: &Data, tp: &Type) -> Option<Vec<Type>> {
+        match tp.base() {
+            Type::Tuple(ts) => Some(ts.clone()),
+            Type::Reference(c, _) if data.is_tuple_def(*c) => Some(
+                data.def(*c)
+                    .attributes()
+                    .iter()
+                    .map(|a| a.typedef.clone())
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
     /// [`Parser::resolve_type_var`], told whether `concrete_tp` is a VALUE's type (a call's
     /// argument, a field value) or a part of one (an element, a member), where the storage
     /// spelling of a nullable record is the type's own: an instance's `vector<T?>` must name
@@ -1623,21 +1674,7 @@ impl Parser {
             // return then claims to borrow its argument, so the caller never
             // frees the fresh store the method's `__retbuf` delivered (one
             // record leaked per call).
-            Type::Reference(d, _) if *d == tv_nr => match concrete_tp {
-                // `null`, a call answering nothing and a value poisoned by its own report
-                // name no type: they bind nothing, as in a literal's fields (D4).  A
-                // short lambda answering only `null` bound `U` to `null` and minted
-                // `Grid<null>`, whose element had no layout (@PLN165 D11).
-                Type::Null | Type::Void | Type::Never => Type::Unknown(0),
-                // A tuple a callback returns is delivered boxed (loft#1349); the variable is
-                // the TUPLE the author wrote, whichever form the argument arrives in —
-                // bound to the box on one pass and the tuple on the other, it minted two
-                // `Grid<(integer, text)>` (@PLN165 D11).
-                Type::Reference(cd, _) if data.boxed_tuple(*cd).is_some() => data
-                    .boxed_tuple(*cd)
-                    .map_or(Type::Unknown(0), |t| t.without_deps()),
-                other => other.without_deps(),
-            },
+            Type::Reference(d, _) if *d == tv_nr => Self::whole_binding_of(data, concrete_tp),
             // The element of a `vector<T?>` binds `T` to what the argument's element may lack.
             Type::Reference(d, _) if data.element_holder_var(*d) == Some(tv_nr) => {
                 Self::element_binding_of(data, concrete_tp)
@@ -1660,15 +1697,8 @@ impl Parser {
             Type::Reference(o, _)
                 if data.is_open_instance(*o) && data.def(*o).instance_of == u32::MAX =>
             {
-                let members: Vec<Type> = match concrete_tp.base() {
-                    Type::Tuple(ts) => ts.clone(),
-                    Type::Reference(c, _) if data.is_tuple_def(*c) => data
-                        .def(*c)
-                        .attributes()
-                        .iter()
-                        .map(|a| a.typedef.clone())
-                        .collect(),
-                    _ => return Type::Unknown(0),
+                let Some(members) = Self::tuple_members_of(data, concrete_tp) else {
+                    return Type::Unknown(0);
                 };
                 data.def(*o)
                     .instance_args
@@ -1714,6 +1744,13 @@ impl Parser {
                     .map(|(t, a)| Self::resolve_type_var_in(data, t, tv_nr, a, false))
                     .find(|r| !r.is_unknown())
                     .unwrap_or(Type::Unknown(0))
+            }
+            Type::Vector(elem, _)
+                if matches!(elem.as_ref(), Type::Reference(d, _) if *d == tv_nr)
+                    && let Type::Vector(held, _) = concrete_tp.base()
+                    && let Some(absent) = Self::absent_element_of(data, held) =>
+            {
+                absent
             }
             // Every other former descends through the keystone pairing, so a type
             // variable under a `(T, U)`, a `fn(T) -> T`, an `iterator<T>`, a `T?` or

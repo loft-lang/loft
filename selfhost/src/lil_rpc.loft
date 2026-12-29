@@ -378,7 +378,8 @@ fn launch(e: Engine, id: integer, at: text) -> text {
   e.heard_in = "{base}.out";
   e.world = "{base}.dschema";
   e.handed = 0;
-  c: process::Command = "{process::path(env_variable("LOFT_BIN") ?? lil_shim::own_program())} --interpret {process::path(at)}";
+  loft_bin = (env_variable("LOFT_BIN") ?? lil_shim::own_program()).replace("\\", "/");
+  c: process::Command = "{process::path(loft_bin)} --interpret {process::path(at)}";
   for l in e.libs { c.argv += ["--lib", l]; }
   given = [["LOFT_LIVE_RELOAD", "hold"], ["LOFT_DEBUG_CONTROL", "1"], ["LOFT_LIVE_FLIP", "1"], ["LOFT_WORLD_LAYOUT_OUT", e.world], ["LOFT_DEBUG_TOKEN", crt::debug_token()]];
   ours = [for g in given { g#index >= 3 || env_variable(g[0]!) == null }];

@@ -261,7 +261,7 @@ pub(super) fn settle_rebound_tuples(code: &Value, function: &mut Function, data:
         if let Value::Set(t, rhs) = n
             && !function.is_argument(*t)
             && let Type::Tuple(elems) = function.tp(*t).base()
-            && elems.iter().any(|e| record_with_deps(e))
+            && elems.iter().any(record_with_deps)
         {
             let (count, minted) = binds.entry(*t).or_default();
             *count += 1;

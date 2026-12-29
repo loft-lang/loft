@@ -463,6 +463,21 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
   el_convert::convert_admitting(e, vars, subject, b, ir::TyBoolean)
 }
 
+// Why the subject `l` of a `??`, read as `code`, can never be absent (`@FR-N-Coal`): `e!`,
+// `e ?? return` and `e ?? panic(…)` have stopped or left on an absent `e` (the "ncr" block), and a
+// struct that is written out always exists (a list's default is reported where the tree leaves it
+// out, `emit_idle_defaults`).  "" for any other form: a plain call, an index or a name may be
+// absent, and its default can still run.
+fn always_there(e: el::El, l: integer, code: ir::Node) -> text {
+  if match el_ir::unspan(code) { NdBlock { block } => block[0].name == "ncr", _ => false } {
+    return "an absent value has already stopped or left before it";
+  }
+  match e.p.nodes[el_ex_base::unparen(e, l)] {
+    SStructLit => "a value that is written out is always there",
+    _ => ""
+  }
+}
+
 // `handle_null_coalesce` / `build_null_coalesce_default` for a plain scalar subject: the subject
 // read as its base, the default converted to the result (the base; the full integer where an
 // integer default does not fit a narrower one), and the subject's null test (`coalesce_not_null`:
@@ -509,10 +524,12 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   } else if !e.first_pass && !(e.p.nodes[l] is SAs) && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyFunction) && !(el_types::base(x.tp) is TyTuple) {
     // loft#2302: only this `??`'s own left operand, a not-null field read, makes the coalesce redundant.
     nn_fld = el_ex_null::not_null_field_name(e, l, x.tp);
-    if nn_fld != "" {
+    there = if nn_fld != "" { "" } else { always_there(e, l, x.code) };
+    if nn_fld != "" || there != "" {
       warned_diag = len(e.diags.entries);
       // loft#1003, loft#1593 — a `??` after a not-null field read is warned as `redundant-coalesce`.
-      el::diag_warn(e, "redundant-coalesce", e.p.nodes[l].at, "Redundant null coalescing — '{nn_fld}' is 'not null', default is never used");
+      why = if there != "" { "{there}, so the default is never used" } else { "'{nn_fld}' is 'not null', default is never used" };
+      el::diag_warn(e, "redundant-coalesce", e.p.nodes[l].at, "Redundant null coalescing — {why}");
       from = el::pos_at(e, el::past_node(e, l) - 1);
       to = el::pos_at(e, el::past_node(e, r) - 1);
       if from.line == to.line { diagnostics::edit_last(e.diags, from.line, from.pos, to.pos - from.pos, ""); }
