@@ -600,7 +600,9 @@ arm (`Scopes::lift_owned_coalesce_arm`), handed off where the outer call consume
 call answering a keyed collection (`f()!`) is held by a work-ref the frame releases
 (`null_coalesce_exit`); `LOFT_NO_KEYED_DISCHARGE_OWNER=1` leaves its store to no name.  A keyed member a destructure
 binds (`(a, b) = (mk(1), mk(2))`) is copied into the local's own store (`keyed_member_bind`);
-`LOFT_NO_KEYED_MEMBER_COPY=1` binds the tuple's handle, which both release.  A discharged keyed
+`LOFT_NO_KEYED_MEMBER_COPY=1` binds the tuple's handle, which both release.  A write through a link
+to an absent keyed collection makes the link no store (`keyed_local_materialise`);
+`LOFT_NO_LINK_WITHOUT_STORE=1` makes one, which nobody releases.  A discharged keyed
 answer of a call through a function value (`f(1)!`) is lifted as the call read inline is
 (`inline_struct_return`); `LOFT_NO_KEYED_VALUE_DISCHARGE_LIFT=1` leaves its store to no name.  A
 captured view that is copied (`@FR-H-Materialise`) depends on the frame's buffer, and the closure's
@@ -920,10 +922,8 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
   (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
 - **Many independent choices in one function are slow to check.**  Each `if` or `match` whose
   arms leave the frame's temps in different states doubles the heap graphs that follow it, and
-  past a few the set stays at its cap (`CAP`, 256) for the whole walk.  Eight choices between
-  templates inside a loop took 225 s on a dev build, each alone half a second, and
-  `catches_records.py` read the time limit as CRASH.  Counting the merges of `widen` by hash
-  instead of building them gave 175 s: the walk over 256 graphs is the cost, not the merge.
+  past a few the set stays at its cap (`CAP`, 256) for the whole walk, which is the cost, not the
+  merge of the graphs ([measured](STORE_RECORDS-history.md#many-independent-choices-in-one-function)).
   Owed: fewer graphs, by letting a temp's state go where nothing reads it any more.  Until then a
   suite cell gives each kind of place a test function of its own.
 - **These defects owe their records and checker half** (§ Every new defect; each has its
@@ -949,6 +949,9 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     (`O-Owner/a-discarded-par-answer-…`, `LOFT_C_PAR_DISCARD_FREES_BUFFER=1`, re-free).
   - *A view temp joined into a rebound local's deps* (`covered_by_deps`) — seen only in lil's
     native elaborator (`walk_fn_lints` frees twice).  Owed: a cell, a switch on the cure, a reading.
+  - *A `!` read's temp refilled out of itself, in a loop* — cell `O-Witness/3457-…`, cure switch
+    `LOFT_NO_CHECKED_READ_TAIL=1`: **MISS** (use after free, interpreter).  Owed: a use that is
+    past its store's end from the second pass on only.
   - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
     `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
     (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness

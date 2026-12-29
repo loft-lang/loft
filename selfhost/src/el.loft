@@ -69,7 +69,81 @@ pub struct Capture {
   // `@FR-N-Guard`: proven present where the lambda is written, which holds for the capture.
   pub present: boolean = false,
   // `@FR-B-Scope`: the captured variable's own name (`q#300091`).
-  pub own: text = ""
+  pub own: text = "",
+  // `@FR-L-CapRef`: what is known of a captured `&` link to a collection (`el_link_records`).
+  pub link: CapturedLink = CapturedLink {}
+}
+
+// One bind of a `&` link to a collection (`el_link_records`): the field it named (`read`, out of a
+// record of `def`), the variable `held` that holds that record and the syntax `target` of the field.
+// A `def` of -1 is a list that is no struct's field.
+pub struct LinkBind {
+  pub read: ir::Node = ir::NdNull,
+  pub def: integer = -1,
+  pub held: integer = -1,
+  pub target: integer = -1
+}
+
+// The binds of link `link` that reach a point of the body.
+pub struct LinkReach {
+  pub link: integer,
+  pub binds: vector<LinkBind>
+}
+
+// The binds that reached a block, kept while it is open.
+pub struct LinkState {
+  pub binds: vector<LinkReach>
+}
+
+// What a body knows of its `&` links to collections: the variable that holds the record a link reads its
+// list from (`el_group::hold`, second pass only), the bind of the record a `for`'s source is read from,
+// to run ahead of the loop, the binds that reach what is read now, those that reached each open block,
+// and what the block read last left.
+pub struct LinkTable {
+  pub held: vector<HeldRecord> = [],
+  pub walk_hold: vector<ir::Node> = [],
+  pub binds: vector<LinkReach> = [],
+  pub frames: vector<LinkState> = [],
+  pub left: vector<LinkReach> = []
+}
+
+// Variable `held` holds the record of link `link`.
+pub struct HeldRecord {
+  pub link: integer,
+  pub held: integer
+}
+
+// A captured link whose slot holds the record its list is read from (`held` as the frame names it,
+// `target` the lambda's own syntax of the field), or, where `held` is -1, the link `nr` of function
+// `ctx` with the binds that reach the lambda.
+pub struct CapturedLink {
+  pub held: integer = -1,
+  pub def: integer = -1,
+  pub read: ir::Node = ir::NdNull,
+  pub target: integer = -1,
+  pub ctx: integer = -1,
+  pub nr: integer = -1,
+  pub binds: vector<LinkBind> = []
+}
+
+// A write at token `at` through link `link` of function `ctx`, kept until the body ends: a bind further
+// down in the same loop reaches it as well.
+pub struct LinkWrite {
+  pub ctx: integer,
+  pub link: integer,
+  pub name: text,
+  pub at: integer,
+  pub line: integer,
+  pub path: vector<integer>,
+  pub binds: vector<LinkBind>,
+  pub reported: boolean
+}
+
+// A struct one of whose lists the first pass saw link `name` of function `ctx` bound to.
+pub struct LinkStruct {
+  pub ctx: integer,
+  pub name: text,
+  pub def: integer
 }
 
 // `@FR-F-Default-Fit` — function `made` stands for `of` where a type with `named` parameters is written.
@@ -1064,12 +1138,22 @@ pub struct El {
   // The loops' own names for what they walk that a closure captured in pass 1
   // ("<context>:<name>"): pass 2 names those sources again (`el_ex_loop::name_loop_source`).
   pub captured_sources: vector<text> = [],
-  // `Parser::collection_binds`: how many `=` pass 1 read into each local ("<context>:<var>").
+  // `Parser::captured_vars`: the locals ("<context>:<var>") a closure captured, noted on pass 1.
+  pub captured_vars: vector<text> = [],
+  // `Parser::collection_binds`: how many `=` and `+=` pass 1 read into each local ("<context>:<var>").
   pub bind_sites: vector<text> = [],
   pub bind_counts: vector<integer> = [],
   // `Parser::held_record`: the bind of a call's record to a work-ref that the assignment being
   // lowered reads a member of (at most one); it goes in front of that assignment.
   pub held_record: vector<ir::Node> = [],
+  // The writes through a `&` link to a collection, noted where they stand (`el_link_records`), and the
+  // blocks open around the lambda being read.
+  pub link_writes: vector<LinkWrite> = [],
+  pub link_path: vector<integer> = [],
+  // The struct the first pass saw each link bound to first, and the links it saw bound again, to a list
+  // of another struct, in a loop they were not bound in first.
+  pub link_structs: vector<LinkStruct> = [],
+  pub links_moved: vector<LinkStruct> = [],
   pub par_deferred: vector<DeferredPar>,
   pub forward_bound_holders: vector<integer> = [],
   // `Parser::iface_super_names`: the interfaces whose header names a superinterface the first pass

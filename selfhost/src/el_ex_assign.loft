@@ -55,6 +55,7 @@ use el_ex_pattern;
 use el_ex_literal;
 use el_ex_for;
 use el_ex_vector;
+use el_link_records;
 use el_cell;
 use diagnostics;
 use el_ex_closure;
@@ -312,7 +313,7 @@ pub fn std_def(e: el::El, d: integer) -> boolean {
 
 pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, result: ir::TypeT) -> Ex {
   round = el_loop_rounds::take_round(vars, n);
-  el_vars::open_block(vars);
+  el_link_records::enter_block(vars);
   // A loop's variable belongs to the loop's BODY: the `for` header binds it, this block is where.
   if (context == "for" || context == "parallel for") && el_vars::current_loop(vars) >= 0 {
     el_vars::record_binding(vars, el_vars::current_loop(vars));
@@ -322,7 +323,7 @@ pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, re
     vars.pending_loop_binders = [];
   }
   r = block_body(e, vars, n, context, result);
-  el_vars::close_block(vars);
+  el_link_records::leave_block(e, vars, r.code);
   if len(vars.walks) > 0 {
     el_loop_walk::body_read(e, vars, n, r.code);
   }
@@ -2028,7 +2029,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // (The value of an append: a branch arm answering a vector takes the append itself.)
   was_appended = vars.appended_value;
   vars.appended_value = op == "+=";
-  counts = e.first_pass && op == "=";
+  counts = e.first_pass && (op == "=" || op == "+=");
   if counts && fb_known >= 0 {
     el_ex_member::count_bind(e, fb_known);
   }
@@ -2523,7 +2524,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
             gbi = gbo#index;
           }
         }
-        if gbi >= 0 && vars.group_write != gbv && variant_group_member(e, vars.mv_origin_defs[gbi]!, vars.mv_origin_reads[gbi]!) {
+        if gbi >= 0 && vars.group_write != gbv && el_vars::field_link_at(vars, gbv) < 0 && variant_group_member(e, vars.mv_origin_defs[gbi]!, vars.mv_origin_reads[gbi]!) {
           // The binding's own append, its records made on the variant (`OpNewRecord(subject,
           // <variant>, <field>)`) where they were made in the binding: the binding keeps its
           // pre-allocation, as Rust keeps `vec`.
@@ -2548,19 +2549,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       _ => {}
     }
   }
-  // (A write through a link to a keyed field (`a = &b.h; a += [R {…}]`) is the field's: `+=`
-  // reads as `b.h += …`; any other write through it is not carried.)
+  // (A write through a link to a member of a linked group (`a = &b.h; a += [R {…}]`) is the
+  // field's: it reads as a write to that field of the record the link holds, `el_group::hold`.)
   match e.p.nodes[target] {
     SName { name: fln, member: flm } => {
-      flv = if flm == "" { el_vars::var(vars, fln) } else { -1 };
-      fli = if flv >= 0 { el_vars::field_link_at(vars, flv) } else { -1 };
-      if fli >= 0 && !(rhs != null && el_ex_bind::is_link(e, rhs!)) {
-        if op != "+=" || (vars.field_link_syn[fli] ?? -1) < 0 {
-          el::refuse(e, "a write through a link to a keyed field other than `+=`");
-          return ex(ir::NdNull, ir::TyVoid);
-        }
-        target = vars.field_link_syn[fli]!;
-        via_link = flv;
+      flt = if flm == "" && !(rhs != null && el_ex_bind::is_link(e, rhs!)) { el_link_records::written_target(e, vars, fln, op, rhs ?? target) } else { -1 };
+      if flt >= 0 {
+        target = flt;
+        via_link = el_vars::var(vars, fln);
       }
     },
     _ => {}
@@ -2660,7 +2656,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // (An item that reads the owner — `c.h += [C { v: c.h[9]?.v … }]` — is built apart and
     // filled in, `OpFillKeyed`: not this road.)
     if kfo >= 0 && kown != "" && !el_ex_into::syntax_names(e, rhs!, kown) {
-      kfrv = match e.p.nodes[match e.p.nodes[target] { SMember { e: kbe } => kbe ?? -1, _ => -1 }] { SName { name: kbn } => el_vars::var(vars, kbn), _ => -1 };
+      kfrv = match e.p.nodes[match e.p.nodes[target] { SMember { e: kbe } => kbe ?? -1, _ => -1 }] { SName { name: kbn, made: kbm } => el_vars::var(vars, kbn, el_vars::node_kind(kbm)), _ => -1 };
       kfd = struct_ref(e, el_types::base(el_vars::tp(vars, kfrv)));
       // (`child_allocs`: each append with items makes a record through the owner — counted on
       // the first pass, where the owner's promotion onto the return buffer is decided.)
@@ -3806,7 +3802,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
   if op == "=" && v >= 0 && (!vars.vars[v].argument || el_ex_member::is_renamed_return_buffer(e, vars, v)) {
-    x = el_ex_member::name_rebound_record(e, vars, v, x);
+    x = el_ex_member::name_branch_records(e, vars, v, el_ex_member::name_rebound_record(e, vars, v, x));
   }
   // `@FR-O-Buffer` — an `=` into the function's own return buffer, where the buffer is a local
   // it was renamed onto (a lambda's tail local, grown into the buffer on the first pass), from a
@@ -3851,7 +3847,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (`mv_field_origin`, loft#1664: a `&` link to a collection field of a local has that field as
   // its origin.)
   if op == "=" && v >= 0 && el_ex_bind::is_link(e, rhs!) && el_types::is_collection(el_types::base(x.tp)) {
-    el_ex_vector::link_origin(e, vars, v, x.code);
+    x = ex(el_ex_vector::link_origin(e, vars, v, x.code, x.tp), x.tp);
   }
   // `@FR-B-Ref-Alias`, `@FR-H-FreeTwice`: a `&` link to a collection shares its source's store
   // and every whole-value write goes through it, so it never owns one — never freed.  The
@@ -4101,7 +4097,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // (Only where the field is a member of a GROUP — another keyed collection of the struct over
     // the same record, which shares its records — does a write through the link go to the field
     // (`origin_is_group_member`); otherwise the link is the collection's own view.)
-    if calls(e, el_ir::unspan(x.code), "OpGetField") && keyed_group_member(e, vars, x.code) {
+    // (The second pass has it from the bind of the link.)
+    if e.first_pass && calls(e, el_ir::unspan(x.code), "OpGetField") && keyed_group_member(e, vars, x.code) {
       fsyn = match e.p.nodes[rhs!] { SUnary { e: fo } => fo ?? -1, _ => -1 };
       fl = el_vars::field_link_at(vars, v);
       if fl < 0 {

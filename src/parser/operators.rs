@@ -84,55 +84,140 @@ impl Parser {
     }
 
     /// `@FR-B-Copy`, `@FR-H-FreeTwice` — a collection member read out of a call's answer
-    /// (`x = mk(2).v`), bound to a local that another `=` binds too or a closure captures.  Bound
-    /// once, the local views the lifted answer; otherwise it has no one lift to view, and released
-    /// the store each lift releases.  So it is lowered as the spelling that names the record,
-    /// `t = mk(2); x = t.v`: the call is bound to a work-ref ahead of the statement
-    /// (`held_record`) and the member is copied out of it.  Pass 1 counts the binds.
+    /// (`x = mk(2).v`), bound to a local that another `=` binds too, a `+=` adds to or a closure
+    /// captures.  Bound once and only read, the local views the lifted answer; otherwise it has no
+    /// one lift to view, and released the store each lift releases.  So it is lowered as the
+    /// spelling that names the record, `t = mk(2); x = t.v`: the call is bound to a work-ref ahead
+    /// of the statement (`held_record`) and the member is copied out of it.  Pass 1 counts the binds
+    /// and the adds.
     pub(crate) fn name_rebound_record(&mut self, local: u16, code: &mut Value, member: &mut Type) {
         let site = (self.context, local);
         if self.first_pass {
             *self.collection_binds.entry(site).or_insert(0) += 1;
         }
-        if (self.collection_binds.get(&site).is_none_or(|&n| n < 2)
-            && !self.vars.is_captured(local))
+        if !self.has_no_one_lift(local)
             || !crate::data::is_collection(member.base())
             || crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_MEMBER_COPY").is_some())
         {
             return;
         }
+        // A closure cannot share a part of a value that has no name where another bind gives the
+        // local a value too (`@FR-L-CapOwn`, `scopes::loop_captures`): that refusal reads the bind
+        // as it was written, so a part of a part is not named for such a local.
+        let shared = self.captured_vars.contains(&site)
+            && self.collection_binds.get(&site).is_some_and(|&n| n > 1);
+        if let Some((w, held)) = self.name_read_record(code, false, !shared) {
+            *member = member.with_deps(&crate::data::Deps::frame1(w));
+            self.held_record = Some(held);
+        }
+    }
+
+    /// Is `local` bound by more than one `=` or `+=`, or captured?  Then no one call's lifted
+    /// answer is the store it views.
+    pub(crate) fn has_no_one_lift(&self, local: u16) -> bool {
+        self.collection_binds
+            .get(&(self.context, local))
+            .is_some_and(|&n| n > 1)
+            || self.vars.is_captured(local)
+    }
+
+    /// The arms of a value branch that read a collection member out of a call's answer: each reads
+    /// it out of a record the arm names first, as [`Self::name_rebound_record`] does for a
+    /// statement.  Pass 2 only.
+    pub(crate) fn name_arm_records(&mut self, arm: &mut Value) {
+        match arm {
+            Value::Span(b) => self.name_arm_records(&mut b.1),
+            Value::If(_, t, f) => {
+                self.name_arm_records(t);
+                self.name_arm_records(f);
+            }
+            Value::Block(bl) if bl.name != Self::TV_FIELD => {
+                if let Some(last) = bl.operators.last_mut() {
+                    self.name_arm_records(last);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.name_arm_records(last);
+                }
+            }
+            tail => {
+                if let Some((_, held)) = self.name_read_record(tail, true, true) {
+                    let read = std::mem::replace(tail, Value::Null);
+                    *tail = Value::Insert(vec![held, read]);
+                }
+            }
+        }
+    }
+
+    /// Let the member read `code` read a work-ref in place of the call's answer it projects:
+    /// the work-ref and the bind that fills it, or `None` where `code` is no such read.  `parts`
+    /// asks for a member of a member too.
+    fn name_read_record(
+        &mut self,
+        code: &mut Value,
+        pass2: bool,
+        parts: bool,
+    ) -> Option<(u16, Value)> {
+        let member = self.data.def_nr("OpGetField");
         let mut read = code;
         while let Value::Span(spanned) = read {
             read = &mut spanned.1;
         }
         let Value::Call(pd, args) = read else {
-            return;
+            return None;
         };
-        if self.data.def(*pd).name() != "OpGetField" || args.is_empty() {
-            return;
+        if *pd != member {
+            return None;
         }
-        let (w, record) = match args[0].unspan() {
+        // A member of a member lies in the record at the bottom, at the sum of their places.  The
+        // read stays as it was written where that record is not one to name.
+        let mut from = args.first()?;
+        let mut added = 0;
+        while parts
+            && matches!(args.get(1), Some(Value::Int(_)))
+            && let Value::Call(inner, below) = from.unspan()
+            && *inner == member
+            && let [record, Value::Int(at), ..] = below.as_slice()
+        {
+            added += *at;
+            from = record;
+        }
+        let (w, held) = match from.unspan() {
             Value::Call(fd, _)
                 if self.data.loft_defined(*fd)
                     && !self.data.def(*fd).returned_ref
                     && matches!(self.data.def(*fd).returned().base(), Type::Reference(_, _)) =>
             {
                 let holder = self.data.def(*fd).returned().without_deps();
-                (
-                    self.vars.work_refs(&holder, &mut self.lexer),
-                    args[0].clone(),
-                )
+                let w = if pass2 {
+                    self.vars.work_refs_p2(&holder, &mut self.lexer)
+                } else {
+                    self.vars.work_refs(&holder, &mut self.lexer)
+                };
+                (w, v_set(w, from.clone()))
             }
             // A member of a discharge or a choice is held already (`hold_member_of_temp`).
             Value::Block(bl) if bl.name == "inline ref" => match bl.operators.as_slice() {
-                [Value::Set(w, record), Value::Var(tail)] if w == tail => (*w, (**record).clone()),
-                _ => return,
+                [Value::Set(w, record), Value::Var(tail)] if w == tail => {
+                    (*w, v_set(*w, (**record).clone()))
+                }
+                _ => return None,
             },
-            _ => return,
+            // A part of a part (`mk(2).s.v`) is copied into a work-ref of its own.
+            Value::Block(bl) if parts && bl.name == "inline ref copy" => {
+                match bl.operators.split_last() {
+                    Some((Value::Var(w), made)) => (*w, Value::Insert(made.to_vec())),
+                    _ => return None,
+                }
+            }
+            _ => return None,
         };
+        if let Some(Value::Int(at)) = args.get_mut(1) {
+            *at += added;
+        }
         args[0] = Value::Var(w);
-        *member = member.with_deps(&crate::data::Deps::frame1(w));
-        self.held_record = Some(v_set(w, record));
+        Some((w, held))
     }
 
     /// Is `v` a local of the program that pass 1 renamed onto the return buffer?  It is a parameter

@@ -329,6 +329,19 @@ static uint32_t loft_h_inline_words(loft_cx *cx, uint32_t count, uint32_t stride
     return LOFT_H_RESERVED + (count * sb + loft_h_inline_capacity(cx, count) * stride + 7) / 8;
 }
 
+/* hash::inline_slack (`(Col-Inline)`): the words a rebuild of an inline table would give back
+ * because the table outgrew what survived in it; 0 for an outline table or an empty slot. */
+static uint32_t loft_h_inline_slack(loft_cx *cx, loft_store_t *s, uint32_t claim) {
+    if (claim == 0 || !loft_h_is_inline(cx, s, claim)) return 0;
+    loft_hhdr h = loft_h_hdr(cx, s, claim);
+    uint32_t live = loft_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD);
+    uint32_t need = LOFT_H_INLINE_MIN;
+    while (need < 0x80000000u && loft_h_inline_full(cx, live, need)) need *= 2;
+    uint32_t have = loft_rec_words(cx, s, claim);
+    uint32_t want = loft_h_inline_words(cx, need, h.stride, h.sb);
+    return have > want ? have - want : 0;
+}
+
 /* hash::inline_count: the largest power of two whose `sb`-byte slots and entry area fit `words`. */
 static uint32_t loft_h_inline_count(loft_cx *cx, uint32_t words, uint32_t stride, uint32_t sb) {
     uint32_t n = (uint32_t) ((uint64_t) words * 16 / (2 * sb + stride));

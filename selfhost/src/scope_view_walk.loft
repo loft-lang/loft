@@ -3638,8 +3638,10 @@ pub fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir
 }
 
 // A shaken view read or written by `stmt` is condemned; a
-// captured one at once.  The group-member element (loft#1664, `group_write_views`, not in the
-// image) is read as every vector its type names.
+// captured one at once.  The element a write to a linked group builds (loft#1664,
+// `group_write_views`, not in the image) is read as every vector its type names; any other local
+// is read as itself, so `cur` beside a capture of it (`match cur { C { args: a } => … }`) is no
+// read of `a`.
 fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   any = false;
   for x in w.shaken {
@@ -3684,6 +3686,9 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   }
   extra: vector<integer> = [];
   for x in used {
+    if !scope_fn::fn_label(w.f, x).starts_with("_elm_") {
+      continue;
+    }
     for d in scope_fn::deps(w.f, x) {
       if scope_fn::base(scope_fn::tp(w.f, d)) is TyVector {
         extra += [d];

@@ -44,6 +44,7 @@ use el_ex_name;
 use el_ex_into;
 use el_ex_iter_attr;
 use el_ex_link;
+use el_ex_member;
 use post_scope_lints;
 
 // `collection_bind_source`'s copy verdicts for a vector source: a bare variable, or a one-level
@@ -978,13 +979,15 @@ pub fn sink_arms(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
   if !vars.sunk_vectors.contains(v) {
     vars.sunk_vectors += [v];
   }
+  // (Beside an arm that is copied the local owns, so no arm hands it a view.)
+  taken = if e.first_pass || env_variable("LOFT_NO_ARM_MEMBER_COPY") != null { x.code } else { el_ex_member::name_arm_records(e, vars, x.code) };
   // (A copy arm types the local itself; where every arm is a call through a function value none
   // does, and the local takes the branch's type here.)
   if el_types::is_unknown(el_vars::tp(vars, v)) {
     typed = el_vars::change_var_type(e, vars, v, el_ir::clone_type(x.tp));
     assert(typed, "an untyped local takes any type");
   }
-  sunk = sink_arm(e, vars, v, el_ir::clone_node(x.code), el_ir::clone_type(x.tp));
+  sunk = sink_arm(e, vars, v, el_ir::clone_node(taken), el_ir::clone_type(x.tp));
   if (x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) && (el_types::base(el_vars::tp(vars, v)) is TyVector) {
     el_vars::set_var_type(vars, v, ir::TyOptional { inner: el_vars::tp(vars, v) });
   }

@@ -366,7 +366,7 @@ being released beside the answer itself.
 - **`LOFT_NO_TEMP_MEMBER_HOLD=1`** — a member of a discharge or a choice (`f()!.s`,
   `(if c { f() } else { g() }).v`) is read from the temporary itself instead of a held local that
   the bind views (`Parser::hold_member_of_temp`).
-- **`LOFT_NO_REBOUND_MEMBER_COPY=1`** — `x = mk(2).v`, for a local another `=` binds or a closure
+- **`LOFT_NO_REBOUND_MEMBER_COPY=1`** — `x = mk(2).v`, for a local another `=` binds, a `+=` adds to or a closure
   captures, binds the view of a lift instead of copying out of a named record
   (`Parser::name_rebound_record`).
 - **`LOFT_NO_BUFFER_MEMBER_COPY=1`** — the same bind of a local that is the function's return

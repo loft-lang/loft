@@ -452,10 +452,19 @@ fn witness_value_branch(v: ir::Node) -> boolean {
   }
 }
 
+// port: is_checked_read
+// A `!` read, whose block copies a part into a temp as an arm of a branch does (loft#3457)?
+fn is_checked_read(v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => block[0]!.name == "ncr" && env_variable("LOFT_NO_UNWRAP_COPY_WITNESS") == null,
+    _ => false
+  }
+}
+
 fn branch_bound_locals(n: ir::Node, out: vector<integer>) {
   match n { NdSpan { inner } => { branch_bound_locals(inner, out); return; }, _ => {} }
   match n {
-    NdSet { var: x, inner: rhs } => if witness_value_branch(rhs) {
+    NdSet { var: x, inner: rhs } => if witness_value_branch(rhs) || is_checked_read(rhs) {
       scope_scan::set_add(out, x);
     },
     _ => {}

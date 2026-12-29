@@ -356,7 +356,7 @@ Tuple match on a local variable, parameter, or literal is independent and can la
 - Support all element pattern forms that exist for scalar match: wildcards, binding
   variables, literals, ranges, or-patterns, and `null`.
 - Support nested tuple patterns for tuple-valued elements.
-- Exhaustiveness: a compile error when no arm is total (catches all cases).
+- Exhaustiveness: a compile error that names a combination the arms leave out.
 - Guards work the same way as for enum and struct match: the captures are assigned
   before the guard runs, so a guard can test them.
 
@@ -557,24 +557,19 @@ D-match-5.
 
 ## Exhaustiveness
 
-Tuple values cannot be enumerated (unlike enum variants), so exhaustiveness is checked
-via a simpler rule:
+Every value needs an arm (`@FR-M-Total`).  Each unguarded arm is a row and each position a column:
+an enum and a boolean position have a list of values, so arms that together name them all need no
+catch-all, and a bare name or `_` takes every value of its position.  A literal and a range take
+only what they name.
 
-> **A tuple match is exhaustive if at least one arm is *total*.**
-
-An arm is *total* when:
-- It is a bare `_` wildcard, OR
-- Every element position is either `_` or a plain binding variable (no condition).
-
-A guarded arm (`if cond`) is never total — the guard may fail at runtime.
-
-If no arm is total, a **compile-time error** is emitted:
+A combination that no arm takes is a **compile-time error** that names it:
 ```
-error: tuple match is not exhaustive — add a wildcard arm `_` or an all-binding
-       arm `(a, b, ...)` to cover all cases
+error: match on (Light, boolean) is not exhaustive — missing: (Green, false); add an arm for it,
+       or `_ => null` where the answer may be absent
 ```
 
-This matches the exhaustiveness model for scalar match and vector/slice match.
+A guarded arm counts for nothing — the guard may fail at run time.  The same rule holds for a
+scalar, an enum and a vector subject.
 
 ---
 

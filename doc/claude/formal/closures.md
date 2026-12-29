@@ -355,6 +355,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  (DESIGN_DECISIONS @C115: the copy is what (L-CapScalar) requires).  A SHARED
                  pointee is the caller's own record, so replacing it whole from inside the
                  closure (`p = S { … }`) reaches the caller exactly as a field write does.
+                 A LOCAL link to a list or a keyed collection is captured the same way: the
+                 closure reads and writes the list the link names at the build, and where that
+                 list is a member of a linked group the capture is the record it is a field
+                 of, so a write reaches the other members (collections.md Col-Group).
   (L-CapLink)    capturing a LOCAL link to a scalar (`q = &s`, `q = &o.a`, `q = &v[i]!`)
                  captures the VALUE it reads at creation (L-CapScalar): the link does not go
                  into the closure.  A WRITE through it from the closure — `q = v`, `q ⊕= v`, a

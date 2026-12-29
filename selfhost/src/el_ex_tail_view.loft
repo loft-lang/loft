@@ -27,6 +27,7 @@ use el_retpromo;
 use el_ex_text_return;
 use el_expressions;
 use el_ex_slot;
+use el_ex_tuple;
 
 // The body's last statement as it stands (its span kept), `NdNull` for none.
 pub fn raw_tail(code: ir::Node) -> ir::Node {
@@ -670,6 +671,77 @@ fn ops_read_stored_reference(e: el::El, ops: vector<ir::Node>, bound: vector<int
     }
   }
   reads_stored_reference(e, el_ir::last(ops), inner)
+}
+
+// port: var_bound_to_unnamed_part
+// `@FR-F-Ret`, `@FR-O-Borrow` — is the record local `v` bound, in an arm or whole, to a part of a
+// value this frame builds and never names (`ft = [mk(5)][0]!`, `ft = ey(k).e.tp`)?  No dep names
+// that value on the first pass.  `LOFT_NO_UNNAMED_PART_COPY=1` answers no.
+pub fn bound_to_unnamed_part(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer) -> boolean {
+  env_variable("LOFT_NO_UNNAMED_PART_COPY") == null && binds_unnamed_part(e, vars, code, v)
+}
+
+fn binds_unnamed_part(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => if var == v && reads_unnamed_part(e, vars, inner, []) { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if binds_unnamed_part(e, vars, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: reads_an_unnamed_part
+// Does `value`, or an arm of it, read a part of a value built where it stands?  `before` are the
+// statements ahead of it, which bind the temporaries it reads.
+fn reads_unnamed_part(e: el::El, vars: el_vars::Vars, value: ir::Node, before: vector<ir::Node>) -> boolean {
+  match el_ir::unspan(value) {
+    NdIf { cond: _, t, f } => reads_unnamed_part(e, vars, t, before) || reads_unnamed_part(e, vars, f, before),
+    NdBlock { block } => len(block[0].operators) > 0 && (reads_unnamed_part(e, vars, el_ir::last(block[0].operators), block[0].operators) || reads_unnamed_part(e, vars, first_pass_subject(block[0]!), [])),
+    NdInsert { items } => len(items) > 0 && reads_unnamed_part(e, vars, items[-1]!, items),
+    // The element a discharge holds (`_ncr_1`).
+    NdVar { n: held } => {
+      if held < 0 || held >= len(vars.vars) || !el_vars::is_compiler_generated(vars, held) {
+        return false;
+      }
+      for op in before {
+        match el_ir::unspan(op) {
+          NdSet { var, inner } => if var == held && reads_unnamed_part(e, vars, inner, []) { return true; },
+          _ => {}
+        }
+      }
+      false
+    },
+    NdCall { def_nr, args } => {
+      if len(args) == 0 || !el_ex_tuple::names_a_place(e, def_nr) {
+        return false;
+      }
+      if held_subject(args[0]!) {
+        return true;
+      }
+      match el_ir::unspan(args[0]!) {
+        // A list written in place, which the first pass does not build.
+        NdNull => e.first_pass,
+        NdBlock { block } => (block[0].name != "ncr" && block[0].name != "ncc" && block[0].name != "inline ref") || reads_unnamed_part(e, vars, args[0]!, []),
+        // A member of a member of a call's answer: the inner part is copied out.
+        NdCall { def_nr: inner, args: below } => if el_ex_tuple::names_a_place(e, inner) && len(below) > 0 && (match el_ir::unspan(below[0]!) { NdCall { def_nr: made } => with_loft_body(e, made), _ => false }) { true } else { reads_unnamed_part(e, vars, args[0]!, []) },
+        _ => reads_unnamed_part(e, vars, args[0]!, [])
+      }
+    },
+    _ => false
+  }
+}
+
+// The subject of a `!` read of a record on the first pass, which writes `{#ncr <subject>; _ncr_1 }`
+// and binds the holder on the second (`el_ex_null::postfix`); `NdNull` for any other block.
+pub fn first_pass_subject(bl: ir::Block) -> ir::Node {
+  if bl.name != "ncr" || len(bl.operators) != 2 || !(el_ir::unspan(bl.operators[1]!) is NdVar) || (el_ir::unspan(bl.operators[0]!) is NdSet) {
+    return ir::NdNull;
+  }
+  bl.operators[0]!
 }
 
 // Is a read's operand, behind the blocks it is the tail of, the first pass's form of a `!` read

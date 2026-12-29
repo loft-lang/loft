@@ -337,8 +337,18 @@ pub fn holder_type(e: el::El, vars: const vector<ir::Variable>, base: ir::Node) 
       kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
       if kt == el::NO_TYPE { -1 } else { kt }
     },
+    // A value tested as it is read (`v[0]!`, `r.q!`) or held in a tuple: its type says it.
+    NdBlock { block } => if len(block) > 0 && len(block[0]!.result) > 0 { record_type(e, block[0]!.result[0]!) } else { -1 },
+    NdTupleGet { var: t, idx: i } => match el_types::base(el_types::peel_link(var_tp(vars, t))) {
+      TyTuple { elems } => record_type(e, elems[i] ?? ir::TyVoid),
+      _ => -1
+    },
     NdCall { def_nr, args } => {
       hnm = el::def(e, def_nr).name;
+      // A call that answers a record, or a link to one.
+      if !starts_with(hnm, "Op") {
+        return record_type(e, el::def(e, def_nr).returned[0] ?? ir::TyVoid);
+      }
       if hnm == "OpVectorRef" || hnm == "OpVectorRefNullable" || hnm == "OpGetVector" || hnm == "OpGetVectorNullable" {
         helem = vector_element_type(e, vars, args[0] ?? ir::NdNull);
         return if helem < 0 { -1 } else { el_schema::key_owner(e, helem) };
@@ -357,6 +367,13 @@ pub fn holder_type(e: el::El, vars: const vector<ir::Variable>, base: ir::Node) 
     },
     _ => -1
   }
+}
+
+// `Parser::record_type`: the schema type of the record a value of type `tp` is, -1 for any other.
+pub fn record_type(e: el::El, tp: ir::TypeT) -> integer {
+  d = match el_types::base(el_types::peel_link(tp)) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
+  if kt == el::NO_TYPE { -1 } else { kt }
 }
 
 // `Stores::field_content_at`: the type of the field at byte `off` of struct `s`, -1 for none.

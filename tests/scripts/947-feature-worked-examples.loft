@@ -796,20 +796,18 @@ fn test_the_sign_is_the_one_operator_that_reads_the_other_way() {
 // @FTR-013 — what "every possibility has to be covered" covers
 //
 // @F29 promises that "every possibility has to be covered" and that "nothing can
-// slip through uncovered".  Measured, that is enforced two different ways, and only
-// one of them stops a build:
+// slip through uncovered".  Both kinds of subject keep it, and a value left out stops the
+// build:
 //
 //   * a CLOSED domain — an enum — is a hard error.  `match d { North => … }` on a
 //     two-variant enum is `match on Dir is not exhaustive — missing: South`.
-//   * an OPEN domain — integer, text — is enforced by the TYPE instead.  A match
-//     with no `_` compiles, and a value no arm covers answers `null`.  What reports
-//     it is the nullable-into-non-null check, which needs a non-null CONTEXT to
-//     fire: returning the match into a declared `text` warns, and binding it to a
-//     local and printing it says nothing at all.
+//   * an OPEN domain — integer, text — has values no list of arms can name, so a match
+//     with no `_` (nor a name that takes the rest) is refused as well, `missing: any
+//     value the arms do not name` (loft#3385).
 //
-// So "nothing slips through" is a statement about enums.  For an integer the arms
-// are a total function only if you write `_`, and the reward for writing it is that
-// the result stops being nullable.
+// `_ => null` says that there is no answer for the rest.  The TYPE then carries it: the
+// result is nullable, and returning it into a declared `text` warns.  With a `_` that
+// answers a value the result stops being nullable.
 //
 // The `null` arm is a real pattern and covers a genuine absence — a vector overrun
 // reads null and lands there.  Its price is @F1's in-band sentinel: the most
@@ -817,8 +815,8 @@ fn test_the_sign_is_the_one_operator_that_reads_the_other_way() {
 // "absent" is a value of the domain.
 // @EXPECT_WARNING: a nullable `text?` is stored into the return value
 #test
-fn test_exhaustiveness_is_an_error_for_enums_and_a_type_for_everything_else() {
-  // The open domain: every arm is a value, and 7 is covered by none of them.
+fn test_every_match_takes_every_value() {
+  // The open domain: 7 is named by no arm, and `_ => null` answers it.
   assert(open947(1) == "one", "a covered value answers its arm");
   assert(open947(7) == null, "an uncovered value answers null, got [{open947(7)}]");
   assert(len(open947(7)) == 0, "and it is the absent text, which has no characters");
@@ -826,9 +824,9 @@ fn test_exhaustiveness_is_an_error_for_enums_and_a_type_for_everything_else() {
   // The same match with `_` is total, and the result is no longer nullable.
   assert(total947(7) == "rest", "`_` covers the rest, got {total947(7)}");
 
-  // Bound to a LOCAL, the same fall-through is silent — no context makes it non-null.
-  quiet947 = match 7 { 1 => "one", 2 => "two" };
-  assert(quiet947 == null, "the fall-through is null here too, and nothing said so");
+  // Bound to a LOCAL, the null is kept in silence — no context makes it non-null.
+  quiet947 = match 7 { 1 => "one", 2 => "two", _ => null };
+  assert(quiet947 == null, "the `_` arm is null here too, and nothing said so");
 
   // The closed domain is checked instead of typed: every variant covered, so the
   // result is a plain `text`.  (Dropping an arm is `match on Dir947e is not
@@ -860,7 +858,7 @@ fn test_exhaustiveness_is_an_error_for_enums_and_a_type_for_everything_else() {
 
 enum Dir947e { North, South }
 
-fn open947(n: integer) -> text { match n { 1 => "one", 2 => "two" } }
+fn open947(n: integer) -> text { match n { 1 => "one", 2 => "two", _ => null } }
 fn total947(n: integer) -> text { match n { 1 => "one", _ => "rest" } }
 fn closed947(d: Dir947e) -> text { match d { North => "n", South => "s" } }
 fn odd947(n: integer) -> text { match n { 1 | 3 | 5 => "odd", _ => "other" } }

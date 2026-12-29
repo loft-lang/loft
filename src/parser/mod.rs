@@ -1351,7 +1351,7 @@ pub struct Parser {
     /// could not lower: pass 1 never renames one onto the return buffer, since the rename is
     /// pass 1's to make and pass 2's body may bind the local apart from it (loft#2912).
     pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
-    /// How many `=` pass 1 read into each local (function, variable) (`name_rebound_record`).
+    /// How many `=` and `+=` pass 1 read into each local (function, variable) (`name_rebound_record`).
     pub(crate) collection_binds: crate::fxhash::FxHashMap<(u32, u16), u32>,
     /// The bind of a call's record to a work-ref that the assignment being lowered reads a
     /// member of; it goes in front of that assignment (`name_rebound_record`).
@@ -2336,6 +2336,23 @@ pub struct Parser {
     pub(crate) slot_links: SlotLinks,
     /// Pass 2: a field link's slot local and the field's known type, per function and link.
     pub(crate) slot_vars: HashMap<(u32, u16), (u16, i32)>,
+    /// The record each `&` link to a member of a linked group reads its field from
+    /// ([`Parser::hold_group_record`]), by function and link.
+    pub(crate) held_records: HashMap<(u32, u16), u16>,
+    /// The binds of the `&` links to collections that reach what is parsed now.
+    pub(crate) link_binds: link_records::LinkBinds,
+    /// What the block parsed last left of them; `None` where it leaves the function.
+    pub(crate) links_left: Option<link_records::LinkBinds>,
+    /// The writes through such a link, noted where its group is asked for.
+    pub(crate) link_writes: std::cell::RefCell<Vec<link_records::LinkWrite>>,
+    /// The links pass 1 saw bound again, to a list of another struct, in a loop they were not bound
+    /// in first: a bind further down may be the last one.
+    pub(crate) links_moved_in_loop: HashSet<(u32, String)>,
+    /// The struct whose list pass 1 saw each link bound to first; `u32::MAX` where it cannot say.
+    pub(crate) link_structs: HashMap<(u32, String), u32>,
+    /// The links the lambda being read captured, by name.
+    pub(crate) capture_links: HashMap<String, link_records::CapturedLink>,
+    pub(crate) capture_links_saved: Vec<HashMap<String, link_records::CapturedLink>>,
     /// `@FR-O-Detach` for a tuple — the snapshot an assignment's value must read instead of
     /// the tuple it writes (`Parser::snapshot_tuple_self_read`), run as a statement of its own
     /// ahead of the assignment by `parse_assign_op` (loft#2261).
@@ -2719,6 +2736,7 @@ mod hints;
 mod if_expr;
 mod imports;
 pub(crate) mod length_locals;
+mod link_records;
 mod link_write;
 mod list_unlink;
 mod match_arms;
@@ -3335,6 +3353,14 @@ impl Parser {
             slot_bound_depth: HashMap::new(),
             slot_links: SlotLinks::default(),
             slot_vars: HashMap::new(),
+            held_records: HashMap::new(),
+            link_binds: HashMap::new(),
+            links_left: None,
+            link_writes: std::cell::RefCell::new(Vec::new()),
+            links_moved_in_loop: HashSet::new(),
+            link_structs: HashMap::new(),
+            capture_links: HashMap::new(),
+            capture_links_saved: Vec::new(),
             tuple_self_snapshot: None,
             ncc_default_end: None,
             last_place_discharge: false,
