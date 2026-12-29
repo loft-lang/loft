@@ -2449,7 +2449,10 @@ pub(super) fn owning_record_locals(
         for owner in owners {
             let (local, record, a) = group[owner];
             let attr = super::capture_builds::capture_name(data, function, record, a);
+            // Another variable may bear the name (loft#3017): the half is `v`'s where the build took it.
             if clos_half.as_deref() == Some(attr.as_str())
+                && super::capture_builds::captured_local(data, function, builds, local, record, a)
+                    == v
                 || arg_name.as_deref() == Some(attr.as_str())
                 || slot_takes_store_of(data, function, builds, (local, record, a), v)
             {
