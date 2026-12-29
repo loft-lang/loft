@@ -1981,6 +1981,21 @@ impl Parser {
                 owner.insert(name.clone(), *d);
             }
         }
+        // `@FR-B-Scope` — which variable of the owner each name is, where its spelling named
+        // another before it.
+        let owns: std::collections::HashMap<String, String> = ctx
+            .iter()
+            .filter_map(|(name, _)| {
+                if owner.get(name) != Some(&outer_context) {
+                    return self.capture_own.get(name).map(|o| (name.clone(), o.clone()));
+                }
+                let v = outer_vars.var(crate::variables::VarName::written(name));
+                let own = (v != u16::MAX).then(|| outer_vars.name(v))?;
+                (own != name).then(|| (name.clone(), own.to_string()))
+            })
+            .collect();
+        let saved_own = std::mem::replace(&mut self.capture_own, owns);
+        self.capture_own_saved.push(saved_own);
         // loft#1540 — which of these captures carry a read-only value.  A name bound in the
         // enclosing scope answers with its own flag (a `const` parameter or local, or a view of
         // one, is marked value-const at its bind); a name that scope only relays answers with
@@ -2333,6 +2348,7 @@ that variable, field or element by its own name"
             // its enclosing scope.
             self.capture_context = outer_capture;
             self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+            self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
             self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
             self.capture_owner = outer_owner;
@@ -2486,6 +2502,7 @@ that variable, field or element by its own name"
         // takes the lambda's capture list instead.
         self.hand_out_held_defaults(d_nr, outer_context, &outer_vars);
         self.capture_chosen_closures(d_nr, &mut outer_vars);
+        self.note_captured_own(d_nr);
         if !self.captured_names.is_empty() {
             collect_mutated_captures(
                 &mut self.data,
@@ -2505,6 +2522,7 @@ that variable, field or element by its own name"
                 d_nr,
                 &self.captured_names,
                 &self.capture_owner,
+                &self.capture_own,
                 self.rebound_captures.get(&d_nr).map_or(&[], Vec::as_slice),
             );
             // Plan-22 phase 02d-ii — ensure a `__cell_<T>` struct
@@ -2527,6 +2545,7 @@ that variable, field or element by its own name"
                 &self.data,
                 outer_context,
                 &self.capture_owner,
+                &self.capture_own,
             );
             self.note_value_capture_writes(d_nr, outer_context);
             self.synthesize_closure_record(d_nr, &lambda_name);
@@ -2544,6 +2563,7 @@ that variable, field or element by its own name"
         self.in_loop = outer_loop;
         self.capture_context = outer_capture;
         self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+        self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
         self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
         self.capture_owner = outer_owner;
@@ -2553,7 +2573,7 @@ that variable, field or element by its own name"
         self.reject_written_link_captures(d_nr);
         self.reject_rebound_heap_parameter_captures(d_nr);
         self.relay_nested_captures(&captured);
-        self.note_captured_vars(d_nr, &captured);
+        self.note_captured_vars(&captured);
 
         self.data.def_used(d_nr);
 
@@ -2881,6 +2901,7 @@ that variable, field or element by its own name"
             self.in_loop = outer_loop;
             self.capture_context = outer_capture;
             self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+            self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
             self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
             self.capture_owner = outer_owner;
@@ -3044,6 +3065,7 @@ that variable, field or element by its own name"
         // takes the lambda's capture list instead.
         self.hand_out_held_defaults(d_nr, outer_context, &outer_vars);
         self.capture_chosen_closures(d_nr, &mut outer_vars);
+        self.note_captured_own(d_nr);
         if !self.captured_names.is_empty() {
             collect_mutated_captures(
                 &mut self.data,
@@ -3063,6 +3085,7 @@ that variable, field or element by its own name"
                 d_nr,
                 &self.captured_names,
                 &self.capture_owner,
+                &self.capture_own,
                 self.rebound_captures.get(&d_nr).map_or(&[], Vec::as_slice),
             );
             // Plan-22 phase 02d-ii — ensure a `__cell_<T>` struct
@@ -3085,6 +3108,7 @@ that variable, field or element by its own name"
                 &self.data,
                 outer_context,
                 &self.capture_owner,
+                &self.capture_own,
             );
             self.note_value_capture_writes(d_nr, outer_context);
             self.synthesize_closure_record(d_nr, &lambda_name);
@@ -3102,6 +3126,7 @@ that variable, field or element by its own name"
         self.in_loop = outer_loop;
         self.capture_context = outer_capture;
         self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+        self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
         self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
         self.capture_owner = outer_owner;
@@ -3111,7 +3136,7 @@ that variable, field or element by its own name"
         self.reject_written_link_captures(d_nr);
         self.reject_rebound_heap_parameter_captures(d_nr);
         self.relay_nested_captures(&captured);
-        self.note_captured_vars(d_nr, &captured);
+        self.note_captured_vars(&captured);
 
         self.data.def_used(d_nr);
 
@@ -4148,7 +4173,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if rec == u32::MAX {
                     continue;
                 }
-                let a_nr = self.capture_attr(*lam, rec, &name);
+                let a_nr = self.variable_attr(*lam, rec, &name);
                 if a_nr == usize::MAX {
                     continue;
                 }
@@ -4402,7 +4427,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if rec == u32::MAX {
                     continue;
                 }
-                let a_nr = self.capture_attr(*lam, rec, name);
+                let a_nr = self.variable_attr(*lam, rec, name);
                 if a_nr == usize::MAX {
                     continue;
                 }
@@ -4439,7 +4464,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if rec == u32::MAX {
                     continue;
                 }
-                let a_nr = self.capture_attr(*lam, rec, &name);
+                let a_nr = self.variable_attr(*lam, rec, &name);
                 if a_nr == usize::MAX {
                     continue;
                 }
@@ -4526,9 +4551,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                             )
                         })
                         .unwrap_or_else(|| self.data.def(lam).closure_record());
+                    let spelled = self.captured_as(lam, name);
                     rec != u32::MAX
-                        && (0..self.data.attributes(rec))
-                            .any(|a_nr| self.data.attr_name(rec, a_nr) == *name)
+                        && spelled.is_some_and(|spelled| {
+                            (0..self.data.attributes(rec))
+                                .any(|a_nr| self.data.attr_name(rec, a_nr) == spelled)
+                        })
                 })
                 .collect();
             // `@FR-L-CapOne` — closures that cannot both be built on one run (opposite arms, or
@@ -4550,7 +4578,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // P17-R1 stage 2, ruled A: every closure over a record's cell reads through it.
             let record_cell = capturing.first().is_some_and(|&lam| {
                 let rec = self.data.def(lam).closure_record();
-                let a = self.capture_attr(lam, rec, name);
+                let a = self.variable_attr(lam, rec, name);
                 a != usize::MAX
                     && boxed_cell_def(&self.data.attr_type(rec, a), &self.data)
                         .and_then(|c| self.data.def(c).attributes().first())
@@ -12708,6 +12736,7 @@ fn box_captured_names_for_outer_scalars(
     data: &crate::data::Data,
     outer_context: u32,
     owner: &std::collections::HashMap<String, u32>,
+    own: &std::collections::HashMap<String, String>,
 ) {
     if outer_context == u32::MAX || (outer_context as usize) >= data.definitions.len() {
         return;
@@ -12732,7 +12761,8 @@ fn box_captured_names_for_outer_scalars(
     // something now: pass 1 freezes the record's storage, so leaving the un-flipped
     // scalar here would lay the field out as 8B inline instead of a 12B shared DbRef.
     for (name, tp) in captured_names {
-        if !scalars_of(name).iter().any(|s| s == name) {
+        let variable = own.get(name).unwrap_or(name);
+        if !scalars_of(name).iter().any(|s| s == variable) {
             continue;
         }
         if let Some(cell_name) = cell_struct_name(tp, data) {
@@ -12750,6 +12780,7 @@ fn accumulate_scalars_to_box(
     lambda_d_nr: u32,
     captured_names: &[(String, Type)],
     owner: &std::collections::HashMap<String, u32>,
+    own: &std::collections::HashMap<String, String>,
     rebound: &[String],
 ) {
     if parent_d_nr == u32::MAX || (parent_d_nr as usize) >= data.definitions.len() {
@@ -12790,8 +12821,11 @@ fn accumulate_scalars_to_box(
             continue;
         }
         let parent = &mut data.definitions[parent_d_nr as usize];
-        if !parent.scalars_to_box.iter().any(|s| s == name) {
-            parent.scalars_to_box.push(name.clone());
+        // By the variable's own name: a spelling two variables share would box the first of them
+        // (`@FR-B-Scope`, loft#3017).
+        let variable = own.get(name).unwrap_or(name);
+        if !parent.scalars_to_box.iter().any(|s| s == variable) {
+            parent.scalars_to_box.push(variable.clone());
         }
     }
 }

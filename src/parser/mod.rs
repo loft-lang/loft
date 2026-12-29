@@ -1993,6 +1993,10 @@ pub struct Parser {
     /// `(lambda, spelling)` — the name of its own the captured variable has, where its spelling
     /// named another variable before it (`q#300091`).
     pub(crate) captured_own: std::collections::HashMap<(u32, String), String>,
+    /// The same of every name the lambda being parsed may capture, by spelling, and what the
+    /// lambdas around it had ([`Self::capture_const_saved`]'s order).
+    pub(crate) capture_own: std::collections::HashMap<String, String>,
+    pub(crate) capture_own_saved: Vec<std::collections::HashMap<String, String>>,
     /// The vector locals whose value-branch bind was written out per arm
     /// (`sink_vec_bind_into_arms`), by defining function and name.  The return-promotion
     /// ladder reads "bound to a branch" off the body's `Set(v, If)`, a shape the rewrite
@@ -3179,6 +3183,8 @@ impl Parser {
             captured_names: Vec::new(),
             captured_vars: HashSet::new(),
             captured_own: std::collections::HashMap::new(),
+            capture_own: std::collections::HashMap::new(),
+            capture_own_saved: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             capture_alias: std::collections::HashMap::new(),
             own_closure_record: std::collections::HashMap::new(),

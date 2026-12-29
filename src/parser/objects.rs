@@ -740,7 +740,7 @@ impl Parser {
 
     /// The variables of this body the lambda just parsed captured, for
     /// [`Self::rebind_split_unforced`].
-    pub(crate) fn note_captured_vars(&mut self, lambda: u32, captured: &[(String, Type)]) {
+    pub(crate) fn note_captured_vars(&mut self, captured: &[(String, Type)]) {
         if !self.first_pass {
             return;
         }
@@ -748,13 +748,36 @@ impl Parser {
             let v = self.vars.var(crate::variables::VarName::written(name));
             if v != u16::MAX {
                 self.captured_vars.insert((self.context, v));
-                let own = self.vars.name(v);
-                if own != name {
-                    self.captured_own
-                        .insert((lambda, name.clone()), own.to_string());
-                }
             }
         }
+    }
+
+    /// Pass 1, where `lambda` ends: the name of its own each captured variable has.
+    pub(crate) fn note_captured_own(&mut self, lambda: u32) {
+        if !self.first_pass {
+            return;
+        }
+        for (name, _) in &self.captured_names {
+            if let Some(own) = self.capture_own.get(name) {
+                self.captured_own
+                    .insert((lambda, name.clone()), own.clone());
+            }
+        }
+    }
+
+    /// The spelling under which `lambda` would capture the variable whose own name is `variable`,
+    /// `None` where that spelling is another variable's in it.
+    pub(crate) fn captured_as<'n>(&self, lambda: u32, variable: &'n str) -> Option<&'n str> {
+        let spelled = variable.split('#').next().unwrap_or(variable);
+        let captured = self.captured_own.get(&(lambda, spelled.to_string()));
+        (captured.map_or(spelled, String::as_str) == variable).then_some(spelled)
+    }
+
+    /// The slot of record `rec` in which `lambda` captures the variable whose own name is
+    /// `variable`, `usize::MAX` where it captures none.
+    pub(crate) fn variable_attr(&self, lambda: u32, rec: u32, variable: &str) -> usize {
+        self.captured_as(lambda, variable)
+            .map_or(usize::MAX, |spelled| self.capture_attr(lambda, rec, spelled))
     }
 
     /// `@FR-B-Scope`, loft#2913 — the per-loop twin of [`Self::rebind_split_unforced`]: a
