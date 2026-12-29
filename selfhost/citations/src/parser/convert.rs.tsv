@@ -15,7 +15,6 @@ registered	@FR-I-Enum	The whole-enum and enum-range cursors are the port's `curs
 registered	@FR-I-Range	A range cursor's start is refused with the loop's answer in the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
 registered	@FR-Slice-KeyedIter	A keyed range slice is refused at its own site in the port's vector elaboration.	selfhost/src/el_ex_vector.loft
 registered	@FR-Slice-Value	A vector slice met where a vector is wanted is materialised in the port's vector elaboration; a condition on a slice is refused by name by the port's `condition`.	selfhost/src/el_ex_vector.loft
-registered	@FR-T-Record	The port's `link_argument` refuses a tuple member handed to a `&` parameter by name.	selfhost/src/el_ex_link.loft
 registered	@FR-T-Ref-Src	A vector's tuple element handed to a `&(…)` parameter is linked as its record in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@PLN167	A narrow local handed to a `&` parameter keeps its field encoding in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@PLN219	The out-of-line field's slot cell is the port's `link_argument`.	selfhost/src/el_ex_link.loft

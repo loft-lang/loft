@@ -65,6 +65,21 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   built
 }
 
+// The arm `n` of a boxed tuple's tail that answers the record `td` already — a local that holds it, a
+// call's answer an arm owns — copied into the work ref `w` (`@FR-B-Copy`); null for any other.
+fn record_arm_copied(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td: integer) -> ir::Node? {
+  held = match el_ir::unspan(n) {
+    NdVar { n: hv } => if hv == w { ir::TyVoid } else { el_types::base(el_vars::tp(vars, hv)) },
+    NdBlock { block } => el_types::base(block[0].result[0] ?? ir::TyVoid),
+    _ => ir::TyVoid
+  };
+  if e.first_pass || !(match held { TyReference { n: hd } => hd == td, _ => false }) {
+    return null;
+  }
+  kt = ir::NdInt { n: el::def(e, td).known_type };
+  el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, kt]), el::cl(e, "OpCopyRecord", [n, ir::NdVar { n: w }, kt]), ir::NdVar { n: w }], ir::TyReference { n: td, dep: [w] }, "synthetic_tuple_return")
+}
+
 // `rewrite_tail_tuple_with_work_ref`: the tail of a function answering a boxed tuple, built
 // into the work ref `w` of the `__tuple<…>` record `td` — through an `if`'s arms and a block's
 // tail; a tuple literal's members, or a tuple local's read member by member (a leaf that is a
@@ -87,8 +102,8 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       return if r == null { null } else { ir::NdReturn { inner: r! } };
     },
     NdIf { cond, t, f } => {
-      a = boxed_tail_into(e, vars, t, w, td);
-      b = boxed_tail_into(e, vars, f, w, td);
+      a = boxed_tail_into(e, vars, t, w, td) ?? record_arm_copied(e, vars, t, w, td);
+      b = boxed_tail_into(e, vars, f, w, td) ?? record_arm_copied(e, vars, f, w, td);
       return if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } };
     },
     NdCall { def_nr: cd0, args: ca0 } => {
@@ -137,7 +152,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       }
       // (A `match` tail is its arms' `if` chain behind the subject's hold: each arm builds into
       // the same record.  A tuple match's arm is its bindings ahead of the arm's answer.)
-      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call") || len(ab.operators) == 0 {
+      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call" || ab.name == "tuple_member_copy") || len(ab.operators) == 0 {
         return null;
       }
       r = boxed_tail_into(e, vars, el_ir::last(ab.operators), w, td);

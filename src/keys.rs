@@ -4245,6 +4245,20 @@ pub fn tuple_base_repeats() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_TUPLE_HELD_ONCE"))
 }
 
+/// `LOFT_NO_WRITTEN_TUPLE_MEMBER=1` — a tuple a call answers keeps its record type as a member of a
+/// tuple literal and as an element of a list no type is declared for (loft#3379).
+#[must_use]
+pub fn boxed_member_kept() -> bool {
+    crate::env_once!(env_set("LOFT_NO_WRITTEN_TUPLE_MEMBER"))
+}
+
+/// `LOFT_NO_TUPLE_CHOICE_COPY=1` — a plain bind takes the tuple a branch, a block, a `!` or a `??`
+/// answers as it is, its members shared with the place that answered (loft#3341).
+#[must_use]
+pub fn tuple_choice_shared() -> bool {
+    crate::env_once!(env_set("LOFT_NO_TUPLE_CHOICE_COPY"))
+}
+
 /// `LOFT_NO_MIXED_NAME_RELEASE=1` — a fn local that holds a closure of its frame on one run and a
 /// call's on another is not released where a return released the frame's closure
 /// (`scopes::free_vars`, `@FR-L-CapKeep`), and arms that answer such a name share one exit
