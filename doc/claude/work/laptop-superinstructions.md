@@ -10,6 +10,7 @@ Merge `tuxedo-merger` before you go on: it holds your cure of #3111, and its sev
 | 5 | **#3400**: `if d is Dot { d }` as the filter of a comprehension stops the compiler.  A message that says the braces after `is Dot` name fields is enough | as the issue says |
 | 6 | **#3404**: a field behind `v is V && p && ...` is warned about as unchecked; the warning gates, so a right program is refused | as the issue says |
 | 7 | **#3436** and **#3437**, one set: a `match` whose arms are a call's tuple and a written one is refused, and compiled code refuses an arm that names the tuple first | a cell for each form, on both halves |
+| 8 | **#3471**: a library's method over the variants of an enum answers `a.area(5)`, and `area(a, 5)` is an unknown function.  `(F-OneBody)` says one definition answers both; both halves, Rust and loft in loft | as the issue says |
 
 ## Where new cells go
 
