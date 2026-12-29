@@ -949,6 +949,9 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     (`O-Owner/a-discarded-par-answer-…`, `LOFT_C_PAR_DISCARD_FREES_BUFFER=1`, re-free).
   - *A view temp joined into a rebound local's deps* (`covered_by_deps`) — seen only in lil's
     native elaborator (`walk_fn_lints` frees twice).  Owed: a cell, a switch on the cure, a reading.
+  - *A `!` read's temp refilled out of itself, in a loop* — cell `O-Witness/3457-…`, cure switch
+    `LOFT_NO_CHECKED_READ_TAIL=1`: **MISS** (use after free, interpreter).  Owed: a use that is
+    past its store's end from the second pass on only.
   - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
     `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
     (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness
