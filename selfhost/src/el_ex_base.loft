@@ -26,6 +26,8 @@ use types;
 use el_buffer_exits;
 use own;
 use el_ex_substitute;
+use el_ex_tail_view;
+use el_ex_tuple;
 
 // An expression's IR and type.
 pub struct Ex {
@@ -639,7 +641,7 @@ pub fn unrename_mixed_mid_returns(e: el::El, vars: el_vars::Vars, d: integer, bo
         views_another = true;
       }
     }
-    if views_another || syn_binds_from_coalesce(e, body, el_vars::name_of(vars, r.local)) || el_ex_copy::nullable_record_views_a_temp(e, vars, code, r.local) {
+    if views_another || syn_binds_from_coalesce(e, body, el_vars::name_of(vars, r.local)) || el_ex_copy::nullable_record_views_a_temp(e, vars, code, r.local) || el_ex_tail_view::bound_to_unnamed_part(e, vars, code, r.local) {
       take_back_rename(e, vars, r);
     } else if dies_in_an_inner_block(code, r.local) {
       // Whether such a local's type runs a hook is known once every declaration is read
@@ -2270,16 +2272,64 @@ pub fn nullable_arith(e: el::El, code: ir::Node, outer: boolean) -> ir::Node {
 
 // The deps of an arm that it does not mint itself (`use_analysis::minted_vars`: the destination
 // of an `OpDatabase` inside it).  A local the arm merely binds — a match capture viewing the
-// subject — is no mint: the join borrows it.
+// subject — is no mint: the join borrows it.  An arm that answers a PART of a record it mints
+// (`_ => { ey(k).e.tp }`) lends that record, which the frame keeps and releases (`@FR-O-Borrow`,
+// loft#3429); `LOFT_NO_MATCH_ARM_PART_DEP=1` drops it.
 pub fn outside_deps(e: el::El, arm: ir::Node, deps: vector<integer>) -> vector<integer> {
   db = el::def_nr(e, "OpDatabase");
+  part = env_variable("LOFT_NO_MATCH_ARM_PART_DEP") == null;
   kept: vector<integer> = [];
   for d in deps {
-    if !mints_var(arm, d, db) {
+    if !mints_var(arm, d, db) || (part && hands_up_a_part_of(e, arm, d)) {
       kept += [d];
     }
   }
   kept
+}
+
+// port: hands_up_a_part_of
+// Does `arm`, or a branch of it, answer a place inside the store `v` holds?  An arm that answers a
+// list literal whole hands its store over: the literal counts as `v` only where a place is read
+// out of it.
+fn hands_up_a_part_of(e: el::El, arm: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(arm) {
+    NdBlock { block } => block[0].name != "Vector" && (tail_hands_up(e, block[0].operators, v, false) || hands_up_a_part_of(e, el_ex_tail_view::first_pass_subject(block[0]!), v)),
+    NdInsert { items } => tail_hands_up(e, items, v, false),
+    NdIf { cond: _, t, f } => hands_up_a_part_of(e, t, v) || hands_up_a_part_of(e, f, v),
+    NdCall { def_nr, args } => len(args) > 0 && el_ex_tuple::names_a_place(e, def_nr) && is_or_reads(e, args[0]!, v),
+    _ => false
+  }
+}
+
+// Is `n` the store `v` holds, or a place inside it?
+fn is_or_reads(e: el::El, n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: held } => held == v,
+    NdBlock { block } => tail_hands_up(e, block[0].operators, v, true) || is_or_reads(e, el_ex_tail_view::first_pass_subject(block[0]!), v),
+    _ => hands_up_a_part_of(e, n, v)
+  }
+}
+
+// The last value of `ops`, or what the local it names was set to in them (`_ncr_1`): `whole` asks
+// whether it is the store itself too.
+fn tail_hands_up(e: el::El, ops: vector<ir::Node>, v: integer, whole: boolean) -> boolean {
+  if len(ops) == 0 {
+    return false;
+  }
+  last = el_ir::last(ops);
+  if if whole { is_or_reads(e, last, v) } else { hands_up_a_part_of(e, last, v) } {
+    return true;
+  }
+  named = match el_ir::unspan(last) { NdVar { n: held } => held, _ => -1 };
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdSet { var, inner } => if var == named && (if whole { is_or_reads(e, inner, v) } else { hands_up_a_part_of(e, inner, v) }) {
+        return true;
+      },
+      _ => {}
+    }
+  }
+  false
 }
 
 // Is `v` the destination of an `OpDatabase` (definition `db`) anywhere in `n`?

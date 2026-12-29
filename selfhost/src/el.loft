@@ -1118,7 +1118,9 @@ pub struct El {
   // The loops' own names for what they walk that a closure captured in pass 1
   // ("<context>:<name>"): pass 2 names those sources again (`el_ex_loop::name_loop_source`).
   pub captured_sources: vector<text> = [],
-  // `Parser::collection_binds`: how many `=` pass 1 read into each local ("<context>:<var>").
+  // `Parser::captured_vars`: the locals ("<context>:<var>") a closure captured, noted on pass 1.
+  pub captured_vars: vector<text> = [],
+  // `Parser::collection_binds`: how many `=` and `+=` pass 1 read into each local ("<context>:<var>").
   pub bind_sites: vector<text> = [],
   pub bind_counts: vector<integer> = [],
   // `Parser::held_record`: the bind of a call's record to a work-ref that the assignment being

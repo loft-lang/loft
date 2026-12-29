@@ -1155,6 +1155,13 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
+**A function may answer a local bound to a part of a value it makes.**
+`ft = if c { [mk(5)][0]! } else { mk(6) }; ft` freed a store twice, and `t = [mk(5)]; t[0]!` as the answer read a
+list that was released (loft#3429).  `x = match n { 0 => mk(6), _ => pair(5).left }` freed one twice in any function.
+
+**A list read out of a call's answer is the local's own once it is added to.**
+`w = mb(7).xs; w += [1]; w` freed a store twice (loft#3166), and `w = mt(x).a.xs` in a loop left one record behind
+per call (loft#3168); an arm of an `if`, `w = if c { mb(x).xs } else { a }`, read released memory.
 
 **A generic function copies what it is handed back, as a function written for one type does.**  With
 `fn id<T>(x: T) -> T { x }`, `y = id(x)` and `t = (id(x), 2); t.0` in another generic were the caller's own value: a

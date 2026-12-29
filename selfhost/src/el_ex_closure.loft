@@ -468,6 +468,14 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         raw_caps += chosen;
       }
+      if e.first_pass && e.context >= 0 {
+        for rc in raw_caps {
+          site = "{e.context}:{el_vars::program_var(vars, rc)}";
+          if !e.captured_vars.contains(site) {
+            e.captured_vars += [site];
+          }
+        }
+      }
       // The same for a capture that names a place in a value (`q = &o.i`): the lambda captures `o`
       // as well, and that slot owns the store (loft#3007).
       if e.context >= 0 && env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") == null {

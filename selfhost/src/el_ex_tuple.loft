@@ -951,7 +951,7 @@ fn held_place_root(e: el::El, n: ir::Node) -> integer {
 }
 
 // port: names_a_place
-fn names_a_place(e: el::El, def_nr: integer) -> boolean {
+pub fn names_a_place(e: el::El, def_nr: integer) -> boolean {
   nm = el::def(e, def_nr).name;
   projection_op(nm) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable"
 }

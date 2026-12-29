@@ -3200,9 +3200,20 @@ use a separate collection or add after the loop"
             code.unspan(),
             Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
         ) || Self::open_field_place(code).is_some()
-            || self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true)
         {
             return false;
+        }
+        let names = !self.first_pass
+            && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_MEMBER_COPY").is_some());
+        if names && self.has_no_one_lift(var_nr) {
+            self.name_arm_records(code);
+        }
+        if self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true) {
+            return false;
+        }
+        // Beside an arm that is copied the local owns, so no arm hands it a view.
+        if names {
+            self.name_arm_records(code);
         }
         let reads_itself = code.reads_var(var_nr);
         let mut hoists = Vec::new();
@@ -6715,6 +6726,12 @@ use a separate collection or add after the loop"
             && (!self.vars.is_argument(*v) || self.is_renamed_return_buffer(*v))
         {
             self.name_rebound_record(*v, code, &mut s_type);
+        }
+        if op == "+="
+            && self.first_pass
+            && let Value::Var(v) = to.unspan()
+        {
+            *self.collection_binds.entry((self.context, *v)).or_insert(0) += 1;
         }
         // `@FR-Cap-Own` — note whether this assignment to a sandboxed local is a struct literal
         // built into it (`Parser::sandbox_built`); one other assignment anywhere in the body
