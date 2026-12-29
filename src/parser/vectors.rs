@@ -4308,7 +4308,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if matches!(self.data.attr_type(rec, a).base(), Type::Function(..))
                     && !name.starts_with("__")
                     && self.data.attr(rec, &format!("{name}__clos")) != usize::MAX
-                    && let v = self.vars.var(crate::variables::VarName::written(&name))
+                    && let v = self.captured_variable(lam, &name)
                     && v != u16::MAX
                     && self.vars.is_argument(v)
                 {
@@ -4322,16 +4322,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if name.starts_with("__") {
                     continue;
                 }
-                // Another block may have declared the name first (loft#3140): the local that is
-                // captured is one whose type the capture has.
-                let named = self.vars.var(crate::variables::VarName::written(&name));
-                let v = (0..self.vars.count())
-                    .find(|&v| {
-                        self.vars.written_name(v) == name
-                            && matches!(self.vars.tp(v).base(), Type::Reference(r, _) if *r == d)
-                    })
-                    .filter(|_| named == u16::MAX || !self.vars.is_argument(named))
-                    .unwrap_or(named);
+                let v = self.captured_variable(lam, &name);
                 if v == u16::MAX {
                     continue;
                 }

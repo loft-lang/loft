@@ -798,6 +798,13 @@ impl Parser {
         (captured.map_or(spelled, String::as_str) == variable).then_some(spelled)
     }
 
+    /// The variable of the body being parsed that `lambda` captures as `spelled`.
+    pub(crate) fn captured_variable(&self, lambda: u32, spelled: &str) -> u16 {
+        let own = self.captured_own.get(&(lambda, spelled.to_string()));
+        self.vars
+            .var_by_own_name(own.map_or(spelled, String::as_str))
+    }
+
     /// The slot of record `rec` in which `lambda` captures the variable whose own name is
     /// `variable`, `usize::MAX` where it captures none.
     pub(crate) fn variable_attr(&self, lambda: u32, rec: u32, variable: &str) -> usize {
