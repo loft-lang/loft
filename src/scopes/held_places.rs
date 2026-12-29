@@ -12,7 +12,7 @@
 //! operands of each such use (`lift_moved_places`).  `LOFT_NO_MOVED_PLACE_LIFT=1` keeps the name.
 
 use super::DisturbedParams;
-use super::args::{lies_in_a_list, lift_indices, may_move_a_list};
+use super::args::{lies_in_a_list, lift_indices, may_move_a_list, path_repeats};
 use crate::data::{Data, Value};
 use crate::variables::Function;
 
@@ -75,12 +75,14 @@ fn holds_a_place(vars: &Function, v: u16) -> bool {
     vars.is_place_temp(v) || vars.is_compiler_generated(v) && vars.label(v).starts_with("__vplace_")
 }
 
-/// The place name a statement binds and the path through a list it binds it to.
+/// The place name a statement binds and the path through a list it binds it to.  A path with a call
+/// in it that does more than answer a place keeps its name: the call runs once (`@FR-E-Place`).
 fn held_place(op: &Value, vars: &Function, data: &Data) -> Option<(u16, Value)> {
     let Value::Set(v, path) = op.unspan() else {
         return None;
     };
-    (holds_a_place(vars, *v) && lies_in_a_list(path, data)).then(|| (*v, path.as_ref().clone()))
+    (holds_a_place(vars, *v) && lies_in_a_list(path, data) && path_repeats(path, vars, data))
+        .then(|| (*v, path.as_ref().clone()))
 }
 
 /// Is `held` used only in `rest`, with something that may move a list up to its last use, and

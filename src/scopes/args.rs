@@ -310,8 +310,16 @@ fn only_reads(data: &Data, d: u32, depth: u8) -> bool {
         return false;
     }
     let params = crate::pure_reuse::params(data, d);
+    let vars = data.def(d).variables();
+    // A write stays in the call when it goes to a value the call made: not to a parameter, nor to a
+    // local that views another record (`p = &e.t; p.n += 1`).
+    let given = |r: u16| params.contains(&r) || !vars.tp(r).depend().is_empty();
     !code.any_node(&mut |n| match n {
         Value::CallRef(..) | Value::Yield(_) => true,
+        Value::Set(v, value) if matches!(vars.tp(*v).base(), Type::RefVar(_)) => {
+            params.contains(v) || !binds_a_link(value, data)
+        }
+        Value::TuplePut(v, ..) => given(*v) || matches!(vars.tp(*v).base(), Type::RefVar(_)),
         Value::Call(c, args) => {
             let name = data.def(*c).name();
             if name == "n_panic"
@@ -323,7 +331,7 @@ fn only_reads(data: &Data, d: u32, depth: u8) -> bool {
                 crate::pure_reuse::text_write_target(name).is_none_or(|t| {
                     args.get(t)
                         .and_then(|a| crate::pure_reuse::root(a, data))
-                        .is_none_or(|r| params.contains(&r))
+                        .is_none_or(given)
                 })
             } else {
                 !only_reads(data, *c, depth + 1)
@@ -331,6 +339,12 @@ fn only_reads(data: &Data, d: u32, depth: u8) -> bool {
         }
         _ => false,
     })
+}
+
+/// Is `value` the place a local link is bound to?  Anything else set to it is written through it.
+fn binds_a_link(value: &Value, data: &Data) -> bool {
+    matches!(value.unspan(), Value::Call(c, _)
+        if crate::use_analysis::names_a_place(data, *c) || data.def(*c).name() == "OpCreateStack")
 }
 
 /// Does the path `place` start at a `-> &T` call that has an effect of its own?
@@ -345,6 +359,28 @@ fn starts_at_an_acting_call(place: &Value, data: &Data) -> bool {
         && args
             .first()
             .is_some_and(|b| starts_at_an_acting_call(b, data))
+}
+
+/// `@FR-E-Asgn-Compound` — may the path `place` stand at every use of the name it was bound to?
+/// Its indices are evaluated ahead ([`lift_indices`]); what is left runs again at each use, so each
+/// call left must only answer a place (`pick(g, hits).list()` runs `pick` through a function value,
+/// and a `-> &T` function may count its calls).
+pub(super) fn path_repeats(place: &Value, function: &Function, data: &Data) -> bool {
+    match place.unspan() {
+        Value::Call(d, args)
+            if crate::use_analysis::names_a_place(data, *d) || data.def(*d).returned_ref =>
+        {
+            (!data.def(*d).returned_ref || place_call_repeats(data, *d))
+                && args.first().is_none_or(|b| path_repeats(b, function, data))
+                && args.iter().skip(1).all(|a| {
+                    !runs_a_call(a, data) || Scopes::operand_value_type(a, function, data).is_some()
+                })
+        }
+        Value::Block(b) if held_element(b, data).is_some() => {
+            held_element(b, data).is_some_and(|held| path_repeats(held, function, data))
+        }
+        other => !runs_a_call(other, data),
+    }
 }
 
 /// The type of a heap value an operand builds where it stands: a call's answer, a literal or a block's
