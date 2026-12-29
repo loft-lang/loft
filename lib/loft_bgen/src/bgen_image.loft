@@ -128,6 +128,18 @@ pub fn coded(b: ir::Bundle, d: integer) -> boolean {
   true
 }
 
+// Each call of `calls` (`ConstTexts.calls`) aimed at its callee, in `code`, the stream from
+// position `from` on.
+fn aim(code: vector<u8>, from: integer, calls: const vector<integer>, starts: const vector<u32>) {
+  for c in 0..len(calls) / 2 {
+    at = calls[2 * c]! - from;
+    to = (starts[calls[2 * c + 1]!] ?? 0) as integer;
+    for i in 0..8 {
+      code[at + i] = ((to >> (8 * i)) & 255) as u8;
+    }
+  }
+}
+
 // `State::def_code` for every definition, laid out as the run image holds them.
 pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   stream_debug(b, natives, false)
@@ -140,38 +152,25 @@ pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Strea
   n = len(b.data.definitions);
   out = Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
   why: vector<text> = [""];
-  // First the lengths, every call aimed at position zero.
-  blank: vector<u32> = [];
-  for _d in 0..n + 1 {
-    blank += [0];
-  }
-  starts: vector<u32> = [];
-  at = 0;
-  t1 = bgen::ConstTexts { mode: 1, next_rec: 101, bytes: [], lines: [], dbg_on: false, stacks: [], types: [], vars: [], scopes: [], stores: [] };
-  for d in 0..n {
-    starts += [at & 4294967295];
-    if coded(b, d) {
-      bytes = bgen::function_texts(b, ops, d, blank, natives, why, t1);
-      if bytes == null {
-        out.why = "{b.data.definitions[d]!.name}: {why[0] ?? ""}";
-        return out;
-      }
-      at += len(bytes!);
-    }
-  }
-  starts += [at & 4294967295];
-  // Then the stream, every call aimed at its callee.
+  // One walk: a function's place is known when its turn comes, and a call's target once all have
+  // one (`aim`).
+  starts: vector<u32> = [for _ in 0..n + 1 { 0 }];
+  code: vector<u8> = [];
   t2 = bgen::ConstTexts { mode: 2, next_rec: 101, bytes: [], lines: [], dbg_on: dbg, stacks: [], types: [], vars: [], scopes: [], stores: [] };
   for d in 0..n {
+    starts[d] = len(code) & 4294967295;
     if coded(b, d) {
       bytes = bgen::function_texts(b, ops, d, starts, natives, why, t2);
       if bytes == null {
         out.why = "{b.data.definitions[d]!.name}: {why[0] ?? ""}";
         return out;
       }
-      out.code += bytes!;
+      code += bytes!;
     }
   }
+  starts[n] = len(code) & 4294967295;
+  aim(code, 0, t2.calls, starts);
+  out.code = code;
   out.starts = starts;
   out.const_texts = t2.bytes;
   out.lines = t2.lines;
@@ -191,25 +190,20 @@ pub fn stream_behind(b: ir::Bundle, natives: vector<text>, which: vector<integer
   out = Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
   why: vector<text> = [""];
   first = max(101, (len(const_texts) + 7) / 8);
-  t1 = bgen::ConstTexts { mode: 1, next_rec: first, bytes: [], lines: [], dbg_on: false, stacks: [], types: [], vars: [], scopes: [], stores: [], numbers: numbers };
   t2 = bgen::ConstTexts { mode: 2, next_rec: first, bytes: const_texts, lines: [], dbg_on: false, stacks: [], types: [], vars: [], scopes: [], stores: [], numbers: numbers };
-  at = from;
-  for writing in [false, true] {
-    for d in which {
-      if !coded(b, d) { continue; }
-      bytes = bgen::function_texts(b, ops, d, starts, natives, why, if writing { t2 } else { t1 });
-      if bytes == null {
-        out.why = "{b.data.definitions[d]!.name}: {why[0] ?? ""}";
-        return out;
-      }
-      if writing {
-        out.code += bytes!;
-      } else {
-        starts[d] = at & 4294967295;
-        at += len(bytes!);
-      }
+  code: vector<u8> = [];
+  for d in which {
+    if !coded(b, d) { continue; }
+    starts[d] = (from + len(code)) & 4294967295;
+    bytes = bgen::function_texts(b, ops, d, starts, natives, why, t2);
+    if bytes == null {
+      out.why = "{b.data.definitions[d]!.name}: {why[0] ?? ""}";
+      return out;
     }
+    code += bytes!;
   }
+  aim(code, from, t2.calls, starts);
+  out.code = code;
   out.starts = starts;
   out.const_texts = t2.bytes;
   out.lines = t2.lines;
