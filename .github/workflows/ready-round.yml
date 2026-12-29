@@ -86,8 +86,19 @@ jobs:
       - name: Build the components
         run: |
           rustup update --no-self-update stable && rustup default stable
-          cargo build --release --locked --bin loft-components
+          cargo build --release --locked --bin loft-components --bin loft-lsp --bin loft-dap
           target/release/loft-components --out target/release/components
+      # What the tests of loft in loft start beside `loft`: the language server, the debug adapter
+      # and the builder of the components.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beside-loft
+          path: |
+            target/release/loft-components
+            target/release/loft-lsp
+            target/release/loft-dap
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
           name: revalidate-loft-build
@@ -176,6 +187,12 @@ jobs:
             [ "$attempt" = 3 ] || sleep 70
           done
           exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: beside-loft
+          path: target/release
+      - name: Make them executable
+        run: chmod +x target/release/loft-components target/release/loft-lsp target/release/loft-dap
       - name: Every program through both halves
         run: |
           mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt

@@ -2508,13 +2508,13 @@ pub fn set_targets(n: ir::Node) -> vector<integer> {
 // A loop's variable (`loop_variable`), or a fresh `___N` for a `_` binding, defined.
 pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> integer {
   if id == "_" {
-    prior = el_vars::var(vars, "_", el_vars::Made);
+    prior = el_vars::var(vars, "_");
     u = el_vars::create_unique(vars, "_", t);
     if src_id == "_" {
       if prior >= 0 {
         vars.loop_spellings += [el_vars::LoopSpelling { lv: u, name: "_", prior: prior }];
       }
-      el_vars::set_name(vars, "_", u, el_vars::Made);
+      el_vars::set_name(vars, "_", u);
     }
     el_vars::set_defined(vars, u);
     vars.loop_vars += [u];
@@ -2619,6 +2619,10 @@ pub fn view_type(t: ir::TypeT) -> boolean {
 // a `&` link, a loop's elements (`bare`) — so it is read-only too.  (The foreign-data and the
 // const-field reaches, `@FR-Const-Foreign` and `frozen_through`, are not carried yet.)
 pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_leaf: boolean) -> text {
+  // A field is told by its place in the record, and the first pass has laid out no record.
+  if e.first_pass {
+    return "";
+  }
   u = el_ir::unspan(n);
   match u {
     NdBlock { block } => {

@@ -173,6 +173,22 @@ static uint32_t loft_crt_nptypes = 0;
 #include "loft_ffi.h"
 #include "loft_ffi_host.h"
 
+/* A program under this runtime may carry a copy of it (the tests of loft in loft do): each copy calls
+ * its own functions, never those of the one that was loaded first.  The system's headers come before it:
+ * their functions are the system's. */
+#if defined(__ELF__) && defined(__GNUC__) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <termios.h>
+#pragma GCC visibility push(protected)
+#endif
+
 /* Leaf fault containment for the self-hosted test runner (`@PLN91` Sub-arc A): while
  * `loft_crt_test_armed` is set, a C-runtime halt (`loft_assert`, `loft_panic`, `loft_exit`,
  * `loft_locked_write_on`, `loft_drop_twice`, `loft_refree_fail`) inside a `crt` leaf jumps back
@@ -1778,10 +1794,15 @@ void loft_crt_libraries_clear(void) {
     memset(loft_fs_loft_c_optlib_open_tried, 0, sizeof loft_fs_loft_c_optlib_open_tried);
 #endif
 }
-/* A `#c` symbol: what the process has and the opened libraries export, then an optional library
- * whose package names it, opened now (`loft_c_lazy_sym`). */
+/* A `#c` symbol: what the program's own libraries export, then what the process has, then an optional
+ * library whose package names it, opened now (`loft_c_lazy_sym`).  Its own come first, for the process is
+ * the interpreter's: a program that carries a copy of this runtime means the copy. */
 static void *loft_crt_c_sym(loft_cx *cx, const char *sym) {
-    void *p = loft_c_bound_sym(cx, sym);
+    void *p = 0;
+#if defined(LOFT_DL)
+    for (uint32_t i = 0; !p && i < loft_ncbl_handles; i++) p = loft_dl_sym(cx, loft_cbl_handles[i], sym);
+#endif
+    if (!p) p = loft_c_bound_sym(cx, sym);
     for (uint32_t i = 0; !p && i < loft_ncol; i++) {
         for (const char *const *s = loft_col[i].syms; !p && *s; s++) {
             if (strcmp(*s, sym) == 0) p = loft_c_lazy_sym(cx, sym, loft_col[i].pkg);

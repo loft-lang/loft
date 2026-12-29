@@ -1837,12 +1837,14 @@ pub fn add_field_exit_slots(e: el::El) {
 // lambda `lambda`'s capture `spelled`: the variable's own name (`<name>__<lambda>` when aliased in the union closure record
 // every lambda written into one fn field shares, loft#1874).
 pub fn capture_slot(e: el::El, lambda: integer, rd: integer, spelled: text) -> text {
-  name = el_rebind::own_slot(e, lambda, spelled);
-  if lambda >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "{name}__{lambda}") >= 0 {
-    return "{name}__{lambda}";
+  // (The slots of a union record are named after the lambda, and the frame, the program wrote.)
+  written = el::written_lambda(e, lambda);
+  name = el_rebind::own_slot(e, written, spelled);
+  if written >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "{name}__{written}") >= 0 {
+    return "{name}__{written}";
   }
   // `@FR-L-CapOwn` (loft#2886): a frame's own slot of a union record, `f<frame>__<name>`.
-  fr = if lambda >= 0 { el::lambda_frame(e, lambda) } else { -1 };
+  fr = if written >= 0 { el::lambda_frame(e, written) } else { -1 };
   if fr >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "f{fr}__{name}") >= 0 {
     return "f{fr}__{name}";
   }

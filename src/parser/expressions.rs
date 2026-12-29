@@ -6125,10 +6125,7 @@ use a separate collection or add after the loop"
         // the read is refused like any other (`read-in-own-binding`).
         if op == "="
             && let Value::Var(lhs) = to
-            && !self
-                .binding_starts
-                .iter()
-                .any(|(c, v, _)| (*c, *v) == (self.context, *lhs))
+            && !self.starts_binding(*lhs)
             && self.lexer.peek().has
                 == crate::lexer::LexItem::Identifier(self.vars.name(*lhs).to_string())
             && !(self.vars.is_argument(*lhs)

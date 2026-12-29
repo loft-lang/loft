@@ -1150,6 +1150,9 @@ its place, and the list then showed that record's values, with nothing said.  Th
 argument, the answer was the argument's own list, and a `+=` on it changed both.  It is a copy now
 (loft#3262).
 
+**A variable read in the statement that binds it gives one error.**  `x = x + 1` for a new `x` was reported a second
+time as `Unknown variable 'x'`.
+
 **Two packages with an enum and a method of the same names each answer their own values.**  With
 `use shapes_a::*; use shapes_b::*;`, each with a `Shape` and an `area` per variant, `b.area(5)` on a value of
 the second package never ended.  It answered in 2026.12.0 (loft#3424).
