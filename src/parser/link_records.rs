@@ -64,10 +64,11 @@ pub(crate) struct LinkWrite {
 impl LinkBind {
     /// Do two binds name a list of one struct?  Its lists of one element type are one group.
     fn same_struct(&self, other: &Self) -> bool {
-        match (&self.origin, &other.origin) {
-            (Some((_, a @ Type::Reference(..))), Some((_, b @ Type::Reference(..)))) => {
-                a.is_equal(b)
-            }
+        let (Some((_, a)), Some((_, b))) = (&self.origin, &other.origin) else {
+            return self == other;
+        };
+        match (a.base(), b.base()) {
+            (a @ Type::Reference(..), b @ Type::Reference(..)) => a.is_equal(b),
             _ => self == other,
         }
     }

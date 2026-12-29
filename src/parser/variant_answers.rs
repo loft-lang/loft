@@ -64,7 +64,7 @@ impl Parser {
         }
         let t = t.peel_link().unrewritten().base().without_deps();
         let whole = Self::whole_element(&self.data, t.clone());
-        if !matches!(whole, Type::Enum(_, true, _)) {
+        if !matches!(whole.base(), Type::Enum(_, true, _)) {
             return;
         }
         let answers = &mut self.variant_answers.lambdas;
