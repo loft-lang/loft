@@ -1041,6 +1041,16 @@ impl Run<'_> {
         };
         let null_answer = bound_pts.contains(&super::Pt::Null)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER").is_some());
+        // A tuple's null init is its members' (`Run::assign_bound`).
+        let emptied: Vec<u16> = if matches!(tail, Value::Null)
+            && matches!(
+                self.data.def(self.d_nr).variables.tp(x).base(),
+                crate::data::Type::Tuple(_)
+            ) {
+            super::member_keys(x).collect()
+        } else {
+            Vec::new()
+        };
         self.shapes_map(st, |run, g| {
             let absent = (null_answer && call_fresh.is_some()).then(|| (g.clone(), true));
             let mut out = Vec::new();
@@ -1076,6 +1086,11 @@ impl Run<'_> {
                     run.shape.subject = None;
                 }
                 g.names.insert(x, t);
+                for k in &emptied {
+                    if let Some(held) = g.names.get_mut(k) {
+                        *held = Tgt::Null;
+                    }
+                }
                 g.names.remove(&RESULT);
                 let minted_here = fresh.is_some()
                     || matches!((t, call_fresh), (Tgt::Node(n), Some(site)) if g.nodes[n as usize].site == site);

@@ -1465,6 +1465,16 @@ impl Run<'_> {
                 FirstArm::CallAdopt | FirstArm::Plain => value,
             };
             self.bind(&mut s, x, &bound);
+            // A tuple's null init is its members': a later pass of a loop finds none of what
+            // the pass before left in them.
+            if matches!(arm, FirstArm::TupleNull) {
+                for k in super::member_keys(x)
+                    .filter(|k| s.vars.contains_key(k))
+                    .collect::<Vec<_>>()
+                {
+                    self.bind(&mut s, k, &Val::null());
+                }
+            }
             return Some((s, Val::null()));
         }
         self.reassign(node, x, val, st)
@@ -2418,8 +2428,9 @@ impl Run<'_> {
             Value::Set(..) | Value::Insert(_) | Value::Line(_) => true,
             Value::Call(..) => self.is_void_call(op) || self.is_void_release(op),
             Value::If(_, t, e) => {
-                self.statement_like(t)
-                    && (self.statement_like(e) || matches!(e.unspan(), Value::Null))
+                self.is_void_release(op)
+                    || (self.statement_like(t)
+                        && (self.statement_like(e) || matches!(e.unspan(), Value::Null)))
             }
             _ => false,
         }
@@ -2550,6 +2561,7 @@ impl Run<'_> {
     /// reading the C and rustc writers share): the value waits past it.
     pub(super) fn is_void_release(&self, op: &Value) -> bool {
         crate::op_sets::is_release_statement(self.data, op)
+            || crate::op_sets::is_release_guard(self.data, op)
     }
 
     /// A call that answers nothing.  A step and a look declare no result, as the item's type is

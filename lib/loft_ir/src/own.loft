@@ -1673,6 +1673,33 @@ pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
   }
 }
 
+// Is `op` the guard a release starts with, which empties the owner where another name holds its store
+// (`if OpDistinctStore(owner, t.0) null else owner = null`)?  It yields no value, as the release after
+// it does not (`is_release_statement`).
+pub fn is_release_guard(b: ir::Bundle, op: ir::Node) -> boolean {
+  match op {
+    NdSpan { pos: _, inner } => is_release_guard(b, inner),
+    NdIf { cond: _, t, f } => (bare_null(t) && empties(b, f)) || (bare_null(f) && empties(b, t)),
+    _ => false,
+  }
+}
+
+fn empties(b: ir::Bundle, op: ir::Node) -> boolean {
+  match op {
+    NdSpan { pos: _, inner } => empties(b, inner),
+    NdSet { var: _, inner } => bare_null(inner) || names_null_ref(b, inner),
+    _ => false,
+  }
+}
+
+fn names_null_ref(b: ir::Bundle, op: ir::Node) -> boolean {
+  match op {
+    NdSpan { pos: _, inner } => names_null_ref(b, inner),
+    NdCall { def_nr: d, args: _ } => d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.name == "OpNullRefSentinel",
+    _ => false,
+  }
+}
+
 // The call a `place_ref_call` or `place_ref_ret` block binds, else null (`@FR-B-RefType-Return`).
 pub fn place_ref_call_inner(n: ir::Node) -> ir::Node? {
   match n {
