@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// loft#3452 — what `deliver` (@F103) hands over: a record, a list of each kind, a field, what a `&`
+// parameter names, what a test showed to be there, and the value of a generic function.
+// CHANNEL: the printed lines.
+// @falsified-at: ba163d5d2 — the two lines through a `&` parameter said `type=#65535 error=type 65535 not
+//   in descriptor`; loft in loft (259ada3a6) refused every list.
+
+struct K { n: integer }
+struct Holder { k: K, l: vector<K> }
+enum Shape { Dot { n: integer }, Gone }
+enum Plain { Red, Green }
+
+fn by_link(k: &K) { k.n = 2; deliver(1, k); }
+fn list_by_link(l: &vector<integer>) { l += [2]; deliver(2, l); }
+fn tested(k: K?) { if k != null { deliver(3, k); deliver(3, k!); } }
+fn hand<T>(v: T) { deliver(4, v); }
+fn hand_list<T>(v: T) { l: vector<T> = [v]; deliver(5, l); }
+
+fn main() {
+  k = K { n: 1 };
+  by_link(k);
+  l = [1];
+  list_by_link(l);
+  tested(k);
+  tested(null);
+  hand(k);
+  hand(l);
+  hand_list(1.5);
+  hand_list("a");
+  hand_list(k);
+  h = Holder { k: K { n: 3 }, l: [K { n: 4 }] };
+  deliver(6, h.k);
+  deliver(7, h.l[0]);
+  s = Dot { n: 5 };
+  deliver(8, s);
+  plain: vector<Plain> = [Green];
+  deliver(9, plain);
+  narrow: vector<u8> = [1, 2];
+  deliver(10, narrow);
+  truths: vector<boolean> = [true];
+  deliver(11, truths);
+  nested: vector<vector<integer>> = [[1]];
+  deliver(12, nested);
+  words = ["b", "c"];
+  deliver(13, words);
+  singles: vector<single> = [1.0f];
+  deliver(14, singles);
+  expose(1, l);
+  release(1, l);
+}

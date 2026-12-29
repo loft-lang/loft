@@ -781,6 +781,37 @@ impl Parser {
         });
     }
 
+    /// The store row of a value `deliver`, `expose` or `release` names, told where it has none: the
+    /// host reads the bytes of a record or a collection in place, and a number, a text or an
+    /// absent value has no such place (loft#3452).
+    pub(crate) fn handed_row(&mut self, name: &str, tp: &Type, at: &Position) -> Option<u16> {
+        let held = tp.peel_link();
+        let given = held.source_name(&self.data);
+        if matches!(held, Type::Optional(_)) {
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`{name}` takes a value that is there, and this `{given}` may be null — test it first, or read it with `!`"
+            );
+            return None;
+        }
+        if !matches!(
+            held,
+            Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)
+        ) && !crate::parser::vectors::is_keyed(held)
+        {
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`{name}` takes a record or a collection, and a `{given}` is neither — put it in a record"
+            );
+            return None;
+        }
+        Some(self.get_type(&held.clone()))
+    }
+
     /// @PLN196 — a call that hands a value to a store file or to the next build: its type
     /// outlives this program, so its layout changes must convert (`Data::surviving`).
     fn note_store_handoff(&mut self, name: &str, types: &[Type]) {
@@ -969,51 +1000,49 @@ impl Parser {
         self.check_persist_copy_root(name, list, arg_pos);
         self.note_store_handoff(name, types);
         match special {
-            // @PLN105 Phase 1 — deliver(tag, value): hand the value's descriptor
-            // handle to the host. Lower to OpDeliver(tag, value, db_tp), filling
-            // db_tp from the value's static type. The value is passed by VALUE (its
-            // code), so `@val` is the record DbRef on both backends (no OpCreateStack
-            // slot indirection) — one #rust body ⇒ interpret == native.
-            "deliver" if types.len() == 2 => {
-                self.state_route("call:deliver");
-                self.state_route("call:assert");
-                if self.first_pass {
-                    return Type::Void;
-                }
-                let val_type = types[1].clone();
-                let db_tp = self.get_type(&val_type);
-                let op = self.data.def_nr("OpDeliver");
-                *val = Value::Call(
-                    op,
-                    vec![
-                        list[0].clone(),
-                        list[1].clone(),
-                        Value::Int(i32::from(db_tp)),
-                    ],
-                );
-                return Type::Void;
-            }
-            // @PLN105 Phase 3 — expose(tag, value) / release(tag, value): the long-lived deliver
-            // + its unpin. Lowered like `deliver`, filling `db_tp` from the value's static type.
-            "expose" | "release" if types.len() == 2 => {
-                self.state_route("call:expose");
-                if self.first_pass {
-                    return Type::Void;
-                }
-                let db_tp = self.get_type(&types[1].clone());
-                let op = self.data.def_nr(if name == "expose" {
-                    "OpExpose"
+            // @PLN105 — `deliver(tag, value)` hands the host the value's descriptor, `expose`
+            // hands it for longer and `release` takes it back: each lowers to its operator with
+            // the row of the value's static type.  The value is passed by VALUE (its code), so
+            // one body serves both backends.
+            "deliver" | "expose" | "release" if types.len() == 2 => {
+                self.state_route(if name == "deliver" {
+                    "call:deliver"
                 } else {
-                    "OpRelease"
+                    "call:expose"
                 });
-                *val = Value::Call(
-                    op,
-                    vec![
-                        list[0].clone(),
-                        list[1].clone(),
-                        Value::Int(i32::from(db_tp)),
-                    ],
-                );
+                if name == "deliver" {
+                    self.state_route("call:assert");
+                }
+                if self.first_pass {
+                    return Type::Void;
+                }
+                if !matches!(types[0].peel_link().base(), Type::Integer(_)) {
+                    let given = types[0].source_name(&self.data);
+                    diagnostic_at!(
+                        self.lexer,
+                        &arg_pos.first().copied().unwrap_or(*self.lexer.pos()),
+                        Level::Error,
+                        "the tag of `{name}` is an integer, not `{given}`"
+                    );
+                    return Type::Void;
+                }
+                let op = self.data.def_nr(match name {
+                    "deliver" => "OpDeliver",
+                    "expose" => "OpExpose",
+                    _ => "OpRelease",
+                });
+                let mut args = list[..2].to_vec();
+                if self.data.mentions_type_var(&types[1]) {
+                    args.push(Value::Int(Self::HANDED_PENDING));
+                    args.push(Self::pending_type(&types[1]));
+                } else {
+                    let at = arg_pos.get(1).copied().unwrap_or(*self.lexer.pos());
+                    let Some(row) = self.handed_row(name, &types[1], &at) else {
+                        return Type::Void;
+                    };
+                    args.push(Value::Int(i32::from(row)));
+                }
+                *val = Value::Call(op, args);
                 return Type::Void;
             }
             // @PLN127 arc B — `type_of(x)`: the declared shape of x's TYPE.

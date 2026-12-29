@@ -897,8 +897,9 @@ fn dollar_hoists(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   if builds_value(e, init) || has_coalesce(e, init) {
     return true;
   }
-  // (A call that answers a record or a collection answers into a buffer: `p: P? = some($.x)`.)
-  if e.p.nodes[init] is SCall && match el_types::base(t) { TyReference { } => true, TyVector { } => true, TyEnum { is_ref } => is_ref, _ => el_ex_base::keyed_kind(el_types::base(t)) } {
+  // (A call that answers a record or a collection answers into a buffer: `p: P? = some($.x)`; another
+  // field of the record, `j: I = $.i`, is copied into one.)
+  if (e.p.nodes[init] is SCall || e.p.nodes[init] is SMember) && match el_types::base(t) { TyReference { } => true, TyVector { } => true, TyEnum { is_ref } => is_ref, _ => el_ex_base::keyed_kind(el_types::base(t)) } {
     return true;
   }
   el_types::base(t) is TyText && !(e.p.nodes[init] is SMember || e.p.nodes[init] is SName || e.p.nodes[init] is SDollar)

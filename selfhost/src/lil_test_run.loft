@@ -177,7 +177,11 @@ pub fn base_name(f: text) -> text {
 
 // Resolve a `--lib` or `--project` directory from `@ARGS` / CLI against the invocation directory,
 // falling back to the language-suite root when `f` lies inside `<suite>/rules/...` (`elab_gate.py`).
-fn resolve_dir_for(f: text, raw: text) -> text {
+// Named whole, as the program is: a library beside the program is its author's own code, and whose code
+// a file is, is read from the directory it lies in (loft#1260).
+fn resolve_dir_for(f: text, raw: text) -> text { canonical_path(found_dir_for(f, raw)) }
+
+fn found_dir_for(f: text, raw: text) -> text {
   if raw == "" || raw.starts_with("/") || exists(raw) {
     return raw;
   }
@@ -1258,8 +1262,8 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     return 1;
   }
   crt::clear_args();
-  eff_args = if len(user_args) > 0 { user_args } else { ann.user_args };
-  for ua in eff_args {
+  // (The arguments of an `@ARGS` header are the test runner's: a program that is run gets those of its call.)
+  for ua in user_args {
     crt::add_arg(ua);
   }
   slim = if ann.store_limit > 0 { ann.store_limit } else { env_store_limit() };

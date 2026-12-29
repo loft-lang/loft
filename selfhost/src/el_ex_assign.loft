@@ -1445,7 +1445,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SUnary { op, e: ue } => el_ex_vector::unary(e, vars, op, ue),
     SIf { cond, then, other } => el_ex_if::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),
     SStructLit { at: sla, name, member, via: slv, fields, base } => if ends_with(slv, ".") {
-      el_ex_object::dot_variant_object(e, vars, sla, n, name, member, slv, fields, base)
+      el_ex_object::dot_variant_object(e, vars, sla, name, member, slv, fields, base)
     } else if slv != "" && el_ex_name::via_enum(e, name, slv, member) < 0 {
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
     } else if el_ex_object::forward_literal(e, vars, name, member, sla) {
@@ -1456,7 +1456,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
     } else {
-      el_ex_object::object_expr(e, vars, name, member, fields, base, lit_at: sla, lit_node: n)
+      el_ex_object::object_expr(e, vars, name, member, fields, base, lit_at: sla)
     },
     SFor { at: _ } => first_pass_loop(e, vars, el_ex_loop::for_expr(e, vars, n)),
     SWhile { at, cond, body, mark } => first_pass_loop(e, vars, el_ex_pattern::while_expr(e, vars, cond, body, at, mark != null)),
@@ -3820,7 +3820,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = if op == "=" { match e.p.nodes[rhs!] { SCall { at: ca } => ca, _ => -1 } } else { -1 };
   x = expression(e, vars, rhs!);
-  if op == "=" && !e.first_pass && x.tp is TyVoid {
+  // (A match that wrote its answer into `v` itself has nothing left to answer.)
+  if op == "=" && !e.first_pass && x.tp is TyVoid && (v < 0 || vars.sunk_bind != v) {
     x = nothing_to_bind(e, vars, v, rhs!, x.code);
   }
   vars.boxed_tuple_at = outer_boxed;

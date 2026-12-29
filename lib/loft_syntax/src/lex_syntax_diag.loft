@@ -713,6 +713,22 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
     mi += 1;
   }
 
+  // `use lib::a, b;`: several names are imported with parentheses (@C76).
+  if cur is Comma {
+    from = f - 1;
+    #decreases from + 1
+    while from >= 0 && (p.src[from]! is Ident || p.src[from]! is Scope || p.src[from]! is KwAs || p.src[from]! is Space) { from -= 1; }
+    if tok_at(p, from) is KwUse {
+      path = "";
+      for k in from + 1..f {
+        if tok_at(p, k) is Scope { break; }
+        if tok_at(p, k) is Ident { path = spell(p.src[k]!); }
+      }
+      diagnostics::add_at(d, diagnostics::DG_ERROR, "import multiple names with parentheses: `use {path}::(a, b, …)`", target_file, ln, cl);
+      return;
+    }
+  }
+
   // `@FR-G-Prec` (loft#2543): binary/assignment operator followed by a binary-only, postfix `?`, or closer token.
   emitted_missing_rhs = false;
   angle_depth = 0;

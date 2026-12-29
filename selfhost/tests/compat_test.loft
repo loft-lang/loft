@@ -180,6 +180,12 @@ fn test_the_levels_a_registry_asks_for() {
   assert(len(two) == 2 && two[0]!.contains("is not a bare version") && two[1]!.contains("newer than this release"), two.join("|"));
   m = lil_manifest::read("{first}loft = \">=0.8\"\napi_compatible_with = \"0.1.0\"\ndata_compatible_with = \"0.2.0\"\nwidth32 = true\n");
   assert(len(lil_compat::level_problems(m, "2026.12.0")) == 0 && m.width32, "complete");
+  // Text that names no release is said to be none, and never taken for a floor nobody declared.
+  for bad in ["garbage", "1.2.3.4", "v1.0", "latest", "0.x", "0.3", "1"] {
+    m = lil_manifest::read("{first}loft = \">=0.8\"\napi_compatible_with = \"{bad}\"\ndata_compatible_with = \"0.2.0\"\n");
+    one = lil_compat::level_problems(m, "2026.12.0");
+    assert(len(one) == 1 && one[0]!.starts_with("`api_compatible_with = \"{bad}\"` is not a bare version."), "{bad}: {one.join("|")}");
+  }
 }
 
 fn test_the_tests_of_a_release_judge_what_it_does() {

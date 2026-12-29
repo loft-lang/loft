@@ -2706,6 +2706,16 @@ fn last_segment(q: text) -> text {
   r
 }
 
+// What a literal `name { … }` of a type nobody knows here is told: that a library has it and keeps it to
+// itself (loft#271), or the type that is spelled nearly so.
+pub fn unknown_literal(e: el::El, name: text, member: text) -> text {
+  if member != "" { return "unknown type '{name}::{member}'"; }
+  hidden = len([for d in e.b.data.definitions if d.name == name && !d.pub_visible && (d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM) { 1 }]) > 0;
+  if hidden { return "type '{name}' is private — declare it `pub` to construct it outside its library"; }
+  near = suggest_type_name(e, name);
+  if near != "" { "unknown type '{name}' — did you mean '{near}'?" } else { "unknown type '{name}'" }
+}
+
 // `Parser::report_unknown_var`'s rungs for a name nothing binds: a variable of this function
 // two edits from it (`suggest_similar`, for a name longer than one character), else "Unknown
 // variable".  The rungs this port does not take — `_`, the importer's note, a generic or a

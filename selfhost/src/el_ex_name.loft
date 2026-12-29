@@ -32,6 +32,7 @@ use el_ex_object;
 use el_ex_member;
 use el_ex_call;
 use el_ex_null;
+use el_handover;
 use el_ex_return;
 use el_ex_match;
 use el_ex_literal;
@@ -231,7 +232,7 @@ pub fn fn_number_value(e: el::El, d: integer, tp: ir::TypeT) -> ir::Node {
 
 // The type a pending reflection asks of, carried in the body: an empty block whose result it is,
 // so a header renumbers it with the block (`Parser::pending_type`).
-fn pending_type(t: ir::TypeT) -> ir::Node {
+pub fn pending_type(t: ir::TypeT) -> ir::Node {
   el_ir::v_block([], el_types::without_deps(t), "tvtype")
 }
 
@@ -1800,7 +1801,7 @@ pub fn reflect_type_id(e: el::El, tp: ir::TypeT) -> integer {
   if kt < 0 { 0 } else { kt }
 }
 
-fn unwrap_sarg(e: el::El, n: integer) -> integer {
+pub fn unwrap_sarg(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
     SArg { e: inner } => inner,
     _ => n
@@ -1991,6 +1992,16 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
           }
           kt3 = reflect_type_id(e, tp3);
           return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + kt3 }] });
+        }
+      }
+      if el_handover::is_pending(ra) {
+        asked4 = asked_type(ra[3]!);
+        if asked4 != null {
+          tp4 = el_ex_substitute::bind_holders(e, asked4!, [h], [bound]);
+          if el_types::names_type_var(e, tp4) {
+            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ra[2]!, pending_type(tp4)] });
+          }
+          return el_ir::respan(n, el_handover::settled(e, def_nr, ra, tp4)!);
         }
       }
       el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: ra })

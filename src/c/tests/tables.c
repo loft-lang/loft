@@ -18,6 +18,57 @@ static loft_ref host(uint32_t words) {
     return r;
 }
 
+/* ---- where a writer places an entry, and a reader finds it (`@FR-Col-Layouts`, loft#827) ----
+ *
+ * Each number here is one an image already written was filed by.  Where one changes, the token of its
+ * collection (`LOFT_PL_HASH`, `LOFT_TRIE_TAG`) goes up in the same change, so that such an image is
+ * refused or converted, and never read as something it is not. */
+
+static void an_entry_is_placed_as_every_image_has_it(void) {
+    /* The words of a table's head and of an arena's, and the flags that tell the layouts apart. */
+    SAME(LOFT_H_LEN_FLD, 4); SAME(LOFT_H_SEED_FLD, 8); SAME(LOFT_H_STRIDE_FLD, 28); SAME(LOFT_H_BUCKET0, 32);
+    SAME(LOFT_H_RESERVED, 4); SAME(LOFT_H_SLOT_BYTES, 4); SAME(LOFT_H_INLINE_LEN_FLD, 16);
+    SAME(LOFT_AR_DIR_FLD, 16); SAME(LOFT_AR_NEXT_FLD, 20); SAME(LOFT_AR_FREE_FLD, 24);
+    SAME(LOFT_H_SLOT_RECORD, 0x80000000u); SAME(LOFT_H_TAGGED, 0x80000000u); SAME(LOFT_H_INLINE, 0x40000000u);
+    SAME(LOFT_H_DENSE, 0x20000000u); SAME(LOFT_H_NARROW, 0x10000000u); SAME(LOFT_H_STRIDE_MASK, 0xFFFFu);
+    SAME(LOFT_H_TOMB, 0xFFFFFFFFu); SAME(LOFT_H_NARROW_MAX, 1u << 24); SAME(LOFT_H_COUNT_SHIFT, 16u);
+    SAME(strcmp(LOFT_PL_HASH, "5"), 0);
+    /* An inline table's entries, and a narrow bucket. */
+    SAME(loft_h_ent0(cx, 16, 8), 160); SAME(loft_h_ent0(cx, 16, 4), 96);
+    SAME(loft_h_inline_capacity(cx, 16), 8); SAME(loft_h_inline_pos(cx, 288, 3, 24), 336);
+    SAME(loft_h_narrow_word(0xA1B2C3D4u, 7), 0xA1000007u);
+    SAME(loft_h_bucket_seq(0xA1000007u, 1), 7); SAME(loft_h_bucket_seq(LOFT_H_TOMB, 1), LOFT_H_TOMB);
+    /* An arena's entry, by its number alone. */
+    SAME(LOFT_AR_BASE, 64); SAME(LOFT_AR_SLOT0, 8); SAME(LOFT_AR_DIR0, 8);
+    static const uint32_t at[4][3] = { { 1, 0, 8 }, { 64, 0, 1016 }, { 65, 1, 8 }, { 193, 2, 8 } };
+    for (int i = 0; i < 4; i++) {
+        uint32_t k = 99, off = 99;
+        loft_ar_locate(cx, at[i][0], 16, &k, &off);
+        SAME(k, at[i][1]);
+        SAME(off, at[i][2]);
+    }
+}
+
+static uint64_t digest_of(loft_kv k, const loft_kv *more) {
+    loft_sip h;
+    loft_sip_seeded(cx, &h, 0x0123456789abcdefull);
+    loft_sip_kv(cx, &h, k);
+    if (more) loft_sip_kv(cx, &h, *more);
+    return loft_sip_finish(cx, &h);
+}
+static void the_digest_of_a_key_is_the_one_images_have(void) {
+    static const struct { int64_t key; uint64_t want; } whole[4] = {
+        { 0, 17666971441118593204ull }, { 1, 1462129204271929792ull },
+        { -1, 16094394784318215136ull }, { INT32_MAX, 3950772723845657195ull } };
+    for (int i = 0; i < 4; i++) {
+        CHECK(digest_of(loft_kv_int(cx, whole[i].key), 0) == whole[i].want, "the digest of %lld", (long long) whole[i].key);
+        CHECK(loft_digest_i64(cx, 0x0123456789abcdefull, whole[i].key) == whole[i].want, "its short road for %lld", (long long) whole[i].key);
+    }
+    loft_kv name = loft_kv_text(cx, loft_lit(cx, "loft", 4)), x = loft_kv_text(cx, loft_lit(cx, "x", 1));
+    CHECK(digest_of(name, 0) == 1729413894695066270ull, "the digest of a text");
+    CHECK(digest_of(loft_kv_int(cx, 7), &x) != digest_of(loft_kv_int(cx, 7), 0), "a key of two parts is placed by both");
+}
+
 /* ---- vectors (`@FR-Col-Capacity`) ---- */
 
 static uint32_t room(loft_ref v) {
@@ -424,6 +475,8 @@ static void records_at_one_point_are_all_kept(void) {
 }
 
 int main(void) {
+    RUN(an_entry_is_placed_as_every_image_has_it);
+    RUN(the_digest_of_a_key_is_the_one_images_have);
     RUN(the_start_room_is_88_bytes_of_elements);
     RUN(a_full_vector_grows_to_twice_what_it_needs);
     RUN(an_insert_takes_the_same_growth_step);

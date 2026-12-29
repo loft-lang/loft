@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// loft#3452 — `deliver`, `expose` and `release` (@F103) took any value for the address of a record: a
+// number printed the bytes that lay there, or stopped the program inside the runtime.  They take an integer
+// tag and a record or a collection that is there, through a `&` parameter as well, and a generic function
+// is judged for each type it is used with.
+// @falsified-at: ba163d5d2 — `deliver(1, 1.5)` answers `deliver tag=4294967295 type=float
+//   bytes=e8030000ffff0000`, and through `k: &K` `type=#65535 error=type 65535 not in descriptor`.
+
+struct K { n: integer }
+enum Plain { Red, Green }
+
+// @EXPECT_ERROR: `deliver` takes a record or a collection, and a `float` is neither — put it in a record
+fn of_a_number() { deliver(1, 1.5); }
+// @EXPECT_ERROR: `expose` takes a record or a collection, and a `text` is neither — put it in a record
+fn of_a_text() { expose(1, "abc"); }
+// @EXPECT_ERROR: `release` takes a record or a collection, and a `boolean` is neither — put it in a record
+fn of_a_truth() { release(1, true); }
+// @EXPECT_ERROR: `deliver` takes a record or a collection, and a `Plain` is neither — put it in a record
+fn of_a_plain_enum() { deliver(1, Red); }
+// @EXPECT_ERROR: `deliver` takes a value that is there, and this `K?` may be null — test it first, or read it with `!`
+fn of_what_may_be_absent(k: K?) { deliver(1, k); }
+// @EXPECT_ERROR: the tag of `deliver` is an integer, not `text`
+fn under_a_text(k: K) { deliver("a", k); }
+
+fn hand<T>(v: T) { deliver(1, v); }
+// @EXPECT_ERROR: `deliver` takes a record or a collection, and a `character` is neither — put it in a record
+fn through_a_generic() { hand('a'); }

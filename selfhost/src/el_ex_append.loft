@@ -155,7 +155,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 && len(ev_items) == 0 {
         return ex(ir::NdInsert { items: [] }, ir::TyVoid);
       }
-      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 && el_types::base(ev_inner) is TyVector && len(ev_items) > 0 && len([for evv0 in ev_items if (e.p.nodes[evv0] is SRepeat) { 1 }]) == 0 {
+      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 && el_types::base(ev_inner) is TyVector && len(ev_items) > 0 && len([for evv0 in ev_items if (e.p.nodes[evv0] is SRepeat || e.p.nodes[evv0] is SVecLit) { 1 }]) == 0 {
         evr_v = place_root(e, el_ir::unspan(eva[0]!));
         evwas_v = el_ex_substitute::type_def_nr(e, el_types::without_deps(p.tp));
         evelm_v = el_vars::create_unique(vars, "elm", ir::TyReference { n: if evwas_v > 0 { evwas_v } else { 0 }, dep: if evr_v >= 0 { [evr_v] } else { [] } });

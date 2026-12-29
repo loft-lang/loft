@@ -204,3 +204,44 @@ fn test_a_pin_that_is_behind_is_said_once_and_still_holds() {
   }
   done(d);
 }
+
+// The bound of `LOFT_MEMORY_LIMIT` is the program's: what reading and compiling it takes is not counted.
+// @falsified-at: 259ada3a6 — loft in loft stopped at the bound while it still read the program.
+#test
+fn test_a_memory_limit_counts_the_program_alone() {
+  d = room("limit");
+  _ = file("{d}/a.loft").write("fn main() {{ println(\"small\"); }}\n");
+  _ = file("{d}/b.loft").write("fn main() {{ v: vector<integer> = []; for i in 0..1000000 {{ v += [i]; }} println(\"grown {{len(v)}}\"); }}\n");
+  for how in ["--interpret", "--native"] {
+    s = loft(how, ["{d}/a.loft"], set: "LOFT_MEMORY_LIMIT=1M");
+    assert(s.code == 0 && s.out == "small\n", "{how}: [{s.code}] {s.out}");
+    s = loft(how, ["{d}/b.loft"], set: "LOFT_MEMORY_LIMIT=1M");
+    holds(s, 101, "loft: store memory limit reached");
+    assert(s.out.contains("growing") && !s.out.contains("grown"), "{how}: {s.out}");
+  }
+  done(d);
+}
+
+// The written settings name every key the log reads, each with the value it has without them: a program
+// logs the same with the file as without it.
+// @falsified-at: 259ada3a6 — loft in loft wrote three lines without a section, which the log does not read.
+#test
+fn test_the_written_log_settings_are_the_ones_it_reads() {
+  d = room("logconf");
+  s = loft("--generate-log-config", ["{d}/log.conf"]);
+  holds(s, 0, "Log config written to: {d}/log.conf");
+  wrote = file("{d}/log.conf").content() ?? "";
+  for part in ["[log]\n", "\nfile = log.txt\n", "\nlevel = warn\n", "\nproduction = false\n", "\n[rotation]\n", "\nmax_size_mb = 500\n", "\ndaily = true\n", "\nmax_files = 10\n", "\n[rate_limit]\n", "\nper_site = 5\n", "\n[levels]\n"] {
+    assert(wrote.contains(part), "`{part}` in:\n{wrote}");
+  }
+  shown = loft("--generate-log-config", []);
+  assert(shown.code == 0 && shown.out == wrote, "without a path it is printed: {shown.out}");
+  _ = file("{d}/p.loft").write("fn main() {{ log_info(\"quiet\"); log_warn(\"told\"); }}\n");
+  for how in ["--interpret", "--native"] {
+    _ = delete("{d}/log.txt");
+    _ = loft(how, ["{d}/p.loft"]);
+    logged = file("{d}/log.txt").content() ?? "";
+    assert(logged.contains("told") && !logged.contains("quiet"), "{how}: {logged}");
+  }
+  done(d);
+}

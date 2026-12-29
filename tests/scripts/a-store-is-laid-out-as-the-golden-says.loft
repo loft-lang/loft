@@ -1,0 +1,75 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @FR-S-Gate @FR-Col-Layouts: a saved store names its layout beside it, and what reads it goes by that.
+//
+// `tests/golden/layout/corpus.txt` holds the place and the width of every field, and the row of every
+// collection, for one type of each kind.  A store that is on somebody's disk was written so: a line that
+// moves here is a change of the format, and goes in with what reads the old one.  A collection says by
+// which rule its entries are placed: by one this build reads, an older store is loaded as it is; by another
+// it is refused.
+// @falsified-by: a golden with one offset changed names that line; `placement=4` for `placement=9` below.
+
+struct Scalars { b: boolean, c: character, s: single, f: float, i: integer, t: text }
+struct Narrow { a: i32, b: u8, c: u16 }
+struct Unsigned { a: u32, b: u32?, v: vector<u32> }
+struct Wide { s: i16 }
+struct NotNull { i: integer, t: text }
+struct Nullable { n: integer?, f: float? }
+struct NarrowRange { a: integer limit(10,255), b: integer limit(10,1000), c: integer limit(10,255)?, v: vector<integer limit(10,255)> }
+struct Vec1 { v: vector<integer> }
+struct VecNest { vv: vector<vector<integer>> }
+struct VecNestNarrow { vv: vector<vector<u8>> }
+struct VecText { v: vector<text> }
+struct Item { ik: integer }
+struct Bag { items: hash<Item[ik]> }
+struct SortedBag { items: sorted<Item[ik]> }
+struct IndexBag { items: index<Item[ik]> }
+struct RefHost { child: Scalars }
+struct Tup { pair: (integer, text) }
+enum Color { Red, Green, Blue }
+enum Shape { Circle { radius: integer }, Rect { width: integer, height: integer } }
+
+struct All {
+  a: Scalars, b: Narrow, c: Unsigned, d: Wide, e: NotNull, f: Nullable, g: NarrowRange, h: Vec1, i: VecNest, j: VecNestNarrow,
+  k: VecText, l: Bag, m: SortedBag, n: IndexBag, o: RefHost, p: Tup, q: Color, r: Shape
+}
+
+fn at(name: text) -> text { "{temp_dir() ?? "."}/loft-layout-{name}-{ticks()}.store" }
+fn put(path: text, content: text) { _ = delete(path); f = file(path); f#format = TextFile; f += content; }
+
+#test
+fn the_layout_is_the_one_that_is_held() {
+  path = at("corpus");
+  all = All { q: Red, r: Circle { radius: 1 } };
+  all.l.items += [Item { ik: 3 }];
+  assert(store_persist_copy(all, path), "the store is written");
+  said = file("{path}.dschema").content() ?? "";
+  held = (file("../golden/layout/corpus.txt").content() ?? file("tests/golden/layout/corpus.txt").content() ?? "").split_text("=== F9")[0] ?? "";
+  lines = said.split('\n');
+  moved = [for l in held.split('\n') if l != "" && !lines.contains(l) { l }];
+  assert(len(held) > 2000 && len(moved) == 0, "no longer laid out so: {moved}\n{said}");
+  for fact in ["Nullable.n	nullable", "Nullable.f	nullable", "Unsigned.b	nullable", "NarrowRange.c	nullable"] {
+    assert(lines.contains(fact), "{fact}: {said}");
+  }
+  _ = delete(path);
+  _ = delete("{path}.dschema");
+}
+
+#test
+fn an_older_placement_is_read_and_another_is_refused() {
+  path = at("placement");
+  bag = Bag { items: [Item { ik: 3 }, Item { ik: 4 }] };
+  assert(store_persist_copy(bag, path), "the store is written");
+  own = file("{path}.dschema").content() ?? "";
+  assert(own.contains(",placement=5)"), own);
+  for token in [5, 2] {
+    put("{path}.dschema", own.replace(",placement=5)", ",placement={token})"));
+    back = Bag { items: [] };
+    assert(store_load(back, path) && len(back.items) == 2 && back.items[4].ik == 4, "placement {token}");
+  }
+  put("{path}.dschema", own.replace(",placement=5)", ",placement=9)"));
+  other = Bag { items: [] };
+  assert(!store_load(other, path) && len(other.items) == 0, "a placement nobody knows");
+  _ = delete(path);
+  _ = delete("{path}.dschema");
+}

@@ -393,7 +393,9 @@ pub struct RivalImport {
 // One name of a selective import, bound under `bind` (`use lib::name as bind`).
 pub struct ImportName {
   pub name: text,
-  pub bind: text
+  pub bind: text,
+  // The token it is written at, -1 where nobody wrote it.
+  pub at: integer = -1
 }
 
 // A `use` waiting for its importer's use region to end (`Parser::pending_imports`): a wildcard
@@ -715,8 +717,6 @@ pub struct El {
   // The type variable the last generic literal's fields left unbound (`literal_instance`), or
   // -1: the variable its "cannot tell what T is" error names.
   pub lit_unbound: integer,
-  // The last literal bound one of its type variables to two types, which was refused.
-  pub lit_clashed: boolean = false,
   // Why `literal_instance` refused a generic literal in other words than "no field names it": a field
   // that binds the variable to a second type, or a short lambda that waits for the field's type.
   pub lit_why: text,

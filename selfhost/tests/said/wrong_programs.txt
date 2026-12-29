@@ -414,3 +414,27 @@ const A: text = 3;$fn main() { println("{A}"); }
 
 fn f(self: integer) { }$fn main() { 3.f; }
 = Expect call of method integer.f
+
+struct St<T> { items: vector<T> }$fn main() { s = St { items: [] }; println("{len(s.items)}"); }
+= `St { … }` cannot tell what T is — no field value names it; give the binding its type, `x: St<integer> = St { … }`
+
+struct St<T> { items: vector<T> }$fn main() { println("{len(St { items: [] }.items)}"); }
+= `St { … }` cannot tell what T is — no field value names it; give the binding its type, `x: St<integer> = St { … }`
+
+struct St<T> { items: vector<T> }$fn main() { s = St { items: 3 }; println("a"); }
+= `St { … }` cannot tell what T is — no field value names it; give the binding its type, `x: St<integer> = St { … }`
+
+struct St<T> { items: vector<T> }$fn main() { println("{St { items: "q" }}"); }
+= `St { … }` cannot tell what T is — no field value names it; give the binding its type, `x: St<integer> = St { … }`
+
+struct A { a: integer, b: text }$fn main() { h: hash<A[a,b]> = []; println("{h["x", 1]}"); }
+= Invalid index key
+
+struct A { a: integer, b: text }$fn main() { t: hash<A[b]> = []; println("{t[1] != null}"); }
+= Invalid index key
+
+struct A { a: integer, b: text }$fn main() { t: hash<A[b]> = []; t[2] = null; }
+= Invalid index key
+
+fn main() { g = file("a.txt"); s: integer = g#read(1); println("{s}"); }
+= Variable 's' cannot change type from integer to text; use a new variable name or cast with 'as'

@@ -5407,20 +5407,22 @@ LOFT_HOT_INLINE void loft_copy_flat(loft_cx *cx, const loft_tdesc *T, uint16_t t
 
 #ifdef LOFT_FRAMES
 /* stack_trace (codegen_runtime::n_stack_trace): a StackFrame per live frame, outermost first; a
- * frame's `line` is the site its caller recorded, the entry frame's 0.  Like `--native`'s, a
+ * frame's `line` is the site its caller recorded, the entry frame's 0.  A `par` worker's trace
+ * starts at the worker, on whichever thread its row runs (loft#3455).  Like `--native`'s, a
  * frame carries no arguments or variables. */
 static loft_ref loft_stack_trace(loft_cx *cx) {
     loft_ref vec = loft_ref_null(cx);
     loft_database(cx, &vec, LOFT_SF_SIZE * 8 - 8);
     loft_set_u32(cx, loft_store_of(cx, vec), vec.rec, vec.pos, 0);
-    for (size_t i = 0; i < cx->nframes; i++) {
+    size_t first = cx->frames_floor;
+    for (size_t i = first; i < cx->nframes; i++) {
         loft_ref e = loft_vec_append(cx, vec, LOFT_SF_SIZE);
         loft_set_text(cx, e, LOFT_SF_FUNCTION, loft_lit(cx, cx->frames[i].fn, strlen(cx->frames[i].fn)));
         loft_set_text(cx, e, LOFT_SF_FILE, loft_lit(cx, cx->frames[i].file, strlen(cx->frames[i].file)));
 #ifdef LOFT_STD_INT4
-        loft_set_int4(cx, e, LOFT_SF_LINE, i == 0 ? 0 : (int64_t) cx->frames[i - 1].site);
+        loft_set_int4(cx, e, LOFT_SF_LINE, i == first ? 0 : (int64_t) cx->frames[i - 1].site);
 #else
-        loft_set_int(cx, e, LOFT_SF_LINE, i == 0 ? 0 : (int64_t) cx->frames[i - 1].site);
+        loft_set_int(cx, e, LOFT_SF_LINE, i == first ? 0 : (int64_t) cx->frames[i - 1].site);
 #endif
         loft_set_u32(cx, loft_store_of(cx, e), e.rec, e.pos + LOFT_SF_ARGS, 0);
         loft_set_u32(cx, loft_store_of(cx, e), e.rec, e.pos + LOFT_SF_VARS, 0);

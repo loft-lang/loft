@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// loft#3455 — `stack_trace()` in a `par` worker (STACKTRACE.md, ST-5) shows the worker's frames alone, on
+// whichever thread its row runs: the calling thread runs rows too, and its own frames are no part of them.
+// @falsified-at: ba163d5d2 — `--native` answered `main 2` for the rows of the calling thread; loft in
+//   loft (259ada3a6) answered it for every row when interpreting.
+
+fn depth_below(r: integer) -> integer { len(stack_trace()) + r - r }
+
+fn traced(r: integer) -> integer {
+  f = stack_trace();
+  own = len(f) == 1 && f[0].function == "traced" && f[0].line == 0;
+  if own && depth_below(r) == 2 { 1 } else { 0 }
+}
+
+fn test_a_worker_sees_itself_first() {
+  for threads in 1..4 {
+    own = 0;
+    for e in [1, 2, 3, 4, 5] par(x = traced(e), threads) { own += x; }
+    assert(own == 5, "{threads} threads: {own} of 5 rows see the worker alone");
+  }
+  assert(len(stack_trace()) > 0 && traced(1) == 0, "a call outside `par` sees its caller");
+}

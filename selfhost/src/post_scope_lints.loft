@@ -1896,7 +1896,11 @@ fn walk_expr_structures(
   match nd {
     SStructLit { at, name: sname, member: smember, base, fields } => {
       lit_name = if smember != "" { smember } else { sname };
-      lit_n = -1;
+      // (As the file that writes it reads the name: two libraries may each have a type of it.)
+      reading = cx.source;
+      cx.source = def.source;
+      lit_n = el::literal_named_def(cx, sname, smember);
+      cx.source = reading;
       for sd in b.data.definitions {
         if lit_n < 0 && (sd.def_type == el::DT_STRUCT || sd.def_type == el::DT_ENUM_VALUE || sd.def_type == el::DT_ENUM) && sd.name == lit_name {
           lit_n = sd#index;

@@ -134,6 +134,11 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
       init_bare = el_types::without_deps(read!.tp);
     }
   }
+  // (A variant is a value of its enum as it is.)
+  of = el_types::variant_parent(e, init_bare);
+  if of >= 0 && match el_types::base(acc) { TyEnum { n: an } => an == of, _ => false } {
+    init_bare = acc;
+  }
   if !el_types::is_unknown(acc) {
     if !el_types::is_equal(e, init_bare, acc) {
       c = el_convert::convert(e, vars, out_init, init_bare, acc, false);

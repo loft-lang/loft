@@ -945,9 +945,11 @@ pub fn slice_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, rhs: intege
   ex(copy!, ir::TyVoid)
 }
 
+// Are an element's bytes all there is of it, so a range is copied in one block?  A vector that may be
+// absent is not: its bytes name a record, which a block copy would share with the source.
 fn whole_scalar(elem: ir::TypeT) -> boolean {
   bare = match elem { TyOptional { inner } => inner, _ => elem };
-  is_scalar(elem) || el_ex_base::has_nullable_vec_elem(elem) || (elem is TyOptional && (is_scalar(bare) || el_convert::plain_enum(bare)))
+  is_scalar(elem) || (elem is TyOptional && (is_scalar(bare) || el_convert::plain_enum(bare)))
 }
 
 // Does the slice cut `v` down to a part of itself, in the store it has (`OpKeepRange`)?
@@ -1041,7 +1043,10 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   // A plain-scalar slice rebinding a local that holds its store already is cleared and copied
   // into that store (`slice_copy_form` without `needs_db`).
   rebind = !must_mint && !keep && !starts && ((!vars.vars[v].argument && len(vdeps) > 0) || hidden_param(e, vars, v)) && scalar_elem;
-  if (len(vdeps) > 0 || vars.vars[v].argument) && !keep && !starts && !rebind {
+  // A slice of any other element fills the caller's buffer, element by element (`s = v[1..3]; s` in a
+  // function that answers `s`): emptied first, and no store is minted.
+  refill = !must_mint && !keep && !starts && !scalar_elem && hidden_param(e, vars, v);
+  if (len(vdeps) > 0 || vars.vars[v].argument) && !keep && !starts && !rebind && !refill {
     el::refuse(e, "a vector slice bound to a local that has a store");
     return null;
   }
@@ -1100,10 +1105,16 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
       el::cl(e, if owns { "OpSliceView" } else { "OpSliceVector" }, [ir::NdVar { n: v }, subj, ir::NdVar { n: lov }, ir::NdVar { n: hiv }, ir::NdInt { n: rec }])
     ] };
   }
-  db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+  if refill && nflag >= 0 {
+    el::refuse(e, "a vector slice with a nullable bound into this local");
+    return null;
+  }
+  db = if refill { v } else { el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] }) };
   // (`insert_new`: the element and the local both borrow the store minted for the slice.)
   el_vars::depend(vars, elm_v, db);
-  if must_mint {
+  if refill {
+    // (The buffer keeps its type: it is the caller's.)
+  } else if must_mint {
     el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), [db]));
   } else {
     el_vars::depend(vars, v, db);
@@ -1174,7 +1185,9 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     // pass-1 element borrows, while a pass-2 `__iter_vec` temp keeps its element's borrow.)
     vin = if starts_with(el_vars::label(vars, v), "___iter_vec_") || starts_with(el_vars::label(vars, v), "___p287_tmp_") || starts_with(el_vars::label(vars, v), "___slice_tmp_") || starts_with(el_vars::label(vars, v), "___p390_tmp_") { viewed } else { el_types::without_deps(elem) };
     vbt: ir::TypeT = ir::TyVector { inner: vin, dep: [db] };
-    el_vars::set_var_type(vars, v, if nflag >= 0 { ir::TyOptional { inner: vbt } } else { vbt });
+    if !refill {
+      el_vars::set_var_type(vars, v, if nflag >= 0 { ir::TyOptional { inner: vbt } } else { vbt });
+    }
     // (A text element's temp keeps the type it was minted with — the placeholder, or a pass-1
     // `_elm_N` of another site the name reuses (`add_variable(reuse)`) — its borrow the store's,
     // `depend` above.)
@@ -1199,12 +1212,12 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     if link_word {
       steps = [el_ir::v_set(se, read!)] + el_ex_instance_rewrite::nullable_element_write(e, vars, elem, ir::NdVar { n: v }, ir::NdVar { n: se }, true);
     }
-    head: vector<ir::Node> = [
+    head: vector<ir::Node> = if refill { [el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), init] } else { [
       el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
       el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
       el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
       init
-    ];
+    ] };
     copied: vector<ir::Node> = [];
     if elem is TyText {
       copied += [el_ir::v_set(se, ir::NdText { s: "" })];
@@ -1214,6 +1227,10 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
       return ir::NdInsert { items: head + copied };
     }
     return ir::NdInsert { items: head + [el_ir::v_if(ir::NdVar { n: nflag }, absent_backing(e, vars, v, db, r), ir::NdInsert { items: copied })] };
+  }
+  if refill {
+    el::refuse(e, "a vector slice of this element type into the caller's buffer: {type_kind(elem)}");
+    return null;
   }
   sview = el::cl(e, "OpSliceView", [ir::NdVar { n: v }, subj, ir::NdVar { n: lov }, ir::NdVar { n: hiv }, ir::NdInt { n: rec }]);
   head = [
@@ -1939,6 +1956,13 @@ pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct_in: ir::Type
   ex(el_ir::v_block(ops, ct, "Vector"), ct)
 }
 
+// A key of a type its field does not take, told where it is written; one that is unknown was told already.
+fn tell_key(e: el::El, n: integer, t: ir::TypeT) {
+  if !el_types::is_unknown(el_types::base(t)) {
+    el::diag_error(e, el_ex_null::node_start(e, n), "Invalid index key");
+  }
+}
+
 // `parse_trie_slice`'s prefix and `parse_spatial_slice`: a range over a trie or a spatial index
 // answers the collection's type, its code the call building the scratch the enclosing `for`
 // walks — `n_trie_prefix(c, tp, pre, limit)`, `n_spatial_range(c, tp, from…, has_till, till…,
@@ -1984,7 +2008,7 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
       kv = key_value(e, vars, k, kt);
       v = kv.code;
       if v == null {
-        refuse_known(e, kv.tp, "a key its field's type converts: {type_kind(kv.tp)} to {type_kind(kt)}");
+        tell_key(e, k, kv.tp);
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       args += [v!];
@@ -2125,7 +2149,7 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
     kv = key_value(e, vars, k, kt);
     v = kv.code;
     if v == null {
-      refuse_known(e, kv.tp, "a key its field's type converts: {type_kind(kv.tp)} to {type_kind(kt)}");
+      tell_key(e, k, kv.tp);
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     args += [v!];
@@ -2236,7 +2260,7 @@ fn append_tuple_key(e: el::El, vars: el_vars::Vars, at: integer, k: integer, kt:
       tv = tx.code;
     }
     if tv == null {
-      refuse_known(e, tx.tp, "a key its field's type converts: {type_kind(tx.tp)} to {type_kind(mti)}");
+      tell_key(e, ti, tx.tp);
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     args += [tv!];

@@ -104,7 +104,7 @@ fn auto_use_qualified_refs(e: el::El) {
 pub fn reach_by_name(e: el::El, name: text) -> boolean {
   if !el::use_exists(e, name) {
     road = library_road(e, name);
-    if road.entry == "" || refused_by_its_floor(e, name, road.entry) {
+    if road.entry == "" || refused_by_its_floor(e, name, road.entry, -1) {
       return false;
     }
     // A package that names itself (`graphics::color_r` in `graphics.loft`) is this file.
@@ -174,7 +174,7 @@ fn use_decl(e: el::El, it: integer) {
       uimports: vector<el::ImportName> = [];
       for un in names {
         match e.p.nodes[un] {
-          SImport { name: uin, alias: ubind } => { uimports += [el::ImportName { name: uin, bind: if ubind == "" { uin } else { ubind } }]; },
+          SImport { at: uia, name: uin, alias: ubind } => { uimports += [el::ImportName { at: uia, name: uin, bind: if ubind == "" { uin } else { ubind } }]; },
           _ => {}
         }
       }
@@ -208,7 +208,7 @@ fn use_decl(e: el::El, it: integer) {
     kimports: vector<el::ImportName> = [];
     for kn in names {
       match e.p.nodes[kn] {
-        SImport { name: kin, alias: kbind } => { kimports += [el::ImportName { name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
+        SImport { at: kia, name: kin, alias: kbind } => { kimports += [el::ImportName { at: kia, name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
         _ => {}
       }
     }
@@ -236,7 +236,7 @@ fn use_decl(e: el::El, it: integer) {
       kimports: vector<el::ImportName> = [];
       for kn in names {
         match e.p.nodes[kn] {
-          SImport { name: kin, alias: kbind } => { kimports += [el::ImportName { name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
+          SImport { at: kia, name: kin, alias: kbind } => { kimports += [el::ImportName { at: kia, name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
           _ => {}
         }
       }
@@ -263,7 +263,7 @@ fn use_decl(e: el::El, it: integer) {
       el::diag_error(e, use_at, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages" }}");
       return;
     }
-    if refused_by_its_floor(e, lib, road.entry) {
+    if refused_by_its_floor(e, lib, road.entry, use_at) {
       return;
     }
     heed_advisories(e, lib, road.version, use_at);
@@ -283,7 +283,7 @@ fn use_decl(e: el::El, it: integer) {
   imports: vector<el::ImportName> = [];
   for n in names {
     match e.p.nodes[n] {
-      SImport { name, alias: bind } => { imports += [el::ImportName { name: name, bind: if bind == "" { name } else { bind } }]; },
+      SImport { at: ia, name, alias: bind } => { imports += [el::ImportName { at: ia, name: name, bind: if bind == "" { name } else { bind } }]; },
       _ => {}
     }
   }
@@ -552,7 +552,7 @@ fn apply_pending_imports(e: el::El) {
               }
             }
             qr = el::qualified_refusal(e, pi.lib_source, lib_name, n.name, e.file, spelled: "`use {lib_name}::({n.name})`");
-            el::diag_error(e, -1, if qr != "" { qr } else { "Name '{n.name}' not found in library" });
+            el::diag_error(e, n.at, if qr != "" { qr } else { "Name '{n.name}' not found in library" });
           }
         }
       }
@@ -1119,7 +1119,7 @@ pub fn range_floor(range: text) -> text {
 
 // A library's file whose package asks for another loft: refused here, the one thing said about
 // it.  Said once, for a package read from more than one place.
-fn refused_by_its_floor(e: el::El, id: text, f: text) -> boolean {
+fn refused_by_its_floor(e: el::El, id: text, f: text, at: integer) -> boolean {
   root = package_root(f);
   if root == "" || root == package_root(e.file) {
     return false;
@@ -1132,9 +1132,9 @@ fn refused_by_its_floor(e: el::El, id: text, f: text) -> boolean {
   if said != "" && !e.ambiguity_reported.contains(said) {
     e.ambiguity_reported += [said];
     if why != "" {
-      el::diag_at_coded(e, diagnostics::DG_FATAL, "", -1, why);
+      el::diag_at_coded(e, diagnostics::DG_FATAL, "", at, why);
     } else {
-      el::diag_warn(e, "package-contract-drifted", -1, said);
+      el::diag_warn(e, "package-contract-drifted", at, said);
       diagnostics::fix_last(e.diags, "ask its author to republish `{id}` against contract {loft_version::CONTRACT}", "you depend on behaviour a contract bump could have changed", "package management · @F55");
     }
   }

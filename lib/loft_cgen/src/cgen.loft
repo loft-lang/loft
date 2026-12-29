@@ -554,15 +554,26 @@ fn def_index(b: ir::Bundle, name: text) -> integer {
   -1
 }
 
+// Does this program run other programs, in the runtime library beside it?  `LOFT_MEMORY_LIMIT` is
+// for the program that is run, whose stores that library counts: not for the one running it.
+fn runs_programs(b: ir::Bundle) -> boolean {
+  for d in b.data.definitions {
+    if d.c_symbol == "loft_crt_enter_source_dir" {
+      return true;
+    }
+  }
+  false
+}
+
 // Where what the C is built into starts it.
-fn entry(target: integer, anchor: integer, call: text) -> text {
+fn entry(target: integer, anchor: integer, call: text, runs: boolean) -> text {
   if target == ir::PAGE {
     return cgen_page::entry(anchor, call);
   }
   if target == ir::DEVICE {
     return cgen_device::entry(anchor, call);
   }
-  "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n"
+  "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n{if runs { "    loft_heap_limit = 0;\n" } else { "" }}    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n"
 }
 
 // The unit of the program in `b` (`emit_program`): the runtime — whole, so the unit compiles
@@ -745,7 +756,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     cgen_wide_ledger::write(b, a.fns, "{cgen_tidy::RUNTIME_END}{prog_body}");
     unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_body}";
     anchor = if load::program_relative(b) { 1 } else { 0 };
-    unit += entry(b.target, anchor, call);
+    unit += entry(b.target, anchor, call, runs_programs(b));
     tidied = cgen_tidy::drop_unnamed_keeping(unit, cgen_tidy::RUNTIME_END, keep);
     return Unit { code: if split { cgen_units::into_units_exporting(tidied, cgen_tidy::RUNTIME_END, keep) } else { tidied }, refused: "" };
   }
@@ -757,7 +768,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   cgen_wide_ledger::write(b, [mi], "{cgen_tidy::RUNTIME_END}{prog_empty}");
   out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_empty}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
-  out += entry(b.target, anchor, call);
+  out += entry(b.target, anchor, call, runs_programs(b));
   // The finished program names what it uses: what nothing names is not written.
   Unit { code: cgen_tidy::drop_unnamed(out, cgen_tidy::RUNTIME_END), refused: "" }
 }

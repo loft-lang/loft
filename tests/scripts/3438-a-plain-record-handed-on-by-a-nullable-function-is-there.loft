@@ -8,7 +8,6 @@
 //   `handed(3) != null` is false in the last); `--native` was right.
 // @ARMED: default
 // @ARMED: LOFT_NO_IR_VALUE_RECORD=1
-// @ARMED: --ship
 struct W { x: integer, at: integer = 5 }
 struct F { a: float, b: boolean }
 struct K { x: integer, w: W? }

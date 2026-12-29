@@ -3554,6 +3554,27 @@ fn bound_for_operator(op: text, arity: integer) -> text {
 // parameters take these arguments.
 // `spelled` (`Parser::call_op_as`): the operator as the program wrote it, which a refusal names —
 // `+=` for a compound step that resolves `+`; empty for `op` itself.
+// The struct, or the enum with fields, a value of type `t` is a record of; -1 for any other type.
+fn record_def(e: el::El, t: ir::TypeT) -> integer {
+  held = el_types::base(el_types::peel_link(t));
+  match held {
+    TyEnum { n, is_ref } => if is_ref && !starts_with(el::def(e, n).name, "__nullable<") { n } else { -1 },
+    TyReference { n } => {
+      if n < 0 { return -1; }
+      d = el::def(e, n);
+      if d.def_type == el::DT_ENUM_VALUE { return d.parent; }
+      if d.def_type == el::DT_STRUCT && !starts_with(d.name, "__tuple<") && el_ex_substitute::generic_holder(e, held) < 0 { n } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+fn different_records(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
+  da = record_def(e, a);
+  db = record_def(e, b);
+  da >= 0 && db >= 0 && da != db
+}
+
 pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>, types: vector<ir::TypeT>, spelled: text = "") -> Ex {
   // An untyped operand is a callee the first pass has not met, or — on the second pass — a
   // construct already refused by name, which this refusal would only count again.
@@ -3612,7 +3633,10 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
       return ex(ir::NdNull, ir::TyNever);
     }
   }
-  for c in el::possible(e, "Op{rename(op)}") {
+  // `@FR-E-Eq`: a record compares with a value of its own type.  Two record types have no `==`, and the
+  // candidates below would answer whether both name one address, or are both there (loft#3454).
+  unlike = (op == "==" || op == "!=") && len(types) == 2 && different_records(e, types[0]!, types[1]!);
+  for c in if unlike { [] } else { el::possible(e, "Op{rename(op)}") } {
     r = call_nr(e, vars, c, list, types);
     if r != null {
       // Two different enum types do not compare: both are integers in the same range, so the

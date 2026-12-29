@@ -3648,11 +3648,24 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
   }
 }
 
-// Exhaustive `match` (`if … {#match_arm …} else null`) whose every real arm diverges.
+// Exhaustive `match` (`if … {#match_arm …} else null`) whose every real arm diverges.  An arm that binds
+// nothing is a plain block, so one arm that is a match's tells the whole apart from `if c { return; }`.
 fn match_arms_diverge(n: ir::Node) -> boolean {
+  has_match_arm(n) && arms_diverge(n)
+}
+
+fn has_match_arm(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdIf { cond: _, t, f } => match el_ir::unspan(t) { NdBlock { block: mb } => mb[0].name == "match_arm", _ => false } && diverges(t) && (el_ir::unspan(f) is NdNull || match_arms_diverge(f)),
+    NdIf { cond: _, t, f } => match el_ir::unspan(t) { NdBlock { block: mb } => mb[0].name == "match_arm", _ => false } || has_match_arm(f),
     _ => false
+  }
+}
+
+fn arms_diverge(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => diverges(t) && ((el_ir::unspan(f) is NdNull) || arms_diverge(f)),
+    NdNull => false,
+    _ => diverges(n)
   }
 }
 

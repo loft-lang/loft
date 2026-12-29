@@ -28,6 +28,8 @@
  * and its HTTPS client, as a C program that reaches a kernel native is built. */
 #define LOFT_ENGINE 1
 #define LOFT_PROCESS 1
+/* A store's image loaded over a URL, whole (`store_load_url`) or by its pages. */
+#define LOFT_NET 1
 /* `@FR-Path-Case`: a name is compared with its directory's entries through the full lowercase
  * mapping (`É.txt` beside `é.txt` is a case clash), as a C program that reaches the file library
  * is built.  `loft_text_lower` and its table come with the compiled bodies (`loft_bodies.c`,
@@ -168,6 +170,8 @@ static uint32_t loft_crt_ntypes = 0;
 static loft_ptype *loft_crt_ptypes = 0;
 static uint32_t loft_crt_nptypes = 0;
 #include "loft_upgrade.h"
+#include "loft_net.h"
+#include "loft_host_io.h"
 #include "loft_engine.h"
 #include "loft_log.h"
 /* A collection bound to a source, with the drivers left to the interpreter (`loft_crt_lazy_miss`). */
@@ -1309,6 +1313,20 @@ void loft_crt_stack_str_of_field(int64_t store, int64_t at, int64_t s, int64_t r
 
 /* A `*_dest` native's write: `val` appended to the text the reference `(s, r, p)` names — a text
  * local of the stack store, or a text a store holds. */
+void loft_crt_host_output(const char *msg, int64_t bytes) {
+    loft_host_output(&loft_main_cx, loft_crt_str(&loft_main_cx, msg, bytes));
+}
+
+/* What the host sent within `wait_ms` (all of it for a negative wait), appended to the text a
+ * reference names. */
+void loft_crt_host_input(int64_t s, int64_t r, int64_t p, int64_t wait_ms) {
+    loft_cx *cx = &loft_main_cx;
+    loft_text in = loft_host_input(cx, wait_ms);
+    loft_text *t = (loft_text *) loft_place(cx, loft_crt_ref(cx, s, r, p), 0);
+    if (t) LOFT_CRT_TT_MUT(s, r == LOFT_ST_PRIMARY ? p - 8 : -1, t, loft_text_concat(cx, t, loft_view(cx, &in)));
+    loft_text_free(cx, &in);
+}
+
 void loft_crt_ref_text_append(int64_t s, int64_t r, int64_t p, const char *val, int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
     loft_text *t = (loft_text *) loft_place(cx, loft_crt_ref(cx, s, r, p), 0);
@@ -3336,6 +3354,21 @@ int64_t loft_crt_image_load(int64_t s, int64_t r, int64_t p, const char *path, i
     int64_t ok = loft_image_load(cx, loft_crt_ref(cx, s, r, p), loft_crt_str(cx, path, plen), &loft_crt_sidecars[sc]) ? 1 : 0;
     LOFT_CRT_END(cx);
     return ok;
+}
+
+/* `store_load_url(r, url, sha256, schema_sha256)`, and with `pinned` 0 `store_load_url_trusted(r, url)`,
+ * with sidecar `sc`: the image fetched, checked and loaded.  Whether it was. */
+int64_t loft_crt_image_load_url(int64_t s, int64_t r, int64_t p, const char *url, int64_t ulen, const char *sha, int64_t slen,
+                                const char *schema, int64_t clen, int64_t pinned, int64_t sc) {
+    loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_RET(cx, 0);
+    if (sc < 0 || sc >= loft_crt_nsidecars) { LOFT_CRT_END(cx); return 0; }
+    loft_ref to = loft_crt_ref(cx, s, r, p);
+    loft_str u = loft_crt_str(cx, url, ulen);
+    int64_t ok = pinned ? loft_store_load_url(cx, to, u, loft_crt_str(cx, sha, slen), loft_crt_str(cx, schema, clen), &loft_crt_sidecars[sc])
+                        : loft_store_load_url_trusted(cx, to, u, &loft_crt_sidecars[sc]);
+    LOFT_CRT_END(cx);
+    return ok ? 1 : 0;
 }
 
 /* `store_load_key(r, path, key)` / `_text` (`loft_pg_load_keys`, the C backend's `paged_load`):

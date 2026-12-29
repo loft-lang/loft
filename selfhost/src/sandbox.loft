@@ -17,6 +17,7 @@ use el;
 use el_ir;
 use el_types;
 use el_length;
+use el_ex_null;
 use el_dispatch;
 use file_name;
 use diagnostics;
@@ -425,7 +426,7 @@ fn check_sandboxed_syn_body(
     SandboxProfile { name: dfn.profile, allow_libs: [], allow: [], native_ffi: false, max_input_n: 0, max_depth: 0, max_string_len: 0, data_budget: 0 }
   };
   def = b.data.definitions[dfn.def_nr]!;
-  pos_str = "{def.position.file}:{def.position.line}:1";
+  pos_str = "{def.position.file}:{def.position.line}:{if def.position.pos > 0 { def.position.pos } else { 1 }}";
 
   // Track which variables are script-owned locals (constructed from a struct/vector literal) vs
   // host parameters (`@FR-Cap-Own`: parameters are host data; fresh literals are script-owned).
@@ -649,7 +650,7 @@ fn check_sandboxed_syn_body(
               && len([for lk in links if lk.name == lname { 1 }]) > 0;
             if lmem == "" && (linked || (op == "+=" && names_a_collection(def, lname)))
               && views_a_parameter(def, lname, param_names, links) {
-              errors += [raw_write_told(pos_str, dfn.fn_name)];
+              tell_raw_write(e, rhs, def.position.file, dfn.fn_name, errors);
             }
           }
           SMember { e: recv, name: fname, call: mcall } => {
@@ -672,7 +673,7 @@ fn check_sandboxed_syn_body(
                     }
                   }
                 } else {
-                  errors += [raw_write_told(pos_str, dfn.fn_name)];
+                  tell_raw_write(e, rhs, def.position.file, dfn.fn_name, errors);
                 }
               }
             }
@@ -680,7 +681,7 @@ fn check_sandboxed_syn_body(
           SIndex { e: recv } => {
             root_var = root_ident_of(p, recv);
             if !script_owns(def, root_var, param_names, hosted, owned_locals, links) {
-              errors += [raw_write_told(pos_str, dfn.fn_name)];
+              tell_raw_write(e, rhs, def.position.file, dfn.fn_name, errors);
             }
           }
           _ => {}
@@ -694,9 +695,16 @@ fn check_sandboxed_syn_body(
   }
 }
 
-// `@FR-Cap-Deny`: what a write no rule admits is told.
-fn raw_write_told(pos_str: text, fn_name: text) -> text {
-  "{pos_str}: sandboxed `{fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements."
+// `@FR-Cap-Deny`: what a write no rule admits is told, at the first value a function writes so.
+fn tell_raw_write(e: el::El, rhs: integer, file: text, fn_name: text, errors: &vector<text>) {
+  told = ": sandboxed `{fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, which could break an invariant.\n  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.";
+  for x in errors {
+    if x.ends_with(told) {
+      return;
+    }
+  }
+  at = el::pos_at(e, el_ex_null::node_start(e, rhs));
+  errors += ["{file}:{at.line}:{at.pos}{told}"];
 }
 
 // The name the place of `&place` begins at; "" for any other value.
@@ -1130,30 +1138,18 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
     def = b.data.definitions[dfn.def_nr]!;
     pos_str = "{if def.position.file != "" { def.position.file } else { e.file }}:{def.position.line}:{if def.position.pos > 0 { def.position.pos } else { 1 }}";
 
-    visited: vector<integer> = [dfn.def_nr];
-    queue: vector<integer> = [dfn.def_nr];
-    qi = 0;
-    #ends "qi advances one per round, and a def enters queue at most once (visited guards the push)"
-    while qi < len(queue) {
-      cur_d = queue[qi]!;
-      qi += 1;
-      called = sandbox_total::named_in(b, cur_d);
-      for made in upgrade_names::judged_with(b, cur_d) {
-        for r in sandbox_total::named_in(b, made) {
-          if !called.contains(r) {
-            called += [r];
-          }
+    called = sandbox_total::named_in(b, dfn.def_nr);
+    for made in upgrade_names::judged_with(b, dfn.def_nr) {
+      for r in sandbox_total::named_in(b, made) {
+        if !called.contains(r) {
+          called += [r];
         }
       }
-      for sym_nr in called {
-        if desig_nrs.contains(sym_nr) {
-          if !visited.contains(sym_nr) {
-            visited += [sym_nr];
-            queue += [sym_nr];
-          }
-        } else {
-          check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, cur_d, cap_errs);
-        }
+    }
+    // (Another designated function is judged under its own profile, not under its caller's.)
+    for sym_nr in called {
+      if !desig_nrs.contains(sym_nr) {
+        check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, dfn.def_nr, cap_errs);
       }
     }
   }

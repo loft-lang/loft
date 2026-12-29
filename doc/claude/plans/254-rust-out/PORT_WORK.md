@@ -406,13 +406,16 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 |---|---|---|
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
 | 10 | 116 programs of `selfhost/tests/said/owed.txt`: ten the port accepts and the Rust refuses, five it cannot build, 24 warnings too many, and other words for the rest.  `cloud-no-rust` works on them | measured |
-| 11 | `LOFT_MEMORY_LIMIT` counts the compiler's own stores: `LOFT_MEMORY_LIMIT=1M loft --tests x.loft` stops with "store memory limit reached" while the program is still read, where the Rust runs it.  The unit of the compiler reads the variable in its own `main` (`loft_heap_read_limit`, `src/c/loft_store.h`), the program's stores stand in the runtime library beside it.  Two cells of the suite show it: H-ClearRelease and H-Removed | measured |
+| 11 | `LOFT_MEMORY_LIMIT` counted the compiler's own stores, so a small program stopped at the bound while it was still read.  The `main` of a program that runs programs takes no bound now; the runtime library that holds the program's stores reads it | `selfhost/tests/cli_outcomes_test.loft`; the suite's H-ClearRelease and H-Removed |
 | 12 | `fn f(p: H) -> H { if p.id > 0 { p } else { mk(9) } }`: the hook of `H` runs once in both, at another moment | measured |
 | 13 | A certificate of the machine's trust store that cannot be read or used was skipped in silence, by a program of either half compiled to C | `selfhost/tests/cert_store_test.loft` |
 | 14 | A program that Windows could not start for a missing DLL, or that crashed there, was told as `signal 3221225525` | `selfhost/tests/program_end_words_test.loft`; not run on Windows |
 | 15 | 149 programs with one mistake each, against the Rust: 28 stopped at `refused: … TyInteger` with no place, 7 were accepted, most syntax errors had a text of their own.  They now have the Rust's words, and a refusal that is left says where it is | `selfhost/tests/wrong_programs_test.loft` |
 | 16 | The test runner: a file with a syntax error was counted and not told, `@EXPECT_FAIL` was not run by `--native`, the counts per directory and the coverage came in another order | `selfhost/tests/test_report_test.loft` |
 | 17 | A C compiler that refuses the C of a program was told as the program's mistake; the message now names the backend and keeps the C file | read |
+| 18 | A refusal of the sandbox was told again for each designated caller and once more at column 1, and a raw write without its cure | `selfhost/tests/sandbox_check_test.loft` |
+| 19 | `St { items: [] }` and `St { items: 3 }` of a generic `St<T>` with nothing else that names `T` were accepted, and the statement did nothing | `selfhost/tests/said/wrong_programs.txt` |
+| 20 | In a generic function `q.n += x`, with `q: Bag<T>`, `n: integer` and `x: T`: the Rust judges it for each type the function is used with, the port refuses it, as both refuse `q.n = q.n + x` and `s += x` | measured; open, which of the two is the rule is not decided |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim

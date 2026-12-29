@@ -79,7 +79,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   match e.p.nodes[n] {
     SStructLit { at: fat0, name: sn0, member: sm0, via: slv0, fields: fs0, base: sb0 } => {
       if ends_with(slv0, ".") {
-        o0 = el_ex_object::dot_variant_object(e, vars, fat0, n, sn0, sm0, slv0, fs0, sb0);
+        o0 = el_ex_object::dot_variant_object(e, vars, fat0, sn0, sm0, slv0, fs0, sb0);
         if v >= 0 {
           if vars.bind_declares && !el_types::is_unknown(o0.tp) && !(o0.tp is TyNever) {
             _ = el_vars::change_var_type(e, vars, v, el_types::without_deps(o0.tp));
@@ -251,12 +251,15 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   into_lat = match e.p.nodes[n] { SStructLit { at: sat0 } => sat0, _ => e.at };
   qual_vis_refused = qual != "" && el::use_exists(e, name) && el_diag::check_qualified_visibility(e, el::get_source(e, name), name, qual, into_lat);
   d = el::literal_named_def(e, name, qual);
+  by_hint = false;
   if qual == "" && v >= 0 && el_types::struct_enum_def(el_vars::tp(vars, v)) >= 0 {
     vd_hint = el::variant_of(e, el_types::struct_enum_def(el_vars::tp(vars, v)), name);
     if vd_hint >= 0 {
       d = vd_hint;
+      by_hint = true;
     }
   }
+  if qual == "" && !by_hint { el_ex_name::refuse_ambiguous_import(e, into_lat, name, d); }
   d = el_ex_object::follow_type_alias(e, d);
   if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) == 0 && len(fields) == 0 {
     pen = el::def(e, d).parent;
@@ -290,7 +293,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     }
     if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
-    } else if li < 0 && v >= 0 && el_ex_object::unbound_literal_note(e, d) != "" {
+    } else if li < 0 && el_ex_object::unbound_literal_note(e, d) != "" {
       if !e.first_pass {
         el::diag_error(e, lat, el_ex_object::unbound_literal_note(e, d));
       }
@@ -305,20 +308,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       }
       if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
         if !e.first_pass {
-          shown_nm = if qual != "" { "{name}::{qual}" } else { name };
-          ts = if qual == "" { el_diag::suggest_type_name(e, name) } else { "" };
-          if ts != "" {
-            el::diag_error(e, into_lat, "unknown type '{shown_nm}' — did you mean '{ts}'?");
-          } else {
-            el::diag_error(e, into_lat, "unknown type '{shown_nm}'");
-          }
+          el::diag_error(e, into_lat, el_diag::unknown_literal(e, name, qual));
         }
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
       }
       if e.first_pass && d >= 0 && (el::def(e, d).def_type == el::DT_TYPE_TEMPLATE || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE)) {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
-      if e.lit_clashed && !e.first_pass { return ex(ir::NdNull, ir::TyNever); }
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -698,7 +694,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               _ => {}
             }
           }
-          if el::def(e, def_nr).name == "OpCopyRecord" && len(args) == 3 && ops[op#index] == op && place_root(e, el_ir::unspan(args[1])) == v {
+          if el::def(e, def_nr).name == "OpCopyRecord" && len(args) == 3 && ops[op#index] == op && place_root(e, el_ir::unspan(args[1])) == v && !(defaults_at >= 0 && op#index >= defaults_at) {
             held_apart = stage_record_copy(e, vars, args, viewers, staged);
             if held_apart != null {
               ops[op#index] = held_apart!;
@@ -1731,6 +1727,15 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           fp = field_position(e, d, fname);
           in_group = group.contains(fp);
           kpos = ir::NdInt { n: fp };
+          // `null` into a field that is not `?`: told, and the field is left empty.
+          if kx.tp is TyNull {
+            _ = el_convert::nstore_null_report(e, declared, "the field", e.p.nodes[fe!].at);
+            if !in_group {
+              list += [el::cl(e, "OpSetInt4", [r, kpos, ir::NdInt { n: 0 }])];
+            }
+            found += [fname];
+            continue;
+          }
           knr = el_schema::keyed_type(e, el_types::base(at));
           kbit = keyed_source(e, kx, el_types::base(at));
           if kbit >= 0 {
@@ -3636,7 +3641,8 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
-        hw = el_vars::work_ref(vars, el_types::without_deps(ft));
+        // (The buffer is a vector that is there, whatever the function may answer.)
+        hw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(ft)));
         // (`add_defaults`: the hidden buffer a callee answers into is the caller's — this frame,
         // not the struct the default was written in, loft#698.)
         el_vars::mark_caller_hidden_buf(vars, hw, "add_defaults");
@@ -4502,6 +4508,11 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           }
           if kx.tp is TyRefVar {
             kx = ex(kx.code, el_types::peel_link(kx.tp));
+          }
+          if kx.tp is TyNull {
+            _ = el_convert::nstore_null_report(e, at, "the field", e.p.nodes[fe!].at);
+            out += [el::cl(e, "OpClearKeyed", [kplace, ir::NdInt { n: knr }])];
+            continue;
           }
           kbit = keyed_source(e, kx, el_types::base(at));
           if kbit >= 0 {

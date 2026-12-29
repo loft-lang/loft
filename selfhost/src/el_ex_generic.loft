@@ -29,6 +29,7 @@ use own;
 use el_ex_assign;
 use el_vp_census;
 use el_ex_place;
+use el_handover;
 use el_ex_instance;
 use el_ex_format;
 use el_ex_match;
@@ -845,6 +846,10 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       if (cd.name == "n_reflect_field" || cd.name == "n_reflect_field_path") && len(args) == 5 && el_ir::unspan(args[2]!) == ir::NdInt { n: -2147483643 } {
         r0 = instance_carried(e, args[0]!, h, row, tv, flags: flags);
         return if r0 != "" { r0 } else { instance_carried(e, args[1]!, h, row, tv, flags: flags) };
+      }
+      if el_handover::is_pending(args) {
+        h0 = instance_carried(e, args[0]!, h, row, tv, flags: flags);
+        return if h0 != "" { h0 } else { instance_carried(e, args[1]!, h, row, tv, flags: flags) };
       }
       if cd.def_type == el::DT_GENERIC && !el_ex_instance::has_body(e, def_nr) {
         return "a call of a generic whose second-pass body is not read yet";

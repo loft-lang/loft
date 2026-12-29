@@ -746,7 +746,9 @@ pub fn stack_trace(self: state::State) {
   vr = self.lio[1] ?? 0;
   vp = self.lio[2] ?? 0;
   self.image_ready(sf);
-  for k in 0..self.depth {
+  // (A `par` worker's trace starts at the worker, ST-5.)
+  first = if len(self.par_depths) > 0 { (self.par_depths[len(self.par_depths) - 1] ?? 1) - 1 } else { 0 };
+  for k in first..self.depth {
     fr = self.frame_at(k);
     d = self.def_of(fr.d_nr);
     crt::vec_append(self.lio, vs, vr, vp, size);
@@ -756,7 +758,7 @@ pub fn stack_trace(self: state::State) {
     crt::fill(es, er, ep, self.images[sf]!);
     crt::set_text(es, er, ep, fpos, if d < 0 { "<worker>" } else { self.names[d] ?? "<worker>" });
     crt::set_text(es, er, ep, filepos, if d < 0 { "" } else { self.files[self.def_files[d] ?? 0] ?? "" });
-    line = if k == 0 { 0 } else { self.call_line(fr.call_pos) };
+    line = if k == first { 0 } else { self.call_line(fr.call_pos) };
     if lwide {
       crt::set_int(es, er, ep, lpos, line);
     } else {

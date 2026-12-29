@@ -4340,9 +4340,14 @@ fn emit_program_counted(
             emit_unit_shaped(data, stores, &[main], shape)?
         };
     let ledger = ledger_table(data, &mut out);
+    let limit = if runs_programs(data) {
+        "    loft_heap_limit = 0;\n"
+    } else {
+        ""
+    };
     let _ = write!(
         out,
-        "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    {}\n{ledger}    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n",
+        "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n{limit}    {}\n{ledger}    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n",
         anchor(stores),
     );
     // The finished program names what it uses: what nothing names is not written.
@@ -4350,6 +4355,12 @@ fn emit_program_counted(
     // @PLN229 B1: the split build's units are cut last, from the finished unit — after `main` is
     // added and what nothing names is dropped, both of which read the program as one unit.
     Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
+}
+
+/// Does this program run other programs, in the runtime library beside it?  `LOFT_MEMORY_LIMIT`
+/// is for the program that is run, whose stores that library counts: not for the one running it.
+fn runs_programs(data: &Data) -> bool {
+    (0..data.definitions()).any(|d| data.def(d).c_symbol == "loft_crt_enter_source_dir")
 }
 
 /// @PLN249, `@FR-L-Escape` — a fn field that a capturing lambda is assigned to holds the

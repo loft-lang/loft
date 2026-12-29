@@ -1181,7 +1181,7 @@ fn lazy_driver_table(x: Cx, why: &text) -> text {
       }
     }
     i = dr#index;
-    out += "static int64_t loft_lazydrv{i}(loft_cx *cx, loft_ref c, loft_str s, int64_t ki, loft_str kt) {{ return {cgen_names::c_name(x.b, x.dups, dr.d)}(c, s, ki, kt); }}\n";
+    out += "static int64_t loft_lazydrv{i}(loft_cx *cx, loft_ref c, loft_str s, int64_t ki, loft_str kt) {{ return {cgen_names::c_name(x.b, x.dups, dr.d)}(cx, c, s, ki, kt); }}\n";
     rows += ["{{ {c_string(dr.element)}, loft_lazydrv{i} }}"];
   }
   table = if len(rows) == 0 { "{{ 0, 0 }}" } else { rows.join(", ") };

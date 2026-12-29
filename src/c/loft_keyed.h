@@ -2180,6 +2180,20 @@ static void loft_cx_alloc_end(loft_cx_alloc *a) {
     memset(a, 0, sizeof *a);
 }
 
+/* A `par` slice the calling thread runs itself: its faults name the slice's frames, not the
+ * caller's (`cx->frames_floor`). */
+#ifdef LOFT_CALL_CHAIN
+#define LOFT_PAR_SLICE(call)                        \
+    do {                                            \
+        size_t loft_floor0 = cx->frames_floor;     \
+        cx->frames_floor = cx->nframes;           \
+        call;                                       \
+        cx->frames_floor = loft_floor0;            \
+    } while (0)
+#else
+#define LOFT_PAR_SLICE(call) call
+#endif
+
 #if defined(LOFT_THREADS)
 #if defined(_WIN32)
 #include <process.h>
@@ -2243,20 +2257,6 @@ static void loft_par_free_table(loft_cx *cx, loft_store_t *table, uint32_t from,
 /* The stack each `par` worker thread is started with (see `loft_par_run`). */
 #ifndef LOFT_PAR_STACK
 #define LOFT_PAR_STACK ((size_t) 8 << 20)
-#endif
-
-/* A `par` slice the calling thread runs itself: its faults name the slice's frames, not the
- * caller's (`cx->frames_floor`). */
-#ifdef LOFT_CALL_CHAIN
-#define LOFT_PAR_SLICE(call)                        \
-    do {                                            \
-        size_t loft_floor0 = cx->frames_floor;     \
-        cx->frames_floor = cx->nframes;           \
-        call;                                       \
-        cx->frames_floor = loft_floor0;            \
-    } while (0)
-#else
-#define LOFT_PAR_SLICE(call) call
 #endif
 
 /* A worker's end: the stores it made are destroyed with its table and its context — or, when it
@@ -2614,7 +2614,7 @@ static void loft_par_run(loft_cx *cx, int64_t n, int64_t threads, loft_par_body 
     }
 #endif
     (void) adopt;
-    body(cx, ctx, 0, n);
+    LOFT_PAR_SLICE(body(cx, ctx, 0, n));
 }
 
 /* `parallel { arm; arm }` (`@FR-C-Arms`, loft#2568): every arm on a thread of its own, the caller waiting

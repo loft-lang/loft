@@ -14,6 +14,8 @@ struct Branch { x: integer, w: W = if eight() > 3 { mk(6) } else { W { x: 1 } } 
 struct Part { x: integer, n: integer = mk(3).at }
 struct Said { x: integer, t: text? = "hi", u: text = "n{eight()}" }
 struct Items { x: integer, l: vector<integer>? = [1, 2] }
+struct Maybe { x: integer, l: vector<integer>? = if eight() > 3 { [1] } else { null } }
+struct Own { x: integer, w: W = W { x: $.x }, v: W = $.w, l: vector<integer>? = if $.x > 3 { [$.x] } else { null } }
 struct Holds { x: integer, k: Kind = kind(2) }
 
 fn eight() -> integer { 8 }
@@ -51,4 +53,19 @@ fn each_record_has_a_default_of_its_own() {
   k = Items { x: 1 };
   h.l! += [3];
   assert(len(k.l!) == 2, "{k}");
+}
+
+// @falsified-at: 259ada3a6 — loft in loft took `$` for the record that is replaced: `w.x` was null in the first
+//   and the old number in the second, and a list that may be null always was.
+#test
+fn a_default_that_reads_its_own_record() {
+  a = Own { x: 6 };
+  assert("{a}" == "{{x:6,w:{{x:6,at:5}},v:{{x:6,at:5}},l:[6]}}", "{a}");
+  a = Own { x: a.x + 1 };
+  assert("{a}" == "{{x:7,w:{{x:7,at:5}},v:{{x:7,at:5}},l:[7]}}", "{a}");
+  a = Own { x: 1, w: a.v };
+  assert("{a}" == "{{x:1,w:{{x:7,at:5}},v:{{x:7,at:5}},l:null}}", "{a}");
+  m = Maybe { x: 1 };
+  assert("{m}" == "{{x:1,l:[1]}}", "{m}");
+  assert("{Maybe { x: 2, l: null }}" == "{{x:2,l:null}}", "null is a value");
 }

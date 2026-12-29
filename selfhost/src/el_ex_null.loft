@@ -1050,6 +1050,10 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
         return file_read_as(e, vars, fv, arg, xt);
       }
     }
+    // With a size and no cast the read is of a text, whatever its destination.
+    if attr == "read" && tp == null && arg != null {
+      return file_read_as(e, vars, fv, arg, ir::TyText { dep: [] });
+    }
     if attr == "read" && arg == null && tp == null {
       el::mistake(e, at, "f#read without (size) requires a fixed-width 'as <type>' cast (i32, u8, u16, integer, single, float, ...)");
       return ex(ir::NdNull, ir::TyText { dep: [] });

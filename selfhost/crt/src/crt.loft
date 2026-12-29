@@ -601,6 +601,10 @@ fn c_stack_str_null(store: integer, at: integer);
 #c "loft_crt_stack_str_null" "void(int64_t, int64_t)"
 fn c_stack_str_of_field(store: integer, at: integer, s: integer, r: integer, p: integer, fld: integer);
 #c "loft_crt_stack_str_of_field" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_host_output(msg: text, bytes: integer);
+#c "loft_crt_host_output" "void(const char*, int64_t)"
+fn c_host_input(s: integer, r: integer, p: integer, wait_ms: integer);
+#c "loft_crt_host_input" "void(int64_t, int64_t, int64_t, int64_t)"
 fn c_ref_text_append(s: integer, r: integer, p: integer, val: text, bytes: integer);
 #c "loft_crt_ref_text_append" "void(int64_t, int64_t, int64_t, const char*, int64_t)"
 fn c_ref_text_clear(s: integer, r: integer, p: integer);
@@ -717,6 +721,8 @@ fn c_image_write(s: integer, r: integer, p: integer, path: text, plen: integer, 
 #c "loft_crt_image_write" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
 fn c_image_load(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
 #c "loft_crt_image_load" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
+fn c_image_load_url(s: integer, r: integer, p: integer, url: text, ulen: integer, sha: text, slen: integer, schema: text, clen: integer, pinned: integer, sc: integer) -> integer;
+#c "loft_crt_image_load_url" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, int64_t, int64_t)"
 fn c_store_verify(s: integer, r: integer, p: integer) -> integer;
 #c "loft_crt_store_verify" "int64_t(int64_t, int64_t, int64_t)"
 fn c_array_remove(store: integer, rec: integer, pos: integer, r_store: integer, r_rec: integer, r_pos: integer, elem: integer, view: integer);
@@ -972,6 +978,12 @@ pub fn stack_str_null(store: integer, at: integer) {
 pub fn stack_str_of_field(store: integer, at: integer, s: integer, r: integer, p: integer, fld: integer) {
   c_stack_str_of_field(store, at, s, r, p, fld);
 }
+
+// `host_output(msg)`: a message for the program's host.
+pub fn host_output(msg: text) { c_host_output(msg, bytes_of(msg)); }
+
+// `host_input(wait_ms)`: what the host sent, appended to the text the reference `(s, r, p)` names.
+pub fn host_input_into(s: integer, r: integer, p: integer, wait_ms: integer) { c_host_input(s, r, p, wait_ms); }
 
 // A `*_dest` native's write: `val` appended to the text the reference `(s, r, p)` names.
 pub fn ref_text_append(s: integer, r: integer, p: integer, val: text?) {
@@ -1426,6 +1438,12 @@ pub fn image_write(s: integer, r: integer, p: integer, path: text, sc: integer) 
 // `store_load(r, path)` with sidecar `sc`: whether the image was loaded.
 pub fn image_load(s: integer, r: integer, p: integer, path: text, sc: integer) -> boolean {
   c_image_load(s, r, p, path, path.size(), sc) != 0
+}
+
+// `store_load_url(r, url, sha, schema)`, or with `pinned` false `store_load_url_trusted(r, url)`, with
+// sidecar `sc`: whether the image was fetched and loaded.
+pub fn image_load_url(s: integer, r: integer, p: integer, url: text, sha: text, schema: text, pinned: boolean, sc: integer) -> boolean {
+  c_image_load_url(s, r, p, url, url.size(), sha, sha.size(), schema, schema.size(), if pinned { 1 } else { 0 }, sc) != 0
 }
 
 // `store_verify(r)`: whether the store's record graph is sound.
