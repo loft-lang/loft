@@ -10,6 +10,15 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### The first merge of a day is its daily release
+
+`scripts/daily_release.py` puts it on a pre-release of its own, `daily-<version>`, whose files are
+never replaced; `daily` holds the same files under links that stay the same.  A commit is the first of
+its day when its parent on `main` is of an earlier one (UTC, as `build.rs` counts), so no order of
+runs decides it.  `daily-build.yml` names the build before it starts and tags the commit.  A bundle
+carries the daily's version in its name and its `BUILD-INFO`.  `install.sh --version` takes a daily's
+version, and `lil_tools_fetch.py loft` takes a later merge of a day from its run.
+
 ### Every kind of `match` asks for the comma after an arm (loft#3126)
 
 `match_arm_separator` is the one reader of what follows an arm: the struct, tuple and `_ if` paths
