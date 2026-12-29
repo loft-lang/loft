@@ -6,6 +6,7 @@
 // (`api-copies-collection`, `api-redoes-per-field`): a `pub` function whose contract forces
 // per-call work no rewrite can share across the calls a consumer makes.  `advice`, never a gate;
 // `LOFT_NO_API_ADVICE` opts out of both (`DIAGNOSTICS.md`).
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use el;
