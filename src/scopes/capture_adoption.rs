@@ -79,9 +79,9 @@ pub(super) fn mark_borrowed_captures(
             let delivered = claimed_into_delivered(data, function, d_nr);
             for group in adopters.values_mut() {
                 group.retain(|&(local, record, a)| {
-                    let c = function.var(crate::variables::VarName::written(
-                        &super::capture_builds::capture_name(data, function, record, a),
-                    ));
+                    let c = super::capture_builds::captured_local(
+                        data, function, &builds, local, record, a,
+                    );
                     let stays = !record_store_leaves_frame(data, function, d_nr, local)
                         && !delivered.contains(&local);
                     let borrows = c != u16::MAX
@@ -151,9 +151,9 @@ pub(super) fn mark_borrowed_captures(
             // is the sole owner on its own run.  Demoting either leaves the run that builds it
             // with no release at all — the frame gave its free away to a record that this run
             // never made.
-            if group_is_pairwise_exclusive(data, function, d_nr, &group)
+            if group_is_pairwise_exclusive(data, function, d_nr, &builds, &group)
                 || group_every_record_leaves(data, function, d_nr, &group)
-                || group_leaver_is_per_run(data, function, d_nr, &group)
+                || group_leaver_is_per_run(data, function, d_nr, &builds, &group)
             {
                 continue;
             }
@@ -501,10 +501,6 @@ impl ReleaseOps {
     /// A capture reassigned after the build only on SOME paths (`if p { c = mk(9) }`) leaves the
     /// local sharing the record's store on the others.  A
     /// BORROWED slot is skipped: there the local's release is the store's one release.
-    #[expect(
-        clippy::many_single_char_names,
-        reason = "the IR walk names its nodes as the IR does: v, r, w, x, k"
-    )]
     fn detach_shared_names(
         &self,
         v: u16,
@@ -529,40 +525,45 @@ impl ReleaseOps {
                 continue;
             }
             let name = data.attr_name(r, a);
-            let x = vars.var(crate::variables::VarName::written(&name));
-            if x == u16::MAX || x == v || vars.is_argument(x) {
-                continue;
+            // Two blocks may each declare the name (loft#3140): each such local is asked, and the
+            // test the statement makes says which one the slot holds.
+            for x in
+                (0..vars.next_var()).filter(|&x| super::capture_builds::goes_by(vars, x, &name))
+            {
+                if x == v || vars.is_argument(x) {
+                    continue;
+                }
+                // Only a local the rest of this list releases with a PLAIN free, and reads nowhere
+                // else: one an identity free compares against (`unless r names it`) is a witness,
+                // and nulling it would turn that free into a second release.
+                let plain_free = rest.iter().any(|op| {
+                    matches!(op.unspan(), Value::Call(d, a) if *d == self.free_ref
+                        && matches!(a.as_slice(), [arg] if matches!(arg.unspan(), Value::Var(y) if *y == x)))
+                });
+                let read_elsewhere = rest.iter().any(|op| {
+                    !matches!(op.unspan(), Value::Call(d, a) if *d == self.free_ref
+                        && matches!(a.as_slice(), [arg] if matches!(arg.unspan(), Value::Var(y) if *y == x)))
+                        && op.reads_var(x)
+                });
+                if !plain_free || read_elsewhere {
+                    continue;
+                }
+                let pos = database.position(kt, &name);
+                if pos == u16::MAX {
+                    continue;
+                }
+                let slot = Value::Call(get, vec![Value::Var(v), Value::Int(i32::from(pos))]);
+                let same = v_if(
+                    Value::Call(distinct, vec![Value::Var(x), slot]),
+                    Value::Null,
+                    v_set(x, Value::Call(self.null_ref, Vec::new())),
+                );
+                out.push(v_if(
+                    Value::Call(self.live, vec![Value::Var(v)]),
+                    same,
+                    Value::Null,
+                ));
             }
-            // Only a local the rest of this list releases with a PLAIN free, and reads nowhere
-            // else: one an identity free compares against (`unless r names it`) is a witness,
-            // and nulling it would turn that free into a second release.
-            let plain_free = rest.iter().any(|op| {
-                matches!(op.unspan(), Value::Call(d, a) if *d == self.free_ref
-                    && matches!(a.as_slice(), [arg] if matches!(arg.unspan(), Value::Var(y) if *y == x)))
-            });
-            let read_elsewhere = rest.iter().any(|op| {
-                !matches!(op.unspan(), Value::Call(d, a) if *d == self.free_ref
-                    && matches!(a.as_slice(), [arg] if matches!(arg.unspan(), Value::Var(y) if *y == x)))
-                    && op.reads_var(x)
-            });
-            if !plain_free || read_elsewhere {
-                continue;
-            }
-            let pos = database.position(kt, &name);
-            if pos == u16::MAX {
-                continue;
-            }
-            let slot = Value::Call(get, vec![Value::Var(v), Value::Int(i32::from(pos))]);
-            let same = v_if(
-                Value::Call(distinct, vec![Value::Var(x), slot]),
-                Value::Null,
-                v_set(x, Value::Call(self.null_ref, Vec::new())),
-            );
-            out.push(v_if(
-                Value::Call(self.live, vec![Value::Var(v)]),
-                same,
-                Value::Null,
-            ));
         }
         out
     }
@@ -848,7 +849,7 @@ fn vector_param_with_owner_slot(data: &Data, function: &Function, record: u32, a
         return false;
     }
     let name = super::capture_builds::capture_name(data, function, record, a);
-    let v = function.var(crate::variables::VarName::written(&name));
+    let v = function.var_by_own_name(&name);
     v != u16::MAX
         && function.is_argument(v)
         && matches!(function.tp(v).peel_link().base(), Type::Vector(..))
@@ -1364,9 +1365,9 @@ pub(super) fn arm_released_records(
     // that leaves inside another closure is stood down where that closure stays.
     for group in adopters.values() {
         if group.len() > 1
-            && !group_is_pairwise_exclusive(data, function, d_nr, group)
+            && !group_is_pairwise_exclusive(data, function, d_nr, builds, group)
             && !group_every_record_leaves(data, function, d_nr, group)
-            && !group_leaver_is_per_run(data, function, d_nr, group)
+            && !group_leaver_is_per_run(data, function, d_nr, builds, group)
         {
             let owners = adoption_owners(data, function, d_nr, group, &held);
             if owners.len() > 1 {
@@ -1422,9 +1423,7 @@ fn held_closures(
 ) -> Vec<(u16, u16, bool)> {
     let mut held = Vec::new();
     for &(r, record, a) in adopters.values().flatten() {
-        let c = function.var(crate::variables::VarName::written(
-            &super::capture_builds::capture_name(data, function, record, a),
-        ));
+        let c = super::capture_builds::captured_local(data, function, builds, r, record, a);
         if let Some(w) = captured_record(function, code, c)
             && w != r
         {
@@ -1456,9 +1455,7 @@ pub(super) fn captors_of_record(
     let (adopters, _) = capture_store_adopters(data, function, builds);
     let mut out: Vec<(u16, u16)> = Vec::new();
     for &(r, record, a) in adopters.values().flatten() {
-        let c = function.var(crate::variables::VarName::written(
-            &super::capture_builds::capture_name(data, function, record, a),
-        ));
+        let c = super::capture_builds::captured_local(data, function, builds, r, record, a);
         if c == u16::MAX || linked.contains(&r) || w == Some(r) {
             continue;
         }
@@ -1543,9 +1540,7 @@ impl ArmLetsGo {
         let held = held_closures(data, function, data.def(d_nr).code(), builds, adopters);
         for group in adopters.values() {
             for &(_, record, a) in group.iter().filter(|(l, _, _)| *l == r) {
-                let c = function.var(crate::variables::VarName::written(
-                    &super::capture_builds::capture_name(data, function, record, a),
-                ));
+                let c = super::capture_builds::captured_local(data, function, builds, r, record, a);
                 if c != u16::MAX && frame_releases(c) {
                     out.frame.push(a);
                     continue;
@@ -1568,10 +1563,10 @@ impl ArmLetsGo {
                     false
                 } else if others.is_empty() {
                     true
-                } else if group_leaver_is_per_run(data, function, d_nr, group) {
+                } else if group_leaver_is_per_run(data, function, d_nr, builds, group) {
                     // The frame releases the store itself, once every record let go of it.
                     false
-                } else if group_is_pairwise_exclusive(data, function, d_nr, group) {
+                } else if group_is_pairwise_exclusive(data, function, d_nr, builds, group) {
                     true
                 } else if group_every_record_leaves(data, function, d_nr, group) {
                     group[0].0 == r
@@ -1822,14 +1817,13 @@ fn group_is_pairwise_exclusive(
     data: &Data,
     function: &Function,
     d_nr: u32,
+    builds: &CaptureBuilds,
     group: &[(u16, u32, usize)],
 ) -> bool {
     let of: Vec<u16> = group
         .iter()
-        .flat_map(|&(_, record, a)| {
-            let c = function.var(crate::variables::VarName::written(
-                &super::capture_builds::capture_name(data, function, record, a),
-            ));
+        .flat_map(|&(local, record, a)| {
+            let c = super::capture_builds::captured_local(data, function, builds, local, record, a);
             let mut names = if c < function.count() {
                 function.tp(c).depend()
             } else {
@@ -1896,8 +1890,11 @@ pub(super) fn capture_store_adopters(
             if united
                 && !builds.adopted.get(&v).is_some_and(|caps| {
                     caps.iter().any(|(c, _)| {
-                        function.name(*c)
-                            == super::capture_builds::capture_name(data, function, record, a)
+                        super::capture_builds::goes_by(
+                            function,
+                            *c,
+                            &super::capture_builds::capture_name(data, function, record, a),
+                        )
                     })
                 })
             {
@@ -1913,7 +1910,9 @@ pub(super) fn capture_store_adopters(
             // record by IDENTITY and the slot never enters the one-store grouping below.  With
             // no witness nothing writes it, and it leaves the cascade.
             if let Some(cap) = super::capture_builds::owner_slot_capture(data, record, a) {
-                let c = function.var(crate::variables::VarName::written(&cap));
+                let slot = data.attr(record, &cap);
+                let c =
+                    super::capture_builds::captured_local(data, function, builds, v, record, slot);
                 // @C180 — a captured PARAMETER's owner slot is filled by the CALLER, where the
                 // closure outlives the argument's owner (`capture_takeover`): the record's.
                 if c != u16::MAX && function.is_argument(c) {
@@ -1946,7 +1945,7 @@ pub(super) fn capture_store_adopters(
                 }
                 !takes
             });
-            keep_one_slot(data, function, root, group, &mut never_adopted);
+            keep_one_slot(data, function, builds, root, group, &mut never_adopted);
         }
         adopters.retain(|_, group| !group.is_empty());
     }
@@ -1966,6 +1965,7 @@ pub(super) fn capture_store_adopters(
 fn keep_one_slot(
     data: &Data,
     function: &Function,
+    builds: &CaptureBuilds,
     root: u16,
     group: &mut Vec<(u16, u32, usize)>,
     never_adopted: &mut Vec<(u32, usize)>,
@@ -1973,10 +1973,8 @@ fn keep_one_slot(
     if group.len() < 2 || root >= function.count() {
         return;
     }
-    let whole = |&(_, record, a): &(u16, u32, usize)| {
-        let c = function.var(crate::variables::VarName::written(
-            &super::capture_builds::capture_name(data, function, record, a),
-        ));
+    let whole = |&(local, record, a): &(u16, u32, usize)| {
+        let c = super::capture_builds::captured_local(data, function, builds, local, record, a);
         c == root
             || (c != u16::MAX
                 && match function.tp(c).base() {
@@ -2014,10 +2012,11 @@ pub(super) fn group_leaver_is_per_run(
     data: &Data,
     function: &Function,
     d_nr: u32,
+    builds: &CaptureBuilds,
     group: &[(u16, u32, usize)],
 ) -> bool {
     // Records that cannot coexist each own on their own run already (`@FR-L-CapOne`).
-    if group.len() < 2 || group_is_pairwise_exclusive(data, function, d_nr, group) {
+    if group.len() < 2 || group_is_pairwise_exclusive(data, function, d_nr, builds, group) {
         return false;
     }
     let locals: Vec<u16> = group.iter().map(|(r, _, _)| *r).collect();
@@ -2216,20 +2215,13 @@ pub(super) fn per_run_capture_owners(
     builds: &CaptureBuilds,
     v: u16,
 ) -> Vec<(u16, u32, usize)> {
-    let name = function.name(v).to_string();
     let (adopters, _) = capture_store_adopters(data, function, builds);
     for group in adopters.values() {
         let holds = |&(local, record, a): &(u16, u32, usize)| {
-            let attr = super::capture_builds::capture_name(data, function, record, a);
-            attr == name
-                || super::capture_builds::may_take_backing(
-                    builds,
-                    local,
-                    function.var(crate::variables::VarName::written(&attr)),
-                    v,
-                )
+            let c = super::capture_builds::captured_local(data, function, builds, local, record, a);
+            c == v || super::capture_builds::may_take_backing(builds, local, c, v)
         };
-        if group.iter().any(holds) && group_leaver_is_per_run(data, function, d_nr, group) {
+        if group.iter().any(holds) && group_leaver_is_per_run(data, function, d_nr, builds, group) {
             return group.iter().copied().filter(holds).collect();
         }
     }
@@ -2240,20 +2232,14 @@ pub(super) fn per_run_capture_owners(
         .values()
         .flat_map(|g| g.iter().copied())
         .filter(|&(local, record, a)| {
-            let attr = super::capture_builds::capture_name(data, function, record, a);
-            attr == name
-                || super::capture_builds::may_take_backing(
-                    builds,
-                    local,
-                    function.var(crate::variables::VarName::written(&attr)),
-                    v,
-                )
+            let c = super::capture_builds::captured_local(data, function, builds, local, record, a);
+            c == v || super::capture_builds::may_take_backing(builds, local, c, v)
         })
         .collect();
     if union.len() > 1 && assigned_once(data.def(d_nr).code(), v) && {
         let mut sorted = union.clone();
         sorted.sort_unstable();
-        group_leaver_is_per_run(data, function, d_nr, &sorted)
+        group_leaver_is_per_run(data, function, d_nr, builds, &sorted)
     } {
         return union;
     }
@@ -2370,22 +2356,25 @@ fn returned_records_by_arm(data: &Data, function: &Function, d_nr: u32) -> Vec<V
 /// value bears the name of what it copies (`loop_captures::copy`): the build says which of the
 /// two locals it took, and a record holding the copy holds nothing of the original.
 fn slot_takes_store_of(
+    data: &Data,
     function: &Function,
     builds: &CaptureBuilds,
-    local: u16,
-    attr: &str,
+    (local, record, a): (u16, u32, usize),
     v: u16,
 ) -> bool {
-    let named = function.var(crate::variables::VarName::written(attr));
+    let attr = super::capture_builds::capture_name(data, function, record, a);
+    let named = super::capture_builds::captured_local(data, function, builds, local, record, a);
     let taken = builds.adopted.get(&local).and_then(|caps| {
-        caps.iter()
-            .map(|(c, _)| *c)
-            .find(|&c| c != named && function.is_skip_free(c) && function.name(c) == attr)
+        caps.iter().map(|(c, _)| *c).find(|&c| {
+            c != named
+                && function.is_skip_free(c)
+                && super::capture_builds::goes_by(function, c, &attr)
+        })
     });
     match taken {
         Some(copy) => copy == v,
         None => {
-            function.name(v) == attr
+            named == v
                 || super::capture_builds::may_take_backing(builds, local, named, v)
                 || super::capture_builds::viewed_without_a_backing(function, builds, named, v)
         }
@@ -2415,19 +2404,6 @@ pub(super) fn owning_record_locals(
     // a STRUCT capture names the local outright, a COLLECTION capture names a view whose
     // backing local is this one.
     let name = function.name(v).to_string();
-    // A scalar ARGUMENT the closure mutates lives in a shadow cell (`__bx_<name>`,
-    // `promote_boxed_scalar_arg`), and the record's attribute keeps the argument's name: the
-    // shadow answers to it.  Unnamed, a run that skipped the build released the cell nowhere
-    // (loft#2639).  `LOFT_NO_SHADOW_CELL_OWNER=1` matches the shadow's own name only.
-    let arg_name = match function.promoted_from(v) {
-        a if a != u16::MAX
-            && a < function.count()
-            && !crate::env_once!(std::env::var_os("LOFT_NO_SHADOW_CELL_OWNER").is_some()) =>
-        {
-            Some(function.name(a).to_string())
-        }
-        _ => None,
-    };
     // A captured closure is held through the closure half of its fn-ref.
     let clos_half = (crate::keys::captured_fn_conditional_release()
         && matches!(function.tp(v).base(), Type::Function(..)))
@@ -2439,8 +2415,8 @@ pub(super) fn owning_record_locals(
         // `mark_borrowed_captures` uses to leave them all owning.  The two must agree by
         // construction: a record the marking left owning while this side declined to name it
         // would have the frame free the store out from under that run's cascade.
-        let owners: Vec<usize> = if group_is_pairwise_exclusive(data, function, d_nr, group)
-            || group_leaver_is_per_run(data, function, d_nr, group)
+        let owners: Vec<usize> = if group_is_pairwise_exclusive(data, function, d_nr, builds, group)
+            || group_leaver_is_per_run(data, function, d_nr, builds, group)
             || (crate::keys::arm_capture_release()
                 && group_every_record_leaves(data, function, d_nr, group))
         {
@@ -2461,8 +2437,7 @@ pub(super) fn owning_record_locals(
             let (local, record, a) = group[owner];
             let attr = super::capture_builds::capture_name(data, function, record, a);
             if clos_half.as_deref() == Some(attr.as_str())
-                || arg_name.as_deref() == Some(attr.as_str())
-                || slot_takes_store_of(function, builds, local, &attr, v)
+                || slot_takes_store_of(data, function, builds, (local, record, a), v)
             {
                 locals.push(local);
             }
@@ -2504,13 +2479,12 @@ pub(super) fn shared_slot_keeps_frame_release(
     let (adopters, _) = capture_store_adopters(data, function, builds);
     adopters.values().any(|group| {
         group.len() > 1
-            && !group_is_pairwise_exclusive(data, function, d_nr, group)
+            && !group_is_pairwise_exclusive(data, function, d_nr, builds, group)
             && !group_every_record_leaves(data, function, d_nr, group)
-            && !group_leaver_is_per_run(data, function, d_nr, group)
+            && !group_leaver_is_per_run(data, function, d_nr, builds, group)
             && shared_owner_slot(group, adoption_owner_index(data, function, d_nr, group))
             && group.iter().any(|&(local, record, a)| {
-                let attr = super::capture_builds::capture_name(data, function, record, a);
-                slot_takes_store_of(function, builds, local, &attr, v)
+                slot_takes_store_of(data, function, builds, (local, record, a), v)
             })
     })
 }
@@ -2540,9 +2514,8 @@ fn adopted_store_key(
         u16::MAX,
         (u32::from(record_local) << 16) | (a as u32 & 0xFFFF),
     );
-    let capture = function.var(crate::variables::VarName::written(
-        &super::capture_builds::capture_name(data, function, record, a),
-    ));
+    let capture =
+        super::capture_builds::captured_local(data, function, builds, record_local, record, a);
     // `@FR-L-CapOne` — a capture the loop re-assigns still names ONE store between two of its
     // assignments, on every pass: two records built there (`h.f`, `h.g` over `v`) coexist and
     // adopt it, so the build walk's generation groups them like any other pair.  The stores of
@@ -2781,6 +2754,55 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
         .collect()
 }
 
+/// `@FR-L-CapOwn` — `(record type, captured local)`: a closure in a struct that stays in this frame
+/// reads the local beside a value of its own pass, and the frame names the local for as long as
+/// the struct lives.  The record releases what its pass made and borrows this one.
+pub(super) fn borrowed_beside_its_own(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+    whole: &HashSet<u32>,
+) -> Vec<(u32, u16)> {
+    let mut out = Vec::new();
+    if !crate::keys::frame_host_borrows() || !crate::keys::staying_borrows_beside_own() {
+        return out;
+    }
+    let record_of = |w: u16| match function.tp(w).base() {
+        Type::Reference(r, _) => Some(*r),
+        _ => None,
+    };
+    let builds = field_host_builds(data, function, code);
+    for b in builds.iter().filter(|b| !b.leaves) {
+        let Some(r) = record_of(b.record_local).filter(|r| !whole.contains(r)) else {
+            continue;
+        };
+        for &c in &b.outlived_by {
+            // The type's answer again: each closure of it is in a staying struct the local outlives.
+            let borrows = matches!(
+                function.tp(c).base(),
+                Type::Vector(..) | Type::Reference(..) | Type::Enum(_, true, _)
+            ) && !matches!(function.tp(c).base(), Type::Reference(cell, _)
+                    if data.def(*cell).label().starts_with("__cell_"))
+                && (0..function.next_var())
+                    .filter(|&w| {
+                        super::capture_builds::is_record_local(function, w)
+                            && record_of(w) == Some(r)
+                    })
+                    .all(|w| {
+                        builds.iter().any(|o| {
+                            o.record_local == w
+                                && !o.leaves
+                                && (o.outlived_by.contains(&c) || !o.captured.contains(&c))
+                        })
+                    });
+            if borrows {
+                out.push((r, c));
+            }
+        }
+    }
+    out
+}
+
 /// One closure record built in a fn field of a local struct.
 #[expect(
     clippy::struct_excessive_bools,
@@ -2802,6 +2824,9 @@ pub(crate) struct HandedBuild {
     /// Does the frame name what the record captured for as long as the host lives
     /// ([`Lifetimes::outlive`])?
     pub(crate) outlived: bool,
+    /// The locals the record captured, and those among them the frame names for that long.
+    captured: Vec<u16>,
+    outlived_by: Vec<u16>,
     /// Does a loop inside the host's life build the record?
     pub(crate) repeated: bool,
     /// …and the host with it, its old value going as a whole?
@@ -2888,6 +2913,22 @@ impl Lifetimes {
     /// blocks that made it enclose the holders', and nothing gives it another value from the
     /// capture on — or anywhere in a loop inside the holders' block that captures it again.
     pub(super) fn outlive(&self, record: u16, holders: &[u16]) -> bool {
+        self.outlived_by(record, holders).len() == self.captured(record).len()
+    }
+
+    /// The locals `record` captured.
+    fn captured(&self, record: u16) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        for (_, c, ..) in self.captures.iter().filter(|(w, ..)| *w == record) {
+            if !out.contains(c) {
+                out.push(*c);
+            }
+        }
+        out
+    }
+
+    /// Those among them that do.
+    fn outlived_by(&self, record: u16, holders: &[u16]) -> Vec<u16> {
         let mut life: Option<Vec<(u32, bool)>> = None;
         for (_, made) in holders.iter().filter_map(|h| self.fills.get(h)?.first()) {
             let same = life.as_ref().map_or(made.len(), |l| {
@@ -2896,28 +2937,34 @@ impl Lifetimes {
             life = Some(made[..same].to_vec());
         }
         let life = life.unwrap_or_default();
-        self.captures
-            .iter()
-            .filter(|(w, ..)| *w == record)
-            .all(|(_, c, at, around)| {
-                let Some(fills) = self.fills.get(c) else {
-                    return true;
-                };
-                let encloses = fills
-                    .first()
-                    .is_some_and(|(_, made)| life.starts_with(made));
-                encloses
-                    && !fills.iter().any(|(when, inside)| {
-                        inside.starts_with(&life)
-                            && (when > at
-                                || inside
-                                    .iter()
-                                    .zip(around)
-                                    .skip(life.len())
-                                    .take_while(|(a, b)| a == b)
-                                    .any(|((_, looped), _)| *looped))
-                    })
+        let outlives = |at: &u32, c: u16, around: &[(u32, bool)]| {
+            let Some(fills) = self.fills.get(&c) else {
+                return true;
+            };
+            let encloses = fills
+                .first()
+                .is_some_and(|(_, made)| life.starts_with(made));
+            encloses
+                && !fills.iter().any(|(when, inside)| {
+                    inside.starts_with(&life)
+                        && (when > at
+                            || inside
+                                .iter()
+                                .zip(around)
+                                .skip(life.len())
+                                .take_while(|(a, b)| a == b)
+                                .any(|((_, looped), _)| *looped))
+                })
+        };
+        self.captured(record)
+            .into_iter()
+            .filter(|&c| {
+                self.captures
+                    .iter()
+                    .filter(|(w, held, ..)| *w == record && *held == c)
+                    .all(|(_, _, at, around)| outlives(at, c, around))
             })
+            .collect()
     }
 }
 
@@ -3059,6 +3106,8 @@ pub(crate) fn field_host_builds(
             tp,
             leaves: function.is_argument(h) || leaving.contains(&h),
             outlived: lives.outlive(w, &follow_on(&held_in, h)),
+            captured: lives.captured(w),
+            outlived_by: lives.outlived_by(w, &follow_on(&held_in, h)),
             repeated: lives.rebuilt_in_a_loop(w, h),
             rebuilt: whole.contains(&w) && lives.rebuilt_in_a_loop(w, h),
             each_pass: lives.built_in_a_loop(w) && follow_on(&kept_in, h).len() == 1,
@@ -3579,11 +3628,9 @@ pub(super) fn owner_slot_takes(
     {
         return false;
     }
-    let name = function.name(c);
-    let a = super::capture_builds::capture_slot(data, function, record, name);
+    let a = super::capture_builds::local_slot(data, function, record, c, "");
     a != usize::MAX
-        && super::capture_builds::capture_slot(data, function, record, &format!("{name}__own"))
-            != usize::MAX
+        && super::capture_builds::local_slot(data, function, record, c, "__own") != usize::MAX
         && (function.owner_witness(c).is_some()
             || builds.branch_bound.contains(&c)
             || holds_a_copy_in_a_loop(function, builds, c)
@@ -3637,9 +3684,8 @@ pub(super) fn stays_beside_a_leaver(
         if !function.is_captured(c) || function.is_argument(c) {
             continue;
         }
-        let name = function.name(c);
         let over = |r: u32| {
-            let slot = super::capture_builds::capture_slot(data, function, r, name);
+            let slot = super::capture_builds::local_slot(data, function, r, c, "");
             slot != usize::MAX
                 && !data.inline_value_capture(&data.attr_type(r, slot))
                 && !records
@@ -3925,8 +3971,8 @@ pub(super) fn record_adopts_capture(
     if let Type::Reference(cell, _) = data.attr_type(record, a)
         && data.def(cell).label().starts_with("__cell_")
     {
-        let bound = function.var(crate::variables::VarName::written(
-            &data.attr_name(record, a),
+        let bound = function.var_by_own_name(&super::capture_builds::capture_name(
+            data, function, record, a,
         ));
         if bound != u16::MAX
             && (builds.assigned.contains(&bound)
@@ -3945,9 +3991,7 @@ pub(super) fn record_adopts_capture(
     if builds.pass_confined.contains(&record) {
         return false;
     }
-    let v = function.var(crate::variables::VarName::written(
-        &super::capture_builds::capture_name(data, function, record, a),
-    ));
+    let v = super::capture_builds::captured_local_of_type(data, function, builds, record, a);
     // An unresolvable name defaults to BORROW: an unfreed store is a leak the
     // store checker reports, while an extra free silently corrupts a caller.
     // A parameter never enters the scope-exit sweep at all (`variables()`:
@@ -3961,9 +4005,9 @@ pub(super) fn record_adopts_capture(
         let mut values = Vec::new();
         function.viewed_values(v, &|t| data.type_owns_droppable_anywhere(t), &mut values);
         if !values.is_empty()
-            && values
-                .iter()
-                .all(|&o| data.attr(record, function.name(o)) != usize::MAX)
+            && values.iter().all(|&o| {
+                super::capture_builds::local_slot(data, function, record, o, "") != usize::MAX
+            })
             && !values
                 .iter()
                 .any(|&o| build_leaves_out(function, builds, record, o))

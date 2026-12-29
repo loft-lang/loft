@@ -119,6 +119,8 @@ pub(crate) fn fold_declared_default(data: &Data, value: &Value) -> Option<Conten
         // A boolean field is a byte holding 0/1; `Content` has no boolean spelling and
         // the walker reads this back through the field's own content type.
         Value::Boolean(b) => Content::Long(i64::from(*b)),
+        // A function that captures nothing is its number, as its slot holds it.
+        Value::FnRef(f, u16::MAX, _) => Content::Long(i64::from(*f)),
         Value::Float(f) => Content::Float(*f),
         Value::Single(f) => Content::Single(*f),
         // `Str` is the schema's interned spelling; a declared default outlives the parse
@@ -139,8 +141,8 @@ pub(crate) fn fold_declared_default(data: &Data, value: &Value) -> Option<Conten
 }
 
 /// Give the fields whose declared default is known to be constant only now their row's default
-/// ([`fold_declared_default`]): a default that names a variant of an enum declared further down
-/// has its value in the second pass, after the types were laid out.  What an enum defaults to
+/// ([`fold_declared_default`]): a default that names a variant of an enum or a function declared
+/// further down has its value in the second pass, after the types were laid out.  What an enum defaults to
 /// is read again, since it may rest on such a field.
 pub(crate) fn fold_late_defaults(data: &Data, database: &mut Stores) {
     for d in 0..data.definitions() {
@@ -149,9 +151,10 @@ pub(crate) fn fold_late_defaults(data: &Data, database: &mut Stores) {
             continue;
         }
         for a in data.def(d).attributes() {
-            if matches!(a.value.unspan(), Value::Call(..))
-                && let Some(c) = fold_declared_default(data, &a.value)
-            {
+            // (A function named without a call is its number, as an integer is.)
+            let late = matches!(a.value.unspan(), Value::Call(..) | Value::FnRef(..))
+                || matches!(a.typedef.base(), Type::Function(..));
+            if late && let Some(c) = fold_declared_default(data, &a.value) {
                 database.set_field_default(kt, &a.name, c);
             }
         }
@@ -1647,6 +1650,7 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
                         // default-init only) use a single 4B int field so containers
                         // such as tuples keep 4B per fn-ref slot.
                         let attr_name = data.def(d_nr).attributes[a_nr].name.clone();
+                        let signature = data.function_slot_name(a_type.base());
                         let lambda_d = data.def(d_nr).attributes[a_nr].assigned_lambda_d_nr;
                         let closure_rec_d = if lambda_d == u32::MAX {
                             u32::MAX
@@ -1655,18 +1659,22 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
                         };
                         if closure_rec_d == u32::MAX {
                             // Single 4B int layout (non-capturing / tuple-element / default-init).
-                            let int_tp = database.int(0, false);
-                            database.field(s_type, &attr_name, int_tp);
+                            let fn_tp = database.function(&signature);
+                            database.field(s_type, &attr_name, fn_tp);
                         } else {
                             let mut c_tp = data.def(closure_rec_d).known_type;
                             if c_tp == u16::MAX {
                                 fill_database(data, database, closure_rec_d);
                                 c_tp = data.def(closure_rec_d).known_type;
                             }
-                            let dnr_tp = database.int(0, false);
+                            let fn_tp = database.function(&signature);
                             let crec_tp = database.child_rec(c_tp);
-                            database.field(s_type, &attr_name, dnr_tp);
+                            database.field(s_type, &attr_name, fn_tp);
                             database.field(s_type, &format!("{attr_name}__closure_rec"), crec_tp);
+                        }
+                        let value = &data.def(d_nr).attributes[a_nr].value;
+                        if let Some(c) = fold_declared_default(data, value) {
+                            database.set_field_default(s_type, &attr_name, c);
                         }
                         continue;
                     }

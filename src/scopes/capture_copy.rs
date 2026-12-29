@@ -275,8 +275,7 @@ impl Cx<'_> {
             return None;
         };
         // Named as the slot it fills: a capture is looked up by its local's name.
-        let name = format!("{}__clos", self.vars.name(x));
-        let slot = super::capture_builds::capture_slot(self.data, self.vars, record, &name);
+        let slot = super::capture_builds::local_slot(self.data, self.vars, record, x, "__clos");
         if slot == usize::MAX {
             return None;
         }
@@ -284,6 +283,7 @@ impl Cx<'_> {
             return None;
         };
         let tp = Type::Reference(held, Deps::none());
+        let name = format!("{}__clos", self.vars.name(x));
         let first = self.vars.add_temp_var(&name, &tp);
         let c = self.vars.copy_variable(first);
         self.vars.set_captured(c);

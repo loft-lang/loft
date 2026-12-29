@@ -999,13 +999,26 @@ fn leading_then_leaf_id(w: VW, cache: VWCache, b: ir::Bundle, u: ir::Node, uid: 
 }
 
 fn holds_carrier(n: ir::Node) -> boolean {
-  if carries_statements(scope_fn::unspan(n)) {
+  if carries_statements(n) {
     return true;
   }
-  for c in scope_fn::children(scope_fn::unspan(n)) {
-    if holds_carrier(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if holds_carrier(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if holds_carrier(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if holds_carrier(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if holds_carrier(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if holds_carrier(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if holds_carrier(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if holds_carrier(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if holds_carrier(kid) { return true; } },
+    NdSet { inner: sub } => { if holds_carrier(sub) { return true; } },
+    NdReturn { inner: sub } => { if holds_carrier(sub) { return true; } },
+    NdDrop { inner: sub } => { if holds_carrier(sub) { return true; } },
+    NdYield { inner: sub } => { if holds_carrier(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if holds_carrier(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if holds_carrier(when) { return true; } if holds_carrier(yes) { return true; } if holds_carrier(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if holds_carrier(made) { return true; } if holds_carrier(walked) { return true; } if holds_carrier(start) { return true; } },
+    _ => {}
   }
   false
 }

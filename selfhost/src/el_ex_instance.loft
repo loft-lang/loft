@@ -18,6 +18,7 @@ use el_ir;
 use fold;
 use el_vars;
 use el_types;
+use ir_pass_tree;
 use el_schema;
 use el_convert;
 use frame;
@@ -66,6 +67,7 @@ use el_ex_instance_rewrite;
 use param_walk;
 use el_ex_text_return;
 use el_ex_substitute;
+use el_ex_slot;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -266,7 +268,8 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
         continue;
       }
       other = resolve_tv_in_param(e, vis_tps[pi2]!, tv2, types[pi2]!);
-      if el_types::is_unknown(other) || el_types::is_equal(e, other, b0) {
+      // By the whole type: `u8` and `integer` convert into each other and are two types here.
+      if el_types::is_unknown(other) || other == b0 {
         continue;
       }
       expected = el_ex_generic::substitute_many(e, vis_tps[pi2]!, bound_vars, bound_tps);
@@ -355,7 +358,10 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if has_body(e, g) {
     for sh in fb.vars {
       if !el_ex_generic::stubs_resolve(e, code_of(tmpl), sh, fb.types[sh#index] ?? ir::TyVoid) {
-        el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+        // (The second pass asks the bounds first and names the one that is not met.)
+        if !e.first_pass {
+          el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+        }
         return -1;
       }
     }
@@ -424,7 +430,8 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     return -1;
   }
   d = signature_instance(e, g, fb, nm);
-  for bt in b!.types {
+  for vt in b!.types {
+    bt = el_types::list_element(e, vt);
     if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
       continue;
     }
@@ -720,18 +727,14 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   is_tv = el_types::type_var(e, el_types::base(bound)) >= 0;
   textual = el_types::base(bound) is TyText;
   record = bound is TyReference && !is_tv;
-  has_fn_var = false;
   for v in tmpl.variables.variables {
     t = v.type_def[0] ?? ir::TyVoid;
     // A vector backing's wrapper over the variable (`main_vector<T>`) is re-derived per
     // instance (`instance_vector_wrapper`, loft#2156): it names the variable only through its
     // field.
     wrapper = match el_types::base(t) { TyReference { n } => el::def(e, n).name.starts_with("main_vector<") && el_ex_substitute::type_mentions(el::def(e, n).attributes[0]!.typedef[0] ?? ir::TyVoid, h), _ => false };
-    // A parameter of function type (`f: fn(T) -> T`) is substituted as any other; a local of one
-    // is not carried.
-    if t is TyFunction && el_ex_substitute::type_mentions(t, h) {
-      has_fn_var = true;
-    }
+    // (A parameter of function type (`f: fn(T) -> T`) is substituted as any other; a local of one
+    // is not carried.)
     if !el_ex_substitute::bare_over(t, h, tuples: true) || (wrapper && !el_ex_instance_rewrite::writes_carried(e, bound)) {
       why_local = if wrapper { "a vector store at {type_kind(el_types::base(bound))}" } else { "{type_kind(t)}" };
       mint_nested_of_refused(e, g, h, bound, closing);
@@ -785,17 +788,16 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // is the bound element's own wrapper in the instance; its row replaces the template's.
   wrap_rows: vector<integer> = [];
   boxed_fns: vector<integer> = [];
-  vbinds = [el_types::TypeBinding { holder: h, bound: bound }];
   for v in tv.variables {
     orig_deps = el_types::deps(v.type_def[0] ?? ir::TyVoid);
-    t0 = el_ex_generic::substitute_var(v.type_def[0] ?? ir::TyVoid, h, bound);
-    t = el_ex_generic::wrapper_element_plain(e, el_types::close_open(e, t0, vbinds));
+    // (`T := vector<T>`, a template handing its list on, is put in once.)
+    t = el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, v.type_def[0] ?? ir::TyVoid, [h], [bound]));
     if len(orig_deps) > 0 && len(el_types::deps(t)) == 0 && (el_types::base(t) is TyReference || el_types::base(t) is TyVector || match el_types::base(t) { TyEnum { is_ref } => is_ref, _ => false }) {
       t = el_types::with_deps(t, orig_deps);
     }
     wd = match el_types::base(v.type_def[0] ?? ir::TyVoid) { TyReference { n: wn } => if el::def(e, wn).name.starts_with("main_vector<") && el_ex_substitute::type_mentions(el::def(e, wn).attributes[0]!.typedef[0] ?? ir::TyVoid, h) { wn } else { -1 }, _ => -1 };
     if wd >= 0 {
-      wmd = el_ex_generic::remap_instance_vector_wrapper(e, g, wd, h, bound, vbinds, wrap_rows);
+      wmd = el_ex_generic::remap_instance_vector_wrapper(e, g, wd, h, bound, wrap_rows);
       if wmd < 0 {
         mint_nested_of_refused(e, g, h, bound, closing);
         el::refuse(e, "a generic local over the type variable in another shape or of a function type");
@@ -850,14 +852,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
     for ut in unnamed {
       ur = el_schema::content_type(e, ut);
-      uf = el_schema::content_type(e, el_ex_generic::wrapper_element_plain(e, el_types::close_open(e, el_ex_generic::substitute_var(ut, h, bound), vbinds)));
+      uf = el_schema::content_type(e, el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, ut, [h], [bound])));
       if ur >= 0 && uf >= 0 && ur != el::NO_TYPE && uf != el::NO_TYPE && ur != uf && !wrap_rows.contains(ur) {
         wrap_rows += [ur, uf];
       }
     }
-  }
-  if has_fn_var && closing && !e.first_pass {
-    _ = el_schema::int_store(e, 0, false);
   }
   for n in tv.names {
     f.names += [ir::NameNr { name: n.name, nr: n.nr, made: n.made }];
@@ -893,7 +892,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
   }
   if !el_ex_generic::stubs_resolve(e, code_of(tmpl), h, bound) {
-    el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+    if !e.first_pass {
+      el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+    }
     return false;
   }
   code = el_ex_substitute::substitute_code(e, tmpl.code[0] ?? ir::NdNull, h, bound);
@@ -1008,7 +1009,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   if rows_known && el_ex_instance_rewrite::writes_carried(e, bound) {
     hp = el::def(e, h).parent;
     if !(hp >= 0 && hp < len(e.b.data.definitions) && el::def(e, hp).def_type == el::DT_INTERFACE) && !(el_types::base(bound) is TyVector || el_types::struct_enum_def(bound) >= 0 || el_ex_base::keyed_kind(el_types::base(bound))) {
-      ar = el_ex_vector::append_row(e, el_types::without_deps(bound));
+      ar = el_ex_vector::append_row(e, el_types::list_element(e, el_types::without_deps(bound)));
       if ar >= 0 {
         _ = el_schema::vector_type(e, ar);
       }
@@ -1022,7 +1023,10 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   code = el_ex_instance_rewrite::instance_preallocs(e, pv, code);
   f = el_vars::stored(pv);
   if rows_known && stale_row != fresh_row {
-    code = el_ex_instance_rewrite::retarget_rows(e, code, stale_row, fresh_row);
+    // (The rows an operation on a LIST names are the element's: the tagged form of a record that
+    // may be absent, `@FR-L-Null-Tag`.)
+    held_d = match el_types::list_element(e, el_types::without_deps(bound)) { TyEnum { n: hln, is_ref: hlr } => if hlr && !(bound is TyEnum) { hln } else { -1 }, _ => -1 };
+    code = el_ex_instance_rewrite::retarget_rows(e, code, stale_row, fresh_row, in_list: if held_d >= 0 { el::def(e, held_d).known_type } else { -1 });
   }
   for wk in wrap_rows {
     if wk#index % 2 == 0 && wk != (wrap_rows[wk#index + 1] ?? wk) {
@@ -1945,7 +1949,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         cvar = match el_ir::unspan(ops[0]!) { NdVar { n: cvn } => cvn, _ => -1 };
         cname = match el_ir::unspan(ops[1]!) { NdText { s: csn } => csn, _ => "" };
         if cvar >= 0 && cname != "" && el::def(e, crec).known_type != el_schema::NO_TYPE {
-          return el_ex_name::closure_capture_read(e, vars, crec, cvar, cname, bl.result[0] ?? ir::TyVoid).code;
+          return el_ex_name::closure_capture_read(e, vars, crec, cvar, el_ex_closure::capture_slot(e, ctx_d, crec, cname), bl.result[0] ?? ir::TyVoid).code;
         }
       }
       if bl.name == "tvslotfield" && len(ops) == 1 {
@@ -2018,8 +2022,10 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         bl.operators = ops;
         return el_ex_name::lower_open_object(e, vars, bl, h, bound);
       }
-      if !is_tv_bound && bl.name == "materialized_amp_field" && len(ops) == 4 && !(b is TyReference || el_types::struct_enum_def(b) >= 0 || keyed_kind(b)) {
-        return match ops[2]! { NdCall { args: mfa } => if len(mfa) > 0 { mfa[0]! } else { ir::NdBlock { block: [bl] } }, _ => ir::NdBlock { block: [bl] } };
+      if !is_tv_bound && bl.name == "materialized_amp_field" && !(b is TyReference || el_types::struct_enum_def(b) >= 0 || keyed_kind(b)) {
+        whole_mf = ir_pass_tree::with_operators(bl, ops);
+        copied_mf = el_ex_assign_link::peel_materialized(e, whole_mf);
+        return if len(copied_mf) == 2 { copied_mf[1]! } else { ir::NdBlock { block: [whole_mf] } };
       }
       if !is_tv_bound {
         bl.operators = ops;
@@ -2044,11 +2050,11 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         e.first_pass = false;
         er_out = ops[0]!;
         if is_nullable_wrapper(e, er_slot) {
-          er_out = (el_ex_into::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp)))) ?? ex(ops[0]!, er_tp)).code;
+          er_out = (el_ex_slot::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp)))) ?? ex(ops[0]!, er_tp)).code;
         } else if el_types::struct_enum_def(er_slot) >= 0 {
           er_kt = el::def(e, el_types::struct_enum_def(er_slot)).known_type;
           er_place = if calls(e, el_ir::unspan(ops[0]!), "OpGetField") { ops[0]! } else { el::cl(e, "OpGetField", [ops[0]!, ir::NdInt { n: 0 }, ir::NdInt { n: er_kt }]) };
-          er_out = el_ex_into::enum_slot_read(e, er_place, er_tp, vars);
+          er_out = el_ex_slot::enum_slot_read(e, er_place, er_tp, vars);
         }
         e.first_pass = saved_fp_er;
         return er_out;
@@ -2333,17 +2339,13 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
         ts: vector<ir::TypeT> = [];
         nhs = if len(all_hs) > 0 { all_hs } else { [h] };
         nbs = if len(all_bounds) > 0 { all_bounds } else { [bound] };
-        ntbinds = [for nh in nhs { el_types::TypeBinding { holder: nh, bound: nbs[nh#index] ?? ir::TyVoid } }];
         k = 0;
         for a in cd.attributes {
           if a.hidden {
             continue;
           }
           pt0 = a.typedef[0] ?? ir::TyVoid;
-          for nh in nhs {
-            pt0 = el_ex_substitute::substitute(pt0, nh, nbs[nh#index] ?? ir::TyVoid);
-          }
-          pt = el_types::close_open(e, pt0, ntbinds);
+          pt = el_ex_substitute::bind_holders(e, pt0, nhs, nbs);
           if k == 0 {
             first = match el_ir::unspan(args[0] ?? ir::NdNull) { NdVar { n: v } => f.variables[v]!.type_def[0] ?? ir::TyVoid, _ => pt };
             ts += [first];

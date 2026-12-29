@@ -5,18 +5,19 @@ How to work, offer and claim: [README.md](README.md).
 The owner's rule behind this list: loft in loft is the whole of the Rust version, or better.  It drops nothing
 by itself.  A feature goes only when it is unstable in the Rust version too, and then it leaves the Rust first.
 
-Your offer of the ledger, #3353 and #3002 is taken: it is merged as soon as the run on `integration` that is going
-has begun, and not before, as that run holds only cures.  What you finish after it needs a `Ready-to-merge:` line of
-its own.
+Your offers up to the said cases on the interpreter are merged, the Windows and macOS cures with them, and the cells you wrote under `cells/rules/` stand in the
+language suite now; merge `tuxedo-merger` before you go on.  What you finish next needs a `Ready-to-merge:` line of its own.
 
 | Order | Work | Done when |
 |---|---|---|
-| 1 | **Offer what is finished.**  Your last commits (`loft self-update`, a checking build that stops, #3353) look complete and have no `Ready-to-merge:` line | the line is there, or the message says what is missing |
-| 2 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
-| 3 | **#3002, decided by the owner**: refuse it.  Two closures of one pass of a loop share a value, one of them writes it, and both outlive the pass in two different structs.  It is a compile error with the two ways out in its message: a value of its own for one of them, or the value made before the loop.  Sharing outside a loop stays allowed.  This replaces the form you built.  `freeze:broken`.  May be done between two steps of row 2 | both halves refuse the program of the issue, and run both ways out |
-| 4 | **#3359, decided by the owner**: a JSON number that does not fit keeps its digits and is written back unchanged | as the issue says |
-| 5 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
+| first | **The rest you named yourself**: the cure of `v: vector<text> not null` on the built port, and the 2 of 431 cases in which `said_parse` differs | offered with a `Ready-to-merge:` line |
+| 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
+| 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
 
 Cells that you cannot push to `loft-suite`: `doc/claude/plans/254-rust-out/cells/rules/<chapter>/<Rule>/`.
 
-Leave alone: the test lists in `tests/selfhost.rs`, the debugger and the profiler (`tuxedo-porter`).
+`tests/selfhost.rs` lists every file of `selfhost/tests/` now; a file you add needs its line there, or its place in
+`PORT_CHECK_FILES`.
+
+Leave alone: the other lines of the lists in `tests/selfhost.rs`, the debugger and the profiler (`tuxedo-porter`), and rows 18, 19, 27,
+28 and 30 to 34 of Part 8, which `tuxedo-porter` has now.

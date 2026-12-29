@@ -2621,8 +2621,11 @@ impl State {
         }
     }
 
-    pub fn db_from_text(&mut self, val: &str, db_tp: u16, checked: bool) -> DbRef {
-        self.database.record_from_text(val, db_tp, checked)
+    pub fn db_from_text(&mut self, val: &str, db_tp: u16, checked: u8) -> DbRef {
+        if checked & 2 != 0 {
+            return self.database.take_parsed();
+        }
+        self.database.record_from_text(val, db_tp, checked != 0)
     }
 
     pub fn insert_vector(&mut self) {

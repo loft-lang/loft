@@ -14,6 +14,7 @@
 // `doc`, `build`, `check`).
 
 use lil_exit;
+use file_name;
 use ir;
 use load;
 use per_file;
@@ -50,6 +51,7 @@ use test_target;
 use lang_server;
 use lil_dap;
 use lil_interactive;
+use loft_root;
 use loft_version::LOFT_VERSION;
 
 fn is_output_path(s: text) -> boolean {
@@ -61,39 +63,15 @@ fn env_on(name: text) -> boolean {
   v == "1" || v == "true"
 }
 
-// Climb from `start` up to 8 parents looking for `<root>/default/01_code.loft`.  An installed loft is
-// `<prefix>/bin/loft` and has `default/`, `src/c/` and `index/` in `<prefix>/share/loft`.
-fn find_repo_root_from(start: text) -> text {
-  cur = lil_test_run::canonical_path(start);
-  for _ in 0..8 {
-    if cur == "" {
-      break;
-    }
-    shared = if cur == "/" { "/share/loft" } else { "{cur}/share/loft" };
-    if exists("{shared}/default/01_code.loft") {
-      return shared;
-    }
-    d0 = if cur == "/" { "/default/01_code.loft" } else { "{cur}/default/01_code.loft" };
-    if exists(d0) {
-      return cur;
-    }
-    if cur == "/" {
-      break;
-    }
-    cur = lil_test_run::parent_dir(cur);
-  }
-  ""
-}
-
 pub fn discover_loft_root(path_dir: text, path_given: boolean) -> text {
   if path_given {
     return lil_test_run::canonical_path(path_dir);
   }
-  by_exe = find_repo_root_from(program_directory());
+  by_exe = loft_root::above(lil_test_run::canonical_path(program_directory()));
   if by_exe != "" {
     return by_exe;
   }
-  by_pwd = find_repo_root_from(env_variable("PWD") ?? ".");
+  by_pwd = loft_root::above(lil_test_run::canonical_path(env_variable("PWD") ?? "."));
   if by_pwd != "" {
     return by_pwd;
   }
@@ -111,7 +89,7 @@ pub fn resolve_runtime_dir(root: text) -> text {
   if root != "" && exists("{root}/src/c/loft_rt.h") {
     return "{root}/src/c";
   }
-  by_exe = find_repo_root_from(program_directory());
+  by_exe = loft_root::above(lil_test_run::canonical_path(program_directory()));
   if by_exe != "" && exists("{by_exe}/src/c/loft_rt.h") {
     return "{by_exe}/src/c";
   }
@@ -184,7 +162,7 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   }
   // (`LOFT_NO_CACHE` turns off what a run keeps for the next; the images loft came with are not that.)
   keeps = !no_std_cache && (env_variable("LOFT_NO_CACHE") ?? "") == "";
-  cdir = cache_dir() ?? "{temp_dir() ?? "/tmp"}/loft-cache";
+  cdir = cache_dir() ?? "{file_name::scratch_dir()}/loft-cache";
   _ = mkdir_all(cdir);
   cached_store = lil_image_name::path(cdir, def_dir, "{program_directory()}/loft", w32);
   if keeps && exists(cached_store) {
@@ -203,8 +181,8 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   }
   if keeps {
     _ = load::save(fresh!, cached_store);
-    lil_kept_file::bound(cdir, "loft-lil-std-", ".store", lil_kept_file::IMAGES, [cached_store.basename()]);
-    lil_kept_file::bound(cdir, "loft-lil-std-", "-w32.store", lil_kept_file::IMAGES, [cached_store.basename()]);
+    lil_kept_file::bound(cdir, "loft-lil-std-", ".store", lil_kept_file::IMAGES, false, [cached_store.basename()]);
+    lil_kept_file::bound(cdir, "loft-lil-std-", "-w32.store", lil_kept_file::IMAGES, false, [cached_store.basename()]);
   }
   err_code = 0;
   fresh
@@ -269,6 +247,10 @@ pub fn print_help() {
   println("  new <name> [--native] [--chunk]");
   println("  cache <status|prune [--all]|warm>");
   println("  develop [--done] <name> [--path <dir>]");
+  println("  verify-self                 Check this installation against the manifest it came with");
+  println("  self-update [--dry-run]     Replace this installation by a newer release, when there is one");
+  println("  self-update --from <dir> [--force]");
+  println("                              Install a release bundle you unpacked, without a network");
   println("  doc [path] [-o <dir>]");
   println("  -V, --version               Print version and native C toolchain");
   println("  -h, --help                  Print this help text");
@@ -1125,7 +1107,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   if !exists(file_name) {
-    eprintln("loft: no such file: {file_name}");
+    eprintln("loft: {file_name::absent(file_name)}");
     return 2;
   }
 
@@ -1236,7 +1218,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   lil_profile::native_notice();
-  c_tmp = lil_c_driver::default_native_emit_path(file_name);
+  c_tmp = lil_c_driver::build_c_path(file_name);
   // A program a `[sandbox]` policy governs is built whole (`@FR-Cap-Deny`), and so is one whose types are
   // held against a running program's.
   auto_per_file = open_world

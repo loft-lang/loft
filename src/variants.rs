@@ -338,9 +338,10 @@ fn answers_fn(data: &Data, n: &Value) -> bool {
     matches!(n, Value::Call(f, _) if is_fn_ref(data.def(*f).returned()))
 }
 
-/// Is `a`, an argument of a call, a closure nothing else names: one a call made for it, a
-/// local's the call may be handed (`given`), or one a call makes in every arm of a branch?  A
-/// local in an arm is handed over on some runs only, and the frame lets it go on all of them.
+/// Is `a`, an argument of a call, a closure nothing else names: one a call made for it, one a
+/// function value answers, a local's the call may be handed (`given`), or one a call makes in every
+/// arm of a branch?  A local in an arm is handed over on some runs only, and the frame lets it go on
+/// all of them.
 fn unnamed(
     data: &Data,
     caller: u32,
@@ -359,6 +360,7 @@ fn unnamed(
             crate::scopes::released_here(a, vars, data)
                 || moved_closures(data, caller, vars, a, given, open).is_some()
         }
+        Value::CallRef(..) => crate::scopes::released_here(a, vars, data),
         _ => false,
     }
 }

@@ -92,7 +92,7 @@ pub fn guard_const_write(e: el::El, vars: el_vars::Vars, at: integer, target: in
       if vars.vars[v].value_const {
         is_amp_rhs = rhs != null && (match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false });
         writes_through_link = (el_vars::tp(vars, v) is TyRefVar || vars.amp_places.contains(v) || vars.vec_links.contains(v) || vars.text_links.contains(v)) && !is_amp_rhs;
-        if op != "=" || writes_through_link {
+        if op != "=" || writes_through_link || el_ex_base::is_scalar(vbase) {
           report_const_write(e, vars, at, v);
         }
       }

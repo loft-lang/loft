@@ -1,0 +1,131 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+
+//! `@FR-L-CapOwn` — a closure written in a loop that a call makes another closure over.
+//!
+//! `f = fn() { i + 4 }; a = wrap(f)`, where `wrap` answers a closure that calls its parameter and
+//! `a` is from outside the loop.  The answer of a call (`f = made(i)`) is its name's, and the end
+//! of that name hands it to the closure in `a` (`capture_takeover`).  A closure written in place
+//! has a record local as well, whose end frees it and asks nobody.  So such a closure is made its
+//! name's from the build on, and one written in the call itself gets a name for it.
+//! `LOFT_NO_WRAPPED_BUILD_MOVE=1` does neither.
+
+use super::closure_keep::{builds_given, given_by};
+use crate::data::{Data, Type, Value, v_set};
+use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use crate::variables::Function;
+
+fn off() -> bool {
+    crate::env_once!(crate::keys::env_set("LOFT_NO_WRAPPED_BUILD_MOVE"))
+}
+
+/// The parameters of `g` that the closure it answers captures.
+fn wrapped_params(data: &Data, g: u32) -> Vec<usize> {
+    if matches!(data.def(g).returned().base(), Type::Function(..)) {
+        crate::capture_takeover::captured_params(data, g)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Bind each closure written as an argument of such a call to a local of its own, in the statement
+/// before it.  Only where everything the call reads ahead of it is a local or a constant, which
+/// the build cannot change, and the record can leave its local ([`given_by`]): the name is there to
+/// take it.  Any other call keeps the closure where it is.
+pub(super) fn name_each(code: &mut Value, vars: &mut Function, data: &Data) {
+    if off() {
+        return;
+    }
+    let mut leaves: HashSet<usize> = HashSet::default();
+    code.walk(&mut |n| {
+        if let Value::Call(g, args) = n {
+            for p in wrapped_params(data, *g) {
+                if let Some(Value::Block(b)) = args.get(p).map(Value::unspan)
+                    && given_by(args[p].unspan(), data, vars, code).is_some()
+                {
+                    leaves.insert(std::ptr::from_ref(&**b) as usize);
+                }
+            }
+        }
+    });
+    if !leaves.is_empty() {
+        lists(code, false, &leaves, vars);
+    }
+}
+
+fn lists(n: &mut Value, looped: bool, leaves: &HashSet<usize>, vars: &mut Function) {
+    let n = n.unspan_mut();
+    let looped = looped || matches!(n, Value::Loop(_));
+    if looped && let Value::Block(b) | Value::Loop(b) = n {
+        let mut at = 0;
+        while at < b.operators.len() {
+            let mut named = Vec::new();
+            let stmt = b.operators[at].unspan_mut();
+            let value = match stmt {
+                Value::Set(_, rhs) => rhs.unspan_mut(),
+                other => other,
+            };
+            name_args(value, &mut named, leaves, vars);
+            let count = named.len();
+            b.operators.splice(at..at, named);
+            at += count + 1;
+        }
+    }
+    n.for_each_child_mut(&mut |c| lists(c, looped, leaves, vars));
+}
+
+/// Name the closures written as arguments of the call `n`, the innermost first; the binds go to
+/// `out` in the order they run.
+fn name_args(n: &mut Value, out: &mut Vec<Value>, leaves: &HashSet<usize>, vars: &mut Function) {
+    let Value::Call(_, args) = n else {
+        return;
+    };
+    for arg in args.iter_mut() {
+        match arg.unspan_mut() {
+            Value::Var(_) | Value::Int(_) | Value::Boolean(_) | Value::Null => {}
+            Value::Block(b) if leaves.contains(&(std::ptr::from_ref(&**b) as usize)) => {
+                let name = format!("__fwrap_{}", vars.count());
+                let t = vars.add_temp_var(&name, &b.result.without_deps());
+                let build = std::mem::replace(arg, Value::Var(t));
+                out.push(v_set(t, build));
+            }
+            inner => {
+                name_args(inner, out, leaves, vars);
+                return;
+            }
+        }
+    }
+}
+
+/// The records of the closures that move to their name, each with the backings it takes along.
+/// Only where the record can leave its local ([`builds_given`]).
+pub(super) fn moved(data: &Data, function: &Function, code: &Value) -> HashMap<u16, Vec<u16>> {
+    let mut out = HashMap::default();
+    if off() {
+        return out;
+    }
+    let mut names: Vec<u16> = Vec::new();
+    code.walk(&mut |n| {
+        if let Value::Loop(b) = n {
+            for op in &b.operators {
+                op.walk(&mut |c| {
+                    if let Value::Call(g, args) = c {
+                        for p in wrapped_params(data, *g) {
+                            if let Some(Value::Var(f)) = args.get(p).map(Value::unspan)
+                                && !function.is_argument(*f)
+                                && !names.contains(f)
+                            {
+                                names.push(*f);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    });
+    for f in names {
+        out.extend(builds_given(f, data, function, code).unwrap_or_default());
+    }
+    out
+}

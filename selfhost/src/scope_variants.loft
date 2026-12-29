@@ -475,15 +475,17 @@ fn wants_copy(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: i
   len(of.params) > 0 && (of.own || scope_closure_copy::args_give_own(b, f, call, of.params))
 }
 
-// Is `a`, an argument of a call, a closure nothing else names: one a call made for it, a local's the
-// call may be handed (`given`), or one a call makes in every arm of a branch?  A local in an arm is
-// handed over on some runs only, and the frame lets it go on all of them.
+// Is `a`, an argument of a call, a closure nothing else names: one a call made for it, one a
+// function value answers, a local's the call may be handed (`given`), or one a call makes in every
+// arm of a branch?  A local in an arm is handed over on some runs only, and the frame lets it go on
+// all of them.
 fn unnamed(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, a: ir::Node, given: vector<integer>, open: vector<Built>) -> boolean {
   match scope_fn::unspan(a) {
     NdVar { n: v } => contains(given, v),
     NdIf { t, f: e } => env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && unnamed(b, ops, from, caller, f, t, [], open) && unnamed(b, ops, from, caller, f, e, [], open),
     NdBlock { block } => env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && len(block[0]!.operators) > 0 && unnamed(b, ops, from, caller, f, block[0]!.operators[-1]!, [], open),
     NdCall => scope_displaced_closure::released_here(b, a, f) || moved_closures(b, ops, from, caller, f, a, given, open) >= 0,
+    NdCallRef => scope_displaced_closure::released_here(b, a, f),
     _ => false
   }
 }
@@ -631,7 +633,7 @@ fn names_param(f: ir::Function, x: integer, p: integer) -> boolean {
 // The place of the owner slot record local `record` has for the closure of parameter `p`, -1 for none.
 fn own_slot(b: ir::Bundle, f: ir::Function, record: integer, p: integer) -> integer {
   rec = match scope_fn::base(tp(f, record)) { TyReference { n } => n, _ => -1 };
-  field = "{scope_fn::name(f, p)}__own";
+  field = "{scope_fn::written_name(f, p)}__own";
   if rec < 0 || scope_capture_builds::attr(b, rec, field) < 0 {
     return -1;
   }

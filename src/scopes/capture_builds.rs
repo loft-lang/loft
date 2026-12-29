@@ -157,11 +157,10 @@ fn fn_ref_half_captured(data: &Data, function: &Function, v: u16) -> bool {
     if !matches!(function.tp(v).base(), Type::Function(..)) {
         return false;
     }
-    let half = format!("{}__clos", function.name(v));
     (0..function.next_var()).any(|w| {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(rec, _)
-                if capture_slot(data, function, *rec, &half) != usize::MAX)
+                if local_slot(data, function, *rec, v, "__clos") != usize::MAX)
     })
 }
 
@@ -187,7 +186,6 @@ fn captured_only_by_borrowers(
     // poisoned counter).  A record in a handed struct borrows the cell as it borrows any
     // capture: the callee may release that record while the frame still reads the cell.
     let cell = matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).label().starts_with("__cell_"));
-    let name = function.name(v);
     let mut any = false;
     for w in 0..function.next_var() {
         if !is_record_local(function, w) {
@@ -197,7 +195,8 @@ fn captured_only_by_borrowers(
             continue;
         };
         if !data.def(*record).label().starts_with("__closure_")
-            || capture_slot(data, function, *record, name) == usize::MAX
+            || local_slot(data, function, *record, v, "") == usize::MAX
+            || holds_copy_of(function, built_with, w, v)
         {
             continue;
         }
@@ -210,6 +209,17 @@ fn captured_only_by_borrowers(
         any = true;
     }
     any
+}
+
+/// Did the build of record local `w` take a pass's own copy of `v` (`loop_captures::copy`), which
+/// bears its name?  Then the slot of that name holds nothing of `v`.
+fn holds_copy_of(function: &Function, built_with: &CaptureBuilds, w: u16, v: u16) -> bool {
+    let name = function.name(v).to_string();
+    built_with.adopted.get(&w).is_some_and(|caps| {
+        caps.iter()
+            .any(|&(c, _)| c != v && function.is_skip_free(c) && goes_by(function, c, &name))
+            && caps.iter().all(|&(c, _)| c != v)
+    })
 }
 
 /// Does a closure record that LEAVES this frame hold the store of local `witness`?
@@ -238,7 +248,6 @@ pub(super) fn escaping_record_holds(
     if d_nr == u32::MAX || !function.is_captured(witness) {
         return false;
     }
-    let name = function.name(witness);
     (0..function.count()).any(|w| {
         let Type::Reference(record, _) = function.tp(w) else {
             return false;
@@ -247,7 +256,7 @@ pub(super) fn escaping_record_holds(
         if !data.def(record).label().starts_with("__closure_") {
             return false;
         }
-        let a = capture_slot(data, function, record, name);
+        let a = local_slot(data, function, record, witness, "");
         // …and the record's death has to REACH the store: the cascade follows an attribute
         // holding a 12-byte DbRef, which is what `capture_attr_is_cascade_relevant` asks.  A
         // capture it does not follow — a record `Enum`, whose attribute is not a `Reference` —
@@ -301,7 +310,7 @@ pub(super) fn escaping_record_holds_buffer(
         if !data.def(record).label().starts_with("__closure_") {
             return false;
         }
-        let a = capture_slot(data, function, record, function.name(capture));
+        let a = local_slot(data, function, record, capture, "");
         a != usize::MAX
             && record_adopts_capture(data, function, built_with, record, a)
             && capture_attr_is_cascade_relevant(data, record, a)
@@ -696,6 +705,16 @@ pub(crate) fn capture_build_backings(
     out.pass_hosts = super::capture_adoption::pass_hosts(data, function, code);
     if builds_records && crate::keys::branch_shared_borrow() {
         borrow_branch_shared(data, function, code, &mut out);
+    }
+    if builds_records {
+        // The same verdict, for the closure of a struct that stays (`borrowed_beside_its_own`).
+        out.branch_shared
+            .extend(super::capture_adoption::borrowed_beside_its_own(
+                data,
+                function,
+                code,
+                &out.handed_host,
+            ));
     }
     out
 }
@@ -1142,12 +1161,7 @@ fn exit_hand_capture(
             .values()
             .flatten()
             .any(|&(r, cc)| r == w && cc == c)
-        && capture_slot(
-            data,
-            function,
-            record,
-            &format!("{}{}", function.name(c), crate::data::EXIT_SLOT),
-        ) != usize::MAX;
+        && local_slot(data, function, record, c, crate::data::EXIT_SLOT) != usize::MAX;
     plain.then_some(true)
 }
 
@@ -1173,12 +1187,7 @@ pub(super) fn exit_handover(
             if builds.backing.get(&c).copied().unwrap_or(c) != v {
                 continue;
             }
-            let a = capture_slot(
-                data,
-                function,
-                *record,
-                &format!("{}{}", function.name(c), crate::data::EXIT_SLOT),
-            );
+            let a = local_slot(data, function, *record, c, crate::data::EXIT_SLOT);
             if a == usize::MAX {
                 continue;
             }
@@ -1427,10 +1436,9 @@ pub(super) fn reassigned_join_capture_slot(
             && built_with.join_arms_at_build[&c].contains(&v)
             && capture_is_adopted(data, function, built_with, c)
     })?;
-    let name = function.name(c);
     let mut slot = None;
     for w in 0..function.next_var() {
-        if !is_record_local(function, w) {
+        if !is_record_local(function, w) || took_a_namesake(function, built_with, w, c) {
             continue;
         }
         let Type::Reference(record, _) = function.tp(w).base() else {
@@ -1439,7 +1447,7 @@ pub(super) fn reassigned_join_capture_slot(
         if !data.def(*record).label().starts_with("__closure_") {
             continue;
         }
-        let a = capture_slot(data, function, *record, name);
+        let a = local_slot(data, function, *record, c, "");
         if a != usize::MAX {
             // Require a single escaping closure record (an in-frame record is freed by the frame).
             if slot.is_some() || !record_store_leaves_frame(data, function, d_nr, w) {
@@ -1515,13 +1523,14 @@ pub(super) fn join_capture_slots(
     }) else {
         return Vec::new();
     };
-    let name = function.name(c);
     let mut slots = Vec::new();
-    for w in (0..function.next_var()).filter(|&w| is_record_local(function, w)) {
+    for w in (0..function.next_var())
+        .filter(|&w| is_record_local(function, w) && !took_a_namesake(function, built_with, w, c))
+    {
         let Type::Reference(record, _) = function.tp(w).base() else {
             continue;
         };
-        let a = capture_slot(data, function, *record, name);
+        let a = local_slot(data, function, *record, c, "");
         if rebound.is_some()
             && !super::capture_adoption::record_leaves_frame(data, function, d_nr, w)
         {
@@ -1560,7 +1569,6 @@ pub(super) fn rebound_capture_slots(
     {
         return Vec::new();
     }
-    let name = function.name(v);
     let mut slots = Vec::new();
     for w in 0..function.next_var() {
         if !is_record_local(function, w) {
@@ -1571,9 +1579,10 @@ pub(super) fn rebound_capture_slots(
         };
         if data.def(*record).label().starts_with("__closure_")
             && built_with.pass_confined.contains(record)
-            && capture_slot(data, function, *record, name) != usize::MAX
+            && !took_a_namesake(function, built_with, w, v)
+            && local_slot(data, function, *record, v, "") != usize::MAX
         {
-            let a = capture_slot(data, function, *record, name);
+            let a = local_slot(data, function, *record, v, "");
             slots.push((
                 w,
                 database.position(data.def(*record).known_type(), &data.attr_name(*record, a)),
@@ -1875,7 +1884,9 @@ fn record_takes_over(
     let record = *record;
     data.def(record).label().starts_with("__closure_")
         && (0..data.attributes(record)).any(|a| {
-            capture_name(data, function, record, a) == function.name(c)
+            goes_by(function, c, &capture_name(data, function, record, a))
+                && (function.is_skip_free(c)
+                    || captured_local(data, function, builds, w, record, a) == c)
                 // A fn-ref capture's d_nr half shares the name and holds no store (loft#1869).
                 && !matches!(data.attr_type(record, a).base(), Type::Function(..))
                 && capture_attr_is_cascade_relevant(data, record, a)
@@ -2511,6 +2522,106 @@ pub(crate) fn capture_name(data: &Data, function: &Function, record: u32, a: usi
     }
 }
 
+/// loft#3140, `@FR-L-CapOwn` — the local whose value slot `a` of the closure record in
+/// `record_local` holds.  Two blocks may each declare the name, and a name lookup answers one of
+/// them, so the build says which; the name answers only where this body holds no build of it (a
+/// relayed capture).  A pass's own copy (`loop_captures::copy`) stands for what it copies.
+pub(super) fn captured_local(
+    data: &Data,
+    function: &Function,
+    builds: &CaptureBuilds,
+    record_local: u16,
+    record: u32,
+    a: usize,
+) -> u16 {
+    let name = capture_name(data, function, record, a);
+    let named = |n: &str| function.var_by_own_name(n);
+    if !crate::keys::capture_by_build() {
+        return named(&name);
+    }
+    let taken = builds.adopted.get(&record_local).and_then(|caps| {
+        // A `skip_free` local is a copy made for the slot, named as what it copies, unless a
+        // witness releases its stores by identity: then it is the program's own.
+        let own = || {
+            caps.iter()
+                .map(|&(c, _)| c)
+                .filter(|&c| !function.is_skip_free(c) || function.owner_witness(c).is_some())
+        };
+        own()
+            .find(|&c| function.name(c) == name)
+            .or_else(|| own().find(|&c| goes_by(function, c, &name)))
+            .or_else(|| {
+                caps.iter()
+                    .find(|&&(c, _)| goes_by(function, c, &name))
+                    .map(|&(c, _)| named(function.name(c)))
+                    .filter(|&c| c != u16::MAX)
+            })
+    });
+    taken.unwrap_or_else(|| named(&name))
+}
+
+/// The slot of closure record `record` that captures local `c`, or the one beside it that
+/// `suffix` names (`__own`, `__clos`, the exit slot).  A slot bears the captured variable's own
+/// name (`q#300091`); one spelled as the program wrote it is `c`'s where [`goes_by`] says so.
+pub(crate) fn local_slot(
+    data: &Data,
+    function: &Function,
+    record: u32,
+    c: u16,
+    suffix: &str,
+) -> usize {
+    let of = |name: &str| capture_slot(data, function, record, &format!("{name}{suffix}"));
+    match of(function.name(c)) {
+        usize::MAX if goes_by(function, c, function.written_name(c)) => {
+            of(function.written_name(c))
+        }
+        a => a,
+    }
+}
+
+/// loft#3140 — did the build of the record in `w` take another local of `c`'s name?  Then the slot
+/// [`local_slot`] finds there is not `c`'s.
+pub(super) fn took_a_namesake(function: &Function, builds: &CaptureBuilds, w: u16, c: u16) -> bool {
+    builds.adopted.get(&w).is_some_and(|caps| {
+        !function.is_skip_free(c)
+            && caps.iter().all(|&(x, _)| x != c)
+            && caps.iter().any(|&(x, _)| {
+                !function.is_skip_free(x) && function.written_name(x) == function.written_name(c)
+            })
+    })
+}
+
+/// Is `name`, a capture's, the name of local `c`: its own, or the one the program wrote where no
+/// other local has that name (`@FR-B-Scope`, loft#3017)?
+pub(super) fn goes_by(function: &Function, c: u16, name: &str) -> bool {
+    function.name(c) == name
+        || function.written_name(c) == name
+            && !(0..function.next_var())
+                .any(|v| v != c && !function.is_argument(v) && function.name(v) == name)
+}
+
+/// [`captured_local`] for a caller that knows the record's type alone.
+pub(super) fn captured_local_of_type(
+    data: &Data,
+    function: &Function,
+    builds: &CaptureBuilds,
+    record: u32,
+    a: usize,
+) -> u16 {
+    let holder = (0..function.next_var()).find(|w| {
+        builds.adopted.contains_key(w)
+            && matches!(function.tp(*w).base(), Type::Reference(r, _) if *r == record)
+    });
+    captured_local(
+        data,
+        function,
+        builds,
+        holder.unwrap_or(u16::MAX),
+        record,
+        a,
+    )
+}
+
 /// loft#2886, `@FR-L-CapOwn` — the definitions frame `function` answers for: its own, and the
 /// template it is an instance of (a template's lambdas were laid out under the template), or
 /// the function an arm of a `parallel` block was taken from (`scopes::arm_bodies`).
@@ -2574,12 +2685,11 @@ pub(crate) fn owner_slot_capture(data: &Data, record: u32, a: usize) -> Option<S
 /// Then `v`'s ownership at the build is handed to that slot by STORE IDENTITY, through `v`'s
 /// owner witness, and the capture slot beside it only borrows (`@FR-L-CapOwn`).
 pub(crate) fn has_owner_slot(data: &Data, function: &Function, v: u16) -> bool {
-    let own = format!("{}__own", function.name(v));
     (0..function.next_var()).any(|w| {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(rec, _)
                 if data.def(*rec).label().starts_with("__closure_")
-                    && capture_slot(data, function, *rec, &own) != usize::MAX)
+                    && local_slot(data, function, *rec, v, "__own") != usize::MAX)
     })
 }
 
@@ -2696,13 +2806,13 @@ pub(super) fn insert_lift_let_go(
     let set_dbref = data.def_nr("OpSetDbRef");
     let null = data.def_nr("OpNullRefSentinel");
     for &(v, c) in pairs {
-        let Some(w) = adopting_record(data, function, c) else {
-            continue;
-        };
+        // Two blocks may each capture a local of the name (loft#3140): the record is the one
+        // whose build takes `c` itself.
+        let holders = adopting_records(data, function, c);
         let builds = |n: &Value| {
             n.any_node(&mut |m| {
                 matches!(m.unspan(), Value::Call(d, a) if *d == set_dbref
-                    && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == w)
+                    && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if holders.contains(x))
                     && matches!(a.get(2).map(Value::unspan), Some(Value::Var(x)) if *x == c))
             })
         };
@@ -2711,16 +2821,17 @@ pub(super) fn insert_lift_let_go(
     }
 }
 
-/// The closure-record local whose type holds `c` as a capture: the record
+/// The closure-record locals whose type holds a capture of `c`'s name: the records
 /// [`capture_is_adopted`] asks about.
-fn adopting_record(data: &Data, function: &Function, c: u16) -> Option<u16> {
-    let name = function.name(c);
-    (0..function.next_var()).find(|&w| {
-        is_record_local(function, w)
-            && matches!(function.tp(w).base(), Type::Reference(r, _)
+fn adopting_records(data: &Data, function: &Function, c: u16) -> Vec<u16> {
+    (0..function.next_var())
+        .filter(|&w| {
+            is_record_local(function, w)
+                && matches!(function.tp(w).base(), Type::Reference(r, _)
                 if data.def(*r).label().starts_with("__closure_")
-                    && (0..data.attributes(*r)).any(|a| capture_name(data, function, *r, a) == name))
-    })
+                    && (0..data.attributes(*r)).any(|a| goes_by(function, c, &capture_name(data, function, *r, a))))
+        })
+        .collect()
 }
 
 /// Insert `stmt` after the first statement `hit` names, in the innermost statement list

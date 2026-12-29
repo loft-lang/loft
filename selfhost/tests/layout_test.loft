@@ -64,6 +64,8 @@ fn lock(d: text) -> text { file("{d}/layout.lock").content() ?? "" }
 
 fn test_a_release_says_where_a_value_comes_from() {
   d = room();
+  s = as_release(d, "check", "2.0", "", ITEM);
+  assert(s.code == 0 && s.out.contains("no baseline yet") && lock(d) == "", "nothing recorded: {s.out}");
   s = as_release(d, "accept", "2.0", "", ITEM);
   assert(s.code == 0 && s.out.contains("recorded baseline (2 user types)"), s.out);
   want = "--sources--\nItem.both <- id, inner.size since 2.0\nItem.count <- inner.label since 2.0\nItem.tag <- note since 2.0\n";

@@ -32,6 +32,8 @@ pub struct Manifest {
   pub builders: vector<text>,
   pub c_shim: vector<text> = [],
   pub runtime_libs: vector<text> = [],
+  // Of those, the ones the package's component needs (`[native] runtime-libs`).
+  pub component_libs: vector<text> = [],
   pub rust_native_refused: boolean = false,
 }
 
@@ -295,6 +297,7 @@ pub fn read(content: text) -> Manifest {
       has_component = true;
     } else if table == "[native]" && (key == "runtime-libs" || key == "runtime_libs") {
       out.runtime_libs += strings_of(rhs_raw);
+      out.component_libs += strings_of(rhs_raw);
     } else if table == "[native.functions]" || table == "[native.wasm]" {
       has_rust_native = true;
     } else if table == "[c]" && key == "shim" {

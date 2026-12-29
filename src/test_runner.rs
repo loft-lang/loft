@@ -12,6 +12,7 @@ use crate::logger;
 use crate::native_utils;
 use crate::parser::Parser;
 use crate::scopes;
+use crate::test_leaks::TestLeaks;
 use loft::file_access as fa;
 use loft::interp::compile;
 use loft::interp::state::State;
@@ -783,13 +784,13 @@ pub(crate) fn run_tests(
     // (`@FR-H-FreeAll`: every store is freed exactly once by exit).  The corpus runner in
     // `tests/wrap.rs` gates the language corpus on this, and the suite that
     // runs the corpus through this runner instead must not be weaker than the
-    // harness it replaces.  Armed, not default: every library testbed runs `loft test`, and
-    // a gate that turns a published library's CI red overnight is a breaking change
-    // (COMPATIBILITY.md), so the default stays as it was and the suite arms it.  A
-    // function that faulted is not asked — the halt skips scope-exit cleanup, so its residue
-    // is an abort artefact (the same exemption `src/main.rs` applies at a program's exit).
-    // Under `--native` the child is asked the same question through
-    // `LOFT_NATIVE_LEAK_CHECK`, whose report the generated `main` prints on stderr.
+    // harness it replaces.  Without it the file gets a notice of one line (`TestLeaks`): every
+    // library testbed runs `loft test`, and a gate that turns a published library's CI red
+    // overnight is a breaking change (COMPATIBILITY.md).  A function that faulted is not
+    // asked — the halt skips scope-exit cleanup, so its residue is an abort artefact (the
+    // same exemption `src/main.rs` applies at a program's exit).  Under `--native` the child
+    // is asked the same question of the same functions through `LOFT_NATIVE_LEAK_CHECK`,
+    // whose report the generated `main` prints on stderr.
     let leak_check = std::env::var_os("LOFT_LEAK_CHECK").is_some();
 
     struct FileResult {
@@ -875,7 +876,7 @@ pub(crate) fn run_tests(
         db: &loft::database::Stores,
         fns: &[(u32, String)],
         abs_file: &str,
-        leak_check: bool,
+        leaks: &TestLeaks,
         expected: &dyn Fn(&str) -> Vec<String>,
         per_file: Option<&crate::per_file_build::Prepared>,
         user_args: &[String],
@@ -885,7 +886,7 @@ pub(crate) fn run_tests(
         for group in [mains, others] {
             if !group.is_empty() {
                 verdicts.extend(c_unit_tests(
-                    data, db, &group, abs_file, leak_check, expected, per_file, user_args,
+                    data, db, &group, abs_file, leaks, expected, per_file, user_args,
                 ));
             }
         }
@@ -903,7 +904,7 @@ pub(crate) fn run_tests(
         db: &loft::database::Stores,
         fns: &[(u32, String)],
         abs_file: &str,
-        leak_check: bool,
+        leaks: &TestLeaks,
         expected: &dyn Fn(&str) -> Vec<String>,
         per_file: Option<&crate::per_file_build::Prepared>,
         user_args: &[String],
@@ -933,7 +934,7 @@ pub(crate) fn run_tests(
         let dir = std::path::Path::new(abs_file)
             .parent()
             .unwrap_or(std::path::Path::new("."));
-        let cache = dir.join(".loft").join("cache");
+        let cache = crate::native_utils::binary_cache_dir(abs_file);
         let built = match crate::c_driver::build(
             &c,
             crate::c_driver::Tier::Check,
@@ -951,6 +952,11 @@ pub(crate) fn run_tests(
         if let Some(exe_dir) = built.binary.parent() {
             crate::native_utils::stage_native_dlls(exe_dir, data);
         }
+        let test_name = |d: u32| {
+            fns.iter()
+                .find(|(nr, _)| *nr == d)
+                .map_or_else(String::new, |(_, n)| n.clone())
+        };
         let run_one = |d: u32, only: Option<&str>| -> Result<(), String> {
             let mut cmd = Spawn::new(Program::os(&built.binary));
             if let Some(name) = only {
@@ -966,7 +972,7 @@ pub(crate) fn run_tests(
                 cmd.push_env("LOFT_SOURCE_DIR", dir);
             }
             cmd = cmd.stdout(std::process::Stdio::inherit());
-            if leak_check {
+            if TestLeaks::asks(&data.def(d).returned) {
                 cmd.push_env("LOFT_NATIVE_LEAK_CHECK", "1");
             }
             // The test run's store-memory ceiling reaches the compiled child too: the runner
@@ -978,20 +984,17 @@ pub(crate) fn run_tests(
             let out = cmd
                 .run(b"")
                 .map_err(|e| format!("native run failed: {e}"))?;
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            eprint!("{stderr}");
-            if out.status.success() {
-                // A residue is a warning with exit 0; under the gate it is the verdict.
-                match stderr
-                    .lines()
-                    .find(|l| l.contains("stores not freed at program exit"))
-                {
-                    Some(line) => Err(line.trim().to_string()),
-                    None => Ok(()),
-                }
-            } else {
+            let mut stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            // A residue is a warning with exit 0; under the gate it is the verdict.
+            let verdict = if !out.status.success() {
                 Err(native_failure(out.status, &stderr))
-            }
+            } else if let Some(line) = leaks.of_native(&test_name(d), &mut stderr) {
+                Err(line)
+            } else {
+                Ok(())
+            };
+            eprint!("{stderr}");
+            verdict
         };
         if has_main {
             fns.iter()
@@ -1278,6 +1281,10 @@ pub(crate) fn run_tests(
                 advice: Vec::new(),
                 errors: Vec::new(),
             };
+            // Under `--native` the switch the compiled program reads gates as the runner's does.
+            let leaks = TestLeaks::new(
+                leak_check || native_mode && std::env::var_os("LOFT_NATIVE_LEAK_CHECK").is_some(),
+            );
             let mut all_blanked_fns: HashSet<String> = HashSet::new();
             let mut current_src: Option<String> = None;
             let mut sandbox_counted_for_file = false;
@@ -1914,13 +1921,13 @@ pub(crate) fn run_tests(
                 // Single vector<…> parameter — entry point when @ARGS provides argv.
                 let attrs = &def.attributes;
                 // Skip generator functions (return iterator<T>) — they're not tests.
-                if matches!(def.returned, crate::data::Type::Iterator(..)) {
+                if matches!(def.returned.base(), crate::data::Type::Iterator(..)) {
                     continue;
                 }
                 let callable = attrs.is_empty()
                     || (has_user_args
                         && attrs.len() == 1
-                        && matches!(attrs[0].typedef, crate::data::Type::Vector(_, _)));
+                        && matches!(attrs[0].typedef.base(), crate::data::Type::Vector(_, _)));
                 if !callable {
                     continue;
                 }
@@ -2056,7 +2063,7 @@ pub(crate) fn run_tests(
                         &native_db,
                         &native_fns,
                         &abs_file,
-                        leak_check,
+                        &leaks,
                         &expected,
                         per_file.as_ref(),
                         &ann.user_args,
@@ -2126,18 +2133,7 @@ pub(crate) fn run_tests(
                 // afterwards so the next file's parse/compile is unaffected.
                 let _cwd = enter_source_dir(&clean_db.source_dir, clean_db.program_relative);
                 for (d_nr, fn_name) in &test_fns {
-                    // The leak question is asked only of a function that returns NOTHING:
-                    // a value-returning one hands its result to its caller, and this runner
-                    // is no caller — it discards the value, so a residue there is the
-                    // runner's, not the program's.  The corpus entry-point rule
-                    // (`Definition::is_corpus_entry_point`) runs void functions only for the
-                    // same reason; `--tests` keeps arity (loft#1010), so it is narrowed here.
-                    // Peeled, as every shape test is (@FR-N-Shape): a `void` cannot be
-                    // optional, and the test still says so through the one spelling.
-                    let returns_void = matches!(
-                        clean_data.def(*d_nr).returned.base(),
-                        crate::data::Type::Void
-                    );
+                    let asked = TestLeaks::asks(&clean_data.def(*d_nr).returned);
                     // Per-function @IGNORE: skip without running.
                     if ann.ignore_fn.contains(fn_name.as_str()) {
                         file_result.tests.push((
@@ -2273,12 +2269,12 @@ pub(crate) fn run_tests(
                         // The leak question, asked only of a function that returned
                         // cleanly (see `leak_check` above).  Collected inside the closure
                         // because the state is dropped with it.
-                        let leaks = if leak_check && !fault && returns_void {
+                        let left = if asked && !fault {
                             state.collect_store_leaks()
                         } else {
                             Vec::new()
                         };
-                        (fault, fault_msg, leaks)
+                        (fault, fault_msg, left)
                     }));
 
                     // Evaluate pass/fail, respecting @EXPECT_FAIL annotations.
@@ -2297,25 +2293,22 @@ pub(crate) fn run_tests(
                                  (each reported above with its sites)"
                             )),
                         ),
-                        Ok((_, _, leaks)) if !leaks.is_empty() => (
+                        Ok((_, _, left)) if !left.is_empty() && leaks.gates() => (
                             false,
                             Some({
+                                let count = loft::database::Stores::leak_total(&left);
                                 loft::fault_log::record(
                                     "leak",
                                     &[
-                                        ("count", leaks.len().to_string()),
-                                        ("stores", leaks.join(", ")),
+                                        ("count", count.to_string()),
+                                        ("stores", left.join(", ")),
                                         ("test", fn_name.clone()),
                                     ],
                                 );
-                                format!(
-                                    "{} store(s) not freed at exit: {}",
-                                    leaks.len(),
-                                    leaks.join(", ")
-                                )
+                                format!("{count} store(s) not freed at exit: {}", left.join(", "))
                             }),
                         ),
-                        Ok((fault, fault_msg, _)) => {
+                        Ok((fault, fault_msg, left)) => {
                             if fault {
                                 // A typed runtime fault fired (without a Rust panic).
                                 if should_fail && matches_expect_fail(&ann, fn_name, &fault_msg) {
@@ -2339,6 +2332,9 @@ pub(crate) fn run_tests(
                                     ),
                                 )
                             } else {
+                                if !left.is_empty() {
+                                    leaks.note(fn_name, &left);
+                                }
                                 (true, None)
                             }
                         }
@@ -2409,6 +2405,9 @@ pub(crate) fn run_tests(
                     }
                 }
                 println!("  FAIL  {display_name}  ({fail_count} failed, {pass_count} passed)");
+            }
+            if !no_warnings && let Some(line) = leaks.line(&display_name) {
+                println!("  {line}");
             }
 
             let pkg_root = package_root_for(&abs_file);

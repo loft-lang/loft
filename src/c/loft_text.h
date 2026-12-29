@@ -626,3 +626,254 @@ static uint64_t loft_heap_parse_limit(loft_cx *cx, const char *t, int *ok) {
     *ok = 1;
     return v * scale;
 }
+
+/* ── `LOFT_NET_PROFILE` (`@I76`, `src/net_profile.rs`) ─────────────────────────────────────
+ * Runtime socket profiler for `--interpret`, `--native`, `engine_host`, and `loft debug --serve`.
+ * `LOFT_NET_PROFILE=1` prints the summary table (or an explicit empty-capture notice naming the
+ * runtime sites) at exit; `=trace` also emits per-event wall-clock microsecond lines so client
+ * and server traces from separate processes merge onto one timeline. */
+#define LOFT_NP_OK 0
+#define LOFT_NP_TIMED_OUT 1
+#define LOFT_NP_FAILED 2
+
+typedef struct {
+    char *site;
+    uint64_t calls;
+    uint64_t total_us;
+    uint64_t max_us;
+    uint64_t timed_out;
+    uint64_t failed;
+    uint64_t near_misses;
+    uint64_t budget_us;
+    uint64_t bytes;
+    uint64_t first_start_us;
+    uint64_t last_end_us;
+} loft_np_site;
+
+LOFT_STATE int loft_np_cached_mode LOFT_INIT(-1);
+LOFT_STATE int loft_np_lock LOFT_INIT(0);
+LOFT_STATE int loft_np_announced LOFT_INIT(0);
+LOFT_STATE int loft_np_atexit_armed LOFT_INIT(0);
+LOFT_STATE uint64_t loft_np_events LOFT_INIT(0);
+LOFT_STATE loft_np_site *loft_np_sites LOFT_INIT(0);
+LOFT_STATE size_t loft_np_nsites LOFT_INIT(0);
+LOFT_STATE size_t loft_np_cap LOFT_INIT(0);
+LOFT_STATE FILE *loft_np_trace_stream LOFT_INIT(0);
+
+static inline void loft_net_prof_report(void);
+
+static inline int loft_np_eq_nocase(const char *a, const char *b) {
+    while (*a && *b) {
+        unsigned char ca = (unsigned char) *a++;
+        unsigned char cb = (unsigned char) *b++;
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char) (ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char) (cb - 'A' + 'a');
+        if (ca != cb) return 0;
+    }
+    return *a == 0 && *b == 0;
+}
+
+static inline void loft_np_acquire(void) {
+    int taken;
+    do { LOFT_PUB_SWAP(loft_np_lock, 1, taken); } while (taken);
+}
+
+static inline void loft_np_release(void) {
+    LOFT_PUB_SET(loft_np_lock, 0);
+}
+
+static inline void loft_net_prof_reset(void) {
+    loft_np_cached_mode = -1;
+    loft_np_announced = 0;
+}
+
+static inline void loft_net_prof_clear_all(void) {
+    loft_np_acquire();
+    for (size_t i = 0; i < loft_np_nsites; i++) free(loft_np_sites[i].site);
+    free(loft_np_sites);
+    loft_np_sites = 0;
+    loft_np_nsites = 0;
+    loft_np_cap = 0;
+    loft_np_events = 0;
+    loft_np_announced = 0;
+    loft_np_cached_mode = -1;
+    loft_np_release();
+}
+
+static inline int loft_net_prof_mode(void) {
+    int m = loft_np_cached_mode;
+    if (m >= 0) return m;
+    const char *v = getenv("LOFT_NET_PROFILE");
+    if (!v) m = 0;
+    else if (loft_np_eq_nocase(v, "trace")) m = 2;
+    else m = 1;
+    loft_np_cached_mode = m;
+    return m;
+}
+
+static inline int loft_net_prof_enabled(void) {
+    return loft_net_prof_mode() != 0;
+}
+
+static inline void loft_net_prof_arm_atexit(void) {
+    if (loft_net_prof_enabled() && !loft_np_atexit_armed) {
+        loft_np_atexit_armed = 1;
+        atexit(loft_net_prof_report);
+    }
+}
+
+static inline uint64_t loft_net_prof_wall_us(void) {
+#if defined(LOFT_POSIX)
+    struct timespec t;
+    if (clock_gettime(CLOCK_REALTIME, &t) == 0) {
+        return (uint64_t) t.tv_sec * 1000000ull + (uint64_t) t.tv_nsec / 1000ull;
+    }
+    return (uint64_t) time(0) * 1000000ull;
+#elif defined(_WIN32)
+    unsigned long long ticks = 0;
+    GetSystemTimePreciseAsFileTime((struct _FILETIME *) &ticks);
+    return ticks > 116444736000000000ull ? (uint64_t) ((ticks - 116444736000000000ull) / 10ull) : 0;
+#else
+    return (uint64_t) time(0) * 1000000ull;
+#endif
+}
+
+static inline uint64_t loft_net_prof_mono_us(void) {
+    loft_word u = loft_now_us(0);
+    return u > 0 ? (uint64_t) u : 0;
+}
+
+static inline void loft_net_prof_record(const char *site, uint64_t dur_us, int outcome,
+                                        uint64_t budget_us, uint64_t bytes) {
+    int mode = loft_net_prof_mode();
+    if (!mode || !site) return;
+    uint64_t end_us = loft_net_prof_wall_us();
+    uint64_t start_us = end_us >= dur_us ? end_us - dur_us : 0;
+    const char *oname = outcome == LOFT_NP_TIMED_OUT ? "TimedOut"
+                      : outcome == LOFT_NP_FAILED ? "Failed" : "Ok";
+    loft_np_acquire();
+    loft_np_events++;
+    if (mode == 2) {
+        FILE *tf = loft_np_trace_stream ? loft_np_trace_stream : stderr;
+        fprintf(tf, "[net] start=%llu end=%llu dur=%lluus %s %s",
+                (unsigned long long) start_us,
+                (unsigned long long) end_us,
+                (unsigned long long) dur_us,
+                site,
+                oname);
+        if (budget_us > 0) fprintf(tf, " budget=%lluus", (unsigned long long) budget_us);
+        if (bytes > 0) fprintf(tf, " bytes=%llu", (unsigned long long) bytes);
+        fputc('\n', tf);
+    }
+    size_t lo = 0, hi = loft_np_nsites;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        int cmp = strcmp(loft_np_sites[mid].site, site);
+        if (cmp == 0) {
+            lo = mid;
+            break;
+        }
+        if (cmp < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == loft_np_nsites || strcmp(loft_np_sites[lo].site, site) != 0) {
+        if (loft_np_nsites == loft_np_cap) {
+            size_t ncap = loft_np_cap ? loft_np_cap * 2 : 16;
+            loft_np_site *grown = (loft_np_site *) realloc(loft_np_sites, ncap * sizeof *grown);
+            if (!grown) {
+                loft_np_release();
+                return;
+            }
+            loft_np_sites = grown;
+            loft_np_cap = ncap;
+        }
+        size_t slen = strlen(site);
+        char *dup = (char *) malloc(slen + 1);
+        if (!dup) {
+            loft_np_release();
+            return;
+        }
+        memcpy(dup, site, slen + 1);
+        if (lo < loft_np_nsites) {
+            memmove(&loft_np_sites[lo + 1], &loft_np_sites[lo],
+                    (loft_np_nsites - lo) * sizeof *loft_np_sites);
+        }
+        memset(&loft_np_sites[lo], 0, sizeof loft_np_sites[lo]);
+        loft_np_sites[lo].site = dup;
+        loft_np_nsites++;
+    }
+    loft_np_site *e = &loft_np_sites[lo];
+    e->calls++;
+    e->total_us += dur_us;
+    if (dur_us > e->max_us) e->max_us = dur_us;
+    e->bytes += bytes;
+    if (e->first_start_us == 0) e->first_start_us = start_us;
+    e->last_end_us = end_us;
+    if (outcome == LOFT_NP_TIMED_OUT) e->timed_out++;
+    else if (outcome == LOFT_NP_FAILED) e->failed++;
+    if (budget_us > 0) {
+        e->budget_us = budget_us;
+        if (outcome == LOFT_NP_OK && dur_us >= (budget_us + 1) / 2) {
+            e->near_misses++;
+        }
+    }
+    loft_np_release();
+}
+
+static inline void loft_net_prof_report_to(FILE *out) {
+    if (!loft_net_prof_enabled() || !out) return;
+    loft_np_acquire();
+    if (loft_np_events == 0) {
+        if (loft_np_announced) {
+            loft_np_release();
+            return;
+        }
+        loft_np_announced = 1;
+        loft_np_release();
+        fputs("\n[net-profile] armed, and no socket operation was recorded.\n", out);
+        fputs("  It records at the sockets the RUNTIME owns \xe2\x80\x94 engine_host, `loft debug --serve`, and placed-library workers.\n", out);
+        fputs("  A library that opens its own sockets is not covered by arming the switch: "
+              "its Rust bridge joins this report by calling "
+              "`loft::net_profile::time(site, budget, || \xe2\x80\xa6)` around its own accept / read / "
+              "write, which puts it on this timeline with these budgets.\n", out);
+        return;
+    }
+    fputs("\n[net-profile] socket operations by site\n", out);
+    fprintf(out, "  %-30s %6s %9s %9s %7s %6s %10s %10s %12s\n",
+            "site", "calls", "avg_us", "max_us", "t/out", "fail", "near-miss", "bytes", "span_ms");
+    size_t risky = 0;
+    for (size_t i = 0; i < loft_np_nsites; i++) {
+        const loft_np_site *e = &loft_np_sites[i];
+        uint64_t avg = e->calls ? e->total_us / e->calls : 0;
+        uint64_t span_ms = e->last_end_us > e->first_start_us
+                         ? (e->last_end_us - e->first_start_us) / 1000ull : 0;
+        char near_buf[40];
+        if (e->budget_us == 0) {
+            strcpy(near_buf, "-");
+        } else {
+            snprintf(near_buf, sizeof near_buf, "%llu /%lluus",
+                     (unsigned long long) e->near_misses,
+                     (unsigned long long) e->budget_us);
+        }
+        fprintf(out, "  %-30s %6llu %9llu %9llu %7llu %6llu %10s %10llu %12llu\n",
+                e->site,
+                (unsigned long long) e->calls,
+                (unsigned long long) avg,
+                (unsigned long long) e->max_us,
+                (unsigned long long) e->timed_out,
+                (unsigned long long) e->failed,
+                near_buf,
+                (unsigned long long) e->bytes,
+                (unsigned long long) span_ms);
+        if (e->near_misses > 0) risky++;
+    }
+    if (risky > 0) {
+        fprintf(out, "  \xe2\x9a\xa0 %zu site(s) completed within 50%% of a deadline \xe2\x80\x94 a slower machine misses these\n",
+                risky);
+    }
+    loft_np_release();
+}
+
+static inline void loft_net_prof_report(void) {
+    loft_net_prof_report_to(stderr);
+}

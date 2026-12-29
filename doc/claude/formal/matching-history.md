@@ -31,8 +31,8 @@
   rows over their positions' domains (`match_cover.rs`, lil's `el_ex_cover.loft`) and only a value
   no row is sure to take makes the match `τ?`.  The advice, not a refusal, was chosen because
   programs that compile today have such holes.  Guards:
-  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/M-Total/3027-a-tuple-or-struct-match-that-leaves-a-value-out-is-advised-and-nullable.loft` and
-  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/M-Total/3027-arms-that-name-every-value-of-a-tuple-or-struct-answer-non-null.loft`.
+  `loft-suite/rules/matching/M-Total/3027-a-tuple-or-struct-match-that-leaves-a-value-out-is-advised-and-nullable.loft` and
+  `loft-suite/rules/matching/M-Total/3027-arms-that-name-every-value-of-a-tuple-or-struct-answer-non-null.loft`.
 
 * **D-match-30** *(opened 2026-12-25, CLOSED 2026-12-25, loft#3025)* — `(P-Position)`, the NAME
   clause.  An UPPER_CASE constant was compared in a field, after `|`, as a range bound and
@@ -42,8 +42,8 @@
   lower_case only after taking it for a binding; each now asks the name's case first.  A
   pattern operand that names nothing had no reader to report it and stopped the generator
   with a panic, `1 | nope` too; it is an unknown variable now.  Guards:
-  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/3025-a-constant-in-a-pattern-is-compared-at-every-position.loft` and
-  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/3025-a-capitalised-name-that-is-no-pattern-is-refused.loft`.
+  `loft-suite/rules/matching/P-Position/3025-a-constant-in-a-pattern-is-compared-at-every-position.loft` and
+  `loft-suite/rules/matching/P-Position/3025-a-capitalised-name-that-is-no-pattern-is-refused.loft`.
 
 * **`(P-Alt)` and `(P-Range)` at a tuple and a slice element** *(2026-12-25, loft#3028, loft#3029; a part of `D-match-29`)*.
   An alternation of literals was computed as a bitwise or in a slice element (`[7 | 8]` asked
@@ -63,7 +63,7 @@
   null with no warning.  Rust gained the forms in the one reader it had; loft in loft had four
   cascades and has one reader now (`el_ex_subpattern`).  The matrix went from 180 of 230 cells
   right to 329 of 330, the last a refusal the rule names.  Guards, under
-  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/`:
+  `loft-suite/rules/matching/P-Position/`:
   `3030-a-name-a-group-and-a-path-stand-before-a-pattern-at-every-position.loft` and
   `3030-a-slice-and-a-tuple-pattern-stand-below-the-arm.loft`.
 

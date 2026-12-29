@@ -56,6 +56,7 @@ selfhost_files! {
     the_selfhost_compat_tests_pass => "compat_test.loft",
     the_selfhost_components_tests_pass => "components_test.loft",
     the_selfhost_debug_channel_tests_pass => "debug_channel_test.loft",
+    the_selfhost_debug_reverse_tests_pass => "debug_reverse_test.loft",
     the_selfhost_debug_wire_tests_pass => "debug_wire_test.loft",
     the_selfhost_develop_tests_pass => "develop_test.loft",
     the_selfhost_diagnostics_text_tests_pass => "diagnostics_text_test.loft",
@@ -134,6 +135,34 @@ selfhost_files! {
     the_selfhost_types_tests_pass => "types_test.loft",
     the_selfhost_verify_self_tests_pass => "verify_self_test.loft",
     the_selfhost_yank_tests_pass => "yank_test.loft",
+    the_selfhost_c_args_tests_pass => "c_args_test.loft",
+    the_selfhost_c_refusal_tests_pass => "c_refusal_test.loft",
+    the_selfhost_file_name_tests_pass => "file_name_test.loft",
+    the_selfhost_file_uri_tests_pass => "file_uri_test.loft",
+    the_selfhost_leak_report_tests_pass => "leak_report_test.loft",
+    the_selfhost_loft_root_tests_pass => "loft_root_test.loft",
+    the_selfhost_page_cap_tests_pass => "page_cap_test.loft",
+    the_selfhost_per_file_state_tests_pass => "per_file_state_test.loft",
+    the_selfhost_self_update_tests_pass => "self_update_test.loft",
+    the_selfhost_type_names_tests_pass => "type_names_test.loft",
+    the_selfhost_warm_run_tests_pass => "warm_run_test.loft",
+    the_selfhost_windows_hazards_tests_pass => "windows_hazards_test.loft",
+    the_selfhost_written_c_tests_pass => "written_c_test.loft",
+    the_selfhost_crash_report_tests_pass => "crash_report_test.loft",
+    the_selfhost_exposed_write_tests_pass => "exposed_write_test.loft",
+    the_selfhost_hidden_alias_tests_pass => "hidden_alias_test.loft",
+    the_selfhost_said_tests_pass => "said_test.loft",
+    the_selfhost_said_expressions_tests_pass => "said_expressions_test.loft",
+    the_selfhost_said_expressions_more_tests_pass => "said_expressions_more_test.loft",
+    the_selfhost_said_json_reading_tests_pass => "said_json_reading_test.loft",
+    the_selfhost_said_json_reading_more_tests_pass => "said_json_reading_more_test.loft",
+    the_selfhost_said_json_values_tests_pass => "said_json_values_test.loft",
+    the_selfhost_said_parse_more_tests_pass => "said_parse_more_test.loft",
+    the_selfhost_said_issues_tests_pass => "said_issues_test.loft",
+    the_selfhost_said_issues_more_tests_pass => "said_issues_more_test.loft",
+    the_selfhost_said_json_tests_pass => "said_json_test.loft",
+    the_selfhost_said_parse_tests_pass => "said_parse_test.loft",
+    the_selfhost_scratch_tests_pass => "scratch_test.loft",
 }
 
 /// Files that run the loft-written compiler itself (`selfhost/bench/lil_loft.py`), which this run
@@ -202,9 +231,10 @@ fn selfhost_file_passes(file: &str) {
     let source =
         fa::read_to_string(root().join("selfhost/tests").join(file)).expect("the test file");
     // A file that names the directories of the modules it tests compiles those alone, not the
-    // package.
+    // package.  The C shim of `crt` is most of the package's first compile, though, and longer than the
+    // bound on a cold Windows runner, so a file that uses it waits for the shared build as well.
     let module_dirs = module_dirs(&source);
-    if module_dirs.is_empty() {
+    if module_dirs.is_empty() || source.lines().any(|l| l.trim() == "use crt;") {
         warm_libraries();
     }
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));

@@ -5,6 +5,7 @@
 // variables in creation order and the name each spelling currently means.  What the image
 // keeps of it is `ir::Function`; `Vars` adds the working state the parser asks while it reads
 // the body.  A variable's number is its index, as in the Rust table.
+use type_key;
 use ir;
 use el;
 use el_types;
@@ -110,6 +111,18 @@ pub struct BoundAt {
 }
 
 // The spellings a block's split bindings took over, restored when it ends.
+// The statement that is binding a name: its syntax node and first token.
+pub struct BindAt {
+  pub node: integer,
+  pub tok: integer
+}
+
+// `Parser::rebound_at`: the ended binding `nr` was bound again by the statement `at`.
+pub struct Rebound {
+  pub nr: integer,
+  pub at: BindAt
+}
+
 pub struct RebindFrame {
   pub names: vector<VarName>
 }
@@ -155,6 +168,8 @@ pub struct LoopLast {
 pub struct LoopColl {
   pub lv: integer,
   pub coll_var: integer = -1,
+  // The place the loop walks, as the program reads it.
+  pub place: ir::Node = ir::NdNull,
   pub scratch_var: integer = -1,
   pub db_tp: integer = -1,
   // Is it an `index<T[…]>`, whose cursor is an internal record number?
@@ -210,6 +225,13 @@ pub struct WriteState {
   pub count: integer
 }
 
+// The record `base` a tuple field was read off, where the tuple lies in it, and its members.
+pub struct TupleRead {
+  pub base: ir::Node,
+  pub pos: integer,
+  pub elems: vector<ir::TypeT>
+}
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -241,6 +263,11 @@ pub struct Vars {
   pub block_ord: integer,
   pub bound_in: vector<BoundAt>,
   pub rebind_frames: vector<RebindFrame>,
+  // Pass 1: the variables a closure captured, and the ended ones bound again (loft#3017).
+  pub closure_took: vector<integer> = [],
+  pub rebound: vector<Rebound> = [],
+  // `Parser::assign_at`.
+  pub bind_at: BindAt = BindAt { node: -1, tok: 0 },
   // `Function::names` and `made_names` (C23-R7): the variable a spelling names now, the
   // program's identifiers in one table and the compiler's labels in the other
   pub names: hash<VarName[name]>,
@@ -300,6 +327,7 @@ pub struct Vars {
   // An `if` test is being read, whose `is` may capture fields (`Parser::is_capture_*`): the
   // captures' bindings for the then-block, and each captured name with what it named before.
   pub capture_ok: boolean = false,
+  pub last_is_vd: integer = -1,
   pub is_bindings: vector<ir::Node>,
   pub is_aliases: vector<CaptureAlias>,
   pub is_neg_bindings: vector<ir::Node> = [],
@@ -575,6 +603,8 @@ pub struct Vars {
   pub self_stage: vector<ir::Node> = [],
   // The node whose tuple FIELD read is taken member by member (`x.f.0`, `x.f = …`): no copy.
   pub tuple_raw: integer = -1,
+  // The tuple read last off a record that may be evaluated only once; empty for none.
+  pub tuple_read: vector<TupleRead> = [],
   // The capturing lambda `closure_value` read last, and the body node it was read at.
   // The type the body last read answered at its tail (`parse_code`).
   pub tail_tp: vector<ir::TypeT> = [],
@@ -1250,7 +1280,9 @@ pub fn may_be_absent(v: Vars, nr: integer) -> boolean {
 // (`@FR-R-FormatAppend`) reads the type.
 pub fn work_text_of(v: Vars, absent: boolean) -> integer {
   nr = work_text(v);
-  if absent {
+  // One the first pass promoted to the return buffer keeps that type: the promotion recorded the
+  // absence (`nullable_buffer`).
+  if absent && !(tp(v, nr) is TyRefVar) {
     set_type(v, nr, text_as(true));
   }
   nr
@@ -1366,7 +1398,7 @@ pub fn drop_use(v: Vars, nr: integer) {
     v.vars[nr].uses -= 1;
   }
   // (`towards_set`: the `=` target's own mention, taken back by its route — loft#1816.)
-  if v.assign_discounted != "" && v.vars[nr].name == v.assign_discounted {
+  if v.assign_discounted != "" && (nr == v.assign_counted_var || v.vars[nr].name == v.assign_discounted) {
     v.assign_taken = true;
   }
 }
@@ -1971,7 +2003,11 @@ pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKin
   found = find(v, key, kind);
   if found >= 0 {
     nr = found;
-    if is_unknown(tp(v, nr)) || (len(el_types::deps(tp(v, nr))) == 0 && len(el_types::deps(t)) > 0) {
+    // `@FR-L-Null-Tag` — a loop over `v.map(f)` walks the list pass 1 predicts and the cursor pass 2
+    // has: the element of the one is tagged, an item of the other is `S?`.
+    tagged = match tp(v, nr) { TyEnum { is_ref } => is_ref, _ => false };
+    untagged = tagged && match t { TyOptional { inner } => inner is TyReference, _ => false };
+    if is_unknown(tp(v, nr)) || untagged || (len(el_types::deps(tp(v, nr))) == 0 && len(el_types::deps(t)) > 0) {
       set_type(v, nr, t);
     }
     set_name(v, name, nr, kind);
@@ -1981,6 +2017,20 @@ pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKin
   set_name(v, name, nr, kind);
   set_name(v, key, nr, kind);
   nr
+}
+
+// A template types `v[i]!` without the borrow its concrete twin has; the name the `!` tested says
+// it.  Is `bl` such a value?  Its name is then added to `holders`.
+pub fn tested_name(v: Vars, bl: ir::Block, holders: vector<integer>) -> boolean {
+  if bl.name != "ncr" || len(bl.operators) == 0 || len(el_types::deps(bl.result[0] ?? ir::TyVoid)) > 0 {
+    return false;
+  }
+  name = match el_ir::unspan(bl.operators[-1]!) { NdVar { n } => n, _ => -1 };
+  if name < 0 || len(el_types::deps(tp(v, name))) == 0 {
+    return false;
+  }
+  holders += [name];
+  true
 }
 
 // `Function::make_independent`: the local no longer borrows `remove` — removed through the
@@ -2082,6 +2132,14 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
     // pass before's name keeps its type, and this pass's borrows replace its own.
     if name == "elm" && old >= 0 && len(el_types::deps(t)) > 0 {
       set_type(v, old, el_types::with_deps(tp(v, old), el_types::deps(t)));
+    }
+  }
+  // The slot a function field is called through: a field of a type pass 1 did not know yet minted
+  // none there, so its number can meet another field's.
+  if name == "__fn_ref_tmp" {
+    old = find(v, "_{name}_{n}", NameKind::Made);
+    if old >= 0 && !is_unknown(t) && el_types::without_deps(tp(v, old)) != el_types::without_deps(t) {
+      v.vars[old].type_def = [t];
     }
   }
   adopt_remint_deps(v, "_{name}_{n}", t, NameKind::Made);
@@ -2659,15 +2717,7 @@ pub fn stored(v: Vars) -> ir::Function {
   f
 }
 
-pub fn is_unknown(t: ir::TypeT) -> boolean {
-  // `Type::is_unknown`: a vector of an unknown element, and the placeholder `Reference(0)`, too.
-  match t {
-    TyUnknown { n: _ } => true,
-    TyVector { inner } => is_unknown(inner),
-    TyReference { n } => n == 0,
-    _ => false
-  }
-}
+pub fn is_unknown(t: ir::TypeT) -> boolean { type_key::is_unknown(t) }
 
 // A loop over `lv` opens (`Function::start_loop`).
 pub fn push_loop(v: Vars, lv: integer) {
@@ -2731,7 +2781,8 @@ pub fn pop_loop(v: Vars) -> integer {
   -1
 }
 
-// `Function::written_name`: author's variable name with any `#<digits>` split suffix stripped.
+// `Function::written_name`: author's variable name with any `#<digits>` or `#b<digits>` split suffix
+// stripped.
 pub fn written_name_of(v: Vars, nr: integer) -> text {
   nm = name_of(v, nr);
   h = nm.rfind("#");
@@ -2739,6 +2790,9 @@ pub fn written_name_of(v: Vars, nr: integer) -> text {
     return nm;
   }
   tail = nm[h! + 1..];
+  if starts_with(tail, "b") {
+    tail = tail[1..];
+  }
   if len(tail) == 0 {
     return nm;
   }

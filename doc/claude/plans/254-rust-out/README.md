@@ -247,19 +247,23 @@ A file's class is its majority, and the two readings above found a fifth to a ha
 tests in a file outside it.  `test_ledger.py` therefore classes each test again, from its own
 body and the helpers of the file it calls, and `test-ledger-tests.tsv` carries that class.
 
+The files in the folders of `tests/` are read too: `tests/issues/` alone holds 867 tests, which no ledger
+named while the script read `tests/*.rs`.
+
 | A test's class | Tests | What closes it |
 |---|---|---|
-| language — a loft program and the answer or refusal it must give | 1,772 | A suite cell: found, extended by a case, or written |
-| wrapper — runs a `.loft` file that exists | 477 | The file, once the runner can arm it as the wrapper does |
-| output — reads what the compiler prints | 738 | The same output of the loft toolchain (waits on P2) |
-| host — a host tool, the command line, the harness | 786 | Moves with that tool's port (P4) |
-| script — runs a script or reads the tree | 83 | The ledger of scripts (R6) |
-| leaves — a Rust type or function | 245 | Nothing to make |
+| language — a loft program and the answer or refusal it must give | 2,664 | A suite cell: found, extended by a case, or written |
+| wrapper — runs a `.loft` file that exists | 486 | The file, once the runner can arm it as the wrapper does |
+| output — reads what the compiler prints | 780 | The same output of the loft toolchain (waits on P2) |
+| host — a host tool, the command line, the harness | 810 | Moves with that tool's port (P4) |
+| script — runs a script or reads the tree | 85 | The ledger of scripts (R6) |
+| leaves — a Rust type or function | 268 | Nothing to make |
 
-So 2,249 of the 4,101 tests want a `.loft` equivalent, where the classes of the files said
-2,727; 303 of the language tests have a `.loft` test naming their rule or issue.  The
-language tests sit in every class of file: 1,189 in the candidate files, 325 in the owed
-ones, 253 in files that mostly read output.
+Closed are 1,593 of them.  1,353 stand in the tests `selfhost/tests/said*_test.loft`: they run the programs of the
+Rust tests that name their diagnostics, and hold each answer to the letter, on either loft.
+
+So 3,150 of the 5,093 tests want a `.loft` equivalent; 461 of the language tests have a `.loft`
+test naming their rule or issue.
 
 Against the 106 tests judged by hand the per-test class agrees for 77, and for 84 on the
 split that sizes the work (wants an equivalent, reads output, host or leaves); the class of
@@ -357,12 +361,11 @@ The second tranche: the 221 tests of `registry*.rs`, `install.rs`, `self_update.
 - **Nothing was covered** when this was read; what Part 5 built since is.  No test that needed no Rust asserted a
   property of the registry,
   the installer, a manifest or a lock file; 141 of the 213 that owe a test guard against a silent fault.
-- **The port's command-line tool has the verbs and not the safeguards**: 770 lines of
-  `lil_registry.loft` stand where about 10,000 of Rust do.  It checks no signature, resolves
-  no version range, reads no advisory, and `self-update` and `audit` answer success without
-  doing the work.  So this tranche is the list of what P2 and P4 have to build, each row a
-  property with the Rust test that states it; [PORT_WORK.md](PORT_WORK.md) Part 5 has the
-  faults that are the port's own and what was checked in its source.
+- **The port's command-line tool had the verbs and not the safeguards**: it checked no signature,
+  resolved no version range, read no advisory, and `self-update` and `audit` answered success
+  without doing the work.  So this tranche is the list of what P2 and P4 build, each row a
+  property with the Rust test that states it; [PORT_WORK.md](PORT_WORK.md) Part 5 has what is
+  there by now and what is left.
 - **The one rule the port carries as the Rust does** is the range match of a lock pin
   (`satisfies`, `semver_cmp` in `el_def_package.loft`), private and untested.
 - **The flat `registry.txt` format goes (R16)**: its six tests leave.
@@ -455,30 +458,27 @@ were run are named.
 
 ### The whole ledger
 
-All 1,478 tests inside `src/` have a property and a verdict.
+All 1,491 tests inside `src/` have a property and a verdict, and a check of every push says so
+(`probes/src_tests.py --check`): a `covered` row names a test that is there, a `made` row the Part of
+[PORT_WORK.md](PORT_WORK.md) that builds it, a `leaves` row its reason.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 436 | 83 | 22 | — |
-| Not ported: the tool must still do it | 68 | 127 | 54 | — |
-| The C runtime | 239 | 11 | 8 | — |
-| A loft program can see it | 222 | 2 | 1 | 3 |
-| The Rust alone | — | — | — | 287 |
-| **1,478** | **965** | **223** | **85** | **290** |
+| The port has a counterpart | 576 | 32 | 9 | — |
+| Not ported when it was read: the tool must still do it | 121 | 14 | 3 | 1 |
+| The C runtime | 247 | 3 | 1 | — |
+| A loft program can see it | 229 | — | — | 1 |
+| The Rust alone | 16 | — | — | 251 |
+| **1,491** | **1,189** | **49** | **13** | **253** |
 
-- **Of 1,474 tests 242 have nothing beside them yet.**  222 were covered when the ledger was
-  read; the rest came with the ports of Parts 5, 6 and 8, and with the tests of the C runtime.
+- **49 tests are still to write**, most of them for what the port has already (Part 8, row 29).
 - **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
   fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real
   count of tests to write, the latter in C (R17).
-- **291 rows say the port visibly does something else.**  Five were run and differ
-  ([PORT_WORK.md](PORT_WORK.md) Parts 6 and 7), three were run and are equal; the rest are
-  read, and Parts 5 and 8 list the gravest.
 - **41 of the 222 rows covered at first rest on the suite's attic**, and 14 on a `.loft` test only a
   Rust harness runs.
-- **Few rows were shown on a defect.**  The tests in `src/c/tests/` were, each on a fault planted in
-  the runtime.  Any other covered row whose note says nothing of it is a reading that a test asserts
-  the property, not a test seen to go red.
+- **Not every row was shown on a defect.**  Where one was, the note says so.  Any other covered row is a
+  reading that a test asserts the property.
 
 For the owner:
 

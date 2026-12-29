@@ -5184,7 +5184,7 @@ fn json_dump(r: &Result<loft::json::Parsed, loft::json::ParseError>) -> String {
         match p {
             Parsed::Null => out.push('n'),
             Parsed::Bool(b) => out.push_str(if *b { "b1" } else { "b0" }),
-            Parsed::Number(n) => {
+            Parsed::Number(n) | Parsed::Digits(n, _) => {
                 let _ = write!(out, "N{:016x}", n.to_bits());
             }
             Parsed::Int(i) => {

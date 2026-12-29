@@ -219,8 +219,17 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           // on the first pass, whatever it answers, and the second pass follows that decision.)
           sn = el::def(e, d).name;
           own_body = len(e.type_vars) == 0 || !el_types::names_type_var(e, t!);
-          below = if e.first_pass { calls_undeclared(e, fi!, []) } else { el::made_nr(e, "n___dflt_{sn}_{fname}") >= 0 || el::made_nr(e, "t_{len(sn)}{sn}___dflt_{sn}_{fname}") >= 0 };
-          if reads_dollar(e, fi!) && (below || dollar_hoists(e, fi!, t!)) && own_body {
+          // (So is a record literal of a type declared below.)
+          below = if e.first_pass { calls_undeclared(e, fi!, []) || (e.p.nodes[fi!] is SStructLit && names_type_below(e, t!)) } else { el::made_nr(e, "n___dflt_{sn}_{fname}") >= 0 || el::made_nr(e, "t_{len(sn)}{sn}___dflt_{sn}_{fname}") >= 0 };
+          // `@FR-F-Default-Field` — a function field's default that only NAMES a function declared
+          // below builds nothing: the walk that knows the name reads it as that function.
+          if below && e.first_pass && el_types::base(t!) is TyFunction && e.p.nodes[fi!] is SName {
+            match e.p.nodes[fi!] {
+              SName { name: fnm } => e.named_below += [el::NamedBelow { owner: d, field: fname, source: e.source, callee: "n_{fnm}" }],
+              _ => {}
+            }
+            dv = ir::NdNull;
+          } else if reads_dollar(e, fi!) && (below || dollar_hoists(e, fi!, t!)) && own_body {
             prev_dr = e.dollar_record;
             e.dollar_record = d;
             dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!, pre_args: [el_definitions::Argument { name: "self", typedef: ir::TyReference { n: d, dep: [] }, constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
@@ -566,7 +575,7 @@ fn field_type_node(e: el::El, mods: vector<integer>) -> integer? {
         ty = tp;
       },
       SFieldMod { kind } => {
-        if kind != "const" && kind != "computed" && kind != "virtual" && kind != "init" && kind != "assert" && kind != "CHECK" {
+        if kind != "const" && kind != "computed" && kind != "virtual" && kind != "init" && kind != "assert" && kind != "CHECK" && kind != "not null" {
           return null;
         }
       },
@@ -813,6 +822,15 @@ pub fn leftmost_token(e: el::El, n: integer) -> integer {
   }
 }
 
+// Is `t`, or what `t` admits beside null, a type this pass knows by name alone?
+fn names_type_below(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyReference { n: sd } => el::def(e, sd).def_type == el::DT_UNKNOWN,
+    TyUnknown { n: ud } => ud > 0,
+    _ => false
+  }
+}
+
 // A nullable record field (`p: P? = P { n: 6 }`, `p: P? = mk(6)`) takes the record its default
 // builds or a call answers, through the slot's tagged write (`@FR-F-Default-Field`).
 fn builds_nullable_record(e: el::El, init: integer, t: ir::TypeT) -> boolean {
@@ -990,7 +1008,7 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
   // (No statement inside it opens a new line: the line counter stands past every line while
   // the body is read.)
   line = e.line;
-  e.line = 1073741824;
+  e.line = el::PAST_EVERY_LINE;
   key = el_definitions::parse_function(e, at, name, [], tn, body, pre_args: pre_args, made: true);
   e.line = line;
   e.context = ctx;

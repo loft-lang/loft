@@ -442,6 +442,12 @@ fn collect_wrapper_disambig(e: el::El, t0: ir::TypeT, seen: &vector<integer>, ou
         }
         return;
       },
+      TyFunction { args, result } => {
+        for a in args {
+          collect_wrapper_disambig(e, a, seen, out);
+        }
+        cur = result;
+      },
       _ => { return; }
     }
   }
@@ -1503,8 +1509,8 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
       schema_type(e, "integer")
     },
     TyText { dep: _ } => known(e, "text"),
-    // A function value in a field is its function's number: four bytes (`int<0,false>`).
-    TyFunction { args: _ } => if field { int_part(e, ir::IntegerSpec { min: 0, max: 2147483647, not_null: false, forced_size: 4 }, el::NONE, false) } else { -1 },
+    // A function value in a field is its function's number, in a slot of its type.
+    TyFunction { args: _ } => if field { function_row(e, t) } else { -1 },
     TyTuple { elems } => {
       td = el_types::tuple_def_of(e, elems);
       // A struct field's tuple is filled where the field is met, as a field's struct is.
@@ -2042,10 +2048,22 @@ pub fn int_part(e: el::El, spec: ir::IntegerSpec, alias: integer, nullable: bool
   schema_type(e, "integer")
 }
 
-// `Stores::int`: the 4-byte integer row `int<min,nullable>` — what `get_type` answers for a
-// function value (its definition number, stored as an `i32`).
-pub fn int_store(e: el::El, min: integer, nullable: boolean) -> integer {
-  narrow_part(e, "int<{min},{nullable}>", ir::PtInt { start: min, nullable: nullable }, 4)
+// `Data::function_slot_name`: the name of the store type of a function value of type `t`, with
+// what tells it apart from another whose types have the same names.
+pub fn function_slot_name(e: el::El, t: ir::TypeT) -> text {
+  out = el_types::key_name(e, t);
+  seen: vector<integer> = [];
+  collect_wrapper_disambig(e, t, seen, out);
+  out
+}
+
+// `Stores::function` (`@FR-D-Function`): the four-byte slot of a function value of type `t`.
+pub fn function_row(e: el::El, t: ir::TypeT) -> integer {
+  function_row_named(e, function_slot_name(e, t))
+}
+
+pub fn function_row_named(e: el::El, signature: text) -> integer {
+  narrow_part(e, signature, ir::PtInt { start: 0, nullable: false }, 4)
 }
 
 // The row of a narrow part by its kind's name, as a unit's recipe gives it: -1 for another kind.
@@ -2376,6 +2394,13 @@ fn set_field_default(e: el::El, s: integer, f: integer, dc: ir::DbContent) {
   set_fields(e, s, fields);
 }
 
+// `Stores::set_field_computed`: the program computes the field's declared default.
+pub fn set_field_computed(e: el::El, s: integer, f: integer) {
+  fields = struct_fields(e, s);
+  fields[f].computed = true;
+  set_fields(e, s, fields);
+}
+
 fn set_field_elem_null(e: el::El, s: integer, f: integer, levels: integer) {
   fields = struct_fields(e, s);
   fields[f].elem_null = (levels & 255) as u8;
@@ -2492,14 +2517,16 @@ fn body_answer(e: el::El, ops: vector<ir::Node>) -> ir::DbContent? {
 }
 
 // `typedef::fold_late_defaults`: the fields whose declared default is known to be constant only
-// after the second pass, such as one that names a variant of an enum declared further down.
+// after the second pass, such as one that names a variant of an enum or a function declared further
+// down.
 pub fn fold_late_defaults(e: el::El) {
   for df in e.b.data.definitions {
     if df.known_type == NO_TYPE || !(df.def_type == el::DT_STRUCT || df.def_type == el::DT_ENUM_VALUE) {
       continue;
     }
     for a in df.attributes {
-      if len(a.value) > 0 && el_ir::unspan(a.value[0]!) is NdCall {
+      // (A function named without a call is its number, as an integer is.)
+      if len(a.value) > 0 && (el_ir::unspan(a.value[0]!) is NdCall || el_ir::unspan(a.value[0]!) is NdFnRef || el_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction) {
         dc = fold_declared_default(e, a.value[0]!);
         fnr = field_nr(e, df.known_type, a.name);
         if dc != null && fnr >= 0 {
@@ -2524,6 +2551,8 @@ pub fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
     NdFloat { f } => ir::DcFloat { v: f },
     NdSingle { f } => ir::DcSingle { v: f },
     NdText { s } => ir::DcStr { v: s },
+    // A function that captures nothing is its number, as its slot holds it.
+    NdFnRef { def_nr, var } => if var == 65535 { ir::DcLong { v: def_nr } } else { null },
     // A default lowered into a function of its own, because the enum is declared further down or
     // the field narrows it (`u8? = 3`), is as constant as its body.
     NdCall { def_nr, args: _ } if starts_with(ir::def_label(el::def(e, def_nr)), "n___dflt_") => {

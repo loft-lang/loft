@@ -356,7 +356,7 @@ fn detach_backings_at_loop_exit(
     vars: &Function,
     data: &Data,
 ) {
-    let mut held: Vec<(u16, Slot, u16)> = Vec::new();
+    let mut held: Vec<Held> = Vec::new();
     for (c, ss) in &facts.slots {
         for s in ss {
             if leaving.contains(&s.record)
@@ -375,8 +375,13 @@ fn detach_backings_at_loop_exit(
     if held.is_empty() {
         return;
     }
+    let hosts = if crate::env_once!(crate::keys::env_set("LOFT_NO_INNER_LOOP_LET_GO")) {
+        HashMap::default()
+    } else {
+        host_scopes(code, &held, vars, data)
+    };
     let set_dbref = data.def_nr("OpSetDbRef");
-    after_outer_loops(code, &mut |lp| {
+    after_loops(code, &held, &mut |lp, held| {
         // Only after a loop that builds the record: its slot is written inside.
         let builds = |s: Slot| {
             lp.any_node(&mut |n| {
@@ -385,25 +390,82 @@ fn detach_backings_at_loop_exit(
                     && matches!(a.get(1).map(Value::unspan), Some(Value::Int(o)) if *o == s.off))
             })
         };
-        let built: Vec<(u16, Slot, u16)> = held
+        let built: Vec<Held> = held
             .iter()
             .filter(|&&(_, s, _)| builds(s))
             .copied()
             .collect();
+        // A struct that a pass of this loop declares is gone after it: its record lets go inside.
+        let within = scopes_of_blocks(lp);
+        let (inner, built): (Vec<Held>, Vec<Held>) = built.into_iter().partition(|(_, s, _)| {
+            hosts
+                .get(&s.record)
+                .is_some_and(|scope| within.contains(scope))
+        });
         if !crate::env_once!(crate::keys::env_set("LOFT_NO_RETURN_IN_LOOP_LET_GO")) {
             let_go_at_returns(lp, &built, facts, data);
         }
-        built
+        let after = built
             .iter()
             .map(|&(b, s, c)| detach_if_held(b, s, c, facts, data))
-            .collect()
+            .collect();
+        (after, inner)
     });
+    forget_records_of_a_new_host(code, &hosts, data);
+}
+
+/// A backing local, the capture slot that can hold its store, and the captured local.
+type Held = (u16, Slot, u16);
+
+/// The scope of the struct each record of `held` is built into (`W = OpChildRec(<place in h>, …)`),
+/// where a loop's pass declares that struct.
+fn host_scopes(code: &Value, held: &[Held], vars: &Function, data: &Data) -> HashMap<u16, u16> {
+    let child_rec = data.def_nr("OpChildRec");
+    let mut in_loops: HashSet<u16> = HashSet::default();
+    let mut out: HashMap<u16, u16> = HashMap::default();
+    code.walk(&mut |n| match n.unspan() {
+        lp @ Value::Loop(_) => in_loops.extend(scopes_of_blocks(lp)),
+        Value::Set(w, rhs) if held.iter().any(|(_, s, _)| s.record == *w) => {
+            if let Value::Call(d, args) = rhs.unspan()
+                && *d == child_rec
+                && let Some(h) = args
+                    .first()
+                    .and_then(|a| crate::use_analysis::place_root(a, data))
+            {
+                out.insert(*w, vars.scope(h));
+            }
+        }
+        _ => {}
+    });
+    out.retain(|_, scope| in_loops.contains(scope));
+    out
+}
+
+/// Where a pass declares the struct afresh it holds no closure yet: the record local names the one
+/// the last pass released with its struct, and a let-go point would ask that record.
+fn forget_records_of_a_new_host(code: &mut Value, hosts: &HashMap<u16, u16>, data: &Data) {
+    if hosts.is_empty() {
+        return;
+    }
+    if let Value::Block(bl) | Value::Loop(bl) = code.unspan_mut() {
+        let mut fresh: Vec<u16> = hosts
+            .iter()
+            .filter(|(_, scope)| **scope == bl.scope)
+            .map(|(w, _)| *w)
+            .collect();
+        fresh.sort_unstable();
+        for w in fresh {
+            let none = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
+            bl.operators.insert(0, v_set(w, none));
+        }
+    }
+    code.for_each_child_mut(&mut |ch| forget_records_of_a_new_host(ch, hosts, data));
 }
 
 /// A `return` inside the loop is the frame's end on that path: the releases it makes there find
 /// each backing a staying record holds let go of, as they do after the loop.
 /// `LOFT_NO_RETURN_IN_LOOP_LET_GO=1` leaves them as the scope pass placed them.
-fn let_go_at_returns(n: &mut Value, held: &[(u16, Slot, u16)], facts: &Rebound, data: &Data) {
+fn let_go_at_returns(n: &mut Value, held: &[Held], facts: &Rebound, data: &Data) {
     n.for_each_child_mut(&mut |ch| let_go_at_returns(ch, held, facts, data));
     let ops = match n.unspan_mut() {
         Value::Block(bl) => &mut bl.operators,
@@ -482,23 +544,47 @@ pub(super) fn detach_staying_record_backings(data: &mut Data, fresh: &[u32]) {
     }
 }
 
-/// Insert, after every `Loop` statement no other `Loop` encloses, the statements `pick` answers;
-/// `pick` may rewrite the loop.
-fn after_outer_loops(code: &mut Value, pick: &mut dyn FnMut(&mut Value) -> Vec<Value>) {
+/// Insert, after every `Loop` statement no other `Loop` encloses, the statements `pick` answers for
+/// `held`; `pick` may rewrite the loop.  What it answers beside them is asked again of the loops in
+/// that one.
+fn after_loops(
+    code: &mut Value,
+    held: &[Held],
+    pick: &mut dyn FnMut(&mut Value, &[Held]) -> (Vec<Value>, Vec<Held>),
+) {
     if matches!(code.unspan(), Value::Loop(_)) {
         return;
     }
     if let Value::Block(bl) = code.unspan_mut() {
-        let mut out = Vec::with_capacity(bl.operators.len());
-        for mut op in std::mem::take(&mut bl.operators) {
-            let is_loop = matches!(op.unspan(), Value::Loop(_));
-            let extra = if is_loop { pick(&mut op) } else { Vec::new() };
-            out.push(op);
-            out.extend(extra);
-        }
-        bl.operators = out;
+        after_loops_of(&mut bl.operators, held, pick);
     }
-    code.for_each_child_mut(&mut |ch| after_outer_loops(ch, pick));
+    code.for_each_child_mut(&mut |ch| after_loops(ch, held, pick));
+}
+
+fn after_loops_of(
+    ops: &mut Vec<Value>,
+    held: &[Held],
+    pick: &mut dyn FnMut(&mut Value, &[Held]) -> (Vec<Value>, Vec<Held>),
+) {
+    let mut out = Vec::with_capacity(ops.len());
+    for mut op in std::mem::take(ops) {
+        let mut extra = Vec::new();
+        if matches!(op.unspan(), Value::Loop(_)) {
+            let (after, inner) = pick(&mut op, held);
+            extra = after;
+            if !inner.is_empty()
+                && let Value::Loop(bl) = op.unspan_mut()
+            {
+                after_loops_of(&mut bl.operators, &inner, pick);
+                for o in &mut bl.operators {
+                    after_loops(o, &inner, pick);
+                }
+            }
+        }
+        out.push(op);
+        out.extend(extra);
+    }
+    *ops = out;
 }
 
 /// The capture slots a BUILD statement writes: a fn-ref local's build
@@ -612,8 +698,8 @@ fn release_on_rebuild(code: &mut Value, facts: &Rebound, vars: &Function, data: 
 }
 
 /// Free the store slot `s` of a live record holds unless another name still holds it — the
-/// captured local `c`, one of its backings, or another record's slot for it.  A local of `ended`,
-/// whose block is over where the release stands, names nothing any more.
+/// captured local `c`, one of its backings, or another record's slot for it.  A local of a block
+/// whose scope is in `ended` names nothing where the release stands.
 fn release_unless_named(
     s: Slot,
     c: u16,
@@ -656,7 +742,7 @@ fn release_unless_named(
             Value::Call(data.def_nr("OpSetDbRef"), clear),
         ]);
     }
-    others.retain(|o| !matches!(o, Value::Var(x) if ended.contains(x)));
+    others.retain(|o| !matches!(o, Value::Var(x) if ended.contains(&vars.scope(*x))));
     for other in others.into_iter().rev() {
         test = v_if(
             Value::Call(distinct, vec![old.clone(), other]),
@@ -707,8 +793,7 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, d
         return;
     }
     let free = data.def_nr("OpFreeRef");
-    let ended = locals_of_loops(code, vars);
-    let releases = |op: &Value| -> Option<(u16, Vec<Value>)> {
+    let releases = |op: &Value, ended: &HashSet<u16>| -> Option<(u16, Vec<Value>)> {
         let Value::Call(d, args) = op.unspan() else {
             return None;
         };
@@ -722,15 +807,16 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, d
         for (c, ss) in &facts.slots {
             for s in ss {
                 if s.record == *w && facts.confined.contains(s) {
-                    out.push(release_unless_named(*s, *c, facts, vars, data, &ended, &[]));
+                    out.push(release_unless_named(*s, *c, facts, vars, data, ended, &[]));
                 }
             }
         }
         (!out.is_empty()).then_some((*w, out))
     };
-    lists_outside_loops(code, &mut |list| {
+    let blocks = scopes_of_blocks(code);
+    lists_outside_loops(code, &blocks, &mut |list, ended| {
         for at in 0..list.len() {
-            let Some((w, mut out)) = releases(&list[at]) else {
+            let Some((w, mut out)) = releases(&list[at], ended) else {
                 continue;
             };
             if at > 0
@@ -747,31 +833,39 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, d
     });
 }
 
-/// The locals whose block lies in a loop: behind the loop they have ended.
-fn locals_of_loops(code: &Value, vars: &Function) -> HashSet<u16> {
-    fn walk(n: &Value, in_loop: bool, scopes: &mut HashSet<u16>) {
-        let inner = in_loop || matches!(n.unspan(), Value::Loop(_));
-        if inner && let Value::Block(bl) | Value::Loop(bl) = n.unspan() {
+/// The scopes of every block of `code`.  (0 is no block's: a local of the whole function has it.)
+fn scopes_of_blocks(code: &Value) -> HashSet<u16> {
+    let mut scopes = HashSet::default();
+    code.walk(&mut |n| {
+        if let Value::Block(bl) | Value::Loop(bl) = n.unspan() {
             scopes.insert(bl.scope);
         }
-        n.for_each_child(&mut |c| walk(c, inner, scopes));
-    }
-    let mut scopes = HashSet::default();
-    walk(code, false, &mut scopes);
-    (0..vars.count())
-        .filter(|&v| scopes.contains(&vars.scope(v)))
-        .collect()
+    });
+    scopes.remove(&0);
+    scopes.remove(&u16::MAX);
+    scopes
 }
 
-/// Hand every block's statement list outside a `Loop` to `patch`.
-fn lists_outside_loops(code: &mut Value, patch: &mut dyn FnMut(&mut Vec<Value>)) {
+/// Hand every block's statement list outside a `Loop` to `patch`, with the scopes of the blocks
+/// that do not enclose it: a local of one of those names nothing there.
+fn lists_outside_loops(
+    code: &mut Value,
+    others: &HashSet<u16>,
+    patch: &mut dyn FnMut(&mut Vec<Value>, &HashSet<u16>),
+) {
     if matches!(code.unspan(), Value::Loop(_)) {
         return;
     }
     if let Value::Block(bl) = code.unspan_mut() {
-        patch(&mut bl.operators);
+        let mut outside = others.clone();
+        outside.remove(&bl.scope);
+        patch(&mut bl.operators, &outside);
+        for op in &mut bl.operators {
+            lists_outside_loops(op, &outside, patch);
+        }
+        return;
     }
-    code.for_each_child_mut(&mut |ch| lists_outside_loops(ch, patch));
+    code.for_each_child_mut(&mut |ch| lists_outside_loops(ch, others, patch));
 }
 
 /// Insert, before every statement `pick` answers for, the statements it answers — only for

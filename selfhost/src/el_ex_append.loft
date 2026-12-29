@@ -41,6 +41,7 @@ use el_place_node;
 use el_ex_into;
 use el_ex_substitute;
 use el_ex_elsewhere;
+use el_ex_slot;
 
 // `field += [items]` on a collection field of a record local (`parse_vector_inner` with
 // `is_field`): no room made first; a scalar item pushed onto the field's place; a text or a
@@ -506,7 +507,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       pay = el_ex_into::nullable_payload(e, tsyn);
       steps: vector<ir::Node> = [];
       if el_ex_into::literal_of(e, it, pay) {
-        nb = el_ex_into::nullable_some_literal(e, vars, tsyn, it);
+        nb = el_ex_slot::nullable_some_literal(e, vars, tsyn, it);
         if nb == null {
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -517,13 +518,13 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         tx = el_ex_assign::expression(e, vars, it);
         if tx.tp is TyNull {
           steps = [];
-        } else if struct_ref(e, el_types::base(tx.tp)) == pay {
+        } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
           if !e.first_pass {
             if el_ir::reads_var(tx.code, rec) {
               el::refuse(e, "a field append whose item reads the field's record");
               return ex(ir::NdNull, ir::TyVoid);
             }
-            steps = el_ex_into::nullable_slot_write(e, vars, tsyn, at, tx.code, fresh: true);
+            steps = el_ex_slot::nullable_slot_write(e, vars, tsyn, at, tx.code, fresh: true);
           }
         } else {
           if !el_types::is_unknown(tx.tp) {
@@ -809,7 +810,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nb2 + [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
       continue;
     }
-    x = el_ex_into::record_item(e, vars, el_ex_assign::expression(e, vars, it), inner, it#index);
+    x = el_ex_slot::record_item(e, vars, el_ex_assign::expression(e, vars, it), inner, it#index);
     // (A value typed by one of a struct enum's variants — `sh = Circle { … }` — is an item of
     // the enum's vector, and `null` or a nullable element is admitted across element types with
     // `@FR-N-Store`'s notice on non-null slots.)
@@ -1053,7 +1054,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     }
   }
   final_ls: vector<ir::Node> = if len(kpend_at) > 0 {
-    stage_keyed_field_items(e, vars, local, rec, pos, p.code, len(items), ls, kpend_at, kpend_flat, kpend_ends, r, elm, pkt, fnr, kstage_len)
+    stage_keyed_field_items(e, vars, local, rec, pos, p.code, len(items), ls, kpend_at, kpend_flat, kpend_ends, r, elm, pkt, fnr, inner, kstage_len)
   } else {
     ls
   };
@@ -1423,8 +1424,8 @@ fn keyed_field_elem_append(e: el::El, vars: el_vars::Vars, p: Ex, dest: ir::Type
   elm = el_vars::create_unique(vars, "elm", ir::TyReference { n: el_d, dep: elm_dep });
   el_vars::set_skip_free(vars, elm, "parse_vector_inner");
   at = ir::NdVar { n: elm };
-  if is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && struct_ref(e, el_types::base(x.tp)) == el_ex_into::nullable_payload(e, el_d) {
-    steps = el_ex_into::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
+  if is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && struct_ref(e, el_types::peel_link(x.tp)) == el_ex_into::nullable_payload(e, el_d) {
+    steps = el_ex_slot::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
     return ex(ir::NdInsert { items: [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [holder, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + steps + [el::cl(e, "OpFinishRecord", [holder, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])] }, ir::TyVoid);
   }
   kcopy = el_ex_link::record_item_copy(e, vars, elm, el_d, x);
@@ -1652,17 +1653,20 @@ pub fn dense_senum_null_set(e: el::El, place: ir::Node, pt: ir::TypeT) -> Ex? {
   null
 }
 
-fn stage_keyed_field_items(e: el::El, vars: el_vars::Vars, local: boolean, rec: integer, pos: integer, pcode: ir::Node, n_items: integer, ls: vector<ir::Node>, pend_at: vector<integer>, pend_flat: vector<ir::Node>, pend_ends: vector<integer>, r: ir::Node, elm: integer, pkt: integer, fnr: integer, kstage_out: &integer) -> vector<ir::Node> {
+fn stage_keyed_field_items(e: el::El, vars: el_vars::Vars, local: boolean, rec: integer, pos: integer, pcode: ir::Node, n_items: integer, ls: vector<ir::Node>, pend_at: vector<integer>, pend_flat: vector<ir::Node>, pend_ends: vector<integer>, r: ir::Node, elm: integer, pkt: integer, fnr: integer, inner: ir::TypeT, kstage_out: &integer) -> vector<ir::Node> {
   if e.first_pass || len(pend_at) == 0 {
     return ls;
   }
+  // `@FR-E-Asgn-Compound`: a call that may write the list under another name runs before the
+  // first record is made, and so does every value beside it.
+  elsewhere = el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, pend_flat);
   reads: vector<boolean> = [];
   for pi in 0..len(pend_at) {
     st = if pi == 0 { 0 } else { pend_ends[pi - 1]! };
     reads += [len([for rop in pend_flat[st..pend_ends[pi]!] if (rec >= 0 && el_ir::reads_var(rop, rec)) || (local && reads_field(rop, rec, pos)) || (!local && el_place_node::contains_place_node(e, rop, pcode)) { 1 }]) > 0];
   }
-  any_reads = len([for rr in reads if rr { 1 }]) > 0;
-  stage_all = n_items > 1 && len(pend_at) == n_items && any_reads;
+  any_reads = elsewhere || len([for rr in reads if rr { 1 }]) > 0;
+  stage_all = elsewhere || (n_items > 1 && len(pend_at) == n_items && any_reads);
   head: vector<ir::Node> = [];
   out: vector<ir::Node> = [];
   li = 0;
@@ -2076,19 +2080,14 @@ pub fn field_vec_chain_assign(e: el::El, vars: el_vars::Vars, op: text, p: Ex, r
     return null;
   }
   celm = match el_types::base(p.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
-  narrow_celm = (celm is TyFloat) || (celm is TySingle) || match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false };
   fa_first = if el_ex_place::vec_lit_len(e, cfirst) > 0 { field_append(e, vars, p, cfirst, replaces: true) } else { ex(ir::NdInsert { items: [] }, ir::TyVoid) };
   cparts: vector<Ex> = [];
   for crn in cparts_syn {
-    cp = if narrow_celm && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
+    cp = if !el_types::is_unknown(celm) && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
     if !el_types::is_unknown(cp.tp) && !el_types::is_equal(e, el_types::base(cp.tp), el_types::without_deps(el_types::base(p.tp))) {
       pelm = match el_types::base(cp.tp) { TyVector { inner: pi } => pi, _ => ir::TyVoid };
-      if !e.first_pass && el_types::other_element(e, celm, pelm) {
-        el::diag_error(e, -1, el_types::other_concat(el_convert::source_type_name(e, p.tp), el_convert::source_type_name(e, cp.tp)));
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      if !el_types::same_but_absence(e, celm, pelm) {
-        el::refuse(e, "a concatenation of vectors of different element types");
+      if !e.first_pass && !el_types::list_takes(e, celm, pelm) {
+        el::diag_error(e, -1, el_types::unlike_concat(el_convert::source_type_name(e, p.tp), el_convert::source_type_name(e, cp.tp)));
         return ex(ir::NdNull, ir::TyVoid);
       }
     }

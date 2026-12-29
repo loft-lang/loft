@@ -39,7 +39,7 @@ fn trace() -> boolean {
 
 // An instrument that attributes work to FUNCTIONS is armed: the calls stay calls.
 fn profiled() -> boolean {
-  for k in ["LOFT_PROFILE", "LOFT_ALLOC_PATHS", "LOFT_ALLOC_SITES", "LOFT_OP_CENSUS"] {
+  for k in ["LOFT_PROFILE", "LOFT_ALLOC_PATHS", "LOFT_ALLOC_SITES", "LOFT_OP_CENSUS", "LOFT_OP_NGRAMS"] {
     if env_variable(k) != null {
       return true;
     }

@@ -50,6 +50,7 @@ use el_ex_tail_view;
 use el_ex_text_return;
 use el_ex_deliver_exit;
 use el_ex_substitute;
+use el_ex_slot;
 
 // `Parser::parse_code`: the body of the current definition, its result its declared return.
 
@@ -62,6 +63,21 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     return n;
   }
   built
+}
+
+// The arm `n` of a boxed tuple's tail that answers the record `td` already — a local that holds it, a
+// call's answer an arm owns — copied into the work ref `w` (`@FR-B-Copy`); null for any other.
+fn record_arm_copied(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td: integer) -> ir::Node? {
+  held = match el_ir::unspan(n) {
+    NdVar { n: hv } => if hv == w { ir::TyVoid } else { el_types::base(el_vars::tp(vars, hv)) },
+    NdBlock { block } => el_types::base(block[0].result[0] ?? ir::TyVoid),
+    _ => ir::TyVoid
+  };
+  if e.first_pass || !(match held { TyReference { n: hd } => hd == td, _ => false }) {
+    return null;
+  }
+  kt = ir::NdInt { n: el::def(e, td).known_type };
+  el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, kt]), el::cl(e, "OpCopyRecord", [n, ir::NdVar { n: w }, kt]), ir::NdVar { n: w }], ir::TyReference { n: td, dep: [w] }, "synthetic_tuple_return")
 }
 
 // `rewrite_tail_tuple_with_work_ref`: the tail of a function answering a boxed tuple, built
@@ -86,8 +102,8 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       return if r == null { null } else { ir::NdReturn { inner: r! } };
     },
     NdIf { cond, t, f } => {
-      a = boxed_tail_into(e, vars, t, w, td);
-      b = boxed_tail_into(e, vars, f, w, td);
+      a = boxed_tail_into(e, vars, t, w, td) ?? record_arm_copied(e, vars, t, w, td);
+      b = boxed_tail_into(e, vars, f, w, td) ?? record_arm_copied(e, vars, f, w, td);
       return if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } };
     },
     NdCall { def_nr: cd0, args: ca0 } => {
@@ -136,7 +152,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       }
       // (A `match` tail is its arms' `if` chain behind the subject's hold: each arm builds into
       // the same record.  A tuple match's arm is its bindings ahead of the arm's answer.)
-      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call") || len(ab.operators) == 0 {
+      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call" || ab.name == "tuple_member_copy") || len(ab.operators) == 0 {
         return null;
       }
       r = boxed_tail_into(e, vars, el_ir::last(ab.operators), w, td);
@@ -322,7 +338,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       } else {
         nslot = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
         nmval = if um2 is NdNull { el::cl(e, "OpNullRefSentinel", []) } else { raw_m };
-        ops += el_ex_into::nullable_slot_write(e, vars, syn, nslot, nmval);
+        ops += el_ex_slot::nullable_slot_write(e, vars, syn, nslot, nmval);
       }
       continue;
     }
@@ -570,6 +586,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       vars.expect = el_types::without_deps(result);
     }
   }
+  tail_chain = chain_literal(e, ttail, result);
+  if tail_chain >= 0 {
+    vars.expect_node = tail_chain;
+    vars.expect = el_types::without_deps(result);
+  }
   b = el_ex_assign::parse_block(e, vars, body, "return from block", result);
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;
@@ -726,7 +747,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         sbl = sbk[0];
         if len(sbl.operators) > 0 {
           stail = sbl.operators[len(sbl.operators) - 1]!;
-          sread = el_ex_into::enum_slot_read(e, stail, result);
+          sread = el_ex_slot::enum_slot_read(e, stail, result);
           if !(sread == stail) {
             sbl.operators = sbl.operators[0..len(sbl.operators) - 1] + [sread];
             b = ex(ir::NdBlock { block: [sbl] }, b.tp);

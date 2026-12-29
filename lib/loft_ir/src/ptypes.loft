@@ -18,6 +18,18 @@ P_CHILD = 16;
 P_OTHER = 17;
 P_KEYED = 18;
 P_ARRAY = 6;
+P_FN = 19;
+
+// `Type::function_name`: the name a stored function value `nr` in a slot of type `t` is written
+// by; null for a closure, a lambda and any other function a text cannot name.
+pub fn function_name(t: const ir::DbType, nr: integer) -> text? {
+  for f in t.function_nrs {
+    if f == nr {
+      return t.function_names[f#index]!.name;
+    }
+  }
+  null
+}
 
 // `Stores::reaches_reference`: can a value of `tp` hold a stored reference?
 pub fn reaches_reference(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -> boolean {
@@ -54,6 +66,47 @@ pub fn reaches_reference(ts: vector<ir::DbType>, tp: integer, seen: vector<integ
     PtChildRec { content } => reaches_reference(ts, content, seen),
     _ => false,
   }
+}
+
+// `Stores::leaves_computed`: can a read of a `tp` leave out a field whose default the program
+// computes?
+pub fn leaves_computed(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -> boolean {
+  t = ts[tp];
+  if t == null || seen.contains(tp) {
+    return false;
+  }
+  seen += [tp];
+  match t.parts[0]! {
+    PtStruct { fields } => any_field_computed(ts, fields, seen),
+    PtEnumValue { value: _, fields } => any_field_computed(ts, fields, seen),
+    PtEnum { values } => {
+      for v in values {
+        if v.nr != 65535 && leaves_computed(ts, v.nr, seen) {
+          return true;
+        }
+      }
+      false
+    }
+    PtVector { content } => leaves_computed(ts, content, seen),
+    PtArray { content } => leaves_computed(ts, content, seen),
+    PtSorted { content, keys: _ } => leaves_computed(ts, content, seen),
+    PtOrdered { content, keys: _ } => leaves_computed(ts, content, seen),
+    PtHash { content, fields: _ } => leaves_computed(ts, content, seen),
+    PtIndex { content, keys: _ } => leaves_computed(ts, content, seen),
+    PtRadix { content, fields: _ } => leaves_computed(ts, content, seen),
+    PtTrie { content, key: _ } => leaves_computed(ts, content, seen),
+    PtChildRec { content } => leaves_computed(ts, content, seen),
+    _ => false,
+  }
+}
+
+fn any_field_computed(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<integer>) -> boolean {
+  for f in fields {
+    if f.computed || leaves_computed(ts, f.content, seen) {
+      return true;
+    }
+  }
+  false
 }
 
 fn any_field_reaches(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<integer>) -> boolean {
@@ -164,6 +217,9 @@ pub fn prepare(ts: vector<ir::DbType>, tp: integer, told: vector<boolean>) {
   for t in seen {
     if !crt::ptype_known(t) {
       row(ts, t);
+      if leaves_computed(ts, t, []) {
+        crt::ptype_owes(t);
+      }
     }
   }
 }
@@ -266,6 +322,7 @@ pub fn json_layout(ts: vector<ir::DbType>, told: vector<boolean>) {
   jl += [position_in(ts, "JString", "value")];
   jl += [position_in(ts, "JArray", "items")];
   jl += [position_in(ts, "JObject", "fields")];
+  jl += [position_in(ts, "JNumber", "digits")];
   crt::json_layout(jl);
   told[1] = true;
 }
@@ -282,6 +339,14 @@ fn row(ts: vector<ir::DbType>, tp: integer) {
   if k != null {
     c = k![0] ?? 0;
     crt::ptype_set(tp, P_KEYED, t.size, c, 0, false, 0, false, false, false, k![1] ?? 0, ts[c]?.linked ?? false, 0, 0, 0, refs, t.name);
+    return;
+  }
+  if ir::is_function_slot(t) {
+    crt::ptype_set(tp, P_FN, t.size, 0, 0, false, 0, false, false, false, 0, false, 0, 0, 0, refs, t.name);
+    crt::type_functions(tp, t.function_nrs);
+    for f in t.function_names {
+      crt::type_function_name(tp, f#index, f.name);
+    }
     return;
   }
   match t.parts[0]! {

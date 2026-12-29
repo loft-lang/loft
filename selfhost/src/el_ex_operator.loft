@@ -41,6 +41,7 @@ use el_ex_link;
 use el_ex_null;
 use el_ex_tuple;
 use el_ex_substitute;
+use el_ex_slot;
 
 // `handle_operator` (Plan-07 1.B.1): on the second pass the fault-prone arithmetic — `+ - * / %`
 // and the shifts — is wrapped in the operator's position, where the lexer stood with the operator
@@ -282,6 +283,8 @@ pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector
       TyTuple { elems: sub } => {
         inner = el_vars::create_unique(vars, "ncc_inner", et);
         el_vars::set_defined(vars, inner);
+        // (Read for the test alone: the member stays the tuple's, `@FR-O-Borrow`.)
+        el_vars::set_skip_free(vars, inner, "coalesce_not_null");
         if !e.first_pass {
           el_vars::set_var_type(vars, inner, et);
         }
@@ -332,6 +335,8 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
       TyTuple { elems: sub } => {
         inner = el_vars::create_unique(vars, "ncc_rec_inner", et);
         el_vars::set_defined(vars, inner);
+        // (Read for the test alone: the member stays the record's, `@FR-O-Borrow`.)
+        el_vars::set_skip_free(vars, inner, "coalesce_not_null");
         if !e.first_pass {
           el_vars::set_var_type(vars, inner, et);
         }
@@ -351,7 +356,9 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
         } else if et is TyText {
           el::cl(e, "OpConvBoolFromText", [get!])
         } else if et is TyFunction {
-          el::cl(e, "OpConvBoolFromInt", [get!])
+          // (Its number alone: the pair the read gives is wider than the operator takes.)
+          number = match el_ir::unspan(get!) { NdBlock { block: fb } => if fb[0]!.name == "fn_ref_field_read" { fb[0]!.operators[0] ?? get! } else { get! }, _ => get! };
+          el::cl(e, "OpConvBoolFromInt", [number])
         } else {
           el_convert::convert_admitting(e, vars, get!, et, ir::TyBoolean)
         };
@@ -394,8 +401,8 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
   // spells — its payload, or null when absent — by content; `null` on the other side keeps
   // the slot's own presence test.
   if (op == "==" || op == "!=") && !(a.tp is TyNull) && !(b.tp is TyNull) && (inline_slot(e, a.tp) || inline_slot(e, b.tp)) {
-    ra = if inline_slot(e, a.tp) { el_ex_into::read_through_tag(e, vars, a) } else { a };
-    rb = if inline_slot(e, b.tp) { el_ex_into::read_through_tag(e, vars, b) } else { b };
+    ra = if inline_slot(e, a.tp) { el_ex_slot::read_through_tag(e, vars, a) } else { a };
+    rb = if inline_slot(e, b.tp) { el_ex_slot::read_through_tag(e, vars, b) } else { b };
     if ra == null || rb == null {
       return ex(ir::NdNull, ir::TyBoolean);
     }
@@ -534,13 +541,13 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
     lhs = a;
     rhs = b;
     if is_nullable_wrapper(e, lhs.tp) {
-      ra = el_ex_into::read_through_tag(e, vars, lhs);
+      ra = el_ex_slot::read_through_tag(e, vars, lhs);
       if ra != null {
         lhs = ra!;
       }
     }
     if is_nullable_wrapper(e, rhs.tp) {
-      rb = el_ex_into::read_through_tag(e, vars, rhs);
+      rb = el_ex_slot::read_through_tag(e, vars, rhs);
       if rb != null {
         rhs = rb!;
       }

@@ -63,11 +63,14 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   parameters with an owner slot (@C180): the answer names those arguments' stores, so a call
   through the closure after the owner's release is a read after the end.  The fn-ref's own
   release frees its closure record, never those stores, and the graphs do not veto a finding
-  about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on.
+  about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on,
+  where the frame still names a closure made over it and the block asks after its lambda; else as
+  the free it is (`takers_gone`, `LOFT_RECORDS_NO_TAKER_GONE=1`).
   `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` and `LOFT_RECORDS_NO_TAKEOVER=1` read them as the ops.
   A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so one
   store can be one fn-ref's own record and another's borrow: who borrows it is kept per holder
-  (`fn_borrowed`, set where a fn-ref is bound to a factory's answer; a record its own build made is
+  (`fn_borrowed`, set where a fn-ref is bound to a factory's answer or to such a fn-ref, and kept
+  where a loop makes the store anew, `LOFT_RECORDS_NO_OLDER_BORROW=1`; a record its own build made is
   no borrow, `LOFT_RECORDS_NO_OWN_BUILD=1`), and a borrowing fn-ref's release ends none of it, holds
   none of it for a drop, and is never the record an identity test (`OpDistinctStore`,
   `OpFnRefDetachShared`) compares — two records, one borrowing the other's store, are distinct.
@@ -312,6 +315,8 @@ The copy of a tuple a destructure or a tuple pattern reads (`(a, c) = t`) names,
 that borrows from `t`, the store `t`'s member names, so a read of `a` after `t.0` was replaced is
 reported too (`LOFT_RECORDS_NO_TUPLE_VIEW=1` leaves those members unfollowed; cell
 `B-Copy/3090-…` with `LOFT_NO_TUPLE_NAME_PLACE=1`).
+A tuple held out of a tuple (`_tuphold_1 = s.0`) names the stores `s.0` names, joined, and so does
+each heap member read off it.
 The append that builds through a tuple member (`t.1 += [x]`) holds the member in an accumulator
 and writes it back only where the member was absent; that put fills, so it ends no view and the
 accumulator is not copied (`LOFT_NO_ABSENT_FILL=1` reads it as a reassignment, and the append is
@@ -769,10 +774,13 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS` — a staying record owns a join-bound capture rebound later.
 - `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.  `LOFT_NO_PASS_HANDOVER` — a pass fills, or frees, what a kept or returned closure took.
 - `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING`, `LOFT_NO_CAPTURED_CLOSURE_COPY`, `LOFT_NO_LOOP_FN_NAMES`, `LOFT_NO_FRAME_HOST_BORROW`, `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE`, `LOFT_NO_DISPLACED_CLOSURE_RELEASE` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one; a closure kept from a loop shares the plain closure it captures, and both release it; a closure name bound in two loops is one local, and each loop's closures release what they captured; a closure in a struct that stays in the frame releases its captures with the struct, and the frame releases them again (seen where the struct's cascade runs, `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads that cascade as ending nothing); a closure captured by one that is built on some paths only is released nowhere on the others (seen where the frame built it, not where a call answered it); a closure an assignment displaces is released by nobody (a leak, seen where the call's closure is followed, `LOFT_RECORDS_NO_DISPLACED_FN`).
+- `LOFT_NO_PASS_END_VIEW_RESET` — a closure is held against the record a pass released.  `LOFT_NO_NULL_ARM_RELEASE` — a null arm in a loop drops what the last pass made.
+- `LOFT_RECORDS_NO_FIELD_CAPTURE_FREE=1` — a closure released through a struct's field keeps its captures live; `LOFT_RECORDS_NO_HOST_VETO=1` — a finding on such a closure asks the graphs under its own name only.
 - `LOFT_NO_LET_GO_ENTRY_INIT` — a let-go at the end of a statement reads a lift that no path has written (an unwritten read).
 - `LOFT_NO_MIXED_NAME_BORROW` — a name given a closure built in the frame on one path and a call's on another releases the built one, and its record local releases it again (all of it with `LOFT_NO_KEEP_MOVE`).
+- `LOFT_NO_REPLACED_BUILD_LET_GO` — a closure of the frame that a call's replaces on some paths is released by its name and by its record local on the others.
 - `LOFT_NO_CAPTOR_LEAVER` — the frame releases a capture that a returned closure holds through another, or that the one a name was given on this run holds.  `LOFT_NO_MIXED_NAME_RELEASE` — a name that held a call's closure is released by nobody.
-- `LOFT_NO_LOOP_CAPTURE_COPY` — a closure kept from a loop and the frame both release a value from outside the pass.  `LOFT_NO_CAPTURED_LOCAL_COPY` — a captured local's record releases the vector its element came from.  `LOFT_NO_CAPTURED_BIND_COPY` — a captured local's record releases the argument a call answered a place of.  `LOFT_NO_BUILT_RECORD_LEAVES` — an exit releases the closure it returns.
+- `LOFT_NO_LOOP_CAPTURE_COPY` — a closure kept from a loop and the frame, or two closures of one pass, both release one value.  `LOFT_NO_STAYING_BORROWS_BESIDE_OWN` — the closure of a struct that stays releases what the frame releases.  `LOFT_NO_CAPTURED_LOCAL_COPY` — a captured local's record releases the vector its element came from.  `LOFT_NO_CAPTURED_BIND_COPY` — a captured local's record releases the argument a call answered a place of.  `LOFT_NO_BUILT_RECORD_LEAVES` — an exit releases the closure it returns.
 - `LOFT_NO_CAPTURED_COPY_BACKING` — a captured copy of a container's vector lies in a buffer the record and the frame both free.
 - `LOFT_NO_ARM_WRITTEN_JOIN` — a written-out branch is not read as a join of its arms' stores.
 - `LOFT_NO_RECORD_SNAPSHOT_RELEASES` — a build releases a displaced slot the snapshot also releases.

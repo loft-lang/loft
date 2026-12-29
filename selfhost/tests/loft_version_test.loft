@@ -51,6 +51,19 @@ fn test_a_day_in_this_month_is_met_by_a_loft_without_a_day() {
 }
 
 #test
+fn test_a_dated_build_lies_between_its_release_and_the_next() {
+  floor = ">=2026.10.20261005";
+  met(floor, running: "2026.10.20261005");
+  met(floor, running: "2026.10.20261012");
+  met(floor, running: "2026.11.0");
+  unmet(floor, running: "2026.10.20261004");
+  met(">=2026.10.0", running: "2026.10.20261005");
+  met(">=2026.10.1", running: "2026.10.20261005");
+  met("<2026.11.0", running: "2026.10.20261005");
+  unmet("<2026.10.20261005", running: "2026.10.20261005");
+}
+
+#test
 fn test_a_requirement_that_cannot_be_read_is_never_met() {
   same(floor("^0.9"), "{INVALID} '^0.9': unsupported version constraint '^0.9' — use >=, <=, >, <, =, or a comma-separated range");
   same(floor(">=0.8,"), "{INVALID} '>=0.8,': empty version predicate (a stray comma?)");
@@ -89,4 +102,16 @@ fn test_a_contract_is_a_window_of_whole_numbers() {
   same(contract("1,", 0), "{bad} '1,': empty contract predicate in '1,' (a stray comma?)");
   same(contract(">=3, <=1", 0), "{bad} '>=3, <=1': contradictory contract range in '>=3, <=1' (lower bound 3 exceeds upper bound 1)");
   for r in ["1.5", "garbage", ">=1,"] { assert(contract(r, 1).starts_with("{bad} '{r}': "), "{r}: {contract(r, 1)}"); }
+}
+
+// This loft's own version is a release (`2026.12.0`) or the build of a day (`2026.12.20261212`), the version
+// a package may ask for by its month, and what the tool says when it is asked.
+fn test_the_running_version_is_a_release_or_the_build_of_a_day() {
+  v = loft_version::LOFT_VERSION;
+  p = v.split('.');
+  assert(len(p) == 3 && len([for n in p if n as integer? == null { 1 }]) == 0, v);
+  patch = p[2] ?? "";
+  assert(patch.size() < 4 || (patch.size() == 8 && patch.starts_with(p[0] ?? "")), v);
+  assert(loft_version::floor_problem("p", ">={p[0]!}.{p[1]!}.0", v) == "", "a floor at its own month");
+  assert(loft_version::floor_problem("p", ">={(p[0]! as integer? ?? 0) + 1}.1", v) != "", "and none at next year's");
 }

@@ -281,9 +281,10 @@ wrong:* those cells, or any 2273 value moving (S3 kept them shared).  `(L-CapKee
 share-count paragraph restated as V2.
 
 *S8, what is known before it is built.*  Its failing programs are `probes/p5/copy-*.loft`, each
-with the answer it is to print: a call's answer that is the argument on one arm, a lambda that
-answers a closure it captured, `link = param`, a local displaced while its pass still calls a
-lambda over it.  D-cor-6's two shapes are in `formal/coroutines.md`.  The copy is one compiled
+with the answer it is to print, or the rule that refuses it.  Refused, each with its way out: a call's
+answer that is the argument on one arm, and a lambda that answers a closure it captured (`@C219`); a
+local displaced while its pass still calls a lambda over it (`@C218`).  What is left: `copy-d1`,
+`link = param` (loft#3403), and `copy-f3`, an answer over a closure of the pass, kept from the loop.  D-cor-6's two shapes are in `formal/coroutines.md`.  The copy is one compiled
 function per closure record, the mirror of the record's `OpDropAll`: a new record, the bytes
 copied, then a copy of the store behind each slot the drop cascade frees, the other slots shared.
 It is derived AFTER `capture_adoption` has settled which captures a record owns, since that pass
@@ -345,7 +346,8 @@ argument still takes the shared body; (b) built: the caller's copy of a named cl
 function made from the factory (`<key>@cc`).  It declines a lambda that writes a capture, answers a
 store or builds a closure, and a capture that is a view, holds a hook, a key order, a reference or a
 closure: a copy of those would be told from the original, so they wait for S9;
-(c) the chooser, for a lambda known by number; (d) the lambda's answer and the link.
+(c) the chooser, for a lambda known by number; (d) the link.  The lambda's answer is refused
+(`@C219`), and with it the callee that may hand its argument back or make its own answer.
 
 *Owed across files.*  A per-file build has no moved variant of another file's function
 (`variants::in_reach`), so `lib::lend(true, lib::made(4))()`, where `lend` may hand its argument back,

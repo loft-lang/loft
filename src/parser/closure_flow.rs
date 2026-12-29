@@ -352,7 +352,9 @@ fn carriers_of(data: &Data, function: u32) -> FxHashMap<u16, String> {
             .into_iter()
             .next()
         {
-            carriers.entry(root).or_insert(name);
+            carriers
+                .entry(root)
+                .or_insert_with(|| crate::variables::author_spelling(&name));
         }
     }
     let mut changed = true;
@@ -568,6 +570,7 @@ impl Parser {
     /// body, or by passing it on to a callee that keeps it (a fixpoint over the forwards).
     pub(crate) fn check_closure_keeps(&mut self) {
         self.check_worker_carriers();
+        self.check_given_answers();
         let checks = std::mem::take(&mut self.closure_arguments);
         if checks.is_empty() {
             return;

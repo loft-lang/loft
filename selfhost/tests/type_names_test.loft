@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What the front end asks of a type alone (@I64): the variables a value of it borrows from, read and
+// taken away in every kind of type, wrapped or not; whether it is still unresolved; and the name a
+// definition made from it is found by, which is also the name in a stored program.
+//
+// CHANNEL: the answers of each question.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_syntax/src
+use ir;
+use scope;
+use scope_fn;
+use type_key;
+use walk_view;
+
+fn borrowing() -> vector<ir::TypeT> {
+  d = [7];
+  [
+    ir::TyText { dep: d },
+    ir::TyReference { n: 3, dep: d },
+    ir::TyEnum { n: 3, is_ref: true, dep: d },
+    ir::TyVector { inner: ir::TyFloat, dep: d },
+    ir::TySorted { n: 3, keys: [], dep: d },
+    ir::TyIndex { n: 3, keys: [], dep: d },
+    ir::TyHash { n: 3, names: [], dep: d },
+    ir::TyRadix { n: 3, names: [], dep: d },
+    ir::TyTrie { n: 3, key: "k", dep: d },
+    ir::TyFunction { args: [], result: ir::TyVoid, dep: d, consts: 0 }
+  ]
+}
+
+// A borrow that is read and not reached when it is taken away leaves a local that never owns its value.
+fn test_what_a_type_borrows_is_read_and_taken_away_in_every_kind() {
+  for t in borrowing() {
+    for w in [t, ir::TyOptional { inner: t }, ir::TyRefVar { inner: t }] {
+      assert(scope_fn::depend(w) == [7], "read of {w}: {scope_fn::depend(w)}");
+      bare = scope_fn::without_deps(w);
+      assert(scope_fn::depend(bare) == [], "still there in {bare}");
+    }
+  }
+}
+
+// A name not resolved yet under a `?` is a written type, and nothing can be decided by it yet.
+fn test_a_name_not_resolved_yet_is_found_at_any_depth() {
+  stub = ir::TyUnknown { n: 7 };
+  assert(type_key::is_unknown(stub) && type_key::has_unknown(stub), "itself");
+  wrapped = ir::TyOptional { inner: stub };
+  assert(!type_key::is_unknown(wrapped) && type_key::has_unknown(wrapped), "under a `?`");
+  deep = ir::TyTuple { elems: [ir::TyBoolean, ir::TyVector { inner: wrapped, dep: [] }] };
+  assert(!type_key::is_unknown(deep) && type_key::has_unknown(deep), "in a vector in a tuple");
+  for f in [ir::TyFunction { args: [], result: wrapped, dep: [], consts: 0 }, ir::TyFunction { args: [stub], result: ir::TyVoid, dep: [], consts: 0 }, ir::TyIterator { step: stub, inner: ir::TyBoolean }, ir::TyIterator { step: ir::TyBoolean, inner: deep }] {
+    assert(type_key::has_unknown(f), "in what a function or an iterator is of: {f}");
+  }
+  assert(!type_key::has_unknown(ir::TyOptional { inner: ir::TyBoolean }), "and none where there is none");
+}
+
+fn test_a_types_key_is_spelled_one_way() {
+  for (t, name) in [
+    (ir::TyUnknown { n: 0 }, "unknown"),
+    (ir::TyNever, "never"),
+    (ir::TyKeys, "keys"),
+    (ir::TyText { dep: [7] }, "text"),
+    (ir::TyInteger { spec: ir::IntegerSpec { min: 0, max: 256 } }, "byte"),
+    (ir::TyInteger { spec: ir::IntegerSpec { min: 1, max: 99 } }, "integer(1, 99)"),
+    (ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647 } }, "integer")
+  ] {
+    assert(type_key::plain(t) == name, "`{type_key::plain(t)}`, not `{name}`");
+  }
+  assert(type_key::vector_of(ir::TyUnknown { n: 0 }, "unknown") == "vector", "of what is not known yet");
+  assert(type_key::vector_of(ir::TyText { dep: [] }, "text") == "vector<text>", "of texts");
+  got = type_key::sort_keys([ir::SortKey { name: "id", asc: true }, ir::SortKey { name: "at", asc: false }]);
+  assert(got == "[(\"id\", true), (\"at\", false)]", got);
+  got = type_key::names([ir::NameRef { name: "id" }, ir::NameRef { name: "at" }]);
+  assert(got == "[\"id\", \"at\"]", got);
+}
+
+fn test_a_node_under_its_places() {
+  inner = ir::NdInt { n: 42 };
+  place = ir::Position { file: "y.loft", line: 3, pos: 7 };
+  at = ir::NdSpan { pos: place, inner: inner };
+  for n in [inner, at, ir::NdSpan { pos: place, inner: at }] {
+    assert("{walk_view::unspan(n)}" == "{inner}", "{n}");
+  }
+}
+
+fn test_a_local_lies_on_its_own_boundary() {
+  for (t, want) in [(ir::TyText { dep: [] }, 8), (ir::TyBoolean, 1), (ir::TyCharacter, 4), (ir::TySingle, 4), (ir::TyFloat, 8), (ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647 } }, 8)] {
+    assert(scope::align(t) == want, "{t}: {scope::align(t)}, not {want}");
+  }
+}

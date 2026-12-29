@@ -10,6 +10,10 @@
 #   loft_native_bin_<pid>, loft_native_<pid>.rs   a `--native` run's artefacts; a run that ends
 #                                                  normally removes them, one killed from outside
 #                                                  cannot — removed when <pid> is DEAD
+#   loft_native_c_<pid>/, loft_shim_inc_<pid>/,    a C build's source, objects and headers, and a
+#   loft_html_<pid>/, loft_android_<pid>/          page's or an app's staging (up to 1 GB each) —
+#                                                  removed when <pid> is DEAD and nothing was
+#                                                  written there for an hour
 #   loft-c-emit-<pid>-<name>/                      a `tests/c_emit.rs` process's scratch, one per
 #                                                  test (~2.7 MB each, ~180 MB a run, never removed
 #                                                  by the test) — removed when <pid> is DEAD
@@ -61,7 +65,7 @@ while [ $# -gt 0 ]; do
     --enough-gb) enough_gb="$2"; shift;;
     --on) on="$2"; shift;;
     --deadline) deadline="$2"; shift;;
-    -h|--help) sed -n '2,43p' "$0"; exit 0;;
+    -h|--help) sed -n '2,47p' "$0"; exit 0;;
     *) dirs+=("$1");;
   esac
   shift
@@ -150,8 +154,22 @@ dead_pids() { # <dir> — prints each dead process's artefact, NUL-terminated
     printf '%s\0' "$f"
   done
 }
+# The directories one run builds in, `<family>_<pid>`: a run that ends removes its own, so one that
+# is left was killed.  An hour's grace, for the person who looks at what a killed run left.
+dead_run_dirs() { # <dir>
+  local f pid
+  while IFS= read -r -d '' f; do
+    pid=${f##*_}
+    case "$pid" in ''|*[!0-9]*) continue;; esac
+    is_live "$pid" || printf '%s\0' "$f"
+  done < <(find "$1" -mindepth 1 -maxdepth 1 -type d \( -name 'loft_native_c_[0-9]*' \
+             -o -name 'loft_shim_inc_[0-9]*' -o -name 'loft_html_[0-9]*' -o -name 'loft_android_[0-9]*' \) \
+             -mmin +60 -print0 2>/dev/null)
+}
 for d in "${dirs[@]}"; do
   [ -d "$d" ] || continue
+  done_yet && break
+  remove_all < <(dead_run_dirs "$d")
   done_yet && break
   remove_all < <(dead_pids "$d"; for c in "$d"/loft_native_cache_*; do [ -d "$c" ] && dead_pids "$c"; done)
   # 2. aged scratch of loft's families

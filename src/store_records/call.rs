@@ -109,7 +109,9 @@ impl Run<'_> {
             return false;
         }
         let Some(rec) = Self::first_var(gargs, 0) else {
-            return false;
+            return gargs
+                .first()
+                .is_some_and(|place| self.free_field_capture(place, args.get(1), name, st));
         };
         if !Self::is_record(st, rec) {
             return false;
@@ -150,6 +152,53 @@ impl Run<'_> {
                     info.alts.clear();
                 } else {
                     info.status |= ENDED;
+                }
+            }
+        }
+        true
+    }
+
+    /// `@FR-L-CapOwn` — a capture freed through the struct whose fn field holds the closure
+    /// (`OpFreeRefIfDistinct(OpGetDbRef(OpRefFromChildRec(OpGetField(h, …)), off), w)`, ahead of a
+    /// second write of the field): what the field's record took over ends here, where the witness
+    /// cannot name it.  Read as no free, the field's next record would give the store back to the
+    /// frame, live.  `LOFT_RECORDS_NO_FIELD_CAPTURE_FREE=1` reads it so.
+    fn free_field_capture(
+        &mut self,
+        place: &Value,
+        witness: Option<&Value>,
+        name: &str,
+        st: &mut State,
+    ) -> bool {
+        let Some((host, field, _)) = self.hosted_place(place, "OpRefFromChildRec") else {
+            return false;
+        };
+        if !super::field_capture_free() {
+            return false;
+        }
+        let named = witness
+            .and_then(|a| Self::named_var(st, a))
+            .map(|w| Self::pts(st, w))
+            .unwrap_or_default();
+        let records: Vec<u16> = self
+            .hosted_in
+            .iter()
+            .filter(|(_, at)| **at == (host, field))
+            .map(|(r, _)| *r)
+            .collect();
+        let label = format!("{name}({})", self.var_name(host));
+        for r in records {
+            let held = st.field_captures.get(&r).cloned().unwrap_or_default();
+            for k in Self::stores_of(&held) {
+                if named.contains(&Pt::Store(k)) {
+                    continue;
+                }
+                if let Some(info) = st.stores.get_mut(&k)
+                    && info.has(HANDED)
+                    && info.captured_by.contains(&r)
+                {
+                    info.status = (info.status & !HANDED) | ENDED;
+                    self.sites[k.site as usize].ends.insert(label.clone());
                 }
             }
         }
@@ -1121,6 +1170,11 @@ impl Run<'_> {
             if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some()) {
                 named.retain(|p| !matches!(p, Pt::Store(k) if self.borrowed_by(new, *k)));
             }
+            // …and one `old` reaches that way is no record of `old`'s: `b = wrap(f)` stands beside
+            // `f` as a closure of its own.  `LOFT_RECORDS_NO_TAKER_GONE=1` reads the two as one.
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TAKER_GONE").is_some()) {
+                named.retain(|p| !matches!(p, Pt::Store(k) if self.fn_borrows(old, *k)));
+            }
             let mut s = st;
             // `old` may also be null on some path: a null fn-ref releases nothing, so standing it
             // down there changes nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
@@ -1696,7 +1750,7 @@ impl Run<'_> {
                         v != f
                             && p.contains(&Pt::Store(*k))
                             // A factory's answer borrows the record; it is no holder of it.
-                            && !self.fn_borrowed.get(&v).is_some_and(|b| b.contains(k))
+                            && !self.fn_borrows(v, *k)
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
                                 || !(super::decide::is_record_name(function.label(v))
@@ -2561,7 +2615,7 @@ impl Run<'_> {
                 let site = self.site(node, Origin::Call(d));
                 let k = Self::fresh(&mut s, site);
                 let mut pts: Pts = [Pt::Store(k)].into();
-                if matches!(args.get(2).map(Value::unspan), Some(Value::Int(1))) {
+                if matches!(args.get(2).map(Value::unspan), Some(Value::Int(c)) if c & 1 != 0) {
                     pts.insert(Pt::Null);
                     s.tagged.insert(k);
                 }

@@ -8,6 +8,8 @@
 // - `--native-esp [dir]` (an ESP-IDF app for the Tanmatsu: `lil_esp`)
 // - `--native-android [out.apk]` (Android NDK `aarch64-linux-android` cross-compile)
 
+use c_args;
+use file_name;
 use process;
 use ir;
 use per_file;
@@ -24,7 +26,7 @@ fn default_target_out(file_name: text, ext: text) -> text {
   d = file_name.dir();
   at = if d == "" { ".loft" } else { "{d}/.loft" };
   _ = mkdir_all(at);
-  "{at}/{lil_c_driver::file_stem(file_name)}.{ext}"
+  "{at}/{file_name::file_stem(file_name)}.{ext}"
 }
 
 // What a wasm module is built from, and how.
@@ -74,14 +76,14 @@ fn write_c(std: ir::Bundle, q: Ask, target: integer, out_c: text, sources: &vect
 // `--native-wasm [out.wasm]`: a module a WASI host runs.
 pub fn build_native_wasm(std: ir::Bundle, q: Ask) -> integer {
   out = if q.out != "" { q.out } else { default_target_out(q.file_name, "wasm") };
-  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.wasm.c";
+  c_file = "{lil_c_driver::build_c_path(q.file_name)}.wasm.c";
   sources: vector<text> = [];
   rc = write_c(std, q, ir::WASM, c_file, sources);
   if rc != 0 {
     return rc;
   }
   if out.dir() != "" { _ = mkdir_all(out.dir()); }
-  shims = lil_c_driver::linked_sources(lil_c_driver::linked(file(c_file).content() ?? ""));
+  shims = c_args::linked_sources(c_args::linked(file(c_file).content() ?? ""));
   why = lil_wasm::build(lil_wasm::toolchain(), c_file, out, shims, q.rt_dir, lil_wasm::Asked { page: false, threads: "", ship: q.ship, names: q.names });
   if !kept_c() { _ = delete(c_file); }
   if why != "" { told(why) } else { 0 }
@@ -96,7 +98,7 @@ pub fn build_html_page(std: ir::Bundle, q: Ask, has_debug: boolean) -> integer {
     return 2;
   }
   out = if q.out != "" { q.out } else { default_target_out(q.file_name, "html") };
-  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.html.c";
+  c_file = "{lil_c_driver::build_c_path(q.file_name)}.html.c";
   sources: vector<text> = [];
   rc = write_c(std, q, ir::PAGE, c_file, sources);
   if rc != 0 {
@@ -140,7 +142,7 @@ fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>)
   }
   asked = lil_wasm::Asked { page: true, threads: threads, ship: q.ship, names: q.names };
   made = "{c_file}.wasm";
-  why = lil_wasm::build(tc, c_file, made, lil_c_driver::linked_sources(lil_c_driver::linked(c)), q.rt_dir, asked);
+  why = lil_wasm::build(tc, c_file, made, c_args::linked_sources(c_args::linked(c)), q.rt_dir, asked);
   if why != "" {
     return told(why);
   }
@@ -153,7 +155,7 @@ fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>)
   if q.names && lil_wasm::named_functions(module) == 0 {
     eprintln("loft: --names was requested but the emitted wasm carries no name section, so a browser backtrace will still show bare frame indices.\n  This needs a binaryen that honours `-g` (`wasm-opt --version`); without one, build without --names and bisect by hand.");
   }
-  p = lil_html::Page { title: lil_c_driver::file_stem(q.file_name), dir: dir, rt_dir: q.rt_dir, ship: q.ship, fonts: fonts, files: files, scripts: declared.scripts, host_provided: q.host_provided };
+  p = lil_html::Page { title: file_name::file_stem(q.file_name), dir: dir, rt_dir: q.rt_dir, ship: q.ship, fonts: fonts, files: files, scripts: declared.scripts, host_provided: q.host_provided };
   notes: vector<text> = [];
   html = lil_html::page(p, module, why, notes);
   if why != "" {
@@ -171,7 +173,7 @@ fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>)
 // `--native-esp [dir]`: an app for the Tanmatsu, in an ESP-IDF project of its own.
 pub fn build_native_esp(std: ir::Bundle, q: Ask) -> integer {
   out = if q.out != "" { q.out } else { default_target_out(q.file_name, "esp") };
-  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.esp.c";
+  c_file = "{lil_c_driver::build_c_path(q.file_name)}.esp.c";
   sources: vector<text> = [];
   rc = write_c(std, q, ir::DEVICE, c_file, sources);
   if rc != 0 {
@@ -181,7 +183,7 @@ pub fn build_native_esp(std: ir::Bundle, q: Ask) -> integer {
   _ = delete(c_file);
   dir = q.file_name.dir();
   app = lil_esp::App {
-    c: c, shims: lil_c_driver::linked_sources(lil_c_driver::linked(c)), dir: if dir == "" { "." } else { dir },
+    c: c, shims: c_args::linked_sources(c_args::linked(c)), dir: if dir == "" { "." } else { dir },
     assets: q.assets, ship: q.ship, rt_dir: q.rt_dir
   };
   why = "";
@@ -202,7 +204,7 @@ pub fn build_native_android(std: ir::Bundle, q: Ask) -> integer {
     return told(why);
   }
   out = if q.out != "" { q.out } else { default_target_out(q.file_name, "apk") };
-  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.android.c";
+  c_file = "{lil_c_driver::build_c_path(q.file_name)}.android.c";
   sources: vector<text> = [];
   rc = write_c(std, q, ir::HOST, c_file, sources);
   if rc != 0 {

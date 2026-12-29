@@ -1117,7 +1117,8 @@ impl Parser {
 
     /// The files reachable from `f` (library `id`) through the headers in `dir` that the
     /// program has not loaded, `f` first: each by the name the first header to reach it uses,
-    /// with its header or why it has none fit to place, and the files it uses among them.
+    /// with its header or why it has none fit to place, and the files it uses or reaches
+    /// among them.
     #[cfg(feature = "mmap")]
     fn reachable_headers(&self, dir: &str, id: &str, f: &str) -> Vec<HeaderNode> {
         let std_dir = self.data.source_roots(None).std_dir;
@@ -1147,6 +1148,16 @@ impl Parser {
                     }
                 }
             }
+            // A file it reaches without using is placed with it: its declarations name that
+            // file's (`S` lists a method another file declares), and so do its bodies, were it
+            // parsed instead.
+            if let Ok(h) = &header {
+                for (reached, reached_file) in &h.reaches {
+                    if self.source_loaded_from(reached_file).is_none() {
+                        todo.push((reached.clone(), reached_file.clone()));
+                    }
+                }
+            }
             nodes.push(HeaderNode {
                 id: lib,
                 file,
@@ -1159,6 +1170,7 @@ impl Parser {
                 n.uses = h
                     .uses
                     .iter()
+                    .chain(&h.reaches)
                     .filter_map(|(_, uf)| {
                         at.get(&crate::file_access::plain_canonical_str(uf))
                             .copied()

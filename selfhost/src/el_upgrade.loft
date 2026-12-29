@@ -17,12 +17,19 @@ use el_expressions;
 use el_ex_base;
 use el_ex_into;
 use el_types;
+use el_read_ahead;
 use upgrade_names;
 
 pub fn synth_upgrade_drain(e: el::El) {
+  // A default whose value the first pass could not read yet (`P.parse(…)`) was laid out as a
+  // field with none.
+  for c in computed_defaults(e) {
+    mark_computed(e, c);
+  }
+  el_read_ahead::read_ahead(e);
   loads: vector<integer> = [];
   for d in e.b.data.definitions {
-    if d.def_type == el::DT_FUNCTION && upgrade_names::is_loader(d.name) {
+    if d.def_type == el::DT_FUNCTION && upgrade_names::is_loader(d) {
       loads += [d#index];
     }
   }
@@ -30,12 +37,7 @@ pub fn synth_upgrade_drain(e: el::El) {
     return;
   }
   drain = el::made_nr(e, "n___upgrade_drain");
-  callers: vector<integer> = [];
-  for d in e.b.data.definitions {
-    if d#index != drain && calls_unwrapped(d.code[0] ?? ir::NdNull, loads, drain) {
-      callers += [d#index];
-    }
-  }
+  callers = callers_of(e, loads, drain);
   if len(callers) == 0 && !e.placed.loads_elsewhere {
     return;
   }
@@ -46,12 +48,69 @@ pub fn synth_upgrade_drain(e: el::El) {
       synth_upgrade_routine(e, r);
       e.b.upgrade_types += [el::def(e, r.item).known_type, el::def(e, r.old).known_type, el::def(e, r.version).known_type];
     }
+    // A default may itself read a text or load a store.
+    el_read_ahead::read_ahead(e);
     drain = drain_fn(e);
+    callers = callers_of(e, loads, drain);
   }
   register = el::made_nr(e, "n___upgrade_register");
   if register < 0 { register = register_fn(e); }
   for c in callers {
     e.b.data.definitions[c].code = [wrap(e.b.data.definitions[c].code[0] ?? ir::NdNull, loads, drain, register)];
+  }
+}
+
+fn callers_of(e: el::El, loads: vector<integer>, drain: integer) -> vector<integer> {
+  [for d in e.b.data.definitions if d#index != drain && calls_unwrapped(d.code[0] ?? ir::NdNull, loads, drain) { d#index }]
+}
+
+// A field whose declared default the program computes.
+struct Computed {
+  owner: integer,
+  attr: integer
+}
+
+// `has_upgrade_fills`: a struct, or a variant with fields of an enum the program declares.
+fn has_upgrade_fills(e: el::El, d: integer) -> boolean {
+  def = &e.b.data.definitions[d]!;
+  if def.def_type == el::DT_STRUCT {
+    !starts_with(def.name, "__")
+  } else {
+    def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 && !starts_with(e.b.data.definitions[def.parent]!.name, "__")
+  }
+}
+
+// `Parser::computed_defaults`: a stored field whose declared default is neither absent, a
+// constant, nor a literal (`fold_declared_default`).  An instance whose arguments still name a
+// type variable is never a record a store holds.
+fn computed_defaults(e: el::El) -> vector<Computed> {
+  out: vector<Computed> = [];
+  for d in e.b.data.definitions {
+    if !has_upgrade_fills(e, d#index) || d.known_type == el::NO_TYPE || el_types::is_open_instance(e, d#index) {
+      continue;
+    }
+    for a in d.attributes {
+      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_schema::fold_declared_default(e, a.value[0]!) == null {
+        out += [Computed { owner: d#index, attr: a#index }];
+      }
+    }
+  }
+  out
+}
+
+// `Stores::set_field_computed`.
+fn mark_computed(e: el::El, c: Computed) {
+  kt = e.b.data.definitions[c.owner]!.known_type;
+  if kt < 0 || kt >= len(e.b.types) {
+    return;
+  }
+  name = e.b.data.definitions[c.owner]!.attributes[c.attr]!.name;
+  fs = el_schema::struct_fields(e, kt);
+  for f in fs {
+    if f.name == name {
+      el_schema::set_field_computed(e, kt, f#index);
+      return;
+    }
   }
 }
 
@@ -132,24 +191,6 @@ fn wrap(n: ir::Node, loads: vector<integer>, drain: integer, register: integer) 
 
 fn wrap_list(l: vector<ir::Node>, loads: vector<integer>, drain: integer, register: integer) -> vector<ir::Node> {
   [for x in l { wrap(x, loads, drain, register) }]
-}
-
-// `synth_upgrade_fills`' selection: a stored field of a program struct whose declared default is
-// neither absent, a constant, nor a literal (`fold_declared_default`).  An instance whose
-// arguments still name a type variable is never a record a store holds.
-fn needs_fills(e: el::El) -> boolean {
-  for d in e.b.data.definitions {
-    if d.def_type != el::DT_STRUCT || d.known_type == el::NO_TYPE || starts_with(d.name, "__")
-       || el_types::is_open_instance(e, d#index) {
-      continue;
-    }
-    for a in d.attributes {
-      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_schema::fold_declared_default(e, a.value[0]!) == null {
-        return true;
-      }
-    }
-  }
-  false
 }
 
 // One `upgrade` routine: `fn upgrade(from: Release, old: O, item: T)`, its definition and its structs'.
@@ -255,27 +296,13 @@ fn finish(e: el::El, f_nr: integer, vars: el_vars::Vars, body: vector<ir::Node>,
 }
 
 fn synth_upgrade_fills(e: el::El) {
-  todo_d: vector<integer> = [];
-  todo_a: vector<integer> = [];
-  for d in e.b.data.definitions {
-    if d.def_type != el::DT_STRUCT || d.known_type == el::NO_TYPE || starts_with(d.name, "__")
-       || el_types::is_open_instance(e, d#index) {
-      continue;
-    }
-    for a in d.attributes {
-      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_schema::fold_declared_default(e, a.value[0]!) == null {
-        todo_d += [d#index];
-        todo_a += [a#index];
-      }
-    }
-  }
-  for td in todo_d {
-    synth_upgrade_fill(e, td, todo_a[td#index]!);
+  for c in computed_defaults(e) {
+    synth_upgrade_fill(e, c.owner, c.attr);
   }
 }
 
 fn synth_upgrade_fill(e: el::El, d_nr: integer, a_nr: integer) {
-  name = upgrade_names::fill_name(el::def(e, d_nr), a_nr);
+  name = upgrade_names::fill_name(e.b, d_nr, a_nr);
   key = "n_{name}";
   if el::def_nr(e, key) >= 0 {
     return;
@@ -318,18 +345,19 @@ fn drain_fn(e: el::El) -> integer {
   fill_defs: vector<integer> = [];
   for d in e.b.data.definitions {
     kt = d.known_type;
-    if d.def_type != el::DT_STRUCT || kt == el::NO_TYPE || kt < 0 || kt >= len(e.b.types) {
+    if !has_upgrade_fills(e, d#index) || kt == el::NO_TYPE || kt < 0 || kt >= len(e.b.types) {
       continue;
     }
     fields: vector<ir::DbField> = match e.b.types[kt]!.parts[0] ?? ir::PtBase {
       PtStruct { fields: fs } => fs,
+      PtEnumValue { value: _, fields: fs } => fs,
       _ => []
     };
     if len(fields) == 0 {
       continue;
     }
     for a in d.attributes {
-      fill = el::def_nr(e, "n_{upgrade_names::fill_name(el::def(e, d#index), a#index)}");
+      fill = el::def_nr(e, "n_{upgrade_names::fill_name(e.b, d#index, a#index)}");
       if fill < 0 {
         continue;
       }

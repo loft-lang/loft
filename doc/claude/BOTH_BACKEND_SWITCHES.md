@@ -79,6 +79,17 @@ field (`x = pick(g.b, i)`): the local's end then releases by identity against `g
 is not the record's, and frees the record `x` borrowed.  With it on, such a bind keeps its copy
 (`use_analysis::in_store_of`).  A correctness switch, the cure the store records' checker is
 held to.
+**`LOFT_NO_TUPLE_HELD_ONCE=1`** (`@FR-E-Once`, parse time, BOTH backends) reads each member of a
+tuple out of an evaluation of its own: `m = made(4).t` calls `made` for every member.
+**`LOFT_NO_WRITTEN_TUPLE_MEMBER=1`** (`@FR-T-Record`, parse time, BOTH backends) keeps the record
+type of a tuple a call answers where it is a member of a tuple or an item of a list no type is
+declared for: `[mk(1), (L { n: 2 }, 5)]` is refused.
+**`LOFT_NO_TUPLE_CHOICE_COPY=1`** (`@FR-B-Copy`, parse time, BOTH backends) binds the tuple a branch,
+a block, a `!` or a `??` answers as it is, its members shared with the place an arm names.
+**`LOFT_NO_REBOUND_TUPLE_OWNS=1`**, **`LOFT_NO_BLOCK_TUPLE_MINT=1`** (`@FR-O-Owner`,
+`@FR-H-FreeTwice`, scope pass, BOTH backends): the first types a tuple every bind mints by its last
+bind's work-ref (a leak), the second reads no literal behind a block (a second release).
+
 **`LOFT_NO_REBIND_DETACH=1`** (`@FR-O-Detach`, parse time, BOTH backends) re-initialises a
 record literal's construction temporary in place again when the literal rebinds a local that
 views (`x = v[i]` before it, `x = S { …, f: x }` in a loop the local was bound outside of) —

@@ -769,6 +769,12 @@ fn c_ptype_set(tp: integer, kind: integer, size: integer, elem: integer, mn: int
 #c "loft_crt_ptype_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t)"
 fn c_ptype_prefill(tp: integer, img: vector<u8>);
 #c "loft_crt_ptype_prefill" "void(int64_t, const uint8_t*, int64_t)"
+fn c_type_functions(tp: integer, nrs: vector<integer>);
+#c "loft_crt_type_functions" "void(int64_t, const int64_t*, int64_t)"
+fn c_type_function_name(tp: integer, k: integer, name: text, nlen: integer);
+#c "loft_crt_type_function_name" "void(int64_t, int64_t, const char*, int64_t)"
+fn c_ptype_owes(tp: integer);
+#c "loft_crt_ptype_owes" "void(int64_t)"
 fn c_ptype_enum(tp: integer, vt: vector<integer>, dflt: integer);
 #c "loft_crt_ptype_enum" "void(int64_t, const int64_t*, int64_t, int64_t)"
 fn c_ptype_vname(tp: integer, k: integer, name: text, nlen: integer);
@@ -781,6 +787,8 @@ fn c_pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer, g
 #c "loft_crt_pfield_group" "void(int64_t, int64_t, const int64_t*, int64_t, int64_t, int64_t, int64_t)"
 fn c_record_from_text(out: vector<integer>, text: text, len: integer, tp: integer, checked: integer) -> integer;
 #c "loft_crt_record_from_text" "int64_t(int64_t*, int64_t, const char*, int64_t, int64_t, int64_t)"
+fn c_take_parsed(out: vector<integer>) -> integer;
+#c "loft_crt_take_parsed" "int64_t(int64_t*, int64_t)"
 fn c_json_layout(v: vector<integer>);
 #c "loft_crt_json_layout" "void(const int64_t*, int64_t)"
 fn c_json_parse(out: vector<integer>, raw: text, len: integer) -> integer;
@@ -1530,6 +1538,21 @@ pub fn ptype_prefill(tp: integer, img: vector<u8>) {
   c_ptype_prefill(tp, img);
 }
 
+// The functions a text can name in a slot of type `tp` (`@FR-D-Function`), by their numbers; each
+// is named after by `type_function_name`.
+pub fn type_functions(tp: integer, nrs: vector<integer>) {
+  c_type_functions(tp, nrs);
+}
+
+pub fn type_function_name(tp: integer, k: integer, name: text) {
+  c_type_function_name(tp, k, name, name.size());
+}
+
+// The row's type can hold a field with a computed default, which a read of it owes the drain.
+pub fn ptype_owes(tp: integer) {
+  c_ptype_owes(tp);
+}
+
 // An enum row's variants: their record types, and their names by value from 1; `dflt` is the tag
 // it defaults to.
 pub fn ptype_enum(tp: integer, vt: vector<integer>, names: vector<text>, dflt: integer) {
@@ -1554,6 +1577,11 @@ pub fn pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer,
 // `t as vector<T>` / a record read from text as type `tp`: its reference in `out`.
 pub fn record_from_text(out: vector<integer>, t: text, tp: integer, checked: boolean) {
   c_record_from_text(out, t, t.size(), tp, if checked { 1 } else { 0 });
+}
+
+// The record the last read ahead of its cast made, in `out` (`Stores::take_parsed`).
+pub fn take_parsed(out: vector<integer>) {
+  c_take_parsed(out);
 }
 
 // The JsonValue tree's layout: sizes and field positions of the stdlib's JsonValue types.
@@ -3082,6 +3110,12 @@ pub fn coro_stage_rem(c_rec: integer, ckind: integer, tp: integer, cs: integer, 
 fn c_test_arm(on: boolean);
 #c "loft_crt_test_arm" "void(int64_t)"
 
+fn c_fault_at() -> integer;
+#c "loft_crt_fault_at" "int64_t(void)"
+
+// The address `test_faulted` reads, for a loop that asks at every turn (`peek_i32`).
+pub fn fault_at() -> integer { c_fault_at() }
+
 fn c_test_faulted_now() -> integer;
 #c "loft_crt_test_faulted_now" "int64_t(void)"
 
@@ -3179,6 +3213,27 @@ pub fn foreground(words: vector<text>, ms: integer = 0) -> integer {
   c_foreground(all, all.size(), ms)
 }
 
+fn c_crash_arm(path: text, plen: integer);
+#c "loft_crt_crash_arm" "void(const char*, int64_t)"
+fn c_crash_end(said: text, slen: integer);
+#c "loft_crt_crash_end" "void(const char*, int64_t)"
+
+// Report the signal that ends this program from now on, in the file `path` too unless that is "".
+pub fn crash_arm(path: text) { c_crash_arm(path, path.size()); }
+
+// End a program that got such a signal in a C function (`c_call` left -2), with `said` in its report.
+pub fn crash_end(said: text) { c_crash_end(said, said.size()); }
+
+fn c_errors_to(path: text, plen: integer) -> integer;
+#c "loft_crt_errors_to" "int64_t(const char*, int64_t)"
+
+// What this program and those it starts write to the error stream goes to the file `path` until
+// `errors_back`; false where it cannot.
+pub fn errors_to(path: text) -> boolean { c_errors_to(path, path.size()) != 0 }
+
+pub fn errors_back();
+#c "loft_crt_errors_back" "void(void)"
+
 fn c_error_is_terminal() -> integer;
 #c "loft_crt_error_is_terminal" "int64_t(void)"
 
@@ -3191,8 +3246,19 @@ pub fn input_byte() -> integer;
 fn c_input_waiting() -> integer;
 #c "loft_crt_input_waiting" "int64_t(void)"
 
-// Is there input to be read, or its end, without a wait?  (On Windows: when it is a pipe.)
+// Is there input to be read, or its end, without a wait?
 pub fn input_waiting() -> boolean { c_input_waiting() != 0 }
+
+fn c_watch_interrupt(on: integer);
+#c "loft_crt_watch_interrupt" "void(int64_t)"
+
+// Catch Ctrl-C / Ctrl-Break at an interactive console so a running debugged program pauses cleanly.
+pub fn watch_interrupt(on: boolean) { c_watch_interrupt(if on { 1 } else { 0 }); }
+
+fn c_take_interrupt() -> integer;
+#c "loft_crt_take_interrupt" "int64_t(void)"
+
+pub fn take_interrupt() -> boolean { c_take_interrupt() != 0 }
 
 fn c_hold_output() -> integer;
 #c "loft_crt_hold_output" "int64_t(void)"
@@ -3220,33 +3286,72 @@ fn c_tell_past(t: text, n: integer);
 // Written to the output itself, past what holds it back.
 pub fn tell_past(t: text) { c_tell_past(t, t.size()); }
 
-pub const NOT_KEPT = 0;
-pub const GOES_ON = 1;
-pub const CAME_BACK = 2;
+// ── Differential reverse-stepping (@PLN254 Part 13.11a) ──
 
-// Keep this moment of the whole program, the last `most` of them: `GOES_ON`; and `CAME_BACK` when it is
-// stepped back to, with what that told in `woken`.  `NOT_KEPT` where it cannot be: on Windows, and
-// while a store lies in a mapped file.
-pub fn keep_moment(most: integer) -> integer;
-#c "loft_crt_keep_moment" "int64_t(int64_t)"
+fn c_rev_subject(on: integer) -> integer;
+#c "loft_crt_rev_subject" "int64_t(int64_t)"
 
-fn c_step_back(t: text, n: integer) -> integer;
-#c "loft_crt_step_back" "int64_t(const char*, int64_t)"
+pub fn rev_subject(on: boolean) -> boolean { c_rev_subject(if on { 1 } else { 0 }) != 0 }
 
-// Everything as it was at the last moment kept, which is told `t`.  This comes back only where there is
-// none.
-pub fn step_back(t: text) { _ = c_step_back("{t}\n", t.size() + 1); }
+fn c_rev_mark_store(nr: integer, is_subject: integer);
+#c "loft_crt_rev_mark_store" "void(int64_t, int64_t)"
 
-fn c_woken(out: vector<u8>) -> integer;
-#c "loft_crt_woken" "int64_t(char*, int64_t)"
+pub fn rev_mark_store(nr: integer, is_subject: boolean) {
+  c_rev_mark_store(nr, if is_subject { 1 } else { 0 });
+}
 
-pub fn woken() -> text {
+pub fn rev_dirty_pause();
+#c "loft_crt_rev_dirty_pause" "void(void)"
+
+pub fn rev_clear();
+#c "loft_crt_rev_clear" "void(void)"
+
+pub fn rev_reset_session();
+#c "loft_crt_rev_reset_session" "void(void)"
+
+pub fn rev_begin_moment(max_steps: integer) -> integer;
+#c "loft_crt_rev_begin_moment" "int64_t(int64_t)"
+
+pub fn rev_abort_moment();
+#c "loft_crt_rev_abort_moment" "void(void)"
+
+pub fn rev_commit_moment() -> integer;
+#c "loft_crt_rev_commit_moment" "int64_t(void)"
+
+pub fn rev_step_back(stk_store: integer, restored_sp: integer) -> integer;
+#c "loft_crt_rev_step_back" "int64_t(int64_t, int64_t)"
+
+pub fn rev_reloc_count() -> integer;
+#c "loft_crt_rev_reloc_count" "int64_t(void)"
+
+fn c_rev_patch_owned(owned: vector<integer>);
+#c "loft_crt_rev_patch_owned" "void(int64_t*, int64_t)"
+
+pub fn rev_patch_owned(owned: vector<integer>) { c_rev_patch_owned(owned); }
+
+fn c_rev_patch_bytes(bytes: vector<u8>, at: integer, kind: integer);
+#c "loft_crt_rev_patch_bytes" "void(uint8_t*, int64_t, int64_t, int64_t)"
+
+pub fn rev_patch_bytes(bytes: vector<u8>, at: integer, kind: integer) {
+  c_rev_patch_bytes(bytes, at, kind);
+}
+
+pub fn rev_ring_bytes() -> integer;
+#c "loft_crt_rev_ring_bytes" "int64_t(void)"
+
+pub fn rev_ring_len() -> integer;
+#c "loft_crt_rev_ring_len" "int64_t(void)"
+
+fn c_rev_subject_snapshot(out: vector<u8>, stk_store: integer, sp: integer) -> integer;
+#c "loft_crt_rev_subject_snapshot" "int64_t(char*, int64_t, int64_t, int64_t)"
+
+pub fn rev_subject_snapshot(stk_store: integer, sp: integer) -> vector<u8> {
   none: vector<u8> = [];
-  n = c_woken(none);
-  if n <= 1 { return ""; }
+  n = c_rev_subject_snapshot(none, stk_store, sp);
+  if n <= 0 { return []; }
   buf = room(n);
-  _ = c_woken(buf);
-  text_from_byte_range(buf, 0, n - 1)
+  got = c_rev_subject_snapshot(buf, stk_store, sp);
+  if got < n { buf[0..got] } else { buf }
 }
 
 // The columns of the terminal this program is typed at; 0 when it is not typed at one.
@@ -3311,6 +3416,23 @@ fn c_close_file(path: text, plen: integer) -> integer;
 pub fn own_file(path: text) -> boolean {
   c_own_file(path, path.size()) != 0
 }
+
+fn c_loads(lib: text, llen: integer) -> integer;
+#c "loft_crt_loads" "int64_t(const char*, int64_t)"
+
+// Is the system's library `lib` there to be loaded?
+pub fn loads(lib: text) -> boolean { c_loads(lib, lib.size()) != 0 }
+
+fn c_own_pid() -> integer;
+#c "loft_crt_own_pid" "int64_t()"
+fn c_pid_alive(pid: integer) -> integer;
+#c "loft_crt_pid_alive" "int64_t(int64_t)"
+
+// The process this is.
+pub fn own_pid() -> integer { c_own_pid() }
+
+// Does process `pid` run?  A number that is no process id names none.
+pub fn pid_alive(pid: integer) -> boolean { c_pid_alive(pid) != 0 }
 
 // Close `path` to everybody else.
 pub fn close_file(path: text) -> boolean {
@@ -3404,6 +3526,21 @@ pub fn real_path(path: text) -> text {
   text_from_byte_range(buf, 0, c_real_path(path, path.size(), buf))
 }
 
+fn c_private_temp(out: vector<u8>) -> integer;
+#c "loft_crt_private_temp" "int64_t(char*)"
+
+// This user's own directory under the temporary directory, which no other user can write in.
+pub fn private_temp() -> text {
+  buf = room(4096);
+  text_from_byte_range(buf, 0, c_private_temp(buf))
+}
+
+fn c_takes_files(path: text, plen: integer) -> integer;
+#c "loft_crt_takes_files" "int64_t(const char*, int64_t)"
+
+// May this user put a file in the directory `path`?
+pub fn takes_files(path: text) -> boolean { c_takes_files(path, path.size()) != 0 }
+
 fn c_touch(path: text, plen: integer);
 #c "loft_crt_touch" "void(const char*, int64_t)"
 
@@ -3491,4 +3628,41 @@ pub fn text_tl_reset() {
 
 pub fn text_tl_summary() {
   c_text_tl_summary();
+}
+
+fn c_op_census_arm(on: integer);
+#c "loft_crt_op_census_arm" "void(int64_t)"
+
+fn c_op_moved_total() -> integer;
+#c "loft_crt_op_moved_total" "int64_t()"
+
+fn c_op_moved_take(out: vector<integer>);
+#c "loft_crt_op_moved_take" "void(int64_t*, int64_t)"
+
+fn c_net_profile_report();
+#c "loft_crt_net_profile_report" "void()"
+
+fn c_net_profile_record(site: text, slen: integer, dur_us: integer, outcome: integer, budget_us: integer, bytes: integer);
+#c "loft_crt_net_profile_record" "void(const char*, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+pub fn op_census_arm(on: boolean) {
+  c_op_census_arm(if on { 1 } else { 0 });
+}
+
+pub fn op_moved_total() -> integer {
+  c_op_moved_total()
+}
+
+pub fn op_moved_take() -> vector<integer> {
+  out = [0, 0, 0];
+  c_op_moved_take(out);
+  out
+}
+
+pub fn net_profile_report() {
+  c_net_profile_report();
+}
+
+pub fn net_profile_record(site: text, dur_us: integer, outcome: integer, budget_us: integer, bytes: integer) {
+  c_net_profile_record(site, site.size(), dur_us, outcome, budget_us, bytes);
 }

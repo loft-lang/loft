@@ -41,21 +41,47 @@ pub const IMAGES = 16;
 
 fn is_key(t: text) -> boolean { t.size() == 16 && len([for c in t if !"0123456789abcdef".contains("{c}") { 1 }]) == 0 }
 
+// How long what a run keeps lies unused before it goes (`LOFT_CACHE_TTL_HOURS`, a day), in seconds, and how
+// many bytes of it there may be (`LOFT_CACHE_MAX_MB`, 512).  A value that is no number is not one.
+fn idle_most() -> integer { asked("LOFT_CACHE_TTL_HOURS", 24, 3600) }
+fn bytes_most() -> integer { asked("LOFT_CACHE_MAX_MB", 512, 1048576) }
+
+fn asked(name: text, usual: integer, unit: integer) -> integer {
+  given = (env_variable(name) ?? "").trim() as integer? ?? -1;
+  if given >= 0 && given < 1000000000 { given * unit } else { usual * unit }
+}
+
+// The key in `<front><key><end>`, "" for a name of another shape.
+fn key_in(n: text, front: text, end: text) -> text {
+  if !n.starts_with(front) || !n.ends_with(end) || n.size() != front.size() + 16 + end.size() { return ""; }
+  k = n[front.size()..front.size() + 16];
+  if is_key(k) { k } else { "" }
+}
+
 // Leave of the files `<front><key><end>` in `dir` the `most` used last; those in `spared`, by name, always
-// stay.  What goes takes the file of its name with `.dschema` behind it along.  Any other name is not loft's to
-// remove.
-pub fn bound(dir: text, front: text, end: text, most: integer, spared: const vector<text>) {
+// stay.  Where they are what a run keeps (`runs`), one that lay unused too long goes too, and the least used
+// until the rest fits.  What goes takes the file of its name with `.dschema` behind it along, and such a file
+// alone goes as well.  Any other name is not loft's to remove.
+pub fn bound(dir: text, front: text, end: text, most: integer, runs: boolean, spared: const vector<text>) {
   used: vector<text> = [];
-  for n in list_dir(dir) ?? [] {
-    if n.starts_with(front) && n.ends_with(end) && n.size() == front.size() + 16 + end.size() && is_key(n[front.size()..front.size() + 16]) && !spared.contains(n) {
-      used += ["{mtime("{dir}/{n}"):012}{n}"];
+  bytes = 0;
+  all = list_dir(dir) ?? [];
+  for n in all {
+    if key_in(n, front, end) != "" {
+      bytes += file("{dir}/{n}").size ?? 0;
+      if !spared.contains(n) { used += ["{mtime("{dir}/{n}"):012}{n}"]; }
+    } else if key_in(n, front, "{end}.dschema") != "" && !exists("{dir}/{n[..n.size() - 8]}") {
+      _ = delete("{dir}/{n}");
     }
   }
   over = len(used) - max(most - len(spared), 0);
-  if over <= 0 { return; }
+  since = now() / 1000 - idle_most();
   used.sort();
-  for n in used[0..over] {
-    _ = delete("{dir}/{n[12..n.size()]}");
-    _ = delete("{dir}/{n[12..n.size()]}.dschema");
+  for u in used {
+    n = u[12..u.size()];
+    if u#index >= over && !(runs && (bytes > bytes_most() || (u[..12] as integer? ?? since) < since)) { return; }
+    bytes -= file("{dir}/{n}").size ?? 0;
+    _ = delete("{dir}/{n}");
+    _ = delete("{dir}/{n}.dschema");
   }
 }

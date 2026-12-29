@@ -1,0 +1,354 @@
+=== block_return_with_early_exit
+fn p04_blockret(c: boolean) -> integer {
+    x = {
+        n = 7;
+        if c { return -1; }
+        n * 2
+    };
+    x + 100
+}
+fn test() {
+    a = p04_blockret(false);
+    b = p04_blockret(true);
+    assert(a == 114, "normal path");
+    assert(b == -1, "early-return path");
+}
+
+fn main() { test(); }
+--- run 0
+=== call_with_block_arg
+fn sum_vec(v: vector<integer>) -> integer {
+    t = 0;
+    for x in v { t += x; }
+    t
+}
+fn test() {
+    total = sum_vec([for i in 0..5 { i + 1 }]);
+    assert(total == 15, "got {total}");
+}
+
+fn main() { test(); }
+--- run 0
+=== early_return_from_nested_scope
+fn p04_find(n: integer, limit: integer) -> integer {
+    if n < 0 { return -1; }
+    acc = 0;
+    for i in 0..limit {
+        acc += i;
+        if acc > n { return i; }
+    }
+    -2
+}
+fn test() {
+    a = p04_find(10, 20);
+    b = p04_find(-5, 20);
+    c = p04_find(10000, 5);
+    assert(a == 5, "a={a}");
+    assert(b == -1, "b={b}");
+    assert(c == -2, "c={c}");
+}
+
+fn main() { test(); }
+--- run 0
+=== fn_with_only_arguments
+fn add3(a: integer, b: integer, c: integer) -> integer { a + b + c }
+fn test() {
+    r = add3(1, 2, 3);
+    assert(r == 6, "sum");
+}
+
+fn main() { test(); }
+--- run 0
+=== for_loop_two_loop_locals
+fn test() {
+    total = 0;
+    for i in 0..4 {
+        a = i * 2;
+        b = a + 1;
+        total += b;
+    }
+    assert(total == 16, "got {total}");
+}
+
+fn main() { test(); }
+--- run 0
+=== insert_preamble_lift_ordering
+fn lift(n: integer) -> integer { n + 1 }
+fn test() {
+    s = "{lift(10)}-{lift(20)}";
+    assert(s == "11-21", "got {s}");
+}
+
+fn main() { test(); }
+--- run 0
+=== kind_mismatch_no_reuse
+fn test() {
+    t = "hello";
+    n = t.len() + 1;
+    _ = t;
+    v =[n, n + 1, n + 2];
+    i = v[0];
+    assert(n == 6, "len+1");
+    assert(v[0] == 6, "v[0]");
+    assert(i == 6, "i");
+}
+
+fn main() { test(); }
+--- run 0
+=== large_vector_then_small_int
+fn test() {
+    v =[1, 2, 3];
+    n = v[0] + v[1] + v[2];
+    assert(n == 6, "got {n}");
+}
+
+fn main() { test(); }
+--- run 0
+=== loop_carry_parent_scalar_explicit
+fn test() {
+    acc = 0;
+    for i in 0..5 {
+        tmp = i * 2;
+        acc += tmp;
+    }
+    assert(acc == 20, "got {acc}");
+}
+
+fn main() { test(); }
+--- run 0
+=== loop_scope_small_vars_sequential
+fn test() {
+    s = 0;
+    for i in 0..3 {
+        x = i + 1;
+        y = i + 2;
+        s += x + y;
+    }
+    assert(s == 15, "sum");
+}
+
+fn main() { test(); }
+--- run 0
+=== match_with_arm_bindings
+enum P04Msg {
+    P04Tag { tag_id: integer },
+    P04Pair { pa: integer, pb: integer },
+    P04Other
+}
+fn test() {
+    m = P04Pair { pa: 3, pb: 4 };
+    r = match m {
+        P04Tag { tag_id } => tag_id + 1,
+        P04Pair { pa, pb } => pa * 10 + pb,
+        P04Other => 999
+    };
+    assert(r == 34, "got {r}");
+}
+
+fn main() { test(); }
+--- run 0
+=== method_mutation_extends_lifetime
+fn test() {
+    v =[10, 20, 30];
+    first = v[0];
+    v +=[40];
+    mid = v[2];
+    v +=[50];
+    last = v[4];
+    sum = first + mid + last;
+    assert(sum == 90, "got {sum} (first {first} mid {mid} last {last})");
+}
+
+fn main() { test(); }
+--- run 0
+=== nested_call_chain
+fn p04_h(n: integer) -> integer { n + 1 }
+fn p04_g(n: integer) -> integer { n * 2 }
+fn p04_f(n: integer) -> integer { n - 3 }
+fn test() {
+    r = p04_f(p04_g(p04_h(5)));
+    assert(r == 9, "got {r}");
+}
+
+fn main() { test(); }
+--- run 0
+=== nested_for_in_for
+fn test() {
+    grid = 0;
+    for i in 0..3 {
+        row = 0;
+        for j in 0..3 {
+            row += i * 10 + j;
+        }
+        grid += row;
+    }
+    assert(grid == 99, "got {grid}");
+}
+
+fn main() { test(); }
+--- run 0
+=== nested_if_block_branches
+fn test() {
+    x = 3;
+    r = if x > 0 {
+        if x < 10 { a = x * 2; a + 1 } else { b = x; b - 1 }
+    } else {
+        c = 99; c
+    };
+    assert(r == 7, "got {r}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p122p_comprehension_then_literal
+fn test() {
+    a =[for i in 0..3 { i * 10 }];
+    b =[1, 2, 3];
+    assert(a[0] == 0 and a[2] == 20, "a");
+    assert(b[0] == 1 and b[2] == 3, "b");
+}
+
+fn main() { test(); }
+--- run 0
+=== p122q_sorted_range_comprehension
+fn test() {
+    xs =[for i in 0..5 { i * i }];
+    total = 0;
+    for v in xs { total += v; }
+    assert(total == 30, "got {total}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p122r_par_loop_with_inner_for
+struct P04Item { iv: integer }
+fn p04_double(p: const P04Item) -> integer { p.iv * 2 }
+fn test() {
+    items =[P04Item { iv: 1 }, P04Item { iv: 2 }, P04Item { iv: 3 }, P04Item { iv: 4 }];
+    total = 0;
+    for a in items par(b = p04_double(a), 2) {
+        inner = 0;
+        for j in 0..3 { inner += j * a.iv; }
+        total += b + inner;
+    }
+    assert(total == 50, "got {total}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p178_is_capture_body
+enum P04Ui { P04UhButton { tb_id: integer } }
+struct P04Tools { ft_cur: integer }
+fn p04_hit() -> P04Ui { P04UhButton { tb_id: 2 } }
+fn p04_router(dummy: integer, tools: P04Tools) -> P04Ui {
+    _ = dummy;
+    rc = p04_hit();
+    if rc is P04UhButton { tb_id } {
+        tools.ft_cur = tb_id;
+    }
+    rc
+}
+fn test() {
+    ft = P04Tools { ft_cur: 0 };
+    _ = p04_router(99, ft);
+    assert(ft.ft_cur == 2, "captured was {ft.ft_cur} (expected 2)");
+}
+
+fn main() { test(); }
+--- run 0
+=== parent_refs_plus_child_loop_index
+struct P04Cell { val: integer }
+fn test() {
+    a = P04Cell { val: 1 };
+    b = P04Cell { val: 2 };
+    c = P04Cell { val: 3 };
+    d = P04Cell { val: 4 };
+    s = 0;
+    for i in 0..3 { s += a.val + b.val + c.val + d.val + i; }
+    assert(s == 33, "got {s}");
+}
+
+fn main() { test(); }
+--- run 0
+=== parent_var_set_inside_child_scope
+fn test() {
+    result = 1;
+    {
+        inner = 7;
+        result = result + inner * 5;
+    }
+    assert(result == 36, "got {result}");
+}
+
+fn main() { test(); }
+--- run 0
+=== sequential_lifted_calls
+fn pad(n: integer) -> text { "[{n}]" }
+fn test() {
+    body = "";
+    body += pad(1);
+    body += pad(2);
+    body += pad(3);
+    assert(body == "[1][2][3]", "got {body}");
+}
+
+fn main() { test(); }
+--- run 0
+=== sibling_scopes_share_frame_area
+fn test() {
+    cond = true;
+    v = if cond { a = 10; a * 2 } else { b = 5; b + 1 };
+    assert(v == 20, "got {v}");
+}
+
+fn main() { test(); }
+--- run 0
+=== struct_block_return_non_text
+struct P04Box { bx_w: integer, bx_h: integer }
+fn test() {
+    b = { n = 3; P04Box { bx_w: n, bx_h: n * 2 } };
+    assert(b.bx_w == 3 and b.bx_h == 6, "got w={b.bx_w} h={b.bx_h}");
+}
+
+fn main() { test(); }
+--- run 0
+=== text_block_return_vs_child_text
+fn test() {
+    tv = { a = "12"; "[" + a + "]" };
+    assert(tv == "[12]", "got {tv}");
+}
+
+fn main() { test(); }
+--- run 0
+=== two_sibling_blocks_shared_outer
+fn test() {
+    result = 100;
+    { a = 10; result += a; }
+    { b = 20; result += b; }
+    assert(result == 130, "got {result}");
+}
+
+fn main() { test(); }
+--- run 0
+=== vector_accumulator_loop
+fn test() {
+    src =[1, 2, 3, 4];
+    acc =[];
+    for x in src { acc +=[x * 2]; }
+    sum = 0;
+    for v in acc { sum += v; }
+    assert(sum == 20, "got {sum}");
+}
+
+fn main() { test(); }
+--- run 0
+=== zone1_reuse_two_ints_same_block
+fn test() {
+    a = 1;
+    _ = a;
+    b = 2;
+    _ = b;
+}
+
+fn main() { test(); }
+--- run 0

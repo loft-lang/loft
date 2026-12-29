@@ -20,6 +20,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef LOFT_OP_MOVED_COPY
+#define LOFT_OP_MOVED_COPY(n) ((void) 0)
+#endif
+#ifndef LOFT_OP_MOVED_TEXT
+#define LOFT_OP_MOVED_TEXT(n) ((void) 0)
+#endif
+
 /* `LOFT_FAULT_LOG=<file>` — each store fault as one JSON line, the Rust runtime's
  * `fault_log` in the same format (`"backend":"c"`), beside the message printed anyway. */
 LOFT_STATE int loft_fs_loft_fault_file_once LOFT_INIT(0);
@@ -1961,6 +1968,10 @@ static void loft_host_sync(loft_cx *cx) {
 }
 #endif
 
+#ifndef LOFT_STORE_SKIP
+#define LOFT_STORE_SKIP(nr) 0
+#endif
+
 static uint32_t loft_store_make(loft_cx *cx, int counted) {
     uint32_t nr = 0;
 #ifdef LOFT_HOSTED
@@ -1978,7 +1989,7 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
     else
 #endif
     if (cx->hint_table == cx->stores && cx->hint <= cx->nstores) nr = cx->hint;
-    while (nr < cx->nstores && cx->stores[nr].live) nr++;
+    while (nr < cx->nstores && (cx->stores[nr].live || LOFT_STORE_SKIP(nr))) nr++;
 #ifdef LOFT_STRICT_STORES
     if (LOFT_STRICT_ON) cx->strict_floor = nr + 1;
     if (LOFT_STRICT_ON && nr >= 0xFFFF) {
@@ -2046,7 +2057,30 @@ LOFT_HOT_INLINE uint32_t loft_claim(loft_cx *cx, loft_store_t *s, uint32_t words
     return loft_st_claim(cx, s, words);
 }
 
+#ifdef LOFT_STRICT_STORES
+/* A checking build stops at a record number or a copy that leaves its store, as the interpreter
+ * always does (`Store::read`, `block_in_bounds`): such a number is damage, never a program's own. */
+static LOFT_COLD void loft_outside_store(loft_store_t *s, uint32_t rec, uint32_t byte, size_t n) {
+    fflush(stdout);
+    fprintf(stderr, "Store access out of bounds: rec=%u fld=%u width=%zu store_bytes=%llu type=%u"
+            " \xe2\x80\x94 the reference is corrupt, not merely out of range\n",
+            (unsigned) rec, (unsigned) byte, n, (unsigned long long) s->size * 8, (unsigned) LOFT_KNOWN(*s));
+    abort();
+}
+LOFT_HOT_INLINE void loft_within(loft_store_t *s, uint32_t rec, uint32_t byte, size_t n) {
+#ifdef LOFT_FOREIGN
+    if (rec == LOFT_FOREIGN_REC) return;
+#endif
+    if (LOFT_STRICT_ON && LOFT_UNLIKELY((uint64_t) rec * 8 + byte + n > (uint64_t) s->size * 8)) {
+        loft_outside_store(s, rec, byte, n);
+    }
+}
+#else
+#define loft_within(s, rec, byte, n) ((void) 0)
+#endif
+
 LOFT_HOT_INLINE uint8_t *loft_at(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t byte) {
+    loft_within(s, rec, byte, 1);
 #ifdef LOFT_FOREIGN
     /* `Store::read`'s intercept: the foreign record is served from the foreign bytes. */
     if (LOFT_UNLIKELY(rec == LOFT_FOREIGN_REC)) return loft_foreign_at(cx, s, byte);
@@ -4762,6 +4796,7 @@ static void loft_set_text(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v) {
         v = loft_view(cx, &copy);
     }
     uint32_t srec = loft_st_claim(cx, s, (uint32_t) ((v.len + 15) / 8));
+    LOFT_OP_MOVED_TEXT(v.len);
     loft_set_u32(cx, s, srec, 4, (uint32_t) v.len);
     if (v.len) memcpy(loft_at(cx, s, srec, 8), v.p, v.len);
     loft_set_u32(cx, s, r.rec, r.pos + fld, srec);
@@ -4789,6 +4824,7 @@ static void loft_refill_text(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v) 
     if (old != 0) {
         int32_t words = loft_st_i32(cx, s, old, 0);
         if (words > 0 && v.len + 8 <= (size_t) words * 8) {
+            LOFT_OP_MOVED_TEXT(v.len);
             loft_set_u32(cx, s, old, 4, (uint32_t) v.len);
             if (v.len) memcpy(loft_at(cx, s, old, 8), v.p, v.len);
             loft_text_free(cx, &copy);
@@ -4797,6 +4833,7 @@ static void loft_refill_text(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v) 
         loft_st_delete(cx, s, old);
     }
     uint32_t srec = loft_st_claim(cx, s, (uint32_t) ((v.len + 15) / 8));
+    LOFT_OP_MOVED_TEXT(v.len);
     loft_set_u32(cx, s, srec, 4, (uint32_t) v.len);
     if (v.len) memcpy(loft_at(cx, s, srec, 8), v.p, v.len);
     loft_set_u32(cx, s, r.rec, r.pos + fld, srec);
@@ -4836,6 +4873,7 @@ static void loft_append_text(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v, 
         }
         if (at != old) loft_set_u32(cx, s, r.rec, r.pos + fld, at);
     }
+    LOFT_OP_MOVED_TEXT(v.len);
     memcpy((char *) loft_at(cx, s, at, 8) + len, v.p, v.len);
     loft_set_u32(cx, s, at, 4, (uint32_t) need);
     loft_text_free(cx, &copy);
@@ -4871,6 +4909,9 @@ typedef struct { int8_t type; uint16_t pos; int32_t start; } loft_key;
  * group's owner (the member that holds the records), 0 for none — and a stored reference's
  * target type (`Field::target`), 0xFFFF for any other field. */
 typedef struct { uint16_t pos; uint16_t type; uint8_t view; uint8_t hidden; uint16_t group; uint16_t target; } loft_fld;
+/* `@FR-D-Function` — a function a stored function value may be: its number, and the name a text
+ * and a store file know it by. */
+typedef struct { uint32_t nr; const char *name; } loft_fnname;
 typedef struct loft_tdesc_s {
     uint8_t kind;
     uint16_t size;             /* the type's bytes */
@@ -4885,6 +4926,8 @@ typedef struct loft_tdesc_s {
     uint8_t file;              /* `@FR-H-Handle`: 2 a `File` record, 1 a type that can hold one */
     uint8_t enum_top;          /* a plain enum's variant count: its bytes 1 to this name one, 0 and
                                 * 255 are null; 0 for any other type */
+    const loft_fnname *fns;    /* the functions a text can name in the slot of a function value,
+                                * ended by a null name; 0 for any other type */
 } loft_tdesc;
 
 /* The program's type table, bound at start (`loft_bind_tables`) for what a store's FREE walks:
@@ -4910,6 +4953,9 @@ static void loft_rx_remove_claims(loft_cx *cx, const loft_tdesc *T, uint16_t tp,
 static void loft_copy_bytes(loft_cx *cx, loft_ref to, uint32_t to_off, loft_ref from, uint32_t from_off, size_t n) {
     if (n == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, to))) return;
+    loft_within(loft_store_of(cx, to), to.rec, to.pos + to_off, n);
+    loft_within(loft_store_of(cx, from), from.rec, from.pos + from_off, n);
+    LOFT_OP_MOVED_COPY(n);
     memmove(loft_at(cx, loft_store_of(cx, to), to.rec, to.pos + to_off),
             loft_at(cx, loft_store_of(cx, from), from.rec, from.pos + from_off), n);
 }
@@ -4979,6 +5025,7 @@ static void loft_copy_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, 
         uint32_t len = loft_u32(cx, fs, cur, 4);
         loft_store_t *ts = loft_store_of(cx, to);
         uint32_t srec = loft_st_claim(cx, ts, (uint32_t) (((uint64_t) len + 15) / 8));
+        LOFT_OP_MOVED_TEXT(len);
         loft_set_u32(cx, ts, srec, 4, len);
         if (len) memcpy(loft_at(cx, ts, srec, 8), loft_at(cx, loft_store_of(cx, from), cur, 8), len);
         loft_set_u32(cx, ts, to.rec, to.pos, srec);
@@ -5354,6 +5401,7 @@ LOFT_HOT_INLINE void loft_copy_flat(loft_cx *cx, const loft_tdesc *T, uint16_t t
     }
     loft_store_t *ds = loft_store_of(cx, dst);
     if (LOFT_WRITE_REFUSED(ds)) return;
+    LOFT_OP_MOVED_COPY(size);
     memmove(loft_at(cx, ds, dst.rec, dst.pos), loft_at(cx, loft_store_of(cx, src), src.rec, src.pos), size);
 }
 
@@ -5413,9 +5461,11 @@ static loft_ref loft_vec_insert(loft_cx *cx, loft_ref v, uint32_t size, int64_t 
             loft_walk_rekey(cx, v.store_nr, r, nr);
             r = nr;
         }
-        if (len > real)
+        if (len > real) {
+            LOFT_OP_MOVED_COPY((size_t) (len - real) * size);
             memmove(loft_at(cx, s, r, 8 + (uint32_t) (real + 1) * size), loft_at(cx, s, r, 8 + (uint32_t) real * size),
                     (size_t) (len - real) * size);
+        }
     }
     loft_set_u32(cx, s, r, 4, nl);
     loft_walk_inserted(cx, v, real, 1, size);
@@ -5862,7 +5912,10 @@ static void loft_vec_keep_range(loft_cx *cx, loft_ref v, int64_t lo, int64_t hi,
         return;
     }
 #endif
-    if (bytes) memmove(loft_at(cx, s, r, 8), loft_at(cx, s, r, 8 + (uint32_t) lo * size), bytes);
+    if (bytes) {
+        LOFT_OP_MOVED_COPY(bytes);
+        memmove(loft_at(cx, s, r, 8), loft_at(cx, s, r, 8 + (uint32_t) lo * size), bytes);
+    }
     loft_set_u32(cx, s, r, 4, (uint32_t) (hi - lo));
     loft_walk_keep_range(cx, v, lo, hi - lo);
 }
@@ -5894,6 +5947,7 @@ static int loft_vec_remove(loft_cx *cx, loft_ref v, uint32_t size, int64_t index
     int64_t i = index < 0 ? index + len : index;
     if (i >= len || i < 0 || r == 0) return 0;
     if (len - i > 1) {
+        LOFT_OP_MOVED_COPY((size_t) (len - i - 1) * size);
         memmove(loft_at(cx, s, r, 8 + (uint32_t) i * size), loft_at(cx, s, r, 8 + (uint32_t) (i + 1) * size),
                 (size_t) (len - i - 1) * size);
     }
@@ -6696,7 +6750,10 @@ static void loft_keep_vector_range(loft_cx *cx, const loft_tdesc *T, uint16_t tp
         r = loft_collection_rec(cx, s, v.rec, v.pos);
     }
     uint32_t kept = (uint32_t) (hi - lo);
-    if (lo > 0 && kept > 0) memmove(loft_at(cx, s, r, 8), loft_at(cx, s, r, 8 + (uint32_t) lo * size), (size_t) kept * size);
+    if (lo > 0 && kept > 0) {
+        LOFT_OP_MOVED_COPY((size_t) kept * size);
+        memmove(loft_at(cx, s, r, 8), loft_at(cx, s, r, 8 + (uint32_t) lo * size), (size_t) kept * size);
+    }
     loft_set_u32(cx, s, r, 4, kept);
     loft_walk_keep_range(cx, v, lo, (loft_word) kept);
 }
@@ -7521,6 +7578,28 @@ static void loft_show_int4(loft_cx *cx, loft_text *s, loft_ref r, int nullable) 
     int32_t v;
     memcpy(&v, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos), 4);
     if (nullable && v == INT32_MIN) loft_push(cx, s, "null", 4); else loft_push_i64(cx, s, v);
+}
+
+/* The name of the function value `nr` in a slot whose functions are `fns`; 0 for a closure, a
+ * lambda and any other function a text cannot name. */
+static const char *loft_fn_name(loft_cx *cx, const loft_fnname *fns, uint32_t nr) {
+    (void) cx;
+    for (; fns->name; fns++)
+        if (fns->nr == nr) return fns->name;
+    return 0;
+}
+
+/* `write_function`: a stored function value as the name a text knows it by. */
+static void loft_show_function(loft_cx *cx, loft_text *s, loft_ref r, const loft_fnname *fns) {
+    const char *name = loft_fn_name(cx, fns, loft_u32(cx, loft_store_of(cx, r), r.rec, r.pos));
+    if (name) loft_push_json(cx, s, loft_lit(cx, name, strlen(name))); else loft_push(cx, s, "null", 4);
+}
+
+/* `has_no_name`: does the slot hold a function without a name?  The render of its record leaves
+ * the field out. */
+static int loft_fn_nameless(loft_cx *cx, loft_ref r, const loft_fnname *fns) {
+    uint32_t nr = loft_u32(cx, loft_store_of(cx, r), r.rec, r.pos);
+    return nr != 0 && !loft_fn_name(cx, fns, nr);
 }
 
 static void loft_show_int_raw(loft_cx *cx, loft_text *s, loft_ref r, int nullable) {
@@ -8423,14 +8502,21 @@ static unsigned __stdcall loft_timeout_watch(void *arg) {
 
 /* A rename that replaces the file `to` names, as Rust's `fs::rename` — and so the interpreter —
  * does on every host.  POSIX `rename` does; the Windows CRT's refuses an existing target, so
- * there it is `MoveFileExW` with MOVEFILE_REPLACE_EXISTING, its failure told in `errno`.  The
+ * there it is `MoveFileExW` with MOVEFILE_REPLACE_EXISTING, its failure told in `errno`.  That call
+ * refuses a target some handle holds open; `loft_rename_open` replaces it, as Rust's does.  The
  * paths go over in their wide form, as every path does (`loft_wpath`). */
 #if defined(_WIN32)
 #include <wchar.h>
 __declspec(dllimport) int __stdcall MoveFileExW(const wchar_t *from, const wchar_t *to, unsigned long flags);
 __declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t *name, unsigned long len, wchar_t *buf, wchar_t **file);
 __declspec(dllimport) unsigned long __stdcall GetLastError(void);
+struct _SECURITY_ATTRIBUTES;
+__declspec(dllimport) void *__stdcall CreateFileW(const wchar_t *name, unsigned long access, unsigned long share,
+                                                  struct _SECURITY_ATTRIBUTES *security, unsigned long disposition,
+                                                  unsigned long flags, void *templ);
+__declspec(dllimport) int __stdcall CloseHandle(void *handle);
 struct HINSTANCE__;
+__declspec(dllimport) struct HINSTANCE__ *__stdcall GetModuleHandleW(const wchar_t *name);
 __declspec(dllimport) wchar_t *__stdcall GetCommandLineW(void);
 __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(struct HINSTANCE__ *module, wchar_t *name, unsigned long len);
 __declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableW(const wchar_t *name, wchar_t *buf, unsigned long len);
@@ -8605,10 +8691,40 @@ static void loft_win_program(char *buf, size_t len) {
     if (strlen(s) < len) strcpy(buf, s);
     free(s);
 }
+/* `from` renamed over a target that is open: the handles on the old file keep it, and the name is the
+ * new one's (FILE_RENAME_FLAG_POSIX_SEMANTICS).  1 when it is done; an older Windows or a file system
+ * without it answers 0. */
+static int loft_rename_open(const wchar_t *from, const wchar_t *to) {
+    /* FILE_RENAME_INFO, its name behind it. */
+    struct loft_rename_info { unsigned long flags; void *root; unsigned long len; wchar_t name[1]; } *info;
+    /* Asked by name: a declaration of it needs an `enum` that only the system's header has. */
+    int (__stdcall *set)(void *, int, void *, unsigned long) = (int (__stdcall *)(void *, int, void *, unsigned long))
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetFileInformationByHandle");
+    unsigned long full = GetFullPathNameW(to, 0, 0, 0);
+    if (!set || full == 0) return 0;
+    size_t size = sizeof *info + (size_t) full * sizeof(wchar_t);
+    info = (struct loft_rename_info *) calloc(1, size);
+    if (!info) return 0;
+    unsigned long len = GetFullPathNameW(to, full, info->name, 0);
+    int ok = 0;
+    if (len > 0 && len < full) {
+        info->flags = 3ul; /* FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS */
+        info->len = len * (unsigned long) sizeof(wchar_t);
+        /* DELETE, shared with every use, a directory or a link itself too. */
+        void *h = CreateFileW(from, 0x00010000ul, 7ul, 0, 3ul, 0x02200000ul, 0);
+        if (h != (void *) (intptr_t) -1) {
+            ok = set(h, 22 /* FileRenameInfoEx */, info, (unsigned long) size);
+            CloseHandle(h);
+        }
+    }
+    free(info);
+    return ok;
+}
 static int loft_rename(loft_cx *cx, const char *from, const char *to) {
     wchar_t *wf = loft_wpath(from), *wt = loft_wpath(to);
     int ok = MoveFileExW(wf, wt, 1ul /* MOVEFILE_REPLACE_EXISTING */);
     unsigned long e = ok ? 0 : GetLastError();
+    if (e == 5 /* ERROR_ACCESS_DENIED */) ok = loft_rename_open(wf, wt);
     free(wf);
     free(wt);
     if (ok) return 0;
@@ -8848,6 +8964,18 @@ static void loft_seed_keys(loft_cx *cx) {
 }
 
 #if !defined(LOFT_SHIM_UNIT)
+/* A test program's first argument names the test to run, and is no argument of the program: it is taken
+ * out, so that `arguments()` answers what follows it (loft#2905).  Null when none is given. */
+LOFT_STATE int loft_argv_named LOFT_INIT(0);
+static const char *loft_test_named(int *argc, char ***argv) {
+    if (*argc < 2) return 0;
+    const char *name = (*argv)[1];
+    (*argv)[1] = (*argv)[0];
+    ++*argv;
+    --*argc;
+    loft_argv_named = 1;
+    return name;
+}
 static void loft_start(loft_cx *cx, int argc, char **argv) {
 #if defined(_WIN32)
     /* The bytes a program writes are the bytes the other backends write: no `\r\n` for `\n`. */
@@ -8858,12 +8986,15 @@ static void loft_start(loft_cx *cx, int argc, char **argv) {
     loft_argv = argv;
 #if defined(_WIN32)
     if (argv) loft_argv = loft_win_args(&loft_argc);
+    /* Read from the command line, they hold the test's name again. */
+    if (argv && loft_argv_named) loft_test_named(&loft_argc, &loft_argv);
 #endif
     loft_start_us = loft_now_us(cx);
     loft_clock_fakes(cx);
     loft_heap_read_limit(cx);
     loft_seed_keys(cx);
     loft_arm_timeout(cx);
+    loft_net_prof_arm_atexit();
 #if defined(LOFT_POSIX_HOST)
     signal(SIGPIPE, SIG_IGN);
 #endif

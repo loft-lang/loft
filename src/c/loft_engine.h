@@ -290,6 +290,9 @@ static void loft_eh_drain_http(loft_cx *cx, loft_eh_queue *q) {
 
 /* Every byte of `p`, or 0. */
 static int loft_eh_write_all(loft_cx *cx, int fd, const char *p, size_t n) {
+    int prof = loft_net_prof_enabled();
+    size_t total = n;
+    uint64_t t0 = prof ? loft_net_prof_mono_us() : 0;
     while (n > 0) {
 #if defined(MSG_NOSIGNAL)
         long w = loft_sock_send(cx, fd, p, n, MSG_NOSIGNAL);
@@ -297,10 +300,17 @@ static int loft_eh_write_all(loft_cx *cx, int fd, const char *p, size_t n) {
         long w = loft_sock_send(cx, fd, p, n, 0);
 #endif
         if (w < 0 && loft_sock_interrupted(cx)) continue;
-        if (w <= 0) return 0;
+        if (w <= 0) {
+            if (prof) {
+                int out = w < 0 && loft_sock_would_block(cx) ? LOFT_NP_TIMED_OUT : LOFT_NP_FAILED;
+                loft_net_prof_record("engine_host/write", loft_net_prof_mono_us() - t0, out, 0, total - n);
+            }
+            return 0;
+        }
         p += w;
         n -= (size_t) w;
     }
+    if (prof) loft_net_prof_record("engine_host/write", loft_net_prof_mono_us() - t0, LOFT_NP_OK, 0, total);
     return 1;
 }
 
@@ -312,32 +322,55 @@ static int loft_eh_write_all(loft_cx *cx, int fd, const char *p, size_t n) {
 
 /* Exactly `n` bytes, within the socket's read timeout and the message's budget, or 0. */
 static int loft_eh_read_exact(loft_cx *cx, int fd, void *buf, size_t n) {
+    int prof = loft_net_prof_enabled();
+    size_t total = n;
+    uint64_t t0 = prof ? loft_net_prof_mono_us() : 0;
     uint8_t *p = (uint8_t *) buf;
     while (n > 0) {
-        if (cx->eh_by && loft_now_us(cx) > cx->eh_by) return 0;
+        if (cx->eh_by && loft_now_us(cx) > cx->eh_by) {
+            if (prof) loft_net_prof_record("engine_host/read", loft_net_prof_mono_us() - t0, LOFT_NP_TIMED_OUT, 20000, total - n);
+            return 0;
+        }
         long r = loft_sock_recv(cx, fd, p, n, 0);
         if (r < 0 && loft_sock_interrupted(cx)) continue;
-        if (r <= 0) return 0;
+        if (r <= 0) {
+            if (prof) {
+                int out = r < 0 && loft_sock_would_block(cx) ? LOFT_NP_TIMED_OUT : LOFT_NP_FAILED;
+                loft_net_prof_record("engine_host/read", loft_net_prof_mono_us() - t0, out, 20000, total - n);
+            }
+            return 0;
+        }
         p += r;
         n -= (size_t) r;
     }
+    if (prof) loft_net_prof_record("engine_host/read", loft_net_prof_mono_us() - t0, LOFT_NP_OK, 20000, total);
     return 1;
 }
 
 /* Read an HTTP head to its blank line, a byte at a time (no over-read past it); 0 on a closed or
  * silent socket, or a head past 16 KiB. */
-static int loft_eh_read_head(loft_cx *cx, int fd, loft_text *head) {
+static int loft_eh_read_head_budget(loft_cx *cx, int fd, loft_text *head, uint64_t budget_us) {
+    int prof = loft_net_prof_enabled();
     loft_word by = loft_now_us(cx) + LOFT_EH_MESSAGE_US;
     while (head->len < 4 || memcmp(head->p + head->len - 4, "\r\n\r\n", 4) != 0) {
         char b;
         if (loft_now_us(cx) > by) return 0;
+        uint64_t t0 = prof ? loft_net_prof_mono_us() : 0;
         long r = loft_sock_recv(cx, fd, &b, 1, 0);
         if (r < 0 && loft_sock_interrupted(cx)) continue;
+        if (prof) {
+            int out = r == 1 ? LOFT_NP_OK : (r < 0 && loft_sock_would_block(cx) ? LOFT_NP_TIMED_OUT : LOFT_NP_FAILED);
+            loft_net_prof_record("ws_upgrade/header_read", loft_net_prof_mono_us() - t0, out, budget_us, r == 1 ? 1 : 0);
+        }
         if (r != 1) return 0;
         loft_push(cx, head, &b, 1);
         if (head->len > 16 * 1024) return 0;
     }
     return 1;
+}
+
+static int loft_eh_read_head(loft_cx *cx, int fd, loft_text *head) {
+    return loft_eh_read_head_budget(cx, fd, head, 500000);
 }
 
 #if defined(_WIN32)
@@ -603,8 +636,13 @@ static int loft_eh_bind(loft_cx *cx, int64_t port, int type) {
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t) port);
+    uint64_t bt0 = loft_net_prof_enabled() ? loft_net_prof_mono_us() : 0;
     int bound = type == SOCK_STREAM ? loft_sock_bind_listen(cx, fd, (struct sockaddr *) &a, sizeof a, 128)
                                     : loft_sock_bind(cx, fd, (struct sockaddr *) &a, sizeof a);
+    if (loft_net_prof_enabled() && type == SOCK_STREAM) {
+        loft_net_prof_record("listener/bind", loft_net_prof_mono_us() - bt0,
+                             bound == 0 ? LOFT_NP_OK : LOFT_NP_FAILED, 0, 0);
+    }
     if (bound != 0) {
         loft_sock_close(cx, fd);
         return -1;
@@ -1209,8 +1247,15 @@ static int64_t loft_kernel_pump(loft_cx *cx) {
     int64_t added = 0;
 #if defined(LOFT_SOCKETS)
     for (;;) {
+        uint64_t at0 = loft_net_prof_enabled() ? loft_net_prof_mono_us() : 0;
         int fd = loft_sock_accept(cx, loft_ehk.listener);
-        if (fd < 0) break;
+        if (fd < 0) {
+            if (loft_net_prof_enabled() && !loft_sock_would_block(cx) && !loft_sock_interrupted(cx))
+                loft_net_prof_record("engine_host/accept", loft_net_prof_mono_us() - at0, LOFT_NP_FAILED, 0, 0);
+            break;
+        }
+        if (loft_net_prof_enabled())
+            loft_net_prof_record("engine_host/accept", loft_net_prof_mono_us() - at0, LOFT_NP_OK, 0, 0);
         loft_sock_cloexec(cx, fd);
         size_t cid = 0;
         while (cid < loft_ehk.nconns && loft_ehk.conns[cid].fd >= 0) cid++;
@@ -1481,8 +1526,15 @@ static int loft_ehc_ctl_listener(loft_cx *cx) {
 static void loft_ehc_pump_ctl(loft_cx *cx) {
     if (loft_ehc.ctl < 0) return;
     for (;;) {
+        uint64_t at0 = loft_net_prof_enabled() ? loft_net_prof_mono_us() : 0;
         int fd = loft_sock_accept(cx, loft_ehc.ctl);
-        if (fd < 0) break;
+        if (fd < 0) {
+            if (loft_net_prof_enabled() && !loft_sock_would_block(cx) && !loft_sock_interrupted(cx))
+                loft_net_prof_record("engine_host/accept", loft_net_prof_mono_us() - at0, LOFT_NP_FAILED, 0, 0);
+            break;
+        }
+        if (loft_net_prof_enabled())
+            loft_net_prof_record("engine_host/accept", loft_net_prof_mono_us() - at0, LOFT_NP_OK, 0, 0);
         loft_sock_cloexec(cx, fd);
         /* This endpoint is the control channel alone: another site's page is not served. */
         int foreign_page = 0, agent = 0;
@@ -1619,7 +1671,12 @@ static uint8_t loft_kernel_connect(loft_cx *cx, loft_str host, int64_t port, int
         fd = loft_sock_open(cx, family, SOCK_STREAM, 0);
         if (fd >= 0) {
             loft_sock_cloexec(cx, fd);
-            if (loft_sock_connect_within(cx, fd, (struct sockaddr *) &addr, al, 3000)) break;
+            uint64_t ct0 = loft_net_prof_enabled() ? loft_net_prof_mono_us() : 0;
+            int cok = loft_sock_connect_within(cx, fd, (struct sockaddr *) &addr, al, 3000);
+            if (loft_net_prof_enabled())
+                loft_net_prof_record("engine_host/connect", loft_net_prof_mono_us() - ct0,
+                                     cok ? LOFT_NP_OK : LOFT_NP_FAILED, 3000000, 0);
+            if (cok) break;
             loft_sock_close(cx, fd);
             fd = -1;
         }

@@ -8,6 +8,7 @@
 // (PKG_REGISTRY_TRUST.md).  Also where a package is unpacked, in one step.
 
 use crt;
+use scratch;
 use process;
 use lil_integrity;
 
@@ -37,10 +38,10 @@ pub fn cache_in(home: text) -> text {
   "{home}/.loft/registry"
 }
 
-pub fn registry_url() -> text {
-  own = env_variable("LOFT_REGISTRY_URL") ?? "";
-  if own != "" { own } else { DEFAULT_URL }
-}
+pub fn registry_url() -> text { address(env_variable("LOFT_REGISTRY_URL") ?? "") }
+
+// The registry somebody named, or loft's own.
+pub fn address(own: text) -> text { if own != "" { own } else { DEFAULT_URL } }
 
 // The feed lies beside the index.
 pub fn feed_url(index_url: text) -> text {
@@ -133,17 +134,6 @@ pub fn replace_file(path: text, bytes: const vector<u8>) -> boolean {
   }
   _ = delete(tmp);
   false
-}
-
-fn remove_tree(dir: text) {
-  for n in list_dir(dir) ?? [] {
-    if n == "." || n == ".." {
-      continue;
-    }
-    p = "{dir}/{n}";
-    if is_dir(p) && !is_symlink(p) { remove_tree(p); } else { _ = delete(p); }
-  }
-  _ = rmdir(dir);
 }
 
 // ---- Asking a host ---------------------------------------------------------------------------
@@ -412,6 +402,13 @@ pub struct Asked {
   pub allow_stale: boolean,
   // Go on with the copy here when the registry cannot be asked.
   pub fall_back: boolean,
+}
+
+// Why an index and the signature fetched with it do not belong together: read apart, one may be newer than
+// the other and a next try helps; read from one commit it cannot be, so none is offered.
+pub fn pair_verdict(why: text, url: text, commit: text) -> text {
+  if commit != "" { return "{why}; the index and its signature were both read from registry commit {commit}"; }
+  "registry index signature INVALID — the index and the signature read from {url} do not belong together.  They are two separate downloads, and for a few minutes after the registry is updated one can be newer than the other: run the command again shortly.  If it keeps failing, the registry is wrongly signed; this is a hard failure even with --allow-unsigned"
 }
 
 // "" when the document may be used, else why not.  Only a document without any signature can be
@@ -709,13 +706,7 @@ pub fn load(dir: text, doc: const Document, trust: const Trust, asked: const Ask
   raw = if none { read_or_empty("{path}.sig") } else { f.raw };
   prefixed = if none { read_or_empty("{path}.sig2") } else { f.prefixed };
   why = refusal(doc, f.content, raw, prefixed, trust);
-  if why.contains("INVALID") && !none && doc.file == "index.json" {
-    why = if f.commit != "" {
-      "{why}; the index and its signature were both read from registry commit {f.commit}"
-    } else {
-      "registry index signature INVALID — the index and the signature read from {doc.url} do not belong together.  They are two separate downloads, and for a few minutes after the registry is updated one can be newer than the other: run the command again shortly.  If it keeps failing, the registry is wrongly signed; this is a hard failure even with --allow-unsigned"
-    };
-  }
+  if why.contains("INVALID") && !none && doc.file == "index.json" { why = pair_verdict(why, doc.url, f.commit); }
   back = if why == "" {
     if known_updated != "" { going_back_from(doc.what, f.content, known_updated) } else { going_back(doc.what, f.content, read_or_empty(path)) }
   } else { "" };
@@ -787,13 +778,13 @@ pub fn place_package(dir: text, name: text, version: text, archive: const vector
         out.was_there = true;
       } else {
         // What an older install left when it was stopped.
-        remove_tree(dest);
+        scratch::remove_tree(dest);
         if !move(top, dest).ok() {
           if exists("{dest}/loft.toml") { out.was_there = true; } else { out.problem = "place {name} {version}: cannot write {dest}"; }
         }
       }
     }
   }
-  remove_tree(staging);
+  scratch::remove_tree(staging);
   out
 }

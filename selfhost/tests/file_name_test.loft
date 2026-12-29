@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — the name a build gives what it makes of a program (`file_name`), and the parts of a path.
+use file_name::*;
+
+#test
+fn test_a_stem_loses_the_last_extension_alone() {
+  for c in [("b.loft", "b"), ("/a/b.tar.gz", "b.tar"), ("/a/.hidden", ".hidden"), ("b", "b"), ("a.d/b", "b"), ("a/x.loft.loft", "x.loft"), ("", "")] {
+    assert(file_stem(c.0) == c.1, "{c.0}: {file_stem(c.0)}");
+  }
+}
+
+#test
+fn test_the_directory_and_the_name() {
+  assert("b".dir() == "" && "b".basename() == "b", "a lone name");
+  assert("/a/b.loft".dir() == "/a" && "/a/b.loft".basename() == "b.loft", "both");
+}
+
+// A program built in a directory that is not whole is started by a bare name, and not found.
+#test
+fn test_the_place_for_what_is_made_for_a_moment_is_never_empty_or_relative() {
+  assert(scratch_from("/x/y", "/sys") == "/x/y", "as asked");
+  assert(scratch_from("", "/sys") == "/sys", "an empty setting is none");
+  assert(scratch_from("", "") == "/tmp", "and so is an empty system one");
+  rel = scratch_from("rel/dir", "/sys");
+  assert((rel.starts_with("/") || rel.contains(":")) && rel.ends_with("/rel/dir"), rel);
+}

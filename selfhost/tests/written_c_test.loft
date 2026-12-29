@@ -1,0 +1,53 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The shape of the C a program is written to (@F54), where a reader or a C compiler notices it and no
+// answer of the program does.
+//
+// CHANNEL: the C unit of `--emit-c`.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// The body `n_step` is written to in C, for a `match` with `arms` numbers and a `_`.
+fn step_of(arms: integer) -> text {
+  d = "{temp_dir() ?? "."}/loft-written-c-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  cases = "";
+  for i in 0..arms { cases += "    {i} => {{ t += {i * 7}; }},\n"; }
+  _ = file("{d}/p.loft").write("fn step(k: integer) -> integer {{\n  t = 0;\n  match k {{\n{cases}    _ => {{ t = -1; }}\n  }}\n  t\n}}\nfn main() {{ println(\"{{step(3)}}\"); }}\n");
+  c: process::Command = "{process::path(beside())} --no-warnings --emit-c {process::path("{d}/p.c")} {process::path("{d}/p.loft")}";
+  r = c.run(timeout: 120000);
+  assert(r.code == 0, "{r.stdout}{r.stderr}");
+  unit = file("{d}/p.c").content() ?? "";
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+  body = "";
+  inside = false;
+  for l in unit.split('\n') {
+    if (l.contains(" n_step(") || l.contains(" n_step__fr(")) && l.ends_with("{{") { inside = true; }
+    if inside { body += "{l}\n"; }
+    if l == "}}" { inside = false; }
+  }
+  body
+}
+
+fn times(body: text, what: text) -> integer { len(body.split_text(what)) - 1 }
+
+// Three hundred numbers nest no deeper than three: one `switch`, a case each, and the `_` its default.
+fn test_a_match_over_many_numbers_is_one_switch() {
+  body = step_of(300);
+  assert(times(body, "switch (") == 1 && times(body, "case INT64_C(") == 300 && times(body, "default:") == 1, body);
+  for l in body.split('\n') { assert(!l.starts_with("                    "), "nested deep: {l}"); }
+}
+
+fn test_a_match_over_few_numbers_stays_a_chain() {
+  body = step_of(15);
+  assert(times(body, "switch (") == 0 && times(body, "if (") >= 15, body);
+}

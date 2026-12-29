@@ -118,6 +118,17 @@ fn test_a_library_is_spelled_as_the_host_does() {
   assert(lil_shim::spellings("winsqlite3.dll", "Darwin") == ["winsqlite3.dll"], "a name of its own");
 }
 
+fn test_a_library_beside_its_package_is_found() {
+  p = place("beside");
+  here = lil_shim::host_spellings("../libtypes.so.2");
+  own = here[len(here) - 1]!;
+  assert(lil_shim::shipped("../libtypes.so.2", "{p.dir}/dep") == "", "none is none");
+  p.put(own[3..own.size()], "");
+  got = lil_shim::shipped("../libtypes.so.2", "{p.dir}/dep");
+  assert(got != "" && exists(got) && got.basename() == own.basename(), "`{got}` for {own}");
+  assert(lil_shim::shipped("libtypes.so.2", "{p.dir}/dep") == "", "and not where it is not named");
+}
+
 fn test_only_a_quoted_include_is_followed() {
   got = lil_shim::quoted_includes("#include <a.h>\n  #  include   \"b/c.h\" /* x */\n// #include \"d.h\"\n#includ \"e.h\"\n#include \"f.h\"");
   assert(got == ["b/c.h", "f.h"], "{got}");

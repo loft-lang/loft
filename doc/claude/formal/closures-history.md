@@ -1293,6 +1293,14 @@ never carried it.
   vector out, or is refused where it reads the vector too.  An exit that builds no closure over
   `x = made(n).items`, a literal or a field of a call's answer, releases it: in a loop or not, the frame
   had left that store to a record no path had made.  Guards `L-CapOwn/3125-*`, `L-CapOwn/3125b-*`.
+* **D-clo-54, narrowed** *(2026-12-29; loft#3364, loft#3365, loft#3371)* — `(L-CapOwn)`: two closures of a
+  loop pass over one value, one of them kept past the pass, had one owner between them, so the kept one
+  read a released value or the value of a later pass.  The kept one owns a copy now
+  (`src/scopes/loop_captures.rs`), and is refused where the value is written and a later pass does not
+  take its place.  A closure in a struct that a loop builds again, over a value from before the loop
+  beside one of the pass, released both at each pass: which captures a staying struct borrows is asked
+  capture by capture (`capture_adoption::borrowed_beside_its_own`).  Guards `L-CapOwn/3365-*`,
+  `L-CapOwn/3371-*`, `L-CapOwn/3371b-*`.
 * **D-clo-54, narrowed** *(2026-12-25; loft#2961)* — `(L-CapOwn)`: the frame's name for a store a
   loop pass makes lived on after a closure took the store, so the next pass filled or freed what a
   kept closure read.  Closed: a struct holding a closure given a second name, its closure written
@@ -1846,6 +1854,22 @@ included, and the read of a cell a closure writes.
 The copy is named as the construction it is.  Under a name of its own no reader took it for one,
 and a local that had built a record and was then bound from a capture leaked what it held: true
 of the plain bind as well, on the released build.
+
+## `D-clo-54`, the part a call decides (loft#3031, loft#3032, loft#3234, loft#3235), closed 2026-12-28
+
+`(L-CapOwn)` picked no owner for the answer of a call that hands back the closure it was given on one
+run and makes one on another: `either(c, n)()` leaked where `n` was a parameter, was captured or wrote
+what it captured, and `h = either(c, f)` with `f` a parameter was released twice.  A lambda that
+answers a closure it captured was released twice.  Three cures by code were measured first: a flag
+beside the closure (a run-time mechanism), a copy of the given closure (told from the original where it
+writes), and a second body per caller (the same question again at a call through a function value).  The
+owner chose the refusal (@C219): each function answers one kind, and a call through a function value
+always answers the caller's own.
+
+With that said, the rest had an owner the text names: `back(h)` is `h` (`given_closure.rs`), each arm of
+`f = if c { f } else { made(2) }` is an assignment or nothing, and `same(h())` hands on a closure of no
+name.  That last one was released twice while the cure was built, and 1,014 cell runs did not show
+it: the argument was a local or a call by name in every cell.
 
 ## A captured keyed local rebound outside the closure, before loft#1447
 

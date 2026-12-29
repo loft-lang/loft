@@ -534,15 +534,20 @@ pub(super) fn rewrite_written_out(
         vars: &mut Function,
         data: &Data,
         written: &[(usize, u16)],
+        in_loop: bool,
         hit: &mut bool,
     ) {
-        n.for_each_child_mut(&mut |c| walk(c, vars, data, written, hit));
+        let looped = in_loop || matches!(n, Value::Loop(_));
+        n.for_each_child_mut(&mut |c| walk(c, vars, data, written, looped, hit));
         let stmt = match &*n {
             Value::Set(t, val)
                 if written.contains(&(std::ptr::from_ref::<Value>(val).addr(), *t)) =>
             {
-                let stmt = Scopes::sink_set_into_arms(*t, *t, val, vars, data, true);
-                if stmt.is_some() {
+                let mut stmt = Scopes::sink_set_into_arms(*t, *t, val, vars, data, true);
+                if let Some(sunk) = &mut stmt {
+                    if in_loop {
+                        super::arm_lift::release_ahead_of_null_arms(sunk, *t, vars, data);
+                    }
                     for src in branch_tail_vars(val) {
                         if var_copy_owns(vars, data, *t, src) {
                             vars.make_independent(*t, src);
@@ -559,6 +564,6 @@ pub(super) fn rewrite_written_out(
         }
     }
     let mut hit = false;
-    walk(code, vars, data, written, &mut hit);
+    walk(code, vars, data, written, false, &mut hit);
     hit
 }

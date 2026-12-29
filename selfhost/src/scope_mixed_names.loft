@@ -62,7 +62,7 @@ pub fn frame_builds(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<in
 }
 
 // Is `v` a local of the program's that holds a function and that no closure captured?
-fn names_a_closure(f: ir::Function, v: integer) -> boolean {
+pub fn names_a_closure(f: ir::Function, v: integer) -> boolean {
   v >= 0 && v < scope_fn::count(f)
     && (scope_fn::base(scope_fn::tp(f, v)) is TyFunction)
     && !scope_fn::is_argument(f, v)
@@ -143,7 +143,8 @@ fn note_value(b: ir::Bundle, f: ir::Function, stmt: ir::Node, rhs: ir::Node, nam
   }
 }
 
-fn is_record_of(b: ir::Bundle, a: ir::Node, v: integer) -> boolean {
+// Is `a` the record of the closure in `v`, as a call of it hands it to the body?
+pub fn is_record_of(b: ir::Bundle, a: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(a) {
     NdCall { def_nr, args } => b.data.definitions[def_nr]!.name == "OpFnRefClosure" && len(args) > 0
       && match scope_fn::unspan(args[0]!) { NdVar { n: x } => x == v, _ => false },

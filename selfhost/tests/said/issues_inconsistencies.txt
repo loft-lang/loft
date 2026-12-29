@@ -1,0 +1,1034 @@
+=== inc02_sorted_is_iterable
+struct Elm { k: integer, v: integer }
+struct Db { s: sorted<Elm[k]> }
+fn run() -> integer {
+    db = Db { s: [Elm { k: 1, v: 10 }, Elm { k: 2, v: 20 }, Elm { k: 3, v: 30 }] };
+    total = 0;
+    for e in db.s { total += e.v; }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 60,
+        "Test failed {test_value} != 60"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc02_vector_comprehension_works
+fn run() -> integer {
+    v = [1, 2, 3, 4, 5, 6];
+    sum([for x in v if x > 3 { x }], 0)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 15,
+        "Test failed {test_value} != 15"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc08_len_with_both_works_either_way
+fn run() -> integer {
+    v = [1, 2, 3, 4];
+    v.len() + len(v)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 8,
+        "Test failed {test_value} != 8"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc08_starts_with_is_method_not_free_function
+fn run() -> boolean {
+    s = "hello";
+    s.starts_with("he")
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc12_sorted_ascending_iterates_forward
+struct ElmA { key: text, value: integer }
+struct DbA { map: sorted<ElmA[key]> }
+fn run_asc() -> text {
+    db_a = DbA { map: [] };
+    db_a.map += [ElmA { key: "Alpha", value: 1 }];
+    db_a.map += [ElmA { key: "Mid",   value: 2 }];
+    db_a.map += [ElmA { key: "Omega", value: 3 }];
+    out_a = "";
+    for v in db_a.map { out_a += "{v.key},"; }
+    out_a
+}
+
+pub fn test() {
+    test_value = {run_asc()};
+    assert(
+        test_value == "Alpha,Mid,Omega,",
+        "Test failed {test_value} != \"Alpha,Mid,Omega,\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc12_sorted_descending_iterates_backward
+struct ElmB { key: text, value: integer }
+struct DbB { map: sorted<ElmB[-key]> }
+fn run_desc() -> text {
+    db_b = DbB { map: [] };
+    db_b.map += [ElmB { key: "Alpha", value: 1 }];
+    db_b.map += [ElmB { key: "Mid",   value: 2 }];
+    db_b.map += [ElmB { key: "Omega", value: 3 }];
+    out_b = "";
+    for v in db_b.map { out_b += "{v.key},"; }
+    out_b
+}
+
+pub fn test() {
+    test_value = {run_desc()};
+    assert(
+        test_value == "Omega,Mid,Alpha,",
+        "Test failed {test_value} != \"Omega,Mid,Alpha,\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc17_any_to_boolean_is_implicit
+fn run_bool() -> integer {
+    x_bool = 5;
+    if x_bool { 1 } else { 0 }
+}
+
+pub fn test() {
+    test_value = {run_bool()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc17_float_to_integer_requires_as
+fn run_trunc() -> integer {
+    pi_t = 3.14;
+    pi_t as integer
+}
+
+pub fn test() {
+    test_value = {run_trunc()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc17_integer_to_text_is_format_only
+fn run_fmt() -> integer {
+    m_f = 7;
+    t_f = "n={m_f}";
+    len(t_f)
+}
+
+pub fn test() {
+    test_value = {run_fmt()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc17_integer_widens_to_float_in_arithmetic
+fn run_widen() -> float {
+    n_w = 3;
+    f_w = 1.5;
+    n_w + f_w
+}
+
+pub fn test() {
+    test_value = {run_widen()};
+    assert(
+        test_value == 4.5,
+        "Test failed {test_value} != 4.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc17_plain_enum_name_to_enum_requires_as
+enum Direction { North, South, East, West }
+fn run_enum() -> integer {
+    d_e = "West" as Direction;
+    d_e as integer
+}
+
+pub fn test() {
+    test_value = {run_enum()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc17_text_to_integer_requires_as
+fn run_parse() -> integer {
+    s_p = "42";
+    s_p as integer ?? 0
+}
+
+pub fn test() {
+    test_value = {run_parse()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc18_bare_break_exits_innermost_only
+fn run() -> integer {
+    count = 0;
+    for x in 1..4 {
+        for y in 1..4 {
+            if y >= 2 { break; }
+            count += x;
+        }
+    }
+    count
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc18_labelled_break_exits_outer_loop
+fn run() -> integer {
+    first = 0;
+    for x in 1..5 {
+        for y in 1..5 {
+            if x * y >= 6 {
+                first = x * 100 + y;
+                x#break;
+            }
+        }
+    }
+    first
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 203,
+        "Test failed {test_value} != 203"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc26_guarded_arm_falls_through_when_guard_false
+enum Color { Red, Green, Blue }
+fn describe(c: const Color, bright: boolean) -> text {
+    match c {
+        Red if bright => "bright red",
+        Red           => "dim red",
+        Green         => "green",
+        Blue          => "blue"
+    }
+}
+fn run() -> text { describe(Red, false) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "dim red",
+        "Test failed {test_value} != \"dim red\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc26_guarded_arm_with_wildcard_compiles
+enum Color { Red, Green, Blue }
+fn describe(c: const Color, bright: boolean) -> text {
+    match c {
+        Red if bright => "bright red",
+        Green         => "green",
+        Blue          => "blue",
+        _             => "dim red"
+    }
+}
+fn run() -> text { describe(Red, false) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "dim red",
+        "Test failed {test_value} != \"dim red\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc26_guarded_arm_without_wildcard_is_rejected
+enum Color { Red, Green, Blue }
+fn describe(c: const Color, bright: boolean) -> text {
+    match c {
+        Red if bright => "bright red",
+        Green         => "green",
+        Blue          => "blue"
+    }
+}
+--- check 3
+Error: match on Color is not exhaustive — missing: Red; add the missing variants or a '_ =>' wildcard at inc26_guarded_arm_without_wildcard_is_rejected.loft:3:12|5
+=== inc27_x_continue_is_labelled_continue
+fn run() -> integer {
+    outer_count = 0;
+    inner_count = 0;
+    for x in 1..4 {
+        for y in 1..4 {
+            if y > x { x#continue; }
+            inner_count += 1;
+        }
+        outer_count += 1;
+    }
+    outer_count * 100 + inner_count
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 106,
+        "Test failed {test_value} != 106"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc28_negative_slice_counts_from_end
+fn run_neg() -> integer {
+    v_neg = [10, 20, 30, 40, 50];
+    count_neg = 0;
+    for x_neg in v_neg[2..-1] { count_neg += x_neg - x_neg + 1; }
+    count_neg
+}
+
+pub fn test() {
+    test_value = {run_neg()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc28_slice_exclusive_range
+fn run_se() -> integer {
+    v_se = [10, 20, 30, 40, 50];
+    s_se = 0;
+    for x_se in v_se[1..3] { s_se += x_se; }
+    s_se
+}
+
+pub fn test() {
+    test_value = {run_se()};
+    assert(
+        test_value == 50,
+        "Test failed {test_value} != 50"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc28_slice_inclusive_range
+fn run_si() -> integer {
+    v_si = [10, 20, 30, 40, 50];
+    s_si = 0;
+    for x_si in v_si[1..=3] { s_si += x_si; }
+    s_si
+}
+
+pub fn test() {
+    test_value = {run_si()};
+    assert(
+        test_value == 90,
+        "Test failed {test_value} != 90"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc28_slice_open_end
+fn run_oe() -> integer {
+    v_oe = [10, 20, 30, 40, 50];
+    s_oe = 0;
+    for x_oe in v_oe[2..] { s_oe += x_oe; }
+    s_oe
+}
+
+pub fn test() {
+    test_value = {run_oe()};
+    assert(
+        test_value == 120,
+        "Test failed {test_value} != 120"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc28_slice_open_start
+fn run_os() -> integer {
+    v_os = [10, 20, 30, 40, 50];
+    s_os = 0;
+    for x_os in v_os[..3] { s_os += x_os; }
+    s_os
+}
+
+pub fn test() {
+    test_value = {run_os()};
+    assert(
+        test_value == 60,
+        "Test failed {test_value} != 60"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc29_bang_boolean_catches_false
+fn run() -> boolean {
+    flag = false;
+    !flag
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc29_bang_integer_null_is_caught
+fn divide(a: integer, b: integer) -> integer? { a / b ?? null }
+fn run() -> boolean {
+    n = divide(1, 0);
+    !n
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc29_bang_integer_zero_is_not_null
+fn run() -> boolean {
+    count = 0;
+    !count
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == false,
+        "Test failed {test_value} != false"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc30_block_expression_returns_last_value
+fn run_b() -> integer {
+    r_b = { n_b = 1; m_b = n_b + 1; m_b };
+    r_b
+}
+
+pub fn test() {
+    test_value = {run_b()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc30_struct_init_with_colons_works
+struct Pt { x: integer, y: integer }
+fn run_a() -> integer {
+    p_a: Pt = Pt { x: 3, y: 4 };
+    p_a.x + p_a.y
+}
+
+pub fn test() {
+    test_value = {run_a()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc31_two_sided_exclusive_range_matches
+fn bucket_a(n_a: integer) -> text {
+    match n_a {
+        10..20 => "teens",
+        _      => "other"
+    }
+}
+
+pub fn test() {
+    test_value = {bucket_a(15)};
+    assert(
+        test_value == "teens",
+        "Test failed {test_value} != \"teens\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc31_two_sided_inclusive_range_matches
+fn bucket_b(n_b: integer) -> text {
+    match n_b {
+        10..=20 => "teens",
+        _       => "other"
+    }
+}
+
+pub fn test() {
+    test_value = {bucket_b(20)};
+    assert(
+        test_value == "teens",
+        "Test failed {test_value} != \"teens\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc3_text_count_is_character_position
+fn run() -> integer {
+    last = 0;
+    for c in "a😊b" { last = c#count; }
+    last
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc3_text_index_is_byte_offset_on_multibyte
+fn run() -> integer {
+    last = 0;
+    for c in "a😊b" { last = c#index; }
+    last
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc3_vector_index_is_element_position
+fn run() -> integer {
+    items = [10, 20, 30];
+    last = 0;
+    for v in items { last = v#index; }
+    last
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc9_character_plus_is_arithmetic_not_concat
+fn run_plus() -> integer {
+    txt_p = "abcd";
+    c1_p = txt_p[1];
+    c2_p = txt_p[0];
+    (c1_p as integer) - (c2_p as integer)
+}
+
+pub fn test() {
+    test_value = {run_plus()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc9_text_index_returns_character
+fn run_ti() -> integer {
+    txt_ti = "hello";
+    c_ti = txt_ti[0];
+    c_ti as integer
+}
+
+pub fn test() {
+    test_value = {run_ti()};
+    assert(
+        test_value == 104,
+        "Test failed {test_value} != 104"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc9_text_slice_returns_text
+fn run_ts() -> text {
+    txt_ts = "hello";
+    s_ts = txt_ts[0..1];
+    s_ts
+}
+
+pub fn test() {
+    test_value = {run_ts()};
+    assert(
+        test_value == "h",
+        "Test failed {test_value} != \"h\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc9_text_slices_concatenate_with_plus
+fn run_concat() -> text {
+    txt_c = "hello";
+    r_c = txt_c[0..1] + txt_c[1..2];
+    r_c
+}
+
+pub fn test() {
+    test_value = {run_concat()};
+    assert(
+        test_value == "he",
+        "Test failed {test_value} != \"he\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p140_vector_range_slice_auto_materialises_to_vector
+fn run() -> integer {
+    v = [10, 20, 30, 40, 50];
+    s = v[1..4];
+    sum(s, 0)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 90,
+        "Test failed {test_value} != 90"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p152_struct_field_ref_param_mutation_undetected
+struct Inner { x: integer }
+struct Outer { i: Inner }
+fn modify(s: Outer) {
+    fresh = Inner { x: 99 };
+    s.i = fresh;
+}
+fn test() {
+    s = Outer { i: Inner { x: 7 } };
+    modify(s);
+    assert(s.i.x == 99, "expected 99 got {s.i.x}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p152_vec_field_assign_from_empty_literal_dataloss
+struct S { v: vector<integer> }
+fn modify(s: S) {
+    s.v = [];
+}
+fn test() {
+    s = S { v: [1, 2, 3] };
+    modify(s);
+    assert(len(s.v) == 0, "expected 0 got {len(s.v)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p152_vec_field_assign_from_var_dataloss
+struct S { v: vector<integer> }
+fn modify(s: S) {
+    fresh: vector<integer> = [1, 2, 3];
+    s.v = fresh;
+}
+fn test() {
+    s = S { v: [] };
+    modify(s);
+    assert(len(s.v) == 3, "expected 3 got {len(s.v)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p152_vec_field_ref_param_mutation_undetected
+struct S { v: vector<integer> }
+fn modify(s: S) {
+    fresh: vector<integer> = [1, 2, 3];
+    s.v = fresh;
+}
+fn test() {
+    s = S { v: [] };
+    modify(s);
+    assert(len(s.v) == 3, "expected 3 got {len(s.v)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p153_vec_field_append_after_transfer
+struct H { x: integer }
+struct C { items: vector<H> }
+fn test() {
+    hexes: vector<H> = [];
+    for _ in 0..200 { hexes += [H {}]; }
+    c = C { items: hexes };
+    c.items += [H {}];
+    assert(len(c.items) == 201, "len {len(c.items)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p153_vec_field_direct_into_field_still_works
+struct H { h_material: integer }
+struct C { ck_hexes: vector<H> }
+fn test() {
+    c = C { ck_hexes: [] };
+    for _ in 0..200 { c.ck_hexes += [H {}]; }
+    newh = H {};
+    newh.h_material = 42;
+    c.ck_hexes[100] = newh;
+    v = c.ck_hexes[100].h_material;
+    assert(v == 42, "expected 42 got {v}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p153_vec_field_transfer_relocation_from_call
+struct H { h_material: integer }
+struct C { ck_hexes: vector<H> }
+fn build() -> vector<H> {
+    hexes: vector<H> = [];
+    for _ in 0..200 { hexes += [H {}]; }
+    hexes
+}
+fn test() {
+    c = C { ck_hexes: build() };
+    newh = H {};
+    newh.h_material = 42;
+    c.ck_hexes[100] = newh;
+    v = c.ck_hexes[100].h_material;
+    assert(v == 42, "expected 42 got {v}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p153_vec_field_transfer_relocation_from_var
+struct H { h_material: integer }
+struct C { ck_hexes: vector<H> }
+fn test() {
+    hexes: vector<H> = [];
+    for _ in 0..1024 { hexes += [H {}]; }
+    c = C { ck_hexes: hexes };
+    newh = H {};
+    newh.h_material = 42;
+    c.ck_hexes[167] = newh;
+    v = c.ck_hexes[167].h_material;
+    assert(v == 42, "expected 42 got {v}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p154_vec_field_assign_from_helper_reading_self
+struct S { v: vector<integer> }
+fn tail(v: vector<integer>, drop: integer) -> vector<integer> {
+    rebuilt: vector<integer> = [];
+    keep = len(v) - drop;
+    for i in 0..keep { rebuilt += [v[i]]; }
+    rebuilt
+}
+fn test() {
+    s = S { v: [1, 2, 3] };
+    s.v = tail(s.v, 1);
+    assert(len(s.v) == 2, "expected 2 got {len(s.v)}");
+    assert(s.v[0] == 1, "[0] {s.v[0]}");
+    assert(s.v[1] == 2, "[1] {s.v[1]}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p154_vec_field_assign_from_plain_var_still_works
+struct S { v: vector<integer> }
+fn test() {
+    fresh: vector<integer> = [7, 8, 9];
+    s = S { v: [] };
+    s.v = fresh;
+    assert(len(s.v) == 3, "len {len(s.v)}");
+    assert(s.v[0] == 7, "[0] {s.v[0]}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p154_vec_field_self_identity_is_noop
+struct S { v: vector<integer> }
+fn test() {
+    s = S { v: [10, 20, 30] };
+    s.v = s.v;
+    assert(len(s.v) == 3, "len {len(s.v)}");
+    assert(s.v[1] == 20, "[1] {s.v[1]}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p156_vector_element_shadows_constant
+struct E { x: integer }
+struct Big { v: vector<E> }
+fn test() { }
+--- check 0
+ok
+=== p22_spatial_without_keys_names_the_bracket_syntax
+struct Point { x: float, y: float }
+struct World { items: spatial<Point> }
+fn test() {
+    w = World { items: [] };
+}
+--- check 3
+Error: spatial<T[x, y]> needs coordinate key fields, e.g. spatial<Mob[x, y]> at p22_spatial_without_keys_names_the_bracket_syntax.loft:2:39|23
+=== p287_struct_field_slice_other_source
+struct S { v: vector<integer> }
+fn run() -> integer {
+    s = S{v: [1, 2, 3, 4]};
+    src: vector<integer> = [10, 20, 30, 40];
+    s.v = src[1..];
+    s.v[0]
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 20,
+        "Test failed {test_value} != 20"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p287_struct_field_slice_self_assign
+struct S { v: vector<integer> }
+fn run() -> integer {
+    s = S{v: [1, 2, 3, 4]};
+    s.v = s.v[1..];
+    s.v.len()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln102_all_unknown_deferral_still_reports_undefined_callee
+fn run() -> integer {
+    nope_a() - nope_b()
+}
+--- check 3
+Error: Unknown function nope_a at pln102_all_unknown_deferral_still_reports_undefined_callee.loft:2:5
+Error: Unknown function nope_b at pln102_all_unknown_deferral_still_reports_undefined_callee.loft:2:16
+=== pln102_binary_op_on_all_forward_resolved_operands
+fn run() -> float {
+    x = f() - g();
+    y = f() + g();
+    x + y * 10.0
+}
+fn f() -> float { 2.5 }
+fn g() -> float { 1.5 }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 41,
+        "Test failed {test_value} != 41"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln102_forward_operand_addition_is_typed_from_the_real_operand
+fn run() -> float {
+    a = f() + 1;
+    a
+}
+fn f() -> float { 4.5 }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 5.5,
+        "Test failed {test_value} != 5.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln102_forward_operand_second_is_typed_from_the_real_operand
+fn run() -> float {
+    a = 1 - f();
+    a
+}
+fn f() -> float { 4.5 }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == -3.5,
+        "Test failed {test_value} != -3.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln102_forward_operand_with_a_declared_type_is_not_refused
+fn run() -> float {
+    a: float = f() - 1;
+    a
+}
+fn f() -> float { 4.5 }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 3.5,
+        "Test failed {test_value} != 3.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln102_one_known_operand_forward_float_is_typed_from_the_real_operand
+fn run() -> float {
+    a = f() - 1;
+    a
+}
+fn f() -> float { 4.5 }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 3.5,
+        "Test failed {test_value} != 3.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln102_unary_minus_on_forward_resolved_operand
+struct V3 { x: float, y: float, z: float }
+fn run() -> float {
+    d = mk();
+    z = d.z;
+    -z
+}
+fn mk() -> V3 { V3 { x: 1.0, y: 2.0, z: 3.0 } }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == -3,
+        "Test failed {test_value} != -3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== quality_6c_free_call_lists_all_method_receivers
+fn run() -> boolean {
+    is_numeric(5)
+}
+--- check 3
+Error: Unknown function is_numeric — did you mean the method `x.is_numeric(…)` on text / character? (stdlib declared `is_numeric` as a method; see LOFT_DATA.md § Methods and function calls) at quality_6c_free_call_lists_all_method_receivers.loft:2:5
+=== quality_6c_free_call_on_wrong_type_suggests_method
+fn run() -> boolean {
+    starts_with(5, "he")
+}
+--- check 3
+Error: Unknown function starts_with — did you mean the method `x.starts_with(…)` on text? (stdlib declared `starts_with` as a method; see LOFT_DATA.md § Methods and function calls) at quality_6c_free_call_on_wrong_type_suggests_method.loft:2:5
+=== quality_6c_free_call_unknown_fn_has_no_method_hint
+fn run() -> integer {
+    xyzzy_never_defined(5)
+}
+--- check 3
+Error: Unknown function xyzzy_never_defined at quality_6c_free_call_unknown_fn_has_no_method_hint.loft:2:5
+=== quality_6c_unknown_field_without_free_fn_has_no_hint
+struct Point { x: integer, y: integer }
+fn run() -> integer {
+    p = Point { x: 1, y: 2 };
+    p.z
+}
+--- check 3
+Error: Unknown field Point.z at quality_6c_unknown_field_without_free_fn_has_no_hint.loft:4:8|5

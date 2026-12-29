@@ -545,6 +545,12 @@ fn field_record_holds() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_FIELD_RECORD_HOLDS").is_none())
 }
 
+/// `LOFT_RECORDS_NO_FIELD_CAPTURE_FREE=1` — a capture freed through the struct's fn field that
+/// holds the closure is not read as a free (`Run::free_field_capture`).
+fn field_capture_free() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FIELD_CAPTURE_FREE").is_some())
+}
+
 /// `LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD=1`: a capture into a fn field's record is taken over
 /// even where the captured store holds the record's own host (the records' bisect switch).
 fn hosted_capture_hold() -> bool {
@@ -1553,6 +1559,9 @@ struct Run<'a> {
     /// borrow, never its own record.  A store can be one fn-ref's own closure record (a fresh
     /// fn answer, `fn_fresh_sites`) and another's borrow, so this is per holder.
     fn_borrowed: BTreeMap<u16, BTreeSet<SKey>>,
+    /// @C180 — the fn-refs bound to a call that made its closure over a fn-ref of this frame, by
+    /// the captured one, with the names bound to either and the lambdas each may hold there.
+    fn_over: ends::Takers,
     /// `@FR-B-Ref-Write` — the last whole write through a link the records read (`link_write`):
     /// the link, its target and whether the write released the target's old store.  The bind
     /// that made it hands it to the graphs (`Run::shapes_link_write`) after it binds the link.
@@ -2137,6 +2146,7 @@ fn run_fn<'a>(
         answer_source: BTreeMap::new(),
         stop_found: BTreeSet::new(),
         fn_borrowed: BTreeMap::new(),
+        fn_over: BTreeMap::new(),
         link_written: None,
         fn_fresh_sites: BTreeSet::new(),
         fn_fresh_calls: BTreeSet::new(),
@@ -2179,6 +2189,7 @@ fn run_fn<'a>(
             }
         }
     });
+    run.fn_over = ends::made_over(&body, data, &def.variables);
     // And every call whose closure is the caller's, bound, called through or handed
     // on: the assignment that displaces it, or the frame, releases it
     // (`scopes::displaced_closure`).  `LOFT_RECORDS_NO_DISPLACED_FN=1` follows none of them.
@@ -2505,6 +2516,9 @@ fn finding_lines(data: &Data, d: u32, run: &Run) -> (Vec<String>, ShapeOut) {
             run.shape.vetoes_leak(f.site)
         } else {
             run.shape.vetoes(f.kind, subject, *line)
+                || run
+                    .host_of_record(subject)
+                    .is_some_and(|host| run.shape.vetoes(f.kind, &host, *line))
         };
         if f.kind == "leak"
             && run.shape.explain

@@ -14,8 +14,9 @@
 
 `loft` is offered by the stamp of its sources (`build.rs`, `scratch.source_stamp`), so it is there
 for a checkout whose `src/`, `default/`, `loft-ffi/src`, `Cargo.toml` and `Cargo.lock` are those
-of a commit of the `integration` branch.  Where it is not, the public pre-release `daily` is asked
-(`scripts/daily_release.py`): the build for users of the newest `main`.  It is Linux x86_64 only.
+of a commit of the `integration` branch.  Where it is not, the build for users of `main` is asked:
+the public pre-release `daily` (`scripts/daily_release.py`), which holds the first merge of a day,
+then the artifacts of the newest commits of `main`, through `gh`.  It is Linux x86_64 only.
 
 A check that misses a tool does this by itself (`selfhost/bench/scratch.py`, `from_github`); by
 hand it fetches ahead.  Two places are asked:
@@ -61,6 +62,7 @@ import scratch  # noqa: E402
 REPO = "loft-lang/loft"
 WORKFLOW = "loft-in-loft.yml"
 EVENTS = ("push", "workflow_dispatch")
+MAIN_WORKFLOW = "daily-build.yml"
 SHIP_WORKFLOW = "ship-compare.yml"
 SHIP_ARTIFACT = "ship-tool-"
 SHIP_DIR = os.path.join("target", "ship-tools")
@@ -549,6 +551,12 @@ def _daily_loft(exe):
                 break
     else:
         raise Refused("the daily build is being replaced on GitHub: ask again in a minute")
+    return _unpack_runtime(packed, exe)
+
+
+def _unpack_runtime(packed, exe):
+    """The `loft` of the runtime archive `packed`, at `exe`."""
+    asset = f"loft-runtime-{DAILY_NAME}.tar.gz"
     try:
         with tarfile.open(packed) as tar, open(exe, "wb") as dst:
             shutil.copyfileobj(tar.extractfile(f"loft-runtime-{DAILY_NAME}/bin/loft"), dst)
@@ -558,6 +566,26 @@ def _daily_loft(exe):
     if not _loads(exe):
         raise Refused(f"{asset} does not start on this system")
     return True
+
+
+def _main_loft(exe):
+    """Download the build of a newest commit of `main` to `exe`, from its run's artifacts, where that
+    commit has this checkout's sources: whether one has.  `daily` holds only a day's first merge."""
+    if not linux() or not shutil.which("gh"):
+        return False
+    asked = f"actions/workflows/{MAIN_WORKFLOW}/runs?branch=main&event=push&per_page=10"
+    try:
+        runs = json.loads(_out(["gh", "api", f"repos/{REPO}/{asked}"], ROOT, LOOKUP_SECONDS))["workflow_runs"]
+    except Refused:  # a gh without a login: nothing is offered, and that is what is said
+        return False
+    for r in runs:
+        known = subprocess.run(["git", "cat-file", "-e", f"{r['head_sha']}^{{commit}}"], cwd=ROOT, capture_output=True)
+        if known.returncode or subprocess.run(["git", "diff", "--quiet", r["head_sha"], "--", *scratch.STAMP_INPUTS],
+                                              cwd=ROOT, capture_output=True).returncode:
+            continue
+        got = _download(ROOT, r["id"], f"loft-daily-runtime-{DAILY_NAME}")
+        return _unpack_runtime(os.path.join(got, f"loft-runtime-{DAILY_NAME}.tar.gz"), exe)
+    return False
 
 
 def get_loft(dest, find=None):
@@ -597,6 +625,10 @@ def loft_command(dest):
             return 0
         if get_loft(dest, _daily_loft):
             print(f"loft: fetched from GitHub's daily build of main: {dest} "
+                  "(the build for users: without LOFT_STRICT_STORES and LOFT_VERIFY_STACK)")
+            return 0
+        if get_loft(dest, _main_loft):
+            print(f"loft: fetched from GitHub's build of a commit of main: {dest} "
                   "(the build for users: without LOFT_STRICT_STORES and LOFT_VERIFY_STACK)")
             return 0
         raise Refused(f"GitHub offers none for these sources ({scratch.source_stamp(ROOT)})")

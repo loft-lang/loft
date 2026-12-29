@@ -1227,6 +1227,18 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         {
             v
         }
+        // A local a closure captured, bound to a function value's answer: no buffer names that
+        // store either, so where the frame releases it (the closure ends with its pass and only
+        // borrowed) the hooks are the frame's.
+        // @FR-O-Proxy asks free — the hook is that owner's release.
+        Type::Vector(_, _)
+            if function.is_captured(v)
+                && !function.is_argument(v)
+                && !function.is_compiler_generated(v)
+                && function.proxy_says_owned(v) =>
+        {
+            v
+        }
         Type::Vector(_, _) => delivered_binding(function, v)?,
         _ => v,
     };

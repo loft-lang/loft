@@ -8,8 +8,12 @@
 // monolithic and `@PLN249` split-unit compilation + linking through `lib/process`, content-keyed
 // `.loft/cache/` binary caching, `--out <dir>`, and `loft test --native`.
 
+use file_name;
 use ir;
 use per_file;
+use c_args;
+use c_refusal;
+use scratch;
 use cgen;
 use cgen_clibs;
 use cgen_bodies;
@@ -18,6 +22,7 @@ use crt;
 use lil_kept_file;
 use process;
 use lil_test_ann;
+use lil_test_leaks;
 use lil_test_run;
 use lil_shim;
 use component_rows;
@@ -126,58 +131,18 @@ fn lint_asked() -> text {
   if v == "strict" || v == "all" { v } else if v == "1" || v == "true" || v == "report" { "report" } else { "" }
 }
 
-// Port of `c_driver::msvc_args`: translate gcc-spelled flags to MSVC `cl` flags.
-pub fn msvc_args(gnu: vector<text>) -> vector<text> {
-  out: vector<text> = [];
-  for f in gnu {
-    if f == "-std=c11" {
-      out += ["/std:c11"];
-    } else if f == "-w" {
-      out += ["/W0"];
-    } else if f == "-Wall" {
-      out += ["/W3"];
-    } else if f == "-Werror" {
-      out += ["/WX"];
-    } else if f == "-O0" {
-      out += ["/Od"];
-    } else if f == "-O1" {
-      out += ["/O1"];
-    } else if f == "-O2" || f == "-O3" {
-      out += ["/O2"];
-    } else if f == "-g" {
-      out += ["/Z7"];
-    } else if f == "-pthread" || f == "-lpthread" || f == "-ldl" || f == "-lm" || f == "-pedantic" {
-      continue;
-    } else if f.starts_with("-W") {
-      continue;
-    } else if f.starts_with("-D") {
-      out += ["/D{f[2..f.size()]}"];
-    } else if f.starts_with("-I") {
-      out += ["/I{f[2..f.size()]}"];
-    } else if f.starts_with("-l") {
-      out += ["{f[2..f.size()]}.lib"];
-    } else {
-      out += [f];
-    }
-  }
-  out
-}
-
-pub fn file_stem(p: text) -> text {
-  nm = lil_test_run::base_name(p);
-  if nm.ends_with(".loft") {
-    return nm[0..nm.size() - 5];
-  }
-  dot = nm.rfind(".") ?? -1;
-  if dot > 0 { nm[0..dot] } else { nm }
-}
-
 pub fn default_native_emit_path(prog_path: text) -> text {
   d = lil_test_run::parent_dir(prog_path);
-  st = file_stem(prog_path);
+  st = file_name::file_stem(prog_path);
   dir = if d == "" { ".loft" } else { "{d}/.loft" };
   _ = mkdir_all(dir);
   "{dir}/{st}.c"
+}
+
+// Where a build writes the C it compiles: beside the program, or where its builds are kept when that
+// directory is not the user's to write in.
+pub fn build_c_path(prog_path: text) -> text {
+  "{usable_dir(prog_path, "")}{file_name::file_stem(prog_path)}.c"
 }
 
 pub fn fnv_hex(parts: vector<text>) -> text {
@@ -200,65 +165,37 @@ fn native_cache_dir_for(prog_path: text) -> text {
   if env_dir != "" {
     return env_dir;
   }
+  usable_dir(prog_path, "cache")
+}
+
+// The directories a build of the program `prog_path` may keep its work in for the next one
+// (`build_dirs`): `.loft` beside the program, then a directory of the program's own in this user's
+// loft cache, then one in their private temporary directory.  A program an administrator installed
+// lies where the user cannot write.
+fn build_dirs(prog_path: text) -> vector<text> {
+  path = lil_test_run::canonical_path(prog_path);
+  key = per_file::content_hash(per_file::dir_of(path));
   d = lil_test_run::parent_dir(prog_path);
-  if d == "" { ".loft/cache" } else { "{d}/.loft/cache" }
+  out = [if d == "" { ".loft" } else { "{d}/.loft" }];
+  kept = cache_dir();
+  if kept != null { out += ["{kept!}/programs/{key}"]; }
+  out + ["{crt::private_temp()}/programs/{key}"]
 }
 
-// What a unit links beside itself, a line of it each (`cgen_clibs::tables`): a shim's sources, a
-// library's file or its `-l`, a flag of the linker.
-pub fn linked(c_src: text) -> vector<text> {
-  marked(c_src, "link")
+// Is `dir` there, or can it be made, and may this user put a file in it (`takes_files`)?
+fn takes_files(dir: text) -> boolean {
+  _ = mkdir_all(dir);
+  crt::takes_files(dir)
 }
 
-// The files a unit's lines `/* <mark>: … */` name.
-fn marked(c_src: text, mark: text) -> vector<text> {
-  open = "/* {mark}: ";
-  out: vector<text> = [];
-  if c_src.contains("\n{open}") {
-    for l in c_src.split('\n') {
-      if l.starts_with(open) && l.ends_with(" */") {
-        out += [l[open.size()..l.size() - 3]];
-      }
-    }
+// `sub` in the first of the program's build directories where it takes files; beside the program
+// when none does, so what fails names that one.
+pub fn usable_dir(prog_path: text, sub: text) -> text {
+  dirs = build_dirs(prog_path);
+  for d in dirs {
+    if takes_files("{d}/{sub}") { return "{d}/{sub}"; }
   }
-  out
-}
-
-fn is_c_source(path: text) -> boolean {
-  path.ends_with(".c")
-}
-
-// The shims' sources among `links`.
-pub fn linked_sources(links: vector<text>) -> vector<text> {
-  [for l in links if is_c_source(l) { l }]
-}
-
-// How the libraries `libs` reach the linker: a shared one by its name and the directory it is found in when
-// the program runs, since one that carries no name of its own would be recorded by its path; any other as
-// it stands.
-fn library_args(libs: const vector<text>) -> vector<text> {
-  system = lil_shim::host();
-  out: vector<text> = [];
-  for l in libs {
-    if l.starts_with("-") || system == "Windows" || !(l.ends_with(".so") || l.contains(".so.") || l.ends_with(".dylib")) {
-      out += [l];
-      continue;
-    }
-    if system == "Linux" { out += ["-L{l.dir()}", "-l:{l.basename()}"]; } else { out += [l]; }
-    path = "-Wl,-rpath,{l.dir()}";
-    if len([for o in out if o == path { 1 }]) == 0 { out += [path]; }
-  }
-  out
-}
-
-// The linker's argument for the system's library `name`, declared by its Linux file name: exactly that
-// file for GNU ld, the plain name elsewhere.
-fn link_by_name(name: text, gnu: boolean) -> text {
-  if gnu {
-    return "-l:{name}";
-  }
-  stem = if name.starts_with("lib") { name[3..] } else { name };
-  "-l{stem[..stem.find(".") ?? stem.size()]}"
+  "{dirs[0]!}/{sub}"
 }
 
 // What the machine at hand says about the program's C libraries (`c::c_library_facts`).
@@ -288,7 +225,7 @@ fn resolve_c_library_facts(b: ir::Bundle) {
       b.c_libraries[ci].links = own;
       b.c_libraries[ci].bound = own;
     } else {
-      b.c_libraries[ci].links = link_by_name(nm, host == "Linux");
+      b.c_libraries[ci].links = c_args::link_by_name(nm, host == "Linux");
     }
   }
 }
@@ -368,10 +305,10 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   }
   c_src = raw_c ?? "";
   flags = cc_flags(tier);
-  links = linked(c_src);
-  shims = linked_sources(links);
-  opens: vector<text> = if ship { marked(c_src, "bound") } else { [] };
-  libs = [for l in links if !is_c_source(l) && len([for o in opens if o == l { 1 }]) == 0 { l }];
+  links = c_args::linked(c_src);
+  shims = c_args::linked_sources(links);
+  opens: vector<text> = if ship { c_args::marked(c_src, "bound") } else { [] };
+  libs = [for l in links if !c_args::is_c_source(l) && len([for o in opens if o == l { 1 }]) == 0 { l }];
   if ship {
     flags += ["-DLOFT_BIND_LIBS"];
     // What a shim defines is asked for by name first.
@@ -379,13 +316,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     if len(shims) > 0 && lil_shim::host() == "Windows" { libs += ["-Wl,--export-all-symbols"]; }
   }
   tools = lil_shim::toolchain(cc, runtime_dir);
-  key_parts: vector<text> = [tools, flags.join(" "), c_src] + shims + lil_shim::made_from(shims, shims, runtime_dir);
-  for l in libs {
-    if !l.starts_with("-") {
-      key_parts += ["{file(l).size} {mtime(l)}"];
-    }
-  }
-  key = fnv_hex(key_parts);
+  key = c_args::program_key(tools, flags, c_src, shims, libs, runtime_dir);
   cdir = native_cache_dir_for(prog_path);
   _ = mkdir_all(cdir);
   exe_ext = if crt::windows() { ".exe" } else { "" };
@@ -398,13 +329,16 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   tmp_tag = "{ticks()}";
   tmp_exe = "{cdir}/.native-c-{key}-{tmp_tag}{exe_ext}";
   msvc = is_msvc(cc);
-  link_libs: vector<text> = library_args(libs) + (if crt::windows() { [] } else { ["-lm", "-lpthread", "-ldl"] });
+  link_libs: vector<text> = c_args::library_args(libs) + (if crt::windows() { [] } else { ["-lm", "-lpthread", "-ldl"] });
   // What the shims include from elsewhere (`lil_shim::stage`).
   inc = "{cdir}/.inc-{key}-{tmp_tag}";
   incs = ["-I{runtime_dir}"] + (if len(shims) > 0 && lil_shim::stage(inc, shims, shims, runtime_dir) { ["-I{inc}"] } else { [] });
   timeout_ms = if timeout_secs > 0 { timeout_secs * 1000 } else { 300000 };
   mark = split_unit_mark();
   run_res = process::Run { ok: false, code: 1, stdout: "", stderr: "", timed_out: false };
+  // The unit the compiler refused, and whether what it said of it is already on the screen.
+  refused_unit = "";
+  told = false;
 
   if c_src.starts_with(mark) {
     split_flags: vector<text> = [for f in flags if !f.starts_with("-flto") { f }];
@@ -450,7 +384,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       uc = "{split_dir}/u_{idx}.c";
       _ = file(uc).write(body);
       uargs = if msvc {
-        msvc_args(split_flags + [def_flag, "-I{runtime_dir}"]) + ["/c", uc, "/Fo{uo}"]
+        c_args::msvc_args(split_flags + [def_flag, "-I{runtime_dir}"]) + ["/c", uc, "/Fo{uo}"]
       } else {
         split_flags + [def_flag, "-I{runtime_dir}", "-c", uc, "-o", uo]
       };
@@ -520,8 +454,10 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
           done_u += 1;
           progressed = true;
           if cd != 0 {
-            // Re-run the failing unit once synchronously to capture its exact compiler diagnostic on stderr.
+            // What a started compiler says goes to the screen, and is not here to read: it is asked once more.
             run_res = todo_cmd[k]!.run(timeout: timeout_ms);
+            refused_unit = file("{todo_uo[k]![..size(todo_uo[k]!) - 2]}.c").content() ?? "";
+            told = !run_res.ok;
             failed = true;
             break;
           }
@@ -538,7 +474,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       for sh in shims {
         so = "{split_dir}/shim_{sh#index}.o";
         sargs = if msvc {
-          msvc_args(flags + incs) + ["/c", sh, "/Fo{so}"]
+          c_args::msvc_args(flags + incs) + ["/c", sh, "/Fo{so}"]
         } else {
           flags + incs + ["-c", sh, "-o", so]
         };
@@ -553,7 +489,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     }
     if !failed {
       largs = if msvc {
-        msvc_args(flags) + objs + libs + ["/Fe{tmp_exe}"]
+        c_args::msvc_args(flags) + objs + libs + ["/Fe{tmp_exe}"]
       } else {
         flags + objs + link_libs + ["-o", tmp_exe]
       };
@@ -566,14 +502,15 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       _ = delete("{split_dir}/u_{idx}.c");
     }
     _ = rmdir(split_dir);
-    if !no_cache { lil_kept_file::bound(ucache_dir, "unit-", ".o", lil_kept_file::UNITS, kept); }
+    if !no_cache { lil_kept_file::bound(ucache_dir, "unit-", ".o", lil_kept_file::UNITS, true, kept); }
   } else {
     cargs = if msvc {
-      msvc_args(flags + incs) + [c_path] + shims + libs + ["/Fe{tmp_exe}"]
+      c_args::msvc_args(flags + incs) + [c_path] + shims + libs + ["/Fe{tmp_exe}"]
     } else {
       flags + incs + [c_path] + shims + link_libs + ["-o", tmp_exe]
     };
     run_res = make_cmd(cc, cargs).run(timeout: timeout_ms);
+    refused_unit = c_src;
   }
 
   lil_shim::clear(inc);
@@ -581,7 +518,9 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   if !run_res.ok || !exists(tmp_exe) {
     _ = delete(tmp_exe);
     code = if run_res.timed_out { 124 } else { 1 };
-    return BuiltBinary { ok: false, exe_path: "", stderr: run_res.stderr, exit_code: code };
+    clash = c_refusal::binding_clash(refused_unit, run_res.stderr);
+    said = if clash != "" { clash } else if told { "" } else { run_res.stderr };
+    return BuiltBinary { ok: false, exe_path: "", stderr: said, exit_code: code };
   }
   _ = crt::chmod_exec(tmp_exe);
   if lint_asked() != "" { eprint(run_res.stderr); }
@@ -590,7 +529,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   }
   if lil_kept_file::keep(tmp_exe, cached, tmp_tag) {
     _ = delete(tmp_exe);
-    lil_kept_file::bound(cdir, "native-c-", exe_ext, lil_kept_file::PROGRAMS, [cached.basename()]);
+    lil_kept_file::bound(cdir, "native-c-", exe_ext, lil_kept_file::PROGRAMS, true, [cached.basename()]);
     return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0, opens: opens };
   }
   BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0, opens: opens }
@@ -604,7 +543,7 @@ pub fn write_dist(built: const BuiltBinary, prog_path: text, dist_dir: text) -> 
     return 2;
   }
   exe_ext = if crt::windows() { ".exe" } else { "" };
-  dst = "{dist_dir}/{file_stem(prog_path)}{exe_ext}";
+  dst = "{dist_dir}/{file_name::file_stem(prog_path)}{exe_ext}";
   bytes = read_bytes(built.exe_path);
   if bytes == null || !write_bytes(dst, bytes!) {
     eprintln("loft: cannot write executable to {dst}");
@@ -681,6 +620,9 @@ fn extract_emitted_test_fns(c_src: text) -> vector<text> {
   out
 }
 
+// Set, a compiled program reports the stores it leaves behind.
+const LEFT_ASKED = "LOFT_NATIVE_LEAK_CHECK";
+
 // In-process `loft test --native` / `--tests --native` runner.
 #long "inherited"
 pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text, tier: integer, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, timeout_secs: integer) -> integer {
@@ -695,7 +637,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
     return 2;
   }
-  tmp_base = "{temp_dir() ?? "/tmp"}/loft-lil-native-tests-{ticks()}";
+  tmp_base = scratch::place("native-tests");
   _ = mkdir_all(tmp_base);
   bases: vector<lil_test_run::TestBaseSlot> = [];
   total_pass = 0;
@@ -705,6 +647,8 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
   sb_seen = false;
   sb_files = 0;
   worst_code = 0;
+  left_asked = env_variable(LEFT_ASKED) != null;
+  leak_gate = left_asked || env_variable("LOFT_LEAK_CHECK") != null;
 
   for idx in 0..len(specs) {
     spec = specs[idx]!;
@@ -852,6 +796,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     file_ign = 0;
     passed_names: vector<text> = [for o in rep.outcomes if o.passed && !o.ignored { o.fn_name }];
     fail_lines: vector<text> = [];
+    left: vector<lil_test_leaks::Left> = [];
     for fn_nm in emitted_fns {
       if passed_names.contains(fn_nm) {
         continue;
@@ -867,13 +812,26 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
         total_skipped += 1;
         continue;
       }
+      made = cgen::test_fn_named(b, fn_nm);
+      if made >= 0 && lil_test_leaks::asks(b.data.definitions[made]!) { crt::set_env(LEFT_ASKED, "1"); }
+      held = crt::errors_to("{tmp_base}/said");
       rc_fn = execute_binary(built.exe_path, path_part, b.cwd, [fn_nm], timeout_secs);
-      if rc_fn == 0 {
+      crt::errors_back();
+      if !left_asked { crt::unset_env(LEFT_ASKED); }
+      errs = if held { file("{tmp_base}/said").content() ?? "" } else { "" };
+      // What a test left is loft's defect: told, and its failure only where that was asked.
+      report = if rc_fn == 0 { lil_test_leaks::report_in(errs) } else { "" };
+      if report != "" && !leak_gate {
+        left += [lil_test_leaks::of_report(fn_nm, report)];
+        errs = errs.replace("{report}\n", "");
+      }
+      eprint(errs);
+      if rc_fn == 0 && (report == "" || !leak_gate) {
         file_pass += 1;
         passed_names += [fn_nm];
       } else {
         file_fail += 1;
-        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  exit {rc_fn}"];
+        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  {if report != "" { report } else { "exit {rc_fn}" }}"];
       }
     }
     total_pass += file_pass;
@@ -890,7 +848,10 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       }
       println("  FAIL  {path_part}  ({file_fail} failed, {file_pass} passed)");
     }
+    leaks = if no_warnings { "" } else { lil_test_leaks::line(path_part, left) };
+    if leaks != "" { println("  {leaks}"); }
   }
+  _ = delete("{tmp_base}/said");
   _ = rmdir(tmp_base);
   skip_note = if total_skipped > 0 { ", {total_skipped} skipped" } else { "" };
   adm_note = if sb_files > 0 {

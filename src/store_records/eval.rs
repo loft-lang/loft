@@ -263,18 +263,28 @@ impl Run<'_> {
             {
                 let mut s = st;
                 // The release arm is the free, or the owner's drop hook then the free (a taken
-                // store whose hooks the closure runs, "owner release"): the free is last.
+                // store whose hooks the closure runs, "owner release"): the free is last, and may
+                // stand with the reset of its name behind it ("release and reset").
                 if b.name == "capture takeover"
-                    && let Some(Value::If(_, _, free)) = b.operators.last().map(Value::unspan)
-                    && let free = match free.unspan() {
+                    && let Some(Value::If(_, _, release)) = b.operators.last().map(Value::unspan)
+                    && let free = match release.unspan() {
                         Value::Block(r) if r.name == "owner release" => {
                             r.operators.last().map_or(&Value::Null, Value::unspan)
+                        }
+                        f => f,
+                    }
+                    && let free = match free {
+                        Value::Block(r) if r.name == "release and reset" => {
+                            r.operators.first().map_or(&Value::Null, Value::unspan)
                         }
                         f => f,
                     }
                     && let Value::Call(_, a) = free.unspan()
                     && let Some(Value::Var(o)) = a.first().map(Value::unspan)
                 {
+                    if self.takers_gone(&s, *o, &b.operators) {
+                        return self.eval(release, s);
+                    }
                     let v = Self::read(&s, *o);
                     Self::hand_on_var(&mut s, Some(*o), &v);
                 }
@@ -516,6 +526,17 @@ impl Run<'_> {
                     && !crate::capture_takeover::captured_params(self.data, *d).is_empty()
                 {
                     let named = Self::stores_of(&Self::pts(&st, *x));
+                    self.fn_borrowed.entry(*x).or_default().extend(named);
+                }
+                // …and so does a name bound to that fn-ref (what a rebind displaces is kept in one).
+                if let Value::Var(y) = val.unspan()
+                    && self.fn_borrowed.contains_key(y)
+                    && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_OLDER_BORROW").is_some())
+                {
+                    let named: Vec<SKey> = Self::stores_of(&Self::pts(&st, *x))
+                        .into_iter()
+                        .filter(|k| self.fn_borrows(*y, *k))
+                        .collect();
                     self.fn_borrowed.entry(*x).or_default().extend(named);
                 }
                 self.shapes_bind(&mut st, v, *x, val, &mints_before, alone_before);
@@ -774,6 +795,21 @@ impl Run<'_> {
                 None if !self.params.contains(t)
                     && st.vars.contains_key(t)
                     && self.member_is_nested_tuple(*t, *i) =>
+                {
+                    let val = Self::read(&st, *t);
+                    Some((st, val))
+                }
+                // So does a heap member of that hold: the tuple around it keeps the stores of
+                // its members joined, and `m = s.0` binds each one off the hold.
+                None if !self.params.contains(t)
+                    && st.vars.contains_key(t)
+                    && self.member_is_heap(*t, *i)
+                    && self
+                        .data
+                        .def(self.d_nr)
+                        .variables
+                        .tuphold_origin
+                        .contains_key(t) =>
                 {
                     let val = Self::read(&st, *t);
                     Some((st, val))

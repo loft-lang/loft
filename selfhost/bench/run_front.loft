@@ -690,7 +690,7 @@ fn main() {
   // Relative paths resolve against the working directory: run from the program's directory.
   crt::fs_anchor(false);
   s = state::new_state(img!, 1 << 16);
-  ok = fill_run::run_main(img!, s);
+  ok = fill_run::run_main(b, img!, s);
   if !ok {
     eprintln("stopped: {s.fault}");
     exit(if s.fault.starts_with("not carried") { 3 } else { 1 });

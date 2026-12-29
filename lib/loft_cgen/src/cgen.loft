@@ -49,6 +49,8 @@ use lib_ids;
 use cgen_units;
 use cgen_link;
 use cgen_wide_ledger;
+use cgen_ref;
+use lower;
 
 // A unit, or why it was not written (`refused` is empty for a written unit).
 pub struct Unit {
@@ -679,8 +681,32 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   args: vector<text> = [];
   for a in main.attributes {
     if a.hidden {
-      // A heap-returning `main`'s return buffer (`program_main`'s hidden parameters).
-      return refuse("main: a main that returns a value through a buffer");
+      // A heap-returning `main`'s return buffer, given as an ordinary caller gives it and freed when
+      // `main` returns: a vector's a record of its own, since the body writes straight into it; a
+      // struct's or a data enum's null, which the body mints; a text's a work buffer.
+      match binds::base(a.typedef[0] ?? ir::TyVoid) {
+        TyVector => {
+          tp = lower::main_vector_of(b, [a.typedef[0]!]) ?? 65535;
+          if tp == 65535 {
+            args += ["loft_ref_null(cx)"];
+          } else {
+            buf = "loft_main_ret{a#index}";
+            pre += "loft_ref {buf} = loft_ref_null(cx); loft_database_typed(cx, &{buf}, {cgen_ref::enum_parent_size(b, tp)}, {tp}); ";
+            args += [buf];
+            post += "loft_free_ref(cx, {buf}); ";
+          }
+        },
+        TyReference => { args += ["loft_ref_null(cx)"]; },
+        TyEnum => { args += ["loft_ref_null(cx)"]; },
+        TyRefVar => {
+          buf = "loft_main_text{a#index}";
+          pre += "loft_text {buf} = {{ 0, 0, 0 }}; ";
+          args += ["&{buf}"];
+          post += "loft_text_free(cx, &{buf}); ";
+        },
+        _ => { return refuse("main: a main that answers this kind of value"); }
+      }
+      continue;
     }
     takes_texts = match binds::base(a.typedef[0] ?? ir::TyVoid) {
       TyVector { inner, dep: _ } => binds::base(inner) is TyText,
@@ -828,7 +854,7 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
   wrappers = "";
   // The selector in `argv[1]` stands where a program's path stands: taken out before
   // `loft_start`, so `arguments()` lists only what follows it (loft#2905).
-  main_body = "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = argc > 1 ? argv[1] : 0;\n    if (argc > 1) {{ argv[1] = argv[0]; argv++; argc--; }}\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    cx->in_test = 1;\n";
+  main_body = "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = loft_test_named(&argc, &argv);\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    cx->in_test = 1;\n";
   for d in tests {
     i = d#index;
     def = b.data.definitions[d]!;

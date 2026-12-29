@@ -13,8 +13,9 @@ use process;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
-  own = "{program_directory()}/loft";
-  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
 }
 
 // Program `src` run to line `line`, then every line of `typed`: all the debugger told, then the values it
@@ -95,7 +96,7 @@ fn test_a_value_of_every_kind() {
   has(o, "f = 1.0");
   has(o, "t = \"a7b\"");
   has(o, "h = Hue.Green");
-  has(o, "s = Shape.Box {{w:3}}");
+  has(o, "s = Shape::Box {{w:3}}");
   has(o, "own = Box{{w:6}}");
   has(o, "p = Pt{{x:1,y:2,name:\"p\",inner:In{{v:4}}}}");
   has(o, "v = [10,20,30]");

@@ -49,6 +49,8 @@ use el_ex_tuple;
 use el_ex_tail_view;
 use el_ex_text_return;
 use el_ex_deliver_exit;
+use el_given_closure;
+use el_ex_slot;
 
 // Is `t` a tuple of functions and scalars (`(fn() -> integer, integer)`)?  It is answered on the
 // stack, as a tuple of scalars is.
@@ -161,6 +163,11 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // `parent_tp` is `Null` there: the literal's element temp takes no context's type.
     outer_expect_node = vars.expect_node;
     outer_expect = ex(ir::NdNull, vars.expect);
+    ret_chain = chain_literal(e, x!, result);
+    if ret_chain >= 0 {
+      vars.expect_node = ret_chain;
+      vars.expect = el_types::without_deps(el_types::base(result));
+    }
     if hinted {
       vars.expect_node = x!;
       vars.expect = if tup_ret_hint { th_ret } else { el_types::without_deps(el_types::base(result)) };
@@ -190,7 +197,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     };
     vars.wide_lit_ok = prev_ret_wlo;
     e.ret_site_unsettled = el::mark_site_unsettled(e, "{e.context}:ret:{jump_at}", ret_mark);
-    if hinted {
+    if hinted || ret_chain >= 0 {
       vars.expect_node = outer_expect_node;
       vars.expect = outer_expect.tp;
     }
@@ -201,7 +208,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // tail: a `__nullable<S>` value leaving for a non-slot return (`-> S?`, `-> S`, `-> &S`) is
     // read through its tag, absence the reference null sentinel (`return h.a;` with `a: R?`).
     if is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
-      tagged = el_ex_into::read_through_tag(e, vars, v);
+      tagged = el_ex_slot::read_through_tag(e, vars, v);
       if tagged == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -217,7 +224,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       }
     } else if (v.tp is TyOptional) && !is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
       // (An `E?` member under an `E?` result too: absent where its slot is empty, `@FR-L-Null-Which`.)
-      slot_read = el_ex_into::enum_slot_read(e, v.code, v.tp, vars);
+      slot_read = el_ex_slot::enum_slot_read(e, v.code, v.tp, vars);
       whole = slot_read == v.code;
       v = ex(slot_read, v.tp);
       if !whole && (result is TyOptional) && !el::def(e, e.context).returned_ref && el_ir::unspan(slot_read) is NdIf && !picks_from_local(e, vars, slot_read) {
@@ -623,13 +630,18 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       if (e.first_pass && el_ex_deliver::syntax_literal_arms(e, x!) && !starts_with(el::def(e, e.context).name, "n___lambda")) || literals_wait(e, vars, v.code) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-      arm_ret_p1 = e.first_pass && (e.p.nodes[x!] is SIf || e.p.nodes[x!] is SMatch) && el_ex_deliver::syntax_deliverable_arms(e, vars, x!);
-      arm_ret_p2 = !e.first_pass && match el_ir::unspan(v.code) {
+      ncr_ret_p1 = e.first_pass && !(result is TyOptional) && match e.p.nodes[x!] { SPostfix { op: rpop } => rpop == "!", _ => false };
+      ncr_ret_p2 = !e.first_pass && !(result is TyOptional) && match el_ir::unspan(v.code) {
+        NdBlock { block: rnb } => rnb[0].name == "ncr" && el_ex_deliver::deliverable_arms(e, vars, v.code),
+        _ => false
+      };
+      arm_ret_p1 = (e.first_pass && (e.p.nodes[x!] is SIf || e.p.nodes[x!] is SMatch) && el_ex_deliver::syntax_deliverable_arms(e, vars, x!)) || ncr_ret_p1;
+      arm_ret_p2 = (!e.first_pass && match el_ir::unspan(v.code) {
         NdIf => el_ex_deliver::deliverable_arms(e, vars, v.code),
         NdBlock { block: rmb } => (rmb[0].name == "scalar_match" || rmb[0].name == "match") && el_ex_deliver::deliverable_arms(e, vars, v.code),
         NdInsert { items: rmi } => len(rmi) > 0 && el_ex_deliver::deliverable_arms(e, vars, rmi[-1]!),
         _ => false
-      };
+      }) || ncr_ret_p2;
       if arm_ret_p1 || arm_ret_p2 {
         if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
           sps_opt = el_ex_deliver::syntax_param_leaves(e, vars, x!);
@@ -857,9 +869,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // (So is a named function, a value of its definition number: `return add5;`.)
     // (So is a closure built in the `return`, `fn_ref_with_closure`, unless it answers a text.)
     // (So is a branch between such values: `return if d { g } else { h };`.)
-    // (So is the answer of a call: `return build(k);`.)
+    // (So is the answer of a call: `return build(k);`, and one written as the name it hands back.)
     built_closure = (match el_ir::unspan(v.code) { NdBlock { block: rb } => rb[0].name == "fn_ref_with_closure", _ => false } || (e.first_pass && el_ir::unspan(v.code) is NdNull)) && !(match el_types::base(v.tp) { TyFunction { result: vr } => el_types::base(vr) is TyText, _ => true });
-    if result is TyFunction && v.tp is TyFunction && (el_ir::unspan(v.code) is NdVar || el_ir::unspan(v.code) is NdFnRef || el_ir::unspan(v.code) is NdInt || built_closure || chooses_fn_locals(v.code) || el_ir::unspan(v.code) is NdCall || el_ir::unspan(v.code) is NdCallRef) {
+    if result is TyFunction && v.tp is TyFunction && (el_ir::unspan(v.code) is NdVar || el_ir::unspan(v.code) is NdFnRef || el_ir::unspan(v.code) is NdInt || built_closure || chooses_fn_locals(v.code) || el_given_closure::is_given(v.code) || el_ir::unspan(v.code) is NdCall || el_ir::unspan(v.code) is NdCallRef) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // A keyed literal returned (`return [R {…}]` under `-> hash<R[k]>`) is the collection it built,
@@ -2447,7 +2459,7 @@ pub fn tag_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, slot: ir::TypeT, 
     },
     _ => {}
   }
-  r = el_ex_into::read_through_tag(e, vars, ex(n, slot));
+  r = el_ex_slot::read_through_tag(e, vars, ex(n, slot));
   if r == null { null } else { r!.code }
 }
 

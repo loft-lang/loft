@@ -1,0 +1,52 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I75 — a program that ends by a signal says which, and the line it was at, on its error stream and in a
+// file: `LOFT_CRASH_FILE` names it, and an empty one asks for none.  A program that ends by itself writes
+// no report.
+//
+// CHANNEL: how the interpreted program ends, what it says, and what the file holds.
+// @ARGS: --lib lib/process/src
+// Needs a C compiler, and signals: it ends at its first line on Windows.
+use crt;
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn run(d: text, report: text, more: text) -> process::Run {
+  c: process::Command = "env LOFT_CRASH_FILE={report} {process::path(beside())} --no-warnings --interpret --lib {process::path("{d}/lib")} {process::path("{d}/p.loft")} {more}";
+  c.run(timeout: 300000)
+}
+
+fn test_a_crash_names_the_line_and_is_kept_in_a_file() {
+  if crt::windows() { return; }
+  d = "{temp_dir() ?? "."}/loft-crash-test-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/lib/boom/src");
+  _ = mkdir_all("{d}/lib/boom/c");
+  _ = file("{d}/lib/boom/loft.toml").write("[package]\nname = \"boom\"\nversion = \"0.1.0\"\n\n[c]\nshim = \"c/boom.c\"\n");
+  _ = file("{d}/lib/boom/c/boom.c").write("void boom_now(void) {{ *(volatile int *) 0 = 1; }}\n");
+  _ = file("{d}/lib/boom/src/boom.loft").write("pub fn now_it_goes();\n#c \"boom_now\" \"void(void)\"\n");
+  _ = file("{d}/p.loft").write("use boom;\n\nfn deep(n: integer) {{\n  if n > 0 {{\n    boom::now_it_goes();\n  }}\n}}\n\nfn main() {{\n  println(\"before\");\n  deep(if arguments().contains(\"go\") {{ 1 }} else {{ 0 }});\n  println(\"after\");\n}}\n");
+  kept = "{d}/report.txt";
+  r = run(d, kept, "");
+  assert(r.code == 0 && r.stdout == "before\nafter\n" && !exists(kept), "nothing went wrong: {r}");
+  r = run(d, kept, "go");
+  assert(r.code == 128 + 11 && r.stdout == "before\n", "ended by the signal: {r}");
+  assert(r.stderr.contains("=== loft crash (loft) SIGSEGV caught ==="), r.stderr);
+  // (One that reports its last operator knows only the nearest line it wrote down, and says that.)
+  exact = !r.stderr.contains("last op:");
+  assert(!exact || r.stderr.contains("p.loft:5\n") && r.stderr.contains("deep()") && r.stderr.contains("`boom_now`"), "the line of the call: {r.stderr}");
+  assert(r.stderr.contains("report also written to: {kept}"), r.stderr);
+  told = file(kept).content() ?? "";
+  assert(told.contains("SIGSEGV") && (!exact || told.contains("p.loft:5\n")), told);
+  _ = delete(kept);
+  r = run(d, "", "go");
+  assert(r.code == 128 + 11 && r.stderr.contains("SIGSEGV caught") && !r.stderr.contains("also written"), "no file asked for: {r}");
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}

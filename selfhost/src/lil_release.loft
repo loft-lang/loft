@@ -145,9 +145,9 @@ fn is_version(t: text) -> boolean {
 
 // May a loft of version `running` load a package that asks for `floor`?  Stricter than a range of
 // packages (`manifest::check_version`): `>=`, `<=`, `>`, `<`, `=`, or a version alone for "from
-// there on"; anything else is no floor a loft can meet.
+// there on"; anything else is no floor a loft can meet.  "" for `running` asks for no judgement.
 pub fn floor_admits(floor: text, running: text) -> boolean {
-  if floor.trim() == "" {
+  if floor.trim() == "" || running == "" {
     return true;
   }
   for part in floor.split(',') {
@@ -256,6 +256,21 @@ pub fn package_of(index: const JsonValue, name: text) -> Package? {
     out.releases += [r];
   }
   out
+}
+
+// `index` without the packages of which a release says too little to fetch it by, each with its reason in
+// `lost`: one wrong entry costs that package alone, and it is offered to nobody.
+pub fn readable(index: const JsonValue, lost: &vector<text>) -> JsonValue {
+  packages = index.field("packages");
+  kept: vector<JsonField> = [];
+  for n in packages.keys() {
+    why = package_of(index, n)!.problem;
+    if why == "" { kept += [JsonField { name: n, value: packages.field(n) }]; } else { lost += [why]; }
+  }
+  if len(lost) == 0 { return index; }
+  whole: vector<JsonField> = [for k in index.keys() if k != "packages" { JsonField { name: k, value: index.field(k) } }];
+  whole += [JsonField { name: "packages", value: json_object(kept) }];
+  json_object(whole)
 }
 
 // ---- Choosing a release --------------------------------------------------------------------

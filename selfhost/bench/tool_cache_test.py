@@ -599,9 +599,10 @@ class Loft(Case):
         self.assertIn("GitHub offers none for these sources", said)
         self.assertIn("cargo build --release --bin loft", said)
 
-    def daily(self, stamp, broken=b""):
-        """Offer this loft as main's daily build alone, made from the sources of `stamp`."""
-        import hashlib
+    RUNTIME = "loft-runtime-x86_64-unknown-linux-gnu.tar.gz"
+
+    def runtime(self):
+        """The archive a build of main holds this loft in; the `tools` pre-release offers it no more."""
         import io
         import tarfile
         self.offers.files.pop(self.asset)
@@ -610,10 +611,40 @@ class Loft(Case):
             info = tarfile.TarInfo("loft-runtime-x86_64-unknown-linux-gnu/bin/loft")
             info.size = len(self.own)
             tar.addfile(info, io.BytesIO(self.own))
-        name = "loft-runtime-x86_64-unknown-linux-gnu.tar.gz"
-        self.offers.files[name] = held.getvalue() + broken
+        return held.getvalue()
+
+    def daily(self, stamp, broken=b""):
+        """Offer this loft as main's daily build alone, made from the sources of `stamp`."""
+        import hashlib
+        held = self.runtime()
+        self.offers.files[self.RUNTIME] = held + broken
         self.offers.files["loft-x86_64-unknown-linux-gnu.txt"] = (
-            f"commit: 1\nsources: {stamp}\nsha256: {hashlib.sha256(held.getvalue()).hexdigest()}  {name}\n").encode()
+            f"commit: 1\nsources: {stamp}\nsha256: {hashlib.sha256(held).hexdigest()}  {self.RUNTIME}\n").encode()
+
+    def run_of_main(self):
+        """Offer this loft as an artifact of the run of a commit of main that `daily` does not hold."""
+        self.say([(7, self.git(self.a, "rev-parse", "HEAD"), "push", "loft-lang/loft", "completed", [])])
+        at = os.path.join(self.gh, "7", "loft-daily-runtime-x86_64-unknown-linux-gnu")
+        os.makedirs(at)
+        with open(os.path.join(at, self.RUNTIME), "wb") as fh:
+            fh.write(self.runtime())
+
+    def test_a_later_merge_of_the_day_is_taken_from_its_run(self):
+        os.unlink(self.loft)
+        self.run_of_main()
+        code, said = self.ask()
+        self.assertEqual(code, 0, said)
+        self.assertIn("build of a commit of main", said)
+        with open(self.loft, "rb") as fh:
+            self.assertEqual(fh.read(), self.own)
+
+    def test_a_run_of_other_sources_is_not_taken(self):
+        self.run_of_main()
+        write(os.path.join(self.a, "src", "x.rs"), "// edited\n")
+        code, said = self.ask()
+        self.assertEqual(code, 3)
+        self.assertIn("GitHub offers none for these sources", said)
+        self.assertEqual(self.logged("gh run"), [])
 
     def test_main_takes_its_daily_build(self):
         os.unlink(self.loft)

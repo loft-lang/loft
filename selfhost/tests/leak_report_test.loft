@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What the runner says of the stores its tests left behind (@F89): one line for a file, which names the
+// first test, counts the others, and shows three types at most.  A test that hands its caller a value is not
+// asked: the runner lets that value lie.
+//
+// CHANNEL: the line itself, which answers a test is asked for, and what a file holds of an error stream.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src --lib lib/process/src
+use crt;
+use ir;
+use lil_test_leaks;
+use process;
+
+fn left(test: text, count: integer, types: vector<text>) -> lil_test_leaks::Left { lil_test_leaks::Left { test: test, count: count, types: types } }
+
+fn test_one_line_names_the_first_test_and_counts_the_rest() {
+  none: vector<lil_test_leaks::Left> = [];
+  assert(lil_test_leaks::line("a.loft", none) == "", "nothing left, nothing said");
+  tests: vector<lil_test_leaks::Left> = [left("test_go", 3, ["vector<P>×2", "V×1"])];
+  one = lil_test_leaks::line("a.loft", tests);
+  assert(one.starts_with("Notice: a.loft: loft did not free 3 stores made by test_go (vector<P>×2, V×1). "), one);
+  tests += [left("test_b", 1, ["V×1"]), left("test_c", 1, [])];
+  more = lil_test_leaks::line("a.loft", tests);
+  assert(more.contains("5 stores made by test_go and 2 more tests (vector<P>×2, V×1). ") && !more.contains("\n"), more);
+  tests += [left("test_d", 2, ["W×1", "X×1"])];
+  many = lil_test_leaks::line("a.loft", tests);
+  assert(many.contains("and 3 more tests (vector<P>×2, V×1, W×1, …). "), many);
+  assert(lil_test_leaks::line("a.loft", [left("test_x", 1, [])]).contains("1 store made by test_x. "), "one store, no name");
+}
+
+fn answers(t: ir::TypeT) -> boolean {
+  lil_test_leaks::asks(ir::Definition { returned: [t] })
+}
+
+fn test_a_test_that_answers_a_record_is_not_asked() {
+  assert(answers(ir::TyVoid) && answers(ir::TyBoolean) && answers(ir::TyCharacter), "nothing to hand over");
+  assert(!answers(ir::TyReference { n: 3, dep: [] }) && !answers(ir::TyOptional { inner: ir::TyReference { n: 3, dep: [] } }), "a record");
+}
+
+// A compiled test says it on its error stream, among what else it writes there.
+fn test_a_compiled_tests_report_is_read_from_what_it_said() {
+  row = "Warning: 5 stores not freed at program exit: kt=109 main_vector<P>×2, kt=7 V×1, kt=90 __closure_2×1, kt=4 ?×1 ... and 1 more";
+  assert(lil_test_leaks::report_in("note\n{row}\nlast\n") == row, "the line alone");
+  assert(lil_test_leaks::report_in("note\nlast\n") == "", "nothing left");
+  l = lil_test_leaks::of_report("test_go", row);
+  assert(l.test == "test_go" && l.count == 5 && "{l.types}" == "[\"vector<P>×2\",\"V×1\"]", "{l}");
+}
+
+// What this program and one it starts write to the error stream goes where it is sent, until it is called back.
+fn test_the_error_stream_goes_to_a_file_and_comes_back() {
+  at = "{temp_dir() ?? "."}/loft-errors-{now()}-{ticks()}";
+  assert(crt::errors_to(at), "sent");
+  assert(!crt::errors_to("{at}2"), "one at a time");
+  eprintln("of this one");
+  rc = crt::foreground(["sh", "-c", "echo of the other >&2"]);
+  crt::errors_back();
+  eprintln("seen");
+  said = file(at).content() ?? "";
+  _ = delete(at);
+  assert(rc == 0 && said == "of this one\nof the other\n", said);
+}

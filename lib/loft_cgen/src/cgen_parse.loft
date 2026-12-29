@@ -33,6 +33,10 @@ pub fn parse_type(x: Cx, w: W, tp: integer) {
   if tp <= 6 {
     return;
   }
+  if ir::is_function_slot(x.b.types[tp]) {
+    cgen_tables::name_functions(x, tp);
+    return;
+  }
   match x.b.types[tp].parts[0] {
     PtStruct { fields } => parse_record(x, w, tp, fields),
     PtEnumValue { value: _, fields } => parse_record(x, w, tp, fields),
@@ -303,7 +307,7 @@ pub fn parse_table(x: Cx) -> text {
     tp = p#index;
     last = tp;
     t = x.b.types[tp];
-    row = if tp <= 6 { ".kind = {tp}" } else {
+    row = if tp <= 6 { ".kind = {tp}" } else if ir::is_function_slot(t) { ".kind = LOFT_P_FN" } else {
       match t.parts[0] {
         PtStruct { fields } => record_row(x, out, tp, fields),
         PtEnumValue { value: _, fields } => record_row(x, out, tp, fields),
@@ -332,7 +336,8 @@ pub fn parse_table(x: Cx) -> text {
       }
     };
     refs = if tp > 6 && ptypes::reaches_reference(x.b.types, tp, []) { ", .refs = 1" } else { "" };
-    rows += ["[{tp}] = {{ {row}, .size = {t.size}, .name = {c_string(t.name)}{refs} }}"];
+    owes = if tp > 6 && ptypes::leaves_computed(x.b.types, tp, []) { ", .owes = 1" } else { "" };
+    rows += ["[{tp}] = {{ {row}, .size = {t.size}, .name = {c_string(t.name)}{refs}{owes} }}"];
   }
   if last < 0 {
     if x.split_units {
@@ -365,7 +370,7 @@ pub fn main_vector_test(x: Cx) -> text {
 // `json_layout`: the offsets of the JsonValue tree — each variant's payload, a JsonField's name
 // and value, and the sizes of a JsonValue, a JsonField and a text.
 pub fn json_layout(b: ir::Bundle) -> text {
-  "#define LOFT_JV_SIZE {size_of(b, "JsonValue")}\n#define LOFT_JF_SIZE {size_of(b, "JsonField")}\n#define LOFT_TEXT_SIZE {size_of(b, "text")}\n#define LOFT_JF_NAME {at(b, "JsonField", "name")}\n#define LOFT_JF_VALUE {at(b, "JsonField", "value")}\n#define LOFT_JV_BOOL_VALUE {at(b, "JBool", "value")}\n#define LOFT_JV_NUMBER_VALUE {at(b, "JNumber", "value")}\n#define LOFT_JV_INT_VALUE {at(b, "JInteger", "value")}\n#define LOFT_JV_STRING_VALUE {at(b, "JString", "value")}\n#define LOFT_JV_ITEMS {at(b, "JArray", "items")}\n#define LOFT_JV_FIELDS {at(b, "JObject", "fields")}\n"
+  "#define LOFT_JV_SIZE {size_of(b, "JsonValue")}\n#define LOFT_JF_SIZE {size_of(b, "JsonField")}\n#define LOFT_TEXT_SIZE {size_of(b, "text")}\n#define LOFT_JF_NAME {at(b, "JsonField", "name")}\n#define LOFT_JF_VALUE {at(b, "JsonField", "value")}\n#define LOFT_JV_BOOL_VALUE {at(b, "JBool", "value")}\n#define LOFT_JV_NUMBER_VALUE {at(b, "JNumber", "value")}\n#define LOFT_JV_INT_VALUE {at(b, "JInteger", "value")}\n#define LOFT_JV_STRING_VALUE {at(b, "JString", "value")}\n#define LOFT_JV_ITEMS {at(b, "JArray", "items")}\n#define LOFT_JV_FIELDS {at(b, "JObject", "fields")}\n#define LOFT_JV_DIGITS {at(b, "JNumber", "digits")}\n"
 }
 
 fn size_of(b: ir::Bundle, name: text) -> integer {

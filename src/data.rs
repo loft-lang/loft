@@ -1208,6 +1208,19 @@ pub fn to_null(tp: &Type, data: &Data) -> Value {
     Value::Call(data.def_nr(op), Vec::new())
 }
 
+/// Whether a value of type `tp` is, or holds as a member, a function that has to be named: a
+/// function type has no null and no value of its own (`@FR-D-Function`).
+#[must_use]
+pub fn holds_bare_function(tp: &Type) -> bool {
+    match tp {
+        Type::Function(..) => true,
+        Type::Tuple(members) => members.iter().any(holds_bare_function),
+        // An optional one has null to start at.
+        Type::Optional(_) => false,
+        _ => false,
+    }
+}
+
 /// The value a type takes when nothing chooses one — `S {}`'s omitted fields, a
 /// default-initialised local, a struct literal that names only some fields.
 ///
@@ -2543,6 +2556,9 @@ impl Type {
     /// are all reached, and a new former fails the build there rather than staying parametric.
     #[must_use]
     pub fn substitute(self, holder: u32, bound: &Type) -> Type {
+        if let Some((payload, stored)) = bound.stored_element(holder) {
+            return self.store_elements(payload, &stored);
+        }
         match self {
             // `reference<X>` at a substituted `X` stays a POINTER: the marker lives in the
             // replaced reference's deps, and a record bound in its place keeps it — without
@@ -2569,24 +2585,92 @@ impl Type {
         }
     }
 
+    /// The bound of the pair `(__nullable<S>, …)` by which an instance's bindings say how a list
+    /// stores the `S?` its variable is bound to (`Data::element_bindings`): `payload` is `S`, or
+    /// (`template`) the variable of the template the call stands in, whose list stores a holder.
+    #[must_use]
+    pub(crate) fn stored_element_rule(payload: u32, template: bool) -> Type {
+        let record = Type::Reference(payload, Deps::none());
+        Type::Rewritten(Box::new(if template {
+            Type::optional(record)
+        } else {
+            record
+        }))
+    }
+
+    /// The `S` of such a bound and the element a list stores `S?` as, where `wrapper` is what the
+    /// bound is paired with; `None` for every other bound.  A type variable is never bound to a
+    /// `Rewritten` type: the unifier strips the marker.
+    #[must_use]
+    pub(crate) fn stored_element(&self, wrapper: u32) -> Option<(u32, Type)> {
+        let Type::Rewritten(rule) = self else {
+            return None;
+        };
+        match rule.as_ref() {
+            Type::Reference(record, _) => Some((*record, Type::Enum(wrapper, true, Deps::none()))),
+            Type::Optional(var) => match var.as_ref() {
+                Type::Reference(var, _) => Some((*var, Type::Reference(wrapper, Deps::none()))),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Is this bound such a rule?
+    #[must_use]
+    pub(crate) fn is_stored_element_rule(&self) -> bool {
+        self.stored_element(0).is_some()
+    }
+
+    /// `@FR-L-Null-Tag` — this type with each `vector<S?>` in it spelled as it is stored:
+    /// `stored` is the element that holds the `S?` of the record `payload`.
+    #[must_use]
+    pub(crate) fn store_elements(self, payload: u32, stored: &Type) -> Type {
+        match self {
+            Type::Vector(elem, deps) => match *elem {
+                Type::Optional(inner)
+                    if matches!(inner.as_ref(), Type::Reference(d, at)
+                        if *d == payload && !at.is_pointer_marker()) =>
+                {
+                    let Type::Reference(_, at) = *inner else {
+                        unreachable!("the guard read a record");
+                    };
+                    Type::Vector(Box::new(stored.with_deps(&at)), deps)
+                }
+                other => Type::Vector(Box::new(other.store_elements(payload, stored)), deps),
+            },
+            other => other.map_children(&mut |c| c.clone().store_elements(payload, stored)),
+        }
+    }
+
     /// Every `(holder, bound)` pair at once: a bound is never substituted again.  Where one
     /// pair's bound names another pair's holder — the variables of `Pair<V, K>` inside
     /// `Pair<K, V>`, `[K ↦ V, V ↦ K]` — [`Type::substitute_all`]'s fold turned `k: K` into
     /// `V` and back into `K` (@PLN165 D10).
     #[must_use]
     pub fn substitute_simultaneous(self, bindings: &[(u32, Type)]) -> Type {
+        bindings
+            .iter()
+            .filter(|(_, b)| b.is_stored_element_rule())
+            .fold(self.substitute_at_once(bindings), |t, (holder, rule)| {
+                t.substitute(*holder, rule)
+            })
+    }
+
+    fn substitute_at_once(self, bindings: &[(u32, Type)]) -> Type {
+        let names = |(x, b): &&(u32, Type), h: u32| *x == h && !b.is_stored_element_rule();
         match self {
-            Type::Optional(inner) => Type::optional(inner.substitute_simultaneous(bindings)),
+            Type::Optional(inner) => Type::optional(inner.substitute_at_once(bindings)),
             Type::Reference(h, _) | Type::Enum(h, _, _)
-                if bindings.iter().any(|(x, _)| *x == h) =>
+                if bindings.iter().any(|b| names(&b, h)) =>
             {
                 let bound = bindings
                     .iter()
-                    .find(|(x, _)| *x == h)
+                    .find(|b| names(b, h))
                     .map_or(Type::Unknown(0), |(_, b)| b.clone());
                 self.substitute(h, &bound)
             }
-            other => other.map_children(&mut |c| c.clone().substitute_simultaneous(bindings)),
+            other => other.map_children(&mut |c| c.clone().substitute_at_once(bindings)),
         }
     }
 
@@ -6764,6 +6848,9 @@ pub struct Data {
     /// @PLN244 — the coding standard's census sites the parser found (`crate::cs_census`);
     /// empty unless `LOFT_CS_CENSUS` is set.
     pub cs_sites: Vec<crate::cs_census::Site>,
+    /// `@FR-D-Function` — the functions a text, a `JsonValue` or a store file can name, each
+    /// under its type ([`Self::function_slot_name`]).
+    pub functions_by_type: Vec<(String, u32)>,
     /// The structural limits this program is compiled under (`crate::limits::Limits`): the
     /// defaults, or lowered by a test.
     pub limits: crate::limits::Limits,
@@ -8012,7 +8099,7 @@ impl Data {
         // makes `vector_append` step through the storage in 4-byte
         // increments, matching `OpSetInt4`'s narrow writes.
         if matches!(content, Type::Function(..)) {
-            return Some(database.int(0, false));
+            return Some(database.function(&self.function_slot_name(content)));
         }
         None
     }
@@ -8095,6 +8182,7 @@ impl Data {
             limits: crate::limits::Limits::default(),
             open_world: false,
             per_file: false,
+            functions_by_type: Vec::new(),
             bodied_elsewhere: crate::fxhash::FxHashSet::default(),
             placed_keyed: Vec::new(),
             bodied_ahead: crate::fxhash::FxHashSet::default(),
@@ -10831,7 +10919,9 @@ impl Data {
             | Value::Boolean(_)
             | Value::Float(_)
             | Value::Single(_)
-            | Value::Text(_)) => Some((v, false)),
+            | Value::Text(_)
+            // A function that captures nothing.
+            | Value::FnRef(_, u16::MAX, _)) => Some((v, false)),
             // `= -1` is a literal to the reader and a NEGATION of one to the parser
             // (`OpMinSingleInt(1)`), so a negative default folded to nothing and the cast
             // wrote the type's zero where the literal wrote `-1`.  A negated numeric literal
@@ -10943,6 +11033,14 @@ impl Data {
                     if at.value != Value::Null || at.constant || at.hidden {
                         return None;
                     }
+                    if holds_bare_function(&ftp) {
+                        let fname = self.attr_name(*d, a);
+                        let tn = ftp.source_name(self);
+                        return Some(format!(
+                            "record `{rec}` has no default: field `{fname}: {tn}` is a function \
+                             with no default — add `{fname}: {tn} = <function>`"
+                        ));
+                    }
                     // A field of an enum that has no default, with no `= <variant>` of its own.
                     if !matches!(ftp, Type::Optional(_))
                         && let Type::Enum(e, _, _) = ftp.base()
@@ -10973,6 +11071,21 @@ impl Data {
             }
             _ => None,
         }
+    }
+
+    /// `@FR-D-Function` — field `a` of `d_nr`, of type `tp` and without a default of its own, holds
+    /// no function: that one has to be named.
+    fn needs_no_function(&self, d_nr: u32, a: usize, tp: &Type) -> std::result::Result<(), String> {
+        if !holds_bare_function(tp) {
+            return Ok(());
+        }
+        let rec = self.def(d_nr).name();
+        let fname = self.attr_name(d_nr, a);
+        let tn = tp.source_name(self);
+        Err(format!(
+            "record `{rec}` has no default: field `{fname}: {tn}` is a function with no default — \
+             add `{fname}: {tn} = <function>`"
+        ))
     }
 
     /// @PLN116 — does `tp` have a well-defined default value?  This is the single
@@ -11060,6 +11173,7 @@ impl Data {
                     {
                         continue;
                     }
+                    self.needs_no_function(*d_nr, a, &ftp)?;
                     // A bare enum's `nullable` flag is only the artifact that its 0 IS its null,
                     // so it does not make the field nullable — only an `Optional`-typed one
                     // (below) is.  The synthetic `__nullable<…>` enum (a nullable struct field's
@@ -13314,6 +13428,10 @@ impl Data {
         if !found.is_empty() {
             return found;
         }
+        let dispatcher = self.enum_dispatcher(source, fn_name, type_nr);
+        if dispatcher != u32::MAX {
+            return vec![dispatcher];
+        }
         // I9-prim: fall back to the `possible` operator map for built-in types.
         // Built-in operators use `add_op` (e.g. `OpLtInt`) rather than the method-style
         // `t_7integer_OpLt` convention.  Search `possible[fn_name]` for an operator whose
@@ -13326,6 +13444,34 @@ impl Data {
             }
         }
         Vec::new()
+    }
+
+    /// `@FR-F-Recv` — the dispatcher enum `e_nr` carries for the method `fn_name` of its variants,
+    /// which `x.m()` reads off the enum's own table: `m(x)` reaches it wherever a variant's `m` is
+    /// in scope.  It is made after the files that import the variants have bound their names, so
+    /// no import brings it (loft#3422).  `u32::MAX` for none.
+    fn enum_dispatcher(&self, source: u16, fn_name: &str, e_nr: u32) -> u32 {
+        if self.def_type(e_nr) != DefType::Enum {
+            return u32::MAX;
+        }
+        let a_nr = self.attr(e_nr, fn_name);
+        if a_nr == usize::MAX {
+            return u32::MAX;
+        }
+        let Type::Routine(d_nr) = *self.attr_type(e_nr, a_nr).base() else {
+            return u32::MAX;
+        };
+        let in_scope = self.children_of(e_nr).any(|v| {
+            let base = self.key_type_name(v);
+            [base.clone(), format!("{base}?")]
+                .iter()
+                .any(|sp| self.source_nr(source, &Self::mangle_method(sp, fn_name)) != u32::MAX)
+        });
+        if in_scope && self.def(d_nr).synthetic == Some("enum_dispatcher") {
+            d_nr
+        } else {
+            u32::MAX
+        }
     }
 
     /// The argument types as DISPATCHED: `(F-Recv)`'s argument clause — a `both`/`self`
@@ -15364,9 +15510,43 @@ impl Data {
             .filter_map(|(tv, bound)| Some((self.element_holder_of(*tv)?, bound.clone())))
             .filter(|(holder, _)| !bindings.iter().any(|(tv, _)| tv == holder))
             .collect();
-        held.into_iter()
+        let mut pairs: Vec<(u32, Type)> = held
+            .into_iter()
             .map(|(holder, bound)| (holder, self.element_binding(lexer, bound)))
-            .collect()
+            .collect();
+        // `@FR-L-Null-Tag` — a variable bound to `S?` is `S?` wherever a value of it stands, and
+        // tagged where a list holds it.
+        for (_, bound) in bindings {
+            let Type::Optional(inner) = bound else {
+                continue;
+            };
+            let Type::Reference(payload, _) = inner.as_ref() else {
+                continue;
+            };
+            let payload = *payload;
+            if self.is_type_var_placeholder(payload) {
+                // Two templates may share a variable, whose holder is then bound here as well.
+                if let Some(holder) = self.element_holder_of(payload)
+                    && !pairs
+                        .iter()
+                        .any(|(h, rule)| *h == holder && rule.is_stored_element_rule())
+                {
+                    pairs.push((holder, Type::stored_element_rule(payload, true)));
+                }
+                continue;
+            }
+            if self.def_type(payload) != DefType::Struct {
+                continue;
+            }
+            let stored = self.element_binding(lexer, bound.clone());
+            if let Type::Enum(wrapper, true, _) = stored
+                && self.is_nullable_wrapper(&stored)
+                && !bindings.iter().chain(&pairs).any(|(h, _)| *h == wrapper)
+            {
+                pairs.push((wrapper, Type::stored_element_rule(payload, false)));
+            }
+        }
+        pairs
     }
 
     /// The element of `vector<T?>` where `T` is `bound` ([`Self::element_bindings`]).
@@ -15586,6 +15766,18 @@ impl Data {
         match self.def_names.get(name, STD_SOURCE) {
             Some(s) if self.definitions[s as usize].pub_visible => s,
             _ => u32::MAX,
+        }
+    }
+
+    /// `@FR-F-Std` — the function `name` a program is entered by: a test, `main`, a breakpoint, a
+    /// call from the host.  The name is the program's, so its own function answers it, also beside
+    /// a stdlib one of that name that is not `pub`.
+    #[must_use]
+    pub fn entry_nr(&self, name: &str) -> u32 {
+        let key = format!("n_{name}");
+        match self.written_nr(&key) {
+            u32::MAX => self.def_nr(&key),
+            own => own,
         }
     }
 
@@ -16510,7 +16702,20 @@ impl Data {
     /// program's `struct E` its plain one.
     #[must_use]
     pub fn vector_wrapper_name(&self, elm: &Type) -> String {
-        let mut name = format!("main_vector<{}>", elm.name(self));
+        self.told_apart(format!("main_vector<{}>", elm.name(self)), elm)
+    }
+
+    /// The name of the slot of a function value of type `tp` ([`crate::database::Stores::function`]):
+    /// the type as it is written, told apart from one that names another type of the same name
+    /// as a vector's wrapper is.
+    #[must_use]
+    pub fn function_slot_name(&self, tp: &Type) -> String {
+        self.told_apart(tp.name(self), tp)
+    }
+
+    /// `name`, the schema key of `elm`, with the identity of each type in it that is not the
+    /// first of its name ([`Self::vector_wrapper_name`]).
+    fn told_apart(&self, mut name: String, elm: &Type) -> String {
         // Each definition once, in the order the walk meets it: peeled through `base()` (a
         // nullable element names the same type, @FR-N-Shape), an `Optional` node and the node
         // inside it are the same definition.
@@ -17160,6 +17365,13 @@ impl Data {
             }
         }
         rows
+    }
+
+    /// Is the type row the operator `d` carries that of a list's ELEMENT, and not of a record?
+    #[must_use]
+    pub(crate) fn names_element_row(&self, d: u32) -> bool {
+        let name = self.def(d).name();
+        name.contains("Vec") || name == "OpKeepRange" || name == "OpRemove"
     }
 
     /// Per function whose call names a definition by an integer operand, that operand: the

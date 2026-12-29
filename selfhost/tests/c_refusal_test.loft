@@ -1,0 +1,55 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A `#c` binding whose types differ from a system header's is named in the refusal, with the header's own
+// line (@I87).  A refusal at any other line, or of another kind, is not given that cure.
+//
+// CHANNEL: the text said for what gcc and clang print, and for a program that has such a binding.
+// @ARGS: --lib selfhost/src --lib lib/process/src
+
+use c_refusal;
+use process;
+
+UNIT = "static inline void n_other(void) {{\n}}\nLOFT_HOT_INLINE int64_t n_c_memcmp(loft_str a0, loft_str a1, int64_t a2) {{\n    extern int (memcmp)(const char*, const char*, size_t);\n}}\n";
+GCC = "/t/u.c: In function ‘n_c_memcmp’:\n/t/u.c:4:17: error: conflicting types for ‘memcmp’; have ‘int(const char *, const char *, size_t)’\n    4 |     extern int (memcmp)(const char*, const char*, size_t);\nIn file included from /t/u.c:1:\n/usr/include/string.h:75:12: note: previous declaration of ‘memcmp’ with type ‘int(const void *, const void *, long unsigned int)’\n   75 | extern int memcmp (const void *__s1, const void *__s2, size_t __n)\n";
+CLANG = "/t/u.c:4:17: error: conflicting types for 'memcmp'\n    4 |     extern int (memcmp)(const char*, const char*, size_t);\n/usr/include/string.h:75:12: note: previous declaration is here\n   75 | extern int memcmp (const void *__s1, const void *__s2, size_t __n)\n";
+
+fn named(said: text, header: text = "extern int memcmp (const void *__s1") {
+  for part in ["`#c` binding `c_memcmp`", "declares `memcmp` as `int (memcmp)(const char*, const char*, size_t)`", header] {
+    assert(said.contains(part), "{part} in {said}");
+  }
+  assert(!said.contains("defect"), said);
+}
+
+fn test_a_binding_that_clashes_with_a_header_is_named_with_the_headers_line() {
+  for said in [GCC, CLANG] { named(c_refusal::binding_clash(UNIT, said)); }
+  // The name in C carries its file where two files have the function; the program's name is said.
+  named(c_refusal::binding_clash(UNIT.replace("n_c_memcmp(", "n_c_memcmp_medd0037f("), GCC));
+}
+
+fn test_another_refusal_is_not_given_that_cure() {
+  assert(c_refusal::binding_clash(UNIT, GCC.replace("u.c:4:17", "u.c:2:1")) == "", "at a line that is no declaration");
+  assert(c_refusal::binding_clash(UNIT, GCC.replace("u.c:4:17", "u.c:400:1")) == "", "past the unit");
+  assert(c_refusal::binding_clash(UNIT, "/t/u.c:4:5: error: expected ';'\n") == "", "another refusal");
+}
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn test_a_program_with_such_a_binding_is_told() {
+  d = "{temp_dir() ?? "."}/loft-c-refusal-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  src = "{d}/clash.loft";
+  _ = file(src).write("fn c_memcmp(a: text, b: text, n: integer) -> integer;   #c \"memcmp\" \"int(const char*, const char*, size_t)\"\nfn main() {{ println(\"{{c_memcmp(\"ab\", \"ac\", 2)}}\"); }}\n");
+  c: process::Command = "{process::path(beside())} --native {process::path(src)}";
+  r = c.run(timeout: 300000);
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+  assert(r.code == 1, "C has no such program: {r.code}");
+  // (Each system's header spells its own line; all have this.)
+  named(r.stderr, "(const void *_");
+}

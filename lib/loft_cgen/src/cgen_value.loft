@@ -21,6 +21,7 @@ use cgen_vr;
 use cgen_apart;
 use cgen;
 use per_file;
+use cgen_scalar;
 
 const SCALAR_GETTERS = ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum"];
 
@@ -269,7 +270,7 @@ pub fn slice_carrier_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, d
     return none();
   }
   if name == "OpDatabase" && len(args) == 2 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     done = true;
     if tp < 0 || tp > 65535 {
       refuse(w, "a type number out of range");

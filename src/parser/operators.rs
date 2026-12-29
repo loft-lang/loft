@@ -403,7 +403,7 @@ impl Parser {
         // `@FR-Const-Foreign` — a binding of foreign data, or a view of one: the author wrote no
         // `const`, so this is asked before the view wording below.
         if self.foreign_bound.contains(&(self.context, nr)) {
-            let name = self.vars.name(nr).to_string();
+            let name = self.vars.written_name(nr).to_string();
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -3401,56 +3401,6 @@ impl Parser {
                         } else {
                             orig_var
                         };
-                        // @PLN25 slice (c): nullable LEFT accumulator (`text? + …`) PROPAGATES —
-                        // if the left is null the whole concat is null (people must be aware of
-                        // nulls, not have them silently swept into "\0"/"null"). Build the concat
-                        // into a FRESH work-text off the left, then wrap:
-                        //   if is_not_null(left) { concat } else { null } : text?
-                        // (proven equivalent to `if s==null {null} else {(s??"")+parts}`).
-                        if matches!(&current_type, Type::Optional(inner) if matches!(**inner, Type::Text(_)))
-                        {
-                            let base_text = Type::Text(crate::data::Deps::none());
-                            // The null arm must WRITE the null-text sentinel (`OpConvTextFromNull`),
-                            // not a bare `Value::Null` — for a buffer-backed return the bare null
-                            // leaves the return buffer empty and interp reads "" back instead of
-                            // null (the normal `else { null }` flow converts it the same way).
-                            // ADMITTING: this null is the compiler's propagate arm, typed
-                            // `text?` by the `Type::optional` below, not a store the author
-                            // wrote — asked through the store face, @FR-N-Store warned
-                            // *"`null` is stored into a slot of the non-null scalar type
-                            // `text`"* on every `t? + "a"`.
-                            let null_arm = |this: &mut Self| {
-                                let mut n = Value::Null;
-                                this.convert_admitting(&mut n, &Type::Null, &base_text);
-                                n
-                            };
-                            if matches!(code.unspan(), Value::Var(_)) {
-                                // simple var — reading twice is side-effect-free
-                                let mut is_not_null = code.clone();
-                                self.convert(&mut is_not_null, &base_text, &Type::Boolean);
-                                let mut concat = code.clone();
-                                // KEEP parse_append_text's return type — it carries the fresh
-                                // work-text's `frame1` dep, without which the text-return
-                                // conversion sees an empty work-var list and returns null.
-                                let ct =
-                                    self.parse_append_text(&mut concat, &base_text, &ls, u16::MAX);
-                                let n = null_arm(self);
-                                *code = v_if(is_not_null, concat, n);
-                                return Type::optional(ct);
-                            }
-                            // non-trivial left — materialise into a temp to avoid double-eval
-                            let tmp = self.create_unique("_nlhs", &current_type);
-                            let set_tmp = v_set(tmp, code.clone());
-                            let mut is_not_null = Value::Var(tmp);
-                            self.convert(&mut is_not_null, &base_text, &Type::Boolean);
-                            let mut concat = Value::Var(tmp);
-                            let ct = self.parse_append_text(&mut concat, &base_text, &ls, u16::MAX);
-                            let opt = Type::optional(ct);
-                            let n = null_arm(self);
-                            let if_expr = v_if(is_not_null, concat, n);
-                            *code = v_block(vec![set_tmp, if_expr], opt.clone(), "nullable_concat");
-                            return opt;
-                        }
                         return self.parse_append_text(code, &current_type, &ls, effective_orig);
                     } else if matches!(current_type, Type::Vector(_, _)) {
                         return self.parse_append_vector(
@@ -3580,32 +3530,24 @@ impl Parser {
                 } else {
                     &mut *parent_tp
                 };
-                // A literal operand's elements are read as the left operand's, whatever the sum is for:
-                // left to itself `f + [7]` over a `vector<float>` was a `vector<integer>`, whose
-                // bytes were appended as floats, and `n + []` was null.
-                let literal_tp = match eff_type_for_plus.base() {
-                    left @ Type::Vector(elm, _)
-                        if self.lexer.peek_token("[")
-                            && matches!(
-                                elm.base(),
-                                Type::Integer(_)
-                                    | Type::Float
-                                    | Type::Single
-                                    | Type::Boolean
-                                    | Type::Character
-                                    | Type::Text(_)
-                            ) =>
-                    {
-                        Some(left.without_deps())
-                    }
-                    _ => None,
-                };
+                // …and its elements are the left operand's, so a literal is built as those:
+                // `f + [7]` over a `vector<float>` is a list of floats wherever it stands.
+                let left_tp = eff_type_for_plus.without_deps();
+                let of_left = matches!(&left_tp, Type::Vector(elem, _)
+                    if !elem.any_node(&mut |t| t.is_unknown()));
+                let operand_tp = if of_left { &left_tp } else { var_tp };
+                // …also inside parentheses and in the arms of an `if` or a `match`, which read
+                // the expected type as a bound local's do.
+                let outer = of_left.then(|| std::mem::replace(&mut self.expected, left_tp.clone()));
                 let mut tp = self.parse_operators(
-                    literal_tp.as_ref().unwrap_or(var_tp),
+                    operand_tp,
                     &mut second_code,
                     operand_parent,
                     precedence + 1,
                 );
+                if let Some(outer) = outer {
+                    self.expected = outer;
+                }
                 // …and so is a slice joined onto a vector (`[x] + v[1..]`).
                 if let Type::Vector(want, _) = &eff_type_for_plus
                     && matches!(tp.base(), Type::Iterator(..))
@@ -4002,6 +3944,21 @@ impl Parser {
                                 // already-built element read directly.
                                 if idx < elems_v.len() {
                                     *code = elems_v[idx].clone();
+                                    self.note_nested_tuple_read(idx);
+                                    // A member out of a record no variable names is held as a
+                                    // field out of one is (`@FR-B-View`); a place written is not.
+                                    if self.peek_assignment().is_none()
+                                        && let Value::Call(_, args) = code.unspan()
+                                        && let Some(record) = args.first()
+                                        && let Some(holder) = self.record_answered(record)
+                                        && let Some(w) = self.hold_member_of_temp(
+                                            code,
+                                            &holder.without_deps(),
+                                            &t,
+                                        )
+                                    {
+                                        t = t.with_deps(&crate::data::Deps::frame1(w));
+                                    }
                                 } else {
                                     *code = Value::Null;
                                 }
@@ -4429,6 +4386,9 @@ impl Parser {
             if wrap_chain && !self.first_pass && !matches!(code, Value::Iter(_, _, _, _)) {
                 let inner = std::mem::replace(code, Value::Null);
                 *code = Value::with_span(chain_pos, inner);
+            }
+            if !self.lexer.peek_token(".") {
+                t = self.tuple_value_held_once(code, t);
             }
             self.settle_operand(code);
             let is_slice = self.abstract_on() && t.without_deps() == recv_tp;
@@ -4888,6 +4848,32 @@ impl Parser {
             if matches!(self.data.def(*d).returned(), Type::Optional(_)))
     }
 
+    /// The start of the lookahead token, as (line, column).
+    pub(crate) fn next_token_at(&self) -> (u32, u32) {
+        let at = self.lexer.peek_pos();
+        (at.line, at.pos)
+    }
+
+    /// Why the subject of the `??` at `at` can never be absent, read from its form
+    /// (`@FR-N-Coal`): `e!`, `e ?? return` and `e ?? panic(…)` have stopped or left on an absent
+    /// `e` (the `ncr` block), and a struct or a list that is written out always exists.  `None`
+    /// for any other form — a plain call, an index or a name may be absent, and its default can
+    /// still run.
+    fn always_there(&self, code: &Value, tp: &Type, at: (u32, u32)) -> Option<&'static str> {
+        match code.unspan() {
+            Value::Block(bl) if bl.name == "ncr" => {
+                Some("an absent value has already stopped or left before it")
+            }
+            Value::Block(bl) if bl.name == "Object" => {
+                Some("a value that is written out is always there")
+            }
+            _ if self.list_literal_end == at && Self::is_collection_literal(code, tp) => {
+                Some("a value that is written out is always there")
+            }
+            _ => None,
+        }
+    }
+
     /// Desugar `lhs ?? ...` — both the plain-default form and the
     /// `?? return ret_expr` early-return form.  Lifted out of
     /// [`Self::handle_operator`] so each shape has its own focused helper.
@@ -4933,7 +4919,9 @@ impl Parser {
         // disagree about which stores are narrowings (loft#1593 sends every `limit(…)` slot
         // through here as well).
         let narrowing_fallback = Self::is_narrowing_int(ctp.base(), var_tp.base());
-        if self.expr_not_null
+        // (`op_pos` is the cursor just past the `??`, two columns wide.)
+        let there = self.always_there(code, ctp, (op_pos.line, op_pos.pos.saturating_sub(2)));
+        if (self.expr_not_null || there.is_some())
             && !self.first_pass
             && !matches!(ctp, Type::Optional(_))
             && !narrowing_fallback
@@ -4941,12 +4929,15 @@ impl Parser {
             && !matches!(ctp.base(), Type::Function(..))
             && !self.call_declares_nullable(code)
         {
+            let why = there.map_or_else(
+                || format!("'{}' is 'not null',", self.expr_not_null_name),
+                |there| format!("{there}, so the"),
+            );
             diagnostic!(
                 self.lexer,
                 Level::Warning,
                 code = "redundant-coalesce",
-                "Redundant null coalescing — '{}' is 'not null', default is never used",
-                self.expr_not_null_name,
+                "Redundant null coalescing — {why} default is never used",
             );
             self.lexer.fix_last(crate::diagnostics::Fix {
                 kind: crate::diagnostics::FixKind::Mechanical,
@@ -5163,6 +5154,8 @@ impl Parser {
                 let member = if matches!(elem_tp, Type::Tuple(_)) {
                     let inner = self.create_unique("ncc_inner", elem_tp);
                     self.vars.defined(inner);
+                    // Read for the test alone: the member stays the tuple's (`@FR-O-Borrow`).
+                    self.vars.set_skip_free(inner);
                     prelude.push(v_set(
                         inner,
                         Value::TupleGet(*v, u16::try_from(i).unwrap_or(0)),
@@ -5240,6 +5233,8 @@ impl Parser {
                 let not_null = if matches!(elem_tp, Type::Tuple(_)) {
                     let inner = self.create_unique("ncc_rec_inner", elem_tp);
                     self.vars.defined(inner);
+                    // Read for the test alone: the member stays the record's (`@FR-O-Borrow`).
+                    self.vars.set_skip_free(inner);
                     prelude.push(v_set(inner, member));
                     self.coalesce_not_null(&Value::Var(inner), elem_tp)
                 } else {
@@ -5322,7 +5317,14 @@ impl Parser {
             // `@FR-T-Absent` — a function value is its number and its closure half, and it is
             // there when the number is.  No `OpConv*FromX → Boolean` takes one, so the generic
             // arm below handed the whole value back and its number was read as a boolean's byte.
-            self.cl("OpConvBoolFromInt", std::slice::from_ref(src))
+            // One read off a record is asked for its number alone: the pair is wider than the
+            // operator takes, and the stack kept the rest.
+            let number = match src.unspan() {
+                Value::Block(b) if b.name == "fn_ref_field_read" => b.operators.first(),
+                _ => None,
+            };
+            let number = number.unwrap_or(src).clone();
+            self.cl("OpConvBoolFromInt", &[number])
         } else {
             let mut nc = src.clone();
             // @FR-N-Store admits a null TEST: this reads whether the value is absent, it
@@ -5395,6 +5397,26 @@ impl Parser {
         if Self::is_collection_literal(code, lhs_type) {
             let unused = self.create_unique("ncr", lhs_type.peel_rewritten());
             self.vars.set_skip_free(unused);
+            *ctp = lhs_type.clone();
+            return;
+        }
+        // A tuple read off a place is discharged at its RECORD, and its members are read after:
+        // `v[i]!.0 += [9]` writes the element, as `v[i].0 += [9]` does (`@FR-T-Record`).  Held as
+        // the tuple of its members, the write reached the temporary alone, and an append put the
+        // list in twice (loft#3379).
+        if let Value::Block(b) = code.unspan_mut()
+            && b.name == "tuple_unbox"
+            && matches!(lhs_type.base(), Type::Tuple(_))
+            && let Some(Value::Set(cursor, place)) = b.operators.first().map(Value::unspan)
+            && !self.vars.tp(*cursor).depend().is_empty()
+        {
+            let (cursor, mut record) = (*cursor, (**place).clone());
+            let record_tp = self.vars.tp(cursor).clone();
+            let mut held_tp = record_tp.clone();
+            self.null_coalesce_exit(&mut record, &mut held_tp, &record_tp, ret_stmt);
+            if let Value::Block(b) = code.unspan_mut() {
+                b.operators[0] = v_set(cursor, record);
+            }
             *ctp = lhs_type.clone();
             return;
         }

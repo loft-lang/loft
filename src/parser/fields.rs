@@ -8,6 +8,69 @@ use super::{
 
 // Field access, indexing, and iterator operations.
 
+/// The member lists of the tuple literals `code` ends in, one per arm of a branch.
+fn literal_tails<'a>(code: &'a Value, out: &mut Vec<&'a [Value]>) {
+    match code.unspan() {
+        Value::Tuple(items) => out.push(items),
+        Value::Block(b) if b.name != "tuple_unbox" => {
+            if let Some(last) = b.operators.last() {
+                literal_tails(last, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                literal_tails(last, out);
+            }
+        }
+        Value::If(_, then, other) => {
+            literal_tails(then, out);
+            literal_tails(other, out);
+        }
+        _ => {}
+    }
+}
+
+/// What the copy a block hands on for its own local (`{ w = (L { … }, 5); w }`,
+/// `Parser::block_result`) was made in, for member `i` of the tuple `code` answers.
+fn copied_member_owners(code: &Value, i: usize, out: &mut Vec<u16>) {
+    match code.unspan() {
+        Value::Block(b) if b.name == "tuple_member_copy" => {
+            if let Type::Tuple(elems) = b.result.base()
+                && let Some(e) = elems.get(i)
+            {
+                out.extend(e.depend());
+            }
+        }
+        Value::Block(b) if b.name != "tuple_unbox" => {
+            if let Some(last) = b.operators.last() {
+                copied_member_owners(last, i, out);
+            }
+        }
+        Value::If(_, then, other) => {
+            copied_member_owners(then, i, out);
+            copied_member_owners(other, i, out);
+        }
+        _ => {}
+    }
+}
+
+/// `@FR-H-FreeTwice` — what a LIST member `i` (`tp`) of the tuple `code` answers from behind a
+/// block or a branch was built in: its buffer releases it, so a holder of the tuple borrows
+/// (`v = [if c { ([4], 5) } else { … }]`).  A record's work-ref hands its record over instead
+/// (`scopes::tuple_call_mints`).
+fn built_member_owners(code: &Value, i: usize, tp: &Type, out: &mut Vec<u16>) {
+    if !matches!(tp.base(), Type::Vector(_, _)) {
+        return;
+    }
+    let mut ends = Vec::new();
+    literal_tails(code, &mut ends);
+    for items in ends {
+        if let Some(Value::Block(b)) = items.get(i).map(Value::unspan) {
+            out.extend(b.result.depend());
+        }
+    }
+}
+
 impl Parser {
     /// The frame variables a field read through `receiver` borrows from: the receiver's own
     /// deps, less the `u16::MAX` pointer/share markers.  A `reference<T>` field's declared
@@ -530,7 +593,8 @@ impl Parser {
                 && let Some(elm) = self.combinator_source_elem(&t)
                 && self.lexer.peek_token("(")
             {
-                let as_vector = Type::Vector(Box::new(elm), crate::data::Deps::none());
+                let stored = self.nullable_record_element(&elm).unwrap_or(elm);
+                let as_vector = Type::Vector(Box::new(stored), crate::data::Deps::none());
                 let stub = self.data.find_fn(u16::MAX, &field, &as_vector);
                 if stub != u32::MAX && self.data.def(stub).builtin() {
                     self.lexer.token("(");
@@ -3076,11 +3140,157 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         self.unbox_tuple_from_dbref_p2(dbref, elems, false)
     }
 
+    /// `@FR-E-Once` — a tuple read off a record is the tuple of its members' reads, each with the
+    /// base in it, so a base that runs a function ran it once per member: `made(4).t`,
+    /// `v[next()].t`.  Where the chain ends as a VALUE the tuple is read out of one evaluation: what
+    /// the base answers is held ([`Parser::hold_projection_root`]), the tuple's address stands in a
+    /// cursor that borrows it, and the members view the held record, whose store its own local
+    /// frees.  `t` as it is for a base that only reads, for one member (one read), and before an
+    /// assignment operator, where the tuple is the place written.
+    pub(crate) fn tuple_value_held_once(&mut self, code: &mut Value, t: Type) -> Type {
+        let Some((base, pos, elems)) = self.tuple_read.take() else {
+            return t;
+        };
+        let reads_it = match code.unspan() {
+            Value::Tuple(members) => members.len() == elems.len(),
+            Value::Block(b) => b.name == Self::TUPLE_FIELD_PLACE,
+            _ => false,
+        };
+        if !reads_it || self.peek_assignment().is_some() || crate::keys::tuple_base_repeats() {
+            return t;
+        }
+        let tuple_d_nr = self.data.tuple_def(&mut self.lexer, &elems);
+        if tuple_d_nr == u32::MAX {
+            return t;
+        }
+        let mut held = base;
+        let Some(holder) = self.hold_projection_root(&mut held) else {
+            return t;
+        };
+        let kt = i32::from(self.data.def(tuple_d_nr).known_type());
+        let address = self.cl(
+            "OpGetField",
+            &[held, Value::Int(pos as i32), Value::Int(kt)],
+        );
+        let holder = crate::data::Deps::frame1(holder);
+        *code.unspan_mut() = self.unbox_tuple(address, &elems, true, Some(&holder));
+        t.with_deps(&holder)
+    }
+
+    /// Notes the base a tuple field was read off, for [`Parser::tuple_value_held_once`]: only one
+    /// that may not be evaluated again.
+    pub(crate) fn note_tuple_read(&mut self, base: &Value, pos: u32, elems: &[Type]) {
+        self.tuple_read = (!matches!(base, Value::Null)
+            && !Self::reads_only_value(&self.data, base))
+        .then(|| (base.clone(), pos, elems.to_vec()));
+    }
+
+    /// The same for member `idx` of the tuple read last: a tuple in it lies at its own offset.
+    pub(crate) fn note_nested_tuple_read(&mut self, idx: usize) {
+        let Some((base, pos, elems)) = self.tuple_read.take() else {
+            return;
+        };
+        let Some(member) = elems.get(idx) else {
+            return;
+        };
+        let Type::Tuple(inner) = member.base() else {
+            return;
+        };
+        let d_nr = self.data.tuple_def(&mut self.lexer, &elems);
+        let at = crate::data::stored_tuple_offsets_for_def(
+            &self.data,
+            &self.database,
+            d_nr,
+            elems.len(),
+        )
+        .map_or_else(
+            || crate::data::element_stack_offsets(&elems)[idx] as u32,
+            |offsets| u32::from(offsets[idx]),
+        );
+        self.tuple_read = Some((base, pos + at, inner.clone()));
+    }
+
+    /// The local the record at the root of the projection chain `code` lives in.  A root that is no
+    /// variable — a call, a function value's answer, a choice — is bound to one in place
+    /// ([`Parser::bind_inline_container`]).  `None` where its type names no record.
+    fn hold_projection_root(&mut self, code: &mut Value) -> Option<u16> {
+        if let Some(v) = self.held_place_root(code) {
+            return Some(v);
+        }
+        match code.unspan_mut() {
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                return self.hold_projection_root(args.first_mut()?);
+            }
+            Value::Block(b) if b.name == "inline_container" => {
+                return match b.operators.last().map(Value::unspan) {
+                    Some(Value::Var(w)) => Some(*w),
+                    _ => None,
+                };
+            }
+            _ => {}
+        }
+        let tp = self.record_answered(code)?;
+        if let Value::Call(..) = code.unspan() {
+            return self.container_dep(code, &tp);
+        }
+        Some(self.bind_inline_container(code, &tp))
+    }
+
+    /// The variable `v` is a place in, through element and field reads and the `!` of an element
+    /// (`v[i]!`, whose block names the element and tests it).
+    fn held_place_root(&self, v: &Value) -> Option<u16> {
+        match v.unspan() {
+            Value::Var(x) => Some(*x),
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                self.held_place_root(args.first()?)
+            }
+            Value::Block(b) if b.name == "ncr" => match b.operators.first()?.unspan() {
+                Value::Set(_, element) => self.held_place_root(element),
+                _ => crate::use_analysis::discharged_variable(v)
+                    .and_then(|x| self.held_place_root(x)),
+            },
+            _ => None,
+        }
+    }
+
+    /// The type of the record `v` answers — a call, a block, or a choice of them — with the deps
+    /// that hold in this frame.
+    pub(crate) fn record_answered(&self, v: &Value) -> Option<Type> {
+        let tp = match v.unspan() {
+            Value::Call(d, _) => self.data.def(*d).returned().base().without_deps(),
+            Value::CallRef(f, _) => match self.vars.tp(*f).base() {
+                Type::Function(_, ret, ..) => ret.base().without_deps(),
+                _ => return None,
+            },
+            Value::Block(b) => b.result.base().clone(),
+            Value::If(_, t, e) => {
+                let (t, e) = (self.record_answered(t), self.record_answered(e));
+                return t.or(e).map(|tp| tp.without_deps());
+            }
+            Value::Var(x) => self.vars.tp(*x).base().clone(),
+            _ => return None,
+        };
+        matches!(tp.base(), Type::Reference(..) | Type::Enum(_, true, _)).then_some(tp)
+    }
+
     pub(crate) fn unbox_tuple_from_dbref_p2(
         &mut self,
         dbref: Value,
         elems: &[Type],
         pass2_only: bool,
+    ) -> Value {
+        let borrows = self.vector_element_cursor_deps(&dbref);
+        self.unbox_tuple(dbref, elems, pass2_only, borrows.as_ref())
+    }
+
+    /// The tuple at `dbref`, its address held in a work-ref the members are read through: a cursor
+    /// that `borrows` what those deps name, or the owner of the record where it is `None`.
+    pub(crate) fn unbox_tuple(
+        &mut self,
+        dbref: Value,
+        elems: &[Type],
+        pass2_only: bool,
+        borrows: Option<&crate::data::Deps>,
     ) -> Value {
         // A tuple of a type variable has no member offsets yet: the read is unboxed by each
         // monomorph at the tuple it closes to (`@FR-G-Type`).
@@ -3108,8 +3318,8 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // heap-carrying tuple RETURN and it is the callee's own record, which nobody else
         // will release.  A vector element read is the positive, checkable case and the
         // only borrowing producer that reaches here (the `is_linked` element paths never
-        // unbox), so everything unrecognised keeps the owning treatment it had.
-        let borrows = self.vector_element_cursor_deps(&dbref);
+        // unbox) beside a tuple read off a held record ([`Parser::tuple_value_held_once`]), so
+        // everything unrecognised keeps the owning treatment it had.
         // loft#858 — say BORROW in the type, not merely "do not free".  The deps list is
         // what the assignment lowering reads: an owning `Reference` local must hold its
         // own store, so `__ref_1 = <foreign DbRef>` lowered to `OpDatabase` + `OpCopyRecord`
@@ -3120,7 +3330,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // barely moved with arity (the allocate/free dominates, not the element loads).
         let ref_tp = Type::Reference(
             tuple_d_nr,
-            borrows.clone().unwrap_or_else(crate::data::Deps::none),
+            borrows.map_or_else(crate::data::Deps::none, Clone::clone),
         );
         let tmp = if pass2_only {
             self.vars.work_refs_p2(&ref_tp, &mut self.lexer)
@@ -3209,6 +3419,50 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         Value::Tuple(tuple_elems)
     }
 
+    /// The type a name taking member `i` of the tuple `code` gets where that member is a tuple
+    /// itself: `tp`, its records and lists naming what the literal built them in.
+    /// `(a, z) = ((L { … }, 1), 5)` released the record beside its work-ref (`@FR-H-FreeTwice`).
+    pub(crate) fn nested_member_type(code: &Value, i: usize, tp: &Type) -> Type {
+        fn named(tp: &Type, items: &[&Value]) -> Type {
+            let Type::Tuple(elems) = tp.base() else {
+                let mut of: Vec<u16> = Vec::new();
+                for item in items {
+                    if let Value::Block(b) = item.unspan() {
+                        of.extend(b.result.depend());
+                    }
+                }
+                return if of.is_empty() || tp.heap_dep().is_none() || !tp.depend().is_empty() {
+                    tp.clone()
+                } else {
+                    tp.with_deps(&crate::data::Deps::frame(of))
+                };
+            };
+            Type::Tuple(
+                elems
+                    .iter()
+                    .enumerate()
+                    .map(|(k, e)| {
+                        let inner: Vec<&Value> = items
+                            .iter()
+                            .filter_map(|item| match item.unspan() {
+                                Value::Tuple(ms) => ms.get(k),
+                                _ => None,
+                            })
+                            .collect();
+                        named(e, &inner)
+                    })
+                    .collect(),
+            )
+        }
+        if unbox_member_deps_off() || !matches!(tp.base(), Type::Tuple(_)) {
+            return tp.clone();
+        }
+        let mut ends = Vec::new();
+        literal_tails(code, &mut ends);
+        let items: Vec<&Value> = ends.iter().filter_map(|t| t.get(i)).collect();
+        named(tp, &items)
+    }
+
     /// The member types of a tuple held from `code`: `elems`, where every heap member of a
     /// [`Parser::unbox_tuple_from_dbref`] block borrows the work-ref the block binds.
     ///
@@ -3253,12 +3507,27 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 _ => tp.clone(),
             }
         }
-        let mut held = Vec::new();
-        sources(code, &mut held);
-        if held.is_empty() || unbox_member_deps_off() {
+        if unbox_member_deps_off() {
             return elems.to_vec();
         }
-        elems.iter().map(|e| view(e, &held)).collect()
+        let mut held = Vec::new();
+        sources(code, &mut held);
+        elems
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut of = held.clone();
+                if !matches!(code.unspan(), Value::Tuple(_)) {
+                    built_member_owners(code, i, e, &mut of);
+                    copied_member_owners(code, i, &mut of);
+                }
+                if of.is_empty() {
+                    e.clone()
+                } else {
+                    view(e, &of)
+                }
+            })
+            .collect()
     }
 
     /// loft#821 — the DbRef a [`Parser::unbox_tuple_from_dbref`] block reads FROM, if
@@ -3400,7 +3669,19 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             return None;
         };
         let member = members.get(idx)?;
-        self.vector_element_cursor_deps(dbref)?;
+        // (The field of a held record is addressed as such, `Parser::tuple_value_held_once`.)
+        // A `!` names the element it discharges.
+        let address = match dbref.unspan() {
+            Value::Block(b) if b.name == "ncr" => match b.operators.first().map(Value::unspan) {
+                Some(Value::Set(_, address)) => address,
+                _ => return None,
+            },
+            _ => dbref,
+        };
+        if !matches!(address.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpGetField")
+        {
+            self.vector_element_cursor_deps(address)?;
+        }
         // A member that reads its record more than once — a nested tuple, a tagged `S?` —
         // evaluates the address once per read once it is inlined, so the address must be
         // one that can be repeated: element and field lookups over locals and constants.  An

@@ -60,7 +60,7 @@ struct Fill { backing: integer, in_loop: integer }
 struct View { local: integer, code: ir::Node }
 
 // `record` in a fn field is built for lambda `lambda`, as the build writes its number.
-struct Built { record: integer, lambda: integer }
+pub struct Built { pub record: integer, pub lambda: integer }
 
 // `local` is mentioned in loop `in_loop` (0: outside every loop).
 struct Mention { local: integer, in_loop: integer }
@@ -310,26 +310,28 @@ pub fn backings_of(all: vector<Backed>, x: integer) -> vector<integer> {
 }
 
 fn walk(w: Found, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, in_loop: integer, replaces0: boolean) {
-  n = scope_fn::unspan(n0);
+  match n0 {
+    NdSpan { inner } => { walk(w, b, f, o, inner, in_loop, replaces0); return; },
+    _ => {}
+  }
   inside = in_loop;
   replaces = replaces0;
-  match n {
+  match n0 {
     NdLoop { block: _ } => {
       w.loops += 1;
       inside = w.loops;
       w.around += [in_loop];
     },
     NdInsert { items: _ } => {
-      hb = handed_at_exit(n, o);
+      hb = handed_at_exit(n0, o);
       if hb >= 0 {
-        w.at_exit += [Hand { backing: hb, code: n }];
+        w.at_exit += [Hand { backing: hb, code: n0 }];
       }
     },
     NdBlock { block } => {
       replaces = block[0]!.name == "fn_ref_field_replace";
       if block[0]!.name == "fn_ref_field_set" {
-        made = Built { record: -1, lambda: -1 };
-        note_lambda(f, n, made);
+        made = built_for(f, n0);
         if made.record >= 0 && made.lambda >= 0 {
           w.lambdas = [for x in w.lambdas if x.record != made.record { x }] + [made];
         }
@@ -382,13 +384,35 @@ fn walk(w: Found, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, in_l
     },
     _ => {}
   }
-  named = match n { NdVar { n: v } => v, NdSet { var: v } => v, _ => -1 };
+  named = match n0 { NdVar { n: v } => v, NdSet { var: v } => v, _ => -1 };
   if named >= 0 && len([for x in w.mentions if x.local == named && x.in_loop == in_loop { 1 }]) == 0 {
     w.mentions += [Mention { local: named, in_loop: in_loop }];
   }
-  for c in scope_fn::children(n) {
-    walk(w, b, f, o, c, inside, replaces);
+  match n0 {
+    NdSpan { inner: sub } => { walk(w, b, f, o, sub, inside, replaces); },
+    NdCall { args: kids } => for kid in kids { walk(w, b, f, o, kid, inside, replaces); },
+    NdCallRef { args: kids } => for kid in kids { walk(w, b, f, o, kid, inside, replaces); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk(w, b, f, o, kid, inside, replaces); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk(w, b, f, o, kid, inside, replaces); },
+    NdInsert { items: kids } => for kid in kids { walk(w, b, f, o, kid, inside, replaces); },
+    NdTuple { items: kids } => for kid in kids { walk(w, b, f, o, kid, inside, replaces); },
+    NdParallel { arms: kids } => for kid in kids { walk(w, b, f, o, kid, inside, replaces); },
+    NdSet { inner: sub } => { walk(w, b, f, o, sub, inside, replaces); },
+    NdReturn { inner: sub } => { walk(w, b, f, o, sub, inside, replaces); },
+    NdDrop { inner: sub } => { walk(w, b, f, o, sub, inside, replaces); },
+    NdYield { inner: sub } => { walk(w, b, f, o, sub, inside, replaces); },
+    NdTuplePut { inner: sub } => { walk(w, b, f, o, sub, inside, replaces); },
+    NdIf { cond: when, t: yes, f: no } => { walk(w, b, f, o, when, inside, replaces); walk(w, b, f, o, yes, inside, replaces); walk(w, b, f, o, no, inside, replaces); },
+    NdIter { create: made, next: walked, init: start } => { walk(w, b, f, o, made, inside, replaces); walk(w, b, f, o, walked, inside, replaces); walk(w, b, f, o, start, inside, replaces); },
+    _ => {}
   }
+}
+
+// The record a fn field's write builds, with its lambda; -1 where it builds none.
+pub fn built_for(f: ir::Function, write: ir::Node) -> Built {
+  made = Built { record: -1, lambda: -1 };
+  note_lambda(f, write, made);
+  made
 }
 
 // The record a fn field's write builds, with the number of the lambda it writes beside it.
@@ -489,7 +513,7 @@ fn owner_slot(b: ir::Bundle, f: ir::Function, r: integer, x: integer) -> integer
   if record < 0 {
     return -1;
   }
-  a = scope_capture_builds::capture_slot(b, f, record, "{scope_fn::name(f, x)}#exit");
+  a = scope_capture_builds::local_slot(b, f, record, x, "#exit");
   if a < 0 {
     return -1;
   }
@@ -1038,7 +1062,7 @@ fn place(m: Moves, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, aro
   // The struct ends, and with it what the frame keeps for its closures.
   ends = called_with(n0, o.free, 0);
   if ends >= 0 {
-    kept = [for g in m.given if g.host == ends { ir::NdCall { def_nr: o.free, args: [ir::NdVar { n: g.kept }] } }];
+    kept: vector<ir::Node> = [for g in m.given if g.host == ends { ir::NdCall { def_nr: o.free, args: [ir::NdVar { n: g.kept }] } }];
     return if len(kept) == 0 { n0 } else { ir::NdInsert { items: [n0] + kept } };
   }
   head: vector<ir::Node> = [];

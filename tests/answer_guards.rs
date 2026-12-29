@@ -433,17 +433,42 @@ fn a_droppable_vector_rebind_asks_no_store_identity() {
     );
 }
 
+/// `ir` without its take-over blocks (`capture_takeover`, @C180).
+fn without_takeover(ir: &str) -> String {
+    let mut inside = false;
+    let mut out = String::new();
+    for line in ir.lines() {
+        inside |= line.contains("{#capture takeover");
+        if !inside {
+            out.push_str(line);
+            out.push('\n');
+        }
+        inside &= !line.contains("}#capture takeover");
+    }
+    out
+}
+
 /// `@FR-L-CapOwn` (@PLN239 P4 S4, `fnref_call_rebind`): a fn-ref local rebound from a call asks
 /// no store identity — a call handed the local takes the callee's moved body, a call handed
-/// nothing that can hold a closure answers another one.  The callee that hands the closure back
-/// on one path frees it on the other.  With both switches set the identity form comes back:
+/// nothing that can hold a closure answers another one.  The callee whose answer takes the closure
+/// over on one path frees it on the other.  With both switches set the identity form comes back:
 /// the control that the pin can fail.
 #[test]
 fn a_fn_ref_stored_back_asks_no_store_identity() {
     let file = "239-a-fn-ref-stored-back-releases-what-it-displaced-once.loft";
     let on = introspect(file, &[]);
     for f in ["n_k1", "n_k2", "n_k3", "n_k4", "n_k5", "n_k6", "n_k7"] {
-        let ir = ir_section(&on, f);
+        let mut ir = ir_section(&on, f).to_string();
+        // `pick` may answer a closure made over the one it is given, so releasing what `f` holds
+        // asks whether that closure took it over: M6 of RUNTIME_LIFETIME.md, not the rebind.
+        if f == "n_k3" {
+            let rebind = without_takeover(&ir);
+            assert_ne!(
+                rebind, ir,
+                "{f} no longer asks after a take-over: drop this case"
+            );
+            ir = rebind;
+        }
         assert!(
             !ir.contains("OpDistinctStore") && !ir.contains("OpFnRefDetachShared"),
             "{f} IR: the rebind asks no store identity\n{ir}"
@@ -451,8 +476,9 @@ fn a_fn_ref_stored_back_asks_no_store_identity() {
     }
     let pick = ir_section(&on, "n_pick@mv1");
     assert!(
-        pick.contains("OpDropFnRef(_mv_") && pick.contains("return _mv_"),
-        "pick's moved body frees the closure on one exit and hands it up on the other\n{pick}"
+        pick.contains("OpDropFnRef(_mv_")
+            && pick.contains("OpSetDbRef(___clos_1(1), 16i32, OpFnRefClosure(_mv_"),
+        "pick's moved body frees the closure on one exit and its answer owns it on the other\n{pick}"
     );
     let off = introspect(
         file,

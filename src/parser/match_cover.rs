@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! Which values the arms of a `match` over a tuple or a plain struct leave out (`@FR-M-Total`).
+//! Which values the arms of a `match` over a tuple, a plain struct or a variant's fields leave out
+//! (`@FR-M-Total`).
 //! Each unguarded pattern is a row, each position (an element, a field) a column; a position over
 //! an enum or a boolean has a finite domain, so arms that together name all of it leave nothing
 //! out: `(A, _)` and `(B, _)` cover an `(E, integer)`.
@@ -83,7 +84,7 @@ impl Parser {
         row
     }
 
-    /// The row of the plain-struct pattern at the cursor, which stands at its `{` if it has one.
+    /// The row of the plain-struct or variant pattern at the cursor, which stands at its `{` if it has one.
     pub(super) fn peek_struct_row(&mut self, d_nr: u32) -> StructRow {
         let at = self.lexer.link();
         let row = self.read_field_covers(d_nr);
@@ -264,8 +265,8 @@ impl Parser {
         Some(format!("({})", value.join(", ")))
     }
 
-    /// The value the unguarded patterns of a plain struct's match leave out, naming the fields
-    /// the patterns name.
+    /// The value the unguarded patterns over a plain struct, or over one variant, leave out, naming
+    /// the fields the patterns name.
     pub(super) fn struct_hole(&self, rows: &[StructRow], d_nr: u32) -> Option<String> {
         let mut fields: Vec<&str> = Vec::new();
         for (name, _) in rows.iter().flatten() {

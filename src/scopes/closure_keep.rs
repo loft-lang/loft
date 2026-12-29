@@ -425,9 +425,26 @@ impl Scopes<'_> {
             }
             releases.push((at, call("OpFreeRef", t, data)));
             releases.push((at, v_set(t, Value::Null)));
+            // It holds nothing from here, so its views name nothing either: one left on a record
+            // this pass released, or that another name releases later, would be read as a live
+            // taker by the next hand-over (`closure_keep_handover`).
+            if crate::keys::pass_end_view_reset() {
+                let mut views: Vec<u16> = self
+                    .closure_keep
+                    .kept
+                    .iter()
+                    .filter_map(|((v, _), h)| (*v == t).then_some(*h))
+                    .collect();
+                views.sort_unstable();
+                releases.extend(views.into_iter().map(|h| (at, v_set(h, Value::Null))));
+            }
         }
         releases.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         out.extend(releases.into_iter().map(|(_, release)| release));
+        // The second reset of these names: see `made_over_dead`.
+        for t in made_over_dead(&dead, bl, data) {
+            out.push(v_set(t, Value::Null));
+        }
         out.extend(link_post);
         out
     }
@@ -679,7 +696,7 @@ impl Scopes<'_> {
             return None;
         };
         let x = *self.var_mapping.get(&x).unwrap_or(&x);
-        let a = super::capture_builds::capture_slot(data, function, *record, function.name(x));
+        let a = super::capture_builds::local_slot(data, function, *record, x, "");
         if a == usize::MAX {
             return None;
         }
@@ -1196,6 +1213,46 @@ pub(crate) struct ClosureKeep {
     pub(super) classes: Vec<(u16, ClosureClass)>,
 }
 
+/// The names of `dead` that the pass `bl` gives a closure a call made over the closure of another of
+/// them, by number: `b` of `b = wrap(f)`.
+///
+/// `b` is released ahead of `f` (`@FR-H-Drop`).  Where a name from outside the loop keeps `b`'s
+/// closure, that one is not released, and it takes `f`'s over (`@FR-L-CapOwn`): the release of `f`
+/// reads so through the name `b`, which therefore names its closure until all of them had their turn.
+/// The pass resets it twice, and `capture_takeover` moves the first reset to where `b`'s closure is
+/// freed.  `LOFT_NO_WRAPPER_NAMED_TO_END=1` resets it once.
+fn made_over_dead(dead: &[u16], bl: &Block, data: &Data) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::new();
+    if dead.len() < 2 || crate::env_once!(crate::keys::env_set("LOFT_NO_WRAPPER_NAMED_TO_END")) {
+        return out;
+    }
+    let over_another = |b: u16, call: &Value| {
+        let Value::Call(g, args) = call else {
+            return false;
+        };
+        matches!(data.def(*g).returned().base(), Type::Function(..))
+            && crate::capture_takeover::captured_params(data, *g)
+                .into_iter()
+                .any(|p| {
+                    matches!(args.get(p).map(Value::unspan), Some(Value::Var(f))
+                        if *f != b && dead.contains(f))
+                })
+    };
+    for op in &bl.operators {
+        op.walk(&mut |n| {
+            if let Value::Set(b, value) = n
+                && dead.contains(b)
+                && !out.contains(b)
+                && value.any_node(&mut |c| over_another(*b, c))
+            {
+                out.push(*b);
+            }
+        });
+    }
+    out.sort_unstable();
+    out
+}
+
 impl ClosureKeep {
     /// Does record local `r` hold nothing after each of its builds, the closure having moved to
     /// the name it was built for ([`Scopes::closure_keep_moved_build`])?
@@ -1357,6 +1414,9 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         given: super::called_closures::given_builds(data, function, code),
         ..ClosureKeep::default()
     };
+    for (r, backings) in super::wrapped_builds::moved(data, function, code) {
+        out.given.entry(r).or_insert(backings);
+    }
     // What the record captured stays with the frame, so no backing goes along.
     for (record, _) in super::mixed_names::frame_builds(data, function, code) {
         out.given.entry(record).or_default();
@@ -1455,7 +1515,8 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                     }
                 }
                 Value::CallRef(_, args)
-                    if !crate::keys::hand_back_name_off()
+                    if crate::keys::given_answer_refusal_off()
+                        && !crate::keys::hand_back_name_off()
                         && args.iter().any(|a| lends_closure(a, keep, data)) =>
                 {
                     *shared = true;
@@ -1474,6 +1535,8 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                             Value::Var(x) if keep.holders.contains(x) => *shared = true,
                             Value::Block(b) if b.name == "fn_ref_with_closure" => {}
                             Value::Null | Value::Int(_) => {}
+                            // An arm that is a call handed a closure hands that one back.
+                            Value::Call(..) if lends_closure(t, keep, data) => *shared = true,
                             _ => {
                                 foreign.insert(*h);
                             }
@@ -2417,6 +2480,8 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
         sets: HashMap::default(),
         read_as_value: HashSet::default(),
         held_in: Vec::new(),
+        set_ref: data.def_nr("OpSetDbRef"),
+        taken: Vec::new(),
         argument_builds: Vec::new(),
         leaving: HashSet::default(),
         flows: Vec::new(),
@@ -2441,10 +2506,22 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
 }
 
 /// The local whose value field `a` of closure record type `record` captures, `u16::MAX` for none.
-fn captured_local(data: &Data, function: &Function, record: u32, a: usize) -> u16 {
-    function.var(crate::variables::VarName::written(
-        &super::capture_builds::capture_name(data, function, record, a),
-    ))
+/// Two blocks may each declare the name (loft#3140): `taken` says which of them the build stored.
+fn captured_local(
+    data: &Data,
+    function: &Function,
+    taken: &[(u16, u16)],
+    record: u32,
+    a: usize,
+) -> u16 {
+    let name = super::capture_builds::capture_name(data, function, record, a);
+    taken
+        .iter()
+        .find(|&&(r, c)| {
+            matches!(function.tp(r).base(), Type::Reference(t, _) if *t == record)
+                && super::capture_builds::goes_by(function, c, &name)
+        })
+        .map_or_else(|| function.var_by_own_name(&name), |&(_, c)| c)
 }
 
 /// A closure built as an ARGUMENT of a call to a loft function inside a loop: no local holds it,
@@ -2476,7 +2553,7 @@ pub(super) fn records_ended_by_call(
         .iter()
         .filter_map(|build| {
             walk.called_argument(data, function, build)
-                .filter(|&record| ends_with_call(data, function, build, record))
+                .filter(|&record| ends_with_call(data, function, &walk.taken, build, record))
         })
         .collect()
 }
@@ -2487,11 +2564,17 @@ pub(super) fn records_ended_by_call(
 /// owns every store such a local holds, whatever the loop assigns after the call.  Not for a
 /// captured function value: the frame has no release of its own where that is bound again.
 /// `LOFT_NO_CALL_ENDS_ARGUMENT=1` answers no.
-fn ends_with_call(data: &Data, function: &Function, build: &ArgumentBuild, record: u32) -> bool {
+fn ends_with_call(
+    data: &Data,
+    function: &Function,
+    taken: &[(u16, u16)],
+    build: &ArgumentBuild,
+    record: u32,
+) -> bool {
     crate::keys::call_ends_argument()
         && !matches!(data.def(build.callee).returned.base(), Type::Iterator(..))
         && !(0..data.attributes(record)).any(|a| {
-            let c = captured_local(data, function, record, a);
+            let c = captured_local(data, function, taken, record, a);
             build.args_set.contains(&c)
                 || (c != u16::MAX && matches!(function.tp(c).base(), Type::Function(..)))
         })
@@ -2511,6 +2594,9 @@ struct ConfinementWalk {
     read_as_value: HashSet<u16>,
     /// `(fn-ref, record local)`: a build that captured the fn-ref's closure.
     held_in: Vec<(u16, u16)>,
+    set_ref: u32,
+    /// `(record local, local)`: a build's store of a captured local, or of a fn-ref's closure.
+    taken: Vec<(u16, u16)>,
     argument_builds: Vec<ArgumentBuild>,
     /// Record locals a closure build leaves the function through (`return`, `yield`).
     leaving: HashSet<u16>,
@@ -2580,19 +2666,36 @@ impl ConfinementWalk {
         }
     }
 
+    /// A build's store into a record, noted in `taken`.  `@FR-L-CapHeap` — one that captures
+    /// fn-ref `f` (`OpSetDbRef(r, _, OpFnRefClosure(f))`) hands `f`'s record to record `r`: an
+    /// escape only where `r`'s own record escapes, settled once every build is known.  Answers
+    /// whether `node` is such a one, which reads `f` in no other way.
+    fn takes_capture(&mut self, node: &Value) -> bool {
+        let Value::Call(d, args) = node.unspan() else {
+            return false;
+        };
+        let Some(Value::Var(r)) = args.first().map(Value::unspan) else {
+            return false;
+        };
+        match args.get(2).map(Value::unspan) {
+            Some(Value::Call(c, inner)) if self.fn_closure.contains(c) => {
+                let Some(Value::Var(f)) = inner.first().map(Value::unspan) else {
+                    return false;
+                };
+                self.held_in.push((*f, *r));
+                self.taken.push((*r, *f));
+                true
+            }
+            Some(Value::Var(c)) if *d == self.set_ref => {
+                self.taken.push((*r, *c));
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn walk(&mut self, node: &Value, loop_id: usize) {
-        // `@FR-L-CapHeap` — a closure build that captures fn-ref `f` (`OpSetDbRef(r, _,
-        // OpFnRefClosure(f))`) hands `f`'s record to record `r`: an escape only where `r`'s own
-        // record escapes, settled once every build is known.
-        if let Value::Call(_, args) = node.unspan()
-            && let (Some(Value::Var(r)), Some(Value::Call(c, inner))) = (
-                args.first().map(Value::unspan),
-                args.get(2).map(Value::unspan),
-            )
-            && self.fn_closure.contains(c)
-            && let Some(Value::Var(f)) = inner.first().map(Value::unspan)
-        {
-            self.held_in.push((*f, *r));
+        if self.takes_capture(node) {
             return;
         }
         let mut loop_id = loop_id;
@@ -2774,7 +2877,7 @@ impl ConfinementWalk {
                 // A capture that loop assigns is another store every pass.  A record that ends
                 // with its call is gone before the assignment; what any other holds is settled by
                 // identity (`rebound_captures`), not by this verdict.
-                && (ends_with_call(data, function, build, record)
+                && (ends_with_call(data, function, &self.taken, build, record)
                     || !self.capture_set_in(data, function, record, build.loop_id))
             {
                 out.insert(record);
@@ -2819,7 +2922,7 @@ impl ConfinementWalk {
             if !old && !super::capture_adoption::capture_attr_is_cascade_relevant(data, record, a) {
                 return false;
             }
-            let c = captured_local(data, function, record, a);
+            let c = captured_local(data, function, &self.taken, record, a);
             c != u16::MAX
                 && self.sets.get(&c).is_some_and(|ids| {
                     ids.contains(&loop_id) && (old || ids.iter().any(|&i| i != loop_id))
@@ -2987,7 +3090,10 @@ pub(super) fn only_calls_argument(data: &Data, callee: u32, arg: usize) -> bool 
     let Type::Function(_, answer, ..) = p.typedef.base() else {
         return false;
     };
-    if type_may_carry_fnref(answer, data, &mut HashSet::default()) {
+    // A function value answers no closure it was handed or holds (`Parser::check_given_answers`).
+    let its_own =
+        matches!(answer.base(), Type::Function(..)) && !crate::keys::given_answer_refusal_off();
+    if !its_own && type_may_carry_fnref(answer, data, &mut HashSet::default()) {
         return false;
     }
     let walk = confinement_walk(data, def.variables());
@@ -3057,7 +3163,9 @@ fn lends_closure(a: &Value, keep: &ClosureKeep, data: &Data) -> bool {
             matches!(data.def(*d).returned().base(), Type::Function(..))
                 && args.iter().any(|a| lends_closure(a, keep, data))
         }
-        Value::CallRef(_, args) if wide => args.iter().any(|a| lends_closure(a, keep, data)),
+        Value::CallRef(_, args) if wide && crate::keys::given_answer_refusal_off() => {
+            args.iter().any(|a| lends_closure(a, keep, data))
+        }
         _ => false,
     }
 }

@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I87 — what the C compiler is asked for (`c_args.loft`): its flags as `cl` spells them, the libraries a
+// unit names, and when a program that was built is taken again.
+// @ARGS: --lib lib/process/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/loft_cgen/src
+use c_args;
+use lil_shim;
+
+fn same(got: vector<text>, want: vector<text>) { assert(got == want, "{got}, not {want}"); }
+
+fn test_a_cl_compiler_takes_the_flags_in_its_own_spelling() {
+  for cc in ["cl", "C:/VS/bin/Hostx64/x64/CL.EXE", "clang-cl.exe"] { assert(lil_shim::is_msvc(cc), cc); }
+  for cc in ["cc", "/usr/bin/clang", "/opt/cl/bin/gcc"] { assert(!lil_shim::is_msvc(cc), cc); }
+  same(c_args::msvc_args(["-std=c11", "-w", "-O1", "-DLOFT_CALL_CHAIN", "-pthread", "-ldl", "-lm", "-Wall", "-Wno-unused-label", "-Werror", "-O3", "-g", "-I/c", "shim.lib"]),
+    ["/std:c11", "/W0", "/O1", "/DLOFT_CALL_CHAIN", "/W3", "/WX", "/O2", "/Z7", "/I/c", "shim.lib"]);
+}
+
+fn test_the_lines_that_name_a_library_are_read_exactly() {
+  c = "/* `[c] shim` of package p, 2 sources */\n/* link: /a/b.a */\nint x;\n/* link: /c d.c */\n/* not a link: x */\n  /* link: /no */\n/* link: /open\n";
+  same(c_args::linked(c), ["/a/b.a", "/c d.c"]);
+  same(c_args::linked_sources(c_args::linked(c)), ["/c d.c"]);
+  same(c_args::linked("int x;\n"), []);
+}
+
+fn test_a_systems_library_is_an_argument_of_its_own() {
+  assert(c_args::link_by_name("libpq.so.5", true) == "-l:libpq.so.5", "by its file");
+  assert(c_args::link_by_name("libpq.so.5", false) == "-lpq", "by its name");
+  // Read as a path it would be looked for in a directory `-l:`.
+  for l in ["-l:libmariadb.so.3", "-lpq", "/s/libp.a"] { same(c_args::library_args([l]), [l]); }
+}
+
+fn test_a_shared_library_is_found_again_when_the_program_runs() {
+  if lil_shim::host() != "Linux" { return; }
+  same(c_args::library_args(["/s/liba.so", "/s/libb.so.2"]), ["-L/s", "-l:liba.so", "-Wl,-rpath,/s", "-L/s", "-l:libb.so.2"]);
+}
+
+fn test_a_built_program_is_taken_again_only_for_the_same() {
+  d = "{temp_dir() ?? "/tmp"}/loft_c_args_{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/a.c").write("int a;\n");
+  _ = file("{d}/l.a").write("one");
+  one = key(d);
+  assert(key(d) == one, "the same");
+  seen = [one, key(d, c: "int y;"), key(d, flags: ["-O2"]), key(d, tools: "cc 14"), key(d, shims: []), key(d, libs: [])];
+  _ = file("{d}/a.c").write("int b;\n");
+  seen += [key(d)];
+  _ = file("{d}/l.a").write("other");
+  seen += [key(d)];
+  for a in 0..len(seen) { for b in 0..a { assert(seen[a]! != seen[b]!, "{a} and {b}"); } }
+  for f in ["a.c", "l.a"] { _ = delete("{d}/{f}"); }
+  _ = delete(d);
+}
+
+fn key(d: text, c: text = "int x;", flags: vector<text> = ["-O1"], tools: text = "cc 13", shims: vector<text>? = null, libs: vector<text>? = null) -> text {
+  c_args::program_key(tools, flags, c, shims ?? ["{d}/a.c"], libs ?? ["{d}/l.a"], d)
+}

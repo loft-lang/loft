@@ -26,7 +26,7 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 8 | A stored image whose field changed between `integer` and `integer?` is read raw by both. | The layout gate refuses it |
 | 9 | Done: the sandbox's memory rule missed a text grown by formatting (`t += "{i}"`) in both. | Cured in both |
 | 10 | `json_parse("-9223372036854775808")` answers a `JInteger` whose value is null, in both. | A float, as `9223372036854775808` gives |
-| 11 | In a release build the C runtime does not check a record number or a block copy against the store; Rust stops with "Store access out of bounds". | Only in checking builds, until its cost is measured |
+| 11 | In a release build the C runtime does not check a record number or a block copy against the store; Rust stops with "Store access out of bounds". | Only in checking builds: `LOFT_STRICT_STORES` has it now (`src/c/tests/strict.c`).  Measured at the one place most reads and writes go through, it would take 7 to 20 % more instructions in every program (`bench/` 16 +7 %, 15 +15 %, 21 +19 %, 23 +20 %) |
 | 23 | One call too many in a production run: @C66 says such a run never aborts, but the refused call has no answer.  The interpreter went on with whatever stood on the stack (loft#3146). | Logged, then the run ends, on every road |
 | 24 | A field, a return and a `??` declared `boolean`: Rust takes a number, a text, an enum or a record there and asks whether it is one; through a `&` link and in a tuple it refuses.  Loft in loft refuses in a field (loft#3162 is the tuple). | Refused everywhere: `as boolean` says it |
 

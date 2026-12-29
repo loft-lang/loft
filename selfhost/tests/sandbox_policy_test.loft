@@ -80,16 +80,11 @@ fn test_a_grant_is_a_right_on_a_group_and_what_is_below_it() {
 fn test_the_first_line_that_is_not_read_whole_is_told() {
   on = "[sandbox]\nmod = [\"prog.loft\"]\n[profile.mod]\n";
   for c in [
-    "0|[sandbox]\nmod = [\n  \"prog.loft\"\n]\n[profile.mod]\n",
-    "0|[sandbox]\nmod = [\"a.loft\",\n  \"prog.loft\"]\n",
-    "0|[sandbox]\r\nmod = [\r\n  \"prog.loft\"\r\n]\r\n",
-    "0|[sandbox]\nmod = ['prog.loft']\n",
     "2|[sandbox]\nmod = [\"prog.loft\"\n",
     "2|[sandbox]\nmod = [[\"prog.loft\"]]\n",
     "2|[sandbox]\nmod [\"prog.loft\"]\n",
     "1|[sandbox\nmod = [\"prog.loft\"]\n",
     "2|[sandbox]\nmod = \"prog.loft\" and more\n",
-    "0|{on}allow = [\n  \"fs#read\"\n]\n",
     "5|{on}allow = [\"fs#read\"]\ndata_budget = \"lots\"\n",
     "5|{on}allow = [\"fs#read\"]\nnative_ffi = yes\n",
     "0|{on}allow = [\"fs#read\", ]\nnative_ffi = true # so\nmax_depth = 64\ndata_budget = \"8_000,000\"\n",
@@ -100,4 +95,24 @@ fn test_the_first_line_that_is_not_read_whole_is_told() {
     assert("{cfg.unread}" == c[0..1], "line {cfg.unread} of {c}");
     assert(cfg.active || cfg.unread == 0, "it is judged: {c}");
   }
+}
+
+// @falsified-by: the statements taken a line at a time: each designated nothing, or `[`
+#test
+fn test_a_list_on_several_lines_designates_as_one_line_does() {
+  for list in ["[\n  \"a.loft\",\n  \"b.loft\"\n]", "[\r\n  \"a.loft\",\r\n  \"b.loft\"\r\n]", "[\"a.loft\", # the first\n\n  \"b.loft\" ] # both", "['a.loft', 'b.loft']"] {
+    cfg = sandbox_policy::parse_sandbox_config("[sandbox]\nmod = {list}\n");
+    assert(cfg.unread == 0, "line {cfg.unread} of {list}");
+    named = [for d in cfg.designations { d.selector }];
+    assert(named == ["a.loft", "b.loft"], "{named} of {list}");
+  }
+  open = sandbox_policy::parse_sandbox_config("[sandbox]\n\nmod = [\"a.loft\",\n \"b.loft\",\n");
+  assert(open.unread == 3, "a list nothing closes, where it starts: {open.unread}");
+}
+
+#test
+fn test_a_manifest_without_the_section_judges_nothing() {
+  cfg = sandbox_policy::parse_sandbox_config("[package]\nname = \"x\"\n");
+  assert(!cfg.active && len(cfg.profiles) == 0, "{cfg}");
+  assert(sandbox_policy::parse_sandbox_config("[sandbox]\nmod = [\"a.loft\"]\n").active, "with one it does");
 }

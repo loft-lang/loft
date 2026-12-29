@@ -9,6 +9,7 @@
 // Part of the parser (`@I58`) and of the sandbox policy and its enforcement (`@I82`).
 
 use ir;
+use component_rows;
 use sandbox_policy;
 use sandbox_policy::*;
 use syntax;
@@ -17,6 +18,7 @@ use el_ir;
 use el_types;
 use el_length;
 use el_dispatch;
+use file_name;
 use diagnostics;
 use sandbox_total;
 use upgrade_names;
@@ -250,26 +252,15 @@ fn display_def_name(nm: text) -> text {
   nm
 }
 
+// The library a definition belongs to, which `allow_libs` admits whole: its file without the number a
+// file of the standard library begins with (`01_code` is `code`).  An operator that asks for no
+// capability is the language itself, whichever of those files declares it.
 fn def_lib_name(e: el::El, b: ir::Bundle, d_nr: integer) -> text {
   def = b.data.definitions[d_nr]!;
-  if def.source == el::STD_SOURCE {
-    fp = def.position.file;
-    if fp.ends_with("02_files.loft") || fp.find("02_files") != null {
-      return "files";
-    }
-    if fp.ends_with("03_text.loft") || fp.find("03_text") != null {
-      return "text";
-    }
-    if fp.ends_with("01_code.loft") || fp.find("01_code") != null {
-      return "code";
-    }
-    return "std";
-  }
-  if def.source == el::MAIN_SOURCE {
-    return "main";
-  }
-  lbl = el::source_label(e, def.source);
-  if lbl != "" { lbl } else { "lib" }
+  if def.source == el::STD_SOURCE && def.cap == "" && def.name.starts_with("Op") { return "code"; }
+  stem = file_name::file_stem(if def.position.file != "" { def.position.file } else { e.file });
+  numbered = stem.find("_") ?? 0;
+  if numbered > 0 && len([for c in stem[..numbered] if c < '0' || c > '9' { 1 }]) == 0 { stem[numbered + 1..] } else { stem }
 }
 
 fn cap_of_def(b: ir::Bundle, d_nr: integer, cap_info: SyntaxCapInfo) -> text {
@@ -332,28 +323,6 @@ fn struct_has_private_read_all(b: ir::Bundle, cap_info: SyntaxCapInfo, sname: te
     }
   }
   out
-}
-
-fn collect_called_defs(n: ir::Node, out: &vector<integer>, has_par: &boolean) {
-  match n {
-    NdCall { def_nr, args } => {
-      if !out.contains(def_nr) {
-        out += [def_nr];
-      }
-      for a in args {
-        collect_called_defs(a, out, has_par);
-      }
-    }
-    NdInt { n: v } => {
-      // Function-ref constants carry `d_nr` on `TyFunction` assignments; direct `NdCall` covers calls.
-      _ = v;
-    }
-    _ => {
-      for c in el_ir::children(n) {
-        collect_called_defs(c, out, has_par);
-      }
-    }
-  }
 }
 
 fn type_struct_names(b: ir::Bundle, tp: ir::TypeT, out: &vector<text>) {
@@ -923,6 +892,18 @@ fn check_reached_symbol(
     }
     return;
   }
+  // A function of a component is machine code too.
+  part = component_rows::row_of(b, sym_nr);
+  if part >= 0 {
+    if has_prof && prof.native_ffi {
+      return;
+    }
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a native FFI bridge from loft's component `{b.c_libraries[part]!.name}` — native code is not permitted (`native_ffi = false`).\n  fix: add its library `{lib}` to `allow_libs` (you vet its native code), or set `native_ffi = true` for this profile.";
+    if !errors.contains(msg) {
+      errors += [msg];
+    }
+    return;
+  }
   cap = cap_of_def(b, sym_nr, cap_info);
   if cap != "" {
     if has_prof && profile_allows(prof, cap) {
@@ -1050,12 +1031,7 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
     while qi < len(queue) {
       cur_d = queue[qi]!;
       qi += 1;
-      cur_def = b.data.definitions[cur_d]!;
-      called: vector<integer> = [];
-      has_par = false;
-      if len(cur_def.code) > 0 {
-        collect_called_defs(cur_def.code[0]!, called, has_par);
-      }
+      called = sandbox_total::named_in(b, cur_d);
       for made in upgrade_names::judged_with(b, cur_d) {
         for r in sandbox_total::named_in(b, made) {
           if !called.contains(r) {

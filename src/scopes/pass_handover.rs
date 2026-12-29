@@ -35,7 +35,7 @@
 
 use super::backings::{call_buffer_of, literal_backing_of};
 use super::capture_adoption::handed_host_records;
-use super::capture_builds::capture_slot;
+use super::capture_builds::local_slot;
 use super::closure_keep::pass_confined_records;
 use crate::data::{Block, Data, DefType, Type, Value, v_if, v_set};
 use crate::database::Stores;
@@ -175,7 +175,7 @@ impl Found {
         if let Value::Block(b) = n
             && b.name == "fn_ref_field_set"
         {
-            self.note_lambda(b, vars);
+            self.lambdas.extend(built_for(b, vars));
         }
         if let Value::Var(v) | Value::Set(v, _) = n {
             self.mentions.entry(*v).or_default().insert(in_loop);
@@ -292,12 +292,7 @@ fn owner_slot(data: &Data, stores: &Stores, vars: &Function, r: u16, x: u16) -> 
     let Type::Reference(record, _) = vars.tp(r).base() else {
         return None;
     };
-    let a = capture_slot(
-        data,
-        vars,
-        *record,
-        &format!("{}{}", vars.name(x), crate::data::EXIT_SLOT),
-    );
+    let a = local_slot(data, vars, *record, x, crate::data::EXIT_SLOT);
     (a != usize::MAX)
         .then(|| stores.position(data.def(*record).known_type(), &data.attr_name(*record, a)))
 }
@@ -538,29 +533,27 @@ pub(super) fn hand_over_each_pass(data: &mut Data, stores: &Stores, d_nr: u32) {
     data.definitions[d_nr as usize].code = code;
 }
 
-impl Found {
-    /// The record a fn field's write builds, with the number of the lambda it writes beside it.
-    fn note_lambda(&mut self, write: &Block, vars: &Function) {
-        let (mut record, mut lambda) = (None, None);
-        for op in &write.operators {
-            op.walk(&mut |m| {
-                if let Value::Set(v, rhs) = m.unspan() {
-                    let label = vars.label(*v);
-                    if label.starts_with("___clos_") {
-                        record = Some(*v);
-                    } else if label.starts_with("___fn_ref_tmp_")
-                        && let Value::Int(d) = rhs.unspan()
-                    {
-                        lambda = u32::try_from(*d).ok();
-                    }
+/// The record a fn field's write builds, with the number of the lambda it writes beside it.
+pub(super) fn built_for(write: &Block, vars: &Function) -> Option<(u16, u32)> {
+    let (mut record, mut lambda) = (None, None);
+    for op in &write.operators {
+        op.walk(&mut |m| {
+            if let Value::Set(v, rhs) = m.unspan() {
+                let label = vars.label(*v);
+                if label.starts_with("___clos_") {
+                    record = Some(*v);
+                } else if label.starts_with("___fn_ref_tmp_")
+                    && let Value::Int(d) = rhs.unspan()
+                {
+                    lambda = u32::try_from(*d).ok();
                 }
-            });
-        }
-        if let (Some(r), Some(l)) = (record, lambda) {
-            self.lambdas.insert(r, l);
-        }
+            }
+        });
     }
+    Some((record?, lambda?))
+}
 
+impl Found {
     /// The structs that may hold a closure of the passes of loop `at` when a pass ends, where they
     /// are several and each can be given a store of its own.  `LOFT_NO_PASS_SETTLE=1` answers none.
     fn settle(

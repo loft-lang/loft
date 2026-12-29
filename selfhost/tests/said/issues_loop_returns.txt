@@ -1,0 +1,602 @@
+=== gl_combined_game_loop_stress
+struct Ball { bx: float, by: float }
+struct Brick { brx: float, bry: float, hp: integer }
+
+fn make_ball(cb_frame: integer) -> Ball {
+    Ball { bx: (cb_frame as float) * 0.3, by: 50.0 }
+}
+
+fn check_hit(cb_ball: const Ball, cb_brick: const Brick) -> boolean {
+    abs(cb_ball.bx - cb_brick.brx) < 20.0 && abs(cb_ball.by - cb_brick.bry) < 10.0
+}
+
+fn format_score(cb_score: integer) -> text {
+    "Score: {cb_score}"
+}
+
+fn test() {
+    cb_score = 0;
+    cb_last_text = "";
+    for cb_frame in 0..300 {
+        cb_b = make_ball(cb_frame);
+        // Check 10 bricks per frame
+        cb_active = [for cb_i in 0..10 { 1 }];
+        for cb_i in 0..10 {
+            if cb_active[cb_i] == 0 { continue; }
+            cb_brick = Brick { brx: (cb_i as float) * 30.0, bry: 45.0, hp: 1 };
+            if check_hit(cb_b, cb_brick) {
+                cb_score += 1;
+                cb_active[cb_i] = 0;
+            }
+        }
+        // Text allocation per frame (like HUD update)
+        if cb_frame % 60 == 0 {
+            cb_last_text = format_score(cb_score);
+        }
+    }
+    assert(cb_score > 0, "combined game loop failed: {cb_score}");
+    assert(cb_last_text.len() > 0, "text output empty");
+}
+
+fn main() { test(); }
+--- run 0
+=== p117_gl_multi_text_struct_per_frame
+struct FileRef { name: text, found: boolean }
+
+fn lookup(mt_path: text) -> FileRef {
+    FileRef { name: mt_path, found: mt_path.len() > 5 }
+}
+
+fn test() {
+    mt_found = 0;
+    for mt_i in 0..1000 {
+        mt_a = lookup("shader/vert_{mt_i}.glsl");
+        mt_b = lookup("shader/frag_{mt_i}.glsl");
+        mt_c = lookup("tex/d.png");
+        if mt_a.found { mt_found += 1; }
+        if mt_b.found { mt_found += 1; }
+        if mt_c.found { mt_found += 1; }
+    }
+    assert(mt_found > 0, "multi-text struct failed: {mt_found}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p117_gl_text_param_struct_return_sustained
+struct Asset { path: text, size: integer }
+
+fn load_asset(tp_name: text) -> Asset {
+    Asset { path: tp_name, size: tp_name.len() }
+}
+
+fn test() {
+    tp_total = 0;
+    for tp_i in 0..2000 {
+        tp_a = load_asset("textures/brick_{tp_i}.png");
+        tp_total += tp_a.size;
+    }
+    assert(tp_total > 0, "text-param struct loop failed: {tp_total}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p117_text_param_struct_return_loop_no_leak
+struct Wrap { name: text, count: integer }
+fn make(t: text) -> Wrap {
+  Wrap { name: t, count: t.len() }
+}
+fn test() {
+  for _p117_i in 0..100 {
+    w = make("hello");
+    assert(w.count == 5, "count");
+  }
+}
+
+fn main() { test(); }
+--- run 0
+=== p120_field_overwrite_once
+struct Inner { ix: float, iy: float }
+struct Outer { pos: Inner }
+
+fn make_inner(p120a_v: float) -> Inner {
+    Inner { ix: p120a_v, iy: p120a_v * 2.0 }
+}
+
+fn test() {
+    p120a_o = Outer { pos: Inner { ix: 0.0, iy: 0.0 } };
+    p120a_o.pos = make_inner(5.0);
+    assert(p120a_o.pos.ix == 5.0, "overwrite once: {p120a_o.pos.ix}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p120_field_overwrite_short_loop
+struct Inner { ix: float, iy: float }
+struct Outer { pos: Inner }
+
+fn make_inner(p120c_v: float) -> Inner {
+    Inner { ix: p120c_v, iy: p120c_v * 2.0 }
+}
+
+fn test() {
+    p120c_o = Outer { pos: Inner { ix: 0.0, iy: 0.0 } };
+    for p120c_i in 0..3 {
+        p120c_o.pos = make_inner(p120c_i as float);
+    }
+    assert(p120c_o.pos.ix == 2.0, "short loop: {p120c_o.pos.ix}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p120_field_overwrite_twice
+struct Inner { ix: float, iy: float }
+struct Outer { pos: Inner }
+
+fn make_inner(p120b_v: float) -> Inner {
+    Inner { ix: p120b_v, iy: p120b_v * 2.0 }
+}
+
+fn test() {
+    p120b_o = Outer { pos: Inner { ix: 0.0, iy: 0.0 } };
+    p120b_o.pos = make_inner(1.0);
+    p120b_o.pos = make_inner(2.0);
+    assert(p120b_o.pos.ix == 2.0, "overwrite twice: {p120b_o.pos.ix}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p120_field_overwrite_with_text
+struct Named { label: text, val: integer }
+struct Container { item: Named }
+
+fn make_named(p120e_s: text, p120e_n: integer) -> Named {
+    Named { label: p120e_s, val: p120e_n }
+}
+
+fn test() {
+    p120e_c = Container { item: Named { label: "init", val: 0 } };
+    for p120e_i in 0..10 {
+        p120e_c.item = make_named("iter_{p120e_i}", p120e_i);
+    }
+    assert(p120e_c.item.val == 9, "text field: {p120e_c.item.val}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p120_local_overwrite_in_loop
+struct Inner { ix: float, iy: float }
+
+fn make_inner(p120d_v: float) -> Inner {
+    Inner { ix: p120d_v, iy: p120d_v * 2.0 }
+}
+
+fn test() {
+    p120d_sum = 0.0;
+    for p120d_i in 0..100 {
+        p120d_val = make_inner(p120d_i as float);
+        p120d_sum += p120d_val.ix;
+    }
+    assert(p120d_sum > 0.0, "local overwrite: {p120d_sum}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p120_multi_node_transform_update
+struct Vec3 { vx: float, vy: float, vz: float }
+struct SceneNode { pos: Vec3, scale: float }
+
+fn make_pos(mn_t: float, mn_i: integer) -> Vec3 {
+    Vec3 { vx: sin(mn_t + mn_i as float), vy: cos(mn_t), vz: 0.0 }
+}
+
+fn test() {
+    // 4 nodes, each updated per frame — like a small scene graph
+    mn_n0 = SceneNode { pos: Vec3 { vx: 0.0, vy: 0.0, vz: 0.0 }, scale: 1.0 };
+    mn_n1 = SceneNode { pos: Vec3 { vx: 0.0, vy: 0.0, vz: 0.0 }, scale: 1.0 };
+    mn_n2 = SceneNode { pos: Vec3 { vx: 0.0, vy: 0.0, vz: 0.0 }, scale: 1.0 };
+    mn_n3 = SceneNode { pos: Vec3 { vx: 0.0, vy: 0.0, vz: 0.0 }, scale: 1.0 };
+    mn_sum = 0.0;
+    for mn_frame in 0..500 {
+        mn_t = (mn_frame as float) * 0.02;
+        mn_n0.pos = make_pos(mn_t, 0);
+        mn_n1.pos = make_pos(mn_t, 1);
+        mn_n2.pos = make_pos(mn_t, 2);
+        mn_n3.pos = make_pos(mn_t, 3);
+        mn_sum += mn_n0.pos.vx + mn_n1.pos.vy + mn_n2.pos.vx + mn_n3.pos.vy;
+    }
+    assert(mn_sum != 0.0, "multi-node update sum should be nonzero");
+}
+
+fn main() { test(); }
+--- run 0
+=== p120_struct_return_in_conditional_in_loop
+struct Transform { tx: float, ty: float, tz: float }
+struct Node { name: text, xform: Transform }
+
+fn make_transform(gl_t: float) -> Transform {
+    Transform { tx: sin(gl_t) * 2.0, ty: cos(gl_t), tz: 0.0 }
+}
+
+fn test() {
+    gl_nd = Node { name: "cube", xform: Transform { tx: 0.0, ty: 0.0, tz: 0.0 } };
+    gl_sum = 0.0;
+    for gl_frame in 0..1000 {
+        gl_time = (gl_frame as float) * 0.01;
+        // Conditional struct return — the P120 pattern
+        if gl_frame % 2 == 0 {
+            gl_nd.xform = make_transform(gl_time);
+        }
+        gl_sum += gl_nd.xform.tx;
+    }
+    assert(gl_sum != 0.0, "conditional struct return sum should be nonzero");
+}
+
+fn main() { test(); }
+--- run 0
+=== p120_vector_field_in_returned_struct_round_trip
+struct BigBox {
+  width: integer,
+  height: integer,
+  data: vector<integer>
+}
+fn make_big() -> BigBox {
+  d: vector<integer> = [];
+  for p120_i in 0..16 { d += [p120_i]; }
+  BigBox { width: 4, height: 4, data: d }
+}
+fn test() {
+  b = make_big();
+  assert(b.width == 4, "width");
+  assert(b.height == 4, "height");
+  assert(b.data.len() == 16, "data len {b.data.len()}");
+  assert(b.data[0] == 0, "data[0]");
+  assert(b.data[15] == 15, "data[15]");
+}
+
+fn main() { test(); }
+--- run 0
+=== p121_float_tuple_function_return
+fn pair(p121_x: float) -> (float, float) { (p121_x, p121_x * 2.0) }
+fn test() {
+  p = pair(3.0);
+  assert(p.0 == 3.0, "first");
+  assert(p.1 == 6.0, "second");
+}
+
+fn main() { test(); }
+--- run 0
+=== p121_float_tuple_literal_no_heap_corruption
+fn test() {
+  a = (3.0, 2.0);
+  assert(a.0 > 1.0, "a.0");
+  assert(a.1 < 5.0, "a.1");
+}
+
+fn main() { test(); }
+--- run 0
+=== p121_tuple_nested_operations
+fn swap_pair(tn_a: float, tn_b: float) -> (float, float) {
+    (tn_b, tn_a)
+}
+
+fn test() {
+    tn_sum = 0.0;
+    for tn_i in 0..500 {
+        tn_p1 = (tn_i as float, (tn_i as float) * 2.0);
+        tn_p2 = swap_pair(tn_p1.0, tn_p1.1);
+        tn_sum += tn_p2.0 - tn_p2.1;
+    }
+    // Each iteration: p2 = (i*2, i), so p2.0 - p2.1 = i*2 - i = i
+    // sum = 0 + 1 + 2 + ... + 499 = 124750
+    assert(tn_sum > 124000.0, "nested tuple failed: {tn_sum}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p121_tuple_sustained_loop
+fn make_pair(tp_x: float, tp_y: float) -> (float, float) {
+    (tp_x, tp_y)
+}
+
+fn test() {
+    tp_sum = 0.0;
+    for tp_i in 0..1000 {
+        tp_p = make_pair(tp_i as float, (tp_i as float) * 0.5);
+        tp_sum += tp_p.0 + tp_p.1;
+    }
+    assert(tp_sum > 0.0, "tuple loop failed: {tp_sum}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p122_gl_collision_struct_api
+struct Rect { rx: float, ry: float, rw: float, rh: float }
+struct Overlap { ox: float, oy: float }
+
+fn rects_overlap(gc_a: const Rect, gc_b: const Rect) -> boolean {
+    gc_a.rx < gc_b.rx + gc_b.rw && gc_a.rx + gc_a.rw > gc_b.rx &&
+    gc_a.ry < gc_b.ry + gc_b.rh && gc_a.ry + gc_a.rh > gc_b.ry
+}
+
+fn overlap_depth(gc_a: const Rect, gc_b: const Rect) -> Overlap {
+    if !rects_overlap(gc_a, gc_b) { return Overlap { ox: 0.0, oy: 0.0 }; }
+    gc_dx = min(gc_a.rx + gc_a.rw - gc_b.rx, gc_b.rx + gc_b.rw - gc_a.rx);
+    gc_dy = min(gc_a.ry + gc_a.rh - gc_b.ry, gc_b.ry + gc_b.rh - gc_a.ry);
+    Overlap { ox: gc_dx, oy: gc_dy }
+}
+
+fn test() {
+    gc_hits = 0;
+    // 200 frames, 8 bricks per frame = 1600 collision checks
+    // Each check creates 2 Rect + 1 Overlap (conditionally)
+    for gc_frame in 0..200 {
+        gc_ball = Rect { rx: (gc_frame as float) * 0.5, ry: 50.0, rw: 8.0, rh: 8.0 };
+        for gc_brick in 0..8 {
+            gc_br = Rect {
+                rx: (gc_brick as float) * 40.0, ry: 45.0,
+                rw: 35.0, rh: 12.0
+            };
+            gc_d = overlap_depth(gc_ball, gc_br);
+            if gc_d.ox > 0.0 && gc_d.oy > 0.0 {
+                gc_hits += 1;
+            }
+        }
+    }
+    assert(gc_hits > 0, "collision struct loop failed: {gc_hits}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p122_gl_mat4_vector_field_per_frame
+struct M4 { m: vector<float> }
+
+fn make_m4(gm4_s: float) -> M4 {
+    M4 { m: [gm4_s, 0.0, 0.0, 0.0,
+             0.0, gm4_s, 0.0, 0.0,
+             0.0, 0.0, gm4_s, 0.0,
+             0.0, 0.0, 0.0, 1.0] }
+}
+
+fn mul_m4(gm4_a: const M4, gm4_b: const M4) -> M4 {
+    gm4_r = M4 { m: [0.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 0.0, 0.0] };
+    for gm4_i in 0..4 {
+        for gm4_j in 0..4 {
+            gm4_sum = 0.0;
+            for gm4_k in 0..4 {
+                gm4_sum += gm4_a.m[gm4_i * 4 + gm4_k] * gm4_b.m[gm4_k * 4 + gm4_j];
+            }
+            gm4_r.m[gm4_i * 4 + gm4_j] = gm4_sum;
+        }
+    }
+    gm4_r
+}
+
+fn test() {
+    // Simulate 500 render frames, each creating 3 matrices and multiplying
+    // Total: 500 * 5 = 2500 struct-with-vector allocations
+    gm4_check = 0.0;
+    for gm4_frame in 0..500 {
+        gm4_view = make_m4(1.0);
+        gm4_proj = make_m4(2.0);
+        gm4_model = make_m4((gm4_frame as float) * 0.001 + 1.0);
+        gm4_vp = mul_m4(gm4_view, gm4_proj);
+        gm4_mvp = mul_m4(gm4_vp, gm4_model);
+        gm4_check += gm4_mvp.m[0];
+    }
+    assert(gm4_check > 0.0, "mat4 GL loop failed: {gm4_check}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p122_long_running_struct_loop
+struct Overlap { ox: float, oy: float }
+fn depth(ax: float, ay: float, bx: float, by: float) -> Overlap {
+    Overlap { ox: ax - bx, oy: ay - by }
+}
+fn test() {
+    score = 0;
+    // 10000 frames * 10 bricks = 100,000 struct allocations
+    for p122e_f in 0..10000 {
+        for p122e_b in 0..10 {
+            d = depth(p122e_f as float, 50.0, p122e_b as float * 8.0, 20.0);
+            if d.ox > 0.0 && d.oy > 0.0 { score += 1; }
+        }
+    }
+    assert(score > 0, "long struct loop failed");
+}
+
+fn main() { test(); }
+--- run 0
+=== p122_struct_literal_in_loop
+struct Rect { rx: float, ry: float, rw: float, rh: float }
+fn test() {
+    count = 0;
+    for p122d_i in 0..500 {
+        r = Rect { rx: p122d_i as float, ry: 0.0, rw: 10.0, rh: 10.0 };
+        if r.rx > 100.0 { count += 1; }
+    }
+    assert(count == 399, "struct literal loop failed");
+}
+
+fn main() { test(); }
+--- run 0
+=== p122_struct_nested_loop
+struct Box { bx: float, by: float, bw: float, bh: float }
+fn overlap(a: const Box, b: const Box) -> boolean {
+    a.bx < b.bx + b.bw && a.bx + a.bw > b.bx && a.by < b.by + b.bh && a.by + a.bh > b.by
+}
+fn test() {
+    hits = 0;
+    for p122_frame in 0..20 {
+        ball = Box { bx: p122_frame as float, by: 50.0, bw: 10.0, bh: 10.0 };
+        for p122_row in 0..5 {
+            for p122_col in 0..5 {
+                brick = Box { bx: (p122_col as float) * 12.0, by: (p122_row as float) * 12.0, bw: 10.0, bh: 10.0 };
+                if overlap(ball, brick) { hits += 1; }
+            }
+        }
+    }
+    assert(hits > 0, "nested struct loop failed");
+}
+
+fn main() { test(); }
+--- run 0
+=== p122_struct_return_conditional_loop
+struct Overlap { ox: float, oy: float }
+fn compute_overlap(ax: float, bx: float) -> Overlap {
+    Overlap { ox: ax, oy: bx }
+}
+fn test() {
+    score = 0;
+    for p122c_frame in 0..30 {
+        for p122c_i in 0..15 {
+            d = compute_overlap(p122c_frame as float, p122c_i as float);
+            if d.ox > 10.0 {
+                score += 1;
+            }
+        }
+    }
+    assert(score > 0, "conditional struct failed");
+}
+
+fn main() { test(); }
+--- run 0
+=== p122_struct_return_in_loop
+struct Pair { px: float, py: float }
+fn make_pair(mx: float, my: float) -> Pair {
+    Pair { px: mx, py: my }
+}
+fn test() {
+    total = 0.0;
+    for p122_i in 0..500 {
+        p = make_pair(p122_i as float, p122_i as float * 2.0);
+        total += p.px + p.py;
+    }
+    assert(total > 0.0, "struct loop failed");
+}
+
+fn main() { test(); }
+--- run 0
+=== p123_gl_multi_vector_per_frame
+fn test() {
+    mv_check = 0;
+    for mv_frame in 0..500 {
+        mv_pos = [for mv_i in 0..6 { mv_i as float + mv_frame as float * 0.001 }];
+        mv_norm = [for mv_i in 0..6 { 0.0 }];
+        mv_col = [for mv_i in 0..6 { 1.0 }];
+        mv_idx = [for mv_i in 0..3 { mv_i }];
+        mv_check += mv_pos.len() + mv_norm.len() + mv_col.len() + mv_idx.len();
+    }
+    assert(mv_check == 10500, "multi-vector per frame failed: {mv_check}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p123_gl_vector_per_frame_sustained
+fn test() {
+    vf_total = 0;
+    for vf_frame in 0..1000 {
+        // Build vertex data each frame (like gl_upload_vertices)
+        vf_verts = [for vf_v in 0..12 { (vf_v + vf_frame) as float * 0.01 }];
+        vf_total += vf_verts.len();
+    }
+    assert(vf_total == 12000, "per-frame vector failed: {vf_total}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p123_vector_in_loop
+fn test() {
+    total = 0;
+    for p123_i in 0..200 {
+        v = [for p123_j in 0..8 { p123_j + p123_i * 0 }];
+        total += v[0] + v[7];
+    }
+    assert(total == 1400, "vector loop failed");
+}
+
+fn main() { test(); }
+--- run 0
+=== p124_function_returning_inline_array_index
+fn pick(p124_idx: integer) -> float {
+  [0.9, 0.2, 0.3][p124_idx] ?? 0.0
+}
+fn test() {
+  assert(pick(0) > 0.85, "0");
+  assert(pick(1) < 0.25, "1");
+  assert(pick(2) > 0.25, "2");
+}
+
+fn main() { test(); }
+--- run 0
+=== p124_local_array_index_workaround_works
+fn pick(p124w_idx: integer) -> float {
+  options = [0.9, 0.2, 0.3];
+  options[p124w_idx] ?? 0.0
+}
+fn test() {
+  assert(pick(0) > 0.85, "0");
+  assert(pick(1) < 0.25, "1");
+}
+
+fn main() { test(); }
+--- run 0
+=== p126_negative_tail_expression
+fn flip_sign(n: integer) -> integer {
+    if n > 0 { return 0 - n; }
+    n
+}
+fn test() {
+    assert(flip_sign(5) == -5, "negate positive");
+    assert(flip_sign(-3) == -3, "negate negative");
+}
+
+fn main() { test(); }
+--- run 0
+=== p126_negative_tail_expression_after_returns
+fn lookup(idx: integer) -> integer {
+  if idx == 0 { return 100; }
+  if idx == 1 { return 200; }
+  -1
+}
+fn test() {
+  assert(lookup(0) == 100, "case 0");
+  assert(lookup(1) == 200, "case 1");
+  assert(lookup(5) == -1, "default");
+}
+
+fn main() { test(); }
+--- run 0
+=== p127_file_scope_single_vector_constant
+QUAD = [1.0f, 2.0f, 3.0f];
+fn count(v: const vector<single>) -> integer { v.len() }
+fn test() {
+  n = count(QUAD);
+  assert(n == 3, "got {n}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p127_file_scope_vector_constant_in_call
+QUAD = [1, 2, 3];
+fn count(v: const vector<integer>) -> integer { v.len() }
+fn test() {
+  n = count(QUAD);
+  assert(n == 3, "got {n}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p127_inline_vector_literal_in_call_works
+fn count(v: const vector<integer>) -> integer { v.len() }
+fn test() {
+  quad = [1, 2, 3];
+  n = count(quad);
+  assert(n == 3, "got {n}");
+}
+
+fn main() { test(); }
+--- run 0

@@ -663,6 +663,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   unreported_void_arm = false;
   void_arm_at = -1;
   covered: vector<text> = [];
+  // `@FR-M-Total`: the unguarded patterns that test a field of their variant.
+  open_variants: vector<integer> = [];
   for an in arms {
     match e.p.nodes[an] {
       SArm { pats, guard, body } => {
@@ -730,6 +732,12 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           aliases = cap_names + va!.aliases;
           alts = va!.alts;
           fcond = va!.fcond;
+          if guard == null {
+            for vp in vpats {
+              inside = el_ex_subpattern::grouped(e, vp);
+              open_variants += if len(inside) > 0 { inside } else { [vp] };
+            }
+          }
           arm_cov = va!.covered;
           arm_discs = va!.discs;
         } else if e.first_pass && el_types::is_unknown(st) {
@@ -980,6 +988,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
         result = join_fn_arm(result, b);
         result = join_int_arm(e, vars, result, b, body ?? node);
+        result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), b);
         // `merge_dependencies` (`joined_deps`): a text result borrows what any arm's text does,
         // since every arm can deliver the match's value (loft#978).
         if el_types::base(result) is TyText && el_types::base(b.tp) is TyText {
@@ -1168,7 +1177,13 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     for eva in el::def(e, en_chk).attributes {
       evat = el_types::base(eva.typedef[0] ?? ir::TyVoid);
       if !eva.hidden && !eva.name.starts_with("__") && !(evat is TyRoutine || evat is TyFunction) && !covered.contains(eva.name) {
-        missing += [eva.name];
+        // Arms that each test a field of the variant cover it together where they name every value
+        // of those fields.
+        tested = [for ov in open_variants if match e.p.nodes[ov] { PName { name: ovn, member: ovm } => if ovm != "" { ovm == eva.name } else { ovn == eva.name }, _ => false } { ov }];
+        left = if len(tested) > 0 { el_ex_cover::record_hole(e, tested, el::variant_of(e, en_chk, eva.name)) } else { eva.name };
+        if left != null {
+          missing += [left];
+        }
       }
     }
     if len(missing) > 0 {
@@ -1191,16 +1206,18 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // An arm block answering a written `null` (a variant arm with bindings): its tail is
         // the result's null and the block is typed as the result.
         out[a#index].code = replace_block_null(a.code, nl!, result);
-      } else if hn != null && el_ex_if::ends_in_halt(e, a.code) {
-        // `@FR-C-Never`: the halt, then a value of the result type no run reaches.
+      } else if (hn != null && el_ex_if::ends_in_halt(e, a.code)) || (nl != null && el_convert::yields_only_null(e, a.code)) {
+        // `@FR-C-Never`: the halt, then a value of the result type no run reaches; and an arm whose
+        // every path answers `null` or leaves keeps its code, the result's null behind it (`@FR-N-Join`).
+        behind = if el_ex_if::ends_in_halt(e, a.code) { hn } else { nl };
         out[a#index].code = match a.code {
           NdBlock { block } => {
             hb = block[0];
-            hb.operators += [hn!];
+            hb.operators += [behind!];
             hb.result = [result];
             ir::NdBlock { block: [hb] }
           },
-          _ => el_ir::v_block([a.code, hn!], result, "halt")
+          _ => el_ir::v_block([a.code, behind!], result, "halt")
         };
       }
     }
@@ -1571,6 +1588,7 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         }
         result = join_fn_arm(result, b);
         result = join_int_arm(e, vars, result, b, body);
+        result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), b);
         if el_types::base(result) is TyVector && el_types::base(b.tp) is TyVector {
           tvj = el_types::deps(result);
           for tvx in outside_deps(e, b.code, el_types::deps(b.tp)) {
@@ -2097,6 +2115,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
         }
         result = join_fn_arm(result, b);
         result = join_int_arm(e, vars, result, b, body);
+        result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), b);
         wild = e.p.nodes[spats[0]!] is PWild;
         is_null_pat = len([for sp0 in spats if pat_is_null(e, sp0) { 1 }]) > 0;
         if guard == null && wild {
@@ -2151,15 +2170,9 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
   if absent_unmatched {
     note_absent_subject_match(e, match_at);
   }
-  hole_fields = el_ex_cover::named_fields(e, open_pats);
-  hole_types = el_ex_cover::field_types(e, pd, hole_fields);
-  hole: vector<text>? = null;
-  if !total && !any_wild && !el_ex_cover::unsettled_types(hole_types) {
-    hole = el_ex_cover::left_out(e, [for op in open_pats if !pat_is_null(e, op) { el_ex_cover::struct_row(e, op, hole_fields, hole_types) }], hole_types);
-  }
+  hole: text? = if total || any_wild { null } else { el_ex_cover::record_hole(e, [for op in open_pats if !pat_is_null(e, op) { op }], pd) };
   if hole != null {
-    shown = [for hf in hole_fields { "{hf}: {hole![hf#index]!}" }];
-    el_ex_cover::advise_hole(e, match_at, if len(shown) == 0 { el::def(e, pd).name } else { "{el::def(e, pd).name} {{ {shown.join(\", \")} }}" }, result);
+    el_ex_cover::advise_hole(e, match_at, hole, result);
   }
   if (null_arm || absent_unmatched || hole != null) && match_null_widens(e, result) {
     result = ir::TyOptional { inner: result };
@@ -2844,6 +2857,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             }
             result = join_fn_arm(result, ab);
             result = join_int_arm(e, vars, result, ab, body);
+            result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), ab);
           }
           for anm in rev(arm_names) {
             el_vars::restore_name(vars, anm.name, anm.nr);
@@ -2982,6 +2996,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           }
           result = join_fn_arm(result, b);
           result = join_int_arm(e, vars, result, b, body);
+          result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), b);
         }
         for nm in rev(names) {
           el_vars::restore_name(vars, nm.name, nm.nr);
@@ -3438,10 +3453,23 @@ fn builds_closure(n: ir::Node) -> boolean {
   if n is NdFnRef {
     return true;
   }
-  for c in el_ir::children(n) {
-    if builds_closure(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if builds_closure(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if builds_closure(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if builds_closure(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if builds_closure(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if builds_closure(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if builds_closure(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if builds_closure(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if builds_closure(kid) { return true; } },
+    NdSet { inner: sub } => { if builds_closure(sub) { return true; } },
+    NdReturn { inner: sub } => { if builds_closure(sub) { return true; } },
+    NdDrop { inner: sub } => { if builds_closure(sub) { return true; } },
+    NdYield { inner: sub } => { if builds_closure(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if builds_closure(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if builds_closure(when) { return true; } if builds_closure(yes) { return true; } if builds_closure(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if builds_closure(made) { return true; } if builds_closure(walked) { return true; } if builds_closure(start) { return true; } },
+    _ => {}
   }
   false
 }

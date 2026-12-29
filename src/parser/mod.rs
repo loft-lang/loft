@@ -699,6 +699,8 @@ pub struct Parser {
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
+    /// The functions that answer a function, used as a value on pass 2 (`given_answers`).
+    pub(crate) function_values: Vec<given_answers::FunctionValue>,
     /// P17-D6 — every value pass 2 handed to a `par` worker or a call that may carry a
     /// closure in a field, judged once every body is final (`check_worker_carriers`).
     pub(crate) carrier_arguments: Vec<closure_flow::CarrierArgument>,
@@ -1345,6 +1347,10 @@ pub struct Parser {
     /// answer did not widen the local.  `widen_late_call_joins` widens it between the passes,
     /// so pass 2 reads every use against the join, whatever order the two functions are in.
     late_call_joins: Vec<(u32, u16, String, u32)>,
+    /// What the next written type is for ([`TypePlace`]), taken where that type is read.
+    pub(crate) type_place: TypePlace,
+    /// The variants written as a type where only their enum is one, judged between the passes.
+    variant_mentions: Vec<variant_types::VariantMention>,
     /// C18 step 3 (@PLN236, `@FR-B-OutOfLine`) — pass 1's linked locals, `(function, local)`: a
     /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
     /// each one of a type on a size cycle its head-node record before pass 1's layout.
@@ -1857,6 +1863,9 @@ pub struct Parser {
     expr_not_null: bool,
     /// The field name for the most recently parsed `not null` field access (for diagnostics).
     expr_not_null_name: String,
+    /// Where the token after the last list literal starts, any `(…)` around the literal
+    /// included: a `??` that stands there has the whole literal as its subject.
+    list_literal_end: (u32, u32),
     /// The struct attribute the most recently parsed `fn(…)` FIELD read came from —
     /// `(struct def_nr, attribute index)`.
     ///
@@ -1981,6 +1990,23 @@ pub struct Parser {
     /// Accumulates captured variable names and types during lambda body parsing.
     /// Reset at the start of each lambda; read after parsing to synthesize the closure record.
     pub(crate) captured_names: Vec<(String, Type)>,
+    /// `@FR-B-Scope` — the `(function, variable)` pairs a closure captured, noted on pass 1.
+    pub(crate) captured_vars: HashSet<(u32, u16)>,
+    /// `(lambda, spelling)` — the name of its own the captured variable has, where its spelling
+    /// named another variable before it (`q#300091`).
+    pub(crate) captured_own: std::collections::HashMap<(u32, String), String>,
+    /// `(function, line, column, spelling)` of a statement — the variable pass 1 gave its bind,
+    /// where the spelling had named another ([`Self::rebind_after_block`]).
+    pub(crate) split_at: std::collections::HashMap<(u32, u32, u32, String), u16>,
+    /// Where the assignment being parsed starts.
+    pub(crate) assign_at: (u32, u32),
+    /// Pass 1: `(function, variable)` → the statement that bound its name again after its block
+    /// ended, where nothing asked for a variable apart ([`Self::split_rebound_names`]).
+    pub(crate) rebound_at: std::collections::HashMap<(u32, u16), (u32, u32)>,
+    /// The same of every name the lambda being parsed may capture, by spelling, and what the
+    /// lambdas around it had ([`Self::capture_const_saved`]'s order).
+    pub(crate) capture_own: std::collections::HashMap<String, String>,
+    pub(crate) capture_own_saved: Vec<std::collections::HashMap<String, String>>,
     /// The vector locals whose value-branch bind was written out per arm
     /// (`sink_vec_bind_into_arms`), by defining function and name.  The return-promotion
     /// ladder reads "bound to a branch" off the body's `Set(v, If)`, a shape the rewrite
@@ -2145,6 +2171,10 @@ pub struct Parser {
     /// through `$` (`label`, `inner.label`), and each read already built with its path, so a
     /// read of a read extends it.
     pub(crate) default_paths: Vec<String>,
+    /// `@FR-F-Default-Field` — the function fields whose default names a function no walk had
+    /// read yet: the type, the field, and the name in the file that wrote it
+    /// (`settle_named_defaults`).
+    pub(crate) named_below: Vec<(u32, String, u16, String)>,
     pub(crate) default_path_reads: Vec<(Value, String, u32)>,
     /// Whether the init(expr) being parsed mentions `$` at all.
     ///
@@ -2285,6 +2315,9 @@ pub struct Parser {
     /// through it runs the halt where the place is absent, as reading `x!` does
     /// (`@FR-E-Asgn-Discharge`).
     pub(crate) last_place_halt: Option<Value>,
+    /// The tuple read last off a record that may be evaluated only once: that record, where the
+    /// tuple lies in it, and its members ([`Parser::tuple_value_held_once`]).
+    pub(crate) tuple_read: Option<(Value, u32, Vec<Type>)>,
     /// The operand that last ended in a postfix `?`: where it starts, where its `?` stands,
     /// where the next token stands, and the type it took ([`Parser::refuse_defaulted_divisor`]).
     pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
@@ -2630,9 +2663,12 @@ mod convert;
 pub(super) mod exposed_write;
 mod fitted_functions;
 mod forward_links;
+mod function_names;
 mod generic_return;
 mod generic_writes;
 mod generics;
+mod given_answers;
+mod given_closure;
 mod head_cells;
 mod header_sweep;
 mod held_defaults;
@@ -2677,6 +2713,7 @@ mod suggest;
 mod text_return;
 mod tuple_return;
 mod type_intrinsics;
+mod variant_types;
 mod vector_return;
 pub(super) mod vectors;
 mod visibility;
@@ -2687,6 +2724,7 @@ mod walk_order;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 pub(crate) mod walk_replace_args;
+use variant_types::TypePlace;
 mod width32;
 pub(crate) mod work_buffer;
 
@@ -2874,6 +2912,7 @@ impl Parser {
             compound_checks: Vec::new(),
             key_write_checks: Vec::new(),
             closure_arguments: Vec::new(),
+            function_values: Vec::new(),
             carrier_arguments: Vec::new(),
             pending_key_facts: Vec::new(),
             comprehension_fact: None,
@@ -2965,6 +3004,8 @@ impl Parser {
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
+            type_place: TypePlace::Whole,
+            variant_mentions: Vec::new(),
             head_marks: Vec::new(),
             head_handed: Vec::new(),
             head_cell_last: None,
@@ -3128,6 +3169,7 @@ impl Parser {
             resolutions: Vec::new(),
             expr_not_null: false,
             expr_not_null_name: String::new(),
+            list_literal_end: (0, 0),
             fn_ref_read_attr: None,
             lambda_counters: HashMap::new(),
             lambdas_named: 0,
@@ -3157,6 +3199,13 @@ impl Parser {
             linked_captures: std::collections::HashSet::new(),
             vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
+            captured_vars: HashSet::new(),
+            captured_own: std::collections::HashMap::new(),
+            split_at: std::collections::HashMap::new(),
+            assign_at: (0, 0),
+            rebound_at: std::collections::HashMap::new(),
+            capture_own: std::collections::HashMap::new(),
+            capture_own_saved: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             capture_alias: std::collections::HashMap::new(),
             own_closure_record: std::collections::HashMap::new(),
@@ -3198,6 +3247,7 @@ impl Parser {
             init_field_tracking: false,
             init_field_deps: Vec::new(),
             default_paths: Vec::new(),
+            named_below: Vec::new(),
             default_path_reads: Vec::new(),
             init_reads_record: false,
             init_dollar_uses: 0,
@@ -3234,6 +3284,7 @@ impl Parser {
             ncc_default_end: None,
             last_place_discharge: false,
             last_place_halt: None,
+            tuple_read: None,
             defaulted: None,
             divided_place: String::new(),
             pass2_bodies: std::collections::HashSet::new(),
@@ -4805,10 +4856,23 @@ pub(crate) fn find_written_vars(
     written: &mut crate::fxhash::FxHashSet<u16>,
     callee_cache: &mut crate::fxhash::FxHashMap<u32, Vec<bool>>,
 ) {
+    find_written_vars_by(code, data, vars, written, &mut |callee| {
+        callee_param_writes(callee, data, callee_cache)
+    });
+}
+
+/// [`find_written_vars`], what a called function writes answered by `callee_writes`.
+pub(crate) fn find_written_vars_by(
+    code: &Value,
+    data: &Data,
+    vars: &crate::variables::Function,
+    written: &mut crate::fxhash::FxHashSet<u16>,
+    callee_writes: &mut dyn FnMut(u32) -> Vec<bool>,
+) {
     match code {
         Value::Set(v, body) => {
             written.insert(*v);
-            find_written_vars(body, data, vars, written, callee_cache);
+            find_written_vars_by(body, data, vars, written, callee_writes);
         }
         Value::Call(fn_nr, args) => {
             let def = data.def(*fn_nr);
@@ -4834,7 +4898,7 @@ pub(crate) fn find_written_vars(
                 if i == 1 && second_arg_write {
                     collect_vars_in(arg, written);
                 }
-                find_written_vars(arg, data, vars, written, callee_cache);
+                find_written_vars_by(arg, data, vars, written, callee_writes);
             }
             // the callee may mutate one of its by-value parameters
             // through a field write (e.g. `fn add(self: Box, x) { self.items += [x] }`).
@@ -4847,9 +4911,9 @@ pub(crate) fn find_written_vars(
             // the hoisted-preamble path) still propagate the mutation to
             // their root var.
             if !data.is_native_callee(*fn_nr) {
-                let callee_writes = callee_param_writes(*fn_nr, data, callee_cache);
+                let writes = callee_writes(*fn_nr);
                 for (i, arg) in args.iter().enumerate() {
-                    if i < callee_writes.len() && callee_writes[i] {
+                    if i < writes.len() && writes[i] {
                         collect_vars_in(arg, written);
                     }
                 }
@@ -4870,7 +4934,7 @@ pub(crate) fn find_written_vars(
                 {
                     collect_vars_in(arg, written);
                 }
-                find_written_vars(arg, data, vars, written, callee_cache);
+                find_written_vars_by(arg, data, vars, written, callee_writes);
             }
         }
         Value::Block(block) | Value::Loop(block) => {
@@ -4882,33 +4946,33 @@ pub(crate) fn find_written_vars(
                 collect_write_roots(receiver, data, written);
             }
             for item in &block.operators {
-                find_written_vars(item, data, vars, written, callee_cache);
+                find_written_vars_by(item, data, vars, written, callee_writes);
             }
         }
         Value::Insert(list) => {
             for item in list {
-                find_written_vars(item, data, vars, written, callee_cache);
+                find_written_vars_by(item, data, vars, written, callee_writes);
             }
         }
         Value::If(cond, then, els) => {
-            find_written_vars(cond, data, vars, written, callee_cache);
-            find_written_vars(then, data, vars, written, callee_cache);
-            find_written_vars(els, data, vars, written, callee_cache);
+            find_written_vars_by(cond, data, vars, written, callee_writes);
+            find_written_vars_by(then, data, vars, written, callee_writes);
+            find_written_vars_by(els, data, vars, written, callee_writes);
         }
         Value::Return(v) | Value::Drop(v) => {
-            find_written_vars(v, data, vars, written, callee_cache);
+            find_written_vars_by(v, data, vars, written, callee_writes);
         }
         // T1.5: TuplePut writes to the ref-tuple variable via its element assignment.
         Value::TuplePut(var_nr, _, inner) => {
             written.insert(*var_nr);
-            find_written_vars(inner, data, vars, written, callee_cache);
+            find_written_vars_by(inner, data, vars, written, callee_writes);
         }
         Value::Iter(_, create, next, extra) => {
-            find_written_vars(create, data, vars, written, callee_cache);
-            find_written_vars(next, data, vars, written, callee_cache);
-            find_written_vars(extra, data, vars, written, callee_cache);
+            find_written_vars_by(create, data, vars, written, callee_writes);
+            find_written_vars_by(next, data, vars, written, callee_writes);
+            find_written_vars_by(extra, data, vars, written, callee_writes);
         }
-        Value::Span(b) => find_written_vars(&b.1, data, vars, written, callee_cache),
+        Value::Span(b) => find_written_vars_by(&b.1, data, vars, written, callee_writes),
         _ => {}
     }
 }

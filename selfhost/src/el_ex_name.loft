@@ -50,6 +50,7 @@ use el_def_package;
 use el_ex_proof;
 use el_ex_deliver_exit;
 use el_ex_substitute;
+use el_ex_slot;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -532,7 +533,7 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
   }
   read = field_get(e, vd, a, stable);
   if !e.first_pass && is_nullable_wrapper(e, ft) && read != null {
-    rtag = el_ex_into::read_through_tag(e, vars, ex(read!, ft));
+    rtag = el_ex_slot::read_through_tag(e, vars, ex(read!, ft));
     if rtag == null {
       return null;
     }
@@ -613,7 +614,17 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   stp = el_types::peel_link(x.tp);
   sd = el_ex_match::struct_enum_of(e, stp);
   en = if sd >= 0 { sd } else if el_convert::plain_enum(stp) { match stp { TyEnum { n } => n, _ => -1 } } else { -1 };
-  if en < 0 || (captures && (sd < 0 || !capture_ok || len(first_caps) == 0)) {
+  if captures && sd >= 0 && !capture_ok && len(arm_names) > 0 && len(first_caps) > 0 {
+    if e.first_pass || sd > e.context {
+      lvn = arm_names[-1]!;
+      raw_last = arm_caps_list[-1]!;
+      lcaps = [for rc0 in raw_last { if rc0.find(":") != null { rc0[0..rc0.find(":")!] } else { rc0 } }].join(", ");
+      is_kw = if negated { "is not" } else { "is" };
+      subj_nm = match el_ir::unspan(x.code) { NdVar { n: sv } => if !starts_with(el_vars::label(vars, sv), "_") { el_vars::name_of(vars, sv) } else { "…" }, _ => "…" };
+      el::diag_error(e, e.at, "a field capture cannot be combined with a condition — `{is_kw} {lvn} {{ {lcaps} }}` binds its fields for the body that follows it, and nowhere else.  Nest the test, `if {subj_nm} is {lvn} {{ {lcaps} }} {{ if … {{ … }} }}`, or use a `match` guard, `match {subj_nm} {{ {lvn} {{ {lcaps} }} if … => …, _ => … }}`");
+    }
+  }
+  if en < 0 || (captures && (sd < 0 || len(first_caps) == 0)) {
     refuse_known(e, stp, "an `is` on this subject, or with captures: {type_kind(stp)}");
     return ex(ir::NdNull, ir::TyBoolean);
   }
@@ -661,6 +672,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
     }
     resolved += [IsArmInfo { vd: vd, ord: ord, caps: norm_caps, has_caps: arm_hc[avn2#index]! }];
   }
+  vars.last_is_vd = if len(resolved) > 0 { resolved[-1]!.vd } else { -1 };
   cond: vector<ir::Node> = [];
   raw_subj = el_ir::unspan(x.code);
   rep = repeatable_place(e, raw_subj);
@@ -1540,7 +1552,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, name);
         if el::def(e, e.context).def_type == el::DT_GENERIC {
           ctp_dep = el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]);
-          return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: cslot }], ctp_dep, "tvcapture"), ctp_dep);
+          return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: name }], ctp_dep, "tvcapture"), ctp_dep);
         }
         cr = closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
         // `@FR-N-Store`: a shared record's field is its handle, which says nothing of absence;
@@ -1613,6 +1625,11 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // A text read first into a local bind's destination keeps its own type (`parse_var`'s `into`
   // arm); any other read — a `text?` local's too — borrows the variable (`depending`).
   is_text = t is TyText;
+  // `@FR-N-Store`, `@FR-N-Shape` — a `text?` local held in the caller's return buffer is a plain
+  // `&text` by its slot; a read of it is still a `text?`.
+  if vars.vars[v]!.nullable_buffer {
+    t = match t { TyRefVar { inner: nbi } => ir::TyRefVar { inner: ir::TyOptional { inner: el_types::base(nbi) } }, _ => t };
+  }
   // A local a guard proved present reads as its base (`narrowed_non_null`), and a `&` parameter
   // or link `&τ?` as `&τ` (`@FR-N-Guard`, `proven_present`: the `&` records the route, the proof
   // is about the value).
@@ -1917,7 +1934,6 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
 }
 
 pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {
-  tbinds = [el_types::TypeBinding { holder: h, bound: bound }];
   u = el_ir::unspan(n);
   match u {
     NdCall { def_nr, args } => {
@@ -1925,7 +1941,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
       if def_nr == 0 && len(ra) == 2 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483642 } {
         asked = asked_type(ra[1]!);
         if asked != null {
-          tp = el_types::close_open(e, el_ex_substitute::substitute(asked!, h, bound), tbinds);
+          tp = el_ex_substitute::bind_holders(e, asked!, [h], [bound]);
           if el_types::names_type_var(e, tp) {
             return el_ir::respan(n, ir::NdCall { def_nr: 0, args: [ra[0]!, pending_type(tp)] });
           }
@@ -1935,7 +1951,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).name == "n_reflect_type" && len(ra) == 3 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483644 } {
         asked2 = asked_type(ra[2]!);
         if asked2 != null {
-          tp2 = el_types::close_open(e, el_ex_substitute::substitute(asked2!, h, bound), tbinds);
+          tp2 = el_ex_substitute::bind_holders(e, asked2!, [h], [bound]);
           if el_types::names_type_var(e, tp2) {
             return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, pending_type(tp2)] });
           }
@@ -1947,7 +1963,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
         stride3 = match el_ir::unspan(ra[3]!) { NdInt { n: sv3 } => sv3, _ => 0 };
         asked3 = asked_type(ra[4]!);
         if asked3 != null {
-          tp3 = el_types::close_open(e, el_ex_substitute::substitute(asked3!, h, bound), tbinds);
+          tp3 = el_ex_substitute::bind_holders(e, asked3!, [h], [bound]);
           if el_types::names_type_var(e, tp3) {
             return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ra[2]!, ra[3]!, pending_type(tp3)] });
           }
@@ -2142,7 +2158,7 @@ pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer
   if !is_nullable_wrapper(e, ft) {
     return read;
   }
-  tagged = el_ex_into::read_through_tag(e, vars, ex(read, ft));
+  tagged = el_ex_slot::read_through_tag(e, vars, ex(read, ft));
   if tagged == null { read } else { tagged!.code }
 }
 
@@ -2331,11 +2347,11 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 nkt0 = ir::NdInt { n: el::def(e, nsed0).known_type };
                 nslot0 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt0]);
                 if ftp is TyNull {
-                  list += [el_ex_into::nullable_set_null(e, vars, nsed0, nslot0)];
+                  list += [el_ex_slot::nullable_set_null(e, vars, nsed0, nslot0)];
                 } else if is_nullable_wrapper(e, ftp) {
                   list += [el::cl(e, "OpCopyRecord", [fval, nslot0, nkt0])];
                 } else {
-                  list += el_ex_into::nullable_slot_write(e, vars, nsed0, nslot0, fval);
+                  list += el_ex_slot::nullable_slot_write(e, vars, nsed0, nslot0, fval);
                 }
               } else if (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
                 sd0 = if el_types::base(at) is TyReference { struct_ref(e, el_types::base(at)) } else { el_types::struct_enum_def(el_types::base(at)) };
@@ -2358,11 +2374,11 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               nslot1 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt1]);
               list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
               if ftp is TyNull {
-                list += [el_ex_into::nullable_set_null(e, vars, nsed1, nslot1)];
+                list += [el_ex_slot::nullable_set_null(e, vars, nsed1, nslot1)];
               } else if is_nullable_wrapper(e, ftp) {
                 list += [el::cl(e, "OpCopyRecord", [fval, nslot1, nkt1])];
               } else {
-                list += el_ex_into::nullable_slot_write(e, vars, nsed1, nslot1, fval);
+                list += el_ex_slot::nullable_slot_write(e, vars, nsed1, nslot1, fval);
               }
             } else if at is TyTuple { elems } {
               tw1 = el_ex_object::tuple_field_set(e, vars, elems, r, fpos, fval, ftp, "tuple_field_set");

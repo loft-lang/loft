@@ -18,6 +18,7 @@ use scope_capture_adoption;
 use scope_closure_keep;
 use ir_pass_tree;
 use scope_drops;
+use scope_text_replace;
 use own;
 use store_records_unbuilt;
 
@@ -703,29 +704,37 @@ fn release_confined_at_end(vars: vector<ir::Variable>, code: ir::Node, rb: Rebou
     return code;
   }
   ended: vector<integer> = [];
-  scopes_of_loops(code, false, ended);
+  scopes_of_blocks(code, ended);
   wrap_outside_confined(vars, code, rb, b, ops, ended)
 }
 
-// The scopes of the blocks in a loop of `n`: behind the loop their locals have ended.
-fn scopes_of_loops(n: ir::Node, in_loop: boolean, out: vector<integer>) {
-  match n {
-    NdLoop { block } => out += [block[0]!.scope],
-    NdBlock { block } => if in_loop { out += [block[0]!.scope]; },
-    _ => {}
+// The scopes of every block of `n`.  (0 is no block's: a local of the whole function has it.)
+fn scopes_of_blocks(n: ir::Node, out: vector<integer>) {
+  sc = match n {
+    NdLoop { block } => block[0]!.scope,
+    NdBlock { block } => block[0]!.scope,
+    _ => 0
+  };
+  if sc > 0 && sc != 65535 && !scope_fn::has(out, sc) {
+    out += [sc];
   }
-  inside = in_loop || n is NdLoop;
   for c in scope_fn::children(n) {
-    scopes_of_loops(c, inside, out);
+    scopes_of_blocks(c, out);
   }
 }
 
-fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops, ended: vector<integer>) -> ir::Node {
+// `others`: the scopes of the blocks that do not enclose `n`.  A local of one of those names
+// nothing at a release in it.
+fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops, others: vector<integer>) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(vars, inner, rb, b, sops, ended) },
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(vars, inner, rb, b, sops, others) },
     NdLoop => return n,
     _ => {}
   }
+  outside = match scope_fn::unspan(n) {
+    NdBlock { block } => [for x in others if x != block[0]!.scope { x }],
+    _ => others
+  };
   m = n;
   match m {
     NdBlock { block } => {
@@ -741,7 +750,7 @@ fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b
               for entry in rb.slots {
                 for s in entry.ss {
                   if s.record == w! && has_slot(rb.confined, s) {
-                    extra += [release_unless_named(b, vars, s, entry.c, rb, ended, [])];
+                    extra += [release_unless_named(b, vars, s, entry.c, rb, outside, [])];
                   }
                 }
               }
@@ -767,7 +776,7 @@ fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b
   if len(kids) == 0 {
     return m;
   }
-  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(vars, ch, rb, b, sops, ended) }])
+  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(vars, ch, rb, b, sops, outside) }])
 }
 
 fn leaving_records(code: ir::Node, f: ir::Function, rb: Rebound) -> vector<integer> {
@@ -1024,7 +1033,9 @@ fn detach_backings_at_loop_exit(b: ir::Bundle, code: ir::Node, rb: Rebound, leav
   if len(held) == 0 {
     return code;
   }
-  after_outer_loops(code, rb, held)
+  hosts = if env_variable("LOFT_NO_INNER_LOOP_LET_GO") != null { [] } else { host_scopes(b, code, held, f) };
+  let_go = after_loops(code, rb, held, hosts);
+  if len(hosts) == 0 { let_go } else { forget_records_of_a_new_host(let_go, hosts, rb.op_null_sentinel) }
 }
 
 // A `return` inside the loop is the frame's end on that path: the releases it makes there find
@@ -1060,37 +1071,127 @@ fn let_go_before_release(ops: vector<ir::Node>, rb: Rebound, held: vector<Backin
   out
 }
 
-fn after_outer_loops(n: ir::Node, rb: Rebound, held: vector<BackingSlotLocal>) -> ir::Node {
-  match n {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: after_outer_loops(inner, rb, held) },
-    NdLoop => return n,
-    _ => {}
+// The scope of the struct a record is built into, where a loop's pass declares that struct.
+struct HostScope {
+  record: integer,
+  scope: integer
+}
+
+fn host_scopes(b: ir::Bundle, code: ir::Node, held: vector<BackingSlotLocal>, f: ir::Function) -> vector<HostScope> {
+  in_loops: vector<integer> = [];
+  out: vector<HostScope> = [];
+  host_scopes_walk(b, code, held, f, false, in_loops, out);
+  [for h in out if scope_fn::has(in_loops, h.scope) { h }]
+}
+
+fn host_scopes_walk(b: ir::Bundle, n: ir::Node, held: vector<BackingSlotLocal>, f: ir::Function, in_loop: boolean, in_loops: vector<integer>, out: vector<HostScope>) {
+  u = scope_fn::unspan(n);
+  inside = in_loop || u is NdLoop;
+  if !in_loop && u is NdLoop {
+    scopes_of_blocks(u, in_loops);
   }
-  m = n;
-  match m {
-    NdBlock { block } => {
-      bl = block[0]!;
-      ops: vector<ir::Node> = [];
-      for op in bl.operators {
-        if !(scope_fn::is_loop(op)) {
-          ops += [op];
-          continue;
-        }
-        built = [for h in held if loop_builds_slot(op, h.s, rb.op_set_dbref) { h }];
-        ops += [if env_variable("LOFT_NO_RETURN_IN_LOOP_LET_GO") == null { let_go_at_returns(op, rb, built) } else { op }];
-        for h in built {
-          ops += [detach_if_held(h.bk, h.s, h.c, rb)];
-        }
+  match u {
+    NdSet { var: w, inner: rhs } => if len([for h in held if h.s.record == w { 1 }]) > 0 {
+      match scope_fn::unspan(rhs) {
+        NdCall { def_nr: d, args } => if b.data.definitions[d]!.name == "OpChildRec" && len(args) > 0 {
+          host = scope_text_replace::place_root(b, args[0]!);
+          if host >= 0 {
+            at = [for x in out if x.record == w { x#index }];
+            entry = HostScope { record: w, scope: f.variables[host]!.scope };
+            if len(at) > 0 { out[at[0]!] = entry; } else { out += [entry]; }
+          }
+        },
+        _ => {}
       }
-      m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] };
     },
     _ => {}
   }
+  for ch in scope_fn::children(u) {
+    host_scopes_walk(b, ch, held, f, inside, in_loops, out);
+  }
+}
+
+// Where a pass declares the struct afresh it holds no closure yet: the record local names the one
+// the last pass released with its struct, and a let-go point would ask that record.
+fn forget_records_of_a_new_host(n: ir::Node, hosts: vector<HostScope>, none: integer) -> ir::Node {
+  kids = scope_fn::children(n);
+  m = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for ch in kids { forget_records_of_a_new_host(ch, hosts, none) }]) };
+  match m {
+    NdBlock { block } => ir::NdBlock { block: [forget_in(block[0]!, hosts, none)] },
+    NdLoop { block } => ir::NdLoop { block: [forget_in(block[0]!, hosts, none)] },
+    _ => m
+  }
+}
+
+fn forget_in(bl: ir::Block, hosts: vector<HostScope>, none: integer) -> ir::Block {
+  fresh = [for h in hosts if h.scope == bl.scope { h.record }];
+  if len(fresh) == 0 {
+    return bl;
+  }
+  fresh.sort();
+  ops: vector<ir::Node> = [];
+  for w in rev(fresh) {
+    ops += [ir::NdSet { var: w, inner: ir::NdCall { def_nr: none, args: [] } }];
+  }
+  ir_pass_tree::with_operators(bl, ops + bl.operators)
+}
+
+// What lets go after each loop no other loop encloses.  Where a pass of the loop declares the struct
+// a record is built into, the struct is gone after it: that record is asked again of the loops
+// inside.
+fn after_loops(n: ir::Node, rb: Rebound, held: vector<BackingSlotLocal>, hosts: vector<HostScope>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: after_loops(inner, rb, held, hosts) },
+    NdLoop => return n,
+    _ => {}
+  }
+  m = match n {
+    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, after_loops_of(block[0]!.operators, rb, held, hosts))] },
+    _ => n
+  };
   kids = scope_fn::children(m);
   if len(kids) == 0 {
     return m;
   }
-  ir_pass_tree::with_children(m, [for ch in kids { after_outer_loops(ch, rb, held) }])
+  ir_pass_tree::with_children(m, [for ch in kids { after_loops(ch, rb, held, hosts) }])
+}
+
+fn after_loops_of(stmts: vector<ir::Node>, rb: Rebound, held: vector<BackingSlotLocal>, hosts: vector<HostScope>) -> vector<ir::Node> {
+  ops: vector<ir::Node> = [];
+  for op in stmts {
+    if !(scope_fn::is_loop(op)) {
+      ops += [op];
+      continue;
+    }
+    within: vector<integer> = [];
+    scopes_of_blocks(op, within);
+    built: vector<BackingSlotLocal> = [];
+    inner: vector<BackingSlotLocal> = [];
+    for h in held {
+      if !loop_builds_slot(op, h.s, rb.op_set_dbref) {
+        continue;
+      }
+      if len([for x in hosts if x.record == h.s.record && scope_fn::has(within, x.scope) { 1 }]) > 0 {
+        inner += [h];
+      } else {
+        built += [h];
+      }
+    }
+    lp = if env_variable("LOFT_NO_RETURN_IN_LOOP_LET_GO") == null { let_go_at_returns(op, rb, built) } else { op };
+    ops += [if len(inner) > 0 { in_loop_body(lp, rb, inner, hosts) } else { lp }];
+    for h in built {
+      ops += [detach_if_held(h.bk, h.s, h.c, rb)];
+    }
+  }
+  ops
+}
+
+fn in_loop_body(lp: ir::Node, rb: Rebound, inner: vector<BackingSlotLocal>, hosts: vector<HostScope>) -> ir::Node {
+  match lp {
+    NdSpan { pos, inner: sub } => ir::NdSpan { pos: pos, inner: in_loop_body(sub, rb, inner, hosts) },
+    NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, [for o in after_loops_of(block[0]!.operators, rb, inner, hosts) { after_loops(o, rb, inner, hosts) }])] },
+    _ => lp
+  }
 }
 
 fn loop_builds_slot(n: ir::Node, s: Slot, set_dbref: integer) -> boolean {

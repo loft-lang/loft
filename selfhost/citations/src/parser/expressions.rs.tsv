@@ -18,6 +18,8 @@ port	selfhost/src/el_ex_frame_release.loft
 port	selfhost/src/el_diag.loft
 port	selfhost/src/el_ex_place_write.loft
 port	selfhost/src/el_ex_bind.loft
+port	selfhost/src/el_loop_rounds.loft
+port	selfhost/src/el_rebind.loft
 registered	@FR-N-Dense	the port asks an appended item in the routine every record item passes	selfhost/src/el_ex_into.loft
 registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
@@ -27,7 +29,6 @@ registered	@FR-F-Counted	the port proves the loop where it elaborates the `while
 registered	@C139	The port marks a `-> const T` producer's value foreign where it parses the function and binds the local (`parse_function`, `Parser::foreign_bound`).	selfhost/src/el_vars.loft
 registered	@C145	The port records the linked record a pointer field names where it lays the schema out (`note_stored_ref_targets`).	selfhost/src/el_schema.loft
 registered	@C192	The port's list-unlink refusal and `slot#remove` are kept beside the iterator attributes.	selfhost/src/el_ex_iter_attr.loft
-registered	@FR-B-View-Base	The port decides copy against view for a projection bind in `is_copyable_projection`.	lib/loft_ir/src/binds.loft
 registered	@FR-C-Int	The port's integer-to-integer conversion, width included, is `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-C-Ref	The port's `&τ` to `τ` read on an update is `judge_update_base`.	selfhost/src/el_ex_into.loft
 registered	@FR-Cap-Own	The port's sandbox admission walks the syntax tree and judges a write's provenance there, not at the assignment.	selfhost/src/sandbox.loft
@@ -87,3 +88,4 @@ registered	loft#1557	The port builds a destructured record member into a work re
 registered	loft#959	The port refuses a destructure whose arity does not match before lowering it, in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@PLN249	the port neither writes nor reads the `buffer_exits` header fact: `callee_buffer_exits` answers null for a callee whose body is no block, so a callee placed from a header is not placed into (read)
+registered	loft#3370	The port reads the type of the rebuilt tuple in `converted_tuple_type`.	selfhost/src/el_ex_closure.loft

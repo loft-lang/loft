@@ -412,6 +412,12 @@ impl Scopes<'_> {
         );
         self.split_ended_name(ov, value, function);
         let v = *self.var_mapping.get(&ov).unwrap_or(&ov);
+        // `@FR-L-CapOwn` — a closure's record local that lets go of its record: the name the closure
+        // was built for holds it from here on, so nothing is displaced and nothing is released
+        // (`replaced_builds::let_go_where_kept`).
+        if super::replaced_builds::lets_go(ov, value, function, data) {
+            return v_set(v, value.clone());
+        }
         // Did THIS bind start a new binding of a name whose earlier one has ended
         // (`(B-Scope)`)?  Its split is registered by this bind.  Read by the written-out join
         // below (loft#2687).
@@ -584,8 +590,11 @@ impl Scopes<'_> {
                 .push((std::ptr::from_ref(value).addr(), ov));
         }
         if writes_out
-            && let Some(sunk) = Self::sink_set_into_arms(v, ov, value, function, data, false)
+            && let Some(mut sunk) = Self::sink_set_into_arms(v, ov, value, function, data, false)
         {
+            if !self.loops.is_empty() {
+                super::arm_lift::release_ahead_of_null_arms(&mut sunk, ov, function, data);
+            }
             // The written-out arms are copies the author could have spelled, so they get what
             // that spelling gets, BEFORE the first arm is scanned: a per-path flag for each source
             // a copy hands off (loft#1515 — minted here, because the pre-scan pass saw one

@@ -1984,6 +1984,14 @@ pub fn capture_span() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_SPAN"))
 }
 
+/// `(L-CapOwn)` — which local a closure record's slot holds is what its build took,
+/// never the first local of that name.  `LOFT_NO_CAPTURE_BY_BUILD=1` asks the name: two blocks that
+/// each declare it then share one answer, and the second one's value is released twice or never.
+pub fn capture_by_build() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_BY_BUILD"))
+}
+
 /// `@FR-O-Owner`, `@FR-L-CapOwn`, **DEFAULT ON**, both backends: what a droppable vector is bound to
 /// ahead of the closure that captures it is a local of its own, moved in where the closure is built,
 /// so one producer stands behind the store the closure takes (loft#2983).
@@ -4007,6 +4015,13 @@ pub fn held_answer_in_place() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_HELD_ANSWER_IN_PLACE"))
 }
 
+/// `LOFT_NO_GIVEN_ANSWER_REFUSAL=1` accepts a function that answers a given closure at one exit and
+/// its own at another, and one that hands a given closure back as a function value; a call through a
+/// function value is then not read as answering a closure of the caller's own (`@FR-L-CapOwn`).
+pub fn given_answer_refusal_off() -> bool {
+    crate::env_once!(env_set("LOFT_NO_GIVEN_ANSWER_REFUSAL"))
+}
+
 /// `LOFT_NO_MOVED_ARM_STORE=1` — a local that takes a `??` leaves the literal in the arm beside it to
 /// that literal's own buffer, and still borrows from the temps it took (`@FR-H-Move`).
 pub fn moved_arm_store_off() -> bool {
@@ -4042,6 +4057,14 @@ pub fn record_tests_decided() -> bool {
 #[must_use]
 pub fn loop_fn_names() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_LOOP_FN_NAMES").is_some())
+}
+
+/// `@FR-B-Scope` (loft#3017) — a name a closure captured, or that held a closure, is a variable
+/// apart where it is bound again after its block.  `LOFT_NO_REBOUND_NAMES=1` lets the later bind
+/// take over the ended binding's variable, as where no closure is near.
+#[must_use]
+pub fn rebound_names() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_NAMES").is_some())
 }
 
 /// `@FR-B-Scope` with `@FR-H-Drop`'s scope-end clause — a local whose type runs a hook, bound in one
@@ -4137,6 +4160,24 @@ pub fn loop_return_keeps_captures() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES"))
 }
 
+/// `LOFT_NO_NULL_ARM_RELEASE=1` — an arm that is `null`, written into a compiler temporary in a
+/// loop, leaves the store an earlier pass put there to nobody
+/// (`scopes::arm_lift::release_ahead_of_null_arms`, `@FR-O-Complete`).
+#[must_use]
+pub fn null_arm_leaves_temp() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_NULL_ARM_RELEASE"))
+}
+
+/// `LOFT_NO_PASS_END_VIEW_RESET=1` — a fn-ref that holds nothing after a loop pass leaves its views
+/// `__kept_N` on the record it held (`closure_keep_pass_end`): the next hand-over reads a record
+/// the pass released (`@FR-L-CapKeep`).
+#[must_use]
+pub fn pass_end_view_reset() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_VIEW_RESET"))
+}
+
 /// `LOFT_NO_PASS_END_OWNER_GIVE_BACK=1` — a loop pass's record released at the pass end keeps
 /// the store its OWNER slot adopted even where the capture's local still names it
 /// (`closure_keep_pass_end`): the record's cascade frees the store the local goes on reading,
@@ -4220,6 +4261,28 @@ pub fn inner_store_view_kept() -> bool {
 pub fn captor_leaver_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_CAPTOR_LEAVER"))
+}
+
+/// `LOFT_NO_TUPLE_HELD_ONCE=1` — a tuple read off a record that a call answers (`made(4).t`) reads each
+/// member out of a call of its own (`Parser::tuple_value_held_once`, `@FR-E-Once`).
+#[must_use]
+pub fn tuple_base_repeats() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_TUPLE_HELD_ONCE"))
+}
+
+/// `LOFT_NO_WRITTEN_TUPLE_MEMBER=1` — a tuple a call answers keeps its record type as a member of a
+/// tuple literal and as an element of a list no type is declared for (loft#3379).
+#[must_use]
+pub fn boxed_member_kept() -> bool {
+    crate::env_once!(env_set("LOFT_NO_WRITTEN_TUPLE_MEMBER"))
+}
+
+/// `LOFT_NO_TUPLE_CHOICE_COPY=1` — a plain bind takes the tuple a branch, a block, a `!` or a `??`
+/// answers as it is, its members shared with the place that answered (loft#3341).
+#[must_use]
+pub fn tuple_choice_shared() -> bool {
+    crate::env_once!(env_set("LOFT_NO_TUPLE_CHOICE_COPY"))
 }
 
 /// `LOFT_NO_MIXED_NAME_RELEASE=1` — a fn local that holds a closure of its frame on one run and a
@@ -4321,6 +4384,15 @@ pub fn handed_host_borrows() -> bool {
 #[must_use]
 pub fn frame_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_HOST_BORROW").is_some())
+}
+
+/// `LOFT_NO_STAYING_BORROWS_BESIDE_OWN=1` — a closure record in a struct that stays in the frame
+/// borrows what outlives it only where all it captured does
+/// (`scopes::capture_adoption::borrowed_beside_its_own`, loft#3365): beside a value of the pass, each
+/// pass's record releases it as well.
+#[must_use]
+pub fn staying_borrows_beside_own() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_STAYING_BORROWS_BESIDE_OWN").is_some())
 }
 
 /// `LOFT_NO_CALL_ENDS_ARGUMENT=1` — a closure written as an argument in a loop that gives one of
@@ -5100,6 +5172,15 @@ pub fn c_own_join() -> bool {
 pub fn keyed_view_displaced_free() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_KEYED_VIEW_DISPLACED_FREE"))
+}
+
+/// `LOFT_C_PLACE_CALL_FREES=1` — the C writer releases what a rebind through a function value
+/// displaces again where `bind_lowering::re_bind` answers no displaced free (a temporary that
+/// holds the PLACE a `-> &T` function answered).
+#[must_use]
+pub fn c_place_call_frees() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_C_PLACE_CALL_FREES"))
 }
 
 /// `LOFT_C_OWN_DISPLACED_FREE=1` — the C writer frees a reassignment's displaced store by its

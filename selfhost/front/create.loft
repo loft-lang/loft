@@ -31,8 +31,7 @@ fn main() {
     state_src += file("{args[1]![0..len(args[1]!) - 10]}state_ops.loft").content() ?? "";
   }
   e = el::new_el(syntax::prepare(lex::lex("")), "", true);
-  for n in ["01_code.loft", "02_files.loft", "03_text.loft", "04_stacktrace.loft", "05_coroutine.loft", "06_json.loft", "07_reflect.loft"] {
-    f = "{args[0]}/{n}";
+  for f in frontend::stdlib_files(args[0]) {
     p = syntax::prepare(lex::lex(file(f).content() ?? ""));
     tree = syntax::parse_file(p);
     if tree == null {

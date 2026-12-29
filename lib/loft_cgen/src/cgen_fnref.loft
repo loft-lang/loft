@@ -243,3 +243,41 @@ pub fn release_kept(w: W, lp: ir::Block, ind: integer) {
     }
   }
 }
+
+// What the read of a function value out of a record runs (`fn_ref_field_read`): at `number` its definition
+// number and at `closure` its closure.  What makes a record this read is of (`(text as T).f()`)
+// stands before the two and its release after them; what stands between them (a displaced record's
+// release) runs before the closure is read.  `closure` is not after `number` where the block is of
+// another shape.
+pub struct FieldRead {
+  pub steps: vector<ir::Node>,
+  pub number: integer,
+  pub closure: integer
+}
+
+pub fn field_read(x: Cx, all: vector<ir::Node>) -> FieldRead {
+  out = FieldRead { steps: [], number: -1, closure: 0 };
+  for o in all {
+    match loop_shape::unspan(o) {
+      NdLine { n: _ } => {},
+      NdCall { def_nr, args: _ } => {
+        name = x.b.data.definitions[def_nr]!.name;
+        if out.number < 0 && name == "OpGetInt4" {
+          out.number = len(out.steps);
+        }
+        if !starts_with(name, "OpFree") {
+          out.closure = len(out.steps);
+        }
+        out.steps += [o];
+      },
+      _ => {
+        out.closure = len(out.steps);
+        out.steps += [o];
+      }
+    }
+  }
+  if out.number < 0 {
+    out.number = out.closure;
+  }
+  out
+}

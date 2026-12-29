@@ -1685,10 +1685,12 @@ fn OpVectorRefNullable(r: vector, index: __word) -> reference[r];
 #rust"{{ let el = vector::get_vector(&@r, 4, @index, &s.database.allocations); stores.get_ref(&el, 0) }}"
 #loft"state::vec_ref(r, index)"
 // `checked` 1 (`@FR-N-Cast?`, `text as T?`): null as soon as a value in the text does not fit.
+// 2 is added where a field's default is computed: `val` ran `store_parse_ahead` and the drain,
+// and this answers the record they made.
 fn OpCastVectorFromText(val: text, db_tp: const u16, checked: const u8) -> vector;
 #cold
-#rust"s.db_from_text(@val, @db_tp, @checked != 0)"
-#loft"s.db_from_text(val, db_tp, checked != 0)"
+#rust"s.db_from_text(@val, @db_tp, @checked)"
+#loft"s.db_from_text(val, db_tp, checked)"
 // Collection-mutation opcodes carry `#impure(parent_write)` so the par-safety
 // analyser rejects calls to them from worker functions.
 // `tp` is the ELEMENT type, not its width: an `array`'s slots are 4 bytes wide

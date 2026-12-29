@@ -55,7 +55,7 @@ it and run it; nothing else is required.
 | | what it is | where |
 |---|---|---|
 | **Stable** | the monthly release, through the full release checklist | [Releases](https://github.com/loft-lang/loft/releases) — pick the `.zip` for your platform |
-| **Daily build** | the newest code of `main`, built after each merge; it has not been through the release checklist | [Linux](https://github.com/loft-lang/loft/releases/download/daily/loft-x86_64-unknown-linux-gnu.zip) · [Windows](https://github.com/loft-lang/loft/releases/download/daily/loft-x86_64-pc-windows-msvc.zip) · [macOS (Apple Silicon)](https://github.com/loft-lang/loft/releases/download/daily/loft-aarch64-apple-darwin.zip) |
+| **Daily build** | the code of `main` after the first merge of a day; it has not been through the release checklist | [Linux](https://github.com/loft-lang/loft/releases/download/daily/loft-x86_64-unknown-linux-gnu.zip) · [Windows](https://github.com/loft-lang/loft/releases/download/daily/loft-x86_64-pc-windows-msvc.zip) · [macOS (Apple Silicon)](https://github.com/loft-lang/loft/releases/download/daily/loft-aarch64-apple-darwin.zip) |
 
 The Windows and Linux builds are for x86_64 processors.  The Linux build runs on any Linux
 with glibc 2.28 or newer: RHEL 8, Debian 10, Ubuntu 20.04 and later; on a musl system such
@@ -63,7 +63,7 @@ as Alpine, build from source.  On an Intel Mac, build from source too: 2026.11.0
 release with an Intel Mac bundle, because a release ships only what CI has run and GitHub has no lasting Intel
 macOS runner.
 
-The links stay the same from build to build, so the daily build of Linux is always:
+These links stay the same and give the newest daily build, so for Linux it is always:
 
 ```sh
 curl -fLO https://github.com/loft-lang/loft/releases/download/daily/loft-x86_64-unknown-linux-gnu.zip
@@ -88,8 +88,11 @@ libclang-rt-dev-wasm32`, and `binaryen` for `--html`; macOS and Windows lists ar
 [install page](doc/install.html#native-c)). Keep `bin/` and `default/` together:
 the binary loads the standard library from `<binary-dir>/../default`.
 
-*Which code is this?* The file `loft-<system>.txt` beside each daily build names the commit and
-the build time: [all files of the daily build](https://github.com/loft-lang/loft/releases/tag/daily).
+*Which code is this?* The file `loft-<system>.txt` beside each daily build names the version, the
+commit and the build time: [all files of the daily build](https://github.com/loft-lang/loft/releases/tag/daily).
+Each daily build also stays available under its own version, with files that never change: as
+`daily-VERSION` on the [releases page](https://github.com/loft-lang/loft/releases), and through
+`install.sh --version VERSION`, where `VERSION` is what `loft --version` says.
 For anything you depend on, use a release.
 
 A pull request is built too. Its builds are files of its run, so they need the

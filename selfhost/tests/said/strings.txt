@@ -1,0 +1,46 @@
+=== loop_variable
+pub fn test() {
+    test_value = {a = 0; for _t in 1..5 { b = "123"; a += b as integer ?? 0; if a > 200 { break; }}; a};
+    assert(
+        test_value == 246,
+        "Test failed {test_value} != 246"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== string_scope
+pub fn test() {
+    test_value = {
+  a=1;
+  b="";
+  for n in 1..4 {
+    t="1";
+    b+="n" + ":{n}" + "=";
+    for _m in 1..n {
+      t+="2";
+    };
+    b += t+" ";
+    a += t as integer ?? 0
+  };
+  "{a} via {b}"
+};
+    assert(
+        test_value == "136 via n:1=1 n:2=12 n:3=122 ",
+        "Test failed {test_value} != \"136 via n:1=1 n:2=12 n:3=122 \""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== utf8_index
+pub fn test() {
+    test_value = {a="♥😃"; a[0] + a[1] + a[2] + a[3] + a[4] + a[5] + a[6]};
+    assert(
+        test_value == "♥♥♥😃😃😃😃",
+        "Test failed {test_value} != \"♥♥♥😃😃😃😃\""
+    );
+}
+
+fn main() { test(); }
+--- run 0

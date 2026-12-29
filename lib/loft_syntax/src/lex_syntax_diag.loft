@@ -283,6 +283,7 @@ fn known_shape(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagno
       return true;
     }
   }
+  if known_pattern(p, f, file, d) { return true; }
   if cur is KwElse && prev is RBrace {
     after(p, f, file, d, "`else` after a statement belongs to a store — `place = value else {{ … }}` runs when the write did not take; this statement writes no place");
     return true;
@@ -312,6 +313,30 @@ fn known_shape(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagno
       while stop + 1 < len(p.src) && !(p.src[stop]! is Semi) && (p.line[stop + 1] ?? 0) == (p.line[f] ?? 0) { stop += 1; }
       if !(p.src[stop]! is Semi) { after(p, stop, file, d, "Expect token ;"); }
     }
+    return true;
+  }
+  false
+}
+
+// A half-open range as a `match` pattern, and a typed parameter of a `|x|` lambda.
+fn known_pattern(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagnostics) -> boolean {
+  for k in max(0, f - 2)..min(len(p.src), f + 4) {
+    if !(p.src[k]! is DotDot) || !in_match(p, k) { continue; }
+    before = tok_at(p, k - 1);
+    behind = tok_at(p, k + 1);
+    if (before is LBrace || before is Comma || before is Pipe) && (tok_at(p, k + 2) is FatArrow || tok_at(p, k + 2) is Pipe) {
+      diagnostics::add_at(d, diagnostics::DG_ERROR, "open-ended range pattern `..hi` is not supported in match arms — write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), or use a guard like `n if n < hi`", file, p.line[k] ?? 1, p.col[k] ?? 1);
+      return true;
+    }
+    if behind is FatArrow || behind is Pipe || behind is KwIf {
+      after(p, k, file, d, "open-ended range pattern `lo..` is not supported in match arms — write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), or use a guard like `n if n >= lo`");
+      return true;
+    }
+  }
+  for k in max(0, f - 3)..min(len(p.src), f + 2) {
+    if !(p.src[k]! is Pipe) || !(tok_at(p, k + 1) is Ident) || !(tok_at(p, k + 2) is Colon) || ends_operand(tok_at(p, k - 1)) { continue; }
+    pn = match tok_at(p, k + 1) { Ident { name } => name, _ => "" };
+    after(p, k + 2, file, d, "Type annotations are not allowed in |x| lambdas — use fn({pn}: <type>) {{ ... }} instead (add `-> <ret>` only for non-void returns; `-> void` is not a valid type)");
     return true;
   }
   false
@@ -368,6 +393,19 @@ fn in_bracket(p: syntax::Syntax, i: integer) -> boolean {
     k -= 1;
   }
   false
+}
+
+// The defaults the tree left out (`@FR-N-Coal`), each reported where its list starts, with the
+// edit that takes the default away.
+pub fn emit_idle_defaults(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) {
+  for i in p.idle {
+    diagnostics::add_at_coded(d, diagnostics::DG_WARNING, "redundant-coalesce", "Redundant null coalescing — a value that is written out is always there, so the default is never used", target_file, p.line[i.at] ?? 0, p.col[i.at] ?? 0);
+    from = i.past - 1;
+    to = i.end - 1;
+    if p.eline[from] == p.eline[to] {
+      diagnostics::edit_last(d, p.eline[from] ?? 0, p.ecol[from] ?? 0, (p.ecol[to] ?? 0) - (p.ecol[from] ?? 0), "");
+    }
+  }
 }
 
 // Emit a positioned syntax error at `p.farthest` when `parse_file(p)` returned `null`.

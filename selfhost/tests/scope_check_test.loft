@@ -182,7 +182,8 @@ fn test_a_text_released_where_another_is_answered() {
     [free(1), give(0)],
     [when([free(0), give(1)]), give(0)],
     [either(block(2, [free(0), give(1)]), block(3, [free(1), give(0)]))],
-    [loop_of([when([free(0), ir::NdBreak { n: 0 }]), give(0)])]
+    [loop_of([when([free(0), ir::NdBreak { n: 0 }]), give(0)])],
+    [loop_of([when([free(0), give(1)])]), give(0)]
   ] {
     got = answered(ops);
     assert(!got.contains("[answered: "), got);

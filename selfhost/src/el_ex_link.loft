@@ -13,6 +13,7 @@ use binds;
 use fold;
 use el_vars;
 use el_types;
+use el_ex_assign_link;
 use el_schema;
 use el_convert;
 use frame;
@@ -40,6 +41,7 @@ use el_expressions;
 use diagnostics;
 use el_ex_substitute;
 use types;
+use el_ex_slot;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
 // `__ref_N` the body names nowhere but inside a `one_buffer_chain`, or as the buffer its tail
@@ -465,7 +467,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     if e.first_pass {
       return arg;
     }
-    rx = el_ex_into::read_through_tag(e, vars, ex(arg, at));
+    rx = el_ex_slot::read_through_tag(e, vars, ex(arg, at));
     if rx == null {
       return null;
     }
@@ -483,7 +485,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       el_ir::v_set(tmp, sentinel),
       el_ir::v_if(present, ir::NdInsert { items: [el::cl(e, "OpDatabase", [ir::NdVar { n: tmp }, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: view }, ir::NdVar { n: tmp }, kt])] }, ir::NdNull)
     ];
-    back = el_ex_into::nullable_slot_write_from(e, vars, ns_enum, arg, tmp);
+    back = el_ex_slot::nullable_slot_write_from(e, vars, ns_enum, arg, tmp);
     vars.arg_posts += [
       back,
       el::cl(e, "OpFreeRef", [ir::NdVar { n: tmp }]),
@@ -959,22 +961,9 @@ fn local_record_tuple_elems(e: el::El, context: integer, local: text) -> vector<
 
 fn peel_amp_mat(e: el::El, rhs: ir::Node) -> vector<ir::Node> {
   match el_ir::unspan(rhs) {
-    NdBlock { block } => {
-      bl = block[0];
-      if bl.name == "materialized_amp_field" && len(bl.operators) == 4 {
-        match el_ir::unspan(bl.operators[2]!) {
-          NdCall { def_nr, args } => {
-            if el::def(e, def_nr).name == "OpCopyRecord" && len(args) == 3 && el_ir::unspan(bl.operators[3]!) is NdVar {
-              return [el_ir::unspan(bl.operators[3]!), args[0]!];
-            }
-          },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
+    NdBlock { block } => el_ex_assign_link::peel_materialized(e, block[0]),
+    _ => []
   }
-  []
 }
 
 fn unbox_tuple_amp_reads(e: el::El, vars: el_vars::Vars, n: ir::Node, tvars: vector<integer>, tdefs: vector<integer>, dropped: &vector<integer>) -> ir::Node {
@@ -2419,4 +2408,18 @@ pub fn amp_decl_rhs(e: el::El, vars: el_vars::Vars, v: integer, declared: ir::Ty
     }
   }
   x
+}
+
+// The variable whose record a stash of `value` views, or -1 (`Parser::stash_views`): a projection
+// (`s.h`, `v[i]`) views its root (`@FR-B-View`), and a tuple's member stands in a holder of its
+// own, which its copy ends in and which releases it (`@FR-H-FreeTwice`).
+pub fn stash_views(e: el::El, value: ir::Node) -> integer {
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => if starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 { place_root(e, args[0]) } else { -1 },
+    NdTupleGet { var } => var,
+    NdBlock { block } => if block[0].name == "tuple_member_copy" || block[0].name == "tuple_member_move" {
+      match el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) { NdVar { n } => n, _ => -1 }
+    } else { -1 },
+    _ => -1
+  }
 }
