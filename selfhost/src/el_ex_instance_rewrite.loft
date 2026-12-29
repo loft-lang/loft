@@ -245,8 +245,12 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
 }
 
 // `primitive_setter_call`: the write of a primitive element at offset 0 of its record.
-pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) -> ir::Node {
+// A template spells every absent element as a record's null, whatever its variable stands for: here
+// it is the null of the element's own type (`@FR-L-Null`).
+pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, given: ir::Node) -> ir::Node {
   zero = ir::NdInt { n: 0 };
+  absent = match el_ir::unspan(given) { NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel", _ => false };
+  src = if absent && !(el_types::base(t) is TyFunction) { el_convert::null_of(e, el_types::without_deps(el_types::base(t))) ?? given } else { given };
   match el_types::base(t) {
     TyInteger { spec } => {
       if ((t is TyOptional) && el_types::narrow_width(spec) > 0) || el_types::narrow_width(spec) == 2 || el_types::uint4(spec) {

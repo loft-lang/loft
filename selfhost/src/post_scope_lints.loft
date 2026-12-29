@@ -253,8 +253,19 @@ pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
   type_hooks::copy_reach(b, tp).refused
 }
 
+// A type that releases what it holds and leases no copy, so its value moves (`@FR-H-Move`): beside
+// what refuses a copy, a record whose closure owns what it captured (`@FR-L-CapOwn`), whose release
+// function the scope pass made.
 fn type_spends_on_move(b: ir::Bundle, tp: ir::TypeT) -> boolean {
-  type_refuses_copy(b, tp) || (el_types::base(tp) is TyIterator)
+  if type_refuses_copy(b, tp) || el_types::base(tp) is TyIterator {
+    return true;
+  }
+  n = match el_types::base(tp) { TyReference { n: rn } => rn, TyEnum { n: en, is_ref } => if is_ref { en } else { -1 }, _ => -1 };
+  if n < 0 || n >= len(b.data.definitions) || def_has_copy(b, n) {
+    return false;
+  }
+  tnm = b.data.definitions[n]!.name;
+  def_exists_named(b, "t_{len(tnm)}{tnm}_OpDropAll")
 }
 
 fn syn_is_owned_generator_source(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0: integer) -> boolean {

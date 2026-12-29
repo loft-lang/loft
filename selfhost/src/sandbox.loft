@@ -345,6 +345,64 @@ fn type_struct_names(b: ir::Bundle, tp: ir::TypeT, out: &vector<text>) {
   }
 }
 
+// A name bound with `&`, and the name its place begins at.
+struct Link {
+  name: text,
+  root: text,
+}
+
+// Does the variable the source calls `name` view one of `params`: a `&` link, a loop's element, an
+// element or a field bound to a name, a variant's field a match binds?  Followed through what each
+// borrows from; a copy borrows from a store of its own and reaches none (`@FR-Cap-Own`).
+fn views_a_parameter(def: ir::Definition, name: text, params: vector<text>, links: vector<Link>) -> boolean {
+  seen: vector<text> = [name];
+  at = 0;
+  #ends "a name enters `seen` once, the function has finitely many, and `at` advances one per round"
+  while at < len(seen) {
+    nm = seen[at]!;
+    at += 1;
+    if params.contains(nm) {
+      return true;
+    }
+    for lk in links {
+      if lk.name == nm && !seen.contains(lk.root) {
+        seen += [lk.root];
+      }
+    }
+    for vr in def.variables.variables {
+      if (vr.name == nm || vr.name.starts_with("_mv_{nm}_")) && len(vr.type_def) > 0 {
+        for d in el_types::deps(vr.type_def[0]!) {
+          from = def.variables.variables[d];
+          if from != null && !seen.contains(from!.name) {
+            seen += [from!.name];
+          }
+        }
+      }
+    }
+  }
+  false
+}
+
+// Is `name` a collection the function holds: what `+=` on the bare name appends to?
+fn names_a_collection(def: ir::Definition, name: text) -> boolean {
+  for vr in def.variables.variables {
+    if (vr.name == name || vr.name.starts_with("_mv_{name}_")) && len(vr.type_def) > 0 {
+      if match el_types::base(vr.type_def[0]!) {
+        TyVector => true,
+        TyHash => true,
+        TySorted => true,
+        TyIndex => true,
+        TyRadix => true,
+        TyTrie => true,
+        _ => false
+      } {
+        return true;
+      }
+    }
+  }
+  false
+}
+
 // Check syntax body of a designated sandboxed function for capability-gated host writes, reads,
 // `par(...)` / `parallel { ... }`, fn-ref values, and locked parameter overrides.
 #long "inherited"
@@ -385,11 +443,15 @@ fn check_sandboxed_syn_body(
   }
   owned_locals: vector<text> = [];
   local_struct: vector<SandboxDesig> = [];
+  hosted: vector<text> = [];
   for vr in def.variables.variables {
     if !vr.argument {
       snames: vector<text> = [];
       if len(vr.type_def) > 0 {
         type_struct_names(b, vr.type_def[0]!, snames);
+        if match el_types::base(vr.type_def[0]!) { TyReference { n } => profile_allows_lib(prof, def_lib_name(e, b, n)), _ => false } {
+          hosted += [vr.name];
+        }
       }
       if len(snames) > 0 {
         local_struct += [SandboxDesig { selector: vr.name, profile: snames[0]! }];
@@ -397,6 +459,7 @@ fn check_sandboxed_syn_body(
     }
   }
 
+  links: vector<Link> = [];
   // First scan `SLet` and untyped `SAssign` bindings in the function's syntax subtree to mark
   // script-owned locals (`@FR-Cap-Own`: any non-`&` local binding owns its freshly built or copied store).
   body_idx: integer? = match p.nodes[fn_syn_idx]! { SFn { body } => body, _ => null };
@@ -415,6 +478,10 @@ fn check_sandboxed_syn_body(
     nd = p.nodes[cur_idx]!;
     match nd {
       SLet { name: lname, amp, e: rhs } => {
+        linked = link_root(p, rhs);
+        if linked != "" {
+          links += [Link { name: lname, root: linked }];
+        }
         is_amp_r = rhs != null && (match p.nodes[rhs!]! { SUnary { op } => op == "&", _ => false });
         if !amp && !is_amp_r && !param_names.contains(lname) && !owned_locals.contains(lname) {
           owned_locals += [lname];
@@ -425,6 +492,10 @@ fn check_sandboxed_syn_body(
           match p.nodes[target]! {
             SName { name: lname, member: lmem } => {
               if lmem == "" && !param_names.contains(lname) {
+                linked = link_root(p, rhs);
+                if linked != "" {
+                  links += [Link { name: lname, root: linked }];
+                }
                 is_amp_r = rhs != null && (match p.nodes[rhs!]! { SUnary { op: uop } => uop == "&", _ => false });
                 if !is_amp_r && !owned_locals.contains(lname) {
                   owned_locals += [lname];
@@ -570,12 +641,21 @@ fn check_sandboxed_syn_body(
           check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, base!, param_names, param_struct, local_struct, built_locals, errors);
         }
       }
-      SAssign { op, target } => {
+      SAssign { op, target, e: rhs } => {
         match p.nodes[target]! {
+          // A bare name: what is appended to a collection of the host, and any write through a link.
+          SName { name: lname, member: lmem } => {
+            linked = lmem == "" && !param_names.contains(lname) && link_root(p, rhs) == ""
+              && len([for lk in links if lk.name == lname { 1 }]) > 0;
+            if lmem == "" && (linked || (op == "+=" && names_a_collection(def, lname)))
+              && views_a_parameter(def, lname, param_names, links) {
+              errors += [raw_write_told(pos_str, dfn.fn_name)];
+            }
+          }
           SMember { e: recv, name: fname, call: mcall } => {
             if !mcall {
               root_var = root_ident_of(p, recv);
-              if root_var == "" || !owned_locals.contains(root_var) {
+              if !script_owns(def, root_var, param_names, hosted, owned_locals, links) {
                 sname = if recv != null { expr_struct_name(b, p, recv!, param_names, param_struct, local_struct) } else { "" };
                 app_links = field_links_for(cap_info, sname, fname, "#append");
                 upd_links = field_links_for(cap_info, sname, fname, "#update");
@@ -592,15 +672,15 @@ fn check_sandboxed_syn_body(
                     }
                   }
                 } else {
-                  errors += ["{pos_str}: sandboxed `{dfn.fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements."];
+                  errors += [raw_write_told(pos_str, dfn.fn_name)];
                 }
               }
             }
           }
           SIndex { e: recv } => {
             root_var = root_ident_of(p, recv);
-            if root_var == "" || !owned_locals.contains(root_var) {
-              errors += ["{pos_str}: sandboxed `{dfn.fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements."];
+            if !script_owns(def, root_var, param_names, hosted, owned_locals, links) {
+              errors += [raw_write_told(pos_str, dfn.fn_name)];
             }
           }
           _ => {}
@@ -612,6 +692,32 @@ fn check_sandboxed_syn_body(
       work2 += [ch];
     }
   }
+}
+
+// `@FR-Cap-Deny`: what a write no rule admits is told.
+fn raw_write_told(pos_str: text, fn_name: text) -> text {
+  "{pos_str}: sandboxed `{fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements."
+}
+
+// The name the place of `&place` begins at; "" for any other value.
+fn link_root(p: syntax::Syntax, idx: integer?) -> text {
+  if idx == null {
+    return "";
+  }
+  match p.nodes[idx!]! {
+    SUnary { op, e } => if op == "&" { root_ident_of(p, e) } else { "" },
+    _ => ""
+  }
+}
+
+// `@FR-Cap-Own`: is the value `name` holds the script's own?  A local is, unless it views a
+// parameter or is of a type a library the profile allows declares (`hosted`): a call of the host may
+// have made it.  So is a loop's element, where the list walked is the script's.
+fn script_owns(def: ir::Definition, name: text, params: vector<text>, hosted: vector<text>, owned: vector<text>, links: vector<Link>) -> boolean {
+  if name == "" || hosted.contains(name) || views_a_parameter(def, name, params, links) {
+    return false;
+  }
+  owned.contains(name) || len([for vr in def.variables.variables if vr.name == name && !vr.argument { 1 }]) > 0
 }
 
 fn root_ident_of(p: syntax::Syntax, idx: integer?) -> text {

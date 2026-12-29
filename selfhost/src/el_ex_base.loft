@@ -2521,13 +2521,13 @@ pub fn set_targets(n: ir::Node) -> vector<integer> {
 // A loop's variable (`loop_variable`), or a fresh `___N` for a `_` binding, defined.
 pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> integer {
   if id == "_" {
-    prior = el_vars::var(vars, "_", el_vars::Made);
+    prior = el_vars::var(vars, "_", el_vars::Written);
     u = el_vars::create_unique(vars, "_", t);
     if src_id == "_" {
       if prior >= 0 {
         vars.loop_spellings += [el_vars::LoopSpelling { lv: u, name: "_", prior: prior }];
       }
-      el_vars::set_name(vars, "_", u, el_vars::Made);
+      el_vars::set_name(vars, "_", u, el_vars::Written);
     }
     el_vars::set_defined(vars, u);
     vars.loop_vars += [u];
@@ -2858,6 +2858,7 @@ pub fn stored_row(e: el::El, t: ir::TypeT) -> integer {
     TyText { dep: _ } => el_schema::content_type(e, t),
     TyIterator { step: _ } => el_schema::content_type(e, t),
     TyReference { n } => if !e.first_pass && n >= 0 && el::def(e, n).known_type != el_schema::NO_TYPE { el::def(e, n).known_type } else { -1 },
+    TyEnum { n } => if !e.first_pass && n >= 0 && el::def(e, n).known_type != el_schema::NO_TYPE { el::def(e, n).known_type } else { -1 },
     TyInteger { spec: _ } => if el_types::elem_name(e, t) == "integer" { el_schema::content_type(e, t) } else { -1 },
     _ => -1
   }

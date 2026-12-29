@@ -160,7 +160,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         evwas_v = el_ex_substitute::type_def_nr(e, el_types::without_deps(p.tp));
         evelm_v = el_vars::create_unique(vars, "elm", ir::TyReference { n: if evwas_v > 0 { evwas_v } else { 0 }, dep: if evr_v >= 0 { [evr_v] } else { [] } });
         el_vars::set_skip_free(vars, evelm_v, "parse_vector_inner");
-        evals_v: vector<Ex> = [for evv1 in ev_items { el_ex_assign::expression(e, vars, evv1) }];
+        evals_v: vector<Ex> = [for evv1 in ev_items { el_ex_literal::read_against(e, vars, evv1, el_types::without_deps(ev_inner)) }];
         if e.first_pass {
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -325,6 +325,15 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
           ops2 += [el_ir::v_set(evelm2, el::cl(e, "OpNewRecord", [recv2, ir::NdInt { n: el_ex_base::made_row(e, ev_rows!) }, ir::NdInt { n: 65535 }]))] + evbody! + [el::cl(e, "OpFinishRecord", [recv2, evat2, ir::NdInt { n: el_ex_base::made_row(e, ev_rows!) }, ir::NdInt { n: 65535 }])];
         }
         return ex(ir::NdInsert { items: ops2 }, ir::TyVoid);
+      }
+      // Any other item — a local, a call, a choice, a `null`, a variant, a repeat — is built with
+      // the rest of its literal as a list of its own, and that list is appended (`a[i] += list`).
+      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 {
+        given = el_ex_literal::read_against(e, vars, n, el_types::without_deps(p.tp));
+        joined = place_collection_append(e, vars, p, given, false);
+        if joined != null {
+          return joined!;
+        }
       }
     },
     _ => {}

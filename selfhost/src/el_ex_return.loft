@@ -1669,6 +1669,10 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
   }
+  answered = call_into_buffer(e, vars, v, buf, result);
+  if answered != null {
+    return ex(ir::NdReturn { inner: answered! }, ir::TyNever);
+  }
   refuse_known(e, v.tp, "a `return` of a record that is not a literal: {el_ex_copy::tail_kind(e, vars, el_ir::v_block([v.code], v.tp, ""))}");
   ex(ir::NdNull, ir::TyNever)
 }
@@ -2627,6 +2631,27 @@ pub fn lift_borrowing_call(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir
     return null;
   }
   ex(ir::NdInsert { items: [el_ir::v_set(tmp, code), copy!] }, el_vars::tp(vars, w))
+}
+
+// A call whose answer may be a part of what it was given (`return pick(l[0]!)` where `pick` hands a
+// parameter back) borrows a local of this body: read once, and copied into the buffer.  Null where
+// the call reads the buffer itself, which the copy would clear first.
+fn call_into_buffer(e: el::El, vars: el_vars::Vars, v: Ex, buf: integer, result: ir::TypeT) -> ir::Node? {
+  x = el_ir::unspan(v.code);
+  if e.first_pass || buf < 0 || !(x is NdCall) || el_ir::reads_var(x, buf) {
+    return null;
+  }
+  src = el_vars::create_unique(vars, "_ret_src", v.tp);
+  el_vars::set_defined(vars, src);
+  copy = copy_into_buffer(e, vars, ir::NdVar { n: src }, src, buf, result);
+  if copy == null {
+    return null;
+  }
+  ba = attr_nr(el::def(e, e.context), el_vars::name_of(vars, buf));
+  if ba >= 0 {
+    borrow_attrs(e, [ba]);
+  }
+  el_ir::v_block([el_ir::v_set(src, x), copy!], el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), "return_source")
 }
 
 // `materialize_return_into` for a record local `v`: `{ buf = null; OpDatabase(buf, tp);
