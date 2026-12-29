@@ -108,10 +108,10 @@ fn bind_tuple_operand(e: el::El, vars: el_vars::Vars, value: ir::Node, tp: ir::T
   if stored_tuple(e, tp) {
     clean = [for m in elems { el_types::without_deps(m) }];
     tuple_tp = ir::TyTuple { elems: clean };
-    tmp = el_vars::create_unique(vars, name, tuple_tp);
-    el_vars::set_defined(vars, tmp);
     td = match el_types::base(tp) { TyReference { n } => n, _ => -1 };
     ub = el_ex_tuple::unbox_tuple_dbref(e, vars, value, td, clean);
+    tmp = el_vars::create_unique(vars, name, tuple_tp);
+    el_vars::set_defined(vars, tmp);
     rhs_val = value;
     if ub != null {
       rhs_val = ub!.code;

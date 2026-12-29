@@ -1717,7 +1717,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           TyVector { inner } => {
             nm = el_types::elem_name(e, inner);
             bat = match e.p.nodes[body!] { SBlock { at: ba } => ba, _ => -1 };
-            el_ex_base::int4_rows(e, inner);
+            if !e.first_pass {
+              el_ex_base::int4_rows(e, inner);
+            }
             // A scalar element's row is made where the parameter's type is read (`vector<single>`).
             if inner is TyFloat || inner is TySingle || inner is TyBoolean || inner is TyCharacter {
               el_ex_literal::vector_of(e, inner);
@@ -1726,7 +1728,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             // well, under the placeholder's registered name; the library's own exist already.)
             own_var = match inner { TyReference { n: ivn } => el_types::type_var(e, inner) >= 0 && el::def(e, ivn).source != el::STD_SOURCE, _ => false };
             if bat >= 0 && nm != "" && !el_types::is_unknown(inner) && (len(e.type_vars) == 0 || own_var) && el_schema::wrapper_def_of(e, inner, nm) < 0 {
-              el_schema::make_vector_def(e, inner, nm, el::pos_at(e, bat), true);
+              el_schema::make_vector_def(e, inner, nm, el::pos_at(e, bat), true, narrow_early: false);
               // (The placeholder has its row already, so its vector row is made at once — ahead
               // of the wrapper's.)
               if own_var {
@@ -1796,7 +1798,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       seeds = el_cell::flip(e, vars);
     }
     vars.start_ret_deps = el_types::deps(e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid);
-    e.self_view_tail = !e.first_pass && body != null && el_def_types::tail_names_one_of(e, body!, [for ta in arguments { ta.name }]);
+    e.self_view_tail = !e.first_pass && !takes_buffer && body != null && el_def_types::tail_names_one_of(e, body!, [for ta in arguments { ta.name }]);
     // (The return buffer the first pass held back from the result is named before the body.)
     if !e.first_pass && e.owed_buffer.contains(e.context) {
       oba = el_ex_base::attr_nr(el::def(e, e.context), "__retbuf");

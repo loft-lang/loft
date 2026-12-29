@@ -1,0 +1,182 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Part 8, row 32 — a pinned library behind the newest release in the cached registry index is
+// reported once per run with the command that updates it (`loft install <pkg>` for a package
+// lock, `loft pin <script>` for a sidecar lock), and stays silent when current, unpinned,
+// offline (`LOFT_OFFLINE`), opted out (`LOFT_NO_UPGRADE_NOTICE`), transitive inside the registry
+// cache, or carrying an invalid index signature (`PKG_REGISTRY_RESOLUTION.md`).
+//
+// @ARGS: --lib lib/process/src
+use process;
+
+fn put(at: text, what: text) {
+  _ = mkdir_all(at.dir());
+  _ = file(at).write(what);
+}
+
+fn beside_loft() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe", "target/release/loft"] {
+    if exists(own) { return own; }
+  }
+  "{dir}/../../release/loft"
+}
+
+// The most recently built `lil_elab` in `target/selfhost-tools`, or "" when none is present.
+fn newest_lil_elab() -> text {
+  best = "";
+  best_mt = -1;
+  for ent in file("target/selfhost-tools").files() {
+    p = "{ent.path}/lil_elab";
+    if exists(p) {
+      mt = mtime(p);
+      if mt > best_mt {
+        best_mt = mt;
+        best = p;
+      }
+    }
+  }
+  best
+}
+
+fn write_fixture_home(d: text, newest: text) {
+  reg = "{d}/home/.loft/registry";
+  for v in ["0.1.0", "0.2.0"] {
+    put("{reg}/leafpkg-{v}/loft.toml", "[package]\nname = \"leafpkg\"\nversion = \"{v}\"\nloft = \">=0.8\"\n\n[library]\nentry = \"src/leafpkg.loft\"\n");
+    put("{reg}/leafpkg-{v}/src/leafpkg.loft", "pub fn leaf() -> text {{ \"{v}\" }}\n");
+  }
+  for v in ["0.1.0", "0.2.0"] {
+    put("{reg}/probepkg-{v}/loft.toml", "[package]\nname = \"probepkg\"\nversion = \"{v}\"\nloft = \">=0.8\"\n\n[dependencies]\nleafpkg = \"*\"\n\n[library]\nentry = \"src/probepkg.loft\"\n");
+    put("{reg}/probepkg-{v}/src/probepkg.loft", "use leafpkg;\npub fn ver() -> text {{ \"{v}:{{leafpkg::leaf()}}\" }}\n");
+  }
+  put(
+    "{reg}/index.json",
+    "{{\"schema_version\":1,\"packages\":{{"
+      + "\"leafpkg\":{{\"description\":\"leaf\",\"versions\":{{"
+      + "\"0.1.0\":{{\"url\":\"http://127.0.0.1:1/leafpkg-0.1.0.tar.gz\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"size\":1,\"loft\":\">=0.8\",\"published\":\"2026-08-18T00:00:00Z\"}},"
+      + "\"0.2.0\":{{\"url\":\"http://127.0.0.1:1/leafpkg-0.2.0.tar.gz\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"size\":1,\"loft\":\">=0.8\",\"published\":\"2026-08-19T00:00:00Z\"}}"
+      + "}}}},"
+      + "\"probepkg\":{{\"description\":\"probe\",\"yanked\":[\"0.9.0\"],\"versions\":{{"
+      + "\"0.1.0\":{{\"url\":\"http://127.0.0.1:1/probepkg-0.1.0.tar.gz\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"size\":1,\"loft\":\">=0.8\",\"published\":\"2026-08-18T00:00:00Z\"}},"
+      + "\"{newest}\":{{\"url\":\"http://127.0.0.1:1/probepkg-{newest}.tar.gz\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"size\":1,\"loft\":\">=0.8\",\"published\":\"2026-08-19T00:00:00Z\"}},"
+      + "\"0.9.0\":{{\"url\":\"http://127.0.0.1:1/probepkg-0.9.0.tar.gz\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"size\":1,\"loft\":\">=0.8\",\"published\":\"2026-08-20T00:00:00Z\"}},"
+      + "\"0.7.0\":{{\"url\":\"http://127.0.0.1:1/probepkg-0.7.0.tar.gz\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"size\":1,\"loft\":\">=0.8\",\"deprecated\":\"replaced\",\"published\":\"2026-08-20T00:00:00Z\"}},"
+      + "\"0.8.0-rc.1\":{{\"url\":\"http://127.0.0.1:1/probepkg-0.8.0-rc.1.tar.gz\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"size\":1,\"loft\":\">=0.8\",\"prerelease\":true,\"published\":\"2026-08-20T00:00:00Z\"}}"
+      + "}}}}"
+      + "}}}}",
+  );
+}
+
+fn write_lock(at: text, ver: text) {
+  put(
+    at,
+    "schema_version = 1\n\n[[package]]\nname = \"probepkg\"\nversion = \"{ver}\"\n"
+      + "url = \"http://127.0.0.1:1/probepkg-{ver}.tar.gz\"\n"
+      + "sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n"
+      + "source = \"registry\"\n"
+      + "\n[[package]]\nname = \"leafpkg\"\nversion = \"0.1.0\"\n"
+      + "url = \"http://127.0.0.1:1/leafpkg-0.1.0.tar.gz\"\n"
+      + "sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n"
+      + "source = \"registry\"\n",
+  );
+}
+
+fn count_occurrences(haystack: text, needle: text) -> integer {
+  n = 0;
+  pos = 0;
+  #decreases size(haystack) - pos
+  while pos < size(haystack) {
+    found = haystack[pos..].find(needle);
+    if found == null {
+      break;
+    }
+    n += 1;
+    pos += found! + size(needle);
+  }
+  n
+}
+
+fn run_exe(exe: text, args: text, home: text, cwd: text, extra_env: text) -> text {
+  sh = "cd \"$0\" && unset LOFT_OFFLINE LOFT_NO_UPGRADE_NOTICE && HOME=\"$1\" LOFT_HOME=\"$1\" {extra_env} exec \"$2\" {args}";
+  c: process::Command = "sh -c {sh} {process::path(cwd)} {process::path(home)} {process::path(exe)}";
+  r = c.run(timeout: 60000);
+  "{r.stdout}{r.stderr}"
+}
+
+fn verify_driver(exe: text, std_store: text) {
+  d = "{temp_dir() ?? "."}/loft-upnotice-{now()}-{ticks()}";
+  write_fixture_home(d, "0.2.0");
+
+  pkg = "{d}/proj";
+  put("{pkg}/loft.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\nprobepkg = \"*\"\n");
+  write_lock("{pkg}/loft.lock", "0.1.0");
+  put("{pkg}/src/helper.loft", "use probepkg;\npub fn h() -> text {{ probepkg::ver() }}\n");
+  put("{pkg}/src/s.loft", "use probepkg;\nuse helper;\nfn main() {{ println(\"got={{probepkg::ver()}}\"); }}\n");
+
+  args_pkg = if std_store != "" { "--emit-raw --mode quiet {d}/pkg.raw.store src/s.loft {std_store}" } else { "--interpret src/s.loft" };
+  out_pkg = run_exe(exe, args_pkg, "{d}/home", pkg, "");
+  assert(
+    out_pkg.contains("[registry] probepkg 0.1.0 is pinned; 0.2.0 is the newest release — run: loft install probepkg"),
+    "governing package lock behind index emits notice ({exe}):\n{out_pkg}",
+  );
+  // `probepkg` transitively `use`s `leafpkg` (also pinned at 0.1.0 behind 0.2.0), which must stay
+  // silent because it is inside `~/.loft/registry/`, AND `probepkg` is imported by both `s.loft`
+  // and `helper.loft` across two passes — total notices must still be 1.
+  assert(
+    count_occurrences(out_pkg, "is the newest release") == 1 && !out_pkg.contains("leafpkg 0.1.0 is pinned"),
+    "notice emitted once and transitive registry dep stays silent ({exe}):\n{out_pkg}",
+  );
+  if std_store == "" {
+    assert(out_pkg.contains("got=0.1.0:0.1.0"), "pinned 0.1.0 still resolves:\n{out_pkg}");
+  }
+
+  side = "{d}/sidecar";
+  put("{side}/s.loft", "use probepkg;\nfn main() {{ println(\"got={{probepkg::ver()}}\"); }}\n");
+  write_lock("{side}/s.loft.lock", "0.1.0");
+  args_side = if std_store != "" { "--emit-raw --mode quiet {d}/side.raw.store s.loft {std_store}" } else { "--interpret s.loft" };
+  out_side = run_exe(exe, args_side, "{d}/home", side, "");
+  assert(
+    out_side.contains("[registry] probepkg 0.1.0 is pinned; 0.2.0 is the newest release — run: loft pin ")
+      && out_side.contains("/sidecar/s.loft"),
+    "sidecar lock behind index names `loft pin <resolved>` ({exe}):\n{out_side}",
+  );
+
+  // Silences: LOFT_NO_UPGRADE_NOTICE=1, LOFT_OFFLINE=1, bare script, current pin, malformed .sig.
+  out_off = run_exe(exe, args_pkg, "{d}/home", pkg, "LOFT_NO_UPGRADE_NOTICE=1");
+  assert(!out_off.contains("is the newest release"), "LOFT_NO_UPGRADE_NOTICE silences ({exe}):\n{out_off}");
+
+  out_offline = run_exe(exe, args_pkg, "{d}/home", pkg, "LOFT_OFFLINE=1");
+  assert(!out_offline.contains("is the newest release"), "LOFT_OFFLINE silences ({exe}):\n{out_offline}");
+
+  bare = "{d}/bare";
+  put("{bare}/s.loft", "use probepkg;\nfn main() {{ println(\"got={{probepkg::ver()}}\"); }}\n");
+  args_bare = if std_store != "" { "--emit-raw --mode quiet {d}/bare.raw.store s.loft {std_store}" } else { "--interpret s.loft" };
+  out_bare = run_exe(exe, args_bare, "{d}/home", bare, "");
+  assert(!out_bare.contains("is the newest release"), "bare unpinned script is silent ({exe}):\n{out_bare}");
+
+  write_lock("{pkg}/loft.lock", "0.2.0");
+  out_cur = run_exe(exe, args_pkg, "{d}/home", pkg, "");
+  assert(!out_cur.contains("is the newest release"), "current pin is silent ({exe}):\n{out_cur}");
+
+  write_lock("{pkg}/loft.lock", "0.1.0");
+  put("{d}/home/.loft/registry/index.json.sig", "not-a-valid-ed25519-signature");
+  out_badsig = run_exe(exe, args_pkg, "{d}/home", pkg, "");
+  assert(!out_badsig.contains("is the newest release"), "malformed .sig degrades to silence ({exe}):\n{out_badsig}");
+}
+
+fn test_pinned_library_upgrade_notice() {
+  if !exists("/bin/sh") { return; }
+  if exists(beside_loft()) {
+    verify_driver(beside_loft(), "");
+  }
+  elab = newest_lil_elab();
+  std_path = "target/selfhost-tools/std.store";
+  if elab != "" && exists(std_path) {
+    // Pass absolute paths because `verify_driver` switches cwd into the scratch directory.
+    cwd = env_variable("PWD") ?? ".";
+    abs_elab = if elab.starts_with("/") { elab } else { "{cwd}/{elab}" };
+    abs_std = if std_path.starts_with("/") { std_path } else { "{cwd}/{std_path}" };
+    verify_driver(abs_elab, abs_std);
+  }
+}

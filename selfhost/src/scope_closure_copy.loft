@@ -152,6 +152,39 @@ pub fn answered_records(b: ir::Bundle, g: integer) -> vector<integer> {
   out
 }
 
+// A call, and the function it calls.
+pub struct Answering { callee: integer, args: vector<ir::Node> }
+
+// The calls whose answer an exit of function `g` answers, itself or by a local's name.
+pub fn answering_calls(b: ir::Bundle, g: integer) -> vector<Answering> {
+  d = b.data.definitions[g]!;
+  body = d.code[0] ?? ir::NdNull;
+  todo = answers(b, g);
+  names: vector<integer> = [];
+  out: vector<Answering> = [];
+  #ends "a name adds what it was given once, and the body holds finitely many values"
+  while len(todo) > 0 {
+    n = scope_fn::unspan(todo[-1]!);
+    todo.remove(len(todo) - 1);
+    match n {
+      NdVar { n: v } => if !scope_fn::is_argument(d.variables, v) && !scope_fn::has(names, v) {
+        names += [v];
+        for x in given_to(body, v) {
+          arms(x, todo);
+        }
+      },
+      NdCall { def_nr, args } => { out += [Answering { callee: def_nr, args: args }]; },
+      _ => {}
+    }
+  }
+  out
+}
+
+// Is `v` given a value anywhere in function `g`?
+pub fn is_given(b: ir::Bundle, g: integer, v: integer) -> boolean {
+  len(given_to(b.data.definitions[g]!.code[0] ?? ir::NdNull, v)) > 0
+}
+
 fn note_record(b: ir::Bundle, lambda: integer, out: vector<integer>) {
   record = if lambda >= 0 && lambda < len(b.data.definitions) { b.data.definitions[lambda]!.closure_record } else { -1 };
   if record >= 0 && record < len(b.data.definitions) && !scope_fn::has(out, record) {

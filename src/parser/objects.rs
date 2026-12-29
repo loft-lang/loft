@@ -603,6 +603,13 @@ impl Parser {
         });
     }
 
+    /// `@FR-B-Scope` — does the statement being parsed start the binding of `var`?
+    pub(crate) fn starts_binding(&self, var: u16) -> bool {
+        self.binding_starts
+            .iter()
+            .any(|(c, v, _)| (*c, *v) == (self.context, var))
+    }
+
     /// `@FR-B-Scope` — a binding starts when the statement that binds it COMPLETES, so a
     /// read of the variable on that statement's right-hand side reads nothing: on its first
     /// binding no value was ever written, and after its block ended the old one is gone.
@@ -4132,6 +4139,10 @@ impl Parser {
                 // inferred: that refusal is the report, so answer "reported" and let the caller
                 // poison the value rather than add an "Unknown variable" per read (loft#2085).
                 if self.vars.is_argument(*nr) && self.vars.tp(*nr).is_unknown() {
+                    return true;
+                }
+                if self.starts_binding(*nr) {
+                    // `read-in-own-binding` named the read already.
                     return true;
                 }
                 let name = self.vars.name(*nr).to_string();

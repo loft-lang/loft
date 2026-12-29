@@ -680,7 +680,8 @@ pub fn write_through(e: el::El, vars: el_vars::Vars, v: integer, link_inner: ir:
   if e.first_pass {
     return if whole { ir::NdNull } else { null };
   }
-  by_arm = nullable && el_ex_place::ends_in_value(x.code) && env_variable("LOFT_NO_LINK_CHOICE_INTO") == null;
+  // (A place read behind its tag is a choice in form only: it is copied whole.)
+  by_arm = nullable && el_ex_place::ends_in_value(x.code) && !amp_rhs_is_place(e, x.code) && env_variable("LOFT_NO_LINK_CHOICE_INTO") == null;
   if !whole && !by_arm && (absent || vars.vars[v].argument || !names_no_fresh_record(e, x.code)) {
     return null;
   }

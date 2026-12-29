@@ -57,6 +57,15 @@ digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` sti
 `as_long()` answers null when no `integer` holds the number, where it answered the largest one.
 `{v}`, which shows the variant and its fields, shows one field more, `digits` (loft#3359).
 
+**A `const` list is not sorted, reversed or spliced.**  `sort`, `reverse`, `insert` and `remove` on a list that
+came in as `const` changed the caller's list without a word; they are refused now, as `clear` is.  Work on a
+copy, `c = v; c.sort();`, or take the list without `const` (loft#3432).
+
+**A function under a `[sandbox]` policy does not sort, reverse or splice a list it was given.**  `sort`,
+`sort_by`, `reverse`, `insert`, `remove` and `clear` on a parameter, on a field of one or through a link to one
+are refused at load, as `v += [9]` is.  Work on a copy, `c = v; c.sort();`, or let the policy grant `update` on the field that
+holds the list; an `append` right does not open them.
+
 **A variable, a list, a field and an answer are of the enum, never of one variant.**  `x: Dot = …`,
 `vector<Dot>`, `-> Dot`, `d: Dot` in a struct, a constant and a tuple's member are refused for a variant `Dot`
 of `Shape`: write `Shape`.  A parameter still takes one variant, and after `x = Dot { … }` both `x.r` and
@@ -92,6 +101,11 @@ and a closure cannot answer a closure it captured or was given (#3031, #3032).
 function, that closure read released memory.  A choice that stayed in the function was right, and is refused with the
 rest.  Make the choice inside a closure, `s2 = fn() { if p { nine() } else { s1() } };`, or give each its own
 `return` (#3274).
+
+**A link of a chain of closures is not made again while a loop keeps the chain.**  After `b = wrap(f); a = wrap(b);` in a
+loop, with `a` from outside it, `if i == 1 { b = made(9); }` is refused: give the new closure a name of its own.
+Making the chain in an inner loop, over a closure of the outer one, is refused too: make `b` once, ahead of
+the inner loop.  Some of these programs were right; no text tells them from those that read released memory (#3401).
 
 **All items of a list decide its type.**  `[S { n: 1 }, null]` was a `vector<S>` because of its first item:
 the `null` was stored as a record full of zeros, with a warning.  It is a `vector<S?>` now, as
@@ -1135,11 +1149,30 @@ read what they have just checked, and were warned about all the same.  And the b
 sets a checked name to null, and reads it again in its next round, is now warned about, as in a `for`
 (loft#3404).
 
+**A local takes a part of its own value through a captured name.**  `match cur { Fork { kids } => { cur = kids[0]!; } … }`
+could release `cur` before the part was read: the program crashed or answered null, and in a loop a record was left
+behind (loft#3457).
+
+**A local given a part of its own value in a loop leaves nothing behind.**  `cur = if len(cur.kids) > 0 {
+cur.kids[0]! } else { … }` left a record for each step after the first in a compiled program (loft#3451).
+
+**A local given a variant without fields in one arm takes the value of the other.**
+`cur = match cur { C { args: a } => id(a[0]!), _ => Z }` kept its old value, without a word (loft#3439).
+
+**A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
+where `may` can answer its argument, freed a record twice (loft#3376).
+
 **A generic function copies what it is handed back, as a function written for one type does.**  With
 `fn id<T>(x: T) -> T { x }`, `y = id(x)` and `t = (id(x), 2); t.0` in another generic were the caller's own value: a
 write to the answer changed the argument, or a store was released twice or never.  A record literal of a
 generic type fills every index of its linked group, and the answer of a callback written in the call,
 `ap(r, |h| { R { a: 3 } })`, is released when it is used in place (loft#3111).
+
+**A closure made over another closure in a loop keeps the one it calls.**  After `f = made(i); b = wrap(f); a = wrap(b);`
+in a loop, `a()` could call a closure the pass had released (#3401).
+
+**A closure given to a `&` parameter replaces the caller's.**  With `fn sets(l: &fn() -> integer, …) { l = …; }`, the
+closure the caller's name held before stayed in memory, or the new one was released twice (#3403).
 
 **A local given an `if` or a `match` again owns the record of the arm that ran.**
 `ft = if i == 0 { may(mk(5)) } else { ex(mk(5), mk(6)).tp }`, where `may` can answer its argument, read a record
@@ -1153,6 +1186,22 @@ record of `m` twice, in a plain function and in a generic one, for a record, a l
 `v.es[0] = e`, `v.es.remove(0)`, `v.es.insert(0, e)` and `v.es = [e]` changed the list and not the
 index.  Where another variant kept a list at the same place and a number behind it, the write changed that
 number, or the program crashed (loft#3405).
+
+**A list that may be absent is copied into a tuple.**  `t = (1, p.ys)` with `ys: vector<T>?` held the
+list of `p` itself, and so did a tuple bound out of a record (`t = h.p`): an append to one side showed
+in the other, with nothing said.  Each has its own list now, as with a dense list, and an absent list
+stays absent (loft#3407).  `t = (1, mk().ys)` released the record of the call twice (loft#3263).
+
+**A nullable list returned out of a local record keeps its own values.**  A function answering
+`vector<T>?` that ended early in `return r.ys;`, with `r` a record of its own and `ys: vector<T>?`,
+handed out a view into the record it had just released; the next record the caller made could take
+its place, and the list then showed that record's values, with nothing said.  The same held for
+`return mk().ys;`, for a member of a list's element, and through a link.  Read through a loop over an
+argument, the answer was the argument's own list, and a `+=` on it changed both.  It is a copy now
+(loft#3262).
+
+**A variable read in the statement that binds it gives one error.**  `x = x + 1` for a new `x` was reported a second
+time as `Unknown variable 'x'`.
 
 **Two packages with an enum and a method of the same names each answer their own values.**  With
 `use shapes_a::*; use shapes_b::*;`, each with a `Shape` and an `area` per variant, `b.area(5)` on a value of

@@ -1052,6 +1052,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
             _ => el_ex_null::node_start(e, syn_n)
           }
         } else if call_site_tok >= 0 { call_site_tok } else { e.at };
+        if gk == 0 && len(types) > 0 {
+          el_diag::note_list_call(e, vars, d, given[0]!, types[0]!);
+        }
         // (An operator of the standard library's own is asked by the one that wraps it.)
         if !el::is_operator(def) { el_diag::report_const_argument(e, vars, d, gk, def.attributes[gk]!, given[gk]!, arg_tok); }
         if el_ex_object::fn_ref_source_captures(e, vars, conv[gk]!) {

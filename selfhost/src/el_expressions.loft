@@ -710,7 +710,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // so the local takes its ordinary scope-exit free (loft#1357).
   dd = el::def(e, e.context);
   lbuf_acc = el_ex_text_return::lambda_text_buffer_var(e, vars);
-  if !place_ret && !tret_made && el_types::base(result) is TyText && dd.def_type != el::DT_GENERIC && (e.first_pass || el_ex_text_return::def_has_attr_prefix(dd, "___acc") || lbuf_acc >= 0) {
+  if !place_ret && !tret_made && el_types::base(result) is TyText && (e.first_pass || el_ex_text_return::def_has_attr_prefix(dd, "___acc") || lbuf_acc >= 0) {
     match b.code {
       NdBlock { block } => {
         bl = block[0];

@@ -1171,6 +1171,7 @@ pub fn instantiate_template_lambda(e: el::El, vars: el_vars::Vars, owner_d: inte
     pos = ir::Position { ..el::def(e, d).position };
     inst = el::add_made_def(e, name, pos, el::DT_FUNCTION);
     e.b.data.definitions[inst].synthetic = "lambda_instance";
+    e.lambda_frames += [el::LambdaFrame { lambda: inst, frame: el::lambda_frame(e, d), of: d }];
     rec_inst = if rec >= 0 && rec != el::NONE { instantiate_closure_record(e, vars, rec, owner, hs, bounds) } else { el::NONE };
     e.b.data.definitions[inst].closure_record = rec_inst;
     for a in el::def(e, d).attributes {

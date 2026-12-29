@@ -2906,7 +2906,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           }
         }
         if op == "=" && (el_types::base(mt) is TyVector || keyed_kind(el_types::base(mt))) && !(mt is TyOptional && !(tx.tp is TyOptional) && !(el_types::base(tx.tp) is TyVector) && !keyed_kind(el_types::base(tx.tp))) && ((el_types::base(tx.tp) is TyVector && el_types::base(mt) is TyVector) || (keyed_kind(el_types::base(tx.tp)) && keyed_kind(el_types::base(mt)))) && (!(tx.tp is TyOptional) || (mt is TyOptional)) {
-          if e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension || (el_types::base(mt) is TyVector && (mt is TyOptional) && (tx.tp is TyOptional)) {
+          kept_as_is = el_types::base(mt) is TyVector && mt is TyOptional && tx.tp is TyOptional && !el_ex_tuple::names_anothers_list(e, vars, tx.code);
+          if e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension || kept_as_is {
             put_v = ir::NdTuplePut { var: tvar, idx: tix, inner: tx.code };
             return ex(if len(pre_ops) == 0 { put_v } else { ir::NdInsert { items: pre_ops + [put_v] } }, ir::TyVoid);
           }
@@ -3393,6 +3394,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // (A record literal written through the link is built into it — `parse_object` with the link
     // as `dest` — so on the first pass a field literal's element temp borrows the link: `["s"]`.)
     x = if e.first_pass && !is_senum && el_ex_into::literal_of(e, rhs!, link_rd) { el_ex_assign_link::link_literal_first_pass(e, vars, v, link_rd, rhs!) } else { expression(e, vars, rhs!) };
+    // A field or an element held in line answers its slot: the value is read behind its tag
+    // (`@FR-L-Null-Tag`), so an absent one empties the place.
+    if link_inner is TyOptional && el_ex_base::is_nullable_wrapper(e, x.tp) {
+      x = el_ex_slot::read_through_tag(e, vars, x) ?? x;
+    }
     if el_types::base(x.tp) is TyTuple && starts_with(el::def(e, link_rd).name, "__tuple<") {
       return el_ex_tuple::write_tuple_link(e, vars, v, link_rd, x, rhs!);
     }

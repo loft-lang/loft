@@ -826,7 +826,7 @@ impl Parser {
                     kept(d)
                         && (part
                             || self.tuple_record_of(self.vars.tp(d)).is_some()
-                            || matches!(self.vars.tp(d), Type::Tuple(_)))
+                            || matches!(self.vars.tp(d).base(), Type::Tuple(_)))
                 })
             }
             Value::Block(b) if b.name == "tuple_tmp" => {
@@ -1097,7 +1097,7 @@ impl Parser {
         let mut backings = Vec::new();
         let again = self.rewritten_names(&code, true);
         code.map_nodes(&mut |v| match v {
-            Value::Set(t, rhs) if matches!(self.vars.tp(*t), Type::Tuple(_)) => {
+            Value::Set(t, rhs) if matches!(self.vars.tp(*t).base(), Type::Tuple(_)) => {
                 let tp = self.vars.tp(*t).clone();
                 self.own_handed_members(rhs, &tp, &again, &mut backings);
             }
@@ -1194,11 +1194,11 @@ impl Parser {
                 }
             }
             Value::Tuple(members) => {
-                let Type::Tuple(types) = tp else {
+                let Type::Tuple(types) = tp.base() else {
                     return;
                 };
                 for (m, mt) in members.iter_mut().zip(types) {
-                    if matches!(mt, Type::Tuple(_)) {
+                    if matches!(mt.base(), Type::Tuple(_)) {
                         self.own_handed_members(m, mt, again, backings);
                     } else if let Some(w) = Self::member_copy_owner(m) {
                         if let Value::Block(b) = m
@@ -1275,7 +1275,7 @@ impl Parser {
         ViewWalk::collect_sets(code, &mut sets);
         let mut named: Vec<u16> = Vec::new();
         for (t, _) in &sets {
-            if named.contains(t) || !matches!(self.vars.tp(*t), Type::Tuple(_)) {
+            if named.contains(t) || !matches!(self.vars.tp(*t).base(), Type::Tuple(_)) {
                 continue;
             }
             named.push(*t);
@@ -1301,7 +1301,7 @@ impl Parser {
         let mut taken = false;
         for (i, mt) in types.iter_mut().enumerate() {
             let members = || written.iter().filter_map(|m| m.get(i));
-            if matches!(mt, Type::Tuple(_)) {
+            if matches!(mt.base(), Type::Tuple(_)) {
                 let mut inner = Vec::new();
                 let known = members().fold(whole, |k, m| Self::tuples_written(m, &mut inner) && k);
                 taken |= Self::take_member_owners(mt, &inner, known);
@@ -1334,7 +1334,7 @@ impl Parser {
                 let mut tp = self.vars.tp(*v).clone();
                 let part = match rhs.unspan() {
                     Value::Var(t) => self.vars.tp(*t).clone(),
-                    Value::TupleGet(t, i) => match self.vars.tp(*t) {
+                    Value::TupleGet(t, i) => match self.vars.tp(*t).base() {
                         Type::Tuple(members) => match members.get(*i as usize) {
                             Some(m) if self.held_by_its_tuple(*v, &tp, m) => {
                                 tp = tp.depending(*t);
@@ -1373,7 +1373,7 @@ impl Parser {
     /// Give each part of `tp` that names no owner the owner its twin in `part` has among
     /// `backings`; whether any took one.
     fn take_backings(tp: &mut Type, part: &Type, backings: &[u16]) -> bool {
-        if let (Type::Tuple(to), Type::Tuple(from)) = (&mut *tp, part) {
+        if let (Type::Tuple(to), Type::Tuple(from)) = (&mut *tp, part.base()) {
             let mut taken = false;
             for (t, f) in to.iter_mut().zip(from) {
                 taken |= Self::take_backings(t, f, backings);
@@ -1553,6 +1553,7 @@ impl Parser {
                     return;
                 }
                 let backed = self.has_own_backing(v);
+                // @FR-O-Proxy asks copy — an owner takes a copy into its own store, a view stays one.
                 let bare = self.vars.tp(v).depend().is_empty();
                 if (backed || bare && matches!(self.vars.tp(v), Type::Optional(_)))
                     && let Some(copy) = self.backed_copy(v, rhs)

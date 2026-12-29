@@ -37,6 +37,13 @@ fn owner_block_call(bl: &Block) -> Option<&Value> {
     }
 }
 
+/// Is `bl` the construction of a record: a struct literal, or a variant without fields (`Z`)?
+fn constructs(bl: &Block) -> bool {
+    bl.name == "Object"
+        || bl.name == "EnumUnitLit"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UNIT_VARIANT_SINK").is_some())
+}
+
 /// The value a branch arm copies into a buffer of its own for the value form
 /// (`Parser::materialize_view_value`: `if <X is null> null else { copy X into w; w }`), or `None`
 /// where `arm` is not that copy.  Written out, the arm binds the value itself, and that bind copies
@@ -298,11 +305,11 @@ impl Scopes<'_> {
                 Value::Block(bl) if bl.name == crate::parser::Parser::JOIN_ARM_OWNER => {
                     owner_block_call(bl).is_some()
                 }
-                // A struct literal's construction, which ends in the work-ref holding the finished
+                // A literal's construction, which ends in the work-ref holding the finished
                 // record.  Written out, the arm binds that construction whole and the binding
                 // adopts the record, as a single bind of the literal does
                 // (`construction_work_refs`).
-                Value::Block(bl) if bl.name == "Object" => {
+                Value::Block(bl) if constructs(bl) => {
                     construction_work_ref(tail, function).is_some()
                 }
                 // loft#1612 — a `??` chain's own block, sunk as a UNIT.  Its tail is the
@@ -401,7 +408,7 @@ impl Scopes<'_> {
                 return;
             }
             if let Value::Block(bl) = node
-                && bl.name == "Object"
+                && constructs(bl)
             {
                 let construction = std::mem::replace(node, Value::Null);
                 *node = Value::Set(ov, Box::new(construction));
@@ -444,7 +451,7 @@ impl Scopes<'_> {
         }
         // A construction is an ARM, never the branch: written out on its own it would be the
         // bind it already is, and the scan would write it out again forever.
-        if matches!(value.unspan(), Value::Block(bl) if bl.name == "Object")
+        if matches!(value.unspan(), Value::Block(bl) if constructs(bl))
             || !sinkable(value, v, ov, function, data)
             || (!beside_any && !owners_beside_locals_only(value))
         {

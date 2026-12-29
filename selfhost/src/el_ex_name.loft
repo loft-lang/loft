@@ -884,7 +884,7 @@ pub fn repeatable_place(e: el::El, n: ir::Node) -> boolean {
         if el::def(e, def_nr).name == "OpGetDbRef" {
           return len(args) == 2 && el_ir::unspan(args[0]!) is NdVar && el_ir::unspan(args[1]!) is NdInt;
         }
-        if !el_ex_base::projection_op(el::def(e, def_nr).name) || len(args) == 0 {
+        if !own::is_projection_op(e.b, def_nr) || len(args) == 0 {
           return false;
         }
         // The base must be a place, and every other operand — the index, a field's position —
@@ -2456,7 +2456,10 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
   el_ir::v_block(list + [r], obj_tp, "Object")
 }
 
-pub fn promote_monomorph_record_return(e: el::El, d: integer) {
+pub fn promote_monomorph_record_return(e: el::El, d: integer, from_open: boolean = false) {
+  if !from_open {
+    return;
+  }
   rba = attr_nr(el::def(e, d), "__retbuf");
   if rba < 0 {
     return;
@@ -2471,9 +2474,6 @@ pub fn promote_monomorph_record_return(e: el::El, d: integer) {
   saved_ctx = e.context;
   e.context = d;
   built = el_ex_deliver_exit::build_into_buffer(e, pv, code, rb, ret);
-  if built == null {
-    built = el_ex_return::bind_tail_call(e, pv, code, rb);
-  }
   if built != null {
     code = el_ex_deliver_exit::literal_exits_into_buffer(e, pv, built!, rb, ret);
     if el_types::base(ret) is TyReference {

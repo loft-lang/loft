@@ -668,6 +668,7 @@ impl Run<'_> {
             Value::Call(d, args) => {
                 self.shapes_pre_free(&st, *d, args);
                 let (mut s, val) = self.call(v, *d, args, st)?;
+                self.closures_written(&mut s, *d, args);
                 self.shapes_call(&mut s, v, *d, args);
                 // A release after a block's value leaves the value as it was (its last statement that is not a free).
                 if !self.is_void_release(v) {
@@ -2207,11 +2208,17 @@ impl Run<'_> {
         // An exchange (`ReBind::exchange`, STORE_MODEL D43) keeps `x`'s store too: the
         // answer moves into it and the old tree leaves with the released slot.
         let in_place = (rb.free == DisplacedFree::Stash && !rb.copies_into_fresh()) || rb.exchange;
-        if in_place && Self::stores_of(old).len() == 1 && old.len() == 1 {
+        let stores = Self::stores_of(old).len();
+        if in_place && stores == 1 && old.len() == 1 {
             Val {
                 pts: old.clone(),
                 corr: Self::stores_of(old).into_iter().collect(),
             }
+        } else if in_place && stores > 1 && stores == old.len() {
+            // Whichever store `x` holds on this path takes the value, and none is left: a loop
+            // whose other arm gave `x` a store of its own (`cur = match cur { C { a } =>
+            // id(a[0]!), _ => Z }`).
+            Self::read(s, x)
         } else {
             // Outside the in-place case (a stash re-initialised in place, an exchange) the
             // code generator resets the slot before the copy's `OpDatabase` — before the

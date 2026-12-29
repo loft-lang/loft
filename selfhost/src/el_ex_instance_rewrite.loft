@@ -373,12 +373,12 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     if reserved {
       out = out[0..len(out) - 1];
     }
-    if reserved || w is NdVar {
+    if reserved || (!tagged && w is NdVar) {
       out += [el::cl(e, "OpPreAllocVector", [w, ir::NdInt { n: 1 }, ir::NdInt { n: size }])];
     }
     out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: vec_tp }, ir::NdInt { n: 65535 }]))];
     if tagged {
-      out += nullable_element_write(e, vars, concrete, at, src, true);
+      out += [el_ir::v_block(nullable_element_write(e, vars, concrete, at, src, true), ir::TyVoid, "nullable_elem_set")];
     } else if cb is TyVector {
       out += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: content }])];
