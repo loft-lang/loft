@@ -2700,6 +2700,7 @@ pub(crate) fn callee_writes_param(fn_nr: u32, data: &Data, slot: usize) -> bool 
         .copied()
         .unwrap_or(true)
 }
+mod absent_list;
 mod advice;
 mod arm_join;
 mod bounds;
