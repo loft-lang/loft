@@ -571,7 +571,7 @@ pub struct Plan {
 // at a cell of its own.  `LOFT_NO_TEXT_CAPTURE_PLACE=1` drops the write back on every path.
 pub fn write_through_places(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, keeps: Keeps) -> Plan {
   plan = Plan {};
-  cell = scope_fn::def_nr(b, TEXT_CELL);
+  cell = scope_fn::made_nr(b, TEXT_CELL);
   if len(keeps.halves) == 0 || cell < 0 || env_variable("LOFT_NO_TEXT_CAPTURE_PLACE") != null {
     return plan;
   }
