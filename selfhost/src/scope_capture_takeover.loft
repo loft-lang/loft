@@ -1497,6 +1497,14 @@ fn hook_of(b: ir::Bundle, ops: Ops, node: ir::Node, owner: integer) -> boolean {
   false
 }
 
+// Is `n` the statement `v = null`?
+fn resets_name(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => var == v && inner is NdNull,
+    _ => false
+  }
+}
+
 fn release_takeover(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>, o: integer, hooks: vector<ir::Node>, held: vector<integer>, free: ir::Node, clear: boolean) -> ir::Node {
   idx = find_owner_idx(owners, o);
   if idx < 0 {
@@ -1600,6 +1608,14 @@ fn visit_list(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntr
         if hk_idx >= 0 && hook_of(b, ops, cur[hk_idx]!, ro) {
           hooks += [cur[hk_idx]!];
           cur[hk_idx] = ir::NdNull;
+        }
+        // A name reset twice behind its release (`scope_closure_keep::made_over_dead`) is reset with
+        // the free, and keeps naming a closure that a holder took over.
+        resets = [for i in k + 1..len(cur) if resets_name(cur[i]!, ro) { i }];
+        if len(resets) > 1 {
+          first = resets[0]!;
+          cur[k] = v_block("release and reset", [cur[k]!, cur[first]!]);
+          cur[first] = ir::NdNull;
         }
         cur[k] = release_takeover(b, ops, f, owners, ro, hooks, held, cur[k]!, false);
       } else if co >= 0 {

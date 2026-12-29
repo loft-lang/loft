@@ -1571,6 +1571,16 @@ impl Cx<'_> {
                         .rposition(names_o)
                         .filter(|&h| self.hook_of(&ops[h], o))
                         .map(|h| std::mem::replace(&mut ops[h], Value::Null));
+                    // A name reset twice behind its release (`closure_keep::made_over_dead`) is
+                    // reset with the free, and keeps naming a closure that a holder took over.
+                    let reset =
+                        |s: &Value| matches!(s, Value::Set(v, n) if *v == o && **n == Value::Null);
+                    let mut resets = (k + 1..ops.len()).filter(|&i| reset(&ops[i]));
+                    if let (Some(first), Some(_)) = (resets.next(), resets.next()) {
+                        let first = std::mem::replace(&mut ops[first], Value::Null);
+                        let free = std::mem::replace(&mut ops[k], Value::Null);
+                        ops[k] = v_block(vec![free, first], Type::Void, "release and reset");
+                    }
                     self.release_takeover(o, hook, held, &mut ops[k], false);
                 }
                 // The end of a loop pass's vector over `o`'s store (`OpClearVector(vs)` after
