@@ -36,6 +36,7 @@ struct Lists {
 }
 
 struct Widths { x: float = $.y * 2.0, u: u8 = $.b, o: integer? = $.s, y: float, b: u8, s: integer? }
+struct Texts { c: text = $.t, d: text? = $.u, e: (text, integer) = ($.t, 2), f: float? = $.s, t: text, u: text?, s: integer? }
 
 struct Inner { m: integer = $.n * 3, n: integer }
 struct Outer { q: integer = $.o.n, o: Inner, z: integer = $.o.n + 1 }
@@ -66,6 +67,11 @@ fn test_each_kind_of_value() {
   assert("{k}" == "{{a:[\"pT\",\"qT\"],b:\"T/  5\",c:[4,2],d:15,t:\"T\",n:5,e:[8,6]}}", "{k}");
   w = Widths { y: 1.5, b: 200, s: null };
   assert("{w}" == "{{x:3,u:200,o:null,y:1.5,b:200,s:null}}", "{w}");
+  t = Texts { t: "k", u: null, s: 4 };
+  t.t = "changed";
+  assert(t.c == "k" and t.d == null and t.e.0 == "k" and t.e.1 == 2 and t.f == 4.0, "{t.c} {t.d} {t.e.0} {t.f}");
+  v = Texts { t: "k", u: "w", s: null };
+  assert(v.d == "w" and v.f == null, "{v.d} {v.f}");
 }
 
 #test

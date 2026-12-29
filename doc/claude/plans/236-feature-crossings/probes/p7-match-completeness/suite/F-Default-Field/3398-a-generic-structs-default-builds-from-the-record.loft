@@ -86,3 +86,15 @@ fn test_two_variables() {
   assert((x.left[0] ?? 0) == 1 and x.right == "u/2" and x.last == 9, "{x}");
   assert((y.left[0] ?? "") == "w" and y.right == "6/3" and y.last == 9, "{y}");
 }
+
+struct Tup<A, B> { a: A, b: B, m: (B, A) = ($.b, $.a), last: integer = 7 }
+
+#test
+fn test_a_tuple_of_the_variables() {
+  x = Tup { a: 1, b: "u" };
+  assert(x.m.0 == "u" and x.m.1 == 1 and x.last == 7, "{x.m.0} {x.m.1} {x.last}");
+  y = Tup { a: P { n: 3 }, b: [1, 2] };
+  y.a.n = 9;
+  y.b += [5];
+  assert(y.m.1.n == 3 and y.m.0 == [1, 2] and y.last == 7, "the tuple holds copies: {y.m.1} {y.m.0}");
+}

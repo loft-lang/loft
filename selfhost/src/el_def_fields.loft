@@ -1318,11 +1318,14 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   plain_enum = match el_types::base(x.tp) { TyEnum { is_ref } => !is_ref, _ => false };
   // (A struct enum's unit variant, `EnumUnitLit`, replays in place: it builds in a work ref of
   // its own, never through the record.)
+  // (A tuple's member read off the record is read where the field is filled, and the write copies
+  // it: the literal's own copy has no frame to stand in.)
+  x.code = in_place_members(e, x.code);
   unit_variant = match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", _ => false } || (e.first_pass && el_types::struct_enum_def(el_types::base(x.tp)) >= 0 && e.p.nodes[init] is SName);
   // (A lambda with no capture is the function itself — its definition's number, `Int(d)` — a
   // value replayed in place.)
   fn_value = el_types::base(x.tp) is TyFunction && el_ir::unspan(x.code) is NdInt;
-  plain = el_convert::plain_scalar(el_types::base(x.tp)) || plain_enum || unit_variant || fn_value || (el_types::base(x.tp) is TyText && el_ir::unspan(x.code) is NdText);
+  plain = el_convert::plain_scalar(el_types::base(x.tp)) || plain_enum || unit_variant || fn_value || (el_types::base(x.tp) is TyText && replayed_text(e, x.code));
   // (`Var(0)` is the record `$` reads, which the construction site supplies.)
   slot = false;
   for v in 1..len(vars.vars) {
@@ -1353,7 +1356,12 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   if fn_value && el_types::base(ft) is TyFunction && el_types::is_equal(e, el_types::base(x.tp), el_types::base(ft)) {
     return x.code;
   }
-  // A literal text into a text field is the store as it is (`validate_convert`'s `is_equal`):
+  // `@FR-N-Store`: an absent value into a field that always holds one is asked, as an assignment
+  // to it is.
+  if x.tp is TyOptional && !(ft is TyOptional) && el_convert::n_store_violation(e, x.tp, ft, "a slot", el_ex_null::node_start(e, init)) {
+    return null;
+  }
+  // A text into a text field is the store as it is (`validate_convert`'s `is_equal`):
   // `convert` answers for plain scalars only.
   if el_types::base(x.tp) is TyText && el_types::base(ft) is TyText {
     return x.code;
@@ -1363,7 +1371,8 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   // (Where the lexer stands: past the default.)
   stood = e.at;
   e.at = el::past_node(e, init) - 1;
-  cv = el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false);
+  // (An absent value stays absent, and a present one converts as itself.)
+  cv = el_convert::convert(e, vars, x.code, el_types::base(x.tp), el_types::base(ft), false);
   narrows = cv == null && el_convert::report_narrowing_if_applicable(e, vars, x.code, x.tp, ft);
   e.at = stood;
   if narrows {
@@ -1373,6 +1382,23 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
     el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_convert::source_type_name(e, ft)}, got {el_convert::source_type_name(e, x.tp)} on default value{el_convert::present_list_cure(e, x.tp, ft)}");
   }
   cv
+}
+
+// Is `n` a text the construction reads again in place: a literal, or a field of the record?
+fn replayed_text(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdText { s: _ } => true,
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpGetText",
+    _ => false
+  }
+}
+
+// `n`, a tuple literal, with each member that copies a value replaced by the value it copies.
+fn in_place_members(e: el::El, n: ir::Node) -> ir::Node {
+  match el_ir::unspan(n) {
+    NdTuple { items } => ir::NdTuple { items: [for it in items { in_place_members(e, el_ex_tuple::tuple_member_copy_source(e, it) ?? it) }] },
+    _ => n
+  }
 }
 
 // `field_default_value`'s tuple arm: a tuple literal of plain members — scalars, plain enums,

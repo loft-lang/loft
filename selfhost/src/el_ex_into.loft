@@ -3632,6 +3632,13 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         hnm = el_types::elem_name(e, hin);
         hvt = if hnm == "" { -1 } else { el_schema::elem_vector_store(e, hin, hnm) };
         hrow = el_ex_vector::append_row(e, hin);
+        // (A `vector<integer?>` is stored as the list of what its element is held in.)
+        if hvt < 0 && hin is TyOptional {
+          if e.first_pass {
+            return [];
+          }
+          hvt = if hrow >= 0 { el_schema::vector_type(e, hrow) } else { -1 };
+        }
         if hvt < 0 || hrow < 0 {
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;

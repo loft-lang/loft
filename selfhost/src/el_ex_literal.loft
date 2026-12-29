@@ -1435,7 +1435,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       continue;
     }
     // `@FR-N-Store`: a `null` beside records is the absent record, and a non-null element is asked.
-    if x.tp is TyNull && !(in_t is TyOptional) && (in_t is TyReference || el_convert::struct_enum(in_t)) {
+    // (An element of a type variable is no record yet: the instance says what its null is.)
+    if x.tp is TyNull && !(in_t is TyOptional) && el_types::type_var(e, in_t) < 0 && (in_t is TyReference || el_convert::struct_enum(in_t)) {
       _ = el_convert::n_store_violation(e, x.tp, in_t, "element {raw_x#index} of this vector literal", e.at);
       conv += [ex(if e.first_pass { x.code } else { el::cl(e, "OpNullRefSentinel", []) }, in_t)];
       continue;
