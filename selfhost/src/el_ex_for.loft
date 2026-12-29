@@ -66,7 +66,7 @@ pub fn literal_walk(e: el::El, vars: el_vars::Vars, h: ForHead, lit: Built) -> E
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
@@ -550,7 +550,7 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   cnt = el_vars::pop_loop(vars);
@@ -804,7 +804,7 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   cnt = el_vars::pop_loop(vars);
@@ -837,21 +837,48 @@ pub fn loop_base(vars: el_vars::Vars, idx: integer) -> text {
   if nm.ends_with("#index") { nm[0..len(nm) - 6] } else { nm }
 }
 
-// A `for … if cond` filter: the iteration continues where the condition does not hold.
+// The filter of a loop, `for x in c if t { … }`: the iteration continues where the condition does
+// not hold.  It is a CONDITION, read as `if` and `while` read theirs (@C130); the fields an `is V { f }` in
+// it binds are the body's, and wait for `loop_body`.
 pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node? {
+  vars.last_is_vd = -1;
   if filter == null {
     return null;
   }
+  vars.capture_ok = true;
   c = el_ex_assign::expression(e, vars, filter!);
-  if c.tp is TyVoid {
-    _ = el_ex_pattern::condition(e, c, at: el_ex_null::node_start(e, filter!));
-    return el_ir::v_if(ir::NdBoolean { b: false }, ir::NdNull, ir::NdContinue { n: 0 });
-  }
-  if !el_types::is_unknown(c.tp) && !(c.tp is TyBoolean) {
+  vars.capture_ok = false;
+  el_ex_if::refuse_negated_captures(e, vars, filter!);
+  t = el_ex_pattern::condition(e, c, at: el_ex_null::node_start(e, filter!));
+  if t == null {
     el::refuse(e, "a `for` filter that is not a boolean: {type_kind(c.tp)}");
     return null;
   }
-  el_ir::v_if(c.code, ir::NdNull, ir::NdContinue { n: 0 })
+  el_ir::v_if(t!.code, ir::NdNull, ir::NdContinue { n: 0 })
+}
+
+// The body of a loop whose filter `loop_filter` read: it runs only where the filter holds, so it
+// opens with the fields the filter binds (`@FR-E-Is`), and their names end with it; and it is read
+// with what the filter proves (`@FR-N-Guard`), as the then branch of an `if` is.  `step` is the
+// answer of `loop_filter`.
+pub fn loop_body(e: el::El, vars: el_vars::Vars, filter: integer?, step: ir::Node?, body: integer, expected: ir::TypeT) -> Ex {
+  is_vd = vars.last_is_vd;
+  vars.last_is_vd = -1;
+  bindings = vars.is_bindings;
+  aliases = vars.is_aliases;
+  vars.is_bindings = [];
+  vars.is_aliases = [];
+  facts = match step ?? ir::NdNull {
+    NdIf { cond } => el_ex_proof::assume_condition(e, vars, cond, true),
+    _ => el_ex_proof::fact_mark(vars)
+  };
+  b = if filter != null && el_ex_if::capture_list_took_body(e, is_vd, filter!, body) {
+    ex(el_ir::v_block([], ir::TyNever, "empty block"), ir::TyNever)
+  } else {
+    el_ex_assign::parse_block(e, vars, body, "for", expected)
+  };
+  forget_facts(vars, facts);
+  el_ex_if::place_captures(vars, bindings, aliases, b)
 }
 
 // ── vectors ───────────────────────────────────────────────

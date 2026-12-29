@@ -1347,6 +1347,20 @@ impl Run<'_> {
         Some((s, Val::null()))
     }
 
+    /// A tuple's null init is its members': a later pass of a loop finds none of what the pass
+    /// before left in them.
+    fn empty_members(&mut self, st: &mut State, arm: crate::bind_lowering::FirstArm, x: u16) {
+        if !matches!(arm, crate::bind_lowering::FirstArm::TupleNull) {
+            return;
+        }
+        let held: Vec<u16> = super::member_keys(x)
+            .filter(|k| st.vars.contains_key(k))
+            .collect();
+        for k in held {
+            self.bind(st, k, &Val::null());
+        }
+    }
+
     /// [`Self::assign`] once a tuple local's members are settled.
     fn assign_bound(
         &mut self,
@@ -1469,6 +1483,7 @@ impl Run<'_> {
                 FirstArm::CallAdopt | FirstArm::Plain => value,
             };
             self.bind(&mut s, x, &bound);
+            self.empty_members(&mut s, arm, x);
             return Some((s, Val::null()));
         }
         self.reassign(node, x, val, st)
@@ -2431,8 +2446,9 @@ impl Run<'_> {
             Value::Set(..) | Value::Insert(_) | Value::Line(_) => true,
             Value::Call(..) => self.is_void_call(op) || self.is_void_release(op),
             Value::If(_, t, e) => {
-                self.statement_like(t)
-                    && (self.statement_like(e) || matches!(e.unspan(), Value::Null))
+                self.is_void_release(op)
+                    || (self.statement_like(t)
+                        && (self.statement_like(e) || matches!(e.unspan(), Value::Null)))
             }
             _ => false,
         }
@@ -2563,6 +2579,7 @@ impl Run<'_> {
     /// reading the C and rustc writers share): the value waits past it.
     pub(super) fn is_void_release(&self, op: &Value) -> bool {
         crate::op_sets::is_release_statement(self.data, op)
+            || crate::op_sets::is_release_guard(self.data, op)
     }
 
     /// A call that answers nothing.  A step and a look declare no result, as the item's type is

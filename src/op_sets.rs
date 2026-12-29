@@ -329,3 +329,22 @@ pub fn is_release_statement(data: &Data, op: &crate::data::Value) -> bool {
         _ => false,
     }
 }
+
+/// Is `op` the guard a release starts with, which empties the owner where another name holds its
+/// store (`if OpDistinctStore(owner, t.0) null else owner = null`)?  It yields no value, as the
+/// release after it does not ([`is_release_statement`]).
+#[must_use]
+pub fn is_release_guard(data: &Data, op: &crate::data::Value) -> bool {
+    use crate::data::Value;
+    let Value::If(_, t, e) = op.unspan() else {
+        return false;
+    };
+    let idle = |v: &Value| matches!(v.unspan(), Value::Null);
+    let empties = |v: &Value| {
+        matches!(v.unspan(), Value::Set(_, held) if idle(held)
+            || matches!(held.unspan(), Value::Call(d, _)
+                if (*d as usize) < data.definitions.len()
+                    && data.def(*d).name() == "OpNullRefSentinel"))
+    };
+    (idle(t) && empties(e)) || (idle(e) && empties(t))
+}

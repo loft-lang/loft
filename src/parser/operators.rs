@@ -4763,7 +4763,8 @@ impl Parser {
         })
     }
 
-    fn record_tuple_def(data: &crate::data::Data, t: &Type) -> Option<u32> {
+    /// The `__tuple<…>` record `t` names, straight or through a link.
+    pub(crate) fn record_tuple_def(data: &crate::data::Data, t: &Type) -> Option<u32> {
         let d = match t {
             Type::Reference(d, _) => *d,
             Type::RefVar(inner) => match **inner {

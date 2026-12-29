@@ -5171,21 +5171,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             None => Vec::new(),
         };
         let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
-        let mut if_step = if self.lexer.has_token("if") {
-            let mut if_expr = Value::Null;
-            let at = self.lexer.peek().position;
-            let tp = self.expression(&mut if_expr);
-            // The filter is a CONDITION, and it took the expression raw: a store there
-            // (`for x in r if n = x`) read a corrupt stack reference and panicked the
-            // interpreter, and a comprehension's filter answered wrong on the same
-            // spelling.  Routed through the one condition coercion so it is refused
-            // where `if` and `while` refuse it (@C130), and a heap handle is read as
-            // present-or-absent here as it is there.
-            self.convert_condition_at(&mut if_expr, &tp, Some(&at));
-            if_expr
-        } else {
-            Value::Null
-        };
+        let mut if_step = self.loop_filter();
         // Captured BEFORE `iterator` rewrites `create_iter`: the collection as written, so
         // the length-based break re-reads the SOURCE rather than the iterator state.
         // Mirrors the `for` statement's `orig_coll_expr`.
@@ -5252,7 +5238,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         let body_pos = *self.lexer.peek_pos();
         let mut body = Value::Null;
+        let captures = self.take_is_captures();
+        let taken_body = self.capture_took_body.is_some();
+        // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
+        let body_at = self.lexer.peek().position;
+        let loop_writes = self.loop_writes_begin(&body_at);
+        let filter_facts = self.assume_filter(&if_step);
         let body_type = self.parse_block("for", &mut body, &body_expected);
+        self.loop_writes_end(loop_writes);
+        self.place_is_captures(captures, &mut body);
+        self.forget_facts(filter_facts);
         if let Some(prev) = outer_discard {
             self.vars
                 .set_name(crate::variables::VarName::written("_"), prev);
@@ -5318,6 +5313,21 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         } else {
             body_type
         };
+        // `@FR-C-Never` — a body no value ever leaves (`{ return }`, or the braces the filter's
+        // `is V { … }` read as its fields) gives the list no element type.
+        if matches!(elem_type.base(), Type::Never) {
+            if !self.first_pass && !taken_body {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "comprehension body must produce a value — every way through the `{{ … }}` \
+                     after `for … in …` leaves it"
+                );
+            }
+            self.in_loop = in_loop;
+            self.vars.finish_loop(loop_nr);
+            return Type::Never;
+        }
         // A comprehension body must produce an element value.  An empty body
         // `[for i in r {}]` (or a void-producing one) yields `Void`, which
         // downstream lifetime/codegen reads as an Unknown definition

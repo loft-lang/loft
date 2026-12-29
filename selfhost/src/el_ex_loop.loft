@@ -548,7 +548,7 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, body);
-  b = el_ex_assign::parse_block(e, vars, body, "for", ir::TyVoid);
+  b = el_ex_for::loop_body(e, vars, filter, fc, body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   el_walk_replace::finish(e, vars, walk_active, el_walk_replace::held(vec, el_types::peel_link(in_type)));
   heads: vector<ir::Node> = if destructure && !e.first_pass { destructure_head(e, lv, members, bound) } else { [] };
@@ -814,7 +814,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_for::loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   vars.cursor_loop_vars = vars.cursor_loop_vars[..saved_clv];
   vars.cursor_loop_gens = vars.cursor_loop_gens[..saved_clv];
@@ -2216,7 +2216,12 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       _ => {}
     }
   }
-  b = el_ex_assign::parse_block(e, vars, body!, "for", ir::TyUnknown { n: 0 });
+  // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
+  loop_writes = el_ex_proof::loop_writes_begin(e, vars, body!);
+  b = el_ex_for::loop_body(e, vars, filter, fc, body!, ir::TyUnknown { n: 0 });
+  el_ex_proof::loop_writes_end(e, loop_writes);
+  // The filter's `is V { … }` took the braces, which is reported: the body answers nothing.
+  taken = b.tp is TyNever && match b.code { NdBlock { block } => len(block[0]!.operators) == 0, _ => false };
   if c_seeded {
     vars.expect = c_keep_ex;
     vars.expect_node = c_keep_en;
@@ -2261,6 +2266,14 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     return ex(ir::NdNull, ir::TyVoid);
   }
   vars.active_values = vars.active_values[..-1];
+  // `@FR-C-Never` — a body no value ever leaves (`{ return }`, or the braces the filter's
+  // `is V { … }` read as its fields) gives the list no element type.
+  if b.tp is TyNever {
+    if !e.first_pass && !taken {
+      el::diag_error(e, e.p.nodes[body!].at, "comprehension body must produce a value — every way through the `{{ … }}` after `for … in …` leaves it");
+    }
+    return ex(ir::NdNull, ir::TyNever);
+  }
   if b.tp is TyVoid {
     if !e.first_pass {
       el::diag_error(e, e.p.nodes[body!].at, "comprehension body must produce a value — the `{{ … }}` after `for … in …` cannot be empty");
@@ -2851,7 +2864,7 @@ pub fn text_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_for::loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
@@ -3091,7 +3104,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_for::loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
@@ -4194,7 +4207,10 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     ksrc_fmt = if scratch >= 0 { ir::NdVar { n: scratch } } else { ir::NdVar { n: sv } };
     rs_fmt = el_ex_walk::resume_by_key_step(e, vars, [ir::NdVar { n: state }, ksrc_fmt, ir::NdInt { n: on_fmt }, ir::NdInt { n: arg_fmt }], ir::NdKeys { keys: el_schema::key_descriptors(e, known_fmt) }, st, id, [], el_ex_walk::block_open_pos(e, body!));
   }
-  b = el_ex_assign::parse_block(e, vars, body!, "for", ir::TyUnknown { n: 0 });
+  // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
+  loop_writes = el_ex_proof::loop_writes_begin(e, vars, body!);
+  b = el_ex_for::loop_body(e, vars, filter, fc, body!, ir::TyUnknown { n: 0 });
+  el_ex_proof::loop_writes_end(e, loop_writes);
   _ = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
   // (`change_var_type(append_value, format_type)`: the value takes the body's type as it is, a

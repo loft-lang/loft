@@ -24,70 +24,25 @@ pub fn statement_proofs(e: el::El, vars: el_vars::Vars, code: ir::Node) {
     },
     NdIf { cond, t, f } => {
       if f is NdNull && cannot_fall_through(e, t) {
-        p = divisor_proof(e, cond);
-        if !p.then {
-          push_nonzero(vars, p.v);
-        }
-        sp = math_sign_proof(e, cond);
-        if !sp.then {
-          push_sign(vars, sp);
-        }
-        for pp in presence_proofs(e, vars, cond) {
-          if !pp.then {
-            push_present(vars, pp.v);
-          }
-        }
-        // `if v != null { return … }`: the fall-through is where `v` is null.
-        for dj in disjuncts(cond) {
-          np = narrowing(e, vars, dj);
-          if np != null && np!.then {
-            push_absent(vars, np!.v);
-          }
-        }
-        vp = variant_proof(e, cond);
-        if vp != null && !vp!.then {
-          prove_variant(vars, vp!.place, vp!.discs);
-        }
-        push_bounds(vars, guard_pairs_negated(e, cond));
-        end_proofs_written_in(e, vars, cond);
+        assume_rest(e, vars, cond, false);
       }
     },
     NdCall { def_nr, args } => {
       if el::def(e, def_nr).name == "n_assert" && len(args) > 0 {
-        assert_proofs(e, vars, args[0]!);
+        assume_rest(e, vars, args[0]!, true);
       }
     },
     // (The `"assert"` block a non-literal message lowers to: `if <test> <pass> else <fail>`.)
     NdBlock { block } => {
       if block[0].name == "assert" && len(block[0].operators) == 1 {
         match el_ir::unspan(block[0].operators[0]!) {
-          NdIf { cond: ac } => { assert_proofs(e, vars, ac); },
+          NdIf { cond: ac } => { assume_rest(e, vars, ac, true); },
           _ => {}
         }
       }
     },
     _ => {}
   }
-}
-
-// `@FR-N-Guard`: an `assert` proves its condition on the fall-through — a divisor non-zero, an
-// index in bounds, and a local present (`narrowings_from_condition`, where it holds).
-fn assert_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) {
-  p = divisor_proof(e, test);
-  if p.then {
-    push_nonzero(vars, p.v);
-  }
-  sp = math_sign_proof(e, test);
-  if sp.then {
-    push_sign(vars, sp);
-  }
-  push_bounds(vars, guard_pairs(e, test));
-  for pp in presence_proofs(e, vars, test) {
-    if pp.then {
-      push_present(vars, pp.v);
-    }
-  }
-  end_proofs_written_in(e, vars, test);
 }
 
 // `guard_cannot_fall_through`: a block holding a `return`, `break` or `continue`, or a call of
@@ -482,12 +437,34 @@ fn narrowing(e: el::El, vars: el_vars::Vars, test: ir::Node) -> DivProof? {
   ps[0]
 }
 
-// `disjuncts`: the operands of an `||` chain (`if a { true } else { b }`), or the test itself.
-fn disjuncts(test: ir::Node) -> vector<ir::Node> {
+// `Parser::proved_parts` (`@FR-N-Guard`): the tests that all have a known answer where `test`
+// answers `side`, each with that answer.  `a && b` (`if a { b } else { false }`) holds only where
+// both do, `a || b` (`if a { true } else { b }`) fails only where both do, and `!t` turns the side.
+// Any other test, and the other side of these two, is one part: which of its operands decided is
+// not known.
+struct ProvedPart { test: ir::Node, side: boolean }
+
+fn proved_parts(e: el::El, test: ir::Node, side: boolean) -> vector<ProvedPart> {
   match el_ir::unspan(test) {
-    NdIf { cond, t, f } => if el_ir::unspan(t) == ir::NdBoolean { b: true } { disjuncts(cond) + disjuncts(f) } else { [test] },
-    _ => [test]
+    NdIf { cond, t, f } => {
+      if side && el_ir::unspan(f) == ir::NdBoolean { b: false } {
+        return proved_parts(e, cond, side) + proved_parts(e, t, side);
+      }
+      if !side && el_ir::unspan(t) == ir::NdBoolean { b: true } {
+        return proved_parts(e, cond, side) + proved_parts(e, f, side);
+      }
+    },
+    NdCall { def_nr, args } => {
+      if len(args) == 1 && el::def(e, def_nr).name == "OpNot" {
+        parts = proved_parts(e, args[0], !side);
+        if len(parts) > 1 {
+          return parts;
+        }
+      }
+    },
+    _ => {}
   }
+  [ProvedPart { test: test, side: side }]
 }
 
 pub fn push_absent(vars: el_vars::Vars, v: integer) {
@@ -511,37 +488,48 @@ pub fn fact_mark(vars: el_vars::Vars) -> FactMark {
 // local and a projection present, and where it holds, an `is` test's variant.
 pub fn assume_condition(e: el::El, vars: el_vars::Vars, test: ir::Node, side: boolean) -> FactMark {
   mark = fact_mark(vars);
-  dv = divisor_proof(e, test);
-  if dv.then == side {
-    push_nonzero(vars, dv.v);
+  for part in proved_parts(e, test, side) {
+    jp = projection_proof(e, part.test);
+    if jp != null && jp!.then == part.side {
+      vars.present_exprs += [jp!.place];
+    }
   }
-  sgp = math_sign_proof(e, test);
-  if sgp.then == side {
-    push_sign(vars, sgp);
-  }
+  assume_rest(e, vars, test, side);
+  mark
+}
+
+// `Parser::assume_rest` (`@FR-N-Guard`): every fact `test` proves on its `side` that a write ends,
+// assumed until the block that is open now ends: what a guard clause and an `assert` prove for the
+// statements behind them.  A projection is not among them: its proof holds for one statement.
+fn assume_rest(e: el::El, vars: el_vars::Vars, test: ir::Node, side: boolean) {
   for pp in presence_proofs(e, vars, test) {
     if pp.then == side {
       push_present(vars, pp.v);
     }
   }
-  // A single-name test's other side: the name is null there (`if x == null { … }`).
-  if !(el_ir::unspan(test) is NdIf) {
-    np = narrowing(e, vars, test);
-    if np != null && np!.then != side {
-      push_absent(vars, np!.v);
+  for part in proved_parts(e, test, side) {
+    // A single-name test's other side: the name is null there (`if x == null { … }`).
+    if !(el_ir::unspan(part.test) is NdIf) {
+      np = narrowing(e, vars, part.test);
+      if np != null && np!.then != part.side {
+        push_absent(vars, np!.v);
+      }
     }
+    dv = divisor_proof(e, part.test);
+    if dv.then == part.side {
+      push_nonzero(vars, dv.v);
+    }
+    sgp = math_sign_proof(e, part.test);
+    if sgp.then == part.side {
+      push_sign(vars, sgp);
+    }
+    vp = variant_proof(e, part.test);
+    if vp != null && vp!.then == part.side {
+      prove_variant(vars, vp!.place, vp!.discs);
+    }
+    push_bounds(vars, if part.side { guard_pairs(e, part.test) } else { guard_pairs_negated(e, part.test) });
   }
-  jp = projection_proof(e, test);
-  if jp != null && jp!.then == side {
-    vars.present_exprs += [jp!.place];
-  }
-  vp = variant_proof(e, test);
-  if vp != null && vp!.then == side {
-    prove_variant(vars, vp!.place, vp!.discs);
-  }
-  push_bounds(vars, if side { guard_pairs(e, test) } else { guard_pairs_negated(e, test) });
   end_proofs_written_in(e, vars, test);
-  mark
 }
 
 // `@FR-N-Guard` — a write to `v` ends every proof about it (`el_vars::put_out_proofs`).  The

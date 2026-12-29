@@ -120,6 +120,11 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
           na0[len(na0) - 1] = ir::NdVar { n: w };
           return el_ir::v_block([el_ir::v_set(w, ir::NdCall { def_nr: cd0, args: na0 }), ir::NdVar { n: w }], owned, "one_buffer_chain");
         }
+        // (The branch no value reaches, after a `match` that names every variant: it answers no
+        // record, and stands.)
+        if cdef0.name == "OpNullRefSentinel" {
+          return n;
+        }
         if rtd0 == td {
           return el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: el::def(e, td).known_type }]), el::cl(e, "OpCopyRecord", [n, ir::NdVar { n: w }, ir::NdInt { n: el::def(e, td).known_type }]), ir::NdVar { n: w }], owned, "synthetic_tuple_return");
         }
@@ -153,7 +158,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       }
       // (A `match` tail is its arms' `if` chain behind the subject's hold: each arm builds into
       // the same record.  A tuple match's arm is its bindings ahead of the arm's answer.)
-      if !(ab.name == "block" || ab.name == "tuple_return_unbox" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "tuple_member_copy" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call") || len(ab.operators) == 0 {
+      if !(ab.name == "block" || ab.name == "tuple_return_unbox" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "vector_match" || ab.name == "slice_binding" || ab.name == "tuple_unbox" || ab.name == "tuple_member_copy" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call") || len(ab.operators) == 0 {
         return null;
       }
       r = boxed_tail_into(e, vars, el_ir::last(ab.operators), w, td);
@@ -857,13 +862,19 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   boxed_call_arms = btd >= 0 && btail_syn >= 0 && (e.p.nodes[btail_syn] is SIf || e.p.nodes[btail_syn] is SMatch) && arms_call_for(e, btail_syn, btd);
   // (And a local that holds such a record, `r = mk(4); r`: a record local's delivery, the buffer
   // renamed onto it or its view copied.)
-  boxed_local_tail = btd >= 0 && btail_syn >= 0 && match e.p.nodes[btail_syn] {
+  boxed_named_tail = btd >= 0 && btail_syn >= 0 && match e.p.nodes[btail_syn] {
     SName { name: bln, member: blm } => {
       blv = if blm == "" { el_vars::var(vars, bln) } else { -1 };
       blv >= 0 && !vars.vars[blv].argument && match el_vars::tp(vars, blv) { TyReference { n: blr } => blr == btd, _ => false }
     },
     _ => false
   };
+  // (And so is a local that holds such a record, a `match` or an `if` over calls bound to it: the
+  // buffer is renamed onto the local, which the second pass meets as that hidden parameter.)
+  boxed_local_tail = boxed_named_tail || (btd >= 0 && match body_tail(code) {
+    NdVar { n: blv } => (!vars.vars[blv].argument || hidden_param(e, vars, blv)) && el_ex_tuple::record_tuple_def(e, el_vars::tp(vars, blv)) == btd,
+    _ => false
+  });
   if boxed_call_tail || boxed_call_arms || boxed_local_tail {
     btd = -1;
   }

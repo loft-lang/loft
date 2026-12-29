@@ -1157,6 +1157,34 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**The filter of a loop can take the fields of a variant, and braces that are taken as fields say so.**
+`for d in shapes if d is Dot { r } { total += r; }` and `[for d in shapes if d is Dot { r } { r * 2 }]` stopped the
+compiler, and so did `[for d in shapes if d is Dot { d }]`, where the braces name fields of `Dot` and no body is
+left.  The first two answer now, and the last is an error that says what to write: `if (d is Dot) { d }`
+(loft#3400).
+
+**What a condition proves is known behind its later tests, and in the body of a loop it filters.**
+`if a is Hold && a.sum == 1 && a.log == "x"`, `if n > 0 && d != 0 && 8 / d > 1` and `[for a in l if a is Hold { a.log }]`
+read what they have just checked, and were warned about all the same.  And the body of a comprehension that
+sets a checked name to null, and reads it again in its next round, is now warned about, as in a `for`
+(loft#3404).
+
+**A tuple in a local keeps its members when the function's answer may be absent in one.**  `t = ("b", 2); t` in a
+function `-> (text?, integer)` answered `(null, 4)`: the tuple was written by the local's type, not the declared
+one.  The same held for `return t`, and for a record or a list as the member (loft#3479).
+
+**The arms of a `match` may write a tuple beside a call that answers one.**  `match c { true => made(4), _ =>
+(Leaf { n: 6 }, 5) }` was refused, with a message that named one type twice, and an arm `{ t = (Leaf { n: 6 }, 5);
+t }` was refused in a compiled program or freed a store twice.  A member converts there as it does in a returned
+tuple: `2` where the call's tuple has a float (loft#3436, loft#3437).
+
+**An arm that writes `null` in its tuple joins a call that answers one.**  `match c { true => (null, 5), _ => may(4) }`
+in a function `-> (Leaf?, integer)` was refused, `expected (null, integer), got (Leaf?, integer)`, and an `if` the
+same (loft#3480).
+
+**A record that may be absent comes through a returned tuple that converts another member.**  `may(4)`, an answer
+`(Leaf?, integer)`, in a function `-> (Leaf?, float)` answered `{n:2}` for the record, `{n:0}` where there was none,
+and `t = may(4); t` freed a store twice (loft#3485).
 **A list and the hash beside it stay in step.**  With `struct Shop { items: vector<Item>, by_id: hash<Item[id]> }`,
 these changed `items` and not `by_id`: `insert`, `remove`, `clear` and `x#remove` on a list read through `!`, `?` or
 `?? []` (loft#3459); `items += [for …]` and `items = [for …]` (loft#3464); a list that may be absent, given a

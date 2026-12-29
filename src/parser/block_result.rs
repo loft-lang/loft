@@ -242,6 +242,8 @@ impl Parser {
             && !self.first_pass
             && !crate::keys::tuple_choice_shared()
             && matches!(t.base(), Type::Tuple(_))
+            // A sibling's record is filled from the local below, which copies the members itself.
+            && Self::record_tuple_def(&self.data, result).is_none()
             && let Some(Value::Var(w)) = l.last().map(Value::unspan)
             && !self.vars.is_argument(*w)
             && Self::block_defines_var(&l[..l.len() - 1], *w)
@@ -423,24 +425,8 @@ impl Parser {
                         unreachable!()
                     };
                     if arm_of_sibling {
-                        let same_shape = if let Type::Tuple(elems) = t {
-                            self.data.tuple_key(elems) == self.data.def(synthetic_d_nr).name()
-                        } else {
-                            false
-                        };
-                        if same_shape {
-                            let ref_tp = Type::Reference(synthetic_d_nr, Deps::none());
-                            let w = self.vars.work_refs(&ref_tp, &mut self.lexer);
-                            let kt = self.data.def(synthetic_d_nr).known_type();
-                            self.rewrite_tail_tuple_with_work_ref(
-                                synthetic_d_nr,
-                                kt,
-                                w,
-                                &mut l[last],
-                            );
-                            boxed_arm_w = Some(w);
-                        }
-                        same_shape
+                        boxed_arm_w = self.box_sibling_tuple(t, result, &mut l[last]);
+                        boxed_arm_w.is_some()
                     } else {
                         if !self.returned_tuple_misfit(t, result, context, tail_pos) {
                             self.lexer.to((tail_pos.line, tail_pos.pos));

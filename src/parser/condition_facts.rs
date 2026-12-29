@@ -309,47 +309,108 @@ impl Parser {
     /// [`Self::forget_facts`] takes back, at the end of the code that runs on that side.
     pub(crate) fn assume_condition(&mut self, test: &Value, side: bool) -> FactMark {
         let mark = self.fact_mark();
+        for (part, part_side) in self.proved_parts(test, side) {
+            if let Some((e, s)) = self.projection_narrowing_from_condition(part)
+                && s == part_side
+            {
+                self.narrowed_non_null_exprs.push(e);
+            }
+        }
+        self.assume_rest(test, side);
+        mark
+    }
+
+    /// `@FR-N-Guard` — every fact `test` proves on its `side` that a write ends, assumed until
+    /// the block that is open now ends: what a guard clause and an `assert` prove for the
+    /// statements behind them.  A projection is not among them: its proof holds for one
+    /// statement.
+    pub(crate) fn assume_rest(&mut self, test: &Value, side: bool) {
         for (v, s) in self.narrowings_from_condition(test) {
-            if s == side {
+            if s == side && !self.narrowed_non_null.contains(&v) {
                 self.narrowed_non_null.push(v);
             }
         }
-        // A single-name test's other side: the name is null there (`if x == null { … }`).
-        if !matches!(test.unspan(), Value::If(..))
-            && let Some((v, s)) = self.narrowing_from_condition(test)
-            && s != side
-        {
-            self.narrowed_null.push(v);
-        }
-        if let Some((e, s)) = self.projection_narrowing_from_condition(test)
-            && s == side
-        {
-            self.narrowed_non_null_exprs.push(e);
-        }
-        if let Some((v, s)) = self.divisor_proof_from_condition(test)
-            && s == side
-        {
-            self.divisor_nonzero.push(v);
-        }
-        if let Some((v, sg, s)) = self.math_sign_proof_from_condition(test)
-            && s == side
-        {
-            self.math_sign_proven.push((v, sg));
-        }
-        if let Some((subj, discs, pol)) = self.variant_proof_from_condition(test)
-            && pol == side
-        {
-            self.prove_variant(subj, discs);
-        }
         let caps = std::collections::HashMap::new();
-        let pairs = if side {
-            crate::parser::operators::collect_guard_pairs(test, &self.data, &caps)
-        } else {
-            crate::parser::operators::collect_guard_pairs_negated(test, &self.data, &caps)
-        };
-        self.index_bounded.extend(pairs);
+        for (part, side) in self.proved_parts(test, side) {
+            // A single-name test's other side: the name is null there (`if x == null { … }`).
+            if !matches!(part.unspan(), Value::If(..))
+                && let Some((v, s)) = self.narrowing_from_condition(part)
+                && s != side
+                && !self.narrowed_null.contains(&v)
+            {
+                self.narrowed_null.push(v);
+            }
+            if let Some((v, s)) = self.divisor_proof_from_condition(part)
+                && s == side
+                && !self.divisor_nonzero.contains(&v)
+            {
+                self.divisor_nonzero.push(v);
+            }
+            if let Some((v, sg, s)) = self.math_sign_proof_from_condition(part)
+                && s == side
+                && !self.math_sign_proven.iter().any(|(slot, _)| *slot == v)
+            {
+                self.math_sign_proven.push((v, sg));
+            }
+            if let Some((subj, discs, s)) = self.variant_proof_from_condition(part)
+                && s == side
+            {
+                self.prove_variant(subj, discs);
+            }
+            let pairs = if side {
+                crate::parser::operators::collect_guard_pairs(part, &self.data, &caps)
+            } else {
+                crate::parser::operators::collect_guard_pairs_negated(part, &self.data, &caps)
+            };
+            for pair in pairs {
+                if !self.index_bounded.contains(&pair) {
+                    self.index_bounded.push(pair);
+                }
+            }
+        }
         self.end_proofs_written_in(test);
-        mark
+    }
+
+    /// `@FR-N-Guard` — the filter of a loop holds wherever its body runs, so the body is read with
+    /// what it proves, as the then branch of an `if` is.  A destructuring header's binds stand in
+    /// front of the test ([`Self::destructure_into_filter`]).
+    pub(crate) fn assume_filter(&mut self, if_step: &Value) -> FactMark {
+        let test = match if_step.unspan() {
+            Value::Insert(ops) => ops.last().unwrap_or(if_step),
+            _ => if_step,
+        };
+        if *test == Value::Null {
+            return self.fact_mark();
+        }
+        self.assume_condition(test, true)
+    }
+
+    /// `@FR-N-Guard` — the tests that all have a known answer where `test` answers `side`, each
+    /// with that answer.  `a && b` (`if a { b } else { false }`) holds only where both do,
+    /// `a || b` (`if a { true } else { b }`) fails only where both do, and `!t` turns the side.
+    /// Any other test, and the other side of these two, is one part: which of its operands
+    /// decided is not known.
+    fn proved_parts<'a>(&self, test: &'a Value, side: bool) -> Vec<(&'a Value, bool)> {
+        match test.unspan() {
+            Value::If(a, b, c) if side && matches!(c.unspan(), Value::Boolean(false)) => {
+                let mut parts = self.proved_parts(a, side);
+                parts.extend(self.proved_parts(b, side));
+                return parts;
+            }
+            Value::If(a, b, c) if !side && matches!(b.unspan(), Value::Boolean(true)) => {
+                let mut parts = self.proved_parts(a, side);
+                parts.extend(self.proved_parts(c, side));
+                return parts;
+            }
+            Value::Call(op, args) if args.len() == 1 && self.data.def(*op).name() == "OpNot" => {
+                let parts = self.proved_parts(&args[0], !side);
+                if parts.len() > 1 {
+                    return parts;
+                }
+            }
+            _ => {}
+        }
+        vec![(test, side)]
     }
 
     /// A match arm's guard holds wherever its body runs (`@FR-P-Guard`: a false guard fails

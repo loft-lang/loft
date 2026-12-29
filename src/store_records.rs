@@ -1388,6 +1388,11 @@ fn member_key(t: u16, i: u16) -> Option<u16> {
     (t < 0x0800 && i < 16).then_some(MEMBER_BASE | (t << 4) | i)
 }
 
+/// The keys the members of tuple local `t` can have.
+fn member_keys(t: u16) -> impl Iterator<Item = u16> {
+    (0..16).filter_map(move |i| member_key(t, i))
+}
+
 /// The evaluation steps one function may take before it is marked imprecise.
 const STEP_BUDGET: usize = 4_000_000;
 

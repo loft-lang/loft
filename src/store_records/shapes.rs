@@ -405,6 +405,15 @@ impl Graph {
         self.get(x)
     }
 
+    /// The names of `keys` this graph holds name nothing now.
+    fn empty_names(&mut self, keys: &[u16]) {
+        for k in keys {
+            if let Some(held) = self.names.get_mut(k) {
+                *held = Tgt::Null;
+            }
+        }
+    }
+
     fn get(&self, x: u16) -> Tgt {
         self.names.get(&x).copied().unwrap_or(Tgt::Unknown)
     }
@@ -964,6 +973,19 @@ impl Run<'_> {
         self.shapes_note(st);
     }
 
+    /// The members the bind `x = null` of a tuple empties (`Run::empty_members`).
+    fn emptied_members(&self, x: u16, tail: &Value) -> Vec<u16> {
+        let tuple = matches!(
+            self.data.def(self.d_nr).variables.tp(x).base(),
+            crate::data::Type::Tuple(_)
+        );
+        if tuple && matches!(tail, Value::Null) {
+            super::member_keys(x).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// `x = val` (the bind `node`), after the records bound it.  A store the records minted AT
     /// this bind — a copy the lowering makes (`c = a` of a value struct), or the answer of the
     /// call the value is — is a new node, whatever the value's form; a mint nested inside the
@@ -1076,6 +1098,7 @@ impl Run<'_> {
                     run.shape.subject = None;
                 }
                 g.names.insert(x, t);
+                g.empty_names(&run.emptied_members(x, tail));
                 g.names.remove(&RESULT);
                 let minted_here = fresh.is_some()
                     || matches!((t, call_fresh), (Tgt::Node(n), Some(site)) if g.nodes[n as usize].site == site);

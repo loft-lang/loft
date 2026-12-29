@@ -2428,8 +2428,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   w_aliases = vars.is_aliases;
   vars.is_bindings = [];
   vars.is_aliases = [];
-  vars.is_neg_bindings = [];
-  vars.is_neg_captures = [];
+  el_ex_if::refuse_negated_captures(e, vars, cond);
   _ = start_loop(e, vars);
   ordinal = vars.loops_started - 1;
   if !e.first_pass && env_variable("LOFT_NO_CONSTANT_CONDITION") == null {
@@ -2473,19 +2472,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
     el_ex_assign::parse_block(e, vars, body!, "while", ir::TyVoid)
   };
   vars.loop_ords = vars.loop_ords[..-1];
-  if len(w_bindings) > 0 {
-    match b.code {
-      NdBlock { block: wbl } => {
-        wb0 = wbl[0]!;
-        wb0.operators = w_bindings + wb0.operators;
-        b.code = ir::NdBlock { block: [wb0] };
-      },
-      _ => {}
-    }
-  }
-  for wal in w_aliases {
-    el_vars::restore_name(vars, wal.name, wal.nr);
-  }
+  b = el_ex_if::place_captures(vars, w_bindings, w_aliases, b);
   el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   vars.whiles -= 1;
