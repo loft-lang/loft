@@ -532,7 +532,7 @@ fields are declared, so `struct S { a: integer = $.b, b: integer = 2 }` gave `a`
 `b` had not been filled yet.  That is now an error where the struct is declared; move `b` above
 `a`.  The same holds for a read through a computed field, and for a default that passes `$`
 whole.  A field with no default can still be read from anywhere.  No library or game we checked
-has such a default.
+has such a default.  The same holds for the fields of an enum's variant.
 
 **A literal in an `if` or `while` condition is text.**  In a function that returns a type with
 `operator lit` (a `SqlText`), `if t.refusal != "" { … }` built the `""` as a `SqlText` and the
@@ -1099,6 +1099,25 @@ the second package never ended.  It answered in 2026.12.0 (loft#3424).
 
 **A package's variant method can be called as a function.**  `area(a, 5)` is found where `a.area(5)` is, on a
 value of a package's enum.  A program with its own `area` for that enum keeps it (loft#3422).
+
+**A default may calculate its value in any way an argument may.**  A field's default that read a number off a
+record or a list it built, `c: integer = P { n: 3 }.n` or `= sum([1, 2])`, crashed (loft#3350).  A parameter's
+default that looped, `= len([for x in 0..3 { x }])`, answered 0 (loft#3351).  A default written as a block,
+`= { q = 4; q }`, did not know the names the block declares (loft#3352).  Each answers now what the same text
+answers elsewhere, and a function value in it may read the record: `= { f = fn(x: integer) -> integer { x + $.k }; f(4) }`.
+In a **generic** struct a default that builds a value from `$`, such as `text = "{$.n}"`, answered garbage,
+and `fn f<T>(v: T, w: vector<T> = [v, v])` stopped the compiler; both work (loft#3398).  A variant's default
+may read the fields before it through `$`, as a struct's may.  A field's default may build a
+record of the field's own kind, `next: Node? = Node { n: 9, next: null }`, and reads a field that is declared
+further down.
+
+**`$` in a default is the record that holds the field.**  With `struct A { c: integer = 2, l: integer = $.c + 1 }`
+in a field `b: A`, a literal that leaves `b` out filled `b.l` from the first field of the outer record.  And a
+computed field of a record inside the function's first variable, `h.d.twice`, stopped the compiler.
+
+**An append reads its items before the list grows.**  In `t.rs += [R { n: held(t) }, R { n: held(t) }]`, where
+`held` counts `t.rs`, the second item also counted the first one when `held` takes its parameter as `const`
+(loft#3348).
 
 **A struct written over one that holds a closure releases what that closure captured.**  In a loop,
 `s.h = H { f: fn(q: integer) -> integer { x[0]! + q } }` kept the list `x` of every pass but the last in memory

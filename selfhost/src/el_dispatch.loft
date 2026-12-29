@@ -718,8 +718,9 @@ pub fn enum_fn(e: el::El) {
   members: vector<ir::NameNr> = [];
   todo: vector<ir::NameNr> = [];
   for d in e.b.data.definitions {
-    // `@FR-F-Recv` — a function the program named: a lambda that takes a variant implements no method.
-    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 || compiler_written(ir::def_label(d)) {
+    // `@FR-F-Recv` — a function the program named: what the compiler made (a lambda, the function
+    // of a default) implements no method.
+    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 || d.made || compiler_written(ir::def_label(d)) {
       continue;
     }
     recv = receiver_def_nr(e, d#index);

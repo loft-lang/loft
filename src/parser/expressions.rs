@@ -15779,11 +15779,7 @@ use a separate collection or add after the loop"
             && !self.first_pass
             && var_nr != u16::MAX
             && self.vars.is_argument(var_nr)
-            && {
-                let def = self.data.def(self.context);
-                def.hidden_return_buffer_attr()
-                    .is_some_and(|a| def.attributes[a].name == self.vars.name(var_nr))
-            }
+            && self.return_buffer().is_some_and(|(_, v)| v == var_nr)
             && mints_its_value()
             && !crate::env_once!(std::env::var_os("LOFT_NO_BUFFER_ARG_REFILL").is_some());
         // Through `base()` at both levels (`@FR-N-Shape`): a link to a `vector<T>?` is a link to

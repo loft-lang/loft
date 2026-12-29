@@ -1465,6 +1465,16 @@ pub fn via_enum(e: el::El, lib: text, via: text, member: text) -> integer {
   d
 }
 
+// `$` below a lambda in a field default (`dollar_as_param`): the parameter, read at the record it
+// is.  A generic enum's variant is taken as that enum, which names none of its fields.
+pub fn record_name(e: el::El, vars: el_vars::Vars) -> Ex {
+  x = name_expression(e, vars, el::RECORD_PARAM, "", false);
+  if e.dollar_record >= 0 && el_types::base(x.tp) is TyEnum {
+    return ex(x.code, ir::TyReference { n: e.dollar_record, dep: el_types::deps(x.tp) });
+  }
+  x
+}
+
 // A name as a value: the variable it names (`Parser::parse_var`, the local case).
 #long "inherited"
 pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text, into: boolean, copy_into: integer = -1, via: text = "", made: boolean = false) -> Ex {

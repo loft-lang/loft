@@ -593,6 +593,9 @@ impl Parser {
             self.first_pass,
         );
         if fnr == usize::MAX {
+            if self.first_pass && self.init_field_tracking && self.is_dollar(code) {
+                self.default_reads_later = true;
+            }
             // `ix.len()` — the method spelling of `len(ix)`, which no stdlib definition can
             // carry (see `index_len`).  Both passes, so first-pass inference sees `integer`.
             if field == "len"

@@ -4242,7 +4242,8 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   in_tup = !(in_elem is TyOptional) && in_tup_def >= 0;
   in_text = el_types::base(in_elem) is TyText && !(in_elem is TyOptional);
   in_rec = !(in_elem is TyOptional) && struct_ref(e, el_types::base(in_elem)) >= 0 && el::def(e, struct_ref(e, el_types::base(in_elem))).def_type == el::DT_STRUCT;
-  in_enum = !(in_elem is TyOptional) && el_convert::struct_enum(el_types::base(in_elem));
+  // (`S?` of an enum with fields holds its own tag, and an absent one is a tag of nothing.)
+  in_enum = el_convert::struct_enum(el_types::base(in_elem));
   in_vec = !(in_elem is TyOptional) && el_types::base(in_elem) is TyVector && element_vector_known(e, in_elem) >= 0;
   in_fn = !(in_elem is TyOptional) && (el_types::base(in_elem) is TyFunction);
   opt_scalar_in = in_elem is TyOptional && el_convert::plain_scalar(el_types::base(in_elem));
