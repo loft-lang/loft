@@ -1090,6 +1090,9 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**A tuple local answered inside another tuple is released once.**  `m = (L { n: 3 }, 2); (m, 5)` freed the
+record of `m` twice, in a plain function and in a generic one, for a record, a list, a hash or a variant (loft#3130).
+
 **A struct written over one that holds a closure releases what that closure captured.**  In a loop,
 `s.h = H { f: fn(q: integer) -> integer { x[0]! + q } }` kept the list `x` of every pass but the last in memory
 until the program ended; 2026.12.0 did not (loft#3420).  A struct made in the outer of two loops, whose closure the
