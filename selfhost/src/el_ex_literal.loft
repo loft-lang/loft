@@ -302,6 +302,7 @@ pub fn variant_literal(e: el::El, n: integer) -> boolean {
 // The definition a variant literal's name resolves to, or -1 for an update.  An enum-qualified
 // spelling (`Ch::Beta`) is rewritten to the plain one first (`unqualify_literal`), as the lexer
 // resolves it for Rust — so every reader of the node after this sees `Beta`.
+// A library-qualified one (`shapes::Circle`) is that library's variant.
 fn literal_variant(e: el::El, n: integer) -> integer {
   el_ex_place::unqualify_literal(e, n);
   match e.p.nodes[n] {

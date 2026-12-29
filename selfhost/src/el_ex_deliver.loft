@@ -40,6 +40,7 @@ use el_ex_literal;
 use el_ex_tail_view;
 use el_ex_text_return;
 use el_ex_deliver_exit;
+use el_ex_slot;
 
 // A `vector<T>?` local's type.
 fn nullable_vector(t: ir::TypeT) -> boolean {
@@ -1198,6 +1199,14 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           fpt = null_arms_as_sentinel(e, ptl);
           ob.operators[-1] = el_ir::respan(ob.operators[-1], if was_return { ir::NdReturn { inner: fpt } } else { fpt });
           ob.result = [ir::TyOptional { inner: el_types::without_deps(el_types::base(result)) }];
+          return ir::NdBlock { block: [ob] };
+        }
+        // (The member of a call's answer, `mk(k).ys`: copied before this frame frees the record, an
+        // absent one as absent, as `return mk(k).ys;` is.)
+        if nrow >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_slot::slot_call_def(e, ptl) >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
+          mbuf = ir::NdVar { n: rb };
+          ob.operators[-1] = el_ir::respan(ob.operators[-1], ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [mbuf, ptl, ir::NdInt { n: nrow }]), mbuf] });
+          ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
           return ir::NdBlock { block: [ob] };
         }
         // `vector_view_tail_root` (loft#2644): an `OpGetField` tail viewing one local's store is

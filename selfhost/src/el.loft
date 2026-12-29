@@ -437,7 +437,9 @@ pub struct DeferredLambdaField {
 // body that builds its closure record (`Parser::lambda_frames`).
 pub struct LambdaFrame {
   pub lambda: integer,
-  pub frame: integer
+  pub frame: integer,
+  // The lambda the program wrote, where `lambda` is a generic instance's copy of it; -1 = itself.
+  pub of: integer = -1
 }
 
 // `Parser::captured_own` (`@FR-B-Scope`, loft#3017): the variable lambda `lambda` captures as `name`
@@ -1654,6 +1656,16 @@ pub fn lambda_frame(el: El, lambda: integer) -> integer {
     }
   }
   -1
+}
+
+// The lambda the program wrote: what `lambda` is a generic instance's copy of, else itself.
+pub fn written_lambda(el: El, lambda: integer) -> integer {
+  for lf in el.lambda_frames {
+    if lf.lambda == lambda && lf.of >= 0 {
+      return lf.of;
+    }
+  }
+  lambda
 }
 
 // loft#2886: the frame whose lambdas fill slot `slot` of union record `rec`, -1 for none.
