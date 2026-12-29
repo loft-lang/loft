@@ -6,6 +6,7 @@
 //! A part of the match subject split out of `control.rs`; the others are listed there (`@F29`).
 
 use super::match_arms::{SepSpec, SliceSubject, SubruleGroup, match_arm_types_unify};
+use super::match_cover::Cover;
 use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_loop, v_set,
 };
@@ -1068,12 +1069,15 @@ impl Parser {
         let mut arms: Vec<(Option<Value>, Value, Type, Option<Value>)> = Vec::new();
         let mut has_wildcard = false;
         let mut result_type = Type::Void;
+        // `@FR-M-Total`: what each unguarded arm takes.
+        let mut covers: Vec<Cover> = Vec::new();
         let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
         loop {
             if self.lexer.peek_token("}") {
                 break;
             }
+            let cover = self.peek_scalar_cover(subject_type);
 
             // Parse pattern: literal, `true`, `false`, `_`, `name @ pattern`, or string.
             let mut pattern_val: Option<Value> = None;
@@ -1165,6 +1169,9 @@ impl Parser {
             if is_wildcard && guard_opt.is_none() {
                 has_wildcard = true;
             }
+            if guard_opt.is_none() {
+                covers.push(cover);
+            }
 
             self.expect_match_arm_arrow();
             let mut arm_code = Value::Null;
@@ -1243,67 +1250,23 @@ impl Parser {
         }
         self.lexer.token("}");
 
-        // `(M-Exhaust)` is stated for an enum, and a boolean is the one scalar whose domain
-        // a match can spell out in full: `true` and `false`, each an unguarded arm, leave
-        // nothing for a fall-through to answer.  Without this the chain ended in the typed
-        // null every wildcard-less scalar match carries for the value no arm matched, and
-        // the join read that leaf as a nullable arm — `-> text { match w { true => …,
-        // false => … } }` warned nullable-into-non-null on both backends while the same
-        // choice spelled as an `if` was quiet (loft#1343).  The last arm becomes the
-        // fallback, exactly as a trailing `_` would.  `@FR-M-Bool` is stated for a `boolean`:
-        // a `boolean?` has a third value, which no `true` or `false` arm takes — the fallback
-        // sent the absent subject to whichever arm was written last (P7-D1).  With a `null` arm
-        // too, the three values are spelled out, and the last arm is again what is left: the
-        // `null` arm tests `== null` wherever it stands (`@FR-M-Absent`).
+        // `@FR-M-Total`: every value has an arm or there is a catch-all.  A boolean is the one
+        // scalar whose values the arms can name in full; any other constant takes only itself.
+        if !has_wildcard && let Some(value) = self.subject_hole(covers, subject_type) {
+            self.refuse_hole(match_pos, subject_type, &value, &result_type);
+        }
+        // `@FR-M-Bool` is stated for a `boolean`: a `boolean?` has a third value, which no `true`
+        // or `false` arm takes, so its absent subject reaches the last arm only where a `null` arm
+        // has taken it (P7-D1).  The null arm tests `== null` wherever it stands (`@FR-M-Absent`).
         let null_arm = arms.iter().any(
             |(pat, _, _, _)| matches!(pat, Some(Value::Block(bl)) if bl.name == "null_pattern"),
         );
+        // The last arm of a boolean's is what is left once the others have failed: it becomes the
+        // fallback, as a trailing `_` would, and the chain has no null of its own (loft#1343).
         let bool_exhaustive = *subject_type == Type::Boolean
             && (!subject_nullable || null_arm)
             && !has_wildcard
-            && arms.iter().all(|(_, _, _, guard)| guard.is_none())
-            && [true, false].iter().all(|b| {
-                arms.iter()
-                    .any(|(pat, _, _, _)| matches!(pat, Some(Value::Boolean(x)) if x == b))
-            });
-        // `(M-Total)` — a SCALAR subject's coverage is not decidable, so a match with no total
-        // arm MAY select nothing: as an expression it answers null and its type says so (`τ?`),
-        // as a statement it does nothing.  That is the rule's answer, not a fault — but a hole
-        // the author did not mean is invisible at the match itself (a lexer's `match c { 'a' =>
-        // …, 'b' => … }` skips every other character in silence), so it is said there, as
-        // ADVICE: the result is what the language promises, and the type carries the null to
-        // whoever reads the value.  `LOFT_NO_SCALAR_HOLE` keeps a deliberate hole quiet
-        // (loft-lang/plans#202 P3).
-        if !self.first_pass
-            && !has_wildcard
-            && !bool_exhaustive
-            && matches!(
-                subject_type.base(),
-                Type::Integer(_) | Type::Character | Type::Text(_)
-            )
-            && crate::keys::scalar_hole_lint_enabled()
-        {
-            let names = arms.len();
-            let plural = if names == 1 { "" } else { "s" };
-            let subject_name = subject_type.source_name(&self.data);
-            let what = if matches!(result_type.base(), Type::Void | Type::Null) {
-                "the statement does nothing".to_string()
-            } else {
-                format!(
-                    "the match answers null (its type is `{}?`)",
-                    result_type.base().source_name(&self.data)
-                )
-            };
-            diagnostic_at!(
-                self.lexer,
-                match_pos,
-                Level::Advice,
-                code = "match-scalar-hole",
-                "this `match` over {subject_name} names {names} value{plural} and no `_` arm — \
-                 a value none of them names selects no arm, and {what}"
-            );
-            self.advise_catch_all();
-        }
+            && arms.last().is_some_and(|(_, _, _, guard)| guard.is_none());
         let has_null_arm = std::mem::replace(&mut self.null_literal_arms, saved_null_arms) > 0;
         let chain = self.build_scalar_chain(
             v,

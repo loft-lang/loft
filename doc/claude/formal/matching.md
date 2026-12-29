@@ -364,19 +364,25 @@ backtracking safe.
                  wildcard"), which names the value where only a part of the variant is left out
                  (`missing: Pin { c: Green }`), and an arm naming something that is NOT a variant of the subject's enum
                  is a static error at the arm (M-Unit) rather than an arm that never fires.
-               • SCALAR subject (integer / character — an unbounded domain) — coverage is NOT decidable
-                 and NOT required.  With no total final arm the match MAY select no arm at runtime; by
-                 the @C80 spreadsheet model ([DESIGN_DECISIONS.md @C80](../DESIGN_DECISIONS.md)) it then
-                 yields **null**, so the match's result type is **nullable** (`τ?`) — no error, the null
-                 surfaces at the use site (the null-flow discipline), and the match itself carries the
-                 `match-scalar-hole` advice.  Here and in the next clause a `match` "falls through",
-                 and it falls through to null, never to a fault.
-               • TUPLE or plain STRUCT subject — each unguarded pattern is a row and each position
-                 (an element, a named field) a column.  A position over an enum or a boolean has a
-                 finite domain (with `null`, where it is nullable), so arms that together name all of
-                 it leave nothing out: `(A, _)` with `(B, _)` covers an `(E, integer)`.  A literal, a
-                 range and a variant whose own field is tested secure nothing.  Where a value is left
-                 out the match is `τ?` and carries the same advice, which names the value.
+               • SCALAR subject (a number, a character, a text, a boolean) — a constant takes only
+                 itself, so a value no unguarded arm takes is a STATIC ERROR as well: a boolean is
+                 covered by `true` with `false`, any other scalar needs a total final arm (`_`, a
+                 bare name).  The message names what is missing and the two ways to say that nothing
+                 is meant there: `_ => null` for an answer that may be absent, `_ => {}` for a
+                 statement.
+               • TUPLE subject — each unguarded pattern is a row and each position a column, an
+                 element of a tuple inside it and a field of a variant likewise.  A position over an
+                 enum or a boolean has a finite domain (with `null`, where it is nullable), so arms
+                 that together name all of it leave nothing out: `(A, _)` with `(B, _)` covers an
+                 `(E, integer)`.  A bare name takes every value its position can have, `x: A | B`
+                 those two; a literal and a range secure nothing.  A value left out is a STATIC
+                 ERROR that names it (`missing: (Green, false)`).
+               • plain STRUCT subject — a column for each field the arms name, read as a tuple's.  Where
+                 a value is left out the match "falls through" to null, never to a fault: it is `τ?`
+                 by the @C80 spreadsheet model ([DESIGN_DECISIONS.md @C80](../DESIGN_DECISIONS.md))
+                 and carries the `match-scalar-hole` advice, which names the value.
+               • The ABSENT value of a nullable subject is none of these: with no `null` arm and no
+                 total arm the match answers null for it and is `τ?` (`M-Absent`).
                • VECTOR subject — one slice arm is length-constrained, so it never covers every length
                  on its own; the ARMS do when, each with total element patterns and no guard, an exact
                  arm covers its length and a rest arm every length from its minimum, and no length is
@@ -398,10 +404,9 @@ test its enum and boolean fields name every value of them between them; a guarde
 > An arm whose name resolves NOWHERE is a compile error, never a skipped arm: a misspelled or
 > renamed variant would otherwise fall to `_` and answer the wildcard's value
 > (`loft-suite/rules/matching/M-Unit/a-match-arm-names-a-variant-that-exists.loft`). For a
-SCALAR subject (integer / character) coverage cannot be decided, so it is not required — a match with
-no total final arm may select nothing at runtime and then yields **null** (the @C80 model), which makes
-its result type nullable. So a `match` still never faults on a fall-through: on an enum it cannot fall
-through at all, and on a scalar it falls through to null. For a pure-enum match, nothing changes from
+SCALAR or a TUPLE subject the same promise holds: every value has an arm, or a catch-all says what the
+rest answers. Only over a plain struct may a match still select nothing, and it then yields **null**
+(the @C80 model), which makes its result type nullable. For a pure-enum match, nothing changes from
 `M-Exhaust`.
 
 ### Iterator inputs add the only new operational primitive
@@ -496,12 +501,12 @@ A cursor match is `(P-Cursor)`; a sub-rule invocation is `(P-Rule)`, held well-f
   copying lowering `LOFT_NO_GUARD_ARM=1` builds), and the guarded arms answer what the rules
   say for a scalar, text, record and `..rest` binding and over every subject of the eight-arm
   match (`loft-suite/rules/matching/M-Once/a-guarded-arm-falls-to-the-next-arm-without-a-copy.loft`).
-- **Scalar fall-through is null (`M-Total`)** — `match n { 1 => 10, 2 => 20 }` with `n = 9` is
-  `null`, and the match's type is nullable; no error, no fault — and the `match-scalar-hole`
-  advice at the match (`LOFT_NO_SCALAR_HOLE` keeps a deliberate hole quiet).
-- **A tuple's or a struct's hole is null, and named (`M-Total`)** — `match (x, y) { (A, A) => 1,
-  (B, B) => 2 }` is an `integer?` and its advice names `(A, B)`; `(A, _)`, `(B, true)` and
-  `(B, false)` name every value and answer an `integer`.
+- **A scalar needs its catch-all (`M-Total`)** — `match n { 1 => 10, 2 => 20 }` does not compile;
+  with `_ => null` it is an `integer?`.  `match b { true => 1 }` names the `false` it misses.
+- **A tuple's hole is refused by name (`M-Total`)** — `match (x, y) { (A, A) => 1, (B, B) => 2 }`
+  names `(A, B)`; `(A, _)`, `(B, true)` and `(B, false)` name every value and answer an `integer`.
+- **A struct's hole is null, and named (`M-Total`)** — `match s { S { e: A } => 1 }` is an `integer?`
+  and its advice names `S { e: B }`.
 - **Slice arms covering every length (`M-Total`)** — `match v { [] => 0, [x, ..rest] => x +
   total(rest) }` compiles with no `_`; `[x, ..rest]` alone, `[]` with `[x, y, ..rest]`, a guard on
   the rest arm or a variant element pattern does not ("a slice pattern can fail").

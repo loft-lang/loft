@@ -106,7 +106,7 @@ fn total(v: vector<integer>) -> integer {
 }
 ```
 
-**A scalar `match` with no `_` and no bare-binding arm selects nothing for a value its arms do
-not name** — the match answers null (`τ?`); a statement does nothing — and the
-`match-scalar-hole` advice says so at the match.  Add the `_` arm, or set `LOFT_NO_SCALAR_HOLE`
-for a deliberate hole.
+**Every value needs an arm, over a scalar and a tuple as over an enum.**  A number, a character or
+a text needs a `_` (or a bare name) as its last arm; a boolean needs `true` and `false`; a tuple
+needs every combination of its enums and booleans.  Where nothing is meant, write `_ => null` for an
+answer that may be absent, `_ => {}` for a statement.
