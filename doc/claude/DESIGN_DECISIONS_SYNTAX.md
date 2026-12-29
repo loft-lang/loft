@@ -108,7 +108,7 @@ letting the user's definition win would let a program silently re-point a stdlib
 **Revisit when.** No trigger recorded; the predicate follows the mangling if it ever keys on more
 than the first parameter.  Decided 2026-07-15 — [record](DESIGN_DECISIONS-history.md#c95--a-definition-a-same-named-method-would-silently-shadow-is-a-compile-error-no-silent-redefinition).
 **Catalogue:** @F2 (operators) / naming. Instances the platform rule *no runtime errors, ever* ([@C80](DESIGN_DECISIONS_FAILURE.md#c80--the-spreadsheet-fault-model-nothing-stops-a-running-calculation)) at its **compile-time valve**: what cannot work is *disallowed*, not run into a silent-wrong result. Surfaced by @C94 (adding stdlib `floor_mod` collided with an existing library helper).
-**Holds at:** `src/data.rs::add_fn`.
+**Holds at:** `src/data/functions.rs::add_fn`.
 
 ## C97 — A library's public symbols live under its module, not the global namespace (so the stdlib can grow without breaking a shipped lib)
 
@@ -120,7 +120,7 @@ published, immutable library, which absolute compatibility forbids.
 
 **Revisit when.** No trigger recorded; frozen with contract 1.  Decided 2026-07-15 — [record](DESIGN_DECISIONS-history.md#c97--a-librarys-public-symbols-live-under-its-module-not-the-global-namespace-so-the-stdlib-can-grow-without-breaking-a-shipped-lib).
 **Catalogue:** @F2 (operators) / modules + naming. A contract-1 compat decision — the precondition for a stdlib that is *both* absolute-compat *and* still growable.
-**Holds at:** `src/data.rs::add_fn`; `tests/imports.rs` `pln102_c97_library_may_define_a_stdlib_name`;
+**Holds at:** `src/data/functions.rs::add_fn`; `tests/imports.rs` `pln102_c97_library_may_define_a_stdlib_name`;
 `.github/workflows/revalidate-libs.yml`.
 
 ## C98 — `use lib;` binds only the `lib` namespace; unqualified access is an EXPLICIT `use lib::*` / `use lib::(…)`, where the imported name wins

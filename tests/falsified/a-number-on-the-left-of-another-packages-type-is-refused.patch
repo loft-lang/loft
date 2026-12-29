@@ -1,8 +1,7 @@
-diff --git a/src/data.rs b/src/data.rs
-index ce58edc311..3abadd5c7d 100644
---- a/src/data.rs
-+++ b/src/data.rs
-@@ -8561,7 +8561,8 @@ impl Data {
+diff --git a/src/data/operators.rs b/src/data/operators.rs
+--- a/src/data/operators.rs
++++ b/src/data/operators.rs
+@@ -166,7 +166,8 @@ impl Data {
              return None;
          }
          let home = self.method_family(*d);

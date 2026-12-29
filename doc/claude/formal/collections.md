@@ -104,7 +104,7 @@ asked from the `hash`, `sorted` and `index` arms of the type parser;
 `loft-suite/rules/collections/Col-Key/a-key-field-is-an-immutable-value.loft` and
 `…-a-struct-key-field-is-refused.loft`.
 
-*Anchors:* `Type::{Vector,Hash,Sorted,Index,Radix,Trie}` (src/data.rs); DATABASE.md:693,:704; spatial
+*Anchors:* `Type::{Vector,Hash,Sorted,Index,Radix,Trie}` (src/data/types.rs); DATABASE.md:693,:704; spatial
 surface loft-suite/attic/scripts/48-spatial-construct-free.loft; trie `Parts::Trie` (database/mod.rs:194) + @PLN134. **To decide when writing:** which formers
 live here vs in types.md's former list (recommend: types.md gains the one-line formers; collections.md
 owns their *operations + order*).

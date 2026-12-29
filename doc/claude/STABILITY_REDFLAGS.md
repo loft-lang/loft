@@ -503,7 +503,7 @@ bad value. They are correct stopgaps; the stable future **retires** them when A 
 | Guard | loft2 location | What it hides | Tracking |
 |---|---|---|---|
 | `free_named` OOB-refuse | `src/database/allocation.rs:191` | a wrong/stale free with an out-of-range `store_nr` — refused (release) instead of not-produced | #405 (cluster II) |
-| `["??"]` one-buffer return marker | `src/data.rs` (`Deps::pointer_marker()`) | a placeholder dep standing in for the unresolved return-ownership fact | OWNERSHIP_MODEL `"??"` row |
+| `["??"]` one-buffer return marker | `src/data/deps.rs` (`Deps::pointer_marker()`) | a placeholder dep standing in for the unresolved return-ownership fact | OWNERSHIP_MODEL `"??"` row |
 
 ---
 
@@ -512,13 +512,13 @@ bad value. They are correct stopgaps; the stable future **retires** them when A 
 **The fact:** *does this type still mention a type variable?* is ONE recursive
 question over `Type`. Three predicates answer it today, each seeing a different
 depth, and none of them recurses through the keystone that already exists —
-`Type::for_each_child` (`src/data.rs:1783`), whose own doc calls it *"the ONE place
+`Type::for_each_child` (`src/data/types.rs`), whose own doc calls it *"the ONE place
 that knows which `Type` variants carry child types … exhaustive on purpose — a new
 variant forces a decision here and every walker inherits it."*
 
 | Spelling | loft2 location | Depth it sees | Verdict when measured |
 |---|---|---|---|
-| `is_type_var_placeholder(d_nr)` | `src/data.rs:6309` | none — takes a def-nr, walks no type | the ATOM the other two are built from; correct |
+| `is_type_var_placeholder(d_nr)` | `src/data/instances.rs` | none — takes a def-nr, walks no type | the ATOM the other two are built from; correct |
 | `is_type_var_operand(tp)` | `src/parser/operators.rs:511` | `tp.base()` — peels `Optional`, stops | **correct by design, not a drift** |
 | `type_mentions_tv(t, tv_nr)` | `src/parser/mod.rs:5240` | recursive, ended `_ => false` | **the real duplicate — COLLAPSED** |
 

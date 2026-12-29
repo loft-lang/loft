@@ -9,7 +9,7 @@ This document covers how loft source code is turned into executable bytecode: th
 - [Pipeline overview](#pipeline-overview)
 - [Lexer (`src/lexer.rs`)](#lexer-srclexerrs)
 - Parser (`src/parser/`) — [COMPILER_PARSER.md](COMPILER_PARSER.md)
-- [IR — The `Value` tree (`src/data.rs`)](#ir--the-value-tree-srcdatars)
+- [IR — The `Value` tree (`src/data/value.rs`)](#ir--the-value-tree-srcdatavaluers)
 - [Type resolution (`src/typedef.rs`)](#type-resolution-srctypedefrs)
 - [Scope analysis (`src/scopes.rs`)](#scope-analysis-srcscopesrs)
 - [Operator code generation (`src/create.rs`)](#operator-code-generation-srccreaters)
@@ -216,7 +216,7 @@ The parser uses this to speculatively attempt a parse path (e.g. checking whethe
 
 ---
 
-## IR — The `Value` tree (`src/data.rs`)
+## IR — The `Value` tree (`src/data/value.rs`)
 
 The parser produces a tree of `Value` nodes that represents a function body.
 
@@ -518,7 +518,7 @@ col }`.
   caret points at the token the user actually got wrong.
 
 Fault-prone IR nodes additionally carry their position *in the tree* via
-`Value::Span(Box<(Position, Value)>)` (`src/data.rs`), wrapping the
+`Value::Span(Box<(Position, Value)>)` (`src/data/value.rs`), wrapping the
 runtime-fault-prone constructs (`/` `%`, index `[`, field `.`, `Call`/
 `CallRef`). Every second-pass / codegen walker has a one-line `Span`
 passthrough arm; sites that pattern-match a specific `Value` shape route
@@ -577,7 +577,7 @@ intentional exception is documented at its site in `fill.rs`).
 | `src/parser/collections.rs` | Iterators, `for` loops, `map`/`filter`, parallel-for, vector comprehensions |
 | `src/parser/control.rs` | Control flow: blocks and loops; its header lists the parts beside it (`if_expr`, `block_result`, the `*_return` parts, `call_forms`) |
 | `src/parser/builtins.rs` | Parallel worker parsing helpers |
-| `src/data.rs` | `Value`, `Type`, `DefType`, `Data`, `Attribute` definitions |
+| `src/data.rs`, `src/data/` | `Data`; under `data/` `Value`, `Type`, `DefType`, `Attribute` and the subjects of `Data`, one a file |
 | `src/typedef.rs` | Type resolution; `Stores` schema population |
 | `src/scopes.rs` | Scope assignment; lifetime cleanup insertion |
 | `src/variables/` | Per-function variable table (`Function`) |

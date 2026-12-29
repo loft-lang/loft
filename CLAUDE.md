@@ -160,7 +160,7 @@ src/main.rs            CLI; loads default/ then user file
 
 | Type | File | Purpose |
 |---|---|---|
-| `Value` / `Type` / `Data` | `src/data.rs` | IR node / static type / table of named defs |
+| `Value` / `Type` / `Data` | `src/data/value.rs` / `types.rs` / `src/data.rs` | IR node / static type / table of named defs |
 | `State` | `src/state/mod.rs` | bytecode stream + runtime stack |
 | `Stores` / `Store` | `src/database/mod.rs` / `src/store.rs` | all stores+schema / raw word-addressed heap |
 | `DbRef` | `src/keys.rs` | universal pointer (store_nr, rec, pos) |
