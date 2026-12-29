@@ -98,6 +98,12 @@ after the loop (loft#3002, loft#3325).
 (`y = Q { a: x.a, b: x.b };`), or make `x` before the loop when the two are meant to share it.  Closures that
 only read `x`, and sharing outside a loop, are as they were (loft#3002).
 
+**Two names cannot keep closures of one loop pass that share a value written later.**  In
+`f = fn(q) { a.n += 1; a.n + q }; g = fn(q) { a.n + q }; if i == 0 { u = g; } s = f;`, with `a` made in the loop
+and `u` and `s` before it, `u` answered with the `a` of a later pass.  It is an error now, and so is a closure
+that the function returns over a value from before the loop which another closure of the pass writes.  Give each
+a value of its own.  Closures that only read the value are right now (loft#3364, loft#3371).
+
 **A closure over a plain bind of a parameter's part keeps its own copy.**  In
 `fn view(o: Holds) -> fn() -> integer { q = o.i; fn() -> integer { q.a } }` the closure still saw what the
 caller wrote into `o.i` afterwards, where every other plain bind is a copy.  To go on reading the caller's
@@ -1083,6 +1089,15 @@ release refuses it and says so, rather than reading it wrong.
 do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A closure kept from a loop reads its own value where another closure of the pass reads it too.**  After
+`f = fn() { a.n + i }; g = fn() { a.n + 10 + i }; s = if i % 2 == 0 { f } else { g };` in a loop, `s` read a
+value that was already released, and answered with whatever took its place.  Now it keeps its own copy
+(loft#3371, loft#3364).
+
+**A struct built again in a loop may hold a closure over a value of the pass and one from before the loop.**
+`h = H { f: fn(q) { c.a += q; x.a } };` with `x` made in the loop and `c` before it stopped with "a store was
+freed twice".  The closure reads and writes `c` itself, as it does without `x` (loft#3365).
 
 **Two blocks may each declare one name and capture it.**  With a `drop` on the value,
 `if c { q = Res { id: 1 }; k = fn() -> integer { q.id }; } else { q = Res { id: 2 }; k = fn() -> integer { q.id }; }`
