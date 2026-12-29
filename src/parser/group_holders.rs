@@ -42,12 +42,24 @@ impl Parser {
         let place = through_null_arm(&self.data, coll).unspan();
         match place {
             // A pattern's payload binding, or a `&` link: the field it was bound from.
-            Value::Var(v) => match self.vars.mv_field_origin.get(v) {
-                Some((origin, parent)) if !matches!(origin.unspan(), Value::Var(_)) => {
-                    self.group_holders(origin, Some(parent))
+            Value::Var(v) => {
+                self.note_link_write(*v);
+                match self.vars.mv_field_origin.get(v) {
+                    Some((origin, parent)) if !matches!(origin.unspan(), Value::Var(_)) => {
+                        self.group_holders(origin, Some(parent))
+                    }
+                    _ => Vec::new(),
                 }
-                _ => Vec::new(),
-            },
+            }
+            Value::Call(nr, args)
+                if self.data.def(*nr).name() == "OpGetDbRef"
+                    && matches!(args.first().map(Value::unspan), Some(Value::Var(c)) if *c == self.closure_param) =>
+            {
+                if let Some(Value::Int(off)) = args.get(1).map(Value::unspan) {
+                    self.note_captured_link_write(*off);
+                }
+                Vec::new()
+            }
             Value::Block(bl) if bl.name == Self::VARIANT_FIELD => match bl.operators.as_slice() {
                 [chain] => self.getter_holders(chain),
                 _ => Vec::new(),
@@ -295,7 +307,14 @@ impl Parser {
             .flatten()
             .filter(|&h| self.vars.tp(h).is_equal(&view));
         let held = known.unwrap_or_else(|| {
-            let held = self.create_unique("held", &view);
+            // Named after its link: it fills the slot of a closure that captures the link, and a
+            // slot is matched to its local by name (`Function::holds_record_of`).
+            let name = if link == u16::MAX {
+                "held".to_string()
+            } else {
+                format!("held_{}", self.vars.name(link))
+            };
+            let held = self.create_unique(&name, &view);
             self.vars.set_type(held, view.clone());
             self.vars.set_skip_free(held);
             self.vars.set_amp_link(held);

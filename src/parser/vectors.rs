@@ -2044,6 +2044,9 @@ impl Parser {
         let held = self.held_by_captures(&ctx, outer_vars);
         let saved_held = std::mem::replace(&mut self.capture_held, held);
         self.capture_held_saved.push(saved_held);
+        let links = self.captured_links(&ctx, outer_vars, outer_context);
+        let saved_links = std::mem::replace(&mut self.capture_links, links);
+        self.capture_links_saved.push(saved_links);
         let saved_fn = std::mem::replace(&mut self.capture_fn_lambda, fn_lambdas);
         self.capture_fn_lambda_saved.push(saved_fn);
         (
@@ -2361,6 +2364,7 @@ that variable, field or element by its own name"
             self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
             self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
+            self.capture_links = self.capture_links_saved.pop().unwrap_or_default();
             self.capture_owner = outer_owner;
             self.captured_names = outer_captured;
             return Type::Unknown(0);
@@ -2576,6 +2580,7 @@ that variable, field or element by its own name"
         self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
         self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
+        self.capture_links = self.capture_links_saved.pop().unwrap_or_default();
         self.capture_owner = outer_owner;
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
@@ -2915,6 +2920,7 @@ that variable, field or element by its own name"
             self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
             self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
+            self.capture_links = self.capture_links_saved.pop().unwrap_or_default();
             self.capture_owner = outer_owner;
             self.captured_names = outer_captured;
             return Type::Unknown(0);
@@ -3141,6 +3147,7 @@ that variable, field or element by its own name"
         self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
         self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
+        self.capture_links = self.capture_links_saved.pop().unwrap_or_default();
         self.capture_owner = outer_owner;
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
@@ -3377,7 +3384,9 @@ that variable, field or element by its own name"
                             // slot's `DbRef`, so its text is read as the field's is.
                             self.store_text_link_place(v_nr)
                         } else {
-                            Value::Var(v_nr)
+                            let held = self.captured_link_fill(&cap_name).unwrap_or(v_nr);
+                            self.vars.set_captured(held);
+                            Value::Var(held)
                         }
                     })
                 });
@@ -9856,7 +9865,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let Value::Call(_, ps) = val.unspan() else {
             return None;
         };
-        let parent = self.data.def(self.data.type_def_nr(parent_tp)).known_type();
+        // A captured link's list is read from the record in its slot, whose type the read says.
+        let parent = match self.data.type_def_nr(parent_tp) {
+            u32::MAX => self.holder_type(ps.first()?)?,
+            d => self.data.def(d).known_type(),
+        };
         // @PLN25 single-payload: appending to a NESTED collection field of a `__nullable<S>`
         // element (`b.items += […]` where `b` is a nullable element) — the field-access
         // unwrap already made `ps[0]` the dense-`S` payload sub-ref and `ps[1]` its
@@ -9942,6 +9955,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if self.first_pass || vec == u16::MAX {
             return None;
         }
+        self.note_link_write(vec);
         let (origin, parent) = self.vars.mv_field_origin.get(&vec)?.clone();
         (self.origin_is_group_member(&origin, &parent)
             || self.in_group(&self.group_holders(&origin, Some(&parent))))
@@ -10012,6 +10026,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // stored the DbRef as a 4-byte int.
         let shape = in_t.base();
         let is_field = self.is_field(val);
+        let captured = self.captured_link_record(val, parent_tp);
+        let parent_tp = captured.as_ref().unwrap_or(parent_tp);
         let ed_nr = self.data.type_def_nr(in_t);
         if ed_nr == u32::MAX && self.first_pass && crate::data::Data::type_has_unresolved(in_t) {
             // loft#944 — "never resolved" is the wrong word for it in pass 1: the element

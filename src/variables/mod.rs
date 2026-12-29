@@ -2639,10 +2639,20 @@ impl Function {
         without_binding_number(self.name(var_nr))
     }
 
+    /// The own name of the `&` link whose record local `v` holds (`Parser::hold_group_record`).
+    #[must_use]
+    pub fn holds_record_of(&self, v: u16) -> Option<&str> {
+        let (link, nr) = self.label(v).strip_prefix("_held_")?.rsplit_once('_')?;
+        nr.bytes().all(|b| b.is_ascii_digit()).then_some(link)
+    }
+
     /// [`Self::written_name`], and for the result of a `par` loop the name its clause gives it:
     /// the loop's local is `_r_par1` where the author wrote `par(r = …)`.  For a message only.
     #[must_use]
     pub fn shown_name(&self, var_nr: u16) -> &str {
+        if let Some(link) = self.holds_record_of(var_nr) {
+            return without_binding_number(link);
+        }
         let name = self.written_name(var_nr);
         // Asked of the KIND: the row stands for the author's name, so it counts as named by them.
         if self

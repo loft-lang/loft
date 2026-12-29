@@ -87,9 +87,24 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
             }
             // `c = OpGetField(__vdb_N, 0, …)`: a collection local backed by a literal buffer;
             // `c = { OpDatabase(__ref_N, …); …; __ref_N }`: a record built in a work-ref.
+            // A `&` link to a member of a group reads its list from a record held for it, whose own
+            // bind names what the link is in.
+            Value::Set(h, rhs) if vars.holds_record_of(*h).is_some() && !rebound.contains(h) => {
+                let link = vars.holds_record_of(*h);
+                if let Some(c) = rebound.iter().find(|c| link == Some(vars.name(**c)))
+                    && let Some(b) = built_backing(rhs, database, data.def_nr("OpGetField"))
+                {
+                    let e = backings.entry(*c).or_default();
+                    if !e.contains(&b) {
+                        e.push(b);
+                    }
+                }
+            }
             Value::Set(c, rhs) if rebound.contains(c) => {
                 let (backing, backed) = assigned_backing(code, rhs, *c, vars, data);
-                if let Some(b) = backing {
+                if let Some(b) = backing
+                    && vars.holds_record_of(b).is_none()
+                {
                     let e = backings.entry(*c).or_default();
                     if !e.contains(&b) {
                         e.push(b);

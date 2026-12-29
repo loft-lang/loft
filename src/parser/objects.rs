@@ -1355,6 +1355,7 @@ impl Parser {
             let closure_d_nr = self.data.def(self.context).closure_record();
             let fnr = self.capture_attr(self.context, closure_d_nr, name);
             *code = self.closure_capture_read(closure_d_nr, fnr);
+            *code = self.captured_link_place(name, std::mem::replace(code, Value::Null));
             // @PLN93 (#511): a collection capture's stored attr is a `Reference` DbRef,
             // but the body must see the ORIGINAL collection type (from capture_context)
             // so `h[key]` / iteration type-check — the DbRef value read via OpGetDbRef is
@@ -1692,6 +1693,7 @@ impl Parser {
                 *code = Value::Var(v_nr);
             } else {
                 *code = self.get_field(closure_d_nr, fnr, Value::Var(self.closure_param));
+                *code = self.captured_link_place(name, std::mem::replace(code, Value::Null));
                 // A collection capture's stored attr is a `Reference` DbRef, but the body
                 // must see the original collection type (from capture_context) — the value
                 // (a 12-byte DbRef read via OpGetDbRef) is exactly what a collection var is.

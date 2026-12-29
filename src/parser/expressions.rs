@@ -7082,7 +7082,10 @@ use a separate collection or add after the loop"
                 self.vars
                     .mv_field_origin
                     .insert(var_nr, (code.clone(), parent));
+            } else {
+                self.vars.mv_field_origin.remove(&var_nr);
             }
+            self.note_link_bind(var_nr);
         }
         // The share aliases element writes and appends, but a WHOLE-VALUE write
         // (`pe = [2, 2]`) would mint a fresh store and re-point `pe` at it, leaving the

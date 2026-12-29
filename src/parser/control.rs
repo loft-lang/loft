@@ -523,8 +523,15 @@ impl Parser {
                 }
             }
         }
+        let links = self.link_binds.clone();
         let cc_ret = self.parse_block_inner(context, val, result);
         self.block_path.pop();
+        if !self.first_pass {
+            let left = std::mem::take(&mut self.link_binds);
+            self.links_left = (!self.leaves_function(val)).then_some(left);
+            self.join_link_binds(links, self.links_left.clone());
+            self.report_link_writes(self.block_path.is_empty());
+        }
         // A binding started after an earlier one ended (loft#1700) ends with this block: the
         // spelling names what it named before, so pass 2 opens every function on the same
         // variables pass 1 did.

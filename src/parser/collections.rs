@@ -1484,6 +1484,16 @@ impl Parser {
                 };
                 self.database.field_content_at(outer, *off as u16)
             }
+            // A record a lambda captured, read from its slot.
+            Value::Call(nr, args)
+                if self.data.def(*nr).name() == "OpGetDbRef"
+                    && matches!(args.first().map(Value::unspan), Some(Value::Var(c)) if *c == self.closure_param) =>
+            {
+                let Value::Int(off) = args.get(1)?.unspan() else {
+                    return None;
+                };
+                self.record_type(&self.captured_record_type(*off)?)
+            }
             // An ELEMENT of a vector — `rooms[0].items` — is a record of the vector's element
             // type; a `vector<S?>` element is the dense `S` its payload holds.
             Value::Call(nr, args)

@@ -2299,6 +2299,20 @@ pub struct Parser {
     /// The record each `&` link to a member of a linked group reads its field from
     /// ([`Parser::hold_group_record`]), by function and link.
     pub(crate) held_records: HashMap<(u32, u16), u16>,
+    /// The binds of the `&` links to collections that reach what is parsed now.
+    pub(crate) link_binds: link_records::LinkBinds,
+    /// What the block parsed last left of them; `None` where it leaves the function.
+    pub(crate) links_left: Option<link_records::LinkBinds>,
+    /// The writes through such a link, noted where its group is asked for.
+    pub(crate) link_writes: std::cell::RefCell<Vec<link_records::LinkWrite>>,
+    /// The links pass 1 saw bound again, to a list of another struct, in a loop they were not bound
+    /// in first: a bind further down may be the last one.
+    pub(crate) links_moved_in_loop: HashSet<(u32, String)>,
+    /// The struct whose list pass 1 saw each link bound to first; `u32::MAX` where it cannot say.
+    pub(crate) link_structs: HashMap<(u32, String), u32>,
+    /// The links the lambda being read captured, by name.
+    pub(crate) capture_links: HashMap<String, link_records::CapturedLink>,
+    pub(crate) capture_links_saved: Vec<HashMap<String, link_records::CapturedLink>>,
     /// `@FR-O-Detach` for a tuple — the snapshot an assignment's value must read instead of
     /// the tuple it writes (`Parser::snapshot_tuple_self_read`), run as a statement of its own
     /// ahead of the assignment by `parse_assign_op` (loft#2261).
@@ -2682,6 +2696,7 @@ mod hints;
 mod if_expr;
 mod imports;
 pub(crate) mod length_locals;
+mod link_records;
 mod link_write;
 mod list_unlink;
 mod match_arms;
@@ -3289,6 +3304,13 @@ impl Parser {
             slot_links: SlotLinks::default(),
             slot_vars: HashMap::new(),
             held_records: HashMap::new(),
+            link_binds: HashMap::new(),
+            links_left: None,
+            link_writes: std::cell::RefCell::new(Vec::new()),
+            links_moved_in_loop: HashSet::new(),
+            link_structs: HashMap::new(),
+            capture_links: HashMap::new(),
+            capture_links_saved: Vec::new(),
             tuple_self_snapshot: None,
             ncc_default_end: None,
             last_place_discharge: false,
