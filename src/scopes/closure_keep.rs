@@ -10,7 +10,7 @@ use super::backings::{call_buffer_of, is_backing_name, literal_backing_of};
 use super::drops::drop_hook;
 use super::phase::var_mentions_in;
 use super::{Scopes, call};
-use crate::data::{Block, Data, Type, Value, v_if, v_set};
+use crate::data::{Block, Data, DefType, Type, Value, v_if, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
@@ -2569,6 +2569,42 @@ pub(super) fn records_ended_by_call(
                 .filter(|&record| ends_with_call(data, function, &walk.taken, build, record))
         })
         .collect()
+}
+
+/// `(record, local)` for each enum with fields that a closure record of [`records_ended_by_call`]
+/// captures: the record is gone with the call and has no owner slot for such a local, so the frame
+/// keeps the store.  `LOFT_NO_ENUM_LENT_TO_CALL=1` lets the build take it from the local's witness.
+pub(super) fn captures_lent_to_a_call(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> Vec<(u32, u16)> {
+    if crate::env_once!(crate::keys::env_set("LOFT_NO_ENUM_LENT_TO_CALL")) {
+        return Vec::new();
+    }
+    let ended = records_ended_by_call(data, function, code);
+    if ended.is_empty() {
+        return Vec::new();
+    }
+    let mut walk = confinement_walk(data, function);
+    walk.walk(code, usize::MAX);
+    // A local first given a literal has the variant itself as its type.
+    let of_an_enum = |c: u16| match function.tp(c).base() {
+        Type::Enum(_, has_fields, _) => *has_fields,
+        Type::Reference(d, _) => data.def(*d).def_type == DefType::EnumValue,
+        _ => false,
+    };
+    let mut out = Vec::new();
+    for &(r, c) in &walk.taken {
+        if let Type::Reference(record, _) = function.tp(r).base()
+            && ended.contains(record)
+            && of_an_enum(c)
+            && !out.contains(&(*record, c))
+        {
+            out.push((*record, c));
+        }
+    }
+    out
 }
 
 /// loft#3079, `@FR-L-CapOwn` — is a [`called_argument`](ConfinementWalk::called_argument) dead before

@@ -331,6 +331,11 @@ pub(super) fn run_scan_phase(
             d_nr,
             orig_code,
         );
+    let ended = super::closure_keep::captures_lent_to_a_call(data, &function, orig_code);
+    scopes
+        .capture_build_backing
+        .stays_beside_a_leaver
+        .extend(ended);
     for a in function.arguments() {
         scopes.var_scope.insert(a, 0);
     }

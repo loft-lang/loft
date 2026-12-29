@@ -589,13 +589,18 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     // A user call whose arguments read the local makes the abandoned attempt stage it first,
     // one more `__ref_N` left declared (1a-parser.md § Rust accidents), typed as the attempt's
     // own work refs and abandoned with them.
+    // An attempt with no work ref of its own stages each such field, typed as the field is.
+    own_refs = ref_mark < vars.work_ref;
     staged = false;
     for op in ops[2..] {
-      if !staged && user_call_reads(e, op, v) {
-        if ref_mark >= vars.work_ref {
-          el::refuse(e, "a literal of a droppable rebinding a local a call in it reads (the abandoned attempt's staging)");
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      if !own_refs && user_call_reads(e, op, v) {
+        match op {
+          NdCall { def_nr: ad, args: aa } => {
+            _ = el_vars::work_ref(vars, el::def(e, ad).attributes[len(aa) - 1]!.typedef[0]);
+          },
+          _ => {}
         }
+      } else if own_refs && !staged && user_call_reads(e, op, v) {
         _ = el_vars::work_ref(vars, el_vars::tp(vars, el_vars::var(vars, "__ref_{ref_mark + 1}", el_vars::Made)));
         staged = true;
       }
