@@ -7087,7 +7087,7 @@ use a separate collection or add after the loop"
             // That is exactly what a MATERIALISED binding cannot promise — the
             // write, spelled against the field, could not follow the copy — so the two halves
             // had to land together or not at all.
-            if let Some(held) = self.hold_group_record(code, &amp_source, var_nr) {
+            if let Some(held) = self.hold_group_record(code, amp_source, var_nr) {
                 self.pending_link_slot.push(held);
             } else if let Some(parent) = self.field_read_parent_type(code) {
                 self.vars

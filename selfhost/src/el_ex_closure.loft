@@ -1490,6 +1490,11 @@ pub fn capture_record_at(e: el::El, n: ir::Node) -> integer {
       if el::def(e, gd).name != "OpGetDbRef" || len(ga) != 2 || el_ir::unspan(ga[0]!) != ir::NdVar { n: e.closure_var } {
         return -1;
       }
+      // (The slot of a captured link holds the record its list is a field of.)
+      held = el_link_records::captured_record(e, n);
+      if held != null {
+        return match held! { TyReference { n: hn } => if el::def(e, hn).def_type == el::DT_STRUCT { hn } else { -1 }, _ => -1 };
+      }
       pos = match el_ir::unspan(ga[1]!) { NdInt { n: pn } => pn, _ => -1 };
       for a in el::def(e, e.closure_rec).attributes {
         if field_position(e, e.closure_rec, a.name) == pos {

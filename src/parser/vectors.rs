@@ -1892,6 +1892,32 @@ impl Parser {
         Some((rec, fnr))
     }
 
+    /// loft#1540 — which of these captures carry a read-only value.  A name bound in the
+    /// enclosing scope answers with its own flag (a `const` parameter or local, or a view of
+    /// one, is marked value-const at its bind); a name that scope only relays answers with
+    /// what the enclosing lambda received.
+    fn const_captures(
+        &self,
+        ctx: &[(String, Type)],
+        outer_vars: &Function,
+    ) -> std::collections::HashSet<String> {
+        ctx.iter()
+            // Only a capture that SHARES the value: a scalar or `text` capture is copied or
+            // promoted to a cell, and a write to a `const` one is already refused where the
+            // closure's mutation is found (`Cannot modify const parameter 'p' from a closure`).
+            .filter(|(_, tp)| Self::names_callers_value(tp))
+            .filter(|(name, _)| {
+                let v = outer_vars.var(crate::variables::VarName::written(name));
+                if v == u16::MAX {
+                    self.capture_const.contains(name)
+                } else {
+                    outer_vars.is_value_const(v)
+                }
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     /// Install the capture scope a lambda body is parsed in, and return the enclosing one.
     ///
     /// The scope is the enclosing function's variables PLUS, when that function is itself a
@@ -2005,26 +2031,7 @@ impl Parser {
             .collect();
         let saved_own = std::mem::replace(&mut self.capture_own, owns);
         self.capture_own_saved.push(saved_own);
-        // loft#1540 — which of these captures carry a read-only value.  A name bound in the
-        // enclosing scope answers with its own flag (a `const` parameter or local, or a view of
-        // one, is marked value-const at its bind); a name that scope only relays answers with
-        // what the enclosing lambda received.
-        let consts: std::collections::HashSet<String> = ctx
-            .iter()
-            // Only a capture that SHARES the value: a scalar or `text` capture is copied or
-            // promoted to a cell, and a write to a `const` one is already refused where the
-            // closure's mutation is found (`Cannot modify const parameter 'p' from a closure`).
-            .filter(|(_, tp)| Self::names_callers_value(tp))
-            .filter(|(name, _)| {
-                let v = outer_vars.var(crate::variables::VarName::written(name));
-                if v == u16::MAX {
-                    self.capture_const.contains(name)
-                } else {
-                    outer_vars.is_value_const(v)
-                }
-            })
-            .map(|(name, _)| name.clone())
-            .collect();
+        let consts = self.const_captures(&ctx, outer_vars);
         let saved = std::mem::replace(&mut self.capture_const, consts);
         self.capture_const_saved.push(saved);
         // loft#1869 — which lambda each captured fn-ref local holds, read where the outer table is.

@@ -459,7 +459,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         held_at = el_ir::unspan(mga[0] ?? ir::NdNull);
         unwrapped = match held_at { NdBlock { block: mgb } => mgb[0].name == "ncr", _ => false };
         if el::def(e, mgd).name == "OpGetField" && len(mga) == 3 && unwrapped {
-          mpl = el_vars::create_unique(vars, "_place", el_types::base(place_type(e, vars, held_at)));
+          mpl = el_vars::create_unique(vars, "_place", held_place_type(e, vars, held_at));
           vars.compiler_named += [mpl];
           vars.field_places += [mpl];
           vars.place_setup = [el_ir::v_set(mpl, mga[0]!)];
@@ -509,7 +509,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
             // A place whose effect is not an index — a `!` unwrap (`u!.v = [9]`), a call's
             // record — keeps the binding: the holder is bound ONCE in a `__place_N` and every op
             // that rebuilds the collection addresses the field through it (Rust's F2 hoist).
-            pl = el_vars::create_unique(vars, "_place", el_types::base(place_type(e, vars, lfa[0]!)));
+            pl = el_vars::create_unique(vars, "_place", held_place_type(e, vars, lfa[0]!));
             vars.compiler_named += [pl];
             vars.field_places += [pl];
             vars.place_setup = [el_ir::v_set(pl, lfa[0]!)];
@@ -2082,6 +2082,14 @@ fn rhs_effect_free(e: el::El, n: integer) -> boolean {
     }
   }
   true
+}
+
+// The type of the variable that holds the record place `at` for one statement.  It borrows the root of
+// the place (`@FR-B-View`): with no borrow the bind would copy the record and the write land in the copy.
+fn held_place_type(e: el::El, vars: el_vars::Vars, at: ir::Node) -> ir::TypeT {
+  tp = el_types::base(place_type(e, vars, at));
+  root = place_root(e, at);
+  if len(el_types::deps(tp)) == 0 && root >= 0 { el_types::with_deps(tp, [root]) } else { tp }
 }
 
 // `Parser::parse_assign_op`'s record arm (loft#1819): the composed value

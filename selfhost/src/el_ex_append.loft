@@ -25,6 +25,7 @@ use own;
 use el_expressions;
 use el_ex_assign;
 use el_group;
+use el_link_records;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
@@ -1747,6 +1748,9 @@ fn holder_root_var(e: el::El, n: ir::Node) -> integer {
 
 // Is the record `n` a field, at any depth, of a record the closure captured (`o.b` of `o`)?
 fn in_captured_record(e: el::El, n: ir::Node) -> boolean {
+  if el_link_records::captured_record(e, n) != null {
+    return true;
+  }
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) == 3 && (el_ex_closure::capture_record_at(e, args[0]!) >= 0 || in_captured_record(e, args[0]!)),
     _ => false
