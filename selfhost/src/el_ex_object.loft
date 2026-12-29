@@ -1797,7 +1797,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
         // stay its own: held as their owner, the temporary freed them a second time where `t`
         // of `t = ((K { … }, 2), 1)` is returned (loft#3086).
         proj = scope_tuple_members::tuple_projection_of(val);
-        el_vars::set_var_type(vars, tv, if proj >= 0 { el_types::with_deps(vt, [proj / 65536]) } else { vt });
+        el_vars::set_var_type(vars, tv, if proj >= 0 { el_types::with_deps(vt, [proj / 65536]) } else { ir::TyTuple { elems: el_ex_tuple::unboxed_member_types(val, vts) } });
       }
       ops += [el_ir::v_set(tv, val)];
     }

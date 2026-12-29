@@ -214,7 +214,8 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, NdBlock { block: tgb } => tgb[0].name == "tuple_tmp", _ => false };
     rec_d = match xb { TyReference { n: rdn } => rdn, TyEnum { n: edn, is_ref: er } => if er { edn } else { -1 }, _ => -1 };
     comp_copy_ok = !el_types::type_owns(e, x.tp, []) && (rec_d < 0 || !el_types::owns_droppable(e, rec_d, []) || leases_whole_type(e, x.tp));
-    comp_place = comp_copy_ok && !(el_ir::unspan(x.code) is NdVar) && !field_member && !child_member && !local_tup_get && compound_answers_place(e, vars, x.code);
+    // (A tuple literal's own members were copied where it was built.)
+    comp_place = comp_copy_ok && !(el_ir::unspan(x.code) is NdVar) && !(el_ir::unspan(x.code) is NdTuple) && !field_member && !child_member && !local_tup_get && compound_answers_place(e, vars, x.code);
     if (!in_boxed_tail || (!(x.tp is TyOptional) && xb is TyVector)) && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
       copy_idxs += [len(items)];
       items += [x.code];
