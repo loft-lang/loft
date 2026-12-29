@@ -73,7 +73,7 @@ fn link_handover(e: el::El, vars: el_vars::Vars, vt: ir::TypeT, o: Ex) {
 }
 
 // Does a lambda written in the syntax under `n` name the local `v`?
-fn captured_in(e: el::El, vars: el_vars::Vars, n: integer, v: integer) -> boolean {
+pub fn captured_in(e: el::El, vars: el_vars::Vars, n: integer, v: integer) -> boolean {
   if e.p.nodes[n] is SLambda {
     return el_ex_place::names_one_of(e, vars, n, [v]);
   }

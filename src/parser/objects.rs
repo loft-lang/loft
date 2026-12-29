@@ -7659,6 +7659,7 @@ impl Parser {
                 let watch = match self_read_root {
                     Some((xv, off))
                         if off == crate::use_analysis::ANY_FIELD
+                            && (collection_member || crate::keys::caprebind_mint())
                             && (matches!(self.vars.tp(xv).base(), Type::Reference(d, _) if *d == td_nr)
                                 || self.is_variant_of_local(xv, td_nr)) =>
                     {

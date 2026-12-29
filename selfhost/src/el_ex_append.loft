@@ -459,7 +459,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   }
   field_snap_src = -1;
   // (…and where a closure an item calls may read the record it captured.)
-  by_value = !e.first_pass && el_ex_elsewhere::value_reaches(vars, rec, param: true) && len([for it_bv in items if calls_value(e, vars, it_bv) { 1 }]) > 0;
+  // (A lambda in an item captures it where the item is read, below.)
+  by_value = !e.first_pass && rec >= 0 && (el_ex_elsewhere::value_reaches(vars, rec, param: true) || len([for it_bc in items if el_ex_into::captured_in(e, vars, it_bc, rec) { 1 }]) > 0) && len([for it_bv in items if calls_value(e, vars, it_bv) { 1 }]) > 0;
   staged_items = !e.first_pass && (by_other || by_value || stages_items(e, vars, rec, place, inner, items));
   // The first pass makes each item through the record (`OpNewRecord`), scalars too: what
   // `child_allocs` counts there.
@@ -1954,9 +1955,10 @@ pub fn keyed_subscript_write(e: el::El, vars: el_vars::Vars, gs: ir::Node, x_in:
 // port: is_closure_value — is one of `args` a function value that may carry captures: a local or
 // parameter of a function type, or a lambda written here?
 fn hands_a_closure(e: el::El, vars: el_vars::Vars, args: vector<integer>) -> boolean {
-  for a in args {
+  for h in args {
+    a = match e.p.nodes[h] { SArg { e: value } => value, _ => h };
     match e.p.nodes[a] {
-      SLambda { at: _ } => { return true; },
+      SLambda => { return true; },
       SName { name, member } => {
         v = if member == "" { el_vars::var(vars, name) } else { -1 };
         if v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyFunction {
@@ -1981,8 +1983,10 @@ fn is_value_callee(e: el::El, vars: el_vars::Vars, f: integer?) -> boolean {
 }
 
 // Does the syntax under `n` call a function value, or hand one to a call, which may call it?
+// (Not in a lambda written there: what its body calls runs when the lambda does.)
 pub fn calls_value(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   match e.p.nodes[n] {
+    SLambda => { return false; },
     SCall { f, args } => if is_value_callee(e, vars, f) || hands_a_closure(e, vars, args) { return true; },
     _ => {}
   }
@@ -2065,7 +2069,8 @@ fn may_write_param(d: ir::Definition, nr: integer) -> boolean {
 // Does `n` name the place `place`, whose root is the local `name`: the place itself anywhere in it,
 // or — where `n` is what a call is given (`given`) — the place or a prefix of it?
 fn names_place(e: el::El, vars: el_vars::Vars, n: integer, name: text, place: ir::Node, given: boolean) -> boolean {
-  if !el_ex_into::syntax_names(e, n, name) {
+  // (A lambda's body is no part of the value: building the lambda reads the root, not the place.)
+  if e.p.nodes[n] is SLambda || !el_ex_into::syntax_names(e, n, name) {
     return false;
   }
   if member_chain(e, n) {
@@ -2084,6 +2089,9 @@ fn names_place(e: el::El, vars: el_vars::Vars, n: integer, name: text, place: ir
 // Is a call under `n` given a record that holds the place `place` (`hc(q)` for `q.o`)?  The callee
 // reads the place through it, which no snapshot can redirect (`gives_holder_to_a_call`).
 fn gives_holder(e: el::El, vars: el_vars::Vars, n: integer, name: text, place: ir::Node) -> boolean {
+  if e.p.nodes[n] is SLambda {
+    return false;
+  }
   handed: vector<integer> = match e.p.nodes[n] {
     SCall { args } => args,
     SMember { e: recv, args, call } => if call { if recv == null { args } else { [recv!] + args } } else { [] },
@@ -2131,6 +2139,7 @@ fn stages_items(e: el::El, vars: el_vars::Vars, root: integer, place: ir::Node, 
 // operators that format are not `#pure`.
 fn gives_to_a_writer(e: el::El, vars: el_vars::Vars, n: integer, name: text, place: ir::Node) -> boolean {
   match e.p.nodes[n] {
+    SLambda => { return false; },
     SCall { f, args } => {
       fname = if f == null { "" } else { match e.p.nodes[f!] { SName { name: fn0, member } => if member == "" { fn0 } else { "" }, _ => "" } };
       callee = if fname != "" { el::def_nr(e, "n_{fname}") } else { -1 };
