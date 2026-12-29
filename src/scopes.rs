@@ -150,6 +150,7 @@ mod phase;
 pub(crate) mod places;
 mod rebound_captures;
 mod record_presence;
+mod replaced_builds;
 mod reshape_refusals;
 mod returns;
 mod scan;
@@ -1104,6 +1105,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);
         tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
         delivery::release_displaced(d_nr, &mut orig_code, &orig_vars, data);
+        replaced_builds::let_go_where_kept(&mut orig_code, &orig_vars, data);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);
         // Phase 1: the normal scan → apply → set-scope pass.
         let (written_out, mut late) = run_scan_phase(

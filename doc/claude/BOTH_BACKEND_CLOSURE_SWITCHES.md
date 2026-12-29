@@ -251,3 +251,10 @@ written in a loop to the record local it is built in where a call makes another 
 pass then frees it while `a`, from outside the loop, still calls it.  With it off the closure is its name's from the
 build on, as a call's answer is.  Guard:
 `L-CapOwn/a-closure-written-in-a-loop-moves-to-the-closure-made-over-it.loft`.
+
+**`LOFT_NO_REPLACED_BUILD_LET_GO=1`** (`@FR-L-CapOwn`, `@FR-H-FreeTwice`, before the scope pass, BOTH backends) keeps
+the record local of a closure that a call's closure replaces on some paths (`f = fn() { r.a }; if c { f = made(2); }`)
+on the paths that leave `f` as it was (`src/scopes/replaced_builds.rs`).  Both then release the closure, or the function
+releases what it answered.  Guards:
+`L-CapOwn/2929y-a-closure-a-call-replaces-on-some-paths-is-the-names-on-the-others.loft`,
+`H-Drop/2929b-the-hook-of-what-a-replaced-closure-captured-runs-once.loft`.
