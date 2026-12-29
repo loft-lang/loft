@@ -72,6 +72,19 @@ fn link_handover(e: el::El, vars: el_vars::Vars, vt: ir::TypeT, o: Ex) {
   }
 }
 
+// Does a lambda written in the syntax under `n` name the local `v`?
+fn captured_in(e: el::El, vars: el_vars::Vars, n: integer, v: integer) -> boolean {
+  if e.p.nodes[n] is SLambda {
+    return el_ex_place::names_one_of(e, vars, n, [v]);
+  }
+  for c in el_length::children(e, n) {
+    if captured_in(e, vars, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
 #long "inherited"
 pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex {
   if el_trace::on() {
@@ -451,7 +464,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
           a = attr_nr(el::def(e, d), fname);
           if a >= 0 && fe != null {
             at = el_types::base(el::def(e, d).attributes[a]!.typedef[0]);
-            if (at is TyVector || keyed_kind(at)) && el_ex_place::names_one_of(e, vars, fe!, watch) {
+            // (`arm_capture_watch`, `@FR-L-CapRebind`: any other field is read before the re-init, but
+            // a lambda in it that captures the local holds the old record on.)
+            if if at is TyVector || keyed_kind(at) { el_ex_place::names_one_of(e, vars, fe!, watch) } else { captured_in(e, vars, fe!, v) } {
               if e.first_pass {
                 p1_watch_hit = true;
               } else {

@@ -3,7 +3,7 @@
 
 use super::{
     AmpHead, DefType, HashSet, IntegerSpec, Level, LexItem, LexResult, Mode, OUTPUT_DEFAULT,
-    OutputState, Parser, Position, SKIP_TOKEN, SKIP_WIDTH, ToString, Type, Value,
+    OutputState, Parser, Position, RebuildWatch, SKIP_TOKEN, SKIP_WIDTH, ToString, Type, Value,
     diagnostic_format, to_default, v_block, v_if, v_set,
 };
 
@@ -7652,11 +7652,13 @@ impl Parser {
                 // — is written through its field after the re-init, so the #330 hoist below
                 // cannot reach it: watch for the author naming the local, or a view of it,
                 // inside it (see `Parser::rebuild_watch`).
+                // Any other member runs before the re-init, so it reads the old record; but a
+                // lambda in it that captures the local holds that record on, and `@FR-L-CapRebind`
+                // moves the local to a fresh store instead of refilling the one it holds.
+                let collection_member = primed && crate::parser::vectors::is_collection(&td_base);
                 let watch = match self_read_root {
                     Some((xv, off))
-                        if primed
-                            && off == crate::use_analysis::ANY_FIELD
-                            && crate::parser::vectors::is_collection(&td_base)
+                        if off == crate::use_analysis::ANY_FIELD
                             && (matches!(self.vars.tp(xv).base(), Type::Reference(d, _) if *d == td_nr)
                                 || self.is_variant_of_local(xv, td_nr)) =>
                     {
@@ -7664,7 +7666,13 @@ impl Parser {
                     }
                     _ => None,
                 };
-                let outer_watch = watch.map(|xv| self.arm_rebuild_watch(xv));
+                let outer_watch = watch.map(|xv| {
+                    if collection_member {
+                        self.arm_rebuild_watch(xv)
+                    } else {
+                        self.arm_capture_watch(xv)
+                    }
+                });
                 let value_pos = *self.lexer.peek_pos();
                 // An enum field primed above was zeroed: the variant literal built in it
                 // needs no reset (`variant_place_reset`).
@@ -8519,11 +8527,29 @@ impl Parser {
     /// every variable viewing its store — the set `reads_place` asks of a staged field, so the
     /// two roads agree on what reads the destination (`@FR-R-InPlaceLiteral`).  Answers the
     /// outer watch, which the caller puts back.
-    fn arm_rebuild_watch(&mut self, dest: u16) -> ((u32, Vec<u16>), bool) {
-        let mut watch: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
-        watch.push(dest);
+    fn arm_rebuild_watch(&mut self, dest: u16) -> (RebuildWatch, bool) {
+        let mut vars: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
+        vars.push(dest);
+        let watch = RebuildWatch {
+            context: self.context,
+            vars,
+            captures_only: false,
+        };
         (
-            std::mem::replace(&mut self.rebuild_watch, (self.context, watch)),
+            std::mem::replace(&mut self.rebuild_watch, watch),
+            std::mem::replace(&mut self.rebuild_watch_hit, false),
+        )
+    }
+
+    /// [`Self::arm_rebuild_watch`] for a member that only a lambda capturing `dest` declines.
+    fn arm_capture_watch(&mut self, dest: u16) -> (RebuildWatch, bool) {
+        let watch = RebuildWatch {
+            context: self.context,
+            vars: vec![dest],
+            captures_only: true,
+        };
+        (
+            std::mem::replace(&mut self.rebuild_watch, watch),
             std::mem::replace(&mut self.rebuild_watch_hit, false),
         )
     }

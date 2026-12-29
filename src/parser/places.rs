@@ -65,8 +65,9 @@ impl Parser {
     /// `@FR-E-Asgn` — the variable `vnr` of the function being read is named: where it is one a
     /// literal is being rebuilt into, the literal is built apart (`Parser::rebuild_watch`).
     /// A lambda that captures it reads it whenever it runs, so building its record is a read.
-    pub(super) fn note_watched_read(&mut self, vnr: u16) {
-        if self.rebuild_watch.0 == self.context && self.rebuild_watch.1.contains(&vnr) {
+    pub(super) fn note_watched_read(&mut self, vnr: u16, captured: bool) {
+        let w = &self.rebuild_watch;
+        if w.context == self.context && (captured || !w.captures_only) && w.vars.contains(&vnr) {
             self.rebuild_watch_hit = true;
         }
     }
@@ -84,7 +85,7 @@ impl Parser {
                 reads.push(vnr);
             }
             self.vars.in_use(vnr, true);
-            self.note_watched_read(vnr);
+            self.note_watched_read(vnr, false);
         } else if self.vars.uses(vnr) > 0 {
             self.vars.in_use(vnr, false);
         }

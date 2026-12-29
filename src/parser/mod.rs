@@ -366,6 +366,17 @@ pub(crate) struct RangeCursorSpec {
     pub(crate) whole_enum: Option<(String, Type, bool)>,
 }
 
+/// `Parser::rebuild_watch`: the variables whose old value a member of a literal must not read once
+/// the literal is written over it.
+#[derive(Default)]
+pub(crate) struct RebuildWatch {
+    /// The function these are variables of: a lambda in the member numbers its own from 0 again.
+    pub(crate) context: u32,
+    pub(crate) vars: Vec<u16>,
+    /// Only a lambda that captures one counts: the member itself is read before the write.
+    pub(crate) captures_only: bool,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Parser {
     pub todo_files: Vec<(String, u16)>,
@@ -503,9 +514,8 @@ pub struct Parser {
     /// right-hand side is computed before the store; `@FR-R-InPlaceLiteral`: a field may read
     /// the old value through a view of the same place).  `var_usages` sets
     /// [`Self::rebuild_watch_hit`] when the author names one, and the literal is then built
-    /// apart and bound instead.  Armed by `Parser::arm_rebuild_watch`, with the function whose
-    /// variables these are: a lambda in the member numbers its own from 0 again.
-    pub(crate) rebuild_watch: (u32, Vec<u16>),
+    /// apart and bound instead.  Armed by `Parser::arm_rebuild_watch`.
+    pub(crate) rebuild_watch: RebuildWatch,
     pub(crate) rebuild_watch_hit: bool,
     /// True while parsing the LHS of a tuple destructuring — `(a, b) = expr`.
     /// The names there are BINDINGS, exactly like the `x` in `x = expr`, so a
@@ -2836,7 +2846,7 @@ impl Parser {
             inplace_hint_declined: false,
             inplace_place_declined: false,
             fresh_enum_field: false,
-            rebuild_watch: (u32::MAX, Vec::new()),
+            rebuild_watch: RebuildWatch::default(),
             rebuild_watch_hit: false,
             in_tuple_lhs: false,
             preset_rhs: None,

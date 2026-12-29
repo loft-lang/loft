@@ -3319,7 +3319,7 @@ that variable, field or element by its own name"
                     Type::Enum(syn, true, _) if inline_copy => Some(*syn),
                     _ => None,
                 };
-                self.note_watched_read(v_nr);
+                self.note_watched_read(v_nr, true);
                 if v_nr != u16::MAX && !inline_copy {
                     captured_var_nrs.push(v_nr);
                     *self
