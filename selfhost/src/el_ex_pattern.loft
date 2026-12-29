@@ -1968,7 +1968,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
     // (Under a keyed expectation the block arm's literal is built as the collection, `arm_expect`.)
     bkn = vars.expect_node;
     bkt = vars.expect;
-    if keyed_kind(el_types::base(vars.arm_expect)) || el_types::base(vars.arm_expect) is TyFunction || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 {
+    if keyed_kind(el_types::base(vars.arm_expect)) || el_types::base(vars.arm_expect) is TyFunction || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 || is_nullable_wrapper(e, vars.arm_expect) {
       el_ex_if::arm_expect(e, vars, body, vars.arm_expect);
     }
     b = el_ex_assign::parse_block(e, vars, body, "match_arm", expected);

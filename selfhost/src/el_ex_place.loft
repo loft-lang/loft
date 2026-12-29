@@ -973,7 +973,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       return ex(ncopy, ir::TyVoid);
     }
+    kept_node = vars.expect_node;
+    kept_tp = ex(ir::NdNull, vars.expect);
+    el_ex_if::arm_expect(e, vars, rhs, p.tp);
     x = el_ex_assign::expression(e, vars, rhs);
+    vars.expect_node = kept_node;
+    vars.expect = kept_tp.tp;
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }

@@ -44,6 +44,7 @@ use el_ex_closure;
 use el_ex_name;
 use el_ex_bind;
 use el_ex_into;
+use el_ex_if;
 use diagnostics;
 use opt_lease;
 use el_ex_text_return;
@@ -113,6 +114,11 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // own items are dense, and `vector<τ>` is no `vector<τ?>`, `@FR-N-Shape`.)
     opt_vec_want = n#index < len(want_elems) && (e.p.nodes[n] is SVecLit) && match el_types::base(want_elems[n#index]!) { TyVector { inner: ovi } => ovi is TyOptional, _ => false };
     if n#index < len(want_elems) && (keyed_kind(el_types::base(want_elems[n#index]!)) || opt_vec_want || el_ex_format::interpolation_target(e, want_elems[n#index]!) >= 0) {
+      vars.expect_node = n;
+      vars.expect = want_elems[n#index]!;
+    }
+    // (A member whose slot is tagged is handed to the arms of a choice, `arm_expect`.)
+    if n#index < len(want_elems) && is_nullable_wrapper(e, want_elems[n#index]!) && el_ex_if::takes_slot(e, n) {
       vars.expect_node = n;
       vars.expect = want_elems[n#index]!;
     }
