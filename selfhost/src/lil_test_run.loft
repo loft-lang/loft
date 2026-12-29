@@ -61,6 +61,8 @@ use lil_components;
 use lil_test_leaks;
 use script;
 use diagnostics;
+use frame;
+use ir_pass_tree;
 use diagnostics_text;
 use lil_fault;
 use lex_syntax_diag;
@@ -687,6 +689,13 @@ pub fn compile_bundle_with_placed(
           rep.stop_reason = "unpassed: {pr[0] ?? ""}";
           return null;
         }
+        most = frame::most();
+        for d in b.data.definitions {
+          if d#index >= upto && ir_pass_tree::has_body(d) && frame::needed(d.variables) > most {
+            frame_refused(e.diags, b, d#index);
+            break;
+          }
+        }
         store_records::observe(b, upto);
         sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
         sandbox_told(rep, sb_res);
@@ -779,6 +788,12 @@ pub fn compile_bundle(base: ir::Bundle, std: ir::Bundle, f: text, raw_src: text,
   compile_bundle_with_diags(base, std, f, raw_src, ann, lil_test_ann::parse_selector(f), cli_libs, cli_project, no_warn, deny_warn, bases, rep)
 }
 
+// @C149 — definition `d` needs a larger frame than there is.
+fn frame_refused(out: diagnostics::Diagnostics, b: ir::Bundle, d: integer) {
+  def = b.data.definitions[d]!;
+  diagnostics::add_at(out, diagnostics::DG_ERROR, frame::refusal(display_cov_fn_name(def.name)), def.position.file, def.position.line, def.position.pos);
+}
+
 // Compile `f` and install its bytecode + pure-Loft tables onto `img`.
 fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, src: text, ann: lil_test_ann::Annotations, sel: lil_test_ann::Selector, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, bases: &vector<TestBaseSlot>, rep: FileReport) -> ir::Bundle? {
   compiled = compile_bundle_with_diags(base, std, f, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep);
@@ -788,6 +803,13 @@ fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, s
   b = compiled!;
   nats = native_table::of(b);
   st = bgen_image::stream(b, nats);
+  if st.too_large >= 0 {
+    over = diagnostics::new_diagnostics();
+    frame_refused(over, b, st.too_large);
+    rep.stop_code = 3;
+    if rep.as_program { rep.found += diagnostics::by_walk(over); } else { rep.stop_reason = diagnostics::compact_lines(over).join("\n"); }
+    return null;
+  }
   if st.why != "" {
     rep.stop_code = 3;
     rep.stop_reason = "stopped: not carried by the bytecode writer in loft: {st.why}";
@@ -1256,6 +1278,13 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   }
   crt::test_arm(true);
   crt::strict_reset();
+  if img.main < 0 {
+    code = run_its_functions(b, img, ann, lil_fault::program_root(canonical_path(prog_path)));
+    crt::test_arm(false);
+    crt::set_store_limit(0);
+    crt::leave_source_dir();
+    return code;
+  }
   s = state::new_state(img, 1 << 16);
   s.log_faults = true;
   crt::program_run(true);
@@ -1324,6 +1353,39 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   }
   // (`@C66`: what a production run went on past is in its log.)
   if went_on { 1 } else { 0 }
+}
+
+// `@FR-F-Test` — a file without `main` runs its functions that take nothing, its `#test` ones alone when
+// it has any, each on stores of its own: one that stops is told and the next still runs.  The code
+// is 1 when one failed, or what `exit` was given.
+fn run_its_functions(b: ir::Bundle, img: ir::RunImage, ann: lil_test_ann::Annotations, root: text) -> integer {
+  failed = 0;
+  for d in discover_tests(b, false, lil_test_ann::Selector { path: "", has_filter: false, names: [] }) {
+    name = b.data.definitions[d]!.name[2..];
+    crt::strict_reset();
+    s = state::new_state(img, 1 << 16);
+    s.log_faults = true;
+    mark = crt::serial_now();
+    ok = fill_run::run_def(b, img, s, d) && s.fault == "";
+    fault = s.fault;
+    lil_fault::logged(s, b.data.definitions);
+    shown = if ok || fault.starts_with("not carried") { "" } else { lil_fault::shown(s, b.data.definitions, root) };
+    crt::release_stores_since(mark);
+    s.free_state();
+    if fault.starts_with("exit(") {
+      return (fault[5..fault.size() - 1] as integer ?? 1) & 255;
+    }
+    want = lil_test_ann::should_fail(ann, name);
+    if ok && want {
+      eprintln("FAIL {name} (expected to fail)");
+      failed += 1;
+    } else if !ok && !(want && lil_test_ann::matches_expect_fail(ann, name, fault)) {
+      if shown != "" { eprint(shown); } else { eprintln("stopped: {fault}"); }
+      eprintln("FAIL {name}");
+      failed += 1;
+    }
+  }
+  if failed > 0 { 1 } else { 0 }
 }
 
 // A program compiled from `texts`, which hold its own file first, to go on running open (`lil_reload`).
@@ -1561,6 +1623,23 @@ pub fn cap_test_memory() {
   }
 }
 
+// Why nothing of `inputs` can be run, told: 2 for a path that is not there, 1 where no program is
+// found, 0 when there is something in `specs`.
+pub fn nothing_to_test(inputs: vector<text>, specs: vector<text>) -> integer {
+  for inp in inputs {
+    p = lil_test_ann::parse_selector(inp).path;
+    if !exists(p) {
+      eprintln("loft: --tests path '{p}' does not exist");
+      return 2;
+    }
+  }
+  if len(specs) == 0 {
+    eprintln("loft: no .loft files found in '{if len(inputs) == 0 { "." } else { inputs.join("', '") }}'");
+    return 1;
+  }
+  0
+}
+
 pub fn collect_test_specs(inputs: vector<text>) -> vector<text> {
   eff = if len(inputs) == 0 { ["."] } else { inputs };
   out: vector<text> = [];
@@ -1641,9 +1720,9 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
 pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean, cli_mode: boolean) -> integer {
   cap_test_memory();
   specs = collect_test_specs(inputs);
-  if len(specs) == 0 {
-    eprintln("loft: no test files found");
-    return 1;
+  missed = nothing_to_test(inputs, specs);
+  if missed != 0 {
+    return missed;
   }
   bases: vector<TestBaseSlot> = [];
   cov_map: vector<CovEntry> = [];

@@ -680,6 +680,13 @@ written by hand in `src-ledger-judged.tsv`; `probes/src_tests.py --ledger` makes
 - **The other way round**: what the Rust does and no test in `src/` guards has no row.  Hold the commands, the
   options, the `LOFT_*` switches, the diagnostics and the keys of `loft.toml` of the Rust against the port's,
   and add what is missing to the Part where it belongs.
+  **Held side by side** (2026-12-29): every command and option of `--help` is there, and no diagnostic code or
+  manifest key is missing but `[placement]` (Part 5, 3) and `wasm-bridge`.  Found by running both, and cured:
+  the frame cap of 64 KiB (@C149; the port gave a wrong answer past it), a file without `main` on the
+  interpreter, the line about a pin that is behind, and the words and exit codes for a test path, a project
+  directory and a `--path` that are not there (`selfhost/tests/cli_outcomes_test.loft`).  Left: `--native`
+  does not count the values that wait in nested calls for the frame cap, where the C compiler lays out its
+  own frame; the switches of row 33 (Part 8).
 
 Then bring the counts and the "not ported" sentences of [README.md](README.md) in line with it, and likewise
 the rows of [test-ledger-tests.tsv](test-ledger-tests.tsv) that are not closed.  `loft --check` and reading

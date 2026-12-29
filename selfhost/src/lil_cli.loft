@@ -34,6 +34,7 @@ use lil_fmt;
 use lil_fix;
 use lil_intel;
 use lil_compat_cmd;
+use lil_help;
 use lil_project;
 use lil_new;
 use lil_doc;
@@ -117,8 +118,8 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   if path_given {
     def_dir = "{path_dir}/default";
     if !exists("{def_dir}/01_code.loft") {
-      eprintln("loft: cannot read standard library from `{def_dir}`");
-      err_code = 2;
+      eprintln("loft: cannot load standard library from `{def_dir}`\n  the `default/` library directory was not found under the compiler path.\n  Pass `--path <dir>` pointing at the directory that contains `default/`,\n  or run `loft` from an installed location where the standard library is bundled.");
+      err_code = 1;
       return null;
     }
     why = "";
@@ -186,74 +187,6 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   }
   err_code = 0;
   fresh
-}
-
-pub fn print_help() {
-  println("usage: loft [options] <file.loft> [args...]");
-  println("       loft <subcommand> [options]");
-  println("");
-  println("Execution & compilation:");
-  println("  <file.loft> [args...]       Compile to native C (or interpret if no C compiler) and run");
-  println("  --native, --native-c        Compile via the C backend and run");
-  println("  --interpret, --bytecode     Run on the bytecode interpreter");
-  println("  --ship                      Optimised release build (-O3)");
-  println("  --native-debug              Debug native build (-O0 -g)");
-  println("  --production                Production logging mode (LOFT_PRODUCTION=1)");
-  println("  --out <dir>                 Write compiled binary into <dir> without running");
-  println("  --check                     Parse, typecheck, and scope-check only (prints `ok`)");
-  println("  --script                    Force beginner script desugaring");
-  println("  --width <32|64>             Select integer/float default width regime");
-  println("  --timeout <secs>            Execution / compile watchdog timeout in seconds");
-  println("  --path <dir>                Directory containing `default/` standard library");
-  println("  --project <dir>             Project root directory");
-  println("  --lib <dir>                 Add an explicit library search directory");
-  println("");
-  println("Diagnostics & emission:");
-  println("  --no-warnings               Suppress compiler warnings");
-  println("  --deny-warnings             Treat compiler warnings as errors (exit 4)");
-  println("  --errors=<compact|pretty>   Select diagnostic formatting");
-  println("  --explain                   Show fix hints beneath diagnostics");
-  println("  --report-copies             Report unbound structure copies");
-  println("  --dev-soft-halt             Log development faults and continue");
-  println("  --log-conf <path>           Runtime log configuration path");
-  println("  --generate-log-config [f]   Write default runtime log config");
-  println("  --native-emit [out.c]       Write generated C source (default `.loft/<stem>.c`)");
-  println("  --emit-c <out.c>            Write generated C source and exit");
-  println("  --emit-c-lines              Emit `#line` directives with `--emit-c`");
-  println("  --emit-c-bodies <out.c>     Write compiled stdlib C bodies");
-  println("  --emit-image <out.store>    Write closed IR program image and exit");
-  println("  --emit-run-image <out.store> Write bytecode run image and exit");
-  println("  --dump                      Dump bytecode disassembly to stderr");
-  println("");
-  println("Subcommands:");
-  println("  test [target] [--native] [--deps[=direct|=transitive]] [--skip=a,b] [--strict-deps]");
-  println("  check [file.loft | target...]");
-  println("  build [target...] [entry.loft]");
-  println("  sandbox-check <file.loft>");
-  println("  introspect [--show-bytecode] [--show-slots] [--show-types] [--show-ownership] [--json] <file.loft>");
-  println("  fmt [--check | --write] <file.loft | dir | ->...");
-  println("  symbols <file.loft> [--json]");
-  println("  def <name> [file.loft] [--json]");
-  println("  hover <file.loft> <line> <col> [--json]");
-  println("  refs <name> [root] [--json]");
-  println("  lsp                         Answer an editor on standard input (Language Server Protocol)");
-  println("  dap                         Answer an editor's debugger on standard input (Debug Adapter Protocol)");
-  println("  tag <@TAG> [--json]");
-  println("  api [library]               List libraries or show public API surface");
-  println("  api-surface <file.loft> [--json]");
-  println("  layout <accept|check> <file.loft>");
-  println("  layout upgrade <file.loft> <store>…");
-  println("  targets [target]            Show per-target builtin availability");
-  println("  new <name> [--native] [--chunk]");
-  println("  cache <status|prune [--all]|warm>");
-  println("  develop [--done] <name> [--path <dir>]");
-  println("  verify-self                 Check this installation against the manifest it came with");
-  println("  self-update [--dry-run]     Replace this installation by a newer release, when there is one");
-  println("  self-update --from <dir> [--force]");
-  println("                              Install a release bundle you unpacked, without a network");
-  println("  doc [path] [-o <dir>]");
-  println("  -V, --version               Print version and native C toolchain");
-  println("  -h, --help                  Print this help text");
 }
 
 fn legacy_fail(why: vector<text>) -> integer {
@@ -446,7 +379,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return 0;
     }
     if a == "--help" || a == "-h" || a == "-?" {
-      print_help();
+      lil_help::print_help();
       return 0;
     }
     if a == "--migrate-long" {
@@ -467,6 +400,10 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
         return 2;
       }
       project_dir = raw_args[i]!;
+      if !is_dir(project_dir) {
+        eprintln("loft: cannot change to the project directory {project_dir}: it is no directory");
+        return 1;
+      }
       i += 1;
     } else if a == "--lib" {
       if i >= len(raw_args) {
@@ -1102,7 +1039,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       if std == null { return std_rc; }
       return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), true, lib_dirs, project_dir);
     }
-    print_help();
+    lil_help::print_help();
     return 0;
   }
 

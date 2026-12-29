@@ -523,9 +523,9 @@ pub fn run_cli_tests(
 ) -> integer {
   lil_test_run::cap_test_memory();
   specs = lil_test_run::collect_test_specs(inputs);
-  if len(specs) == 0 {
-    eprintln("loft: no test files found");
-    return 1;
+  missed = lil_test_run::nothing_to_test(inputs, specs);
+  if missed != 0 {
+    return missed;
   }
   exe = lil_per_file::self_exe_path();
   tmp_root = scratch::place("armed");

@@ -149,6 +149,8 @@ selfhost_files! {
     the_selfhost_windows_hazards_tests_pass => "windows_hazards_test.loft",
     the_selfhost_written_c_tests_pass => "written_c_test.loft",
     the_selfhost_places_tests_pass => "places_test.loft",
+    the_selfhost_help_tests_pass => "help_test.loft",
+    the_selfhost_cli_outcomes_tests_pass => "cli_outcomes_test.loft",
     the_selfhost_host_paths_tests_pass => "host_paths_test.loft",
     the_selfhost_bash_tests_pass => "bash_test.loft",
     the_selfhost_own_code_advice_tests_pass => "own_code_advice_test.loft",

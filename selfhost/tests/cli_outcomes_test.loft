@@ -1,0 +1,186 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What the command line answers where nothing can be run (@F55): the words and the exit code of a
+// path that is not there, a directory without programs, a file that only declares things — and the
+// line about a pin that is behind, by the loft this test runs on.
+//
+// CHANNEL: the output and the exit code of the command.
+use process;
+
+struct Said { out: text, code: integer }
+
+fn room(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-outcomes-{name}-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn done(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// (Without the directory a driver handed THIS program: the one `loft` compiles reads its files beside itself.)
+fn loft(flag: text, words: vector<text>, set: text = "LOFT_OUTCOMES=1", home: text = "") -> Said {
+  at = if home == "" { "LOFT_OUTCOMES_HOME=" } else { "LOFT_HOME={home}" };
+  c: process::Command = if flag == "" {
+    "env -u LOFT_SOURCE_DIR {process::args([set, at])} {process::path(beside())} {process::args(words)}"
+  } else {
+    "env -u LOFT_SOURCE_DIR {process::args([set, at])} {process::path(beside())} {process::flag(flag)} {process::args(words)}"
+  };
+  r = c.run(timeout: 60000);
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+fn holds(s: Said, code: integer, part: text) {
+  assert(s.code == code && s.out.contains(part), "{code} with `{part}`: [{s.code}] {s.out}");
+}
+
+// `@FR-F-Test`: the functions that take nothing run, each for itself, or the `#test` ones alone.
+// @falsified-at: 8c8904d6f — loft in loft ran the last definition there was and stopped with 3.
+#test
+fn test_a_file_without_main_runs_its_functions() {
+  d = room("declares");
+  all = "pub fn helper(n: integer) -> integer {{ n }}\nfn one() {{ println(\"one\"); }}\nfn two() {{ assert(helper(1) == 2, \"not two\"); }}\nfn three() {{ println(\"three\"); }}\n";
+  _ = file("{d}/a.loft").write(all);
+  _ = file("{d}/b.loft").write("{all}#test\nfn alone() {{ println(\"alone\"); }}\n");
+  _ = file("{d}/c.loft").write("pub fn helper(n: integer) -> integer {{ n }}\n");
+  _ = file("{d}/e.loft").write("fn one() {{ exit(7); }}\nfn two() {{ println(\"two\"); }}\n");
+  s = loft("--interpret", ["{d}/a.loft"]);
+  holds(s, 1, "not two");
+  assert(s.out.contains("one\n") && s.out.contains("three\n") && s.out.contains("FAIL two") && !s.out.contains("FAIL one"), s.out);
+  s = loft("--interpret", ["{d}/b.loft"]);
+  holds(s, 0, "alone");
+  assert(!s.out.contains("one\nt") && !s.out.contains("three"), s.out);
+  s = loft("--interpret", ["{d}/c.loft"]);
+  assert(s.code == 0 && s.out == "", "[{s.code}] {s.out}");
+  s = loft("--interpret", ["{d}/e.loft"]);
+  assert(s.code == 7 && !s.out.contains("two"), "[{s.code}] {s.out}");
+  done(d);
+}
+
+// @falsified-at: 8c8904d6f — loft in loft counted a missing path as a test that failed.
+#test
+fn test_a_missing_test_path_is_said_and_no_test_result() {
+  d = room("tests");
+  _ = mkdir_all("{d}/empty");
+  s = loft("--tests", ["{d}/none"]);
+  holds(s, 2, "path '{d}/none' does not exist");
+  assert(!s.out.contains("test result") && !s.out.contains("FAIL"), s.out);
+  holds(loft("--tests", ["{d}/empty"]), 1, "no .loft files found in '{d}/empty'");
+  done(d);
+}
+
+// @falsified-at: 8c8904d6f — loft in loft ran the program as if no project was named, with 0.
+#test
+fn test_a_project_directory_that_is_not_there_stops_the_run() {
+  d = room("project");
+  _ = file("{d}/a.loft").write("fn main() {{ println(\"ran\"); }}\n");
+  s = loft("--project", ["{d}/none", "{d}/a.loft"]);
+  holds(s, 1, "cannot change to the project directory");
+  assert(!s.out.contains("ran"), s.out);
+  done(d);
+}
+
+// @falsified-at: 8c8904d6f — loft in loft ended with 2 and did not say what the directory has to hold.
+#test
+fn test_a_path_without_a_standard_library_says_what_it_needs() {
+  d = room("path");
+  _ = file("{d}/a.loft").write("fn main() {{ println(\"ran\"); }}\n");
+  holds(loft("--path", ["{d}", "{d}/a.loft"]), 1, "Pass `--path <dir>` pointing at the directory that contains `default/`");
+  done(d);
+}
+
+#test
+fn test_the_debugger_names_its_three_forms() {
+  s = loft("", ["debug"]);
+  holds(s, 2, "loft debug <file>:<line>");
+  assert(s.out.contains("--rpc") && s.out.contains("--serve"), s.out);
+}
+
+// `n` locals, each a tuple of `width` integers, and the sum of their last ones.
+fn wide(n: integer, width: integer) -> text {
+  out = "fn main() {{\n";
+  for i in 0..n { out += "  v{i} = ({[for j in 0..width { "{i + j}" }].join(", ")});\n"; }
+  out += "  t = 0;\n";
+  for i in 0..n { out += "  t += v{i}.{width - 1};\n"; }
+  "{out}  println(\"{{t}}\");\n}}\n"
+}
+
+// `f(t, f(t, … 0))`, `n` deep: every outer call holds its tuple of 300 integers while the inner one runs.
+fn deep(n: integer) -> text {
+  e = "0";
+  for _ in 0..n { e = "f(t, {e})"; }
+  "fn f(a: ({[for _ in 0..300 { "integer" }].join(", ")}), b: integer) -> integer {{ a.1 + b }}\nfn main() {{\n  t = ({[for j in 0..300 { "{j + 1}" }].join(", ")});\n  println(\"{{{e}}}\");\n}}\n"
+}
+
+// A frame past 64 KiB is refused where it is compiled (@C149), at a lowered size here.
+// @falsified-at: 8c8904d6f — loft in loft had no limit: the program ran until a slot was outside the
+// stack, and compiled it answered.
+#test
+fn test_a_frame_past_the_most_is_refused() {
+  d = room("frame");
+  _ = file("{d}/fits.loft").write(wide(29, 27));
+  _ = file("{d}/over.loft").write(wide(29, 28));
+  holds(loft("--interpret", ["{d}/fits.loft"], set: "LOFT_FRAME_LIMIT=6540"), 0, "1160");
+  for m in ["--interpret", "--native"] {
+    s = loft(m, ["{d}/over.loft"], set: "LOFT_FRAME_LIMIT=6540");
+    holds(s, 3, "`main` needs more than 6540 bytes of stack");
+    assert(!s.out.contains("1189"), s.out);
+  }
+  done(d);
+}
+
+// …and so are the values its calls hold while they wait.
+// @falsified-at: 8c8904d6f — loft in loft answered 148 for 56 at 28 deep, with 0: a position past the stack read another value.
+#test
+fn test_values_that_wait_count_for_the_frame() {
+  d = room("waiting");
+  _ = file("{d}/fits.loft").write(deep(20));
+  _ = file("{d}/over.loft").write(deep(28));
+  holds(loft("--interpret", ["{d}/fits.loft"]), 0, "40");
+  holds(loft("--interpret", ["{d}/over.loft"]), 3, "`main` needs more than 64 KiB of stack");
+  done(d);
+}
+
+// A package with a lock that pins `probe` 0.1.0, installed here, and an index on this machine that knows 0.2.0.
+fn pinned(d: text) {
+  at = "{d}/.loft/registry";
+  _ = mkdir_all("{at}/probe-0.1.0/src");
+  _ = file("{at}/probe-0.1.0/loft.toml").write("[package]\nname = \"probe\"\nversion = \"0.1.0\"\nloft = \">=0.8\"\n\n[library]\nentry = \"src/probe.loft\"\n");
+  _ = file("{at}/probe-0.1.0/src/probe.loft").write("pub fn which() -> text {{ \"first\" }}\n");
+  one = "\"url\":\"http://127.0.0.1:1/p.tar.gz\",\"sha256\":\"00\",\"size\":1,\"loft\":\">=0.8\",\"published\":\"p\"";
+  _ = file("{at}/index.json").write("{{\"schema_version\":1,\"updated\":\"2026-01-01T00:00:00Z\",\"packages\":{{\"probe\":{{\"description\":\"\",\"versions\":{{\"0.1.0\":{{{one}}},\"0.2.0\":{{{one}}}}}}}}}}}");
+  _ = mkdir_all("{d}/p/src");
+  _ = file("{d}/p/loft.toml").write("[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\nprobe = \"*\"\n");
+  _ = file("{d}/p/loft.lock").write("schema_version = 1\n\n[[package]]\nname = \"probe\"\nversion = \"0.1.0\"\nurl = \"http://127.0.0.1:1/p.tar.gz\"\nsha256 = \"00\"\nsource = \"registry\"\n");
+  _ = file("{d}/p/src/p.loft").write("use probe;\nfn main() {{ println(probe::which()); }}\n");
+}
+
+// @falsified-at: 8c8904d6f — loft in loft said nothing: a pin held for ever and nobody heard why.
+#test
+fn test_a_pin_that_is_behind_is_said_once_and_still_holds() {
+  d = room("behind");
+  pinned(d);
+  s = loft("--interpret", ["{d}/p/src/p.loft"], home: d);
+  holds(s, 0, "first");
+  line = "probe 0.1.0 is pinned; 0.2.0 is the newest release — run: loft install probe";
+  at = s.out.find(line);
+  assert(at != null && s.out.rfind(line) == at, s.out);
+  for quiet in ["LOFT_OFFLINE=1", "LOFT_NO_UPGRADE_NOTICE=1"] {
+    s = loft("--interpret", ["{d}/p/src/p.loft"], set: quiet, home: d);
+    holds(s, 0, "first");
+    assert(!s.out.contains("is pinned"), "{quiet}: {s.out}");
+  }
+  done(d);
+}

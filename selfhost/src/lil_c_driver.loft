@@ -543,8 +543,8 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
 // directory that runs wherever it is copied.
 pub fn write_dist(built: const BuiltBinary, prog_path: text, dist_dir: text) -> integer {
   if !mkdir_all(dist_dir).ok() && !is_dir(dist_dir) {
-    eprintln("loft: cannot create output directory {dist_dir}");
-    return 2;
+    eprintln("loft: --out {dist_dir}: the directory cannot be made");
+    return 1;
   }
   exe_ext = if crt::windows() { ".exe" } else { "" };
   dst = "{dist_dir}/{file_name::file_stem(prog_path)}{exe_ext}";
@@ -632,9 +632,9 @@ const LEFT_ASKED = "LOFT_NATIVE_LEAK_CHECK";
 pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text, tier: integer, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, timeout_secs: integer) -> integer {
   lil_test_run::cap_test_memory();
   specs = lil_test_run::collect_test_specs(inputs);
-  if len(specs) == 0 {
-    eprintln("loft: no test files found");
-    return 1;
+  missed = lil_test_run::nothing_to_test(inputs, specs);
+  if missed != 0 {
+    return missed;
   }
   missing = "";
   rt = cgen::runtime(runtime_dir, missing);

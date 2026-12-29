@@ -293,6 +293,7 @@ selfhost/src/site_typst.loft	the reference as one Typst document, for the PDF, a
 selfhost/src/c_args.loft	what the C compiler is told, taken out of the driver so that it is tested alone
 selfhost/src/scratch.loft	port only: the names of what a loft makes for a moment, and the removal of what a killed one left
 selfhost/src/c_refusal.loft	what a refusal of the C compiler means to the author, apart from the driver so that it is tested alone
+selfhost/src/lil_help.loft	the words of `--help`, apart from the command line so that they are tested alone
 selfhost/src/loft_root.loft	where the program finds its own library, taken out of the command line so that it is tested alone
 selfhost/src/type_key.loft	what is asked of a type alone, taken out of the front end so that it is tested alone
 src/database/owed.rs	runtime

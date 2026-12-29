@@ -1589,9 +1589,30 @@ fn writes_only_copy_walk(b: ir::Bundle, node: ir::Node, is_top_outward: boolean,
   true
 }
 
+// A call whose answer is copied into a place, `o.gs += [guard(q, …)]`, as the bind of that answer it becomes:
+// the answer gets a variable of its own only later.
+fn answer_kept(b: ir::Bundle, top: ir::Node) -> ir::Node {
+  match top {
+    NdCall { def_nr: d, args } => {
+      if def_name(b, d) != "OpCopyRecord" || len(args) < 2 { return top; }
+      match el_ir::unspan(args[1]!) {
+        NdVar { n } => {
+          match el_ir::unspan(args[0]!) {
+            NdCall { def_nr: from } => if !starts_with(def_name(b, from), "Op") { return ir::NdSet { var: n, inner: args[0]! }; },
+            _ => {}
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  top
+}
+
 // PathLive::writes_only_the_copy
 fn writes_only_the_copy(b: ir::Bundle, body: ir::Node, node: ir::Node, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
-  top = el_ir::unspan(node);
+  top = answer_kept(b, el_ir::unspan(node));
   outward = match top {
     NdSet { var: to, inner: rhs } => !st.group.contains(to) && match el_ir::unspan(rhs) {
       NdCall { def_nr: d } => d >= 0 && d < len(b.data.definitions) && !starts_with(def_name(b, d), "Op") && !(el_ir::unspan(b.data.definitions[d]!.code[0] ?? ir::NdNull) is NdNull),

@@ -498,6 +498,11 @@ pub fn leases_copied(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   lent: vector<integer> = [];
   n = lease_leaves(e, vars, v.code, td, result, lent);
+  // (The first pass has no arms to look into, its `if` stands for them, and what it says the answer
+  // borrows is what every caller read before the second pass goes by: no visible parameter.)
+  if e.first_pass {
+    lent += [for d in el_types::deps(v.tp) if d >= 0 && d < len(vars.vars) && d != e.closure_var && vars.vars[d].argument && !hidden_param(e, vars, d) && !lent.contains(d) { d }];
+  }
   if len(lent) == 0 {
     return null;
   }

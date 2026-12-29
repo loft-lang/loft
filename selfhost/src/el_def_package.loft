@@ -901,6 +901,7 @@ pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
     }
     f = pinned_entry(e, id);
     if f != "" {
+      behind_notice(e, id, prog);
       return Road { entry: f, registry: !exists(el_ask_registry::lock_beside(prog)), version: lock_pin_in_force(e, id) };
     }
     return cached_road(e, id);
@@ -1328,6 +1329,21 @@ fn pinned_entry(e: el::El, id: text) -> text {
     return "";
   }
   package_entry("{home_dir()}/.loft/registry/{id}-{version}", "{id}-{version}")
+}
+
+// A lock never expires, so a pin holds until somebody hears of what came after it: said once for a
+// package a file of the program itself uses, by the index on this machine.
+fn behind_notice(e: el::El, id: text, prog: text) {
+  if starts_with(el::place(e.file), "{el::place(registry_dir())}/") {
+    return;
+  }
+  pinned = lock_pin_in_force(e, id);
+  newest = el_ask_registry::newest(e.registry, id);
+  if newest == "" || semver::semver_cmp(newest, pinned) <= 0 {
+    return;
+  }
+  cure = if exists(el_ask_registry::lock_beside(prog)) { "loft pin {e.file}" } else { "loft install {id}" };
+  eprintln("[registry] {id} {pinned} is pinned; {newest} is the newest release — run: {cure}");
 }
 
 // The directory holding a `loft.toml` at or above `f`'s, or "".
