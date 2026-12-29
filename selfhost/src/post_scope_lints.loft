@@ -12,6 +12,7 @@ use ir;
 use syntax;
 use lex;
 use el;
+use el_own_files;
 use el_ir;
 use el_advice;
 use post_scope_double_move;
@@ -2354,10 +2355,11 @@ fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
   dmap = scope_view_walk::disturbed_params(b, std_end);
   nd = len(b.data.definitions);
   walker = scope_view_walk::new_walker(b, dmap);
+  own = el_own_files::sources(e);
   for d_nr in std_end..nd {
     def = &b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
-    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+    if def.def_type != el::DT_FUNCTION || !own.contains(def.source) || (el_ir::unspan(body) is NdNull) {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
@@ -2489,10 +2491,11 @@ fn advise_copied_views(e: el::El, b: ir::Bundle, std_end: integer) {
   dmap = scope_view_walk::disturbed_params(b, std_end);
   nd = len(b.data.definitions);
   walker = scope_view_walk::new_walker(b, dmap);
+  own = el_own_files::sources(e);
   for d_nr in std_end..nd {
     def = b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
-    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+    if def.def_type != el::DT_FUNCTION || !own.contains(def.source) || (el_ir::unspan(body) is NdNull) {
       continue;
     }
     keeps: vector<integer> = [];
@@ -2527,12 +2530,15 @@ fn advise_copied_views(e: el::El, b: ir::Bundle, std_end: integer) {
 }
 
 pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
-  if tree >= 0 && tree < len(e.p.nodes) {
-    check_routine_lengths(e, match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] });
-  }
   if tree < 0 || tree >= len(e.p.nodes) {
     return;
   }
+  for w in el_own_files::others(e) {
+    stood = el_own_files::enter(e, w);
+    check_routine_lengths(e, file_items(e, el_own_files::root(e)));
+    el_own_files::leave(e, stood);
+  }
+  check_routine_lengths(e, file_items(e, tree));
   std_end = 0;
   for sd in b.data.definitions {
     if sd.source == el::STD_SOURCE {
@@ -2586,7 +2592,22 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if !refuse_lease {
     return;
   }
-  items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
+  for w in el_own_files::others(e) {
+    stood = el_own_files::enter(e, w);
+    walk_file_lints(e, b, file_items(e, el_own_files::root(e)));
+    el_own_files::leave(e, stood);
+  }
+  walk_file_lints(e, b, file_items(e, tree));
+}
+
+fn file_items(e: el::El, tree: integer) -> vector<integer> {
+  if tree < 0 { return []; }
+  match e.p.nodes[tree]! { SFile { items } => [for i in items { i }], _ => [] }
+}
+
+// The lints that read a function's tree beside its code, for the file that is current.
+fn walk_file_lints(e: el::El, b: ir::Bundle, items: vector<integer>) {
+  own_fns = [for d in b.data.definitions if d.def_type == el::DT_FUNCTION && d.source == e.source { d#index }];
   superseded_fns: vector<VarMove> = [];
 
   for item in items {
@@ -2596,9 +2617,10 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
           continue;
         }
         def_idx = -1;
-        for d in b.data.definitions {
-          if d.def_type == 1 && d.source == el::MAIN_SOURCE && d.name == "n_{fnm}" {
-            def_idx = d#index;
+        key = "n_{fnm}";
+        for own in own_fns {
+          if b.data.definitions[own]!.name == key {
+            def_idx = own;
             break;
           }
         }

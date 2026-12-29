@@ -1,0 +1,133 @@
+=== genuine_expectations_still_pass
+--- file cells.loft
+fn cell_plain() { z = 1; assert(z == 1, "z"); }
+// @EXPECT_ERROR: Cannot modify const parameter 'pv'
+fn cell_real(pv: const vector<integer>) { pv += [9]; }
+// @EXPECT_ERROR: Cannot modify const parameter 'sv'
+fn cell_second(sv: const vector<integer>) { sv += [1]; }
+--- loft 0 LOFT_NO_CACHE=1 --tests cells.loft
+  ok    cells.loft  (3 fns: cell_real, cell_second, cell_plain)
+
+test result: ok. 3 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== two_cells_sharing_a_message_pass_when_both_report
+--- file cells.loft
+fn cell_plain() { z = 1; assert(z == 1, "z"); }
+// @EXPECT_ERROR: Cannot modify const parameter
+fn cell_first(fv: const vector<integer>) { fv += [1]; }
+// @EXPECT_ERROR: Cannot modify const parameter
+fn cell_second(sv: const vector<integer>) { sv += [2]; }
+--- loft 0 LOFT_NO_CACHE=1 --tests cells.loft
+  ok    cells.loft  (3 fns: cell_first, cell_second, cell_plain)
+
+test result: ok. 3 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== two_cells_sharing_a_warning_each_need_their_own_report
+--- file cells.loft
+fn cell_plain() { z = 1; assert(z == 1, "z"); }
+// @EXPECT_WARNING: Parameter a is never read
+fn cell_warns(a: integer) { }
+// @EXPECT_WARNING: Parameter a is never read
+fn cell_reads(a: integer) -> integer { a }
+--- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
+  FAIL  cells.loft  (expected warnings not found for: cell_reads)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_claimed_warning_alone_still_passes_under_deny
+--- file 985_claims_only.loft
+// @EXPECT_WARNING: lost-write
+struct Canvas { data: vector<integer> }
+fn paint(c: Canvas, at: integer, colour: integer) {
+    d = c.data;
+    d[at] = colour;
+}
+fn test_paint() {
+    c = Canvas { data: [0, 0, 0] };
+    paint(c, 1, 9);
+    assert(c.data[1] == 0, "the canvas never changed");
+}
+--- loft 0 LOFT_DENY_WARNINGS=1 LOFT_NO_CACHE=1 --interpret --tests <d>/985_claims_only.loft
+  ok    985_claims_only.loft  (1 fn: test_paint)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_dangling_superseded_steer_fails_a_test_run
+--- file 985_steer.loft
+fn scaled(v: integer, by: integer) -> integer { v * by }
+#superseded "no_such_thing"
+fn doubled(v: integer) -> integer { scaled(v, 2) }
+fn test_it() { assert(doubled(21) == 42, "still answers"); }
+--- loft 3 LOFT_NO_CACHE=1 --interpret --tests <d>/985_steer.loft
+  Error[superseded-unknown-successor]: `#superseded "no_such_thing"` on `scaled`: no such successor `no_such_thing` — the steer would ship dangling at 985_steer.loft:1:38
+  Advice[superseded-call]: `scaled` is superseded — use `no_such_thing` (the old form keeps working) at 985_steer.loft:3:37
+  FAIL  985_steer.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_parse_time_warning_still_reaches_the_test_path
+--- file 985_neverread.loft
+fn test_unused() {
+    unread = 5;
+    assert(1 == 1, "fine");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --tests <d>/985_neverread.loft
+  Warning[never-read]: Variable unread is never read at 985_neverread.loft:2:13
+  ok    985_neverread.loft  (1 fn: test_unused)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== linked_group_double_fill_fires_on_the_append_spelling
+--- file 985_lg_append.loft
+
+struct W1227 { text: text, n: integer }
+struct G1227 { ordered: vector<W1227>, by_text: hash<W1227[text]> }
+struct T1227 { a: vector<W1227>, b: vector<W1227> }
+
+fn test_both_members_appended() {
+  g = G1227 { ordered: [], by_text: [] };
+  g.ordered += [W1227 { text: "a", n: 1 }];
+  g.by_text += [W1227 { text: "a", n: 1 }];
+  assert(len(g.ordered) == 2, "the double fill really doubles");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --tests <d>/985_lg_append.loft
+  Warning[linked-group-double-fill]: `by_text` is a second route to `ordered`'s records, not collections of their own — this block appends to both, so one record set ends up holding everything they were given at 985_lg_append.loft:9:0
+  ok    985_lg_append.loft  (1 fn: test_both_members_appended)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== linked_group_double_fill_is_silent_on_its_four_controls
+--- file 985_lg_controls.loft
+
+struct W1227 { text: text, n: integer }
+struct G1227 { ordered: vector<W1227>, by_text: hash<W1227[text]> }
+struct T1227 { a: vector<W1227>, b: vector<W1227> }
+
+fn test_one_member_only() {
+  c = G1227 { ordered: [], by_text: [] };
+  c.ordered += [W1227 { text: "b", n: 2 }];
+  assert(len(c.ordered) == 1, "one member filled");
+  assert(len(c.by_text) == 1, "and the keyed member sees it without a second fill");
+}
+
+fn test_opposite_arms() {
+  c = G1227 { ordered: [], by_text: [] };
+  if 1 > 0 {
+    c.ordered += [W1227 { text: "c", n: 3 }];
+  } else {
+    c.by_text += [W1227 { text: "c", n: 3 }];
+  }
+  assert(len(c.ordered) == 1, "at most one arm ran");
+}
+
+fn test_loop_body_counts_once() {
+  c = G1227 { ordered: [], by_text: [] };
+  for i in 0..3 {
+    c.ordered += [W1227 { text: "n", n: i }];
+  }
+  assert(len(c.ordered) == 3, "three iterations, one member");
+}
+
+fn test_two_plain_vectors_are_not_a_group() {
+  t = T1227 { a: [], b: [] };
+  t.a += [W1227 { text: "d", n: 4 }];
+  t.b += [W1227 { text: "d", n: 4 }];
+  assert(len(t.a) == 1, "a group needs a KEYED member");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --tests <d>/985_lg_controls.loft
+  ok    985_lg_controls.loft  (4 fns: test_one_member_only, test_opposite_arms, test_loop_body_counts_once, test_two_plain_vectors_are_not_a_group)
+
+test result: ok. 4 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]

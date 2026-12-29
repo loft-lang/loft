@@ -346,8 +346,8 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     if b#index == 1 && !e.first_pass && el_length::text_index_units_lint_on() && same_text_len(e, vars, x.code, y.code) {
       el::diag_warn(e, "text-slice-char-bound", e.p.nodes[b[0]!].at, "a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text");
       diagnostics::fix_last(e.diags, "use `size(text)` for the byte length", "", "len vs size · @F97");
-      cut = el::start_pos_at(e, e.p.nodes[b[0]!].at);
-      cut_end = el::pos_at(e, el::past_node(e, b[0]!));
+      cut = el::start_pos_at(e, if bf > 0 { bf } else { e.p.nodes[b[0]!].at });
+      cut_end = el::start_pos_at(e, el::past_node(e, b[0]!));
       if cut.line == cut_end.line {
         diagnostics::fix_last_at(e.diags, "take the rest with `text[i..]`", "", "len vs size · @F97", cut.line, cut.pos, cut_end.pos - cut.pos, "");
       } else {

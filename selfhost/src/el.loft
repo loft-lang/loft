@@ -598,6 +598,11 @@ pub struct RefMember {
   pub k: integer
 }
 
+// A name the program knows, which no unknown local can have (`el_diag::scan_syntax_diagnostics`).
+pub struct KnownName {
+  pub name: text
+}
+
 // The name `file`'s call sites give it (`site_file`).
 pub struct SiteName {
   pub file: text,
@@ -655,6 +660,10 @@ pub struct El {
   // `site_file`'s answer for each file asked: a name costs a walk up the directories, and every
   // `assert`, loop check and field check asks one
   pub site_names: hash<SiteName[file]>,
+  // `el_own_files::is_own`: the file it was asked of last, and the answer.
+  pub own_asked: text = "",
+  pub own_answer: boolean = false,
+  pub known_names: hash<KnownName[name]>,
   // `Data::def_names`: `"{source}\t{name}"` -> definition number; a made definition's name
   // ends in `MADE_KEY` there (C23-R7)
   pub names: hash<DefName[key]>,
@@ -1192,6 +1201,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     file: file,
     entry: if default { "" } else { file },
     site_names: [],
+    known_names: [],
     names: [],
     source: if default { STD_SOURCE } else { MAIN_SOURCE },
     first_pass: true,

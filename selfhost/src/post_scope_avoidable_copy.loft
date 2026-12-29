@@ -8,6 +8,7 @@
 
 use ir;
 use el;
+use el_own_files;
 use el_ir;
 use el_ex_base;
 use scope_fn;
@@ -542,10 +543,11 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
     }
   }
 
+  own = el_own_files::sources(e);
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
-    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+    if def.def_type != el::DT_FUNCTION || !own.contains(def.source) || (el_ir::unspan(body) is NdNull) {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };

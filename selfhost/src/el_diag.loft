@@ -22,6 +22,7 @@ use diagnostics;
 use ir_tail_frame;
 use el_amp_advice;
 use el_groups;
+use el_own_files;
 use el_default;
 use el_ex_base;
 use el_registry_hint;
@@ -44,7 +45,6 @@ struct SynDiagState {
   plain_vars: vector<text>,
   live_vars: vector<text>,
   ended_vars: vector<text>,
-  known_globals: vector<text>,
   skip_scope_name: text,
   lambda_live_floor: integer = 0,
   // The `f#index` node an assignment writes: its refusal names `#after`.
@@ -748,12 +748,12 @@ fn add_live_var(st: &SynDiagState, nm: text) {
   }
 }
 
-fn pop_block_live(st: &SynDiagState, saved_live: integer, saved_plain: integer, saved_amp: integer, record_ended: boolean) {
+fn pop_block_live(cx: el::El, st: &SynDiagState, saved_live: integer, saved_plain: integer, saved_amp: integer, record_ended: boolean) {
   #decreases len(st.live_vars) - saved_live
   while len(st.live_vars) > saved_live {
     nm = st.live_vars[len(st.live_vars) - 1]!;
     st.live_vars.remove(len(st.live_vars) - 1);
-    if record_ended && !st.known_globals.contains(nm) && !st.ended_vars.contains(nm) {
+    if record_ended && cx.known_names[nm] == null && !st.ended_vars.contains(nm) {
       st.ended_vars += [nm];
     }
   }
@@ -767,36 +767,36 @@ fn pop_block_live(st: &SynDiagState, saved_live: integer, saved_plain: integer, 
   }
 }
 
-fn collect_pat_binders(p: syntax::Syntax, idx: integer?, st: &SynDiagState) {
+fn collect_pat_binders(cx: el::El, idx: integer?, st: &SynDiagState) {
   if idx == null { return; }
   ci = idx!;
-  if ci < 0 || ci >= len(p.nodes) { return; }
-  nd = p.nodes[ci]!;
+  if ci < 0 || ci >= len(cx.p.nodes) { return; }
+  nd = cx.p.nodes[ci]!;
   match nd {
     PName { name, member, fields, braces } => {
-      if !braces && member == "" && len(fields) == 0 && !st.known_globals.contains(name) {
+      if !braces && member == "" && len(fields) == 0 && cx.known_names[name] == null {
         add_live_var(st, name);
       }
-      for fi in fields { collect_pat_binders(p, fi, st); }
+      for fi in fields { collect_pat_binders(cx, fi, st); }
     }
     PFieldPat { name, pat } => {
       if pat == null {
         add_live_var(st, name);
       } else {
-        collect_pat_binders(p, pat, st);
+        collect_pat_binders(cx, pat, st);
       }
     }
     PCap { name, pat } => {
       add_live_var(st, name);
-      collect_pat_binders(p, pat, st);
+      collect_pat_binders(cx, pat, st);
     }
     PRest { name } => { add_live_var(st, name); }
-    PTuple { elems } => { for el_i in elems { collect_pat_binders(p, el_i, st); } }
-    PSlice { elems } => { for el_i in elems { collect_pat_binders(p, el_i, st); } }
-    PAlt { alts } => { for a in alts { collect_pat_binders(p, a, st); } }
-    PGroup { seqs } => { for s in seqs { collect_pat_binders(p, s, st); } }
-    PSeq { items } => { for it in items { collect_pat_binders(p, it, st); } }
-    PQuant { pat } => { collect_pat_binders(p, pat, st); }
+    PTuple { elems } => { for el_i in elems { collect_pat_binders(cx, el_i, st); } }
+    PSlice { elems } => { for el_i in elems { collect_pat_binders(cx, el_i, st); } }
+    PAlt { alts } => { for a in alts { collect_pat_binders(cx, a, st); } }
+    PGroup { seqs } => { for s in seqs { collect_pat_binders(cx, s, st); } }
+    PSeq { items } => { for it in items { collect_pat_binders(cx, it, st); } }
+    PQuant { pat } => { collect_pat_binders(cx, pat, st); }
     _ => {}
   }
 }
@@ -863,10 +863,11 @@ fn operates_on_name_at(p: syntax::Syntax, idx: integer, at: integer) -> boolean 
   false
 }
 
-fn expr_reads_var_at(p: syntax::Syntax, idx: integer, target_nm: text, known_globals: vector<text>) -> integer {
-  if known_globals.contains(target_nm) {
+fn expr_reads_var_at(cx: el::El, idx: integer, target_nm: text) -> integer {
+  if cx.known_names[target_nm] != null {
     return -1;
   }
+  p = &cx.p;
   work: vector<integer> = [idx];
   wi = 0;
   #ends "each node pushes only its children: the syntax is a tree, so wi catches up with len(work)"
@@ -1298,7 +1299,7 @@ fn walk_fn_syn_diags(
           _ => {}
         }
       }
-      pop_block_live(st, saved_live, saved_plain, saved_amp, true);
+      pop_block_live(cx, st, saved_live, saved_plain, saved_amp, true);
     }
     SStmt { e: se, semi } => {
       if se != null {
@@ -1380,7 +1381,7 @@ fn walk_fn_syn_diags(
       while len(st.loop_vars) > saved_loops { st.loop_vars.remove(len(st.loop_vars) - 1); }
       #decreases len(st.consts) - saved_consts
       while len(st.consts) > saved_consts { st.consts.remove(len(st.consts) - 1); }
-      pop_block_live(st, saved_live, saved_plain, saved_amp, true);
+      pop_block_live(cx, st, saved_live, saved_plain, saved_amp, true);
     }
     SComprehension { at: cat2, binds: fbinds, source, filter, body } => {
       walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
@@ -1407,7 +1408,7 @@ fn walk_fn_syn_diags(
       }
       #decreases len(st.loop_vars) - saved_loops
       while len(st.loop_vars) > saved_loops { st.loop_vars.remove(len(st.loop_vars) - 1); }
-      pop_block_live(st, saved_live, saved_plain, saved_amp, true);
+      pop_block_live(cx, st, saved_live, saved_plain, saved_amp, true);
     }
     SWhile { cond, body } => {
       saved_live = len(st.live_vars);
@@ -1420,12 +1421,12 @@ fn walk_fn_syn_diags(
         walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
         st.loop_depth -= 1;
       }
-      pop_block_live(st, saved_live, saved_plain, saved_amp, true);
+      pop_block_live(cx, st, saved_live, saved_plain, saved_amp, true);
     }
     SLet { at, fixed, name: lname, amp, tp, e: rhs } => {
       check_syn_type(cx, tp);
       // loft#921 — an UPPER_CASE bind advises unless the name is a file-scope constant, wherever that is declared.
-      if !fixed && !st.live_vars.contains(lname) && !st.known_globals.contains(lname) && is_all_upper_ident(lname) {
+      if !fixed && !st.live_vars.contains(lname) && cx.known_names[lname] == null && is_all_upper_ident(lname) {
         el::diag_advice(cx, "upper-case-local", at, "Variable '{lname}' is UPPER_CASE — that style is reserved for constants");
       }
       existing_ci = find_const_bind(st.consts, lname);
@@ -1434,7 +1435,7 @@ fn walk_fn_syn_diags(
       }
       // `@FR-B-Scope`: a binding starts when its statement completes, so a read of it in its own first bind is refused.
       if rhs != null && !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) {
-        self_at = expr_reads_var_at(cx.p, rhs!, lname, st.known_globals);
+        self_at = expr_reads_var_at(cx, rhs!, lname);
         if self_at >= 0 {
           emit_read_in_own_binding(cx, self_at, lname);
         }
@@ -1489,7 +1490,7 @@ fn walk_fn_syn_diags(
         match cx.p.nodes[pl]! {
           SName { name: pnm, member: pm } => {
             if pm == "" && pnm != "_" && drhs != null && !st.live_vars.contains(pnm) && !st.ended_vars.contains(pnm) {
-              self_at = expr_reads_var_at(cx.p, drhs!, pnm, st.known_globals);
+              self_at = expr_reads_var_at(cx, drhs!, pnm);
               if self_at >= 0 {
                 emit_read_in_own_binding(cx, self_at, pnm);
               }
@@ -1573,11 +1574,11 @@ fn walk_fn_syn_diags(
         SName { name: tn, member: tm } => if op == "=" && tm == "" { tn } else { "" },
         _ => ""
       };
-      if plain_lhs != "" && !fixed && !st.live_vars.contains(plain_lhs) && !st.known_globals.contains(plain_lhs) && is_all_upper_ident(plain_lhs) {
+      if plain_lhs != "" && !fixed && !st.live_vars.contains(plain_lhs) && cx.known_names[plain_lhs] == null && is_all_upper_ident(plain_lhs) {
         el::diag_advice(cx, "upper-case-local", at, "Variable '{plain_lhs}' is UPPER_CASE — that style is reserved for constants");
       }
       if plain_lhs != "" && rhs != null && !st.live_vars.contains(plain_lhs) && !st.ended_vars.contains(plain_lhs) {
-        self_at = expr_reads_var_at(cx.p, rhs!, plain_lhs, st.known_globals);
+        self_at = expr_reads_var_at(cx, rhs!, plain_lhs);
         if self_at >= 0 {
           emit_read_in_own_binding(cx, self_at, plain_lhs);
           if operates_on_name_at(cx.p, rhs!, self_at) {
@@ -1825,14 +1826,14 @@ fn walk_fn_syn_diags(
       saved_a1 = len(st.amp_vars);
       collect_is_binders(cx.p, cond, false, st);
       walk_fn_syn_diags(cx, b, def, then, is_gen, false, st);
-      pop_block_live(st, saved_then, saved_p1, saved_a1, true);
+      pop_block_live(cx, st, saved_then, saved_p1, saved_a1, true);
       if other != null {
         saved_else = len(st.live_vars);
         saved_p2 = len(st.plain_vars);
         saved_a2 = len(st.amp_vars);
         collect_is_binders(cx.p, cond, true, st);
         walk_fn_syn_diags(cx, b, def, other!, is_gen, false, st);
-        pop_block_live(st, saved_else, saved_p2, saved_a2, true);
+        pop_block_live(cx, st, saved_else, saved_p2, saved_a2, true);
       } else {
         // `if x is not V { r } { return ...; }`: captures from a negated `is not` guard remain live after a diverging `then`.
         collect_is_binders(cx.p, cond, true, st);
@@ -1959,7 +1960,7 @@ fn walk_fn_syn_diags(
         lam_gen = is_iterator_syn_type(cx.p, lret);
         walk_fn_syn_diags(cx, b, def, lbody!, lam_gen, false, st);
       }
-      pop_block_live(st, saved_live, saved_plain, saved_amp, false);
+      pop_block_live(cx, st, saved_live, saved_plain, saved_amp, false);
       st.lambda_live_floor = prev_floor;
       st.loop_vars = prev_loops;
       st.ended_vars = prev_ended;
@@ -1972,11 +1973,11 @@ fn walk_fn_syn_diags(
           saved_p = len(st.plain_vars);
           saved_a = len(st.amp_vars);
           for pt in pats {
-            collect_pat_binders(cx.p, pt, st);
+            collect_pat_binders(cx, pt, st);
           }
           if guard != null { walk_fn_syn_diags(cx, b, def, guard!, is_gen, false, st); }
           if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st); }
-          pop_block_live(st, saved_arm, saved_p, saved_a, true);
+          pop_block_live(cx, st, saved_arm, saved_p, saved_a, true);
         }
       }
     }
@@ -1984,47 +1985,59 @@ fn walk_fn_syn_diags(
   }
 }
 
-// Run read-only syntax + declaration semantic diagnostics over `tree`.
-#long "inherited"
+// Run read-only syntax + declaration semantic diagnostics over `tree`, and over
+// every other file of the program (a warning still reaches only the author of its file).
 pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer) {
+  e.known_names = [];
+  for g in ["len", "assert", "panic", "print", "println", "eprint", "eprintln", "sizeof"] { know(e, g); }
+  // `@PLN22 Phase 2`: prelude structs/enums (`Format`, `File`, …) are shadowable; only
+  // built-in type-keywords (`DT_TYPE`: `integer`, `vector`, `hash`, `sorted`, `iterator`, …) are not.
+  std_types: vector<text> = [];
+  for d in b.data.definitions {
+    if d.def_type == el::DT_FUNCTION {
+      if d.name.starts_with("n_") {
+        know(e, d.name[2..]);
+      } else if d.name.starts_with("t_") {
+        us = d.name[2..].find("_") ?? -1;
+        if us > 0 { know(e, d.name[2 + us + 1..]); }
+      }
+    } else if d.def_type == el::DT_ENUM_VALUE || d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM || d.def_type == el::DT_CONSTANT {
+      know(e, d.name);
+    }
+    if d#index < std_upto && d.def_type == el::DT_TYPE { std_types += [d.name]; }
+  }
+  for w in el_own_files::all_others(e) {
+    stood = el_own_files::enter(e, w);
+    scan_file(e, b, el_own_files::root(e), std_upto, std_types);
+    el_own_files::leave(e, stood);
+  }
+  scan_file(e, b, tree, std_upto, std_types);
+}
+
+fn know(e: el::El, name: text) {
+  if e.known_names[name] == null { e.known_names += [el::KnownName { name: name }]; }
+}
+
+// `scan_syntax_diagnostics` of the file that is current.
+#long "inherited"
+fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_types: const vector<text>) {
   if tree < 0 || tree >= len(e.p.nodes) {
     return;
   }
   check_number_separators(e);
   items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
-  seen_types: vector<text> = [];
-  known_globals: vector<text> = ["len", "assert", "panic", "print", "println", "eprint", "eprintln", "sizeof"];
-  for d in b.data.definitions {
-    if d.def_type == 1 && d.name.starts_with("n_") {
-      fn_short = d.name[2..d.name.size()];
-      if !known_globals.contains(fn_short) { known_globals += [fn_short]; }
-    } else if d.def_type == 1 && d.name.starts_with("t_") {
-      us = d.name[2..d.name.size()].find("_") ?? -1;
-      if us > 0 {
-        m_short = d.name[2 + us + 1..d.name.size()];
-        if !known_globals.contains(m_short) { known_globals += [m_short]; }
-      }
-    } else if d.def_type == el::DT_ENUM_VALUE || d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM || d.def_type == el::DT_CONSTANT {
-      if !known_globals.contains(d.name) { known_globals += [d.name]; }
-    }
-    // `@PLN22 Phase 2`: prelude structs/enums (`Format`, `File`, …) are shadowable; only
-    // built-in type-keywords (`DT_TYPE`: `integer`, `vector`, `hash`, `sorted`, `iterator`, …) are not.
-    if d#index < std_upto && d.def_type == el::DT_TYPE {
-      seen_types += [d.name];
-    }
-  }
+  seen_types: vector<text> = [for t in std_types { t }];
+  own_fns = [for d in b.data.definitions if d.def_type == el::DT_FUNCTION && d.source == e.source { d#index }];
   for item in items {
     match e.p.nodes[item]! {
-      SFn { name: fnm } => { if !known_globals.contains(fnm) { known_globals += [fnm]; } }
-      SConst { name: cnm } => { if !known_globals.contains(cnm) { known_globals += [cnm]; } }
-      SStruct { name: snm } => { if !known_globals.contains(snm) { known_globals += [snm]; } }
+      SFn { name: fnm } => know(e, fnm),
+      SConst { name: cnm } => know(e, cnm),
+      SStruct { name: snm } => know(e, snm),
       SEnum { name: enm, variants } => {
-        if !known_globals.contains(enm) { known_globals += [enm]; }
+        know(e, enm);
         for vi in variants {
           match e.p.nodes[vi]! {
-            SVariant { name: vnm } => {
-              if !known_globals.contains(vnm) { known_globals += [vnm]; }
-            }
+            SVariant { name: vnm } => know(e, vnm),
             _ => {}
           }
         }
@@ -2052,7 +2065,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
           match fnd {
             SFieldDecl { at: fat, fixed, name: fnm, mods } => {
               if field_names.contains(fnm) {
-                el::diag_error(e, fat, "Duplicate field `{fnm}` in struct `{sname}`");
+                el::diag_error(e, fat, "field `{fnm}` is already declared");
               } else {
                 field_names += [fnm];
               }
@@ -2100,9 +2113,6 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
             }
           }
         }
-        if !is_camel_style(ename) {
-          el::diag_error(e, at, "Expect enum definitions to be in camel case style");
-        }
         if seen_types.contains(ename) {
           type_conflict(e, "enum", ename, at);
         } else {
@@ -2135,9 +2145,6 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         }
       }
       SAlias { at, name: aname, tp: atp } => {
-        if !e.default && !is_camel_style(aname) {
-          el::diag_error(e, at, "Expect type definitions to be in camel case style");
-        }
         check_syn_type(e, atp);
         if seen_types.contains(aname) {
           el::diag_error(e, at, "type '{aname}' conflicts with a type of the same name{declared_at(e, aname)}");
@@ -2145,12 +2152,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
           seen_types += [aname];
         }
       }
-      SConst { at, name: cnm, tp: ctp } => {
-        check_syn_type(e, ctp);
-        if !is_upper_const_style(cnm) {
-          el::diag_error(e, at, "Expect constants to be in upper case style");
-        }
-      }
+      SConst { tp: ctp } => check_syn_type(e, ctp),
       SFn { at, is_op, name: fnm, tvars, params, ret, body } => {
         check_syn_type(e, ret);
         // `@FR-G-NoRefParam`: a function answering an `iterator` takes no `&` parameter; the first is refused.
@@ -2205,7 +2207,8 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         // Reserved free stdlib function check (only for non-method free functions with 0 self param):
         has_self = len(params) > 0 && (match e.p.nodes[params[0]!]! { SParam { name: pn } => pn == "self" || pn == "both", _ => false });
         is_reserved_kw = fnm == "assert" || fnm == "panic" || fnm == "sizeof" || fnm == "debug_assert" || starts_with(fnm, "#kw#");
-        if !has_self && !is_op && !is_reserved_kw {
+        // (A library names its own functions: each is found by the library's name.)
+        if !has_self && !is_op && !is_reserved_kw && e.source == el::MAIN_SOURCE {
           for sd in b.data.definitions {
             // (`@FR-F-Std`: only a `pub` name is the standard library's in a program.)
             if sd#index < std_upto && (sd.def_type == el::DT_FUNCTION || sd.def_type == el::DT_GENERIC) && sd.pub_visible && sd.name == "n_{fnm}" {
@@ -2223,7 +2226,6 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
           plain_vars: [],
           live_vars: [],
           ended_vars: [],
-          known_globals: known_globals,
           skip_scope_name: "",
           lambda_live_floor: 0,
         };
@@ -2251,8 +2253,9 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
           fn_has_file_or_cursor_var(e.p, body!, st.index_ok_vars);
           def_opt: ir::Definition? = null;
           fn_line = e.p.line[at] ?? -1;
-          for d in b.data.definitions {
-            if d.def_type == 1 && d.source == el::MAIN_SOURCE && (d.name == "n_{fnm}" || (d.position.line == fn_line && binds::original_name(d) == fnm)) {
+          for own in own_fns {
+            d = &b.data.definitions[own]!;
+            if (d.name == "n_{fnm}" || (d.position.line == fn_line && binds::original_name(d) == fnm)) {
               def_opt = d;
               break;
             }
@@ -3002,6 +3005,8 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
             if is_prim && !mut_cap_p && !fn_body_writes_var(e, body_node, p_nr) {
               // loft#1003: warn on an unmodified `const` primitive parameter.
               el::diag_warn(e, "needless-const-parameter", pat, "Parameter '{pnm}' is const but is never modified; 'const' has no effect on an unmodified primitive parameter");
+              // (With the space after it, as a hand would take it out.)
+              el_own_files::drop_mark(e, pat, true);
             }
           }
         }
@@ -3046,27 +3051,6 @@ pub fn report_scalar_or_text_constant_refusal(e: el::El, at: integer, name: text
   } else {
     el::refuse(e, "a constant of this kind: {kind_nm}");
   }
-}
-
-fn is_upper_const_style(nm: text) -> boolean {
-  for c in nm {
-    if c >= 'a' && c <= 'z' {
-      return false;
-    }
-  }
-  true
-}
-
-pub fn is_camel_style(nm: text) -> boolean {
-  if len(nm) == 0 || (nm[0] >= 'a' && nm[0] <= 'z') {
-    return false;
-  }
-  for c in nm {
-    if c == '_' {
-      return false;
-    }
-  }
-  true
 }
 
 fn is_num_digit(b: integer, hex: boolean) -> boolean {
@@ -3638,73 +3622,6 @@ pub fn redefined_fn(e: el::El, at: integer, name: text, prev_nr: integer) {
 fn no_function(e: el::El, rec: text, name: text, tp: ir::TypeT) -> text {
   tn = diag_type_name(e, tp);
   "record `{rec}` has no default: field `{name}: {tn}` is a function with no default — add `{name}: {tn} = <function>`"
-}
-
-fn parse_unfillable_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {
-  match el_types::base(tp) {
-    TyVector { inner } => parse_unfillable_in(e, inner, seen),
-    TyHash { n } | TySorted { n } | TyIndex { n } | TyRadix { n } | TyTrie { n } =>
-      parse_unfillable_in(e, ir::TyReference { n: n, dep: [] }, seen),
-    TyReference { n, dep } => {
-      if dep.contains(el_types::MARKER) || n < 0 || n >= len(e.b.data.definitions) {
-        return "";
-      }
-      dt = el::def(e, n).def_type;
-      if dt != el::DT_STRUCT && dt != el::DT_ENUM_VALUE {
-        return "";
-      }
-      if seen.contains(n) {
-        return "";
-      }
-      seen += [n];
-      rec = el::def(e, n).name;
-      for at in el::def(e, n).attributes {
-        av = at.value[0] ?? ir::NdNull;
-        if !(av is NdNull) || at.constant || at.hidden {
-          continue;
-        }
-        ftp = at.typedef[0] ?? ir::TyVoid;
-        if el_types::holds_bare_function(ftp) {
-          return no_function(e, rec, at.name, ftp);
-        }
-        if !(ftp is TyOptional) {
-          en = match el_types::base(ftp) { TyEnum { n: en0 } => en0, _ => -1 };
-          if en >= 0 {
-            enm = el::def(e, en).name;
-            if el_default::declared_enum(e, en) && el_default::default_variant(e, en, stored: true) < 0 {
-              return "record `{rec}` has no default: field `{at.name}: {enm}` is an enum with no default — add `{at.name}: {enm} = <variant>`, or make it `{enm}?` (defaults null)";
-            }
-          }
-        }
-        sub = parse_unfillable_in(e, ftp, seen);
-        if sub != "" {
-          return sub;
-        }
-      }
-      ""
-    },
-    TyEnum { n, is_ref } => {
-      if !is_ref || n < 0 || n >= len(e.b.data.definitions) || el::def(e, n).name == "JsonValue" || seen.contains(n) {
-        return "";
-      }
-      seen += [n];
-      for vd in e.b.data.definitions {
-        if vd.def_type == el::DT_ENUM_VALUE && vd.parent == n {
-          sub = parse_unfillable_in(e, ir::TyReference { n: vd#index, dep: [] }, seen);
-          if sub != "" {
-            return sub;
-          }
-        }
-      }
-      ""
-    },
-    _ => ""
-  }
-}
-
-pub fn parse_unfillable_err(e: el::El, tp: ir::TypeT) -> text {
-  seen: vector<integer> = [];
-  parse_unfillable_in(e, tp, seen)
 }
 
 fn has_default_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {

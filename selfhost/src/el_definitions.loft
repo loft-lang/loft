@@ -60,6 +60,9 @@ use el_head_cells;
 use el_convert;
 use el_diag;
 use el_advice;
+use el_own_files;
+use el_name_style;
+use el_api_advice;
 use el_ex_instance;
 use el_ex_literal;
 use el_ex_null;
@@ -407,6 +410,7 @@ fn top_item(e: el::El, it: integer) {
   if e.header_sweep == 2 && !(e.p.nodes[it] is SFn) && !is_forward_constant(e, it) {
     return;
   }
+  el_name_style::check(e, it);
   // The declaration's own line, for a refusal met outside any statement.
   dat = match e.p.nodes[it] {
     SDirective { at } => at,
@@ -2066,12 +2070,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     el_trace::fn_end(e, vars, e.context);
   }
   el_walk_replace::store(e, vars, e.context);
-  if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made {
+  if !e.first_pass && body != null && !made && el_own_files::is_own(e) {
     bclean = len(e.refused) == body_ref0 && len([for de in e.diags.entries[body_diag0..] if de.level >= diagnostics::DG_ERROR { 1 }]) == 0;
     el_diag::check_fn_used_and_const(e, vars, e.context, body!, params, body_clean: bclean);
     name_at = el::name_tok(e, at, name);
     el_advice::check_complexity(e, e.context, body!, name_at);
     el_advice::check_signature(e, e.context, name_at);
+    if bclean { el_api_advice::check(e, vars, e.context, name_at); }
   }
   // `@FR-M-Fixed` — carry `&` link edges past function body storage so `check_match_guards`
   // sees every name of a matched place (`@FR-M-Absent` tracks absent-subject matches on `El`).
@@ -2237,15 +2242,6 @@ fn c_binding(e: el::El, d: integer, name: text, args: vector<text>, at: integer)
   if sig == null {
     el::diag_error(e, at, "#c signature: {why}");
     return;
-  }
-  // @C106 — one `#c` arity ceiling for both backends (the use analysis): past it no backend can make
-  // the call.  Said where the binding is declared, for the program's own code.
-  cn = len(sig.params);
-  if name == "c" && cn > c_signature::MAX_ARITY && (e.source == el::MAIN_SOURCE || e.source == el::STD_SOURCE) {
-    cbn = el::def(e, d).name;
-    cshown = if starts_with(cbn, "n_") { cbn[2..] } else { cbn };
-    el::diag_error_coded(e, "c-binding-not-interpretable", at, "`{cshown}` is bound to the C symbol `{symbol}` with `#c`, which no backend can call: it takes {cn} C arguments and a `#c` binding covers 0..={c_signature::MAX_ARITY}");
-    diagnostics::fix_last(e.diags, "wrap it in an ANSI-C shim taking at most {c_signature::MAX_ARITY} parameters", "", "direct C binding · @F92");
   }
   params: vector<ir::TypeT> = [];
   names: vector<text> = [];

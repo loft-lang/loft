@@ -147,6 +147,8 @@ fn test_every_code_a_diagnostic_carries_is_in_the_index() {
   for dir in ["selfhost/src", "lib/loft_syntax/src", "lib/loft_ir/src"] {
     for f in named(dir, ".loft") { codes_of(read("{dir}/{f}"), found, "{dir}/{f}"); }
   }
+  // (An editor is sent to `#the-codes`.)
+  assert(read("doc/claude/DIAGNOSTICS.md").contains("\n## The codes\n"), "the index has no heading `The codes`");
   index = indexed(read("doc/claude/DIAGNOSTICS.md"));
   assert(found.len() > 40 && index.len() > 40, "{found.len()} codes told and {index.len()} in the index");
   without = [for c in found if index[c.name] == null { "{c.name} ({c.at})" }];

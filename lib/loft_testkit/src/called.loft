@@ -12,6 +12,8 @@
 //   `--- holds <path>`  the calls before it left that file with the lines below it.
 //   `--- has <path> [<function>]`, `--- lacks <path> [<function>]`  each line below it stands somewhere in that file,
 //                       or in none of its lines; of a file of C in the body of that function alone.
+//   `--- counts <path> [<function>]`  each line below it is a number and what so many lines of that file hold.
+//   `--- same <path> <path>`  the two files hold the same.
 //   `--- loft <code> [@<path>] [NAME=value…] <word…>`  the call, with its exit code; below it all it writes, first what
 //                       goes to its output and then the rest.  `--- root <code> …` calls it from the root of
 //                       the repository, and `@<path>` in that folder of the case.  The call after it finds what this one left.
@@ -30,7 +32,7 @@ struct Step { what: text, path: text, code: integer, words: vector<text>, body: 
 struct Case { name: text, steps: vector<Step> }
 
 fn step_of(line: text) -> Step? {
-  for what in ["file", "file-", "dir", "gone", "holds", "has", "lacks", "loft", "root"] {
+  for what in ["file", "file-", "dir", "gone", "holds", "has", "lacks", "counts", "same", "loft", "root"] {
     if line.starts_with("--- {what} ") {
       rest = line[5 + size(what)..];
       if what != "loft" && what != "root" { return Step { what: what, path: rest, code: 0, words: [], body: "", also: "" }; }
@@ -116,12 +118,33 @@ fn c_body(c: text, name: text) -> text? {
   null
 }
 
-// What the step `has` or `lacks` finds wrong with the file under `d`, "" for nothing.
+// Does the line `l` hold `want`, whose parts between `%%` follow each other in it?
+fn in_order(l: text, want: text) -> boolean {
+  rest = l;
+  for part in want.replace("%%", "\t").split('\t') {
+    at = rest.find(part) ?? return false;
+    rest = rest[at + size(part)..];
+  }
+  true
+}
+
+// What the step `has`, `lacks`, `counts` or `same` finds wrong with the file under `d`, "" for nothing.
 fn misses(s: Step, d: text) -> text {
   named = s.path.split(' ');
   whole = file("{d}/{named[0]!}").content() ?? return "it is not there";
+  if s.what == "same" {
+    other = file("{d}/{named[1] ?? ""}").content() ?? return "{named[1] ?? ""} is not there";
+    return if whole == other { "" } else { "it is not the same as {named[1]!}" };
+  }
   within = if len(named) > 1 { c_body(whole, named[1]!) ?? return "it has no function {named[1]!}" } else { whole };
   for l in s.body.split('\n') {
+    if s.what == "counts" {
+      at = l.find(" ") ?? continue;
+      many = 0;
+      for x in within.split('\n') { if in_order(x, l[at + 1..]) { many += 1; } }
+      if many != (l[0..at] as integer? ?? -1) { return "{many} lines hold `{l[at + 1..]}`, not {l[0..at]}"; }
+      continue;
+    }
     if l != "" && within.contains(l) != (s.what == "has") { return "`{l}` is {if s.what == "has" { "not there" } else { "there" }}"; }
   }
   ""
@@ -221,7 +244,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
           p = "{d}/{s.path}";
           if s.what == "gone" { _ = delete(p); continue; }
           if s.what == "dir" { _ = mkdir_all(p); continue; }
-          if s.what == "has" || s.what == "lacks" {
+          if ["has", "lacks", "counts", "same"].contains(s.what) {
             why = misses(s, d);
             if why != "" {
               many += 1;

@@ -1,0 +1,1584 @@
+=== a_returned_vector_builds_in_the_callers_buffer
+--- file p.loft
+struct P { x: integer, y: integer }
+struct Holder { name: text, items: vector<text>, pts: vector<P> }
+fn vfill(n: integer) -> vector<text> {
+  result: vector<text> = [];
+  result += ["aa"];
+  result += ["b{n}"];
+  result
+}
+fn twice(v: vector<P>) -> vector<P> {
+  out: vector<P> = [];
+  for e in v {
+    out += [P { x: e.x, y: e.y }];
+    out += [P { x: e.x + 1000, y: e.y }];
+  }
+  out
+}
+fn rec(n: integer) -> vector<integer> {
+  res = [];
+  if n > 0 {
+    for v in rec(n - 1) { res += [v + 100]; }
+    res += [n];
+  }
+  res
+}
+fn census() -> integer {
+  ct = store_memory();
+  ci = ct.find("records ");
+  if !ci { return -1 }
+  cj = ci + 8;
+  cn = 0;
+  while cj < len(ct) && ct[cj] >= '0' && ct[cj] <= '9' {
+    cn = cn * 10 + (ct[cj] as integer - '0' as integer);
+    cj += 1;
+  }
+  cn
+}
+fn rounds(n: integer) -> integer {
+  keep = "";
+  ps: vector<P> = [P { x: 7, y: 8 }];
+  for k in 0..n {
+    v = "a,b,{k}".split(',');
+    keep = v[2];
+    ps = twice([P { x: k, y: 1 }]);
+  }
+  len(keep) + len(ps)
+}
+fn main() {
+  parts = "a,bb,,ccc".split(',');
+  println("{parts} {len("x,".split(','))} {len("".split(','))}");
+  h = Holder { name: "h", items: [], pts: [] };
+  h.items = vfill(3);
+  println("{h.items}");
+  h.items = "p;q".split(';');
+  h.pts = twice([P { x: 1, y: 2 }, P { x: 3, y: 4 }]);
+  println("{h.items} {len(h.pts)} {h.pts[1].x} {h.pts[3].y}");
+  t = 0;
+  s = "x";
+  for k in 0..50 {
+    v = s.split(',');
+    t += len(v);
+    s += ",y{k % 3}";
+  }
+  rounds(10);
+  c10 = census();
+  rounds(1000);
+  println("census {census() - c10}");
+  println("{t} {rec(4)} {twice(twice([P { x: 5, y: 6 }]))[3].x}");
+}
+--- loft 0 --interpret p.loft
+["a","bb","","ccc"] 2 0
+["aa","b3"]
+["p","q"] 4 1001 4
+census 0
+1275 [301,202,103,4] 2005
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> p.loft:31:3
+   |
+31 |   while cj < len(ct) && ct[cj] >= '0' && ct[cj] <= '9' {
+   |   ^
+
+warning[dropped-result]: the result of `rounds` is dropped: nothing reads it
+  --> p.loft:63:3
+   |
+63 |   rounds(10);
+   |   ^
+
+warning[dropped-result]: the result of `rounds` is dropped: nothing reads it
+  --> p.loft:65:3
+   |
+65 |   rounds(1000);
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_CACHE=1 --emit-c adopted.c p.loft
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> p.loft:31:3
+   |
+31 |   while cj < len(ct) && ct[cj] >= '0' && ct[cj] <= '9' {
+   |   ^
+
+warning[dropped-result]: the result of `rounds` is dropped: nothing reads it
+  --> p.loft:63:3
+   |
+63 |   rounds(10);
+   |   ^
+
+warning[dropped-result]: the result of `rounds` is dropped: nothing reads it
+  --> p.loft:65:3
+   |
+65 |   rounds(1000);
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- has adopted.c t_4text_split__fr(
+___retbuf.rec == 0) {
+--- has adopted.c n_vfill__fr(
+___retbuf.rec == 0) {
+--- has adopted.c n_twice__fr(
+___retbuf.rec == 0) {
+--- has adopted.c n_rec__fr(
+___retbuf.rec == 0) {
+--- loft 0 --native-c p.loft
+["a","bb","","ccc"] 2 0
+["aa","b3"]
+["p","q"] 4 1001 4
+census 0
+1275 [301,202,103,4] 2005
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> p.loft:31:3
+   |
+31 |   while cj < len(ct) && ct[cj] >= '0' && ct[cj] <= '9' {
+   |   ^
+
+warning[dropped-result]: the result of `rounds` is dropped: nothing reads it
+  --> p.loft:63:3
+   |
+63 |   rounds(10);
+   |   ^
+
+warning[dropped-result]: the result of `rounds` is dropped: nothing reads it
+  --> p.loft:65:3
+   |
+65 |   rounds(1000);
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_RETBUF_ADOPT=1 LOFT_NO_CACHE=1 --emit-c copied.c p.loft
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> p.loft:31:3
+   |
+31 |   while cj < len(ct) && ct[cj] >= '0' && ct[cj] <= '9' {
+   |   ^
+
+warning[dropped-result]: the result of `rounds` is dropped: nothing reads it
+  --> p.loft:63:3
+   |
+63 |   rounds(10);
+   |   ^
+
+warning[dropped-result]: the result of `rounds` is dropped: nothing reads it
+  --> p.loft:65:3
+   |
+65 |   rounds(1000);
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- lacks copied.c
+___retbuf.rec == 0) {
+--- loft 0 LOFT_NO_RETBUF_ADOPT=1 --native-c p.loft
+["a","bb","","ccc"] 2 0
+["aa","b3"]
+["p","q"] 4 1001 4
+census 0
+1275 [301,202,103,4] 2005
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> p.loft:31:3
+   |
+31 |   while cj < len(ct) && ct[cj] >= '0' && ct[cj] <= '9' {
+   |   ^
+
+warning[dropped-result]: the result of `rounds` is dropped: nothing reads it
+  --> p.loft:63:3
+   |
+63 |   rounds(10);
+   |   ^
+
+warning[dropped-result]: the result of `rounds` is dropped: nothing reads it
+  --> p.loft:65:3
+   |
+65 |   rounds(1000);
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_record_result_travels_as_a_struct_in_the_c
+--- file p.loft
+struct P { x: integer, y: float }
+struct Q { a: integer, b: integer }
+struct Ord3 { f: integer, n: integer, ok: boolean }
+fn mk(i: integer) -> P { P { x: i * 3, y: i as float * 0.5 } }
+fn pick(i: integer) -> Q? { if i % 2 == 0 { Q { a: i, b: i + 1 } } else { null } }
+fn sum_p(p: P) -> float { p.x as float + p.y }
+fn tick(n: integer, log: &vector<integer>) -> integer { log += [n]; n }
+fn ord(log: &vector<integer>) -> Ord3 { Ord3 { ok: tick(1, log) > 0, f: tick(2, log), n: tick(3, log) } }
+fn main() {
+  t = 0.0;
+  c = 0;
+  for i in 0..10 {
+    p = mk(i);
+    t += sum_p(p);
+    q = pick(i);
+    if q != null { c += q.a + q.b; }
+  }
+  v: vector<P> = [];
+  for i in 0..4 { v += [mk(i)]; }
+  sx = 0;
+  sy = 0.0;
+  for e in v { sx += e.x; sy += e.y; }
+  log: vector<integer> = [];
+  o = ord(log);
+  println("{t} {c} {sx} {sy} {o.f} {o.n} {o.ok} {log}");
+}
+--- loft 0 --interpret p.loft
+157.5 45 18 3 2 3 true [1,2,3]
+--- loft 0 LOFT_NO_CACHE=1 --emit-c value.c p.loft
+--- counts value.c
+2 loft_tup_ld n_mk__fr(
+2 loft_tup_llb n_pick__fr(
+--- loft 0 --native-c p.loft
+157.5 45 18 3 2 3 true [1,2,3]
+--- loft 0 LOFT_NO_VALUE_RECORD=1 LOFT_NO_CACHE=1 --emit-c record.c p.loft
+--- counts record.c
+0 loft_tup%% n_mk__fr(
+0 loft_tup%% n_pick__fr(
+--- loft 0 LOFT_NO_VALUE_RECORD=1 --native-c p.loft
+157.5 45 18 3 2 3 true [1,2,3]
+=== a_split_read_by_index_keeps_its_pieces_as_a_table
+--- file p.loft
+fn edges(src: text) -> text {
+  parts = src.split(',');
+  "{len(parts)}:{parts[0] ?? "N"}|{parts[1] ?? "N"}|{parts[len(parts) - 1] ?? "N"}|{parts[-1] ?? "N"}|{parts[99] ?? "N"}"
+}
+fn sizes(src: text) -> integer {
+  parts = src.split('é');
+  n = len(parts) * 1000;
+  for i in 0..len(parts) { n += size(parts[i]?); }
+  n
+}
+fn walked(src: text) -> text {
+  parts = src.split(' ');
+  out = "";
+  for p in parts { out += "<{p}>"; }
+  out
+}
+fn rebound(n: integer) -> integer {
+  acc = 0;
+  for k in 0..n {
+    parts = "{k},{k * 2},x{k}".split(',');
+    acc += len(parts) + size(parts[2]?) + size(parts[k % 3]?);
+  }
+  acc
+}
+fn changed() -> text {
+  src = "a-bb-ccc";
+  parts = src.split('-');
+  src = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+  "{len(parts)} {parts[1]?} {parts[2]?} {len(src)}"
+}
+fn main() {
+  println(edges(",a,,b,"));
+  println(edges(""));
+  println(edges("solo"));
+  println("{sizes("aébcéédé")}");
+  println(walked("one two  three"));
+  println("{rebound(12)}");
+  println(changed());
+}
+--- loft 0 --interpret p.loft
+5:|a|||N
+0:N|N|N|N|N
+1:solo|N|solo|solo|N
+5004
+<one><two><><three>
+81
+3 bb ccc 50
+--- loft 0 LOFT_NO_CACHE=1 --emit-c tables.c p.loft
+--- counts tables.c
+5 loft_stab_fill(cx, &st
+--- loft 0 --native-c p.loft
+5:|a|||N
+0:N|N|N|N|N
+1:solo|N|solo|solo|N
+5004
+<one><two><><three>
+81
+3 bb ccc 50
+--- loft 0 LOFT_NO_SPLIT_TABLE=1 LOFT_NO_CACHE=1 --emit-c vectors.c p.loft
+--- counts vectors.c
+0 loft_stab_fill(cx, &st
+--- loft 0 LOFT_NO_SPLIT_TABLE=1 --native-c p.loft
+5:|a|||N
+0:N|N|N|N|N
+1:solo|N|solo|solo|N
+5004
+<one><two><><three>
+81
+3 bb ccc 50
+=== a_loop_holds_its_callees_headers_and_rederives_a_base_under_growth
+--- file p.loft
+struct Two { a: vector<integer>, b: vector<integer> }
+struct Sim { w: integer, v: vector<integer>, out: vector<integer> }
+fn bump(src: vector<integer>, dst: &vector<integer>, i: integer) {
+  if i < dst.len() { dst[i] = (dst[i] ?? 0) + (src[i] ?? 0) * 2; }
+}
+fn rounds(src: vector<integer>, dst: &vector<integer>) -> integer {
+  acc = 0;
+  for _r in 0..3 {
+    for i in 0..len(src) { bump(src, dst, i); acc += dst[i] ?? 0; }
+  }
+  acc
+}
+fn grow(n: integer) -> integer {
+  t = Two { a: [], b: [] };
+  for k in 0..10 { t.a += [k + 1]; }
+  for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+  s = 0;
+  for x in t.b { s += x; }
+  s + len(t.b)
+}
+fn look(s: Sim, i: integer) -> integer {
+  v = s.v;
+  (v[i % s.w] ?? 0) * 3
+}
+fn build(s: Sim, n: integer) -> vector<integer> {
+  pix: vector<integer> = [];
+  for i in 0..n { pix += [look(s, i) + 1]; }
+  pix
+}
+struct Pt { x: float, k: integer }
+struct Pair { a: vector<Pt>, b: vector<Pt> }
+fn mints(n: integer) -> text {
+  m = Pair { a: [], b: [] };
+  for i in 0..n {
+    base = len(m.a);
+    m.a += [Pt { x: i as float, k: base }];
+    m.b += [Pt { x: 0.5, k: i * 2 }];
+  }
+  sa = 0;
+  sx = 0.0;
+  for p in m.a { sa += p.k; sx += p.x; }
+  sb = 0;
+  for p in m.b { sb += p.k; }
+  "{len(m.a)} {len(m.b)} {sa} {sb} {sx}"
+}
+struct Cfg { k: integer, m: integer }
+fn scal(c: Cfg, n: integer) -> integer {
+  acc = 0;
+  for i in 0..n {
+    acc += c.k;
+    if i % 3 == 0 { c.m += 1; }
+    acc += c.m;
+  }
+  acc
+}
+fn main() {
+  println("{scal(Cfg { k: 5, m: 0 }, 9)}");
+  println(mints(1000));
+  src: vector<integer> = [];
+  dst: vector<integer> = [];
+  for i in 0..8 { src += [i + 1]; dst += [1]; }
+  println("{rounds(src, dst)} {dst}");
+  println("{grow(3000)}");
+  s = Sim { w: 5, v: [2, 4, 6, 8, 10], out: [] };
+  p = build(s, 20);
+  s.out = build(s, 7);
+  println("{len(p)} {p[19]} {s.out}");
+}
+--- loft 0 --interpret p.loft
+63
+1000 1000 499500 999000 499500
+456 [7,13,19,25,31,37,43,49]
+66000
+20 31 [7,13,19,25,31,7,13]
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_CACHE=1 --emit-c held.c p.loft
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- counts held.c
+3 loft_vh_fresh(cx, h
+2 _pix.store_nr != 
+7   ph%% = loft_ph_of(
+--- counts held.c n_mints
+2 = loft_ph_of(
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 --native-c p.loft
+63
+1000 1000 499500 999000 499500
+456 [7,13,19,25,31,37,43,49]
+66000
+20 31 [7,13,19,25,31,7,13]
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_APPEND_WINDOW=1 LOFT_NO_CACHE=1 --emit-c no-window.c p.loft
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- counts no-window.c
+3 loft_vh_fresh(cx, h
+2 _pix.store_nr != 
+8   ph%% = loft_ph_of(
+--- counts no-window.c n_mints
+2 = loft_ph_of(
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_APPEND_WINDOW=1 --native-c p.loft
+63
+1000 1000 499500 999000 499500
+456 [7,13,19,25,31,37,43,49]
+66000
+20 31 [7,13,19,25,31,7,13]
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_CALLEE_INPUTS=1 LOFT_NO_CACHE=1 --emit-c no-inputs.c p.loft
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- counts no-inputs.c
+3 loft_vh_fresh(cx, h
+0 _pix.store_nr != 
+7   ph%% = loft_ph_of(
+--- counts no-inputs.c n_mints
+2 = loft_ph_of(
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_CALLEE_INPUTS=1 --native-c p.loft
+63
+1000 1000 499500 999000 499500
+456 [7,13,19,25,31,37,43,49]
+66000
+20 31 [7,13,19,25,31,7,13]
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_DISTINCT_VERSION=1 LOFT_NO_CACHE=1 --emit-c no-version.c p.loft
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- counts no-version.c
+3 loft_vh_fresh(cx, h
+0 _pix.store_nr != 
+7   ph%% = loft_ph_of(
+--- counts no-version.c n_mints
+2 = loft_ph_of(
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_DISTINCT_VERSION=1 --native-c p.loft
+63
+1000 1000 499500 999000 499500
+456 [7,13,19,25,31,37,43,49]
+66000
+20 31 [7,13,19,25,31,7,13]
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_RECORD_PUSH=1 LOFT_NO_CACHE=1 --emit-c no-record-push.c p.loft
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- counts no-record-push.c
+3 loft_vh_fresh(cx, h
+2 _pix.store_nr != 
+5   ph%% = loft_ph_of(
+--- counts no-record-push.c n_mints
+0 = loft_ph_of(
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_RECORD_PUSH=1 --native-c p.loft
+63
+1000 1000 499500 999000 499500
+456 [7,13,19,25,31,37,43,49]
+66000
+20 31 [7,13,19,25,31,7,13]
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_SCALAR_HOIST=1 LOFT_NO_CACHE=1 --emit-c no-scalar.c p.loft
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- counts no-scalar.c
+3 loft_vh_fresh(cx, h
+2 _pix.store_nr != 
+7   ph%% = loft_ph_of(
+--- counts no-scalar.c n_mints
+2 = loft_ph_of(
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_SCALAR_HOIST=1 --native-c p.loft
+63
+1000 1000 499500 999000 499500
+456 [7,13,19,25,31,37,43,49]
+66000
+20 31 [7,13,19,25,31,7,13]
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_VECTOR_HOIST=1 LOFT_NO_CACHE=1 --emit-c unheld.c p.loft
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+--- counts unheld.c
+0 loft_vh_fresh(cx, h
+0 _pix.store_nr != 
+0   ph%% = loft_ph_of(
+--- counts unheld.c n_mints
+0 = loft_ph_of(
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_VECTOR_HOIST=1 --native-c p.loft
+63
+1000 1000 499500 999000 499500
+456 [7,13,19,25,31,37,43,49]
+66000
+20 31 [7,13,19,25,31,7,13]
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:16:35
+   |
+16 |   for i in 0..n { t.b += [(t.a[i % len(t.a)] ?? 0) * 2 + len(t.a)]; }
+   |                                   ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:23:9
+   |
+23 |   (v[i % s.w] ?? 0) * 3
+   |         ^
+=== a_counted_push_loop_pushes_through_a_window
+--- file p.loft
+enum Dir { North, East, South }
+struct P { x: float, y: integer, name: text }
+struct Q { x: float, id: integer }
+fn ints(n: integer) -> integer {
+  v: vector<integer> = [];
+  for i in 0..n { v += [i * 3 + 1]; }
+  sum(v) + len(v)
+}
+fn floats(n: integer) -> float {
+  v: vector<float> = [];
+  for i in 0..n { v += [i as float * 0.5]; }
+  t = 0.0;
+  for x in v { t += x; }
+  t
+}
+fn singles(n: integer) -> integer {
+  v: vector<single> = [];
+  for i in 0..n { v += [i as single, 0.25f]; }
+  round(v[len(v) - 2]? as float * 4.0) as integer + len(v)
+}
+fn narrow(n: integer) -> text {
+  a: vector<i32> = [];
+  b: vector<u8> = [];
+  c: vector<character> = [];
+  d: vector<boolean> = [];
+  e: vector<Dir> = [];
+  for i in 0..n { a += [(i - 2) as i32 ?? 0]; }
+  for i in 0..n { b += [((i * 50) & 255) as u8]; }
+  for i in 0..n { c += ['a']; }
+  for i in 0..n { d += [i % 2 == 0]; }
+  for i in 0..n { e += [Dir.East]; }
+  "{a} {b} {len(c)}{c[0]} {d} {len(e)}"
+}
+fn records(n: integer) -> text {
+  v: vector<P> = [];
+  for i in 0..n {
+    if i % 3 == 0 { v += [P { x: i as float, y: i * 10, name: "p{i}" }]; } else { v += [P { x: 0.5, y: i, name: "q" }]; }
+  }
+  "{len(v)} {v[3]?.name} {v[4]?.y} {v[n - 1]?.x}"
+}
+fn built(n: integer) -> integer {
+  v: vector<Q> = [];
+  for i in 0..n { v += [Q { x: i as float * 0.5, id: i * 7 }]; }
+  t = 0;
+  for q in v { t += q.id + round(q.x * 2.0) as integer; }
+  t + len(v)
+}
+fn grid(side: integer) -> integer {
+  g = [for y in 0..side { [for x in 0..side { x * y }] }];
+  acc = 0;
+  for r in g { acc += len(r) + sum(r); }
+  acc
+}
+fn reopened(rounds: integer) -> integer {
+  v: vector<integer> = [];
+  for r in 0..rounds {
+    for k in 0..4 { v += [r * 10 + k]; }
+  }
+  len(v) + v[len(v) - 1]?
+}
+fn main() {
+  println("{ints(10)} {floats(6)} {singles(5)}");
+  println("{narrow(4)}");
+  println("{records(7)}");
+  println("{grid(4)} {reopened(25)} {built(12)}");
+}
+--- loft 0 --interpret p.loft
+155 7.5 26
+[-2,-1,0,1] [0,50,100,150] 4a [true,false,true,false] 4
+7 p3 4 6
+52 343 540
+warning[never-read]: Variable i is never read
+  --> p.loft:29:18
+   |
+29 |   for i in 0..n { c += ['a']; }
+   |                  ^
+
+warning[never-read]: Variable i is never read
+  --> p.loft:31:18
+   |
+31 |   for i in 0..n { e += [Dir.East]; }
+   |                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_CACHE=1 --emit-c windowed.c p.loft
+warning[never-read]: Variable i is never read
+  --> p.loft:29:18
+   |
+29 |   for i in 0..n { c += ['a']; }
+   |                  ^
+
+warning[never-read]: Variable i is never read
+  --> p.loft:31:18
+   |
+31 |   for i in 0..n { e += [Dir.East]; }
+   |                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- counts windowed.c
+11 pw%% = loft_win_of(cx, pv
+1 loft_win_slot(cx, &pw
+--- loft 0 --native-c p.loft
+155 7.5 26
+[-2,-1,0,1] [0,50,100,150] 4a [true,false,true,false] 4
+7 p3 4 6
+52 343 540
+warning[never-read]: Variable i is never read
+  --> p.loft:29:18
+   |
+29 |   for i in 0..n { c += ['a']; }
+   |                  ^
+
+warning[never-read]: Variable i is never read
+  --> p.loft:31:18
+   |
+31 |   for i in 0..n { e += [Dir.East]; }
+   |                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_DEEP_WINDOW=1 LOFT_NO_CACHE=1 --emit-c counted.c p.loft
+warning[never-read]: Variable i is never read
+  --> p.loft:29:18
+   |
+29 |   for i in 0..n { c += ['a']; }
+   |                  ^
+
+warning[never-read]: Variable i is never read
+  --> p.loft:31:18
+   |
+31 |   for i in 0..n { e += [Dir.East]; }
+   |                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- counts counted.c
+10 pw%% = loft_win_of(cx, pv
+1 loft_win_slot(cx, &pw
+--- loft 0 LOFT_NO_DEEP_WINDOW=1 --native-c p.loft
+155 7.5 26
+[-2,-1,0,1] [0,50,100,150] 4a [true,false,true,false] 4
+7 p3 4 6
+52 343 540
+warning[never-read]: Variable i is never read
+  --> p.loft:29:18
+   |
+29 |   for i in 0..n { c += ['a']; }
+   |                  ^
+
+warning[never-read]: Variable i is never read
+  --> p.loft:31:18
+   |
+31 |   for i in 0..n { e += [Dir.East]; }
+   |                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_PUSH_WINDOW=1 LOFT_NO_CACHE=1 --emit-c unwindowed.c p.loft
+warning[never-read]: Variable i is never read
+  --> p.loft:29:18
+   |
+29 |   for i in 0..n { c += ['a']; }
+   |                  ^
+
+warning[never-read]: Variable i is never read
+  --> p.loft:31:18
+   |
+31 |   for i in 0..n { e += [Dir.East]; }
+   |                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- counts unwindowed.c
+0 pw%% = loft_win_of(cx, pv
+0 loft_win_slot(cx, &pw
+--- loft 0 LOFT_NO_PUSH_WINDOW=1 --native-c p.loft
+155 7.5 26
+[-2,-1,0,1] [0,50,100,150] 4a [true,false,true,false] 4
+7 p3 4 6
+52 343 540
+warning[never-read]: Variable i is never read
+  --> p.loft:29:18
+   |
+29 |   for i in 0..n { c += ['a']; }
+   |                  ^
+
+warning[never-read]: Variable i is never read
+  --> p.loft:31:18
+   |
+31 |   for i in 0..n { e += [Dir.East]; }
+   |                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_loop_twin_past_the_size_bound_is_declared_inline
+--- file p.loft
+struct Grid { w: integer, h: integer, x0: integer, y0: integer, cells: vector<integer> }
+fn inside(v: integer, lo: integer, n: integer) -> boolean {
+  d = v - lo;
+  if d < 0 { return false; }
+  if d >= n { return false; }
+  e = d * 3;
+  f = e / 3;
+  if f != d { return false; }
+  h = f + lo;
+  if h != v { return false; }
+  k = h - v;
+  if k != 0 { return false; }
+  m = k + 1;
+  m == 1
+}
+fn slot(g: Grid, x: integer, y: integer) -> integer {
+  dx = x - g.x0;
+  dy = y - g.y0;
+  if !inside(x, g.x0, g.w) { return -1; }
+  if dx < 0 { return -1; }
+  if dy < 0 { return -1; }
+  if dx >= g.w { return -1; }
+  if dy >= g.h { return -1; }
+  s = dy * g.w + dx;
+  if s < 0 { return -1; }
+  t = s * 2;
+  u = t / 2;
+  v = u + 0;
+  if v != s { return -1; }
+  s
+}
+fn count(g: Grid) -> integer {
+  n = 0;
+  for y in 0..g.h + 2 {
+    for x in 0..g.w + 2 {
+      i = slot(g, x + g.x0 - 1, y + g.y0 - 1);
+      if i >= 0 { n += g.cells[i] ?? 0; }
+    }
+  }
+  n
+}
+fn main() {
+  c: vector<integer> = [];
+  for i in 0..12 { c += [i]; }
+  g = Grid { w: 4, h: 3, x0: 10, y0: 20, cells: c };
+  println("{count(g)}");
+}
+--- loft 0 --interpret p.loft
+66
+--- loft 0 LOFT_NO_CACHE=1 --emit-c on.c p.loft
+--- counts on.c
+1 static inline int64_t n_slot__inv(%%{
+1 static inline uint8_t n_inside(%%{
+1 static int64_t n_count(%%{
+--- loft 0 --native-c p.loft
+66
+--- loft 0 LOFT_NO_INLINE_TWIN=1 LOFT_NO_CACHE=1 --emit-c off.c p.loft
+--- counts off.c
+0 static inline int64_t n_slot__inv(
+0 static inline uint8_t n_inside(
+1 static int64_t n_count(%%{
+--- loft 0 LOFT_NO_INLINE_TWIN=1 --native-c p.loft
+66
+=== a_counter_write_inside_its_vector_takes_no_index_test.own
+--- file p.loft
+fn main() {
+  v = [9, 9, 9, 9];
+  for i in 0..len(v) { v[i] = i * 2 + 1; }
+  println("{v}");
+}
+--- loft 0 --interpret p.loft
+[1,3,5,7]
+--- loft 0 LOFT_NO_CACHE=1 --emit-c own.c p.loft
+--- has own.c
+loft_vh_put_int(cx, h
+--- loft 0 --native-c p.loft
+[1,3,5,7]
+=== a_counter_write_inside_its_vector_takes_no_index_test
+--- file p.loft
+fn main() {
+  v = [1, 2]; w = [5, 5, 5, 5];
+  for i in 0..len(w) { v[i] = 7; }
+  println("{v} {len(v)}");
+}
+--- loft 0 --interpret p.loft
+[7,7] 2
+--- loft 0 LOFT_NO_CACHE=1 --emit-c other.c p.loft
+--- has other.c
+loft_vh_put_int(cx, h
+--- loft 0 --native-c p.loft
+[7,7] 2
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_CACHE=1 --emit-c unsplit.c p.loft
+--- lacks unsplit.c
+loft_vh_put_int(cx, h
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 --native-c p.loft
+[7,7] 2
+=== a_closure_built_outside_a_loop_takes_no_kept_record_handover
+--- file p.loft
+struct E { a: integer }
+fn write_through(out: &fn() -> integer) {
+  d: E = E { a: 88 };
+  out = fn() -> integer { d.a };
+}
+fn main() {
+  c: E = E { a: 99 };
+  g: fn() -> integer = fn() -> integer { c.a };
+  write_through(g);
+  k: E = E { a: 7 };
+  f: fn() -> integer = fn() -> integer { k.a };
+  f = fn() -> integer { 100 + k.a };
+  println("{g()} {f()}");
+}
+--- loft 0 --interpret p.loft
+88 107
+warning[dead-assignment]: Dead assignment — 'f' is overwritten before being read
+  --> p.loft:11:48
+   |
+11 |   f: fn() -> integer = fn() -> integer { k.a };
+   |                                                ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_CACHE=1 --emit-c loop.c p.loft
+warning[dead-assignment]: Dead assignment — 'f' is overwritten before being read
+  --> p.loft:11:48
+   |
+11 |   f: fn() -> integer = fn() -> integer { k.a };
+   |                                                ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- lacks loop.c
+__kept_
+--- loft 0 --native-c p.loft
+88 107
+warning[dead-assignment]: Dead assignment — 'f' is overwritten before being read
+  --> p.loft:11:48
+   |
+11 |   f: fn() -> integer = fn() -> integer { k.a };
+   |                                                ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_LOOP_ONLY_HANDOVER=1 LOFT_NO_CACHE=1 --emit-c all.c p.loft
+warning[dead-assignment]: Dead assignment — 'f' is overwritten before being read
+  --> p.loft:11:48
+   |
+11 |   f: fn() -> integer = fn() -> integer { k.a };
+   |                                                ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- has all.c
+__kept_
+--- loft 0 LOFT_NO_LOOP_ONLY_HANDOVER=1 --native-c p.loft
+88 107
+warning[dead-assignment]: Dead assignment — 'f' is overwritten before being read
+  --> p.loft:11:48
+   |
+11 |   f: fn() -> integer = fn() -> integer { k.a };
+   |                                                ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_kept_record_handover_asks_only_the_names_that_can_hold_the_record
+--- file p.loft
+fn chosen(k: integer, c: boolean) -> fn(integer) -> integer {
+  found = fn(q: integer) -> integer { q };
+  a = fn(q: integer) -> integer { q + k };
+  b = fn(q: integer) -> integer { q * k };
+  d = fn(q: integer) -> integer { q - k };
+  y = if c { b } else { d };
+  n = y(1);
+  for i in 0..3 {
+    g = fn(q: integer) -> integer { a(q) * 10 + n + i };
+    if i == 1 { found = g; }
+  }
+  found
+}
+fn main() { f = chosen(4, true); println("{f(3)}"); }
+--- loft 0 --interpret p.loft
+75
+--- loft 0 LOFT_NO_CACHE=1 --emit-c held.c p.loft
+--- has held.c
+__kept_2
+__kept_3
+--- lacks held.c
+__kept_4
+__kept_5
+__kept_6
+__kept_7
+--- loft 0 --native-c p.loft
+75
+--- loft 0 LOFT_NO_HELD_RECORDS=1 LOFT_NO_CACHE=1 --emit-c all.c p.loft
+--- has all.c
+__kept_2
+__kept_3
+__kept_4
+__kept_5
+__kept_6
+__kept_7
+--- loft 0 LOFT_NO_HELD_RECORDS=1 --native-c p.loft
+75
+=== a_shipped_build_is_one_unit_whatever_the_split_switch_says
+--- file p.loft
+fn main() {
+  println("hi {1 + 2}");
+}
+--- loft 0 LOFT_C_UNITS=1 LOFT_NO_CACHE=1 --native-c --native-emit dev.c p.loft
+--- has dev.c
+/*@LOFT_UNIT 
+--- loft 0 LOFT_C_UNITS=1 LOFT_NO_CACHE=1 --ship --native-c --native-emit ship.c p.loft
+--- lacks ship.c
+/*@LOFT_UNIT 
+=== a_parted_function_releases_through_its_table
+--- file p.loft
+fn mk(n: integer) -> vector<integer> { v: vector<integer> = [n, n + 1]; v }
+fn many(a: integer) -> integer {
+  t = 0;
+  x0 = mk(a + 0);
+  t += len(x0) + x0[0];
+  x1 = mk(a + 1);
+  t += len(x1) + x1[0];
+  x2 = mk(a + 2);
+  t += len(x2) + x2[0];
+  x3 = mk(a + 3);
+  t += len(x3) + x3[0];
+  x4 = mk(a + 4);
+  t += len(x4) + x4[0];
+  x5 = mk(a + 5);
+  t += len(x5) + x5[0];
+  x6 = mk(a + 6);
+  t += len(x6) + x6[0];
+  x7 = mk(a + 7);
+  t += len(x7) + x7[0];
+  if a > 100 { return t; }
+  x8 = mk(a + 8);
+  t += len(x8) + x8[0];
+  x9 = mk(a + 9);
+  t += len(x9) + x9[0];
+  x10 = mk(a + 10);
+  t += len(x10) + x10[0];
+  x11 = mk(a + 11);
+  t += len(x11) + x11[0];
+  t
+}
+fn main() {
+  println("{many(1)} {many(200)}");
+}
+--- loft 0 LOFT_C_SPLIT=12 LOFT_NO_CACHE=1 --native-c --native-emit t.c p.loft
+--- has t.c
+loft_release_run(loft_fr
+--- loft 0 LOFT_C_SPLIT=12 LOFT_NO_CACHE=1 LOFT_NATIVE_LEAK_CHECK=1 --native-c p.loft
+102 1644
+--- loft 0 LOFT_C_SPLIT=12 LOFT_NO_CACHE=1 LOFT_NO_C_RELTABLE=1 --native-c --native-emit s.c p.loft
+--- lacks s.c
+loft_release_run(loft_fr
+--- loft 0 LOFT_C_SPLIT=12 LOFT_NO_CACHE=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_C_RELTABLE=1 --native-c p.loft
+102 1644
+=== a_programs_c_is_the_same_on_every_emission
+--- file p.loft
+struct P { x: integer }
+fn mk(v: integer) -> P { P { x: v } }
+fn mix(a: P, b: P, c: P, d: P) -> integer { a.x * 1000 + b.x * 100 + c.x * 10 + d.x }
+fn main() { println("{mix(mk(1), mk(2), mk(3), mk(4))}"); }
+--- loft 0 LOFT_NO_CACHE=1 --emit-c p0.c p.loft
+--- has p0.c
+= n_mix(cx, t1, t2, t3, t4);
+t1 = v5___lift_1;
+t4 = v8___lift_4;
+--- loft 0 LOFT_NO_CACHE=1 --emit-c p1.c p.loft
+--- same p0.c p1.c
+--- loft 0 LOFT_NO_CACHE=1 --emit-c p2.c p.loft
+--- same p0.c p2.c
+--- loft 0 LOFT_NO_CACHE=1 --emit-c p3.c p.loft
+--- same p0.c p3.c
+--- loft 0 --native-c p.loft
+1234
+=== a_programs_tuple_types_are_numbered_the_same_on_every_emission
+--- file p.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A NULLABLE RESULT THAT JOINS A DENSE LEAF RETURNS IN REGISTERS (`@FR-N-Road`,
+// `@FR-R-ValueRecord`'s nullable clause, @C144, loft#1990).  A `-> S?` body takes the road its
+// `-> S` twin takes: every result leaf carries the nullable tuple or is WIDENED to it where it
+// stands — an arm of a branch, a bind of a local, a `return` — so a build beside a view, a
+// `-> S` call beside a `null`, and a local bound on two paths all return `(fields…, present)`.
+// A VIEW is present exactly when its reference names a record, so a null `S?` handed in comes
+// back absent.
+//
+// The interpreter keeps the record and is the VALUES oracle: every cell asserts a
+// hand-computed value AND its presence, so a native answer that differs fails on native alone.
+// tests/value_record.rs pins which of these makers the emission admits.
+//
+// One maker per cell: a site that consumes a record declines its maker for the whole program.
+//
+// CHANNEL: native assertions — the patch widens a VIEW as it widens a dense tuple, with the
+//   presence word `true`: the obvious wrong spelling of "present".
+// WITNESS: on the patched tree `--native` stops at `j2 absent -1`: a null `S?` handed in
+//   comes back with every field null and `== null` false.  The interpreter, which keeps the
+//   record, prints `ok`.
+// HOLDS: the interpreter's output, and every cell whose view names a record.
+//
+// @falsified-at: none — the defect it caught lived only in the rustc writer, which is retired
+//   (`@C170`); it still holds the answers on the interpreter and the C.
+
+struct S { a: integer }
+struct M { a: integer, x: float, ok: boolean, b: integer }
+struct T { a: integer, name: text }
+struct O { inner: S, k: integer }
+struct K { a: integer, v: integer }
+struct Db { all: hash<K[a]> }
+
+fn g(n: integer) -> S {
+  S { a: n }
+}
+
+fn gn(n: integer) -> S? {
+  if n < 0 {
+    null
+  } else {
+    S { a: n }
+  }
+}
+
+fn mk(n: integer) -> M {
+  M { a: n, x: 1.5, ok: true, b: n + 1 }
+}
+
+// j1 — the issue: an element VIEW beside a build.
+fn j1(p: vector<S>) -> S? {
+  match p {
+    [a, ..] => a,
+    _ => S { a: 5 }
+  }
+}
+
+// j2 — a nullable view handed straight back.
+fn j2(p: S?) -> S? {
+  p
+}
+
+// j3 — a nullable view beside a build.
+fn j3(p: S?, c: boolean) -> S? {
+  if c {
+    p
+  } else {
+    S { a: 5 }
+  }
+}
+
+// j4 — a nullable view beside `null`.
+fn j4(p: S?, c: boolean) -> S? {
+  if c {
+    p
+  } else {
+    null
+  }
+}
+
+// j5 — a `-> S` call beside a build.
+fn j5(c: boolean) -> S? {
+  if c {
+    g(11)
+  } else {
+    S { a: 5 }
+  }
+}
+
+// j6 — a `-> S` call beside `null`.
+fn j6(c: boolean) -> S? {
+  if c {
+    g(11)
+  } else {
+    null
+  }
+}
+
+// j7 — a `-> S` call beside a `-> S?` call.
+fn j7(n: integer) -> S? {
+  if n > 100 {
+    g(n)
+  } else {
+    gn(n)
+  }
+}
+
+// j8 — a dense local beside a build.
+fn j8(c: boolean) -> S? {
+  h = g(11);
+  if c {
+    h
+  } else {
+    S { a: 5 }
+  }
+}
+
+// j9 — nested: a parameter, a `-> S` call and `null`.
+fn j9(p: S, k: integer) -> S? {
+  if k > 0 {
+    if k == 1 {
+      p
+    } else {
+      g(11)
+    }
+  } else {
+    null
+  }
+}
+
+// j10 — three arms: a parameter, a build, a `-> S` call.
+fn j10(p: S, n: integer) -> S? {
+  match n {
+    1 => p,
+    2 => S { a: 5 },
+    _ => g(11)
+  }
+}
+
+// j11 — a local bound on two paths, dense on one and built on the other.
+fn j11(c: boolean) -> S? {
+  h: S? = if c {
+    g(11)
+  } else {
+    S { a: 5 }
+  };
+  h
+}
+
+// j12 — a copy of a nullable parameter, returned.
+fn j12(p: S?) -> S? {
+  x = p;
+  x
+}
+
+// j13 — `null` beside a branch that joins a view with a build.
+fn j13(p: vector<S>, c: integer) -> S? {
+  if c % 3 == 0 {
+    null
+  } else {
+    match p {
+      [a, ..] => a,
+      _ => S { a: 5 }
+    }
+  }
+}
+
+// j14 — every tuple index of a four-field record, through a view, a build, a call and `null`.
+fn j14(v: vector<M>, k: integer) -> M? {
+  if k == 0 {
+    match v {
+      [e, ..] => e,
+      _ => M { a: 5, x: 2.5, ok: false, b: 6 }
+    }
+  } else if k == 1 {
+    mk(30)
+  } else {
+    null
+  }
+}
+
+// j15 — a nullable view beside a `-> S` call.
+fn j15(p: S?, c: boolean) -> S? {
+  if c {
+    p
+  } else {
+    g(11)
+  }
+}
+
+// j16 — a local of a function that returns no record, bound dense and then nullable.
+fn j16(c: boolean) -> integer {
+  h: S? = g(11);
+  if c {
+    h = gn(-2);
+  }
+  if h == null {
+    -1
+  } else {
+    h.a ?? -9
+  }
+}
+
+// j17 — the same local bound by one branch.
+fn j17(c: boolean) -> integer {
+  h = if c {
+    g(11)
+  } else {
+    gn(-2)
+  };
+  if h == null {
+    -1
+  } else {
+    h.a ?? -9
+  }
+}
+
+// j20 — a nullable view LOCAL of a vector element beside a build.
+fn j20(v: vector<S>, i: integer) -> S? {
+  e = v[i];
+  if i == 99 {
+    S { a: 5 }
+  } else {
+    e
+  }
+}
+
+// j21 — a nullable view local of a keyed lookup beside `null`.
+fn j21(d: Db, k: integer) -> K? {
+  e = d.all[k];
+  if k < 0 {
+    null
+  } else {
+    e
+  }
+}
+
+// j22 — a local of a function that returns `S`, joined from a build and a `-> S?` call.
+fn j22(c: boolean) -> S {
+  h = if c {
+    S { a: 1 }
+  } else {
+    gn(2)
+  };
+  S { a: (h.a ?? 0) + 10 }
+}
+
+// d1 — must DECLINE: an arm that is an OWNED local, written after its build.
+fn d1(p: S, c: boolean) -> S? {
+  x = S { a: 3 };
+  x.a = x.a + p.a;
+  if c {
+    x
+  } else {
+    null
+  }
+}
+
+// d2 — must DECLINE: a record that owns heap.
+fn d2(v: vector<T>, c: boolean) -> T? {
+  if c {
+    match v {
+      [e, ..] => e,
+      _ => T { a: 5, name: "dflt" }
+    }
+  } else {
+    null
+  }
+}
+
+#long "inherited"
+fn main() {
+  x = S { a: 41 };
+  q: vector<S> = [S { a: 7 }];
+  e: vector<S> = [];
+
+  a1 = j1(q);
+  b1 = j1(e);
+  assert((a1.a ?? -1) == 7 && a1 != null, "j1 view {a1.a ?? -1}");
+  assert((b1.a ?? -1) == 5 && b1 != null, "j1 build {b1.a ?? -1}");
+  // The result is a copy: a write through it leaves the vector's element alone.
+  a1.a = 70;
+  assert(q[0].a == 7 && (a1.a ?? -1) == 70, "j1 copy {q[0].a}");
+
+  a2 = j2(x);
+  b2 = j2(null);
+  assert((a2.a ?? -1) == 41 && a2 != null, "j2 present {a2.a ?? -1}");
+  assert((b2.a ?? -1) == -1 && b2 == null, "j2 absent {b2.a ?? -1}");
+
+  a3 = j3(x, true);
+  b3 = j3(null, true);
+  c3 = j3(x, false);
+  assert((a3.a ?? -1) == 41 && a3 != null, "j3 view {a3.a ?? -1}");
+  assert((b3.a ?? -1) == -1 && b3 == null, "j3 absent view {b3.a ?? -1}");
+  assert((c3.a ?? -1) == 5 && c3 != null, "j3 build {c3.a ?? -1}");
+
+  a4 = j4(x, true);
+  b4 = j4(null, true);
+  c4 = j4(x, false);
+  assert((a4.a ?? -1) == 41 && a4 != null, "j4 view {a4.a ?? -1}");
+  assert(b4 == null && c4 == null, "j4 absent");
+
+  a5 = j5(true);
+  b5 = j5(false);
+  assert((a5.a ?? -1) == 11 && a5 != null, "j5 call {a5.a ?? -1}");
+  assert((b5.a ?? -1) == 5 && b5 != null, "j5 build {b5.a ?? -1}");
+
+  a6 = j6(true);
+  b6 = j6(false);
+  assert((a6.a ?? -1) == 11 && a6 != null, "j6 call {a6.a ?? -1}");
+  assert((b6.a ?? -1) == -1 && b6 == null, "j6 null {b6.a ?? -1}");
+
+  a7 = j7(200);
+  b7 = j7(7);
+  c7 = j7(-3);
+  assert((a7.a ?? -1) == 200 && a7 != null, "j7 dense {a7.a ?? -1}");
+  assert((b7.a ?? -1) == 7 && b7 != null, "j7 nullable {b7.a ?? -1}");
+  assert((c7.a ?? -1) == -1 && c7 == null, "j7 absent {c7.a ?? -1}");
+
+  a8 = j8(true);
+  b8 = j8(false);
+  assert((a8.a ?? -1) == 11 && a8 != null, "j8 local {a8.a ?? -1}");
+  assert((b8.a ?? -1) == 5 && b8 != null, "j8 build {b8.a ?? -1}");
+
+  a9 = j9(x, 1);
+  b9 = j9(x, 2);
+  c9 = j9(x, 0);
+  assert((a9.a ?? -1) == 41 && a9 != null, "j9 parameter {a9.a ?? -1}");
+  assert((b9.a ?? -1) == 11 && b9 != null, "j9 call {b9.a ?? -1}");
+  assert((c9.a ?? -1) == -1 && c9 == null, "j9 null {c9.a ?? -1}");
+
+  a10 = j10(x, 1);
+  b10 = j10(x, 2);
+  c10 = j10(x, 3);
+  assert((a10.a ?? -1) == 41 && a10 != null, "j10 parameter {a10.a ?? -1}");
+  assert((b10.a ?? -1) == 5 && b10 != null, "j10 build {b10.a ?? -1}");
+  assert((c10.a ?? -1) == 11 && c10 != null, "j10 call {c10.a ?? -1}");
+
+  a11 = j11(true);
+  b11 = j11(false);
+  assert((a11.a ?? -1) == 11 && a11 != null, "j11 call {a11.a ?? -1}");
+  assert((b11.a ?? -1) == 5 && b11 != null, "j11 build {b11.a ?? -1}");
+
+  a12 = j12(x);
+  b12 = j12(null);
+  assert((a12.a ?? -1) == 41 && a12 != null, "j12 present {a12.a ?? -1}");
+  assert((b12.a ?? -1) == -1 && b12 == null, "j12 absent {b12.a ?? -1}");
+
+  // j13: i in 0..3000 — 1000 multiples of 3 are absent; of the other 2000, the 1000 even
+  // ones read the vector's 7 and the 1000 odd ones the empty vector's default 5.
+  total = 0;
+  absent = 0;
+  for i in 0..3000 {
+    h = j13(if i % 2 == 0 { q } else { e }, i);
+    if h == null {
+      absent += 1;
+    } else {
+      total += h.a ?? 100;
+    }
+  }
+  assert(total == 12000 && absent == 1000, "j13 {total} {absent}");
+
+  ms: vector<M> = [M { a: 7, x: 0.25, ok: true, b: 8 }];
+  me: vector<M> = [];
+  a14 = j14(ms, 0);
+  b14 = j14(me, 0);
+  c14 = j14(ms, 1);
+  d14 = j14(ms, 2);
+  assert((a14.a ?? -1) == 7 && (a14.x ?? -1.0) == 0.25 && a14.ok && (a14.b ?? -1) == 8, "j14 view");
+  assert((b14.a ?? -1) == 5 && (b14.x ?? -1.0) == 2.5 && !b14.ok && (b14.b ?? -1) == 6, "j14 build");
+  assert((c14.a ?? -1) == 30 && (c14.x ?? -1.0) == 1.5 && c14.ok && (c14.b ?? -1) == 31, "j14 call");
+  assert(a14 != null && b14 != null && c14 != null, "j14 present");
+  assert(d14 == null && (d14.a ?? -1) == -1 && (d14.x ?? -1.0) == -1.0 && !d14.ok, "j14 absent");
+  assert((d14.b ?? -1) == -1, "j14 absent last field");
+
+  a15 = j15(x, true);
+  b15 = j15(null, true);
+  c15 = j15(x, false);
+  assert((a15.a ?? -1) == 41 && a15 != null, "j15 view {a15.a ?? -1}");
+  assert((b15.a ?? -1) == -1 && b15 == null, "j15 absent view {b15.a ?? -1}");
+  assert((c15.a ?? -1) == 11 && c15 != null, "j15 call {c15.a ?? -1}");
+
+  assert(j16(true) == -1 && j16(false) == 11, "j16 {j16(true)} {j16(false)}");
+  assert(j17(true) == 11 && j17(false) == -1, "j17 {j17(true)} {j17(false)}");
+
+  a20 = j20(q, 0);
+  b20 = j20(q, 3);
+  c20 = j20(q, 99);
+  assert((a20.a ?? -1) == 7 && a20 != null, "j20 element {a20.a ?? -1}");
+  assert((b20.a ?? -1) == -1 && b20 == null, "j20 past the end {b20.a ?? -1}");
+  assert((c20.a ?? -1) == 5 && c20 != null, "j20 build {c20.a ?? -1}");
+
+  db = Db { all: [K { a: 3, v: 30 }, K { a: 9, v: 90 }] };
+  a21 = j21(db, 9);
+  b21 = j21(db, 4);
+  c21 = j21(db, -1);
+  assert((a21.a ?? -1) == 9 && (a21.v ?? -1) == 90 && a21 != null, "j21 found {a21.v ?? -1}");
+  assert(b21 == null && c21 == null, "j21 absent");
+
+  // The argument in its other spellings: a field, an element, an element past the end.
+  o = O { inner: S { a: 21 }, k: 2 };
+  f0 = j15(o.inner, true);
+  f1 = j15(q[0], true);
+  f2 = j15(q[5], true);
+  assert((f0.a ?? -1) == 21 && (f1.a ?? -1) == 7, "j15 field and element {f0.a ?? -1} {f1.a ?? -1}");
+  assert((f2.a ?? -1) == -1 && f2 == null, "j15 element past the end");
+  // The presence word as a condition.
+  seen = 0;
+  if j15(q[0], false) {
+    seen += 1;
+  }
+  if j15(q[5], true) {
+    seen += 10;
+  }
+  assert(seen == 1, "presence as a condition {seen}");
+
+  assert(j22(true).a == 11 && j22(false).a == 12, "j22 {j22(true).a} {j22(false).a}");
+
+  a16 = d1(x, true);
+  b16 = d1(x, false);
+  assert((a16.a ?? -1) == 44 && a16 != null && b16 == null, "d1 {a16.a ?? -1}");
+
+  ts: vector<T> = [T { a: 7, name: "seven" }];
+  a17 = d2(ts, true);
+  b17 = d2(ts, false);
+  assert((a17.a ?? -1) == 7 && (a17.name ?? "none") == "seven" && a17 != null, "d2 present");
+  assert(b17 == null && (b17.name ?? "none") == "none", "d2 absent");
+
+  // The sources are untouched by every call above.
+  assert(x.a == 41 && q[0].a == 7 && len(e) == 0 && ms[0].b == 8, "sources");
+  println("ok");
+}
+--- loft 0 LOFT_NO_CACHE=1 --emit-c p0.c p.loft
+--- counts p0.c
+4 } loft_tup_
+--- loft 0 LOFT_NO_CACHE=1 --emit-c p1.c p.loft
+--- same p0.c p1.c
+--- loft 0 LOFT_NO_CACHE=1 --emit-c p2.c p.loft
+--- same p0.c p2.c
+--- loft 0 LOFT_NO_CACHE=1 --emit-c p3.c p.loft
+--- same p0.c p3.c
+--- loft 0 LOFT_NO_CACHE=1 --emit-c p4.c p.loft
+--- same p0.c p4.c
+--- loft 0 LOFT_NO_CACHE=1 --emit-c p5.c p.loft
+--- same p0.c p5.c
+=== a_programs_constants_are_written_the_same_every_run_and_from_the_image
+--- file p.loft
+struct Row { id: integer, name: text, on: boolean }
+const ROWS: vector<Row> = [Row { id: 1, name: "one", on: true }, Row { id: 2, name: "two", on: false }];
+const PRIMES: vector<integer> = [2, 3, 5, 7, 11];
+fn main() {
+  println("{ROWS[1].name} {PRIMES[4]} {ROWS.len()}");
+}
+--- loft 0 --emit-c a.c p.loft
+--- has a.c
+loft_cwords
+--- loft 0 --emit-c b.c p.loft
+--- same a.c b.c
+--- loft 0 --native-c p.loft
+two 11 2
+=== only_a_unit_that_maps_a_file_compiles_the_foreign_record
+--- file mapped.loft
+fn mapped(p: text) -> integer { m = file_map(p) ?? []; len(m) }
+fn main() { println("{mapped("three.bin")}"); }
+--- file copied.loft
+fn copied(p: text) -> integer { m = read_bytes(p) ?? []; len(m) }
+fn main() { println("{copied("three.bin")}"); }
+--- file- three.bin
+abc
+--- loft 0 --emit-c mapped.c mapped.loft
+--- has mapped.c
+#define LOFT_FOREIGN 1
+--- loft 0 --emit-c copied.c copied.loft
+--- lacks copied.c
+#define LOFT_FOREIGN 1

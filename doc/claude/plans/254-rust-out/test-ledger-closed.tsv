@@ -2225,3 +2225,142 @@ parse_errors.rs	unreachable_after_break	closed: selfhost/tests/said_two_wordings
 parse_errors.rs	unreachable_after_continue	closed: selfhost/tests/said_two_wordings_test.loft::test_two_wordings (the case of that name, in the words of either)
 parse_errors.rs	use_before_define	closed: selfhost/tests/said_two_wordings_test.loft::test_two_wordings_more (the case of that name, in the words of either)
 slot_v2_baseline.rs	p185_late_local_after_inner_loop	closed: selfhost/tests/said_two_wordings_test.loft::test_two_wordings (the case of that name, in the words of either)
+threading.rs	parallel_returns_correct_values_single_thread	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
+threading.rs	parallel_returns_correct_values_multi_thread	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
+threading.rs	par_queue_returns_results_in_input_order	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
+threading.rs	par_queue_single_thread_matches_multi	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
+threading.rs	parallel_worker_computes_expression	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
+threading.rs	parallel_three_field_struct_sum	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
+threading.rs	parallel_struct_with_context_factor	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
+threading.rs	parallel_conditional_context_threshold	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
+threading.rs	parallel_long_return_type	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
+threading.rs	parallel_boolean_return_type	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
+threading.rs	parallel_text_return_type	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
+threading.rs	par_queue_ref_adopts_and_rebases	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
+threading.rs	parallel_empty_vector_returns_empty	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_discard_runs_without_panic	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_discard_empty_input	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_fused_empty_body_runs_through_discard	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_queue_empty_input	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_queue_ref_empty_input	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_result_diagnostic_skips_compiler_generated_bindings	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	parallel_stack_trace_non_empty	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_worker_knows_its_own_frames
+threading.rs	parallel_stack_trace_resolves_worker_name	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_worker_knows_its_own_frames
+threading.rs	par_fold_int_sum	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
+threading.rs	par_fold_empty_input	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
+threading.rs	par_fold_max	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
+threading.rs	par_fold_single_thread_matches_multi_thread	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
+threading.rs	par_warning_fires_for_direct_parent_write_worker	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-worker-that-empties-the-list-it-is-given-is-refused.loft (refused, naming the worker)
+threading.rs	par_result_random_access_emits_materialise_error	leaves: The test asks something only if a program may call `parallel_for`, the function a `par` loop is written to inside the compiler; a program may not, and both halves refuse the call
+threading.rs	par_result_unused_emits_unused_error	leaves: The test asks something only if a program may call `parallel_for`, the function a `par` loop is written to inside the compiler; a program may not, and both halves refuse the call
+threading.rs	par_queue_does_not_grow_parent_stores	closed: loft-suite/rules/concurrency/C-Adopt/3048-a-par-loop-answers-more-rows-than-there-are-stores.loft (a store kept for a loop would end the table)
+threading.rs	par_discard_does_not_grow_parent_stores	closed: loft-suite/rules/concurrency/C-Adopt/3048-a-par-loop-answers-more-rows-than-there-are-stores.loft (a store kept for a loop would end the table)
+threading.rs	parallel_store_is_read_only_in_workers	closed: loft-suite/rules/concurrency/C-Det/a-par-worker-refuses-wrong-or-mutating-context-arguments.loft (no worker writes what it was given; the lock of the Rust type `Stores` behind it leaves with it)
+threading.rs	store_non_lifo_free_reclaims_slot	closed: loft-suite/rules/concurrency/C-Adopt/3048-a-par-loop-answers-more-rows-than-there-are-stores.loft (300 rows over 90 stores: a freed store is taken again)
+c_emit.rs	the_overflow_macros_answer_as_checked_arithmetic_in_every_mode	closed: src/c/tests/scratch.c::the_overflow_macros_answer_as_wider_numbers_do
+c_emit.rs	the_transient_arena_gives_back_what_a_mark_took	closed: src/c/tests/scratch.c::a_mark_gives_its_room_back, marks_within_marks_give_back_in_order, past_the_base_block_it_spills
+c_emit.rs	a_kept_block_is_freed_where_a_read_after_free_must_be_reported	closed: src/c/tests/scratch.c::a_block_given_back_is_kept_only_where_no_read_of_it_is_looked_for
+c_emit.rs	a_store_grows_by_the_same_step_on_both_runtimes	closed: src/c/tests/scratch.c::a_store_grows_to_seven_thirds_or_what_is_asked
+c_emit.rs	a_growth_past_the_word_count_stops_the_c	closed: src/c/tests/scratch.c::a_growth_past_the_word_count_stops
+c_emit.rs	the_c_store_allocator_places_every_record_where_store_does	closed: src/c/tests/store.c::the_indexed_scan_takes_the_block_the_walk_takes, bump_tail_claims_are_the_tree_paths_layout, parking_keeps_every_live_record_and_its_bytes (one runtime is left, so each way of finding a block is held to the plain walk)
+c_emit.rs	a_store_allocator_switch_answers_alike_on_both_runtimes	closed: src/c/tests/store.c::the_indexed_scan_takes_the_block_the_walk_takes, bump_tail_claims_are_the_tree_paths_layout, parking_keeps_every_live_record_and_its_bytes (one runtime is left, so each way of finding a block is held to the plain walk)
+c_emit.rs	a_store_bound_to_a_file_holds_the_same_bytes_on_both_runtimes	closed: src/c/tests/mapped.c::a_file_goes_on_where_it_was_left, a_read_surface_writes_nothing_to_its_file
+c_emit.rs	the_c_hash_table_files_every_entry_where_hash_does	closed: selfhost/tests/collection_model_test.loft::test_a_table_of_numbers, test_a_table_of_words; src/c/tests/tables.c::an_entry_is_placed_as_every_image_has_it
+c_emit.rs	the_c_index_files_every_record_where_btree_does	closed: selfhost/tests/collection_model_test.loft::test_an_index_of_two_parts
+c_emit.rs	the_c_trees_place_every_record_where_radix_tree_does	closed: selfhost/tests/collection_model_test.loft::test_points_in_a_plane, test_a_table_of_words; src/c/tests/tree.c::a_layout_is_every_node_once
+c_emit.rs	the_c_reads_json_as_json_rs_does	closed: selfhost/tests/said_json_reading_test.loft::test_issues_json_reading, said_json_test.loft::test_issues_json_diagnostics (what is read, and the place of what is not)
+lsp_transport.rs	broken_tag_publishes_a_warning	closed: selfhost/tests/lang_server_test.loft::test_a_tag_is_known_and_linked
+lsp_transport.rs	tag_completion_offers_tracker_tags	closed: selfhost/tests/lang_server_test.loft::test_a_tag_is_known_and_linked
+lsp_transport.rs	tag_hover_and_document_link	closed: selfhost/tests/lang_server_test.loft::test_a_tag_is_known_and_linked
+lsp_transport.rs	tag_index_reloads_when_the_index_changes	closed: selfhost/tests/lang_server_test.loft::test_a_tag_is_known_and_linked
+lsp_transport.rs	code_action_offers_the_did_you_mean_fix	closed: selfhost/tests/lang_server_test.loft::test_a_finding_offers_its_repair
+lsp_transport.rs	code_action_offers_the_superseded_steer_fix	closed: selfhost/tests/lang_server_test.loft::test_a_call_of_what_is_superseded (the word it suggests; test_a_finding_offers_its_repair makes the action of it)
+lsp_transport.rs	completion_offers_members_after_a_dot	closed: selfhost/tests/lang_server_test.loft::test_what_follows_a_dot
+lsp_transport.rs	definition_and_hover_resolve_locals_and_methods_via_index	closed: selfhost/tests/lang_server_test.loft::test_where_a_name_comes_from
+lsp_transport.rs	go_to_definition_jumps_to_local_and_stdlib_defs	closed: selfhost/tests/lang_server_test.loft::test_where_a_name_comes_from
+lsp_transport.rs	inlay_hints_annotate_local_declaration_types	closed: selfhost/tests/lang_server_test.loft::test_where_a_name_comes_from
+lsp_transport.rs	diagnostics_publish_on_open_then_clear_on_fix	closed: selfhost/tests/lang_server_test.loft::test_a_finding_is_told_and_taken_back
+lsp_transport.rs	did_save_refreshes_the_workspace_index	closed: selfhost/tests/lang_server_test.loft::test_where_a_name_is_used
+lsp_transport.rs	find_references_spans_the_workspace	closed: selfhost/tests/lang_server_test.loft::test_where_a_name_is_used
+lsp_transport.rs	document_symbol_lists_the_outline	closed: selfhost/tests/lang_server_test.loft::test_the_outline
+lsp_transport.rs	extract_function_offered_on_a_multiline_selection	closed: selfhost/tests/lang_server_test.loft::test_lines_become_a_function
+lsp_transport.rs	formatting_returns_a_whole_document_edit_and_noops_when_tidy	closed: selfhost/tests/lang_server_test.loft::test_the_layout
+lsp_transport.rs	hover_shows_signature_and_doc	closed: selfhost/tests/lang_server_test.loft::test_what_hovers
+lsp_transport.rs	initialize_handshake_and_clean_shutdown	closed: selfhost/tests/lang_server_test.loft::test_a_handshake_and_a_clean_end
+lsp_transport.rs	unknown_request_is_an_error_not_a_result	closed: selfhost/tests/lang_server_test.loft::test_a_handshake_and_a_clean_end
+lsp_transport.rs	method_references_span_the_workspace_by_receiver_type	closed: selfhost/tests/lang_server_test.loft::test_a_method_is_used_on_its_own_kind
+lsp_transport.rs	rename_a_local_excludes_a_same_named_field	closed: selfhost/tests/lang_server_test.loft::test_a_new_name_for_what_is_local
+lsp_transport.rs	rename_a_local_scopes_to_its_function	closed: selfhost/tests/lang_server_test.loft::test_a_new_name_for_what_is_local
+lsp_transport.rs	rename_a_parameter_edits_the_signature_and_excludes_a_field	closed: selfhost/tests/lang_server_test.loft::test_a_new_name_for_what_is_local
+lsp_transport.rs	rename_produces_a_cross_file_workspace_edit	closed: selfhost/tests/lang_server_test.loft::test_a_new_name
+lsp_transport.rs	semantic_tokens_full_returns_encoded_tokens	closed: selfhost/tests/lang_server_test.loft::test_the_colours
+lsp_construct.rs	each_line_names_its_construct	closed: selfhost/tests/lang_construct_test.loft::test_each_place_names_its_construct
+lsp_construct.rs	plain_names_and_type_parameters_name_no_construct	closed: selfhost/tests/lang_construct_test.loft::test_a_plain_name_and_the_brackets_of_a_type_name_none
+lsp_construct.rs	every_catalogue_key_is_reached_or_pinned	closed: selfhost/tests/lang_construct_test.loft::test_every_name_has_one_entry_and_every_key_a_place
+lsp_construct.rs	every_construct_is_owned_once_and_reached_by_a_cell	closed: selfhost/tests/lang_construct_test.loft::test_every_name_has_one_entry_and_every_key_a_place
+lsp_rename.rs	prepare_rename_gates_stdlib_symbols	closed: selfhost/tests/lang_server_test.loft::test_a_new_name
+lsp_rename.rs	rename_a_user_symbol_and_refuse_the_unsafe	closed: selfhost/tests/lang_server_test.loft::test_a_new_name
+lsp_rename.rs	valid_identifier_guard	closed: selfhost/tests/lang_server_test.loft::test_a_new_name
+lsp_completion.rs	a_typoed_prefix_fuzzy_matches	closed: selfhost/tests/lang_server_test.loft::test_what_a_word_can_be
+lsp_completion.rs	identifier_prefix_completes_globals_and_keywords	closed: selfhost/tests/lang_server_test.loft::test_what_a_word_can_be
+lsp_completion.rs	in_scope_locals_are_offered_as_variables	closed: selfhost/tests/lang_server_test.loft::test_what_a_word_can_be
+lsp_completion.rs	in_scope_locals_are_scope_precise	closed: selfhost/tests/lang_server_test.loft::test_what_a_word_can_be
+lsp_completion.rs	member_completion_after_a_variable	closed: selfhost/tests/lang_server_test.loft::test_what_follows_a_dot
+lsp_completion.rs	member_completion_is_scope_precise_to_the_enclosing_function	closed: selfhost/tests/lang_server_test.loft::test_what_follows_a_dot
+lsp_completion.rs	member_completion_lists_enum_variants	closed: selfhost/tests/lang_server_test.loft::test_what_follows_a_dot
+lsp_tags.rs	tag_lookup_renders_feature_title_url_and_summary	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_tags.rs	broken_tags_come_from_the_index_verdict	closed: selfhost/tests/lang_server_test.loft::test_a_tag_is_known_and_linked
+lsp_tags.rs	tag_completion_offers_known_tags_from_the_index	closed: selfhost/tests/lang_server_test.loft::test_a_tag_is_known_and_linked
+lsp_tags.rs	tag_completion_prefix_detects_a_partial_tag	closed: selfhost/tests/lang_server_test.loft::test_a_tag_is_known_and_linked
+lsp_tags.rs	tag_detection_finds_tokens_and_ranges	closed: selfhost/tests/lang_server_test.loft::test_a_tag_is_known_and_linked
+lsp_refs.rs	references_span_files_and_skip_comments	closed: selfhost/tests/lang_server_test.loft::test_where_a_name_is_used
+lsp_refs.rs	overlay_reflects_unsaved_edits	closed: selfhost/tests/lang_server_test.loft::test_where_a_name_is_used
+lsp_refs.rs	identifier_at_reads_the_cursor_token	closed: selfhost/tests/lang_server_test.loft::test_where_a_name_comes_from
+lsp_semantic.rs	classifies_structs_functions_and_types	closed: selfhost/tests/lang_server_test.loft::test_the_colours
+lsp_semantic.rs	index_classifies_locals_methods_and_fields	closed: selfhost/tests/lang_server_test.loft::test_the_colours
+lsp_scope.rs	locals_scope_to_their_function_globals_stay_global	closed: selfhost/tests/lang_server_test.loft::test_a_new_name_for_what_is_local
+lsp_scope.rs	scoped_refs_narrows_locals_by_file_and_range	closed: selfhost/tests/lang_server_test.loft::test_a_new_name_for_what_is_local
+lsp_cli.rs	def_resolves_a_stdlib_method_by_name	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_cli.rs	def_unknown_symbol_exits_nonzero	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_cli.rs	symbols_lists_a_files_top_level_defs	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_outline.rs	empty_buffer_has_no_symbols	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_outline.rs	excludes_stdlib_symbols_enum_variants_and_synthetics	closed: selfhost/tests/lang_server_test.loft::test_the_outline
+lsp_outline.rs	lists_top_level_defs_with_kinds_in_source_order	closed: selfhost/tests/lang_server_test.loft::test_the_outline
+lsp_overview.rs	a_session_with_nothing_open_still_ends_cleanly	closed: selfhost/tests/lang_server_test.loft::test_a_handshake_and_a_clean_end
+lsp_overview.rs	the_server_offers_the_overview_and_opens_it	closed: selfhost/tests/lang_server_test.loft::test_an_overview_is_offered_and_opened
+lsp_overview.rs	every_catalogue_entry_has_its_page_and_one_link	closed: selfhost/tests/lang_server_test.loft::test_an_overview_is_offered_and_opened
+lsp_overview.rs	hover_names_the_construct_the_operator_and_the_library	closed: selfhost/tests/lang_server_test.loft::test_what_a_sign_a_library_and_a_completion_tell
+lsp_doc_block.rs	a_blank_line_does_not_end_the_block	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_doc_block.rs	a_function_with_no_comment_stays_undocumented	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_doc_block.rs	a_plain_slash_slash_comment_is_documentation	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_doc_block.rs	a_routine_head_between_the_doc_and_the_fn_keeps_the_doc	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_doc_block.rs	a_section_heading_is_not_the_first_sentence_of_a_doc	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_doc_block.rs	another_items_attribute_still_ends_the_block	closed: selfhost/tests/called_test.loft::test_what_is_told_of_a_name
+lsp_hover.rs	a_cursor_not_on_an_identifier_is_none	closed: selfhost/tests/lang_server_test.loft::test_what_hovers
+lsp_hover.rs	an_unknown_identifier_is_none	closed: selfhost/tests/lang_server_test.loft::test_what_hovers
+lsp_hover.rs	resolves_a_stdlib_type_with_its_doc_read_from_stdlib_source	closed: selfhost/tests/lang_server_test.loft::test_what_hovers
+lsp_hover.rs	resolves_a_user_function_at_its_call_site_with_signature_and_doc	closed: selfhost/tests/lang_server_test.loft::test_what_hovers
+lsp_hover.rs	resolves_a_user_struct_signature	closed: selfhost/tests/lang_server_test.loft::test_what_hovers
+lsp_hover.rs	a_recursive_field_shows_as_its_declared_type	closed: selfhost/tests/lang_server_test.loft::test_a_field_of_its_own_kind_shows_as_written
+lsp_diagnostics.rs	clean_buffer_has_no_diagnostics	closed: selfhost/tests/lang_server_test.loft::test_a_finding_is_told_and_taken_back
+lsp_diagnostics.rs	syntax_error_is_correctly_positioned	closed: selfhost/tests/lang_server_test.loft::test_a_finding_is_told_and_taken_back
+lsp_diagnostics.rs	unknown_call_carries_a_structured_suggestion	closed: selfhost/tests/lang_server_test.loft::test_a_finding_is_told_and_taken_back
+lsp_diagnostics.rs	unknown_symbol_is_reported_at_the_reference_site	closed: selfhost/tests/lang_server_test.loft::test_a_finding_is_told_and_taken_back
+lsp_diagnostics.rs	superseded_steer_carries_a_structured_suggestion_on_the_call_name	closed: selfhost/tests/lang_server_test.loft::test_a_call_of_what_is_superseded
+lsp_diagnostics.rs	a_fix_without_an_edit_still_reaches_the_editor	closed: selfhost/tests/lang_server_test.loft::test_a_finding_without_an_edit_still_tells_its_ways_out
+c_emit.rs	a_returned_vector_builds_in_the_callers_buffer	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_record_result_travels_as_a_struct_in_the_c	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_split_read_by_index_keeps_its_pieces_as_a_table	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_loop_holds_its_callees_headers_and_rederives_a_base_under_growth	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_counted_push_loop_pushes_through_a_window	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_loop_twin_past_the_size_bound_is_declared_inline	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_counter_write_inside_its_vector_takes_no_index_test	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_closure_built_outside_a_loop_takes_no_kept_record_handover	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_kept_record_handover_asks_only_the_names_that_can_hold_the_record	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_shipped_build_is_one_unit_whatever_the_split_switch_says	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_parted_function_releases_through_its_table	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_programs_c_is_the_same_on_every_emission	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_programs_tuple_types_are_numbered_the_same_on_every_emission	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_programs_constants_are_written_the_same_every_run_and_from_the_image	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	only_a_unit_that_maps_a_file_compiles_the_foreign_record	closed: selfhost/tests/called_test.loft::test_the_forms_of_the_written_c
+lsp_diagnostics.rs	the_code_links_to_an_anchor_that_exists	closed: selfhost/tests/repository_test.loft::test_every_code_a_diagnostic_carries_is_in_the_index

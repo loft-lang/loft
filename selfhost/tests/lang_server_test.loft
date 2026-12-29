@@ -83,7 +83,8 @@ fn meanwhile(t: Talk, command: text) {
   t.sent += [""];
 }
 
-struct Heard { all: vector<text>, code: integer }
+// `kept`: what the commands of `meanwhile` left in the file `kept` of the session's directory.
+struct Heard { all: vector<text>, code: integer, kept: text }
 
 // Sends it all, and what came back.
 fn heard(t: Talk) -> Heard {
@@ -99,10 +100,11 @@ fn heard(t: Talk) -> Heard {
       script += "for k in $(seq 600); do grep -q '\"id\":{due}[,}}]' out && break; sleep 0.1; done; (cd w; {t.between[s#index]!}); ";
     }
   }
-  script += "}} | HOME=\"$1\" {server()} > out";
+  script += "}} | HOME=\"$1\" LOFT_HOME=\"$1\" LOFT_OFFLINE=1 {server()} > out";
   c: process::Command = "bash {process::flag("-c")} {process::args([script, "sh", t.dir])}";
   r = c.run(timeout: 280000);
   whole = file("{t.dir}/out").content() ?? "";
+  kept = file("{t.dir}/kept").content() ?? "";
   away: process::Command = "rm -rf {process::path(t.dir)}";
   _ = away.run();
   out: vector<text> = [];
@@ -113,7 +115,7 @@ fn heard(t: Talk) -> Heard {
     assert(body.size() == size, "a message of {size} bytes holds {body.size()}: {body}");
     out += [body];
   }
-  Heard { all: out, code: r.code }
+  Heard { all: out, code: r.code, kept: kept }
 }
 
 // The highest number asked under in the first `upto + 1` lists.
@@ -129,6 +131,8 @@ fn asked_in(t: Talk, upto: integer) -> integer {
 fn reply(h: const Heard, id: integer) -> text {
   for m in h.all {
     j = json_parse(m);
+    // What the server asks of the editor is numbered by itself.
+    if j.has_field("method") { continue; }
     if j.field("id").kind() != "JNull" && j.field("id").as_long() == id { return m; }
   }
   assert(false, "question {id} has no answer in {h.all}");
@@ -221,7 +225,25 @@ fn test_a_finding_is_told_and_taken_back() {
   assert(one.item(0).field("severity").as_long() == 1 && place.field("start").field("line").as_long() == 1 && place.field("start").field("character").as_long() == 2 && place.field("end").field("character").as_long() == 6, told[0]!);
   assert(one.item(0).field("data").field("suggestion").as_text() == "move", told[0]!);
   assert(told[1]! == "[]", told[1]!);
-  assert(json_parse(told[2]!).len() > 0, "half a statement is a finding");
+  half = json_parse(told[2]!);
+  assert(half.len() > 0 && half.item(0).field("severity").as_long() == 1, told[2]!);
+  assert([1, 2].contains(half.item(0).field("range").field("start").field("line").as_long() ?? 0), told[2]!);
+}
+
+// Each way out names its concept, and the code leads to a heading that is there.
+fn test_a_finding_without_an_edit_still_tells_its_ways_out() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, "fn main() {{ MAX_SIZE = 10; println(\"{{MAX_SIZE}}\"); }}\n");
+  told = json_parse(findings(heard(t), BUF)[0]!);
+  assert(told.len() == 1, told.to_json());
+  one = told.item(0);
+  assert(one.field("code").as_text() == "upper-case-local", one.to_json());
+  assert((one.field("codeDescription").field("href").as_text() ?? "").ends_with("DIAGNOSTICS.md#the-codes"), one.to_json());
+  ways = one.field("relatedInformation");
+  assert(ways.len() == 2, one.to_json());
+  for i in 0..2 { has(ways.item(i).field("message").as_text() ?? "", "@F"); }
+  assert(!one.field("data").has_field("fixes"), one.to_json());
 }
 
 fn test_a_finding_offers_its_repair() {
@@ -278,7 +300,11 @@ fn test_what_hovers() {
   call = asks_at(t, "hover", BUF, 15, 9);
   kind = asks_at(t, "hover", BUF, 14, 7);
   none = asks_at(t, "hover", BUF, 16, 4);
+  opens(t, "file:///std.loft", "fn main() {{\n  x = StackFrame;\n}}\n");
+  std = asks_at(t, "hover", "file:///std.loft", 1, 7);
   h = heard(t);
+  has(result(h, std), "struct StackFrame {{");
+  has(result(h, std), "One call frame in the stack trace.");
   said = json_parse(result(h, call)).field("contents");
   assert(said.field("kind").as_text() == "markdown", said.to_json());
   value = said.field("value").as_text() ?? "";
@@ -306,12 +332,15 @@ fn test_where_a_name_comes_from() {
   local = asks_at(t, "definition", BUF, 2, 10);
   method = asks_at(t, "definition", BUF, 4, 18);
   std = asks_at(t, "definition", BUF, 5, 4);
+  // Just past a name is still on it; before the first there is none.
+  past = asks_at(t, "definition", BUF, 2, 15);
   none = asks_at(t, "definition", BUF, 1, 0);
   over = asks_at(t, "hover", BUF, 2, 2);
   hints = asks(t, "textDocument/inlayHint", "{{{document(BUF)},\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":6,\"character\":0}}}}}}");
   h = heard(t);
   has(result(h, local), BUF);
   assert(starts("[{result(h, local)}]") == ["1:2"], result(h, local));
+  assert(result(h, past) == result(h, local), result(h, past));
   has(result(h, method), "default/");
   has(result(h, std), "default/");
   assert(result(h, none) == "null", result(h, none));
@@ -560,4 +589,90 @@ fn test_a_tag_is_known_and_linked() {
   told = json_parse(findings(h, BUF)[0]!);
   broken = [for i in 0..told.len() if told.item(i).field("source").as_text() == "loft-tag" { told.item(i).to_json() }];
   assert(len(broken) == 1 && broken[0]!.contains(p99) && broken[0]!.contains("\"severity\":2"), "{broken}");
+}
+
+// ── What can I use here ──
+
+// Puts a file in the session's home, where its registry is.
+fn at_home(t: Talk, path: text, words: text) {
+  assert(mkdir_all("{t.dir}/{path}".dir()).ok(), path);
+  assert(file("{t.dir}/{path}").write(words).ok(), path);
+}
+
+fn asks_overview(t: Talk, uri: text, line: integer, col: integer) -> integer {
+  asks(t, "workspace/executeCommand", "{{\"command\":\"loft.overview\",\"arguments\":[{quoted(uri)},{line},{col}]}}")
+}
+
+// The pages the editor is asked to open, in the order they were asked.
+fn opened(h: const Heard) -> vector<text> {
+  [for m in h.all if json_parse(m).field("method").as_text() == "window/showDocument" { json_parse(m).field("params").field("uri").as_text() ?? "" }]
+}
+
+const PAGES = "../.loft/doc/overview-*";
+
+const MONEY = "struct Money {{ cents: integer }}\npub operator plus(self: Money, other: Money) -> Money {{ Money {{ cents: self.cents + other.cents }} }}\nfn main() {{\n  m = Money {{ cents: 5 }};\n  n = m + m;\n  println(\"{{n.cents}}\");\n}}\n";
+
+fn test_an_overview_is_offered_and_opened() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, MONEY);
+  place = "{document(BUF)},\"range\":{{\"start\":{{\"line\":2,\"character\":0}},\"end\":{{\"line\":2,\"character\":0}}}},\"context\":{{\"diagnostics\":[]";
+  any = asks(t, "textDocument/codeAction", "{{{place}}}}}");
+  fix = asks(t, "textDocument/codeAction", "{{{place},\"only\":[\"quickfix\"]}}}}");
+  source = asks(t, "textDocument/codeAction", "{{{place},\"only\":[\"source\"]}}}}");
+  first = asks_overview(t, BUF, 2, 0);
+  kind = asks_overview(t, BUF, 0, 8);
+  meanwhile(t, "sleep 1; cat {PAGES}/index.md {PAGES}/libraries.md {PAGES}/type-Money.md > ../kept; touch ../mark");
+  // The editor's answers to what it was asked have none of their own (written apart, as `asked_in` counts questions).
+  for n in 1..3 { puts(t, "{{\"jsonrpc\":\"2.0\",\"id\" : {n},\"result\":{{\"success\":true}}}}"); }
+  again = asks_overview(t, BUF, 2, 0);
+  // Every entry has its page, linked once from the two lists.
+  every = "cat {PAGES}/index.md {PAGES}/inside.md > ../lists; for p in {PAGES}/[FI][0-9]*.md; do n=$(basename $p); echo page; grep -oF \"($n)\" ../lists | wc -l; grep -c 'Full text: <' $p; done | sort | uniq -c > ../counted; cat ../counted >> ../kept";
+  meanwhile(t, "sleep 1; {every}; if [ {PAGES}/index.md -nt ../mark ]; then echo WRITTEN AGAIN >> ../kept; fi");
+  h = heard(t);
+  has(result(h, 1), "\"executeCommandProvider\":{{\"commands\":[\"loft.overview\"]");
+  has(result(h, 1), "source.loft.overview");
+  has(result(h, any), "loft: what can I use here?");
+  has(result(h, any), "loft.overview");
+  assert(!result(h, fix).contains("loft.overview"), result(h, fix));
+  has(result(h, source), "loft.overview");
+  for q in [first, kind, again] { assert(result(h, q) == "null", reply(h, q)); }
+  pages = opened(h);
+  assert(len(pages) == 3 && pages[0]!.ends_with("/index.md") && pages[1]!.ends_with("/type-Money.md") && pages[2]! == pages[0]!, "{pages}");
+  has(pages[0]!, "/.loft/doc/overview-");
+  for words in ["[@F2 — ", "(libraries.md)", "(inside.md)", "no registry index on this machine yet", "# What `Money` can do", "`+  +=` — `operator plus"] { has(h.kept, words); }
+  counted = [for w in h.kept[h.kept.rfind("Full") ?? 0..h.kept.size()].split('\n') if w.ends_with(" 1") || w.ends_with(" page") { w.trim() }];
+  n = (counted[1] ?? "").split(' ')[0]! as integer ?? 0;
+  assert(len(counted) == 2 && n > 50 && counted[0]! == "{2 * n} 1", "{counted}");
+  assert(!h.kept.contains("WRITTEN AGAIN"), "the pages were written twice");
+  assert(result(h, t.asked) == "null" && h.code == 0, "ended with {h.code}");
+}
+
+fn test_what_a_sign_a_library_and_a_completion_tell() {
+  if !shell() { return; }
+  t = talk([]);
+  demo = ".loft/registry/demo-1.2.0";
+  at_home(t, "{demo}/loft.toml", "[package]\nname = \"demo\"\nversion = \"1.2.0\"\n\n[library]\nentry = \"src/demo.loft\"\n");
+  at_home(t, "{demo}/src/demo.loft", "/// Twice the value.\npub fn dbl(x: integer) -> integer {{ x * 2 }}\n");
+  at_home(t, "{demo}/docs/01-start.loft", "fn main() {{}}\n");
+  uri = "file:///hover/main.loft";
+  opens(t, uri, "use demo;\nstruct Money {{ cents: integer }}\npub operator plus(self: Money, other: Money) -> Money {{ Money {{ cents: self.cents + other.cents }} }}\n/// Whole units in an amount.\nfn whole(m: Money) -> integer {{ m.cents / 100 }}\nfn main() {{\n  m = Money {{ cents: 5 }};\n  n = m + m;\n  a = demo::dbl(2) ?? 0;\n  v = [1, 2];\n  b = v[1];\n  println(\"{{n.cents}} {{a}} {{b}}\");\n}}\n");
+  absent = asks_at(t, "hover", uri, 8, 19);
+  item = asks_at(t, "hover", uri, 10, 7);
+  plus = asks_at(t, "hover", uri, 7, 8);
+  called = asks_at(t, "hover", uri, 8, 12);
+  used = asks_at(t, "hover", uri, 0, 5);
+  word = asks(t, "completionItem/resolve", "{{\"label\":\"match\",\"kind\":14,\"data\":{{\"uri\":{quoted(uri)}}}}}");
+  name = asks(t, "completionItem/resolve", "{{\"label\":\"whole\",\"kind\":3,\"data\":{{\"uri\":{quoted(uri)}}}}}");
+  h = heard(t);
+  card = fn(q: integer) -> text { json_parse(result(h, q)).field("contents").field("value").as_text() ?? "" };
+  assert(card(absent).starts_with("**@F2 — "), card(absent));
+  has(card(absent), "https://github.com/loft-lang/features/issues/2");
+  assert(card(item).starts_with("**@F6 — "), card(item));
+  has(card(plus), "operator plus(self: Money, other: Money) -> Money");
+  has(card(plus), "**@F37 — ");
+  for words in ["fn dbl(x: integer) -> integer", "Twice the value.", "**library `demo`** 1.2.0", "lib-demo-guide.html"] { has(card(called), words); }
+  assert(card(used).starts_with("**library `demo`** 1.2.0"), card(used));
+  has(result(h, word), "@F29 — ");
+  has(result(h, name), "Whole units in an amount.");
 }

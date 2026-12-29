@@ -391,7 +391,6 @@ fn f(a: integer, a: text) { }$fn main() { }
 
 struct S { x: integer, x: text }$fn main() { }
 = field `x` is already declared
-~ Duplicate field `x` in struct `S`
 
 enum E { A, A }$fn main() { }
 = Duplicate variant `A` in enum `E`

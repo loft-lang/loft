@@ -1,0 +1,243 @@
+=== a_struct_over_a_name_another_file_declares
+--- file d.loft
+pub struct Fr { pub a: integer }
+pub enum En { A, B }
+pub type Al = integer;
+pub CO = 3;
+pub interface If { fn go(self: Self) -> integer; }
+pub struct Ge<T> { pub t: T }
+--- file p0.loft
+use d::*;
+struct Fr { x: integer }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p0.loft
+Error: struct 'Fr' conflicts with a struct of the same name already defined at d.loft:1:%% — pick a different name at p0.loft:2:%%
+--- file p1.loft
+use d::*;
+struct En { x: integer }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p1.loft
+Error: struct 'En' conflicts with an enum of the same name already defined at d.loft:2:%% — pick a different name at p1.loft:2:%%
+--- file p2.loft
+use d::*;
+struct Al { x: integer }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p2.loft
+Error: struct 'Al' conflicts with a type of the same name already defined at d.loft:3:%% — pick a different name at p2.loft:2:%%
+--- file p3.loft
+use d::*;
+struct CO { x: integer }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p3.loft
+Error: struct 'CO' conflicts with a constant of the same name already defined at d.loft:4:%% — pick a different name at p3.loft:2:%%
+--- file p4.loft
+use d::*;
+struct If { x: integer }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p4.loft
+Error: struct 'If' conflicts with an interface of the same name already defined at d.loft:5:%% — pick a different name at p4.loft:2:%%
+--- file p5.loft
+use d::*;
+struct Ge { x: integer }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p5.loft
+Error: struct 'Ge' conflicts with a type template of the same name already defined at d.loft:6:%% — pick a different name at p5.loft:2:%%
+=== an_enum_over_a_name_another_file_declares
+--- file d.loft
+pub struct Fr { pub a: integer }
+pub enum En { A, B }
+pub type Al = integer;
+pub CO = 3;
+pub interface If { fn go(self: Self) -> integer; }
+pub struct Ge<T> { pub t: T }
+--- file p0.loft
+use d::*;
+enum Fr { Q, R }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p0.loft
+Error: enum 'Fr' conflicts with a struct of the same name already defined at d.loft:1:%% — pick a different name at p0.loft:2:%%
+Error: Struct 'Fr' contains itself (directly or indirectly) — use reference<Fr> to break the cycle at d.loft:1:%%
+--- file p1.loft
+use d::*;
+enum En { Q, R }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p1.loft
+Error: enum 'En' conflicts with an enum of the same name already defined at d.loft:2:%% — pick a different name at p1.loft:2:%%
+--- file p2.loft
+use d::*;
+enum Al { Q, R }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p2.loft
+Error: enum 'Al' conflicts with a type of the same name already defined at d.loft:3:%% — pick a different name at p2.loft:2:%%
+--- file p3.loft
+use d::*;
+enum CO { Q, R }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p3.loft
+Error: enum 'CO' conflicts with a constant of the same name already defined at d.loft:4:%% — pick a different name at p3.loft:2:%%
+--- file p4.loft
+use d::*;
+enum If { Q, R }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p4.loft
+Error: enum 'If' conflicts with an interface of the same name already defined at d.loft:5:%% — pick a different name at p4.loft:2:%%
+--- file p5.loft
+use d::*;
+enum Ge { Q, R }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p5.loft
+Error: enum 'Ge' conflicts with a type template of the same name already defined at d.loft:6:%% — pick a different name at p5.loft:2:%%
+=== a_type_over_a_name_another_file_declares
+--- file d.loft
+pub struct Fr { pub a: integer }
+pub enum En { A, B }
+pub type Al = integer;
+pub CO = 3;
+pub interface If { fn go(self: Self) -> integer; }
+pub struct Ge<T> { pub t: T }
+--- file p0.loft
+use d::*;
+type Fr = float;
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p0.loft
+Error: type 'Fr' conflicts with a struct of the same name already defined at d.loft:1:%% — pick a different name at p0.loft:2:%%
+--- file p1.loft
+use d::*;
+type En = float;
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p1.loft
+Error: type 'En' conflicts with an enum of the same name already defined at d.loft:2:%% — pick a different name at p1.loft:2:%%
+--- file p2.loft
+use d::*;
+type Al = float;
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p2.loft
+Error: type 'Al' conflicts with a type of the same name already defined at d.loft:3:%% — pick a different name at p2.loft:2:%%
+--- file p3.loft
+use d::*;
+type CO = float;
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p3.loft
+Error: type 'CO' conflicts with a constant of the same name already defined at d.loft:4:%% — pick a different name at p3.loft:2:%%
+--- file p4.loft
+use d::*;
+type If = float;
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p4.loft
+Error: type 'If' conflicts with an interface of the same name already defined at d.loft:5:%% — pick a different name at p4.loft:2:%%
+--- file p5.loft
+use d::*;
+type Ge = float;
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p5.loft
+Error: type 'Ge' conflicts with a type template of the same name already defined at d.loft:6:%% — pick a different name at p5.loft:2:%%
+=== an_interface_over_a_name_another_file_declares
+--- file d.loft
+pub struct Fr { pub a: integer }
+pub enum En { A, B }
+pub type Al = integer;
+pub CO = 3;
+pub interface If { fn go(self: Self) -> integer; }
+pub struct Ge<T> { pub t: T }
+--- file p0.loft
+use d::*;
+interface Fr { fn hop(self: Self) -> integer; }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p0.loft
+Error: Cannot redefine interface 'Fr' at p0.loft:2:%%
+--- file p1.loft
+use d::*;
+interface En { fn hop(self: Self) -> integer; }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p1.loft
+Error: Cannot redefine interface 'En' at p1.loft:2:%%
+--- file p2.loft
+use d::*;
+interface Al { fn hop(self: Self) -> integer; }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p2.loft
+Error: Cannot redefine interface 'Al' at p2.loft:2:%%
+--- file p3.loft
+use d::*;
+interface CO { fn hop(self: Self) -> integer; }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p3.loft
+Error: Cannot redefine interface 'CO' at p3.loft:2:%%
+--- file p4.loft
+use d::*;
+interface If { fn hop(self: Self) -> integer; }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p4.loft
+Error: Cannot redefine interface 'If' at p4.loft:2:%%
+--- file p5.loft
+use d::*;
+interface Ge { fn hop(self: Self) -> integer; }
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p5.loft
+Error: Cannot redefine interface 'Ge' at p5.loft:2:%%
+=== a_constant_over_a_name_another_file_declares
+--- file d.loft
+pub struct Fr { pub a: integer }
+pub enum En { A, B }
+pub type Al = integer;
+pub CO = 3;
+pub interface If { fn go(self: Self) -> integer; }
+pub struct Ge<T> { pub t: T }
+--- file p0.loft
+use d::*;
+CO = 4;
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact p0.loft
+Error: constant 'CO' conflicts with a constant of the same name already defined at d.loft:4:%% — pick a different name at p0.loft:2:%%
+=== a_name_two_imports_away_names_the_library_that_has_it
+--- file deep.loft
+pub struct Deep { pub n: integer }
+pub DEPTH = 7;
+pub fn make_deep() -> Deep { Deep { n: 1 } }
+--- file mid.loft
+use deep::*;
+pub fn mid() -> integer { make_deep().n }
+--- file near.loft
+use mid::*;
+pub fn near() -> integer { mid() }
+--- file t.loft
+use near::*;
+fn f(d: Deep) -> integer { 1 }
+fn main() { println("{near()}"); }
+--- loft 3 --check --errors=compact t.loft
+Error: Undefined type Deep — it is in `deep`, which nothing this file imports passes on: import it with `use deep::(Deep);` or `use deep::*;`, or write `deep::Deep` after `use deep;` at t.loft:2:%%
+--- file f.loft
+use near::*;
+fn main() { println("{near()} {make_deep()}"); }
+--- loft 3 --check --errors=compact f.loft
+Error: Unknown function make_deep — it is in `deep`, which nothing this file imports passes on: import it with `use deep::(make_deep);` or `use deep::*;`, or write `deep::make_deep` after `use deep;` at f.loft:2:%%
+--- file c.loft
+use near::*;
+fn main() { println("{near()} {DEPTH}"); }
+--- loft 3 --check --errors=compact c.loft
+Error: Unknown variable DEPTH — it is in `deep`, which nothing this file imports passes on: import it with `use deep::(DEPTH);` or `use deep::*;`, or write `deep::DEPTH` after `use deep;` at c.loft:2:%%
+=== a_constant_behind_a_bare_use_names_the_import
+--- file clk.loft
+pub UNITS = 60;
+--- file bare.loft
+use clk;
+fn main() { println("{UNITS}"); }
+--- loft 3 --check --errors=compact bare.loft
+Error: Unknown variable UNITS — it is in `clk`, and a bare `use clk;` brings in only the `clk::` qualifier: write `clk::UNITS`, or import the name with `use clk::(UNITS);` at bare.loft:2:%%
+=== an_undefined_type_of_a_variable_is_the_whole_complaint
+--- file inner.loft
+pub struct Thing { pub a: integer }
+--- file fac.loft
+use inner;
+pub fn mk() -> inner::Thing { inner::Thing { a: 1 } }
+--- file p.loft
+use fac::*;
+fn main() { t: Thing = mk(); println("{t.a}"); }
+--- loft 3 --check --errors=compact p.loft
+Error: Undefined type Thing — `fac` uses it from `inner` but does not pass it on, because a plain `use` binds for its own file only: write `inner::Thing`, or have `fac` pass it on with `pub use inner::(Thing);` at p.loft:2:%%
+--- file q.loft
+use fac::*;
+use fac;
+fn main() { t: fac::Thing = mk(); println("{t.a}"); }
+--- loft 3 --check --errors=compact q.loft
+Error: Undefined type fac::Thing — `fac` declares no type `Thing` at q.loft:3:%%

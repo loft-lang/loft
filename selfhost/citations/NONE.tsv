@@ -258,6 +258,7 @@ selfhost/src/text_ends.loft	a function answers no text it released, asked after 
 lib/loft_cgen/src/cgen_device.loft	the entry of a program that is an ESP-IDF app (`--native-esp`), a host module of the Rust
 lib/loft_ir/src/component_rows.loft	the row of a shipped component among the C libraries of a program, a host module of the Rust
 selfhost/src/catalogue.loft	the catalogue of loft's features, as the prompt and an editor answer from it, a host module of the Rust
+selfhost/src/lang_ask.loft	what the language server answers, asked at a command line, a host module of the Rust
 selfhost/src/lang_buffer.loft	what an editor asks of one file that is open in it, a host module of the Rust
 selfhost/src/lang_construct.loft	which construct of the language stands under the cursor, by the name its entry of the catalogue has (`op:??`, `kw:match`, `index:hash`), a host module of the Rust
 selfhost/src/lang_extract.loft	whole statements of a function made a function of their own, a host module of the Rust
@@ -301,3 +302,6 @@ selfhost/src/program_end_words.loft	what is said of a program that did not end b
 lib/loft_syntax/src/lex_expected.loft	the shapes no parsing source holds, each with the words that name the gap; the rules are cited where the shape is parsed
 selfhost/src/lil_dep_tests.loft	the tests of what a project depends on (`loft test --deps`), a host module of the Rust
 selfhost/src/name_view.loft	which names each source sees, for `loft introspect`; DEBUG_INTROSPECT.md tells what it shows
+selfhost/src/el_own_files.loft	which files of a program are its author's own, for the lints; DIAGNOSTICS.md tells who is addressed
+selfhost/src/el_name_style.loft	the naming conventions, which LOFT.md states; no formal rule names them
+selfhost/src/el_api_advice.loft	two advices for the author of a library; R-Escape says why no compiler can share the work they name

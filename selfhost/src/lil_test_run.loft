@@ -1059,9 +1059,18 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   crt::set_store_limit(0);
   crt::leave_source_dir();
   if ebase != 0 {
+    // A form the compiler made of a function (`@FR-Fact-Twin`) stands where that function is written: it has no line of its
+    // own, and running it is running the function.
+    made_ran: vector<text> = [];
+    for m_nr in std_upto..ndefs {
+      made = &b.data.definitions[m_nr]!;
+      if made.def_type == 1 && made.synthetic != "" && crt::peek_u8(ebase, m_nr) != 0 {
+        made_ran += ["{made.position.file}:{made.position.line}:{made.position.pos}"];
+      }
+    }
     for d_nr in std_upto..ndefs {
       cd = b.data.definitions[d_nr]!;
-      if cd.def_type != 1 || cd.source == el::STD_SOURCE || cd.native != "" {
+      if cd.def_type != 1 || cd.source == el::STD_SOURCE || cd.native != "" || cd.synthetic != "" {
         continue;
       }
       if ir::def_label(cd).starts_with("n___lambda_") || ir::def_label(cd).starts_with("n___dflt_") || cd.name.starts_with("i_") || cd.name.find("<") != null {
@@ -1073,7 +1082,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       }
       shown = display_cov_fn_name(cd.name);
       lpad = "{1000000 + cd.position.line}";
-      hit = crt::peek_u8(ebase, d_nr) != 0;
+      hit = crt::peek_u8(ebase, d_nr) != 0 || made_ran.contains("{cd.position.file}:{cd.position.line}:{cd.position.pos}");
       rep.cov_entries += [CovEntry {
         key: "{rel}\t{lpad}\t{shown}",
         rel_file: rel,

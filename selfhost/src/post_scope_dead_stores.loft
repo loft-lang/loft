@@ -12,6 +12,8 @@ use ir;
 use own;
 use el;
 use el_ir;
+use el_length;
+use el_own_files;
 use el_schema;
 use syntax;
 use diagnostics;
@@ -1815,72 +1817,40 @@ fn built_apart(b: ir::Bundle, node: ir::Node, group: vector<integer>) -> vector<
   }
 }
 
+// Where `name` was first given its value: the parser stood at `peek` once it had read it.
+fn record_place(e: el::El, name: text, peek: integer, out: &vector<VarDeclPos>) {
+  for vp in out { if vp.name == name { return; } }
+  pos = el::pos_at(e, peek);
+  out += [VarDeclPos { name: name, line: pos.line, col: pos.pos }];
+}
+
 fn scan_var_decl_pos_node(e: el::El, node: integer, out: &vector<VarDeclPos>) {
-  if node < 0 || node >= len(e.p.nodes) {
-    return;
-  }
-  record_nm = "";
-  record_at = -1;
-  match e.p.nodes[node]! {
-    SParam { at, name } => { record_nm = name; record_at = at; },
-    SLet { at, name, e: rhs } => {
-      record_nm = name;
-      record_at = at;
-      if rhs != null { scan_var_decl_pos_node(e, rhs!, out); }
-    },
-    SAssign { at, target, e: rhs } => {
+  if node < 0 || node >= len(e.p.nodes) { return; }
+  n = e.p.nodes[node]!;
+  // (What a function inside this one declares is its own.)
+  if n is SLambda || n is SFn { return; }
+  for k in el_length::children(e, node) { scan_var_decl_pos_node(e, k, out); }
+  match n {
+    SParam { at, name } => record_place(e, name, at, out),
+    SLet { at, name } => record_place(e, name, el::name_tok(e, at, name) + 1, out),
+    SAssign { at, target } => {
       match e.p.nodes[target]! {
-        SName { name, member } => if member == "" { record_nm = name; record_at = at; },
-        _ => scan_var_decl_pos_node(e, target, out)
+        SName { name, member } => if member == "" { record_place(e, name, el::name_tok(e, at, name) + 1, out); },
+        _ => {}
       }
-      if rhs != null { scan_var_decl_pos_node(e, rhs!, out); }
     },
-    SFor { at, binds, source, filter, body } => {
-      if len(binds) > 0 {
-        record_nm = binds[0]!;
-        record_at = at;
+    SDestructure { places } => {
+      for q in places {
+        match e.p.nodes[q]! {
+          SName { at, name, member } => if member == "" { record_place(e, name, at + 1, out); },
+          _ => {}
+        }
       }
-      scan_var_decl_pos_node(e, source, out);
-      if filter != null { scan_var_decl_pos_node(e, filter!, out); }
-      if body != null { scan_var_decl_pos_node(e, body!, out); }
     },
-    SBlock { stmts } => { for it in stmts { scan_var_decl_pos_node(e, it, out); } },
-    SIf { cond, then: tb, other: ob } => {
-      scan_var_decl_pos_node(e, cond, out);
-      scan_var_decl_pos_node(e, tb, out);
-      if ob != null { scan_var_decl_pos_node(e, ob!, out); }
-    },
-    SWhile { cond, body } => {
-      scan_var_decl_pos_node(e, cond, out);
-      if body != null { scan_var_decl_pos_node(e, body!, out); }
-    },
-    SMatch { subject, arms } => {
-      scan_var_decl_pos_node(e, subject, out);
-      for ar in arms { scan_var_decl_pos_node(e, ar, out); }
-    },
-    SArm { guard, body } => {
-      if guard != null { scan_var_decl_pos_node(e, guard!, out); }
-      if body != null { scan_var_decl_pos_node(e, body!, out); }
-    },
+    // (A loop's variable at its body's `{`.)
+    SFor { at, binds, body } => for x in binds { record_place(e, x, if body != null { e.p.nodes[body!].at } else { at }, out); },
+    SComprehension { at, binds, body } => for x in binds { record_place(e, x, if body != null { e.p.nodes[body!].at } else { at }, out); },
     _ => {}
-  }
-  if record_nm != "" && record_at >= 0 {
-    already = false;
-    for vp in out {
-      if vp.name == record_nm {
-        already = true;
-      }
-    }
-    if !already {
-      // (Where the parser stood once it had read the name; a loop's variable at its body's `{`.)
-      peek = match e.p.nodes[node]! {
-        SFor { body } => if body != null { e.p.nodes[body!].at } else { record_at },
-        SParam => record_at,
-        _ => el::name_tok(e, record_at, record_nm) + 1
-      };
-      pos = el::pos_at(e, peek);
-      out += [VarDeclPos { name: record_nm, line: pos.line, col: pos.pos }];
-    }
   }
 }
 
@@ -2120,6 +2090,8 @@ fn struct_of(b: ir::Bundle, a: ir::Attribute) -> integer {
 }
 
 // warn_dead_stores
+// The dead stores of the program's own files: each file's functions with that file's tree in place, which
+// says where a local got its first value.
 pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: integer) {
   if diagnostics::switched_off("LOFT_NO_DEAD_STORES") {
     return;
@@ -2128,12 +2100,21 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
   confined: vector<MemoBool> = [];
   apart: vector<MemoApart> = [];
   wm: vector<WrittenParamsMemo> = [];
-  nd = len(b.data.definitions);
   walker = scope_view_walk::new_walker(b, dmap);
+  for w in el_own_files::others(e) {
+    stood = el_own_files::enter(e, w);
+    warn_dead_stores_here(e, b, el_own_files::root(e), std_end, walker, confined, apart, wm);
+    el_own_files::leave(e, stood);
+  }
+  warn_dead_stores_here(e, b, tree, std_end, walker, confined, apart, wm);
+}
+
+fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integer, walker: scope_view_walk::VWCache, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+  nd = len(b.data.definitions);
   for d_nr in std_end..nd {
     def = &b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
-    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) || starts_with(ir::def_label(def), "n___drop_") {
+    if def.def_type != el::DT_FUNCTION || def.source != e.source || (el_ir::unspan(body) is NdNull) || starts_with(ir::def_label(def), "n___drop_") {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };

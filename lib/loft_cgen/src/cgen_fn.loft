@@ -4540,10 +4540,13 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   // larger one up to the helper size is decided once the twins are written.  // (`hot_helper_size`: only a function written plain, or as its `__rg` twin, is a candidate.)
   // `@FR-R-Inline`'s twin clause (`hot_twin`): an `__inv` twin exists only because a loop holds
   // its inputs for the call, so up to 64 statements it is hinted inline.
-  hot_twin = twin.inv && statements <= 64 && (env_variable("LOFT_NO_INLINE_TWIN") ?? "0") == "0" && (env_variable("LOFT_NO_INLINE_HINT") ?? "0") == "0";
-  storage = if statements <= 12 || hot_twin {
+  hints = (env_variable("LOFT_NO_INLINE_HINT") ?? "0") == "0";
+  twins_hinted = hints && (env_variable("LOFT_NO_INLINE_TWIN") ?? "0") == "0";
+  small = hints && statements <= 12;
+  hot_twin = twins_hinted && twin.inv && statements <= 64;
+  storage = if small || hot_twin {
     "LOFT_HOT_INLINE"
-  } else if statements <= 80 && plain_but_rg(twin) {
+  } else if twins_hinted && statements <= 80 && plain_but_rg(twin) {
     "static /*loft_hot_body:{index}*/"
   } else {
     "static"
@@ -4553,7 +4556,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   name = cgen_names::twin_name(x.b, x.dups, twin);
   // The frame wrapper's storage (`function`'s `storage`): inline with its body, the helper
   // marker resolved once the twins are written, or out of line.
-  outer = if statements <= 12 || hot_twin { "static inline" } else if statements <= 80 && plain_but_rg(twin) { "static /*loft_hot:{index}*/" } else { "static" };
+  outer = if small || hot_twin { "static inline" } else if twins_hinted && statements <= 80 && plain_but_rg(twin) { "static /*loft_hot:{index}*/" } else { "static" };
   // A body whose calls reach it again keeps the wrapper's hint and no more (`on_call_cycle`).
   if cgen::on_call_cycle(x, index) {
     storage = outer;

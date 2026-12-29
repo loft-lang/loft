@@ -388,7 +388,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     if !call && (held is TyInteger || held is TyFloat || held is TySingle || held is TyBoolean || held is TyCharacter || held is TyText || held is TyVector) {
       if !e.first_pass {
         told = member_is_no_field(e, held, name);
-        el::diag_error(e, -1, if told == "" { "Unknown field {el_convert::source_type_name(e, held)}.{name}" } else { told });
+        if told == "" { unknown_member(e, -1, held, name); } else { el::diag_error(e, -1, told); }
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -2751,7 +2751,11 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         tname = el_convert::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
         lcure = el_auto_use::unloaded_method(e, tname, name);
         free = if lcure == "" { free_function_hint(e, x.tp, name) } else { "" };
-        el::diag_error(e, at, if lcure != "" { lcure } else { "Unknown field {tname}.{name}{free}" });
+        if lcure != "" || free != "" {
+          el::diag_error(e, at, if lcure != "" { lcure } else { "Unknown field {tname}.{name}{free}" });
+        } else {
+          unknown_member(e, at, x.tp, name);
+        }
       }
       return ex(ir::NdNull, ir::TyNever);
     }
@@ -3405,6 +3409,21 @@ fn member_is_no_field(e: el::El, t: ir::TypeT, name: text) -> text {
   if m >= 0 && starts_with(el::def(e, m).name, "t_") { return "Expect call of method {shown}.{name}"; }
   hint = free_function_hint(e, t, name);
   if hint == "" { "" } else { "Unknown field {shown}.{name}{hint}" }
+}
+
+// Type `t` has no member `name`: told with the member of nearly that name, where there is one.
+fn unknown_member(e: el::El, at: integer, t: ir::TypeT, name: text) {
+  held = el_types::base(el_types::peel_link(t));
+  d = el_ex_substitute::type_def_nr(e, held);
+  like = if d < 0 { "" } else { diagnostics::suggest_similar_capped(name, [for a in el::def(e, d).attributes if !a.name.starts_with("_") && !a.name.starts_with("#") { a.name }]) };
+  shown = el_convert::source_type_name(e, held);
+  if like == "" {
+    el::diag_error(e, at, "Unknown field {shown}.{name}");
+    return;
+  }
+  el::diag_error_coded(e, "unknown-field", at, "Unknown field {shown}.{name} — did you mean '{like}'?");
+  named = el::start_pos_at(e, if at < 0 { e.at } else { at });
+  diagnostics::fix_last_at(e.diags, "rename to `{like}`", "", "struct fields · @F12", named.line, named.pos, size(name), like);
 }
 
 // The advice for `v.sum_of()` where `sum_of` is a free function that takes such a receiver first; "" for none.

@@ -1,0 +1,651 @@
+=== a_compiled_librarys_nullable_text_answer_reaches_the_script
+--- file lib/textopt/loft.toml
+[package]
+name    = "textopt"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry   = "src/textopt.loft"
+--- file lib/textopt/src/textopt.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// A compiled library's `-> text?` answers, each a different source of the text: an element
+// of a vector field, a text field, the parameter itself, a null, the empty text, an absent
+// element.  The script calling them interprets; the library declares no `compile`, as the
+// published ones do, and is compiled because it is `use`d (@C71).
+
+pub struct Opts { pub keys: vector<text>, pub vals: vector<text> }
+pub struct Named { pub label: text, pub n: integer }
+
+// The `arguments::get` shape: a loop answering a text element of a vector field, or null.
+pub fn lookup(self: Opts, name: text) -> text? {
+  for k in self.keys {
+    if k == name {
+      i = k#index;
+      if i < len(self.vals) { return self.vals[i] }
+      return null
+    }
+  }
+  null
+}
+
+pub fn element(self: Opts, i: integer) -> text? { self.vals[i] }
+
+pub fn label_of(self: Named) -> text? { self.label }
+
+pub fn same(t: text) -> text? { t }
+
+pub fn none_unless_big(self: Named) -> text? { if self.n > 100 { self.label } else { null } }
+
+pub fn empty_when_positive(self: Named) -> text? { if self.n > 0 { "" } else { null } }
+--- file main.loft
+use textopt;
+fn main() {
+  o = textopt::Opts { keys: ["a", "output"], vals: ["x1", "app.bin"] };
+  n = textopt::Named { label: "lbl", n: 3 };
+  miss = textopt::lookup(o, "nothere");
+  none = textopt::none_unless_big(n);
+  empty = textopt::empty_when_positive(n);
+  absent = textopt::element(o, 5);
+  println("[{textopt::lookup(o, "output")}] [{textopt::element(o, 0)}] [{textopt::label_of(n)}] [{textopt::same("tp")}]");
+  println("{miss == null} {none == null} {empty == null} {len(empty ?? "xx")} {absent == null}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --lib <d>/lib --interpret <d>/main.loft
+[app.bin] [x1] [lbl] [tp]
+true true false 0 true
+=== a_dependency_version_is_part_of_its_users_native_artifact
+--- file home/.loft/registry/chainver-0.1.0/loft.toml
+[package]
+name = "chainver"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chainver.loft"
+
+[dependencies]
+depver = "^0.1"
+--- file home/.loft/registry/chainver-0.1.0/src/chainver.loft
+use depver;
+pub fn chain_id() -> text { return "via {depver::dep_id()}"; }
+--- file home/.loft/registry/depver-0.1.0/loft.toml
+[package]
+name = "depver"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/depver.loft"
+--- file home/.loft/registry/depver-0.1.0/src/depver.loft
+pub fn dep_id() -> text { return "depver-0.1.0"; }
+--- file home/.loft/registry/depver-0.1.2/loft.toml
+[package]
+name = "depver"
+version = "0.1.2"
+loft = ">=0.8"
+
+[library]
+entry = "src/depver.loft"
+--- file home/.loft/registry/depver-0.1.2/src/depver.loft
+pub fn dep_id() -> text { return "depver-0.1.2"; }
+--- file locked/loft.lock
+schema_version = 1
+
+[[package]]
+name = "chainver"
+version = "0.1.0"
+url = "http://127.0.0.1:1/x"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "depver"
+version = "0.1.0"
+url = "http://127.0.0.1:1/x"
+sha256 = "00"
+source = "registry"
+--- file locked/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+chainver = "=0.1.0"
+--- file locked/src/s.loft
+use chainver;
+fn main() { println(chainver::chain_id()); }
+--- file newest/loft.lock
+schema_version = 1
+
+[[package]]
+name = "chainver"
+version = "0.1.0"
+url = "http://127.0.0.1:1/x"
+sha256 = "00"
+source = "registry"
+--- file newest/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+chainver = "=0.1.0"
+--- file newest/src/s.loft
+use chainver;
+fn main() { println(chainver::chain_id()); }
+--- loft 0 @locked LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_REQUIRE_NATIVE=1 --interpret src/s.loft
+via depver-0.1.0
+--- loft 0 @newest LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_REQUIRE_NATIVE=1 --interpret src/s.loft
+via depver-0.1.2
+--- file newest/loft.lock
+schema_version = 1
+
+[[package]]
+name = "chainver"
+version = "0.1.0"
+url = "http://127.0.0.1:1/x"
+sha256 = "00"
+source = "registry"
+--- file newest/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+chainver = "=0.1.0"
+--- file newest/src/s.loft
+use chainver;
+fn main() { println(chainver::chain_id()); }
+--- loft 0 @newest LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_REQUIRE_NATIVE=1 --interpret src/s.loft
+via depver-0.1.2
+--- loft 0 @locked LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_REQUIRE_NATIVE=1 --interpret src/s.loft
+via depver-0.1.0
+=== a_fn_ref_call_into_a_native_library_answers_the_record_it_built
+--- file lib/fwd1663/loft.toml
+[package]
+name = "fwd1663"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/fwd1663.loft"
+compile = "native"
+--- file lib/fwd1663/src/fwd1663.loft
+pub struct St { pub size: float }
+pub fn default_st() -> St { return St { size: 1.0 }; }
+pub fn unit(_id: integer) -> St { return default_st(); }
+pub fn mk(k: integer) -> St { return St { size: k as float }; }
+pub fn fwd(k: integer) -> St { return mk(k); }
+pub enum Sh { Circle { pub r: float }, Box { pub w: float } }
+pub fn mk_sh() -> Sh { return Box { w: 2.5 }; }
+pub fn sh(_id: integer) -> Sh { return mk_sh(); }
+pub fn mkv() -> vector<integer> { return [7, 8, 9]; }
+pub fn vs(_id: integer) -> vector<integer> { return mkv(); }
+--- file main.loft
+use fwd1663::*;
+fn call_it(f: fn(integer) -> fwd1663::St) -> float { b = f(0); b.size }
+fn main() {
+  a = unit(0);
+  r = unit;
+  b = r(0);
+  println("direct={a.size} via_ref={b.size} via_param={call_it(unit)}");
+  f = fwd;
+  s = 0.0;
+  for i in 0..6 { c = f(i); s += c.size; }
+  println("sum={s}");
+  g = sh;
+  match g(0) { fwd1663::Box { w } => println("box={w}"), fwd1663::Circle { r } => println("circle={r}") }
+  h = vs;
+  v = h(0);
+  println("len={len(v)} last={v[2]}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 LOFT_STORES=warn --interpret --lib <d>/lib <d>/main.loft
+direct=1 via_ref=1 via_param=1
+sum=15
+box=2.5
+len=3 last=9
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 LOFT_STORES=warn --interpret --lib <d>/lib <d>/main.loft
+direct=1 via_ref=1 via_param=1
+sum=15
+box=2.5
+len=3 last=9
+=== a_foreign_context_artifact_is_rejected_not_adopted
+--- file bare.loft
+use mathnative::*;
+fn main() { println("{double(21)}"); }
+--- file lib/mathnative/loft.toml
+[package]
+name    = "mathnative"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry   = "src/mathnative.loft"
+compile = "native"
+--- file lib/mathnative/src/mathnative.loft
+// @PLN11 Arc N / N3 — a NORMAL loft library (no #native), opted into
+// auto-compilation via `[library] compile = "native"` in loft.toml.  `use
+// mathnative` compiles it to a shared-store cdylib and dispatches these calls
+// native while the consuming script interprets.
+
+pub fn double(x: integer) -> integer {
+    x * 2
+}
+
+pub fn add(a: integer, b: integer) -> integer {
+    a + b
+}
+
+pub fn factorial(n: integer) -> integer {
+    result = 1;
+    for i in 1..n + 1 {
+        result *= i;
+    }
+    result
+}
+--- file lib/typeshift/loft.toml
+[package]
+name = "typeshift"
+version = "0.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/typeshift.loft"
+--- file lib/typeshift/src/typeshift.loft
+pub struct Ts1 { a: integer, b: float }
+pub struct Ts2 { c: text, d: boolean }
+pub struct Ts3 { e: vector<integer> }
+pub fn ts_touch() -> integer { 7 }
+--- file shifted.loft
+use typeshift::*;
+use mathnative::*;
+fn main() { _ = ts_touch(); println("{double(21)}"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --lib <d>/lib <d>/bare.loft
+42
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON_CLAIM=1 LOFT_REQUIRE_NATIVE=1 --lib <d>/lib <d>/shifted.loft
+42
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --lib <d>/lib <d>/bare.loft
+42
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --lib <d>/lib <d>/bare.loft
+42
+=== a_packages_artifact_directory_stays_bounded
+--- file decoy.c
+#include <stdint.h>
+uint64_t loft_decoy_marker(void) { return 0; }
+--- file lib/mathnative/loft.toml
+[package]
+name    = "mathnative"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry   = "src/mathnative.loft"
+compile = "native"
+--- file lib/mathnative/src/mathnative.loft
+// @PLN11 Arc N / N3 — a NORMAL loft library (no #native), opted into
+// auto-compilation via `[library] compile = "native"` in loft.toml.  `use
+// mathnative` compiles it to a shared-store cdylib and dispatches these calls
+// native while the consuming script interprets.
+
+pub fn double(x: integer) -> integer {
+    x * 2
+}
+
+pub fn add(a: integer, b: integer) -> integer {
+    a + b
+}
+
+pub fn factorial(n: integer) -> integer {
+    result = 1;
+    for i in 1..n + 1 {
+        result *= i;
+    }
+    result
+}
+--- file main.loft
+use mathnative::*;
+fn main() { println("{double(21)}"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --lib <d>/lib <d>/main.loft
+42
+=== a_shared_bridge_mints_the_type_its_library_registered
+--- file clash.loft
+use mine::*;
+use sharedname::*;
+fn main() {
+  m = mine_new();
+  h = holder_new(3, holder_pair(4));
+  println("{m.flag} {h.tag} {h.pair.p} {h.pair.v} {h.items}");
+}
+--- file lib/mine.loft
+pub struct Holder { pub flag: boolean }
+pub fn mine_new() -> Holder { Holder { flag: true } }
+--- file lib/sharedname/loft.toml
+[package]
+name = "sharedname"
+version = "0.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/sharedname.loft"
+--- file lib/sharedname/src/sharedname.loft
+// A record type whose NAME a consumer may also use for a type of its own.  The consumer's
+// registers first and keeps the bare name, so this one is registered qualified
+// (`sharedname::Holder`) — and a call into the shared cdylib that has to mint the result
+// record must find it under that name, not under the bare one.
+pub struct Pair { pub p: integer, pub v: vector<integer> }
+pub struct Holder { pub tag: integer, pub pair: Pair, pub items: vector<integer> }
+
+pub fn holder_pair(p: integer) -> Pair { Pair { p: p, v: [p, p + 1] } }
+
+pub fn holder_new(n: integer, pr: Pair) -> Holder {
+  a: vector<integer> = [];
+  for i in 0..n { a += [i * 10]; }
+  Holder { tag: n, pair: pr, items: a }
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --interpret --lib <d>/lib <d>/clash.loft
+true 3 4 [4,5] [0,10,20]
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --native --lib <d>/lib <d>/clash.loft
+true 3 4 [4,5] [0,10,20]
+=== cdylib_type_indices_stay_valid_across_consumer_contexts
+--- file bare.loft
+use binwriter::*;
+fn main() { write_magic(arguments()[0], 2); }
+--- file shifted.loft
+use typeshift::*;
+use binwriter::*;
+fn main() { _ = ts_touch(); write_magic(arguments()[0], 2); }
+--- root 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --interpret --lib tests/lib <d>/bare.loft <d>/bare.bin
+--- holds bare.bin
+glTF   
+--- root 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --interpret --lib tests/lib <d>/shifted.loft <d>/shifted.bin
+--- holds shifted.bin
+glTF   
+=== entry_package_is_never_auto_native_compiled
+--- root 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --lib tests/lib tests/lib/selfpkg/entry_a.loft
+111
+--- root 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --lib tests/lib tests/lib/selfpkg/entry_b.loft
+222
+=== inserting_into_a_keyed_collection_over_an_imported_struct_works
+--- file main.loft
+use keyedlib::(KTile, tile_count);
+
+struct Blk { tiles: hash<KTile[tkey]> }
+
+fn main() {
+    idx: hash<KTile[tkey]> = [];
+    for i in 0..100 { idx += KTile { tkey: 128000000 + i, name: "t{i}" }; }
+    n = 0;
+    for t in idx { n += 1; }
+    println("{n} {tile_count(idx)}");
+}
+--- root 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --interpret --lib tests/lib <d>/main.loft
+100 100
+warning[never-read]: Variable t is never read
+  --> main.loft:9:19
+  |
+9 |     for t in idx { n += 1; }
+  |                   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- root 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --native --lib tests/lib <d>/main.loft
+100 100
+warning[never-read]: Variable t is never read
+  --> main.loft:9:19
+  |
+9 |     for t in idx { n += 1; }
+  |                   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== keyed_collection_over_imported_struct_keeps_type_ids_aligned
+--- file main.loft
+use keyedlib::(KTile);
+
+struct Blk { tiles: hash<KTile[tkey]> }
+
+fn main() {
+    p = "<d>/probe.bin";
+    _ = delete(p);
+    { w = file(p); w#format = LittleEndian;
+      w += (65 as u8);
+      w += (258 as i16? ?? (0 as i16));
+      w += (66051 as i32? ?? (0 as i32));
+      w += (515 as u16? ?? (0 as u16)); }
+    f = file(p); f#format = LittleEndian;
+    a = f#read as u8;
+    b = f#read as i16;
+    c = f#read as i32;
+    d = f#read as u16;
+    println("{a} {b} {c} {d}");
+}
+--- root 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --interpret --lib tests/lib <d>/main.loft
+65 258 66051 515
+--- holds probe.bin
+A 
+--- root 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --native --lib tests/lib <d>/main.loft
+65 258 66051 515
+=== mixed_library_dispatches_native_and_interprets_rest
+--- file main.loft
+use mathmixed::*;
+fn main() {
+    println("{triple(7)}");
+    println("{apply_inc(10)}");
+    println("{label(4)}");
+}
+--- root 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --lib tests/lib <d>/main.loft
+21
+11
+40
+=== source_dir_inside_a_compiled_library_is_the_programs
+--- file lib/wherelib/loft.toml
+[package]
+name    = "wherelib"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry   = "src/wherelib.loft"
+--- file lib/wherelib/src/wherelib.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A library that asks where the PROGRAM is: `source_dir()` names the directory of the main
+// source file, whichever function asks (tests/n3_use_native.rs).
+
+// The program's directory, asked from inside a library.
+pub fn where_am_i() -> text { source_dir() }
+
+// The same after other work in the body, so the call is not the whole function.
+pub fn tagged(tag: text) -> text {
+  d = source_dir();
+  "{tag}:{d}"
+}
+--- file main.loft
+use wherelib;
+fn main() {
+  here = source_dir();
+  println("{len(here) > 0} {wherelib::where_am_i() == here} {wherelib::tagged("t") == "t:{here}"}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 LOFT_SOURCE_DIR=<d>/elsewhere --lib <d>/lib --interpret <d>/main.loft
+true true true
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 LOFT_SOURCE_DIR=<d>/elsewhere --lib <d>/lib --interpret <d>/main.loft
+true true true
+=== the_same_library_at_two_places_generates_the_same_artifact
+--- file alone.loft
+use mathmixed::*;
+fn main() { println("{apply_inc(10)}"); }
+--- file elsewhere/two/lib/mathmixed/loft.toml
+[package]
+name    = "mathmixed"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry   = "src/mathmixed.loft"
+compile = "native"
+--- file elsewhere/two/lib/mathmixed/src/mathmixed.loft
+// @PLN11 Arc N / N3 (B3) — a mixed library: `triple` compiles, and so does `apply_inc`,
+// which calls through a function value (@PLN199 C2), while `label` calls through one whose
+// `single` result the compiled library cannot be called back with, so it stays interpreted.
+// The gate splits the library silently — no user-facing "can't compile this" error; the
+// script calls all three alike.
+
+pub fn triple(x: integer) -> integer {
+    x * 3
+}
+
+pub fn apply_inc(x: integer) -> integer {
+    f = fn(a: integer) -> integer { a + 1 };
+    f(x)
+}
+
+pub fn label(x: integer) -> integer {
+    f = fn(a: integer) -> single { (a * 10) as single };
+    f(x) as integer
+}
+--- file one/lib/mathmixed/loft.toml
+[package]
+name    = "mathmixed"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry   = "src/mathmixed.loft"
+compile = "native"
+--- file one/lib/mathmixed/src/mathmixed.loft
+// @PLN11 Arc N / N3 (B3) — a mixed library: `triple` compiles, and so does `apply_inc`,
+// which calls through a function value (@PLN199 C2), while `label` calls through one whose
+// `single` result the compiled library cannot be called back with, so it stays interpreted.
+// The gate splits the library silently — no user-facing "can't compile this" error; the
+// script calls all three alike.
+
+pub fn triple(x: integer) -> integer {
+    x * 3
+}
+
+pub fn apply_inc(x: integer) -> integer {
+    f = fn(a: integer) -> integer { a + 1 };
+    f(x)
+}
+
+pub fn label(x: integer) -> integer {
+    f = fn(a: integer) -> single { (a * 10) as single };
+    f(x) as integer
+}
+--- file one/lib/typeshift/loft.toml
+[package]
+name = "typeshift"
+version = "0.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/typeshift.loft"
+--- file one/lib/typeshift/src/typeshift.loft
+pub struct Ts1 { a: integer, b: float }
+pub struct Ts2 { c: text, d: boolean }
+pub struct Ts3 { e: vector<integer> }
+pub fn ts_touch() -> integer { 7 }
+--- file shifted.loft
+use typeshift::*;
+use mathmixed::*;
+fn main() { _ = ts_touch(); println("{apply_inc(10)}"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --interpret --lib <d>/one/lib <d>/shifted.loft
+11
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --interpret --lib <d>/elsewhere/two/lib <d>/alone.loft
+11
+=== two_compiled_libraries_exporting_one_name_each_answer_their_own
+--- file lib/samea/loft.toml
+[package]
+name = "samea"
+version = "0.1.0"
+
+[library]
+entry = "src/samea.loft"
+compile = "native"
+--- file lib/samea/src/samea.loft
+pub fn total(n: integer) -> integer {
+  t = 11;
+  for i in 0..n { t += i; }
+  t
+}
+--- file lib/sameb/loft.toml
+[package]
+name = "sameb"
+version = "0.1.0"
+
+[library]
+entry = "src/sameb.loft"
+compile = "native"
+--- file lib/sameb/src/sameb.loft
+pub fn total(n: integer) -> integer {
+  t = 22;
+  for i in 0..n { t += i; }
+  t
+}
+--- file lib/samec/loft.toml
+[package]
+name = "samec"
+version = "0.1.0"
+
+[library]
+entry = "src/samec.loft"
+compile = "native"
+--- file lib/samec/src/samec.loft
+pub fn total(n: integer) -> integer {
+  t = 33;
+  for i in 0..n { t += i; }
+  t
+}
+--- file main.loft
+use samea;
+use sameb;
+use samec;
+fn main() {
+  for n in [4] {
+    println("{samea::total(n)} {sameb::total(n)} {samec::total(n)}");
+  }
+}
+--- loft 0 LOFT_REQUIRE_NATIVE=1 --interpret --lib <d>/lib <d>/main.loft
+17 28 39
+=== use_compile_native_library_dispatches_on_real_binary
+--- file lib/mathnative/loft.toml
+[package]
+name    = "mathnative"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry   = "src/mathnative.loft"
+compile = "native"
+--- file lib/mathnative/src/mathnative.loft
+// @PLN11 Arc N / N3 — a NORMAL loft library (no #native), opted into
+// auto-compilation via `[library] compile = "native"` in loft.toml.  `use
+// mathnative` compiles it to a shared-store cdylib and dispatches these calls
+// native while the consuming script interprets.
+
+pub fn double(x: integer) -> integer {
+    x * 2
+}
+
+pub fn add(a: integer, b: integer) -> integer {
+    a + b
+}
+
+pub fn factorial(n: integer) -> integer {
+    result = 1;
+    for i in 1..n + 1 {
+        result *= i;
+    }
+    result
+}
+--- file main.loft
+use mathnative::*;
+fn main() {
+    println("{double(21)}");
+    println("{add(3, 4)}");
+    println("{factorial(5)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --lib <d>/lib <d>/main.loft
+42
+7
+120

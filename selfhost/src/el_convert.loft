@@ -980,7 +980,7 @@ pub fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, s
     return code;
   }
   // `@FR-N-Reserve`: a constant outside the nullable narrow slot's usable range would store as null.
-  if e.source == el::MAIN_SOURCE {
+  if e.source != el::STD_SOURCE {
     ur = declared_range(should, true, aliases: true);
     cv = if ur.some { unfitting_constant(e, code, ur.lo, ur.hi) } else { null };
     if cv != null {
@@ -1067,7 +1067,7 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
   }
   // Any other tuple is asked by its member types: nothing here can choose what a member that does
   // not fit becomes.
-  if e.source == el::MAIN_SOURCE {
+  if e.source != el::STD_SOURCE {
     for slot in slots {
       if !(slot is TyOptional) && narrowing_store(el_types::base(values[slot#index]!), slot) {
         dst = int_alias_name(e, slot);
@@ -1584,10 +1584,10 @@ fn is_nullable_slot(e: el::El, tp: ir::TypeT) -> boolean {
   }
 }
 
-// `@FR-N-Store` is reported where the program is the author's, outside the first pass, unless
+// `@FR-N-Store` is reported outside the standard library and the first pass, unless
 // `LOFT_NO_NULLFLOW` restores the model without it.
 fn nstore_asked(e: el::El, should: ir::TypeT) -> boolean {
-  !e.first_pass && e.source == el::MAIN_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == ""
+  !e.first_pass && e.source != el::STD_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == ""
 }
 
 // The width half of `@FR-N-Store`'s warn/error split: a
@@ -2087,7 +2087,7 @@ pub fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::
   if !narrowing_store(el_types::base(src), el_types::base(should)) {
     return false;
   }
-  if e.first_pass || e.source != el::MAIN_SOURCE {
+  if e.first_pass || e.source == el::STD_SOURCE {
     return true;
   }
   src_nm = int_alias_name(e, src);
@@ -2397,7 +2397,7 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
 // `@FR-N-Store` on an index or slice bound (`"the index"`, lenient on narrow ints): a seam first
 // covered after it compiled warns, never refuses; raising its tier is COMPATIBILITY.md's process.
 pub fn check_nullable_index(e: el::El, vars: el_vars::Vars, at_tok: integer, code: ir::Node, tp: ir::TypeT) {
-  if e.first_pass || e.source != el::MAIN_SOURCE || (env_variable("LOFT_NO_NULLFLOW") ?? "") != "" {
+  if e.first_pass || e.source == el::STD_SOURCE || (env_variable("LOFT_NO_NULLFLOW") ?? "") != "" {
     return;
   }
   match tp {

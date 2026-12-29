@@ -133,7 +133,7 @@ fn unfilled_cast(e: el::El, rt: ir::TypeT, coalesced: boolean, cast_at: integer)
   why = el_ex_member::parse_unfillable(e, rt);
   if why != "" {
     t = display_type_name(e, rt);
-    el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", -1, "`as {t}` asserts the text fills every field, and it cannot: {why}; or cast with `as {t}?`, which answers null when the text leaves such a field out");
+    el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {t}` asserts the text fills every field, and it cannot: {why}; or cast with `as {t}?`, which answers null when the text leaves such a field out");
     checked_cast_fix(e, type_past(e, cast_at), "a text that leaves the field out is an expected input — the result is then nullable, so a non-null target needs a discharge");
   }
 }
@@ -319,13 +319,6 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
         if e.first_pass {
           return ex(x.code, cvt);
         }
-        if !(to is TyOptional) && !coalesced {
-          unf_v = el_diag::parse_unfillable_err(e, to);
-          if unf_v != "" {
-            el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {tps_name}` asserts the text fills every field, and it cannot: {unf_v}; or cast with `as {tps_name}?`, which answers null when the text leaves such a field out");
-            checked_cast_fix(e, type_past(e, cast_at), "a text that leaves the field out is an expected input — the result is then nullable, so a non-null target needs a discharge");
-          }
-        }
         narrow = match el_types::base(cvi) { TyInteger { spec: cvs } => el_types::narrow_width(cvs) > 0 || el_types::int4(cvs) || el_types::uint4(cvs), _ => false };
         cnm = el_types::elem_name(e, cvi);
         if cnm == "" {
@@ -366,13 +359,6 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   // pass; the first leaves the text as it was, as the vector cast does.
   ptd = match to { TyReference { n: prn } => if el::def(e, prn).def_type == el::DT_STRUCT || el::def(e, prn).def_type == el::DT_ENUM_VALUE { prn } else { -1 }, TyEnum { n: pen, is_ref: pir } => if pir { pen } else { -1 }, _ => -1 };
   if ptd >= 0 && el_types::base(x.tp) is TyText && !(x.tp is TyOptional) {
-    if !e.first_pass && !(to is TyOptional) && !coalesced {
-      unf_p = el_diag::parse_unfillable_err(e, to);
-      if unf_p != "" {
-        el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {tps_name}` asserts the text fills every field, and it cannot: {unf_p}; or cast with `as {tps_name}?`, which answers null when the text leaves such a field out");
-        checked_cast_fix(e, type_past(e, cast_at), "a text that leaves the field out is an expected input — the result is then nullable, so a non-null target needs a discharge");
-      }
-    }
     prt = if el::def(e, ptd).def_type == el::DT_ENUM { ir::TyEnum { n: ptd, is_ref: true, dep: [] } } else { ir::TyReference { n: ptd, dep: [] } };
     unfilled_cast(e, prt, coalesced, cast_at);
     return ex(if e.first_pass { x.code } else { el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, ptd).known_type }, ir::NdInt { n: if coalesced || to is TyOptional { 1 } else { 0 } }]) }, prt);

@@ -1,0 +1,180 @@
+=== a_per_file_override_can_also_raise_the_floor
+--- file app.loft
+fn main() {
+  log_info("an info line");
+  log_warn("a warn line");
+  log_error("an error line");
+  log_fatal("a fatal line");
+  println("done");
+}
+--- file log.conf
+[log]
+file = log.txt
+level = info
+
+[levels]
+"app.loft" = error
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/app.loft
+done
+--- holds log.txt
+%% ERROR  app.loft:4  an error line
+%% FATAL  app.loft:5  a fatal line
+=== a_per_file_override_works_quoted_and_unquoted
+--- file quoted/app.loft
+fn main() {
+  log_info("an info line");
+  log_warn("a warn line");
+  log_error("an error line");
+  log_fatal("a fatal line");
+  println("done");
+}
+--- file quoted/log.conf
+[log]
+file = log.txt
+level = error
+
+[levels]
+"app.loft" = info
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/quoted/app.loft
+done
+--- holds quoted/log.txt
+%% INFO   app.loft:2  an info line
+%% WARN   app.loft:3  a warn line
+%% ERROR  app.loft:4  an error line
+%% FATAL  app.loft:5  a fatal line
+--- file bare/app.loft
+fn main() {
+  log_info("an info line");
+  log_warn("a warn line");
+  log_error("an error line");
+  log_fatal("a fatal line");
+  println("done");
+}
+--- file bare/log.conf
+[log]
+file = log.txt
+level = error
+
+[levels]
+app.loft = info
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/bare/app.loft
+done
+--- holds bare/log.txt
+%% INFO   app.loft:2  an info line
+%% WARN   app.loft:3  a warn line
+%% ERROR  app.loft:4  an error line
+%% FATAL  app.loft:5  a fatal line
+=== a_record_carries_an_iso_timestamp_a_level_and_a_source_line
+--- file app.loft
+fn main() {
+  log_info("an info line");
+  log_warn("a warn line");
+  log_error("an error line");
+  log_fatal("a fatal line");
+  println("done");
+}
+--- file log.conf
+[log]
+file = log.txt
+level = info
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/app.loft
+done
+--- holds log.txt
+%% INFO   app.loft:2  an info line
+%% WARN   app.loft:3  a warn line
+%% ERROR  app.loft:4  an error line
+%% FATAL  app.loft:5  a fatal line
+--- gone log.txt
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/app.loft
+done
+--- holds log.txt
+%% INFO   app.loft:2  an info line
+%% WARN   app.loft:3  a warn line
+%% ERROR  app.loft:4  an error line
+%% FATAL  app.loft:5  a fatal line
+=== no_config_means_no_log_file
+--- file app.loft
+fn main() {
+  log_info("an info line");
+  log_warn("a warn line");
+  log_error("an error line");
+  log_fatal("a fatal line");
+  println("done");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/app.loft
+done
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/app.loft
+done
+=== production_mode_turns_a_failed_assert_into_an_error_record
+--- file app.loft
+fn main() {
+  println("before");
+  assert(1 == 2, "deliberate");
+  println("AFTER");
+}
+--- file log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- loft 1 LOFT_NO_CACHE=1 --interpret <d>/app.loft
+before
+AFTER
+--- holds log.txt
+%% ERROR  app.loft:3  [assertion_failed] assertion failed: deliberate
+=== production_mode_turns_a_panic_into_a_fatal_record
+--- file app.loft
+fn main() {
+  println("before");
+  panic("deliberate");
+  println("AFTER");
+}
+--- file log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- loft 1 LOFT_NO_CACHE=1 --interpret <d>/app.loft
+before
+AFTER
+--- holds log.txt
+%% FATAL  app.loft:3  [user_panic] panic: deliberate
+=== the_level_discards_everything_below_it
+--- file app.loft
+fn main() {
+  log_info("an info line");
+  log_warn("a warn line");
+  log_error("an error line");
+  log_fatal("a fatal line");
+  println("done");
+}
+--- file log.conf
+[log]
+file = log.txt
+level = error
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/app.loft
+done
+--- holds log.txt
+%% ERROR  app.loft:4  an error line
+%% FATAL  app.loft:5  a fatal line
+=== the_rate_limit_caps_one_source_line
+--- file app.loft
+fn main() {
+  for i in 0..12 { log_warn("from one site {i}"); }
+  println("done");
+}
+--- file log.conf
+[log]
+file = log.txt
+level = info
+
+[rate_limit]
+per_site = 5
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/app.loft
+done
+--- holds log.txt
+%% WARN   app.loft:2  from one site 0
+%% WARN   app.loft:2  from one site 1
+%% WARN   app.loft:2  from one site 2
+%% WARN   app.loft:2  from one site 3
+%% WARN   app.loft:2  from one site 4

@@ -70,6 +70,7 @@ selfhost_files! {
     the_selfhost_integrity_tests_pass => "integrity_test.loft",
     the_selfhost_key_names_tests_pass => "key_names_test.loft",
     the_selfhost_kept_file_tests_pass => "kept_file_test.loft",
+    the_selfhost_lang_construct_tests_pass => "lang_construct_test.loft",
     the_selfhost_lang_server_tests_pass => "lang_server_test.loft",
     the_selfhost_layout_change_tests_pass => "layout_change_test.loft",
     the_selfhost_layout_tests_pass => "layout_test.loft",
