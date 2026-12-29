@@ -1123,6 +1123,18 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**The filter of a loop can take the fields of a variant, and braces that are taken as fields say so.**
+`for d in shapes if d is Dot { r } { total += r; }` and `[for d in shapes if d is Dot { r } { r * 2 }]` stopped the
+compiler, and so did `[for d in shapes if d is Dot { d }]`, where the braces name fields of `Dot` and no body is
+left.  The first two answer now, and the last is an error that says what to write: `if (d is Dot) { d }`
+(loft#3400).
+
+**What a condition proves is known behind its later tests, and in the body of a loop it filters.**
+`if a is Hold && a.sum == 1 && a.log == "x"`, `if n > 0 && d != 0 && 8 / d > 1` and `[for a in l if a is Hold { a.log }]`
+read what they have just checked, and were warned about all the same.  And the body of a comprehension that
+sets a checked name to null, and reads it again in its next round, is now warned about, as in a `for`
+(loft#3404).
+
 **A generic function copies what it is handed back, as a function written for one type does.**  With
 `fn id<T>(x: T) -> T { x }`, `y = id(x)` and `t = (id(x), 2); t.0` in another generic were the caller's own value: a
 write to the answer changed the argument, or a store was released twice or never.  A record literal of a

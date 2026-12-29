@@ -5013,21 +5013,7 @@ use #count instead"
             Some(names) => self.destructure_binders(names, for_var, &var_tp),
             None => Vec::new(),
         };
-        let mut if_step = if self.lexer.has_token("if") {
-            let mut if_expr = Value::Null;
-            let at = self.lexer.peek().position;
-            let tp = self.expression(&mut if_expr);
-            // The filter is a CONDITION, and it took the expression raw: a store there
-            // (`for x in r if n = x`) read a corrupt stack reference and panicked the
-            // interpreter, and a comprehension's filter answered wrong on the same
-            // spelling.  Routed through the one condition coercion so it is refused
-            // where `if` and `while` refuse it (@C130), and a heap handle is read as
-            // present-or-absent here as it is there.
-            self.convert_condition_at(&mut if_expr, &tp, Some(&at));
-            if_expr
-        } else {
-            Value::Null
-        };
+        let mut if_step = self.loop_filter();
         let mut create_iter = expr;
         let slice_spec = crate::parser::convert::slice_iter_ivar(&create_iter)
             .and_then(|iv| self.slice_cursors.remove(&(self.context, iv)));
@@ -6288,7 +6274,11 @@ use #count instead"
             // at its start, the range's own facts included.
             let loop_writes = self.loop_writes_begin(&for_pos);
             let errors_before_body = self.lexer.diagnostics().error_count();
+            let captures = self.take_is_captures();
+            let filter_facts = self.assume_filter(&if_step);
             self.parse_block("for", &mut block, &Type::Void);
+            self.place_is_captures(captures, &mut block);
+            self.forget_facts(filter_facts);
             self.loop_writes_end(loop_writes);
             // `@FR-F-Ends` — a body that is refused is not the program that would run: its walk
             // gets no verdict (the refusal names the cure).

@@ -872,6 +872,12 @@ for item in shapes {
 }
 ```
 
+The filter of a loop does the same for its body, in a comprehension too:
+<!-- from tests/reference/is-check.loft -->
+```loft
+for item in shapes if item is Circle { radius } { total += radius; }
+```
+
 **`is not`, multi-variant `|`, and early-exit guard narrowing (`@FR-E-Is`, `@FR-N-Guard`):**
 `is` accepts contextual `not` immediately after `is` (`s is not Circle`), `::`-qualified variant
 names (`Shape::Circle`, `pkg::Variant`), and `|`-separated
@@ -900,7 +906,9 @@ uses lookahead to distinguish field capture `{ ident [, ident]* }` from
 an if-body `{ statements }`.  If the `{` is followed by an identifier
 then `,` or `}`, it is a field capture; otherwise it is the if-body.  A capture binds each field
 under its own name; to bind one under another name (`radius: r`), use `match` — `is Circle
-{ radius: r }` is refused with that advice.
+{ radius: r }` is refused with that advice.  In a loop's filter the same reading leaves
+`[for s in shapes if s is Circle { s }]` without a body, which is refused: write
+`if (s is Circle) { s }`.
 
 ---
 

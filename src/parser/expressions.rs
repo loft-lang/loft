@@ -2184,28 +2184,9 @@ impl Parser {
         // A reassignment inside the body drops the proof at the write (`narrowed_non_null` is
         // retained-against on assignment), which is what keeps the `cur = cur.next` step
         // honest: the proof covers the reads BEFORE the advance, and nothing after it.
-        if !self.is_neg_captures.is_empty() {
-            let names: Vec<String> = self.is_neg_captures.drain(..).map(|(n, _)| n).collect();
-            self.is_neg_capture_bindings.clear();
-            let pos = self.is_neg_capture_pos.take();
-            if !self.first_pass {
-                let msg = diagnostic_format(
-                    Level::Error,
-                    format_args!(
-                        "`is not … {{ {} }}` field capture is only supported in an `if` statement",
-                        names.join(", ")
-                    ),
-                );
-                if let Some(p) = pos {
-                    self.lexer.pos_diagnostic(Level::Error, &p, &msg);
-                } else {
-                    diagnostic!(self.lexer, Level::Error, "{msg}");
-                }
-            }
-        }
+        self.refuse_negated_captures();
         let while_facts = self.assume_condition(&cond, true);
-        let while_is_aliases = std::mem::take(&mut self.is_capture_aliases);
-        let mut while_is_bindings = std::mem::take(&mut self.is_capture_bindings);
+        let captures = self.take_is_captures();
         let not_cond = self.cl("OpNot", &[cond]);
         let break_if = v_if(
             not_cond,
@@ -2220,21 +2201,7 @@ impl Parser {
         self.parse_block("while", &mut body, &Type::Void);
         self.loop_writes_end(loop_writes);
         Self::add_loop_round(&mut body, round);
-        if !while_is_bindings.is_empty()
-            && let Value::Block(bl) = &mut body
-        {
-            while_is_bindings.append(&mut bl.operators);
-            bl.operators = while_is_bindings;
-        }
-        for (name, old) in &while_is_aliases {
-            if let Some(old_nr) = old {
-                self.vars
-                    .set_name(crate::variables::VarName::written(name), *old_nr);
-            } else {
-                self.vars
-                    .remove_name(crate::variables::VarName::written(name));
-            }
-        }
+        self.place_is_captures(captures, &mut body);
         self.forget_facts(while_facts);
         self.vars.restore_write_state(&loop_write_state);
         self.in_loop = in_loop;

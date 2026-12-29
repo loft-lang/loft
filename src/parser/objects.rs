@@ -5589,13 +5589,7 @@ impl Parser {
             }
             self.vars.defined(for_var);
             let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
-            let if_step = if self.lexer.has_token("if") {
-                let mut if_expr = Value::Null;
-                self.expression(&mut if_expr);
-                if_expr
-            } else {
-                Value::Null
-            };
+            let if_step = self.loop_filter();
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
             // length (`@FR-I-For`), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
@@ -5644,7 +5638,15 @@ impl Parser {
             let in_loop = self.in_loop;
             self.in_loop = true;
             let mut block = Value::Null;
+            let captures = self.take_is_captures();
+            // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
+            let body_at = self.lexer.peek().position;
+            let loop_writes = self.loop_writes_begin(&body_at);
+            let filter_facts = self.assume_filter(&if_step);
             let format_type = self.parse_block("for", &mut block, &Type::Unknown(0));
+            self.loop_writes_end(loop_writes);
+            self.place_is_captures(captures, &mut block);
+            self.forget_facts(filter_facts);
             self.change_var_type(*append_value, &format_type);
             self.in_loop = in_loop;
             let is_coro = matches!(in_type.base(), Type::Iterator(..))

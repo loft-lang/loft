@@ -1,0 +1,58 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-N-Guard` (loft#3404): where a condition does not say which of its parts failed, or which held,
+// none of them proves a thing, and a write behind a test ends what it proved.  Each read below is
+// warned about, by the name of its subject, and answers what it holds: null, for a field of
+// another variant.
+//
+// Axes this file MOVES:  why nothing is proved (the `else` of an `&&`, the body of an `||`, the same
+//                        two through a `!`, a write by a later part, a write in the body), the fact
+//                        (a variant, a divisor).
+// Axes it HOLDS FIXED:   one read for each reason.
+//
+// @EXPECT_WARNING: does not check which variant `in_else` holds
+// @EXPECT_WARNING: does not check which variant `in_or` holds
+// @EXPECT_WARNING: does not check which variant `turned` holds
+// @EXPECT_WARNING: does not check which variant `handed` holds
+// @EXPECT_WARNING: does not check which variant `written` holds
+// @EXPECT_WARNING: does not check which variant `behind` holds
+//
+// @falsified-by: the parts of a condition taken for either side, by hand: `proved_parts` with the
+//   side not asked.
+//   CHANNEL: the warnings.
+//   WITNESS: `in_else`, whose `Empty` reached the read.
+// HOLDS: `3404-every-part-of-a-condition-proves-its-fact-behind-further-tests`.
+//   ARMED: no instrument.
+
+enum Held { Hold { log: text }, Empty }
+
+fn yes(n: integer) -> boolean { n > 0 }
+fn drop_it(a: &Held) -> boolean { a = Empty; true }
+
+fn else_side(in_else: Held, n: integer) -> text? { if in_else is Hold && yes(n) { "held" } else { in_else.log } }
+fn or_body(in_or: Held, n: integer) -> text? { if in_or is Hold || yes(n) { in_or.log } else { "neither" } }
+fn through_not(turned: Held, n: integer) -> text? { if !(turned is Hold && yes(n)) { turned.log } else { "held" } }
+fn a_later_part(n: integer) -> text? {
+  handed: Held = Hold { log: "a" };
+  if handed is Hold && drop_it(handed) && yes(n) { handed.log } else { "not" }
+}
+fn in_the_body(n: integer) -> text? {
+  written: Held = Hold { log: "a" };
+  if yes(n) && written is Hold && yes(n) { written = Empty; written.log } else { "not" }
+}
+fn behind_a_return(behind: Held, n: integer) -> text? {
+  if behind is not Hold && yes(n) { return "gone"; }
+  behind.log
+}
+
+#test
+fn test_nothing_is_proved() {
+  h = Hold { log: "h" };
+  assert(else_side(Empty, 1) == null && else_side(h, 0) == "h", "else: {else_side(Empty, 1)} {else_side(h, 0)}");
+  assert(or_body(Empty, 1) == null && or_body(h, 0) == "h", "or: {or_body(Empty, 1)}");
+  assert(through_not(Empty, 1) == null && through_not(h, 0) == "h", "not: {through_not(Empty, 1)}");
+  assert(a_later_part(1) == null, "a later part: {a_later_part(1)}");
+  assert(in_the_body(1) == null, "in the body: {in_the_body(1)}");
+  assert(behind_a_return(Empty, 0) == null && behind_a_return(h, 1) == "h", "behind: {behind_a_return(Empty, 0)}");
+}
