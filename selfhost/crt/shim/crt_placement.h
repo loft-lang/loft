@@ -142,6 +142,9 @@ void loft_crt_pl_finish_call(int64_t is_srv, int64_t stk, int64_t sp, int64_t rk
 
 #else /* Unix host */
 
+#if defined(__ELF__) && defined(__GNUC__) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+#pragma GCC visibility push(default)
+#endif
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -155,6 +158,9 @@ void loft_crt_pl_finish_call(int64_t is_srv, int64_t stk, int64_t sp, int64_t rk
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 long syscall(long number, ...);
+#endif
+#if defined(__ELF__) && defined(__GNUC__) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+#pragma GCC visibility pop
 #endif
 
 typedef struct {
@@ -1078,7 +1084,7 @@ int64_t loft_crt_pl_spawn(const char *nm, int64_t nml, const char *pkg, int64_t 
     }
     safe[sl] = 0;
 
-    char sdir[2048], wpath[4096], apath[4096], rpath[4096];
+    char sdir[2048], wpath[4096], apath[4112], rpath[4112];
     loft_pl_scratch_dir(sdir, sizeof sdir);
     snprintf(wpath, sizeof wpath, "%s/loft-place-%d-%d-%s.wire", sdir, (int) getpid(), slot, safe);
     snprintf(apath, sizeof apath, "%s.arg", wpath);
@@ -1611,12 +1617,12 @@ void loft_crt_pl_worker_fail_load(const char *msg, int64_t msgl) {
 int64_t loft_crt_pl_worker_ready(int64_t sbase) {
     loft_cx *cx = &loft_main_cx;
     loft_pl_wire_put(&loft_pl_srv.wire, LOFT_PL_OFF_STORE_BASE, (uint32_t) sbase);
-    char apath[4096], rpath[4096];
+    char apath[4112], rpath[4112];
     snprintf(apath, sizeof apath, "%s.arg", loft_pl_srv.wire.path);
     snprintf(rpath, sizeof rpath, "%s.ret", loft_pl_srv.wire.path);
     if (!loft_pl_arena_attach(cx, &loft_pl_srv.arg, apath) ||
         !loft_pl_arena_attach(cx, &loft_pl_srv.ret, rpath)) {
-        char msg[1024];
+        char msg[4200];
         snprintf(msg, sizeof msg, "cannot map the call arena: %s", loft_pl_err_buf);
         loft_crt_pl_worker_fail_load(msg, (int64_t) strlen(msg));
     }
