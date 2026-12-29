@@ -9,6 +9,7 @@
 // @falsified-at: ba163d5d2 — interpret exit 3 -> 0, native-c exit 3 -> 0
 // CHANNEL: the exit code; the control knows no name a block declares.
 // ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: `a-default-is-well-formed-wherever-the-same-argument-is` passes on that build too.
 
 enum Shape { Dot, Pin { w: integer } }
 
