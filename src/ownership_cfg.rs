@@ -640,15 +640,6 @@ fn assign(
         {
             OFact::Owned
         }
-        part if crate::use_analysis::owns_the_part_it_copies(
-            data,
-            &data.def(d_nr).variables,
-            var,
-            part,
-        ) =>
-        {
-            OFact::Owned
-        }
         Value::Var(u) => st
             .get(u)
             .copied()

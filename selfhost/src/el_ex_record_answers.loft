@@ -15,6 +15,7 @@ use el_types;
 use binds;
 use el_ex_copy;
 use el_ex_generic;
+use el_ex_handed;
 use el_ex_instance_rewrite;
 use el_ex_substitute;
 use el_ex_tail_view;
@@ -185,7 +186,7 @@ pub fn views_kept_store(e: el::El, vars: el_vars::Vars, leaf: ir::Node) -> boole
     },
     // (A work ref the lowering made is the local's own store; a tuple's record, read by an unbox,
     // is not.)
-    NdVar { n: v } => v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && len([for dp in el_types::deps(el_vars::tp(vars, v)) if frame_keeps(e, vars, dp) && ((dp != v && !el_vars::is_compiler_generated(vars, dp)) || tuple_record_of(e, el_vars::tp(vars, dp)) >= 0) { 1 }]) > 0,
+    NdVar { n: v } => v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && len([for dp in el_types::deps(el_vars::tp(vars, v)) if frame_keeps(e, vars, dp) && ((dp != v && !el_vars::is_compiler_generated(vars, dp)) || tuple_record_of(e, el_vars::tp(vars, dp)) >= 0 || el_vars::tp(vars, dp) is TyTuple) { 1 }]) > 0,
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "tuple_tmp" && len(bl.operators) > 0 {
@@ -518,7 +519,12 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
         for o in bl.operators {
           returned_params(vars, o, o#index + 1 == k, yielded);
         }
-        if len(yielded) > 0 || len([for o in bl.operators if el_ex_generic::has_view_return_leaf(e, vars, o, o#index + 1 == k) { 1 }]) > 0 {
+        // And of two names that each own a store, the one a path does not answer is nobody's.
+        several = len([for y in 0..len(vars.vars) if !vars.vars[y].argument && el_types::is_collection(el_types::base(el_vars::tp(vars, y))) && el_ex_instance_rewrite::yields_var(bl.operators, y) { 1 }]) > 1;
+        if several || len(yielded) > 0 || len([for o in bl.operators if el_ex_generic::has_view_return_leaf(e, vars, o, o#index + 1 == k) { 1 }]) > 0 {
+          for o in bl.operators {
+            el_ex_handed::view_lent_arm_owners(e, vars, o);
+          }
           bl = el_ex_instance_rewrite::fill_return_copy(e, vars, bl, el_types::without_deps(rb), yielded, true);
         }
       } else {

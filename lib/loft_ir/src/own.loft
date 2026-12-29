@@ -642,17 +642,6 @@ fn bind_copies(b: ir::Bundle, f: ir::Function, v: integer, src: integer) -> bool
   record_copy_source(b, f, v, src) != null
 }
 
-// `@FR-B-Copy`, `@FR-O-Proxy` — does `v = value` leave record `v` holding a store of its own, its copy
-// of the element, field or tuple member `value` reads?  What a function hands back out of such a
-// local is the caller's to keep.  `LOFT_NO_PART_COPY_OWNED=1` answers false.
-fn owns_the_part_it_copies(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> boolean {
-  vx = f.variables[v];
-  if vx == null || heap_def_nr(vx.type_def[0]!) == null || env_variable("LOFT_NO_PART_COPY_OWNED") != null {
-    return false;
-  }
-  binds::first_bind_copies_projection(b, f, v, value)
-}
-
 // ── node questions, read through any `Span` (`Value::unspan`) ──
 
 fn is_null_node(n: ir::Node) -> boolean {
@@ -2091,7 +2080,7 @@ fn classify_var(b: ir::Bundle, st: St, v: integer, func: ir::Function, defs: Def
         continue;
       }
       src = var_of(r);
-      copied = if src != null { bind_copies(b, func, v, src!) } else { owns_the_part_it_copies(b, func, v, r) };
+      copied = src != null && bind_copies(b, func, v, src!);
       c = if (minted && src != null) || copied { Owned } else { classify(b, st, r, func, defs) };
       bound = if bound == null { c } else { join(bound, c) };
     }

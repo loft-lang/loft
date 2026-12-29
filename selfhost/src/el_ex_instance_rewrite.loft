@@ -831,7 +831,7 @@ fn yields_leaf(n: ir::Node, x: integer, tail: boolean) -> boolean {
 }
 
 // `copy_returned_var_into` (`other` false: the parameter `x`) and `copy_other_returned_locals`
-// (`other` true: any vector local but the copy, the yielded parameters and the arguments).
+// (`other` true: any collection local but the copy, the yielded parameters and the arguments).
 fn copy_returned_into(e: el::El, vars: el_vars::Vars, n: ir::Node, x: integer, params: vector<integer>, copy: integer, rec: integer, tail: boolean, other: boolean, owned: ir::TypeT) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_returned_into(e, vars, inner, x, params, copy, rec, tail, other, owned) },
@@ -890,7 +890,7 @@ fn returned_hit(vars: el_vars::Vars, y: integer, x: integer, params: vector<inte
   if !other {
     return y == x;
   }
-  y != copy && !params.contains(y) && y < len(vars.vars) && !vars.vars[y].argument && el_types::base(el_vars::tp(vars, y)) is TyVector
+  y != copy && !params.contains(y) && y < len(vars.vars) && !vars.vars[y].argument && el_types::is_collection(el_types::base(el_vars::tp(vars, y)))
 }
 
 // Does an early `return` inside `op` hand back text this frame owns, or a forwarded argument's

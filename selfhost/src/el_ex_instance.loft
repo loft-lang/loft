@@ -36,6 +36,7 @@ use el_ex_object;
 use el_closure_flow;
 use el_ex_member;
 use el_ex_generic;
+use el_ex_handed;
 use el_ex_store;
 use el_ex_null;
 use el_ex_operator;
@@ -1149,6 +1150,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       e.b.data.definitions[d].variables = jf;
     }
   }
+  declared = el_ir::clone_type(el::def(e, d).returned[0] ?? ir::TyVoid);
   if !join_bind && el::def(e, d).synthetic != "lambda_instance" {
     derive_monomorph_deps(e, d, g);
   }
@@ -1241,9 +1243,18 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   par_bs = if len(all_bounds) > 0 { all_bounds } else { [bound] };
   el_par::expand_deferred_par(e, d, par_hs, par_bs);
   // The return deps again, now that the nested calls name their instances: a tail forwarding
-  // a nested generic's borrow read the template's dep-free result before (loft#1934).
-  if !join_bind && el::def(e, d).synthetic != "lambda_instance" {
-    derive_monomorph_deps(e, d, g);
+  // a nested generic's borrow read the template's dep-free result before (loft#1934), and a name
+  // bound to one is a copy of its own.
+  if el::def(e, d).synthetic != "lambda_instance" {
+    if !join_bind {
+      e.b.data.definitions[d].returned = [declared];
+      derive_monomorph_deps(e, d, g);
+    }
+    el_ex_handed::own_handed_values(e, d);
+    if !join_bind {
+      e.b.data.definitions[d].returned = [declared];
+      derive_monomorph_deps(e, d, g);
+    }
   }
   if el::def(e, d).synthetic == "lambda_instance" {
     el_ex_generic::lambda_instance_returns_own(e, d);

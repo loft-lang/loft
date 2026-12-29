@@ -2746,10 +2746,8 @@ impl<'a> Ownership<'a> {
                                 // Read as the source's borrow, a generic instance's `y: T = b;
                                 // return y` was a borrow of `b`, never lifted, and the copy the
                                 // bind had made leaked once per inline call.
-                                let copied = match r.unspan() {
-                                    Value::Var(src) => bind_copies(self.data, func, *v, *src),
-                                    part => owns_the_part_it_copies(self.data, func, *v, part),
-                                };
+                                let copied = matches!(r.unspan(), Value::Var(src)
+                                    if bind_copies(self.data, func, *v, *src));
                                 if (minted && matches!(r.unspan(), Value::Var(_))) || copied {
                                     Own::Owned
                                 } else {
@@ -5421,39 +5419,6 @@ pub(crate) fn bind_copies(
     src: u16,
 ) -> bool {
     func.tp(v).base().heap_def_nr().is_some() && func.record_copy_source(data, v, src).is_some()
-}
-
-/// `@FR-B-Copy`, `@FR-O-Proxy` — does `v = value` copy the element, field or tuple member that
-/// `value` reads?  It does into a record local that owns: no deps, and no witness but a capture's,
-/// whose bind the copy rule materialised.  Not into a local the frame never frees, where the copy
-/// has no owner.  The one predicate `bind_lowering` copies on and the oracle reads as owned.
-#[must_use]
-pub(crate) fn projection_bind_copies(
-    data: &Data,
-    func: &crate::variables::Function,
-    v: u16,
-    value: &Value,
-) -> bool {
-    let tp = func.tp(v);
-    tp.base().heap_def_nr().is_some()
-        && tp.depend().is_empty()
-        && (func.owner_witness(v).is_none() || func.copies_captured_projection(v))
-        && !func.is_skip_free(v)
-        && is_copyable_projection(data, value)
-}
-
-/// [`projection_bind_copies`] as the oracle and its flow-sensitive shadow ask it: such a local
-/// holds a store of its own, so what a function hands back out of it is the caller's to keep.
-/// `LOFT_NO_PART_COPY_OWNED=1` answers `false`.
-#[must_use]
-pub(crate) fn owns_the_part_it_copies(
-    data: &Data,
-    func: &crate::variables::Function,
-    v: u16,
-    value: &Value,
-) -> bool {
-    projection_bind_copies(data, func, v, value)
-        && !crate::env_once!(std::env::var_os("LOFT_NO_PART_COPY_OWNED").is_some())
 }
 
 /// May `fn_nr`'s result be a borrow of something the caller holds — the question both the

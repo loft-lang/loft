@@ -127,16 +127,17 @@ impl Scopes<'_> {
             let Some(arg) = args.get(slot as usize) else {
                 return false;
             };
-            let Value::Var(fn_var) = arg.unspan() else {
-                return false;
+            let known = match arg.unspan() {
+                Value::Var(fn_var) => self.fnref_target.get(fn_var).copied(),
+                _ => None,
             };
-            let target_nr = match self.fnref_target.get(fn_var).copied() {
+            let target_nr = match known {
                 Some(d) if d != u32::MAX => d,
-                // An unresolved target (a fn-typed parameter, a slot two lambdas share) answers
-                // what every function made a value answers (`@FR-O-Opaque`): a store its
-                // caller owns — a copy body, a forwarder, or a buffer filled in place — unless
-                // the slot's type is a place return (`-> &T`), which no value of another type
-                // can stand for.
+                // An unresolved target (a fn-typed parameter, a slot two lambdas share, a
+                // function written in the call) answers what every function made a value
+                // answers (`@FR-O-Opaque`): a store its caller owns — a copy body, a
+                // forwarder, or a buffer filled in place — unless the slot's type is a place
+                // return (`-> &T`), which no value of another type can stand for.
                 _ => return crate::variants::value_call_answers_owned(def.variables.tp(slot)),
             };
             let target = data.def(target_nr);

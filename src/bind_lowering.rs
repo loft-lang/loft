@@ -255,7 +255,10 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     // Not into a local the frame never frees (`skip_free`: a literal field's temporary,
     // `__ref_N = __lift.code`): a copy there has no owner and leaks one record per bind.
     if let Some(rec) = tp.base().heap_def_nr()
-        && crate::use_analysis::projection_bind_copies(data, function, v, value)
+        && tp.depend().is_empty()
+        && (function.owner_witness(v).is_none() || function.copies_captured_projection(v))
+        && !function.is_skip_free(v)
+        && crate::use_analysis::is_copyable_projection(data, value)
     {
         return FirstArm::ElementCopy { d_nr: rec };
     }
