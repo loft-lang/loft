@@ -58,6 +58,7 @@ use el_walk_replace;
 use el_compare;
 use el_ex_tuple;
 use el_ex_call;
+use el_ex_slot;
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);
@@ -549,7 +550,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // view of the local that answer is bound to, and every type the `??` derives starts from
   // that view (loft#2577).
   if is_nullable_wrapper(e, x.tp) {
-    rx = el_ex_into::read_through_tag(e, vars, x);
+    rx = el_ex_slot::read_through_tag(e, vars, x);
     if rx == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

@@ -49,6 +49,7 @@ use el_ex_tuple;
 use el_ex_tail_view;
 use el_ex_text_return;
 use el_ex_deliver_exit;
+use el_ex_slot;
 
 // Is `t` a tuple of functions and scalars (`(fn() -> integer, integer)`)?  It is answered on the
 // stack, as a tuple of scalars is.
@@ -206,7 +207,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // tail: a `__nullable<S>` value leaving for a non-slot return (`-> S?`, `-> S`, `-> &S`) is
     // read through its tag, absence the reference null sentinel (`return h.a;` with `a: R?`).
     if is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
-      tagged = el_ex_into::read_through_tag(e, vars, v);
+      tagged = el_ex_slot::read_through_tag(e, vars, v);
       if tagged == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -222,7 +223,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       }
     } else if (v.tp is TyOptional) && !is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
       // (An `E?` member under an `E?` result too: absent where its slot is empty, `@FR-L-Null-Which`.)
-      slot_read = el_ex_into::enum_slot_read(e, v.code, v.tp, vars);
+      slot_read = el_ex_slot::enum_slot_read(e, v.code, v.tp, vars);
       whole = slot_read == v.code;
       v = ex(slot_read, v.tp);
       if !whole && (result is TyOptional) && !el::def(e, e.context).returned_ref && el_ir::unspan(slot_read) is NdIf && !picks_from_local(e, vars, slot_read) {
@@ -2457,7 +2458,7 @@ pub fn tag_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, slot: ir::TypeT, 
     },
     _ => {}
   }
-  r = el_ex_into::read_through_tag(e, vars, ex(n, slot));
+  r = el_ex_slot::read_through_tag(e, vars, ex(n, slot));
   if r == null { null } else { r!.code }
 }
 

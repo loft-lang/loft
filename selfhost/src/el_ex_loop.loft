@@ -56,6 +56,7 @@ use el_ex_key_range;
 use ir_pass_tree;
 use el_ex_text_return;
 use el_ex_substitute;
+use el_ex_slot;
 
 STEP_ITEM = "tvstepitem";
 
@@ -2426,7 +2427,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     absent = b.tp is TyNull && is_nullable_wrapper(e, in_t);
     steps += [el_ir::v_set(comp, if absent { el::cl(e, "OpNullRefSentinel", []) } else { b_code }), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, ak, ir::NdInt { n: 65535 }]))];
     if is_nullable_wrapper(e, in_t) {
-      steps += [el_ex_into::nullable_slot_write_from(e, vars, el_types::enum_context(e, in_t), ir::NdVar { n: celm }, comp, true)];
+      steps += [el_ex_slot::nullable_slot_write_from(e, vars, el_types::enum_context(e, in_t), ir::NdVar { n: celm }, comp, true)];
     } else {
       // (A template's `T?`: each instance writes the form its element has, `writes_carried`.)
       steps += [el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, ir::NdVar { n: celm }, ir::NdInt { n: el::def(e, made_d).known_type + 16384 }])];

@@ -50,6 +50,7 @@ use el_def_package;
 use el_ex_proof;
 use el_ex_deliver_exit;
 use el_ex_substitute;
+use el_ex_slot;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -532,7 +533,7 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
   }
   read = field_get(e, vd, a, stable);
   if !e.first_pass && is_nullable_wrapper(e, ft) && read != null {
-    rtag = el_ex_into::read_through_tag(e, vars, ex(read!, ft));
+    rtag = el_ex_slot::read_through_tag(e, vars, ex(read!, ft));
     if rtag == null {
       return null;
     }
@@ -2157,7 +2158,7 @@ pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer
   if !is_nullable_wrapper(e, ft) {
     return read;
   }
-  tagged = el_ex_into::read_through_tag(e, vars, ex(read, ft));
+  tagged = el_ex_slot::read_through_tag(e, vars, ex(read, ft));
   if tagged == null { read } else { tagged!.code }
 }
 
@@ -2346,11 +2347,11 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 nkt0 = ir::NdInt { n: el::def(e, nsed0).known_type };
                 nslot0 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt0]);
                 if ftp is TyNull {
-                  list += [el_ex_into::nullable_set_null(e, vars, nsed0, nslot0)];
+                  list += [el_ex_slot::nullable_set_null(e, vars, nsed0, nslot0)];
                 } else if is_nullable_wrapper(e, ftp) {
                   list += [el::cl(e, "OpCopyRecord", [fval, nslot0, nkt0])];
                 } else {
-                  list += el_ex_into::nullable_slot_write(e, vars, nsed0, nslot0, fval);
+                  list += el_ex_slot::nullable_slot_write(e, vars, nsed0, nslot0, fval);
                 }
               } else if (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
                 sd0 = if el_types::base(at) is TyReference { struct_ref(e, el_types::base(at)) } else { el_types::struct_enum_def(el_types::base(at)) };
@@ -2373,11 +2374,11 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               nslot1 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt1]);
               list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
               if ftp is TyNull {
-                list += [el_ex_into::nullable_set_null(e, vars, nsed1, nslot1)];
+                list += [el_ex_slot::nullable_set_null(e, vars, nsed1, nslot1)];
               } else if is_nullable_wrapper(e, ftp) {
                 list += [el::cl(e, "OpCopyRecord", [fval, nslot1, nkt1])];
               } else {
-                list += el_ex_into::nullable_slot_write(e, vars, nsed1, nslot1, fval);
+                list += el_ex_slot::nullable_slot_write(e, vars, nsed1, nslot1, fval);
               }
             } else if at is TyTuple { elems } {
               tw1 = el_ex_object::tuple_field_set(e, vars, elems, r, fpos, fval, ftp, "tuple_field_set");

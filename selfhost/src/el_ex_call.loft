@@ -64,6 +64,7 @@ use el_ex_instance;
 use param_walk;
 use el_ex_text_return;
 use el_ex_substitute;
+use el_ex_slot;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
@@ -701,7 +702,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // `@FR-L-Null-Which`, `@FR-N-Store` — a tagged `__nullable<S>` handed to a dense `S` is the
     // slot's spelling of `S?`: read through its tag, it is reported and handed on as any `S?`
     // is.  (A `&S` parameter's, below, once a binder has been refused.)
-    dx = el_ex_into::dense_read(e, vars, ex(arg, at), pt);
+    dx = el_ex_slot::dense_read(e, vars, ex(arg, at), pt);
     arg = dx.code;
     at = dx.tp;
     // (An empty `[]` is read at its parameter's vector on pass 1 too — `parse_vector` under the
@@ -780,14 +781,14 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       }
       // (A tagged slot handed to a `&S`: the link is made of a carrier that holds what the slot
       // reads as, its payload's place or null.)
-      tag_link = match pt { TyRefVar { inner: tli } => el_ex_into::tagged_for_dense(e, at, tli), _ => false };
+      tag_link = match pt { TyRefVar { inner: tli } => el_ex_slot::tagged_for_dense(e, at, tli), _ => false };
       tag_var = if tag_link { match el_ir::unspan(arg) { NdVar { n: tlv } => tlv, _ => -1 } } else { -1 };
       if tag_link {
         if e.first_pass {
           conv += [arg];
           continue;
         }
-        lx = el_ex_into::dense_read(e, vars, ex(arg, at), el_types::unlink(pt));
+        lx = el_ex_slot::dense_read(e, vars, ex(arg, at), el_types::unlink(pt));
         arg = lx.code;
         at = lx.tp;
       }
@@ -873,7 +874,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // `enum_slot_read`, which names a holder that is no place: `f(mk(i).code)` calls `mk` once
     // (`@FR-E-Once`).
     if !e.first_pass && at is TyOptional && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) {
-      sr = el_ex_into::enum_slot_read(e, arg, at, vars);
+      sr = el_ex_slot::enum_slot_read(e, arg, at, vars);
       if sr != arg {
         if !(pt is TyOptional) {
           _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
@@ -889,7 +890,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         conv += [arg];
         continue;
       }
-      rx = el_ex_into::read_through_tag(e, vars, ex(arg, at));
+      rx = el_ex_slot::read_through_tag(e, vars, ex(arg, at));
       if rx == null {
         return null;
       }
