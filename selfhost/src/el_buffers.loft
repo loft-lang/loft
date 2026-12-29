@@ -238,10 +238,23 @@ fn suspends(n: ir::Node) -> boolean {
     NdYield { inner: _ } => true,
     NdParallel { arms: _ } => true,
     _ => {
-      for c in el_ir::children(n) {
-        if suspends(c) {
-          return true;
-        }
+      match n {
+        NdSpan { inner: sub } => { if suspends(sub) { return true; } },
+        NdCall { args: kids } => for kid in kids { if suspends(kid) { return true; } },
+        NdCallRef { args: kids } => for kid in kids { if suspends(kid) { return true; } },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { if suspends(kid) { return true; } },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { if suspends(kid) { return true; } },
+        NdInsert { items: kids } => for kid in kids { if suspends(kid) { return true; } },
+        NdTuple { items: kids } => for kid in kids { if suspends(kid) { return true; } },
+        NdParallel { arms: kids } => for kid in kids { if suspends(kid) { return true; } },
+        NdSet { inner: sub } => { if suspends(sub) { return true; } },
+        NdReturn { inner: sub } => { if suspends(sub) { return true; } },
+        NdDrop { inner: sub } => { if suspends(sub) { return true; } },
+        NdYield { inner: sub } => { if suspends(sub) { return true; } },
+        NdTuplePut { inner: sub } => { if suspends(sub) { return true; } },
+        NdIf { cond: when, t: yes, f: no } => { if suspends(when) { return true; } if suspends(yes) { return true; } if suspends(no) { return true; } },
+        NdIter { create: made, next: walked, init: start } => { if suspends(made) { return true; } if suspends(walked) { return true; } if suspends(start) { return true; } },
+        _ => {}
       }
       false
     }
@@ -286,8 +299,23 @@ fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    taken_in(e, c, out, workers);
+  match n {
+    NdSpan { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdCall { args: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdCallRef { args: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { taken_in(e, kid, out, workers); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { taken_in(e, kid, out, workers); },
+    NdInsert { items: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdTuple { items: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdParallel { arms: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdSet { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdReturn { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdDrop { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdYield { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdTuplePut { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdIf { cond: when, t: yes, f: no } => { taken_in(e, when, out, workers); taken_in(e, yes, out, workers); taken_in(e, no, out, workers); },
+    NdIter { create: made, next: walked, init: start } => { taken_in(e, made, out, workers); taken_in(e, walked, out, workers); taken_in(e, start, out, workers); },
+    _ => {}
   }
 }
 
@@ -489,10 +517,23 @@ fn walk(e: el::El, vars: el_vars::Vars, body: ir::Node, w: Walk, n: ir::Node, po
     NdFnRef { var } => !w.tracked.contains(var),
     NdFnRefDnr { n: x } => !w.tracked.contains(x),
     _ => {
-      for c in el_ir::children(n) {
-        if !walk(e, vars, body, w, c, -1, -1) {
-          return false;
-        }
+      match n {
+        NdSpan { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdCall { args: kids } => for kid in kids { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdCallRef { args: kids } => for kid in kids { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdInsert { items: kids } => for kid in kids { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdTuple { items: kids } => for kid in kids { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdParallel { arms: kids } => for kid in kids { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdSet { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdReturn { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdDrop { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdYield { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdTuplePut { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdIf { cond: when, t: yes, f: no } => { if !walk(e, vars, body, w, when, -1, -1) { return false; } if !walk(e, vars, body, w, yes, -1, -1) { return false; } if !walk(e, vars, body, w, no, -1, -1) { return false; } },
+        NdIter { create: made, next: walked, init: start } => { if !walk(e, vars, body, w, made, -1, -1) { return false; } if !walk(e, vars, body, w, walked, -1, -1) { return false; } if !walk(e, vars, body, w, start, -1, -1) { return false; } },
+        _ => {}
       }
       true
     }
@@ -734,8 +775,23 @@ fn reads_of(e: el::El, n: ir::Node, v: integer, appended_copy: boolean) -> integ
     },
     _ => {
       c = 0;
-      for ch in el_ir::children(n) {
-        c += reads_of(e, ch, v, appended_copy);
+      match n {
+        NdSpan { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdCall { args: kids } => for kid in kids { c += reads_of(e, kid, v, appended_copy); },
+        NdCallRef { args: kids } => for kid in kids { c += reads_of(e, kid, v, appended_copy); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { c += reads_of(e, kid, v, appended_copy); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { c += reads_of(e, kid, v, appended_copy); },
+        NdInsert { items: kids } => for kid in kids { c += reads_of(e, kid, v, appended_copy); },
+        NdTuple { items: kids } => for kid in kids { c += reads_of(e, kid, v, appended_copy); },
+        NdParallel { arms: kids } => for kid in kids { c += reads_of(e, kid, v, appended_copy); },
+        NdSet { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdReturn { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdDrop { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdYield { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdTuplePut { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdIf { cond: when, t: yes, f: no } => { c += reads_of(e, when, v, appended_copy); c += reads_of(e, yes, v, appended_copy); c += reads_of(e, no, v, appended_copy); },
+        NdIter { create: made, next: walked, init: start } => { c += reads_of(e, made, v, appended_copy); c += reads_of(e, walked, v, appended_copy); c += reads_of(e, start, v, appended_copy); },
+        _ => {}
       }
       c
     }
@@ -1303,8 +1359,23 @@ fn admit_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, 
 
 fn set_count(n: ir::Node, v: integer) -> integer {
   c = match n { NdSet { var } => if var == v { 1 } else { 0 }, _ => 0 };
-  for ch in el_ir::children(n) {
-    c += set_count(ch, v);
+  match n {
+    NdSpan { inner: sub } => { c += set_count(sub, v); },
+    NdCall { args: kids } => for kid in kids { c += set_count(kid, v); },
+    NdCallRef { args: kids } => for kid in kids { c += set_count(kid, v); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { c += set_count(kid, v); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { c += set_count(kid, v); },
+    NdInsert { items: kids } => for kid in kids { c += set_count(kid, v); },
+    NdTuple { items: kids } => for kid in kids { c += set_count(kid, v); },
+    NdParallel { arms: kids } => for kid in kids { c += set_count(kid, v); },
+    NdSet { inner: sub } => { c += set_count(sub, v); },
+    NdReturn { inner: sub } => { c += set_count(sub, v); },
+    NdDrop { inner: sub } => { c += set_count(sub, v); },
+    NdYield { inner: sub } => { c += set_count(sub, v); },
+    NdTuplePut { inner: sub } => { c += set_count(sub, v); },
+    NdIf { cond: when, t: yes, f: no } => { c += set_count(when, v); c += set_count(yes, v); c += set_count(no, v); },
+    NdIter { create: made, next: walked, init: start } => { c += set_count(made, v); c += set_count(walked, v); c += set_count(start, v); },
+    _ => {}
   }
   c
 }
@@ -1449,10 +1520,23 @@ fn iterated_call(n: ir::Node, r: integer) -> boolean {
     },
     _ => {}
   }
-  for ch in el_ir::children(n) {
-    if iterated_call(ch, r) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdCall { args: kids } => for kid in kids { if iterated_call(kid, r) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if iterated_call(kid, r) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if iterated_call(kid, r) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if iterated_call(kid, r) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if iterated_call(kid, r) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if iterated_call(kid, r) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if iterated_call(kid, r) { return true; } },
+    NdSet { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdReturn { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdDrop { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdYield { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdTuplePut { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if iterated_call(when, r) { return true; } if iterated_call(yes, r) { return true; } if iterated_call(no, r) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if iterated_call(made, r) { return true; } if iterated_call(walked, r) { return true; } if iterated_call(start, r) { return true; } },
+    _ => {}
   }
   false
 }

@@ -46,8 +46,7 @@ fn is_single_e(ops: Ops, v: ir::Node) -> boolean {
 struct Count { n: integer }
 
 // `map_nodes`' visit: the node folded where it is a `pow(E, x)`, then its children.
-fn fold(ops: Ops, n: ir::Node, c: Count) -> ir::Node {
-  at = n;
+fn fold(ops: Ops, n: ir::Node, c: Count) {
   match n {
     NdCall { def_nr, args } => {
       if len(args) == 2 {
@@ -59,17 +58,31 @@ fn fold(ops: Ops, n: ir::Node, c: Count) -> ir::Node {
         }
         if func >= 0 {
           c.n += 1;
-          at = ir::NdCall { def_nr: func, args: [ir::NdInt { n: EXP_ID }, args[1]!] };
+          args[0] = ir::NdInt { n: EXP_ID };
+          n.def_nr = func;
         }
       }
     },
     _ => {}
   }
-  kids = scope_fn::children(at);
-  if len(kids) == 0 {
-    return at;
+  match n {
+    NdSpan { inner: sub } => { fold(ops, sub, c); },
+    NdCall { args: kids } => for kid in kids { fold(ops, kid, c); },
+    NdCallRef { args: kids } => for kid in kids { fold(ops, kid, c); },
+    NdInsert { items: kids } => for kid in kids { fold(ops, kid, c); },
+    NdTuple { items: kids } => for kid in kids { fold(ops, kid, c); },
+    NdParallel { arms: kids } => for kid in kids { fold(ops, kid, c); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { fold(ops, kid, c); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { fold(ops, kid, c); },
+    NdSet { inner: sub } => { fold(ops, sub, c); },
+    NdReturn { inner: sub } => { fold(ops, sub, c); },
+    NdDrop { inner: sub } => { fold(ops, sub, c); },
+    NdYield { inner: sub } => { fold(ops, sub, c); },
+    NdTuplePut { inner: sub } => { fold(ops, sub, c); },
+    NdIf { cond: when, t: yes, f: no } => { fold(ops, when, c); fold(ops, yes, c); fold(ops, no, c); },
+    NdIter { create: made, next: walked, init: start } => { fold(ops, made, c); fold(ops, walked, c); fold(ops, start, c); },
+    _ => {}
   }
-  ir_pass_tree::with_children(at, [for k in kids { fold(ops, k, c) }])
 }
 
 // Every `pow(E, x)` of the program folded into `exp(x)`.
@@ -94,7 +107,8 @@ pub fn rewrite_program(b: ir::Bundle) {
       continue;
     }
     c = Count { n: 0 };
-    code = fold(ops, d.code[0]!, c);
+    code = d.code[0]!;
+    fold(ops, code, c);
     if c.n > 0 {
       b.data.definitions[d#index].code = [code];
     }

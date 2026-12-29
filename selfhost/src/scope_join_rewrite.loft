@@ -25,7 +25,9 @@ pub fn write_out_joined_copies(b: ir::Bundle, code: ir::Node, f: ir::Function) -
   if copy_d < 0 {
     return code;
   }
-  visit(b, code, copy_d, f)
+  out = code;
+  r = visit(b, out, copy_d, f);
+  if r != null { r! } else { out }
 }
 
 pub fn rebuild(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
@@ -56,18 +58,91 @@ pub fn rebuild(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
 }
 
 // Children first, then the node (`for_each_child_mut` before the copy test).
-fn visit(b: ir::Bundle, n: ir::Node, copy_d: integer, f: ir::Function) -> ir::Node {
-  out: vector<ir::Node> = [for c in scope_fn::children(n) { visit(b, c, copy_d, f) }];
-  node = if len(out) > 0 { rebuild(n, out) } else { n };
-  match node {
-    NdSpan { pos, inner } => {
-      match inner {
-        NdCall => { return ir::NdSpan { pos: pos, inner: copy_site(b, inner, copy_d, f) }; },
-        _ => { return node; }
+// Answers the node that takes the place of `n`, or null.
+fn visit(b: ir::Bundle, n: ir::Node, copy_d: integer, f: ir::Function) -> ir::Node? {
+  match n {
+    NdSpan { inner: sub } => {
+      r_inner = visit(b, sub, copy_d, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdCall { args: kids } => for i in 0..len(kids) {
+      r = visit(b, kids[i]!, copy_d, f);
+      if r != null { kids[i] = r!; }
+    },
+    NdCallRef { args: kids } => for i in 0..len(kids) {
+      r = visit(b, kids[i]!, copy_d, f);
+      if r != null { kids[i] = r!; }
+    },
+    NdBlock { block: blk } => for i in 0..len(blk[0]!.operators) {
+      r = visit(b, blk[0]!.operators[i]!, copy_d, f);
+      if r != null { blk[0]!.operators[i] = r!; }
+    },
+    NdLoop { block: blk } => for i in 0..len(blk[0]!.operators) {
+      r = visit(b, blk[0]!.operators[i]!, copy_d, f);
+      if r != null { blk[0]!.operators[i] = r!; }
+    },
+    NdInsert { items: kids } => for i in 0..len(kids) {
+      r = visit(b, kids[i]!, copy_d, f);
+      if r != null { kids[i] = r!; }
+    },
+    NdTuple { items: kids } => for i in 0..len(kids) {
+      r = visit(b, kids[i]!, copy_d, f);
+      if r != null { kids[i] = r!; }
+    },
+    NdParallel { arms: kids } => for i in 0..len(kids) {
+      r = visit(b, kids[i]!, copy_d, f);
+      if r != null { kids[i] = r!; }
+    },
+    NdSet { inner: sub } => {
+      r_inner = visit(b, sub, copy_d, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdReturn { inner: sub } => {
+      r_inner = visit(b, sub, copy_d, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdDrop { inner: sub } => {
+      r_inner = visit(b, sub, copy_d, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdYield { inner: sub } => {
+      r_inner = visit(b, sub, copy_d, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdTuplePut { inner: sub } => {
+      r_inner = visit(b, sub, copy_d, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdIf { cond: when, t: yes, f: no } => {
+      r_cond = visit(b, when, copy_d, f);
+      if r_cond != null { n.cond = r_cond!; }
+      r_t = visit(b, yes, copy_d, f);
+      if r_t != null { n.t = r_t!; }
+      r_f = visit(b, no, copy_d, f);
+      if r_f != null {
+        made = ir::NdIf { cond: when, t: yes, f: r_f! };
+        again = joined_here(b, made, copy_d, f);
+        return if again != null { again! } else { made };
       }
     },
-    NdCall => { return copy_site(b, node, copy_d, f); },
-    _ => { return node; }
+    NdIter { create: made, next: walked, init: start } => {
+      r_create = visit(b, made, copy_d, f);
+      if r_create != null { n.create = r_create!; }
+      r_next = visit(b, walked, copy_d, f);
+      if r_next != null { n.next = r_next!; }
+      r_init = visit(b, start, copy_d, f);
+      if r_init != null { n.init = r_init!; }
+    },
+    _ => {}
+  }
+  joined_here(b, n, copy_d, f)
+}
+
+// The place of `n` itself, its parts settled.
+fn joined_here(b: ir::Bundle, n: ir::Node, copy_d: integer, f: ir::Function) -> ir::Node? {
+  match n {
+    NdCall { def_nr } => if def_nr == copy_d { copy_site(b, n, copy_d, f) } else { null },
+    _ => null
   }
 }
 
@@ -451,15 +526,83 @@ fn reassoc(c: Chain, n: ir::Node, f: ir::Function) -> ir::Node? {
 // (The leaf and the rebuilt node take separate locals: one bound from a join of the parameter
 // and a fresh node leaked the fresh node where `reassoc` answered — scratchpad repro
 // `w7/repro_leak/leak.loft`, both backends.)
-fn reassoc_walk(c: Chain, n: ir::Node, f: ir::Function) -> ir::Node {
-  kids = scope_fn::children(n);
-  if len(kids) == 0 {
-    leaf = reassoc(c, n, f);
-    return if leaf != null { leaf! } else { n };
+fn reassoc_walk(c: Chain, n: ir::Node, f: ir::Function) -> ir::Node? {
+  match n {
+    NdSpan { inner: sub } => {
+      r_inner = reassoc_walk(c, sub, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdCall { args: kids } => for i in 0..len(kids) {
+      r = reassoc_walk(c, kids[i]!, f);
+      if r != null { kids[i] = r!; }
+    },
+    NdCallRef { args: kids } => for i in 0..len(kids) {
+      r = reassoc_walk(c, kids[i]!, f);
+      if r != null { kids[i] = r!; }
+    },
+    NdBlock { block: blk } => for i in 0..len(blk[0]!.operators) {
+      r = reassoc_walk(c, blk[0]!.operators[i]!, f);
+      if r != null { blk[0]!.operators[i] = r!; }
+    },
+    NdLoop { block: blk } => for i in 0..len(blk[0]!.operators) {
+      r = reassoc_walk(c, blk[0]!.operators[i]!, f);
+      if r != null { blk[0]!.operators[i] = r!; }
+    },
+    NdInsert { items: kids } => for i in 0..len(kids) {
+      r = reassoc_walk(c, kids[i]!, f);
+      if r != null { kids[i] = r!; }
+    },
+    NdTuple { items: kids } => for i in 0..len(kids) {
+      r = reassoc_walk(c, kids[i]!, f);
+      if r != null { kids[i] = r!; }
+    },
+    NdParallel { arms: kids } => for i in 0..len(kids) {
+      r = reassoc_walk(c, kids[i]!, f);
+      if r != null { kids[i] = r!; }
+    },
+    NdSet { inner: sub } => {
+      r_inner = reassoc_walk(c, sub, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdReturn { inner: sub } => {
+      r_inner = reassoc_walk(c, sub, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdDrop { inner: sub } => {
+      r_inner = reassoc_walk(c, sub, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdYield { inner: sub } => {
+      r_inner = reassoc_walk(c, sub, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdTuplePut { inner: sub } => {
+      r_inner = reassoc_walk(c, sub, f);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdIf { cond: when, t: yes, f: no } => {
+      r_cond = reassoc_walk(c, when, f);
+      if r_cond != null { n.cond = r_cond!; }
+      r_t = reassoc_walk(c, yes, f);
+      if r_t != null { n.t = r_t!; }
+      r_f = reassoc_walk(c, no, f);
+      if r_f != null {
+        made = ir::NdIf { cond: when, t: yes, f: r_f! };
+        again = reassoc(c, made, f);
+        return if again != null { again! } else { made };
+      }
+    },
+    NdIter { create: made, next: walked, init: start } => {
+      r_create = reassoc_walk(c, made, f);
+      if r_create != null { n.create = r_create!; }
+      r_next = reassoc_walk(c, walked, f);
+      if r_next != null { n.next = r_next!; }
+      r_init = reassoc_walk(c, start, f);
+      if r_init != null { n.init = r_init!; }
+    },
+    _ => {}
   }
-  node = rebuild(n, [for x in kids { reassoc_walk(c, x, f) }]);
-  r = reassoc(c, node, f);
-  if r != null { r! } else { node }
+  reassoc(c, n, f)
 }
 
 // A `??` chain the author grouped,
@@ -470,5 +613,7 @@ pub fn reassociate_coalesce_chains(b: ir::Bundle, code: ir::Node, f: ir::Functio
   if c.present < 0 {
     return code;
   }
-  reassoc_walk(c, code, f)
+  out = code;
+  r = reassoc_walk(c, out, f);
+  if r != null { r! } else { out }
 }
