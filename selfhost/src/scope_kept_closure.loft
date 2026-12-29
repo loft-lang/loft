@@ -404,6 +404,49 @@ pub fn kept_twice(body: Body, record: integer, loops: vector<integer>, after: in
   len(keepers) > 1
 }
 
+// Does a variable from outside the innermost loop around the build of `record` hold its closure past the
+// next pass: taken in a branch the build is not in, or beside its own value (`s = if c { f } else { s }`)?
+pub fn kept_past_a_pass(body: Body, record: integer, loops: vector<integer>, in_arm: boolean, after: integer, f: ir::Function) -> boolean {
+  c = Capture { record: record, x: -1, loops: loops, after: after };
+  held = holders(body, record, f);
+  for s in body.sets {
+    if scope_fn::has(s.loops, loops[-1]!) && scope_fn::has(held, s.var) && hands_on(s.rhs, record, held) && outlives(body, s.var, c, f) && ((s.in_arm && !in_arm) || mentions(s.rhs, [s.var])) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does the function of body `code` answer the closure of `record`, or a value it is in?
+pub fn answers(body: Body, record: integer, code: ir::Node, f: ir::Function) -> boolean {
+  held = holders(body, record, f);
+  match scope_fn::unspan(code) {
+    NdBlock { block } => if mentions(block[0]!.operators[-1] ?? ir::NdNull, held) { return true; },
+    _ => {}
+  }
+  for r in body.returns {
+    if mentions(r.value, held) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is a variable of `names` read anywhere below `n`?
+fn mentions(n: ir::Node, names: vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: v } => { return scope_fn::has(names, v); },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if mentions(c, names) {
+      return true;
+    }
+  }
+  false
+}
+
 fn refuse_in(b: ir::Bundle, def: ir::Definition, set_op: integer, closure_op: integer, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
   f = def.variables;
   body = Body { set_op: set_op, closure_op: closure_op, copy_op: scope_fn::def_nr(b, "OpCopyRecord"), copies: [], sets: [], captures: [], returns: [], loops: 0 };

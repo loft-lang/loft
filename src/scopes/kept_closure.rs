@@ -203,6 +203,44 @@ impl<'a> Body<'a> {
         keepers.len() > 1
     }
 
+    /// Does a variable from outside the innermost loop around the build of `record` hold its closure
+    /// past the next pass: taken in a branch the build is not in, or beside its own value
+    /// (`s = if c { f } else { s }`)?
+    pub(super) fn kept_past_a_pass(
+        &self,
+        record: u16,
+        at: &At,
+        after: usize,
+        vars: &Function,
+    ) -> bool {
+        let build = Capture {
+            record,
+            x: u16::MAX,
+            at: at.clone(),
+            after,
+        };
+        let held = self.holders(record, vars);
+        self.sets.iter().any(|(t, rhs, set)| {
+            set.in_innermost_of(at)
+                && held.contains(t)
+                && hands_on(rhs, record, &held)
+                && self.outlives(*t, &build, vars)
+                && (set.in_arm && !at.in_arm
+                    || rhs.any_node(&mut |n| matches!(n, Value::Var(x) if x == t)))
+        })
+    }
+
+    /// Does the function of body `code` answer the closure of `record`, or a value it is in?
+    pub(super) fn answers(&self, record: u16, code: &Value, vars: &Function) -> bool {
+        let held = self.holders(record, vars);
+        let names = |v: &Value| v.any_node(&mut |n| matches!(n, Value::Var(x) if held.contains(x)));
+        let tail = match code.unspan() {
+            Value::Block(b) => b.operators.last().is_some_and(names),
+            _ => false,
+        };
+        tail || self.returns.iter().any(|(v, _)| names(v))
+    }
+
     /// The variables of the text a closure put in `host` reaches: `host` itself, or what a
     /// struct built in a temporary (`Q { o: O { f: … } }`) is copied into.
     fn written_into(&self, host: u16, vars: &Function) -> Vec<u16> {
