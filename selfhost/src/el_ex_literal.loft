@@ -861,7 +861,7 @@ fn absent_items(e: el::El, vars: el_vars::Vars, slot: ir::TypeT, elm: integer, i
     code = ir::NdInsert { items: [] };
     if !e.first_pass && !(tp is TyNull) {
       if el_ex_into::literal_of(e, it, pay) {
-        built = el_ex_into::nullable_some_literal(e, vars, syn, it);
+        built = el_ex_slot::nullable_some_literal(e, vars, syn, it);
         if built == null {
           return false;
         }
@@ -870,7 +870,7 @@ fn absent_items(e: el::El, vars: el_vars::Vars, slot: ir::TypeT, elm: integer, i
         el::refuse(e, "a record literal beside an item that may be absent");
         return false;
       } else {
-        code = ir::NdInsert { items: el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: elm }, xs[k]!.code, fresh: true) };
+        code = ir::NdInsert { items: el_ex_slot::nullable_slot_write(e, vars, syn, ir::NdVar { n: elm }, xs[k]!.code, fresh: true) };
       }
     }
     xs[k] = ex(code, slot);

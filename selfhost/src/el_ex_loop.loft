@@ -3493,7 +3493,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   rtub: Ex? = if is_tup_elem { el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, el_types::tuple_def_of(e, match slot_elem { TyTuple { elems: rte2 } => rte2, _ => [] }), match slot_elem { TyTuple { elems: rte3 } => rte3, _ => [] }) } else { null };
   // `@FR-L-Null-Tag` — a callback takes the value `S?`, which the slot holds tagged.
   whole_arg = ex(ir::NdVar { n: elm_v }, elm_t);
-  value_arg = if rtub != null { rtub! } else if (in_b is TyVector) && el_ex_base::is_nullable_wrapper(e, elm_t) { el_ex_into::read_through_tag(e, vars, whole_arg) ?? whole_arg } else { whole_arg };
+  value_arg = if rtub != null { rtub! } else if (in_b is TyVector) && el_ex_base::is_nullable_wrapper(e, elm_t) { el_ex_slot::read_through_tag(e, vars, whole_arg) ?? whole_arg } else { whole_arg };
   elem_arg = value_arg.code;
   acc_arg: ir::Node = if boxed_td >= 0 {
     el_ex_tuple::read_stored_tuple_var(e, vars, acc, boxed_td, boxed_elems) ?? ir::NdVar { n: acc }
@@ -4265,7 +4265,7 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   test: ir::Node = ir::NdNull;
   // `@FR-L-Null-Tag` — a callback takes the value `S?`, which the slot holds tagged.
   whole = ex(ir::NdVar { n: elm }, elm_t);
-  one = if in_tup { if fv >= 0 { el_ex_tuple::unbox_tuple_dbref(e, vars, whole.code, in_tup_def, in_tup_elems) ?? whole } else { whole } } else if el_ex_base::is_nullable_wrapper(e, elm_t) { el_ex_into::read_through_tag(e, vars, whole) ?? whole } else { whole };
+  one = if in_tup { if fv >= 0 { el_ex_tuple::unbox_tuple_dbref(e, vars, whole.code, in_tup_def, in_tup_elems) ?? whole } else { whole } } else if el_ex_base::is_nullable_wrapper(e, elm_t) { el_ex_slot::read_through_tag(e, vars, whole) ?? whole } else { whole };
   if fv >= 0 {
     test = ir::NdCallRef { var: fv, args: [one.code] };
   } else if in_tup {
