@@ -193,14 +193,6 @@ impl Parser {
             if !dest_c.base().is_equal(src_c.base())
                 || (may_be_absent(src_c) && !may_be_absent(dest_c))
             {
-                // A named list of one variant beside a list of its enum is copied as it stands.
-                if !may_be_absent(src_c)
-                    && self
-                        .variant_parent_enum(src_c)
-                        .is_some_and(|whole| whole.is_equal(dest_c.base()))
-                {
-                    return;
-                }
                 self.refuse_unlike_elements(dest_tp, part_tp);
             }
             return;
@@ -5256,6 +5248,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // `__tuple<…>` record, so frame borrows on the body's tuple members do not enter the
         // vector's element type.
         elem_type = crate::data::Data::normalize_stored_tuple_type(&elem_type);
+        // `@FR-C-Var` — and one that yields a variant fills a list of the enum, as an item of a
+        // literal does: a list of one variant is stored smaller than the list it is joined to.
+        if !declared {
+            elem_type = Self::whole_element(&self.data, elem_type);
+            if let Some(wide) = self.widen_variant_members(&elem_type) {
+                self.convert(&mut body, &elem_type, &wide);
+                elem_type = wide;
+            }
+        }
         let body_known =
             !elem_type.is_unknown() && !crate::data::Data::type_has_unresolved(&elem_type);
         // `@FR-L-Null-Tag`, `@FR-I-Comp` — a comprehension no type was declared for is a vector of

@@ -356,6 +356,11 @@ refused with an error that names the qualification to write (`Color.Red`).  The 
 **An enum is a number only through `as`:** `k + 1`, `list[k]` and an `integer` parameter refuse a
 `Kind`; write `k as integer` (the first variant is 1).
 
+**A variant is a type for a parameter only** (`fn grow(c: Circle)`).  A local, field, answer, list or
+constant is written with the enum: `x: Shape`, `vector<Shape>`, `-> Shape`.  `x = Circle { r: 1 }`
+without an annotation keeps `x.r` and `grow(x)` free of a check.  A keyed collection takes a struct
+with the key beside the value: `struct Row { id: integer, value: Shape }`, `hash<Row[id]>`.
+
 Struct-enums (variants with fields), per-variant methods and the JSON round-trip:
 [references/expressions.md](references/expressions.md).
 

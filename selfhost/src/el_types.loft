@@ -288,17 +288,13 @@ pub fn same_element_storage(a: ir::TypeT, b: ir::TypeT) -> boolean {
 
 // `@FR-Col-Concat` — whether a list of `to` takes the elements of a list of `from`, which are copied as they
 // are: one element type; an element that is never absent joins a list whose elements may be, where the two
-// are stored alike.  (Two integer widths are told apart by `mixed_int_concat_how`; a named list of one variant
-// beside a list of its enum is copied as it stands.)
+// are stored alike.  (Two integer widths are told apart by `mixed_int_concat_how`.)
 pub fn list_takes(e: el::El, to: ir::TypeT, from: ir::TypeT) -> boolean {
   if is_unknown(to) || is_unknown(from) {
     return true;
   }
   alike = (base(to) is TyInteger && base(from) is TyInteger) || is_equal(e, without_deps(base(to)), without_deps(base(from)));
-  if alike {
-    return to is TyOptional || !(from is TyOptional);
-  }
-  !(from is TyOptional) && variant_parent(e, from) >= 0 && variant_parent(e, from) == struct_enum_def(to)
+  alike && (to is TyOptional || !(from is TyOptional))
 }
 
 // The refusal where it does not, of lists spelled `a` and `b`.
@@ -830,7 +826,110 @@ pub fn is_collection(t: ir::TypeT) -> boolean {
 // `Parser::parse_type` of a named type with nothing after its name: the type a definition of
 // that name answers.  What it does not carry yet is refused by name.
 pub fn parse_type(e: el::El, n: integer) -> ir::TypeT? {
-  type_of(e, n, true)
+  place = e.type_place;
+  e.type_place = "";
+  t = type_of(e, n, true);
+  if t == null || place == "own" {
+    return t;
+  }
+  whole_enum(e, n, t!, place)
+}
+
+// The type of a parameter, or the one a cast names: a variant is a type there (`@FR-C-Var`).
+pub fn variant_or_type(e: el::El, n: integer) -> ir::TypeT? {
+  e.type_place = "own";
+  parse_type(e, n)
+}
+
+// The element of the keyed collection `kind`.
+fn keyed_element(e: el::El, n: integer, kind: text) -> ir::TypeT? {
+  e.type_place = kind;
+  parse_type(e, n)
+}
+
+// @I58 — where a struct enum's variant is a type.
+// `Parser::whole_enum` (`@FR-C-Var`) — a variable, a field, an answer and an element are of the enum: a
+// variant written there is noted for `refuse_variant_mentions` and read on as its enum.  (The element of a
+// keyed collection stays the variant, whose fields its key names.)
+fn whole_enum(e: el::El, n: integer, t: ir::TypeT, keyed: text) -> ir::TypeT {
+  name = match e.p.nodes[n] { STy { name: tn } => tn, _ => "" };
+  if name == "" || name == "reference" {
+    return t;
+  }
+  d = match base(t) { TyReference { n: rn } => rn, TyUnknown { n: un } => un, _ => -1 };
+  if d <= 0 || !(el::def(e, d).def_type == el::DT_ENUM_VALUE || el::def(e, d).def_type == el::DT_UNKNOWN) {
+    return t;
+  }
+  if e.first_pass {
+    e.variant_mentions += [el::VariantMention { d: d, at: el::start_pos_at(e, e.p.nodes[n]!.at), keyed: keyed }];
+  }
+  en = variant_parent(e, t);
+  if en < 0 || keyed != "" {
+    return t;
+  }
+  if plain_enum(e, en) {
+    pw = e.b.data.definitions[en]!.returned[0] ?? ir::TyVoid;
+    return if t is TyOptional { ir::TyOptional { inner: pw } } else { pw };
+  }
+  whole_element(e, t)
+}
+
+// `Parser::whole_element`: the type a list, a field or a generic struct holds a value of type `t` as — a
+// variant's is its enum, absent where `t` may be.
+pub fn whole_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  en = variant_parent(e, t);
+  if en < 0 {
+    return t;
+  }
+  w = ir::TyEnum { n: en, is_ref: true, dep: deps(t) };
+  if t is TyOptional { ir::TyOptional { inner: w } } else { w }
+}
+
+// `Parser::holds_type_var`: does `t` hold the type variable `v` inside another type — a list's element, an
+// argument of a generic struct — rather than being it?
+pub fn holds_type_var(e: el::El, t: ir::TypeT, v: integer) -> boolean {
+  match t {
+    TyOptional { inner } => holds_type_var(e, inner, v),
+    TyRefVar { inner } => holds_type_var(e, inner, v),
+    TyRewritten { inner } => holds_type_var(e, inner, v),
+    TyTuple { elems } => len([for m in elems if holds_type_var(e, m, v) { 1 }]) > 0,
+    TyFunction { args, result } => holds_type_var(e, result, v) || len([for a in args if holds_type_var(e, a, v) { 1 }]) > 0,
+    TyReference { n } => n != v && type_mentions(e, t, v),
+    _ => type_mentions(e, t, v)
+  }
+}
+
+fn plain_enum(e: el::El, en: integer) -> boolean {
+  match e.b.data.definitions[en]!.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false }
+}
+
+// `Parser::refuse_variant_mentions`: every enum is known once the first pass has read the program.
+pub fn refuse_variant_mentions(e: el::El) {
+  items = e.variant_mentions;
+  e.variant_mentions = [];
+  for m in items {
+    seen = false;
+    for o in items[0..m#index] {
+      if o.at.file == m.at.file && o.at.line == m.at.line && o.at.pos == m.at.pos { seen = true; }
+    }
+    v = el::def(e, m.d);
+    if seen || v.def_type != el::DT_ENUM_VALUE || v.parent < 0 {
+      continue;
+    }
+    en = el::def(e, v.parent).name;
+    msg = if plain_enum(e, v.parent) {
+      plain_value_type(v.name, en)
+    } else if m.keyed != "" {
+      "`{v.name}` is one variant of `{en}`, and `{m.keyed}` holds values of the whole enum — put the key in a struct beside the value: `struct Row {{ id: integer, value: {en} }}`, `{m.keyed}<Row[id]>`"
+    } else {
+      "`{v.name}` is one variant of `{en}`, and only a parameter takes one variant — write `{en}` here"
+    };
+    el::diag_error_pos(e, m.at.file, m.at.line, m.at.pos, msg);
+  }
+}
+
+fn plain_value_type(name: text, enum_name: text) -> text {
+  "'{name}' is a value of the plain enum '{enum_name}', not a type — nothing ever has type '{name}', so it cannot be a parameter, field or result type; take a '{enum_name}' and 'match' on its value"
 }
 
 // `parse_depended`: a standard-library return type's `[a, b]` names the parameters the answer
@@ -989,7 +1088,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         // which only `sorted` and `index` take).  A keyed collection is `kind<T[k…]>` with at
         // least one key (`@FR-Col-Hash`, `@FR-Col-Sorted`, `@FR-Col-Index`): an empty `[]`, or a
         // second type argument instead of a key, takes the refusal below.
-        inner = parse_type(e, args[0]);
+        inner = keyed_element(e, args[0], name);
         if inner == null {
           return null;
         }
@@ -1036,7 +1135,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // (`@FR-Col-Spatial`): an empty `[]` is the keyed-collection error every kind gets
       // (`el_diag::check_syn_type`), and no `[…]` at all the coordinate error below.
       if (name == "trie" || name == "spatial") && member == "" && len(args) == 1 && !elem_null && len(keys) > 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
-        inner = parse_type(e, args[0]);
+        inner = keyed_element(e, args[0], name);
         if inner == null {
           return null;
         }
@@ -1372,10 +1471,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // enum its values have.  A plain enum's value names no type; diagnosed on pass 2 (loft#1577).
       if el::def(e, d).def_type == el::DT_ENUM_VALUE {
         parent_d = el::def(e, d).parent;
-        plain = match e.b.data.definitions[parent_d]!.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false };
-        if !e.first_pass && plain {
-          enum_name = el::def(e, parent_d).name;
-          el::diag_error(e, at, "'{name}' is a value of the plain enum '{enum_name}', not a type — nothing ever has type '{name}', so it cannot be a parameter, field or result type; take a '{enum_name}' and 'match' on its value");
+        if !e.first_pass && plain_enum(e, parent_d) {
+          el::diag_error(e, at, plain_value_type(name, el::def(e, parent_d).name));
         }
         r = ir::TyReference { n: d, dep: [] };
         return if nullable { ir::TyOptional { inner: r } } else { r };
@@ -1432,7 +1529,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       for a in args {
         match e.p.nodes[a] {
           STyArg { amp, fixed, tp } => {
-            at = if tp == null { null } else { parse_type(e, tp!) };
+            at = if tp == null { null } else { variant_or_type(e, tp!) };
             if at == null {
               return null;
             }
@@ -1441,7 +1538,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
                 el::refuse(e, "a function type with a `&` tuple argument");
                 return null;
               }
-              at = ir::TyRefVar { inner: at! };
+              // (A local of its own: a value that wraps the local it replaces is released twice, loft#3376.)
+              linked = ir::TyRefVar { inner: at! };
+              at = linked;
             }
             if fixed && len(ts) < 32 {
               bits += 1 << len(ts);

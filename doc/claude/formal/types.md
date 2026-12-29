@@ -75,6 +75,9 @@ eliminate it; indexing (`(N-Index)`) is one of the fallible operations that synt
               not declare it reads the type's null; a WRITE there is refused (loft#2441).
               A value whose variant is known (its type, a match capture, an `is` test) reads
               the variant's field directly.
+              `S` is written as a type for a PARAMETER alone.  A local, constant, field,
+              answer, element or type argument is written `E`, and one inferred from a value
+              of type `S` as an element, an answer or a held type argument is `E` (loft#3383).
   (C-Int)     Integer[a,b] ⤳ Integer[c,d]   ⟸   [a,b] ⊆ [c,d]         (see I-*)
   (C-Num)     Integer ⤳ float,  Integer ⤳ single,  single ⤳ float     (a numeric WIDENING;
               the value is converted, never reinterpreted — and through (C-Tuple) a tuple

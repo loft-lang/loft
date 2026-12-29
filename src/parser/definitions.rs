@@ -1,6 +1,7 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+use super::variant_types::TypePlace;
 use super::{
     Argument, DefType, FieldTable, Function, HashMap, HashSet, IntegerSpec, Level, Link, Parser,
     Position, ToString, Type, Value, complete_definition, diagnostic_format, is_camel, is_lower,
@@ -5072,6 +5073,7 @@ impl Parser {
                     constant = true;
                     const_pos = (at_const.line, at_const.pos);
                 }
+                self.type_place = TypePlace::Variant;
                 if let Some(tp) = self.parse_type_full(self.data.def_nr(fn_name), false) {
                     // @PLN25 E2/E3 — a `vector<Struct>` PARAM is already rewritten by
                     // the vector-type-resolution chokepoint (`sub_type` `vector` arm),
@@ -5500,6 +5502,7 @@ impl Parser {
                     crate::data::ConstParams::LIMIT
                 );
             }
+            self.type_place = TypePlace::Variant;
             if let Some(tp) = self.parse_type_full(d_nr, false) {
                 args.push(if is_ref { self.ref_var_type(tp) } else { tp });
                 consts.push(is_const);
@@ -5765,9 +5768,11 @@ impl Parser {
                 _ => {}
             }
         }
+        let place = std::mem::take(&mut self.type_place);
+        let at = self.lexer.name_pos();
         let t = self.parse_type_inner(on_d, type_name, returned);
         self.type_fact = self.own_fact.take().unwrap_or_default();
-        let t = t?;
+        let t = self.whole_enum(type_name, at, place, t?);
         // @PLN125 arc A step A2b — `Self.X`, an interface's ASSOCIATED TYPE used in one
         // of its own method signatures:
         //
@@ -6133,11 +6138,8 @@ impl Parser {
                         Type::Enum(_, false, _)
                     ) {
                         let enum_name = self.data.def(parent).name.clone();
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "'{type_name}' is a value of the plain enum '{enum_name}', not a type — nothing ever has type '{type_name}', so it cannot be a parameter, field or result type; take a '{enum_name}' and 'match' on its value"
-                        );
+                        let msg = Self::plain_value_type(type_name, &enum_name);
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
                     }
                 }
                 Some(Type::Reference(tp_nr, crate::data::Deps::unknown(dep)))
@@ -6253,6 +6255,7 @@ impl Parser {
 
     pub(crate) fn parse_type_full(&mut self, on_d: u32, returned: bool) -> Option<Type> {
         self.refuse_link_type();
+        let place = std::mem::take(&mut self.type_place);
         if self.lexer.has_token("(") {
             // Tuple type: (T1, T2, ...)
             let mut types = Vec::new();
@@ -6340,6 +6343,7 @@ impl Parser {
             self.type_fact = AliasFact::Plain;
             Some(tp)
         } else if let Some(id) = self.lexer.has_identifier() {
+            self.type_place = place;
             self.parse_type(on_d, &id, returned)
         } else {
             None
@@ -6567,6 +6571,7 @@ impl Parser {
             let element_is_template =
                 dn != u32::MAX && self.data.def_type(dn) == DefType::TypeTemplate;
             self.forward_template_args = false;
+            self.type_place = Self::type_place_in(type_name);
             if let Some(tp) = self.parse_type(on_d, &sub_name, false) {
                 // `reference<B<T>>` naming a generic struct declared BELOW: its arguments were
                 // read and set aside (`skip_forward_type_args`), so on this pass the pointer
