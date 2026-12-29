@@ -614,7 +614,7 @@ fn captured_only_by_borrowers(b: ir::Bundle, f: ir::Function, builds: CaptureBui
 // Did the build of record local `w` take a pass's own copy of `v` (`scope_loop_captures`), which bears its
 // name?  Then the slot of that name holds nothing of `v`.
 fn holds_copy_of(f: ir::Function, builds: CaptureBuilds, w: integer, v: integer) -> boolean {
-  nm = scope_fn::written_name(f, v);
+  nm = scope_fn::name(f, v);
   copied = false;
   for p in scope_scan::list_of(builds.adopted, w) {
     c = p / 65536;

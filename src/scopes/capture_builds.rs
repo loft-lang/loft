@@ -214,7 +214,7 @@ fn captured_only_by_borrowers(
 /// Did the build of record local `w` take a pass's own copy of `v` (`loop_captures::copy`), which
 /// bears its name?  Then the slot of that name holds nothing of `v`.
 fn holds_copy_of(function: &Function, built_with: &CaptureBuilds, w: u16, v: u16) -> bool {
-    let name = function.written_name(v).to_string();
+    let name = function.name(v).to_string();
     built_with.adopted.get(&w).is_some_and(|caps| {
         caps.iter()
             .any(|&(c, _)| c != v && function.is_skip_free(c) && goes_by(function, c, &name))
