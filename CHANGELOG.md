@@ -1237,6 +1237,10 @@ stopped with "a store was freed twice".  An absent element arrives as `null` (#3
 **A closure that a call hands back keeps its owner.**  With `h = made(5);`, `back(h)` at the end of a function, in an arm
 of an `if`, or given on to another call released the closure of `h` twice or never (#3234).
 
+**A closure that a call replaces on some paths is released once.**  With `r = R { a: 7 }; f = fn() -> integer { r.a };
+if c { f = made(2); }`, a function that then gave `r` a new value stopped with "a store was freed twice", and one that
+read `r` and answered `f` answered a closure whose value was gone (#2929).
+
 **A closure written in a loop stays alive in the closure made over it.**  With `a` from outside the loop,
 `f = fn() -> integer { i + 4 }; a = wrap(f)`, or the same with the function written in the call, let `a` answer null or
 a number of no meaning after the loop, where `wrap` answers a function that calls its parameter.

@@ -1,0 +1,368 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `@FR-L-CapOwn`, `@FR-H-FreeTwice`: a closure of the frame that a call's closure replaces
+// on some paths: `f = fn() { r.a }; if c { f = made(2); }`, with `r` read, or given a new value,
+// after it.
+//
+// The record the frame built stays the frame's until its end where `f` was given another closure: it
+// holds `r`, which the frame may still read.  Where `f` still holds it, `f` releases it, or takes it
+// out of the function.  So on those paths the record local lets go of it, and the text says where: at
+// the end of each arm that leaves `f` as it was, and before an exit that is reached with `f`
+// unchanged.
+//
+// Taken only where the text decides every path: one build, a loop that gives `f` a value holds all of
+// `f`, and no assignment of it stands inside another expression.  Any other body keeps the lowering it had.
+// `LOFT_NO_REPLACED_BUILD_LET_GO=1` takes none.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_capture_builds;
+use scope_closure_keep;
+use scope_displaced_closure;
+use scope_mixed_names;
+use ir_pass_tree;
+
+// What the text says `f` holds at a point: `Other` is not the closure, or one the record local let
+// go of, so that whatever `f` holds is `f`'s; `It` is the closure the frame built; after `Ended` the
+// path is over.
+enum Holds { Other, It, Ended }
+
+// Where the walk is, for name `f` and its record local.  `known` ends as false where the text did
+// not decide a path.
+struct Place {
+  f: integer,
+  record: integer,
+  nothing: integer,
+  now: Holds,
+  // How many loops around this point, counted from the one whose pass `f` lives in; -1 outside any.
+  inside: integer,
+  known: boolean
+}
+
+// `code` where each such record goes to its name on the paths that leave the name as it was.
+pub fn let_go_where_kept(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  records = len([for v in 0..scope_fn::count(f) if scope_capture_builds::is_record_local(f, v) { v }]);
+  if records == 0 || env_variable("LOFT_NO_REPLACED_BUILD_LET_GO") != null {
+    return code;
+  }
+  names: vector<integer> = [];
+  held: vector<integer> = [];
+  for v in 0..scope_fn::count(f) {
+    if scope_mixed_names::names_a_closure(f, v) && scope_mixed_names::releases_its_closure(f, v) {
+      r = replaced(b, v, code, f);
+      if r >= 0 {
+        names += [v];
+        held += [r];
+      }
+    }
+  }
+  if len(names) == 0 {
+    return code;
+  }
+  keep = scope_closure_keep::closure_keep_set(b, f, code);
+  if keep.one_name {
+    return code;
+  }
+  out = code;
+  for v in names {
+    r = held[v#index]!;
+    if scope_closure_keep::record_moved(keep, r) {
+      continue;
+    }
+    p = Place { f: v, record: r, nothing: scope_fn::def_nr(b, "OpNullRefSentinel"), now: Other, inside: -1, known: true };
+    done = body(p, out);
+    if p.known {
+      out = done;
+    }
+  }
+  out
+}
+
+// Is `r = value` a record local that lets go of its record, rather than one given another?
+pub fn lets_go(b: ir::Bundle, r: integer, value: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(value) {
+    NdCall { def_nr, args } => len(args) == 0 && b.data.definitions[def_nr]!.name == "OpNullRefSentinel"
+      && scope_capture_builds::is_record_local(f, r),
+    _ => false
+  }
+}
+
+// What the body does with one fn local: its reads, and those that leave its closure one name.
+struct Uses {
+  built: vector<integer>,
+  answered: boolean,
+  fine: boolean,
+  reads: integer,
+  known: integer
+}
+
+// The record local of the one closure the frame builds for `v`, where `v` is given a call's closure
+// as well and no other use of `v` gives its closure a second name; -1 for any other.
+fn replaced(b: ir::Bundle, v: integer, code: ir::Node, f: ir::Function) -> integer {
+  u = Uses { built: [], answered: false, fine: true, reads: 0, known: 0 };
+  read_uses(b, v, code, code, f, u);
+  match code {
+    NdBlock { block } => {
+      n = len(block[0]!.operators);
+      if n > 0 && is_name(block[0]!.operators[n - 1]!, v) {
+        u.known += 1;
+      }
+    },
+    _ => {}
+  }
+  if u.fine && u.answered && u.reads == u.known && len(u.built) == 1 { u.built[0]! } else { -1 }
+}
+
+fn read_uses(b: ir::Bundle, v: integer, n: ir::Node, code: ir::Node, f: ir::Function, u: Uses) {
+  match n {
+    NdVar { n: x } => if x == v { u.reads += 1; },
+    NdFnRef { var } => if var == v { u.fine = false; },
+    NdFnRefDnr { n: x } => if x == v { u.fine = false; },
+    // A loop that gives the name a value holds all of it: it is a name of one pass.
+    NdLoop => if sets(n, v) && names_of(code, v) != names_of(n, v) { u.fine = false; },
+    NdSet { var, inner } => if var == v { note_value(b, n, inner, f, u); },
+    NdReturn { inner } => if is_name(inner, v) { u.known += 1; },
+    // A closure's own record is handed to its body beside the arguments.
+    NdCallRef { var, args } => if var == v {
+      u.known += len([for a in args if scope_mixed_names::is_record_of(b, a, v) { 1 }]);
+    },
+    NdCall { def_nr, args } => for a in args {
+      if is_name(a, v) && scope_closure_keep::only_calls_argument(b, def_nr, a#index) {
+        u.known += 1;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    read_uses(b, v, c, code, f, u);
+  }
+}
+
+// What the statement `stmt` gives the name, its value `rhs`.
+fn note_value(b: ir::Bundle, stmt: ir::Node, rhs: ir::Node, f: ir::Function, u: Uses) {
+  build = scope_closure_keep::closure_build(stmt);
+  if len(build) > 0 {
+    made = scope_closure_keep::built_by(build, scope_fn::def_nr(b, "OpDatabase"));
+    if len(made) > 0 {
+      u.built += [made[0]!];
+    } else {
+      u.fine = false;
+    }
+  } else if scope_displaced_closure::answers_own_closure(b, rhs, f) {
+    u.answered = true;
+  } else if !(scope_fn::unspan(rhs) is NdNull) {
+    u.fine = false;
+  }
+}
+
+fn is_name(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => x == v,
+    _ => false
+  }
+}
+
+// How often `n` names `v`.
+fn names_of(n: ir::Node, v: integer) -> integer {
+  count = match n {
+    NdVar { n: x } => if x == v { 1 } else { 0 },
+    NdSet { var } => if var == v { 1 } else { 0 },
+    NdCallRef { var } => if var == v { 1 } else { 0 },
+    _ => 0
+  };
+  for c in scope_fn::children(n) {
+    count += names_of(c, v);
+  }
+  count
+}
+
+fn sets(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSet { var } => if var == v { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if sets(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+fn exits(n: ir::Node) -> boolean {
+  if n is NdReturn || n is NdBreak || n is NdContinue {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if exits(c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn let_go(p: Place) -> ir::Node {
+  ir::NdSet { var: p.record, inner: ir::NdCall { def_nr: p.nothing, args: [] } }
+}
+
+// The function's body: what it ends in is an exit as a `return` is.
+fn body(p: Place, code: ir::Node) -> ir::Node {
+  match code {
+    NdSpan { inner } => ir_pass_tree::with_children(code, [body(p, inner)]),
+    NdBlock { block } => {
+      ops = list(p, block[0]!.operators);
+      if p.now is It {
+        ops = end_list(p, ops, is_void(block[0]!));
+      }
+      ir_pass_tree::with_children(code, ops)
+    },
+    _ => code
+  }
+}
+
+fn is_void(bl: ir::Block) -> boolean {
+  (bl.result[0] ?? ir::TyVoid) is TyVoid
+}
+
+// `ops` with the let-go at its end: ahead of the value the list ends in.
+fn end_list(p: Place, ops: vector<ir::Node>, void: boolean) -> vector<ir::Node> {
+  n = len(ops);
+  if void {
+    return [for o in ops { o }] + [let_go(p)];
+  }
+  if n == 0 || sets(ops[n - 1]!, p.f) {
+    p.known = false;
+    return ops;
+  }
+  out: vector<ir::Node> = [];
+  for o in ops {
+    if o#index == n - 1 {
+      out += [let_go(p)];
+    }
+    out += [o];
+  }
+  out
+}
+
+// Does jump `n` end the life of the name?  A `break` or `continue` of a loop inside its pass does not.
+fn leaves(p: Place, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdReturn => true,
+    NdBreak { n: k } => p.inside >= 0 && k >= p.inside,
+    NdContinue { n: k } => p.inside >= 0 && k >= p.inside,
+    _ => false
+  }
+}
+
+fn list(p: Place, ops: vector<ir::Node>) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for o in ops {
+    if !p.known || p.now is Ended {
+      out += [o];
+      continue;
+    }
+    held = p.now is It;
+    done = step(p, o);
+    if held && p.now is Ended && leaves(p, o) {
+      out += [let_go(p)];
+    }
+    out += [done];
+  }
+  out
+}
+
+fn step(p: Place, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { inner } => ir_pass_tree::with_children(n, [step(p, inner)]),
+    NdSet { var, inner } => {
+      if var != p.f {
+        return ir_pass_tree::with_children(n, [step(p, inner)]);
+      }
+      build = match scope_fn::unspan(inner) {
+        NdBlock { block } => block[0]!.name == "fn_ref_with_closure",
+        _ => false
+      };
+      p.now = if build { It } else { Other };
+      n
+    },
+    NdReturn { inner } => {
+      if sets(inner, p.f) {
+        p.known = false;
+      }
+      p.now = Ended;
+      n
+    },
+    NdBreak => { p.now = Ended; n },
+    NdContinue => { p.now = Ended; n },
+    NdBlock { block } => ir_pass_tree::with_children(n, list(p, block[0]!.operators)),
+    NdInsert { items } => ir_pass_tree::with_children(n, list(p, items)),
+    // A loop that gives the name a value holds all of it (`replaced`), so each pass starts and ends
+    // without the closure; any other leaves the name as it is.
+    NdLoop { block } => {
+      before = p.now;
+      around = p.inside;
+      own = sets(n, p.f);
+      p.inside = if own { 0 } else if around < 0 { -1 } else { around + 1 };
+      ops = list(p, block[0]!.operators);
+      if own && p.now is It {
+        ops = end_list(p, ops, true);
+      }
+      p.inside = around;
+      p.now = before;
+      ir_pass_tree::with_children(n, ops)
+    },
+    NdIf { cond, t, f } => branch(p, cond, t, f),
+    // An exit in the middle of anything else is not placed here.
+    _ => {
+      if sets(n, p.f) || (p.now is It && exits(n)) {
+        p.known = false;
+      }
+      n
+    }
+  }
+}
+
+fn branch(p: Place, cond: ir::Node, t: ir::Node, f: ir::Node) -> ir::Node {
+  if sets(cond, p.f) || exits(cond) {
+    p.known = false;
+  }
+  before = p.now;
+  yes = step(p, t);
+  a = p.now;
+  p.now = before;
+  no = step(p, f);
+  c = p.now;
+  if a is Ended {
+    p.now = c;
+  } else if c is Ended || (a is It) == (c is It) {
+    p.now = a;
+  } else {
+    if a is It {
+      yes = end_with_let_go(p, yes);
+    } else {
+      no = end_with_let_go(p, no);
+    }
+    p.now = Other;
+  }
+  ir::NdIf { cond: cond, t: yes, f: no }
+}
+
+// The arm `n` of a statement leaves `f` as it was: the record local lets go at its end.
+fn end_with_let_go(p: Place, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { inner } => ir_pass_tree::with_children(n, [end_with_let_go(p, inner)]),
+    NdBlock { block } => ir_pass_tree::with_children(n, end_list(p, block[0]!.operators, is_void(block[0]!))),
+    NdInsert { items } => ir::NdInsert { items: end_list(p, items, true) },
+    NdNull => let_go(p),
+    _ => {
+      // An `else if` that gives `f` nothing: its record local may let go ahead of it.
+      if n is NdIf && !sets(n, p.f) {
+        return ir::NdInsert { items: [let_go(p), n] };
+      }
+      p.known = false;
+      n
+    }
+  }
+}
