@@ -1,0 +1,106 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Ret, @FR-G-Mono — A GENERIC THAT ANSWERS ONE OF TWO NAMES GIVES THE CALLER ONE VALUE AND RELEASES THE
+// OTHER: by a branch at the end, by an early `return`, a name bound twice, a call beside a field.  A
+// write to the answer reaches no argument, and nothing is left behind.
+//
+// CHANNEL: the exit code; each assert compares the whole answer, writes to it and compares both
+//   arguments after it.
+// ARMED: LOFT_LEAK_CHECK=1.
+
+struct K { n: integer }
+enum E { A { q: integer }, B }
+
+fn id<T>(x: T) -> T { x }
+struct H<T> { v: T, w: T }
+fn held<T>(h: H<T>) -> T { h.v }
+
+fn either_of_two_names<T>(x: T, z: T, c: boolean) -> T { a = id(x); b = id(z); if c { b } else { a } }
+fn a_name_bound_twice_or_another<T>(x: T, z: T, c: boolean) -> T { a = id(x); b = id(z); y = a; y = b; if c { y } else { a } }
+fn early_or_last<T>(x: T, z: T, c: boolean) -> T { a = id(x); b = id(z); if c { return b; } a }
+fn a_call_or_a_member<T>(x: T, z: T, c: boolean) -> T { h = H { v: x, w: z }; if c { held(h) } else { h.w } }
+
+fn test_a_record() {
+  a: K = K { n: 1 };
+  b: K = K { n: 2 };
+  for c in [true, false, true] {
+    { r = either_of_two_names(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "either_of_two_names: {r}"); r.n = 8; }
+    { r = a_name_bound_twice_or_another(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "a_name_bound_twice_or_another: {r}"); r.n = 8; }
+    { r = early_or_last(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "early_or_last: {r}"); r.n = 8; }
+    { r = a_call_or_a_member(a, b, c); assert("{r}" == (if c { "{{n:1}}" } else { "{{n:2}}" }), "a_call_or_a_member: {r}"); r.n = 8; }
+    assert("{a} {b}" == "{{n:1}} {{n:2}}", "the arguments: {a} {b}");
+  }
+}
+
+fn test_an_enum_with_fields() {
+  a: E = A { q: 1 };
+  b: E = A { q: 2 };
+  for c in [true, false, true] {
+    { r = either_of_two_names(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "either_of_two_names: {r}"); r = B; }
+    { r = a_name_bound_twice_or_another(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "a_name_bound_twice_or_another: {r}"); r = B; }
+    { r = early_or_last(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "early_or_last: {r}"); r = B; }
+    { r = a_call_or_a_member(a, b, c); assert("{r}" == (if c { "A {{q:1}}" } else { "A {{q:2}}" }), "a_call_or_a_member: {r}"); r = B; }
+    assert("{a} {b}" == "A {{q:1}} A {{q:2}}", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_list_of_numbers() {
+  a: vector<integer> = [1];
+  b: vector<integer> = [2];
+  for c in [true, false, true] {
+    { r = either_of_two_names(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "either_of_two_names: {r}"); r += [8]; }
+    { r = a_name_bound_twice_or_another(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "a_name_bound_twice_or_another: {r}"); r += [8]; }
+    { r = early_or_last(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "early_or_last: {r}"); r += [8]; }
+    { r = a_call_or_a_member(a, b, c); assert("{r}" == (if c { "[1]" } else { "[2]" }), "a_call_or_a_member: {r}"); r += [8]; }
+    assert("{a} {b}" == "[1] [2]", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_list_of_records() {
+  a: vector<K> = [K { n: 1 }];
+  b: vector<K> = [K { n: 2 }];
+  for c in [true, false, true] {
+    { r = either_of_two_names(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "either_of_two_names: {r}"); r += [K { n: 8 }]; }
+    { r = a_name_bound_twice_or_another(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "a_name_bound_twice_or_another: {r}"); r += [K { n: 8 }]; }
+    { r = early_or_last(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "early_or_last: {r}"); r += [K { n: 8 }]; }
+    { r = a_call_or_a_member(a, b, c); assert("{r}" == (if c { "[{{n:1}}]" } else { "[{{n:2}}]" }), "a_call_or_a_member: {r}"); r += [K { n: 8 }]; }
+    assert("{a} {b}" == "[{{n:1}}] [{{n:2}}]", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_hash() {
+  a: hash<K[n]> = [K { n: 1 }];
+  b: hash<K[n]> = [K { n: 2 }];
+  for c in [true, false, true] {
+    { r = either_of_two_names(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "either_of_two_names: {r}"); r += [K { n: 8 }]; }
+    { r = a_name_bound_twice_or_another(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "a_name_bound_twice_or_another: {r}"); r += [K { n: 8 }]; }
+    { r = early_or_last(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "early_or_last: {r}"); r += [K { n: 8 }]; }
+    { r = a_call_or_a_member(a, b, c); assert("{r}" == (if c { "[{{n:1}}]" } else { "[{{n:2}}]" }), "a_call_or_a_member: {r}"); r += [K { n: 8 }]; }
+    assert("{a} {b}" == "[{{n:1}}] [{{n:2}}]", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_text() {
+  a: text = "t1";
+  b: text = "t2";
+  for c in [true, false, true] {
+    { r = either_of_two_names(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "either_of_two_names: {r}"); r += "8"; }
+    { r = a_name_bound_twice_or_another(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "a_name_bound_twice_or_another: {r}"); r += "8"; }
+    { r = early_or_last(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "early_or_last: {r}"); r += "8"; }
+    { r = a_call_or_a_member(a, b, c); assert("{r}" == (if c { "t1" } else { "t2" }), "a_call_or_a_member: {r}"); r += "8"; }
+    assert("{a} {b}" == "t1 t2", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_number() {
+  a: integer = 1;
+  b: integer = 2;
+  for c in [true, false, true] {
+    { r = either_of_two_names(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "either_of_two_names: {r}"); r += 8; }
+    { r = a_name_bound_twice_or_another(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "a_name_bound_twice_or_another: {r}"); r += 8; }
+    { r = early_or_last(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "early_or_last: {r}"); r += 8; }
+    { r = a_call_or_a_member(a, b, c); assert("{r}" == (if c { "1" } else { "2" }), "a_call_or_a_member: {r}"); r += 8; }
+    assert("{a} {b}" == "1 2", "the arguments: {a} {b}");
+  }
+}

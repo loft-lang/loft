@@ -1,0 +1,162 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-T-Cons, @FR-G-Mono — A TUPLE IN A GENERIC HOLDS ITS OWN COPY OF EACH MEMBER, as the same code written
+// for one type does: a member that a call hands back out of its argument, one that is the parameter
+// itself, two names taken out of a tuple, a tuple per arm, a tuple or a name bound again, a swap, once
+// and in a loop.  The answer belongs to the caller: a write to it reaches no argument, and nothing is
+// released twice or left behind.
+//
+// CHANNEL: the exit code; each assert compares the whole answer, writes to it and compares both
+//   arguments after it.
+// ARMED: LOFT_LEAK_CHECK=1.
+
+struct K { n: integer }
+enum E { A { q: integer }, B }
+
+fn id<T>(x: T) -> T { x }
+
+fn a_member<T>(x: T, z: T, c: boolean) -> T { t = (id(x), 2); t.0 }
+fn a_member_of_the_parameter<T>(x: T, z: T, c: boolean) -> T { t = (x, 2); t.0 }
+fn two_names<T>(x: T, z: T, c: boolean) -> T { (a, b) = (id(x), id(z)); if c { b } else { a } }
+fn answered_early<T>(x: T, z: T, c: boolean) -> T { (a, b) = (id(x), id(z)); if c { return b; } a }
+fn a_tuple_per_arm<T>(x: T, z: T, c: boolean) -> T { t = if c { (id(x), 2) } else { (id(z), 3) }; t.0 }
+fn a_tuple_bound_again<T>(x: T, z: T, c: boolean) -> T { t = (id(x), 2); if c { t = (id(z), 3); } t.0 }
+fn swapped<T>(x: T, z: T, c: boolean) -> T { (a, b) = (x, z); if c { (a, b) = (b, a); } a }
+fn swapped_in_a_loop<T>(x: T, z: T, c: boolean) -> T { (a, b) = (x, z); for _ in 0..3 { (a, b) = (b, a); } if c { a } else { b } }
+fn a_name_bound_again<T>(x: T, z: T, c: boolean) -> T { (a, _) = (id(x), 1); if c { a = id(z); } a }
+fn kept_from_a_loop<T>(x: T, z: T, c: boolean) -> T { r = x; for _ in 0..3 { (a, b) = (id(x), id(z)); r = if c { b } else { a }; } r }
+fn a_member_per_pass<T>(x: T, z: T, c: boolean) -> T { r = x; for _ in 0..3 { t = (id(x), id(z)); if c { r = t.1; } else { r = t.0; } } r }
+
+fn test_a_record() {
+  a: K = K { n: 1 };
+  b: K = K { n: 2 };
+  for c in [true, false, true] {
+    { r = a_member(a, b, c); assert("{r}" == ("{{n:1}}"), "a_member: {r}"); r.n = 8; }
+    { r = a_member_of_the_parameter(a, b, c); assert("{r}" == ("{{n:1}}"), "a_member_of_the_parameter: {r}"); r.n = 8; }
+    { r = two_names(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "two_names: {r}"); r.n = 8; }
+    { r = answered_early(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "answered_early: {r}"); r.n = 8; }
+    { r = a_tuple_per_arm(a, b, c); assert("{r}" == (if c { "{{n:1}}" } else { "{{n:2}}" }), "a_tuple_per_arm: {r}"); r.n = 8; }
+    { r = a_tuple_bound_again(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "a_tuple_bound_again: {r}"); r.n = 8; }
+    { r = swapped(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "swapped: {r}"); r.n = 8; }
+    { r = swapped_in_a_loop(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "swapped_in_a_loop: {r}"); r.n = 8; }
+    { r = a_name_bound_again(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "a_name_bound_again: {r}"); r.n = 8; }
+    { r = kept_from_a_loop(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "kept_from_a_loop: {r}"); r.n = 8; }
+    { r = a_member_per_pass(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "a_member_per_pass: {r}"); r.n = 8; }
+    assert("{a} {b}" == "{{n:1}} {{n:2}}", "the arguments: {a} {b}");
+  }
+}
+
+fn test_an_enum_with_fields() {
+  a: E = A { q: 1 };
+  b: E = A { q: 2 };
+  for c in [true, false, true] {
+    { r = a_member(a, b, c); assert("{r}" == ("A {{q:1}}"), "a_member: {r}"); r = B; }
+    { r = a_member_of_the_parameter(a, b, c); assert("{r}" == ("A {{q:1}}"), "a_member_of_the_parameter: {r}"); r = B; }
+    { r = two_names(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "two_names: {r}"); r = B; }
+    { r = answered_early(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "answered_early: {r}"); r = B; }
+    { r = a_tuple_per_arm(a, b, c); assert("{r}" == (if c { "A {{q:1}}" } else { "A {{q:2}}" }), "a_tuple_per_arm: {r}"); r = B; }
+    { r = a_tuple_bound_again(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "a_tuple_bound_again: {r}"); r = B; }
+    { r = swapped(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "swapped: {r}"); r = B; }
+    { r = swapped_in_a_loop(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "swapped_in_a_loop: {r}"); r = B; }
+    { r = a_name_bound_again(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "a_name_bound_again: {r}"); r = B; }
+    { r = kept_from_a_loop(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "kept_from_a_loop: {r}"); r = B; }
+    { r = a_member_per_pass(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "a_member_per_pass: {r}"); r = B; }
+    assert("{a} {b}" == "A {{q:1}} A {{q:2}}", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_list_of_numbers() {
+  a: vector<integer> = [1];
+  b: vector<integer> = [2];
+  for c in [true, false, true] {
+    { r = a_member(a, b, c); assert("{r}" == ("[1]"), "a_member: {r}"); r += [8]; }
+    { r = a_member_of_the_parameter(a, b, c); assert("{r}" == ("[1]"), "a_member_of_the_parameter: {r}"); r += [8]; }
+    { r = two_names(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "two_names: {r}"); r += [8]; }
+    { r = answered_early(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "answered_early: {r}"); r += [8]; }
+    { r = a_tuple_per_arm(a, b, c); assert("{r}" == (if c { "[1]" } else { "[2]" }), "a_tuple_per_arm: {r}"); r += [8]; }
+    { r = a_tuple_bound_again(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "a_tuple_bound_again: {r}"); r += [8]; }
+    { r = swapped(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "swapped: {r}"); r += [8]; }
+    { r = swapped_in_a_loop(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "swapped_in_a_loop: {r}"); r += [8]; }
+    { r = a_name_bound_again(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "a_name_bound_again: {r}"); r += [8]; }
+    { r = kept_from_a_loop(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "kept_from_a_loop: {r}"); r += [8]; }
+    { r = a_member_per_pass(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "a_member_per_pass: {r}"); r += [8]; }
+    assert("{a} {b}" == "[1] [2]", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_list_of_records() {
+  a: vector<K> = [K { n: 1 }];
+  b: vector<K> = [K { n: 2 }];
+  for c in [true, false, true] {
+    { r = a_member(a, b, c); assert("{r}" == ("[{{n:1}}]"), "a_member: {r}"); r += [K { n: 8 }]; }
+    { r = a_member_of_the_parameter(a, b, c); assert("{r}" == ("[{{n:1}}]"), "a_member_of_the_parameter: {r}"); r += [K { n: 8 }]; }
+    { r = two_names(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "two_names: {r}"); r += [K { n: 8 }]; }
+    { r = answered_early(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "answered_early: {r}"); r += [K { n: 8 }]; }
+    { r = a_tuple_per_arm(a, b, c); assert("{r}" == (if c { "[{{n:1}}]" } else { "[{{n:2}}]" }), "a_tuple_per_arm: {r}"); r += [K { n: 8 }]; }
+    { r = a_tuple_bound_again(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "a_tuple_bound_again: {r}"); r += [K { n: 8 }]; }
+    { r = swapped(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "swapped: {r}"); r += [K { n: 8 }]; }
+    { r = swapped_in_a_loop(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "swapped_in_a_loop: {r}"); r += [K { n: 8 }]; }
+    { r = a_name_bound_again(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "a_name_bound_again: {r}"); r += [K { n: 8 }]; }
+    { r = kept_from_a_loop(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "kept_from_a_loop: {r}"); r += [K { n: 8 }]; }
+    { r = a_member_per_pass(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "a_member_per_pass: {r}"); r += [K { n: 8 }]; }
+    assert("{a} {b}" == "[{{n:1}}] [{{n:2}}]", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_hash() {
+  a: hash<K[n]> = [K { n: 1 }];
+  b: hash<K[n]> = [K { n: 2 }];
+  for c in [true, false, true] {
+    { r = a_member(a, b, c); assert("{r}" == ("[{{n:1}}]"), "a_member: {r}"); r += [K { n: 8 }]; }
+    { r = a_member_of_the_parameter(a, b, c); assert("{r}" == ("[{{n:1}}]"), "a_member_of_the_parameter: {r}"); r += [K { n: 8 }]; }
+    { r = two_names(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "two_names: {r}"); r += [K { n: 8 }]; }
+    { r = answered_early(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "answered_early: {r}"); r += [K { n: 8 }]; }
+    { r = a_tuple_per_arm(a, b, c); assert("{r}" == (if c { "[{{n:1}}]" } else { "[{{n:2}}]" }), "a_tuple_per_arm: {r}"); r += [K { n: 8 }]; }
+    { r = a_tuple_bound_again(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "a_tuple_bound_again: {r}"); r += [K { n: 8 }]; }
+    { r = swapped(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "swapped: {r}"); r += [K { n: 8 }]; }
+    { r = swapped_in_a_loop(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "swapped_in_a_loop: {r}"); r += [K { n: 8 }]; }
+    { r = a_name_bound_again(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "a_name_bound_again: {r}"); r += [K { n: 8 }]; }
+    { r = kept_from_a_loop(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "kept_from_a_loop: {r}"); r += [K { n: 8 }]; }
+    { r = a_member_per_pass(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "a_member_per_pass: {r}"); r += [K { n: 8 }]; }
+    assert("{a} {b}" == "[{{n:1}}] [{{n:2}}]", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_text() {
+  a: text = "t1";
+  b: text = "t2";
+  for c in [true, false, true] {
+    { r = a_member(a, b, c); assert("{r}" == ("t1"), "a_member: {r}"); r += "8"; }
+    { r = a_member_of_the_parameter(a, b, c); assert("{r}" == ("t1"), "a_member_of_the_parameter: {r}"); r += "8"; }
+    { r = two_names(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "two_names: {r}"); r += "8"; }
+    { r = answered_early(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "answered_early: {r}"); r += "8"; }
+    { r = a_tuple_per_arm(a, b, c); assert("{r}" == (if c { "t1" } else { "t2" }), "a_tuple_per_arm: {r}"); r += "8"; }
+    { r = a_tuple_bound_again(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "a_tuple_bound_again: {r}"); r += "8"; }
+    { r = swapped(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "swapped: {r}"); r += "8"; }
+    { r = swapped_in_a_loop(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "swapped_in_a_loop: {r}"); r += "8"; }
+    { r = a_name_bound_again(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "a_name_bound_again: {r}"); r += "8"; }
+    { r = kept_from_a_loop(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "kept_from_a_loop: {r}"); r += "8"; }
+    { r = a_member_per_pass(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "a_member_per_pass: {r}"); r += "8"; }
+    assert("{a} {b}" == "t1 t2", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_number() {
+  a: integer = 1;
+  b: integer = 2;
+  for c in [true, false, true] {
+    { r = a_member(a, b, c); assert("{r}" == ("1"), "a_member: {r}"); r += 8; }
+    { r = a_member_of_the_parameter(a, b, c); assert("{r}" == ("1"), "a_member_of_the_parameter: {r}"); r += 8; }
+    { r = two_names(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "two_names: {r}"); r += 8; }
+    { r = answered_early(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "answered_early: {r}"); r += 8; }
+    { r = a_tuple_per_arm(a, b, c); assert("{r}" == (if c { "1" } else { "2" }), "a_tuple_per_arm: {r}"); r += 8; }
+    { r = a_tuple_bound_again(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "a_tuple_bound_again: {r}"); r += 8; }
+    { r = swapped(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "swapped: {r}"); r += 8; }
+    { r = swapped_in_a_loop(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "swapped_in_a_loop: {r}"); r += 8; }
+    { r = a_name_bound_again(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "a_name_bound_again: {r}"); r += 8; }
+    { r = kept_from_a_loop(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "kept_from_a_loop: {r}"); r += 8; }
+    { r = a_member_per_pass(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "a_member_per_pass: {r}"); r += 8; }
+    assert("{a} {b}" == "1 2", "the arguments: {a} {b}");
+  }
+}

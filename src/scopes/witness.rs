@@ -675,6 +675,18 @@ fn is_view_of_storage(value: &Value, function: &Function, data: &Data, d_nr: u32
     }
 }
 
+/// `@FR-F-Ret`, `@FR-O-Witness` — does `fn_nr` hand its answer over with no buffer of the caller's?
+/// No temp of the caller then holds the store: the bind adopts what the callee held, or copies what
+/// it may have borrowed, and the local is its one owner whichever it was.  A generic's instance
+/// answers so, where the same function written for one type fills a buffer; read off the oracle, an
+/// answer out of one of the callee's own locals (`(a, b) = (id(x), id(z)); if c { b } else { a }`)
+/// was a view, and a local bound from it beside another call's answer leaked it.
+/// `LOFT_NO_BUFFERLESS_MINT=1` answers `false`.
+fn answers_without_a_buffer(data: &Data, fn_nr: u32) -> bool {
+    data.def(fn_nr).hidden_return_buffer_attr().is_none()
+        && !crate::env_once!(std::env::var_os("LOFT_NO_BUFFERLESS_MINT").is_some())
+}
+
 /// What a `Set` hands a witnessed local (see [`owner_witness_locals`]).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum WitnessSet {
@@ -885,14 +897,17 @@ pub(super) fn witness_set_kind(
             false
         }
         Value::Call(_, _) | Value::CallRef(_, _) => {
-            let copied_by_both =
+            let local_alone_holds =
                 crate::use_analysis::callee_of(data, d_nr, value).is_some_and(|fn_nr| {
-                    data.loft_defined(fn_nr) && !data.def(fn_nr).return_adopts_fresh_store()
+                    data.loft_defined(fn_nr)
+                        && (!data.def(fn_nr).return_adopts_fresh_store()
+                            || matches!(value.unspan(), Value::Call(..))
+                                && answers_without_a_buffer(data, fn_nr))
                 });
             // Spell `Unknown` alongside `Owned` at all three `mints` tests below so an
             // inconclusive oracle result still counts as potentially minting rather than
             // silently answering "does not mint".
-            copied_by_both
+            local_alone_holds
                 || matches!(
                     own(value),
                     crate::use_analysis::Own::Owned | crate::use_analysis::Own::Unknown

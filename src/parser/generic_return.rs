@@ -541,7 +541,18 @@ impl Parser {
                 for (i, op) in bl.operators.iter().enumerate() {
                     self.returned_params(op, i + 1 == n, &mut yielded);
                 }
-                if !yielded.is_empty()
+                // And of two names that each own a store, the one a path does not answer is
+                // nobody's.
+                let several = (0..self.vars.count())
+                    .filter(|&y| {
+                        !self.vars.is_argument(y)
+                            && crate::parser::vectors::is_collection(self.vars.tp(y).base())
+                            && Self::yields_var(&bl.operators, y)
+                    })
+                    .count()
+                    > 1;
+                if several
+                    || !yielded.is_empty()
                     || (0..n).any(|i| self.has_view_leaf(&bl.operators[i], i + 1 == n))
                 {
                     let owned = ret.without_deps();
@@ -809,7 +820,10 @@ impl Parser {
                     // A work ref the lowering made is the local's own store; a tuple's record,
                     // read by an unbox, is not.
                     let part = d != *v && !self.vars.is_compiler_generated(d);
-                    kept(d) && (part || self.tuple_record_of(self.vars.tp(d)).is_some())
+                    kept(d)
+                        && (part
+                            || self.tuple_record_of(self.vars.tp(d)).is_some()
+                            || matches!(self.vars.tp(d), Type::Tuple(_)))
                 })
             }
             Value::Block(b) if b.name == "tuple_tmp" => {
@@ -1048,6 +1062,466 @@ impl Parser {
             &mut self.data.definitions[d_nr as usize].variables,
         );
         self.context = saved_ctx;
+    }
+
+    /// `@FR-B-Copy`, `@FR-T-Cons` — a value that a nested instance hands back out of its argument
+    /// (`y = id(x)`, `t = (id(x), 2)`) is copied where this instance keeps it, as a named function
+    /// copies it.  The template took each such call as one that makes its answer, for a call over
+    /// a type variable says nothing about whose store it answers.
+    ///
+    /// Runs once the nested calls name their instances, whose returns say what they lend.  (A
+    /// record a name is bound to is copied by the bind itself.)
+    pub(super) fn own_handed_values(&mut self, d_nr: u32) {
+        let mut lends = false;
+        self.data.def(d_nr).code.walk(&mut |v| {
+            lends |= self.lends_its_answer(v)
+                || matches!(v, Value::Set(_, rhs) if matches!(rhs.unspan(), Value::TupleGet(..)))
+                || matches!(v, Value::Block(b) if b.name == "tuple_member_copy");
+        });
+        let vars = &self.data.def(d_nr).variables;
+        lends |=
+            (0..vars.count()).any(|v| crate::parser::vectors::is_collection(vars.tp(v).base()));
+        if !lends || crate::env_once!(std::env::var_os("LOFT_NO_HANDED_COPY").is_some()) {
+            return;
+        }
+        let saved_ctx = std::mem::replace(&mut self.context, d_nr);
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut backings = Vec::new();
+        code.map_nodes(&mut |v| match v {
+            Value::Set(t, rhs) if matches!(self.vars.tp(*t), Type::Tuple(_)) => {
+                let tp = self.vars.tp(*t).clone();
+                self.own_handed_members(rhs, &tp, &mut backings);
+            }
+            // An absence test of a value that is another's needs no holder that releases it.
+            Value::Block(b) if b.name == "vec-null-workref" => {
+                if let [Value::Set(w, rhs), test] = b.operators.as_mut_slice()
+                    && self.lends_its_answer(rhs)
+                    && let Value::Call(_, args) = test.unspan_mut()
+                    && matches!(args.as_slice(), [Value::Var(x)] if x == w)
+                {
+                    args[0] = std::mem::replace(&mut **rhs, Value::Null);
+                    *v = std::mem::replace(test, Value::Null);
+                }
+            }
+            _ => {}
+        });
+        self.name_member_owners(&code);
+        self.name_handed_parts(&code, &backings);
+        let rebound = self.rewritten_names(&code);
+        // An answer that is lent on is copied by the caller, once: the owner an arm names for it
+        // stays as it is.
+        let lent_on: Vec<u16> = match &code {
+            Value::Block(b) if !self.data.def(d_nr).returned().depend().is_empty() => {
+                (0..self.vars.count())
+                    .filter(|&w| Self::yields_var(&b.operators, w))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let mut declared = Vec::new();
+        self.own_handed_binds(
+            &mut code,
+            (&rebound, &lent_on),
+            &mut declared,
+            &mut backings,
+        );
+        if let Value::Block(bl) = &mut code {
+            for w in backings {
+                bl.operators.insert(0, crate::data::v_set(w, Value::Null));
+            }
+        }
+        self.data.definitions[d_nr as usize].code = code;
+        std::mem::swap(
+            &mut self.vars,
+            &mut self.data.definitions[d_nr as usize].variables,
+        );
+        self.context = saved_ctx;
+    }
+
+    /// Is `v` a call that answers a store of one of its arguments?
+    fn lends_its_answer(&self, v: &Value) -> bool {
+        let Value::Call(d, _) = v.unspan() else {
+            return false;
+        };
+        if !self.data.loft_defined(*d) {
+            return false;
+        }
+        let def = self.data.def(*d);
+        !def.returned_ref
+            && crate::data::has_lifetime_concern(def.returned())
+            && !matches!(def.returned().base(), Type::Text(_) | Type::Tuple(_))
+            && def
+                .returned()
+                .depend()
+                .iter()
+                .any(|&i| def.attributes().get(i as usize).is_some_and(|a| !a.hidden))
+    }
+
+    /// Each member of the tuple that `v` ends in which a call lends becomes a copy in a backing of
+    /// this frame.  A copy that the template made names its backing here too.
+    fn own_handed_members(&mut self, v: &mut Value, tp: &Type, backings: &mut Vec<u16>) {
+        match v {
+            Value::Span(b) => self.own_handed_members(&mut b.1, tp, backings),
+            Value::If(_, t, e) => {
+                self.own_handed_members(t, tp, backings);
+                self.own_handed_members(e, tp, backings);
+            }
+            Value::Block(b) => {
+                if let Some(last) = b.operators.last_mut() {
+                    self.own_handed_members(last, tp, backings);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.own_handed_members(last, tp, backings);
+                }
+            }
+            Value::Tuple(members) => {
+                let Type::Tuple(types) = tp else {
+                    return;
+                };
+                for (m, mt) in members.iter_mut().zip(types) {
+                    if matches!(mt, Type::Tuple(_)) {
+                        self.own_handed_members(m, mt, backings);
+                    } else if let Some(w) = Self::member_copy_owner(m) {
+                        if let Value::Block(b) = m
+                            && b.result.depend().is_empty()
+                        {
+                            b.result = b.result.clone().depending(w);
+                        }
+                    } else if self.lends_its_answer(m) {
+                        let owned = mt.without_deps();
+                        let w = self.create_unique("handed", &owned);
+                        self.vars.defined(w);
+                        let call = std::mem::replace(m, Value::Null);
+                        let fill = if crate::parser::vectors::is_collection(owned.base()) {
+                            self.part_copy(w, &call)
+                        } else {
+                            None
+                        }
+                        .unwrap_or_else(|| crate::data::v_set(w, call));
+                        *m = crate::data::v_block(
+                            vec![fill, Value::Var(w)],
+                            owned.depending(w),
+                            "tuple_member_copy",
+                        );
+                        backings.push(w);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The backing a tuple's member is copied into, where it is a copy.
+    fn member_copy_owner(m: &Value) -> Option<u16> {
+        match m.unspan() {
+            Value::Block(b) if b.name == "tuple_member_copy" => {
+                match b.operators.last().map(Value::unspan) {
+                    Some(Value::Var(w)) => Some(*w),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The tuples written where `v` ends, one per branch; `false` where a branch ends in
+    /// something else.
+    fn tuples_written<'a>(v: &'a Value, out: &mut Vec<&'a [Value]>) -> bool {
+        match v.unspan() {
+            Value::Tuple(members) => {
+                out.push(members);
+                true
+            }
+            Value::If(_, t, e) => {
+                let then = Self::tuples_written(t, out);
+                Self::tuples_written(e, out) && then
+            }
+            Value::Block(b) => b
+                .operators
+                .last()
+                .is_some_and(|l| Self::tuples_written(l, out)),
+            Value::Insert(ops) => ops.last().is_some_and(|l| Self::tuples_written(l, out)),
+            _ => false,
+        }
+    }
+
+    /// `@FR-T-Cons` — each member of a tuple local that is written as a copy depends on that
+    /// copy's backing.  The template gave every member the owners of the last one.
+    fn name_member_owners(&mut self, code: &Value) {
+        let mut sets = Vec::new();
+        ViewWalk::collect_sets(code, &mut sets);
+        let mut named: Vec<u16> = Vec::new();
+        for (t, _) in &sets {
+            if named.contains(t) || !matches!(self.vars.tp(*t), Type::Tuple(_)) {
+                continue;
+            }
+            named.push(*t);
+            let mut written = Vec::new();
+            let mut whole = true;
+            for (_, rhs) in sets.iter().filter(|(v, _)| v == t) {
+                whole &=
+                    matches!(rhs.unspan(), Value::Null) || Self::tuples_written(rhs, &mut written);
+            }
+            let mut tp = self.vars.tp(*t).clone();
+            if Self::take_member_owners(&mut tp, &written, whole) {
+                self.vars.set_type(*t, tp);
+            }
+        }
+    }
+
+    /// Give each member of `tp` the backings of its copies in the tuples `written`, in place of
+    /// the owners it names where every tuple it can hold is `whole`ly known; whether any took one.
+    fn take_member_owners(tp: &mut Type, written: &[&[Value]], whole: bool) -> bool {
+        let Type::Tuple(types) = tp else {
+            return false;
+        };
+        let mut taken = false;
+        for (i, mt) in types.iter_mut().enumerate() {
+            let members = || written.iter().filter_map(|m| m.get(i));
+            if matches!(mt, Type::Tuple(_)) {
+                let mut inner = Vec::new();
+                let known = members().fold(whole, |k, m| Self::tuples_written(m, &mut inner) && k);
+                taken |= Self::take_member_owners(mt, &inner, known);
+                continue;
+            }
+            let owners: Vec<u16> = members().filter_map(Self::member_copy_owner).collect();
+            if owners.is_empty() {
+                continue;
+            }
+            if whole && owners.len() == written.len() {
+                *mt = mt.without_deps();
+            }
+            for w in owners {
+                *mt = mt.clone().depending(w);
+            }
+            taken = true;
+        }
+        taken
+    }
+
+    /// A name taken out of a tuple views what holds the member, as the names of a named function's
+    /// tuple do, and is no store of its own to release: one of `backings`, or the tuple itself
+    /// where a call made the member for it.
+    fn name_handed_parts(&mut self, code: &Value, backings: &[u16]) {
+        let mut sets = Vec::new();
+        ViewWalk::collect_sets(code, &mut sets);
+        loop {
+            let mut changed = false;
+            for (v, rhs) in &sets {
+                let mut tp = self.vars.tp(*v).clone();
+                let part = match rhs.unspan() {
+                    Value::Var(t) => self.vars.tp(*t).clone(),
+                    Value::TupleGet(t, i) => match self.vars.tp(*t) {
+                        Type::Tuple(members) => match members.get(*i as usize) {
+                            Some(m) if self.held_by_its_tuple(*v, &tp, m) => {
+                                tp = tp.depending(*t);
+                                self.vars.set_type(*v, tp);
+                                changed = true;
+                                continue;
+                            }
+                            Some(m) => m.clone(),
+                            None => continue,
+                        },
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
+                if Self::take_backings(&mut tp, &part, backings) {
+                    self.vars.set_type(*v, tp);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    /// Is the name `v`, of type `tp` and with no owner named, a list out of a tuple whose member `m`
+    /// names none either?  The tuple releases it then.
+    fn held_by_its_tuple(&self, v: u16, tp: &Type, m: &Type) -> bool {
+        !self.vars.is_argument(v)
+            && tp.depend().is_empty()
+            && m.depend().is_empty()
+            && crate::parser::vectors::is_collection(tp.base())
+            && crate::parser::vectors::is_collection(m.base())
+    }
+
+    /// Give each part of `tp` that names no owner the owner its twin in `part` has among
+    /// `backings`; whether any took one.
+    fn take_backings(tp: &mut Type, part: &Type, backings: &[u16]) -> bool {
+        if let (Type::Tuple(to), Type::Tuple(from)) = (&mut *tp, part) {
+            let mut taken = false;
+            for (t, f) in to.iter_mut().zip(from) {
+                taken |= Self::take_backings(t, f, backings);
+            }
+            return taken;
+        }
+        if !tp.depend().is_empty() || !crate::data::has_lifetime_concern(tp) {
+            return false;
+        }
+        let Some(w) = part.depend().into_iter().find(|d| backings.contains(d)) else {
+            return false;
+        };
+        *tp = tp.clone().depending(w);
+        true
+    }
+
+    /// The bind of the list `v` to `lent`, copied into a backing made for it: `v` may be absent, and
+    /// has a store then only where one is made.
+    fn backed_copy(&mut self, v: u16, lent: &Value) -> Option<Value> {
+        let Type::Vector(elm, _) = self.vars.tp(v).base().clone() else {
+            return None;
+        };
+        let known = self.vars.count();
+        let mut ops = self.vector_db(&elm, v);
+        for w in known..self.vars.count() {
+            ops.insert(0, crate::data::v_set(w, Value::Null));
+        }
+        ops.push(self.part_copy(v, lent)?);
+        Some(Value::Insert(ops))
+    }
+
+    /// Does the list `v` name only a backing the lowering made for it?
+    fn has_own_backing(&self, v: u16) -> bool {
+        let deps = self.vars.tp(v).depend();
+        !deps.is_empty()
+            && deps
+                .iter()
+                .all(|&d| self.vars.label(d).starts_with("__vdb_"))
+    }
+
+    /// What a block hands up: its last value.
+    fn handed_up(v: &Value) -> &Value {
+        match v.unspan() {
+            Value::Block(b) if !b.operators.is_empty() => {
+                Self::handed_up(&b.operators[b.operators.len() - 1])
+            }
+            Value::Insert(ops) if !ops.is_empty() => Self::handed_up(&ops[ops.len() - 1]),
+            v => v,
+        }
+    }
+
+    /// Is every value the branches of `v` end in a name, or a member of a named tuple?  They go
+    /// into `out`.  Any other value may be a store that a copy would leave behind.
+    fn names_stores(&self, v: &Value, out: &mut Vec<u16>) -> bool {
+        match Self::handed_up(v) {
+            Value::If(_, t, e) => self.names_stores(t, out) && self.names_stores(e, out),
+            Value::Var(x) | Value::TupleGet(x, _) => {
+                out.push(*x);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The names that `code` writes more than once: by a bind, by a copy into the name's store, or
+    /// through a link to it.
+    fn rewritten_names(&self, code: &Value) -> Vec<u16> {
+        let mut writes = vec![0u32; self.vars.count() as usize];
+        let mut count = |v: &Value| {
+            if let Value::Var(x) = v.unspan()
+                && let Some(n) = writes.get_mut(*x as usize)
+            {
+                *n += 1;
+            }
+        };
+        code.walk(&mut |v| match v {
+            Value::Set(x, rhs) if !matches!(rhs.unspan(), Value::Null) => count(&Value::Var(*x)),
+            Value::Call(d, args) => match (self.data.def(*d).name(), args.as_slice()) {
+                ("OpReplaceVector", [to, ..]) | ("OpReplaceKeyed", [_, to, ..]) => count(to),
+                ("OpCreateStack", [place]) => count(place),
+                _ => {}
+            },
+            _ => {}
+        });
+        (0..self.vars.count())
+            .filter(|&x| writes[x as usize] > 1)
+            .collect()
+    }
+
+    /// Each bind of a collection to a call that lends it becomes a copy into the name's own store.
+    fn own_handed_binds(
+        &mut self,
+        node: &mut Value,
+        (rebound, lent_on): (&[u16], &[u16]),
+        declared: &mut Vec<u16>,
+        backings: &mut Vec<u16>,
+    ) {
+        if let Value::Set(v, rhs) = node {
+            let v = *v;
+            let first = !declared.contains(&v);
+            declared.push(v);
+            // A branch that names one of several stores: the name takes a copy where it, or what a
+            // branch names, is written again.
+            let mut named = Vec::new();
+            if !self.vars.is_argument(v)
+                && crate::parser::vectors::is_collection(self.vars.tp(v).base())
+                && matches!(Self::handed_up(rhs), Value::If(..))
+                && self.names_stores(rhs, &mut named)
+                && self.vars.tp(v).depend().iter().all(|d| named.contains(d))
+                && (rebound.contains(&v) || named.iter().any(|n| rebound.contains(n)))
+                && let Some(replace) = self.part_copy(v, rhs)
+            {
+                *node = self.owning_bind(v, replace, first);
+                return;
+            }
+            if !self.vars.is_argument(v)
+                && crate::parser::vectors::is_collection(self.vars.tp(v).base())
+                && self.lends_its_answer(rhs)
+            {
+                if self.vars.is_inline_ref(v) {
+                    // The owner an arm names has no store before the call: what is lent is a view.
+                    if !lent_on.contains(&v) {
+                        for root in self.handed_views(rhs) {
+                            self.vars.depend(v, root);
+                        }
+                    }
+                    return;
+                }
+                let backed = self.has_own_backing(v);
+                let bare = self.vars.tp(v).depend().is_empty();
+                if (backed || bare && matches!(self.vars.tp(v), Type::Optional(_)))
+                    && let Some(copy) = self.backed_copy(v, rhs)
+                {
+                    *node = copy;
+                    return;
+                }
+                if bare && let Some(replace) = self.part_copy(v, rhs) {
+                    *node = self.owning_bind(v, replace, first);
+                    return;
+                }
+            }
+        }
+        // The owner that an arm of a branch names for its call.
+        if let Value::Block(b) = node
+            && b.name == "join-arm-owner"
+            && let [Value::Set(w, call), Value::Var(x)] = b.operators.as_mut_slice()
+            && w == x
+            && !lent_on.contains(w)
+            && crate::parser::vectors::is_collection(self.vars.tp(*w).base())
+            && self.lends_its_answer(call)
+        {
+            let owned = self.vars.tp(*w).without_deps();
+            let held = self.create_unique("handed", &owned);
+            self.vars.defined(held);
+            if let Some(copy) = self.part_copy(held, call) {
+                b.operators[0] = copy;
+                b.operators[1] = Value::Var(held);
+                backings.push(held);
+                return;
+            }
+        }
+        node.for_each_child_mut(&mut |c| {
+            self.own_handed_binds(c, (rebound, lent_on), declared, backings)
+        });
     }
 
     /// The bind half of [`Self::promote_monomorph_vector_return`]: every `Set(v, Var(u))` with
@@ -1696,7 +2170,7 @@ impl Parser {
             y != copy
                 && !params.contains(&y)
                 && !this.vars.is_argument(y)
-                && matches!(this.vars.tp(y).base(), Type::Vector(_, _))
+                && crate::parser::vectors::is_collection(this.vars.tp(y).base())
         };
         match node {
             Value::Span(b) => self.copy_other_returned_locals(&mut b.1, params, copy, rec_tp, tail),
@@ -1705,10 +2179,9 @@ impl Parser {
                     && other(*y, self)
                 {
                     let y = *y;
-                    let replace = self.cl(
-                        "OpReplaceVector",
-                        &[Value::Var(copy), Value::Var(y), Value::Int(rec_tp)],
-                    );
+                    let Some(replace) = self.whole_copy(copy, y, rec_tp) else {
+                        return;
+                    };
                     *node = Value::Insert(vec![replace, Value::Return(Box::new(Value::Var(copy)))]);
                 } else {
                     self.copy_other_returned_locals(inner, params, copy, rec_tp, true);
@@ -1716,10 +2189,9 @@ impl Parser {
             }
             Value::Var(y) if tail && other(*y, self) => {
                 let y = *y;
-                let replace = self.cl(
-                    "OpReplaceVector",
-                    &[Value::Var(copy), Value::Var(y), Value::Int(rec_tp)],
-                );
+                let Some(replace) = self.whole_copy(copy, y, rec_tp) else {
+                    return;
+                };
                 *node = Value::Insert(vec![replace, Value::Var(copy)]);
             }
             Value::If(_, t, e) => {
