@@ -309,176 +309,47 @@ All of it is read from the sources; no test was run against the port.  So this c
 wait on a design: it waits on the one executable (P2) for the flags, and on a list of
 switches and trace lines that the sample puts at roughly a third of its tests.
 
-## The tests inside `src/` — stores and data first
+## The tests inside `src/`
 
-`probes/src_tests.py --ledger` writes [src-ledger.tsv](src-ledger.tsv) from the verdicts in
-[src-ledger-judged.tsv](src-ledger-judged.tsv).  The first tranche is judged: the 225 tests of
-`src/store.rs`, `src/data.rs` and `src/database/`, each with the property it guards written
-down first.  Every verdict is a reading of the Rust, the C and the tests; nothing was run.
-
-| Where the property lives once the Rust is gone | Covered | Made | Leaves |
-|---|---|---|---|
-| The C runtime | 7 | 68 | — |
-| The port | 1 | 30 | — |
-| A loft program can see it | 52 | 12 | — |
-| The Rust alone | — | — | 55 |
-| **225** | **60** | **110** | **55** |
-
-- **Half the tranche owes a test, and 71 of those 110 guard against a silent fault**: 48 in
-  the C runtime, 17 in the port, 6 a program would show.
-- **The C store has one test file that needs no Rust**, `selfhost/crt/tests/store.loft`,
-  which claims, writes, reads and frees.  What the allocator does with its free blocks —
-  confirming a footer, parking, the carve in place, the indexed scan, growing the tail,
-  shrinking — is asserted by the Rust tests alone, and a loft program cannot see where a block
-  lies.  About 30 rows wait on one decision: a C harness for `src/c`, or more calls in the
-  `crt` shim that test file uses.
-- **The C reads and writes a record without a bound.**  `loft_at` and `loft_st_i32` add the
-  record number to the buffer and go; the Rust refuses a record number past the store, a
-  read one word past the end and both block copies out of bounds.  Five rows are `made` and
-  cannot pass before the C has the check, or the plan says it does not want it.
-- **The store verifier is only ever asked to accept.**  No test independent of the Rust hands
-  it a graph it must reject.
-- **20 of the 60 covered rows rest on the suite's attic**, not on a cell under a rule.
-- **What leaves is whole mechanisms**: the debugger's journal (11 tests), the layout
-  self-check (12), the reverse call index and two definition indexes of `data.rs` (8).
-
-Read in the port and not yet run: no refusal of a function key whose spelling starts with a
-digit, which would decode to another name; `#package` reach that folds `..` as text where the
-Rust follows a link; a function type always spelled with `-> result` and never with `const`.
-
-### The registry and installing
-
-The second tranche: the 221 tests of `registry*.rs`, `install.rs`, `self_update.rs`,
-`manifest.rs`, `lockfile.rs` and `package.rs`.  Read, not run.
-
-| Where the property lives | Tests | Verdict |
-|---|---|---|
-| Not ported: the tool must still do it, and the port has no counterpart | 128 | made |
-| The port has a counterpart | 81 | made; for 57 of them it visibly does something else |
-| The C runtime | 4 | made |
-| The Rust alone | 8 | leaves |
-
-- **Nothing was covered** when this was read; what Part 5 built since is.  No test that needed no Rust asserted a
-  property of the registry,
-  the installer, a manifest or a lock file; 141 of the 213 that owe a test guard against a silent fault.
-- **The port's command-line tool had the verbs and not the safeguards**: it checked no signature,
-  resolved no version range, read no advisory, and `self-update` and `audit` answered success
-  without doing the work.  So this tranche is the list of what P2 and P4 build, each row a
-  property with the Rust test that states it; [PORT_WORK.md](PORT_WORK.md) Part 5 has what is
-  there by now and what is left.
-- **The one rule the port carries as the Rust does** is the range match of a lock pin
-  (`satisfies`, `semver_cmp` in `el_def_package.loft`), private and untested.
-- **The flat `registry.txt` format goes (R16)**: its six tests leave.
-
-### The compiler front
-
-The third tranche: the 197 tests of `src/parser/`, `lexer.rs`, `const_eval.rs`,
-`use_analysis.rs`, `src/variables/` and `src/scopes/`.
-
-| Where the property lives | Covered | Made | Leaves |
-|---|---|---|---|
-| A loft program can see it | 68 | 31 | — |
-| The port | 5 | 55 | — |
-| The C runtime (its lexer and JSON reader) | — | 9 | — |
-| The Rust alone | — | — | 29 |
-
-66 of the 95 `made` guard against a silent fault.  Four programs were run on the fresh
-builds of both compilers, in `probes/src-ledger/`; [PORT_WORK.md](PORT_WORK.md) Part 6 has
-them.  The rest is read.
-
-- **The port's sandbox admitted what the Rust refuses.**  A sandboxed function with a `while`
-  that has no bound, and one that calls itself, ran; the profile's `data_budget`, `max_input_n` and
-  `max_string_len` were read and not used.  Both are done since (Part 6), and so are their tests.
-- **The C lexer takes three literals the Rust refuses**, and gives another value: `1.12ea`
-  is 1.12, a 21-digit integer is 0, an unknown escape is `?`.
-- **Two self-checks of the Rust compiler have no port counterpart**: the slot validator and
-  the walk that finds a text freed on the way to its own return.  Their 12 tests that must
-  fire are `made`, by hand, where the reading said `leaves`: what they hold is a property of
-  every compiled program.  The other 15 leave.
-- **Three ownership checks of `use_analysis.rs` are not ported** (15 rows, `made`).  R21: they
-  stay owed, as tests of the lifetime report.
-- **Covered rows lean on few files**: 47 of the 52 closure-cell tests on two.
-
-### The C writer, JSON, file access and the IR readers
-
-The fourth tranche: the 196 tests of `src/c/`, `json.rs`, `src/file_access/` and
-`ir_schema.rs`, `ir_read.rs`, `ir_store.rs`.  Read; one program run.
-
-| Where the property lives | Covered | Made | Leaves |
-|---|---|---|---|
-| The C runtime | 10 | 30 | — |
-| The port | 14 | 44 | — |
-| A loft program can see it | 7 | 5 | — |
-| The Rust alone | — | — | 86 |
-
-39 of the 79 `made` guard against a silent fault.
-
-- **The IR readers leave, 62 of 78**: they translate between the Rust's own graph and store
-  records, and in the port the IR is declared once and lives in the store.  What is owed is
-  one thing no test does without the Rust: save the compiler's IR as an image, load it, and
-  find the annotations there; and refuse an image of another format.
-- **The 14 covered rows of the C writer have a runner that leaves.**  Their `.loft` twins in
-  `selfhost/tests/` are run by `tests/selfhost.rs` alone.  This is runner work, as in
-  [runner-handoff.md](runner-handoff.md).  Splitting a function and splitting into units, 23
-  tests, have a faithful port and no test.
-- **JSON in C mirrors the Rust function for function and its words are unguarded**: no test
-  asserts a message, a byte offset, a column or the caret (12 rows); a bare enum value in
-  the lenient dialect, the int64 edges and `\r\n` input are asserted nowhere.
-- **A source file named with a backslash is another file to the port** — run on both fresh
-  builds: with `weird\name.loft` beside `weird/name.loft` the Rust runs the first and the
-  port the second, and says nothing.  The port has no model of a path: containment is a text
-  prefix, and what counts as the standard library is decided by two different text rules.
-- **Two things leave whose use does not**: the list of TLS sources and their archive, and
-  the wide ledger behind `scripts/wide_ledger.py`.  [PORT_WORK.md](PORT_WORK.md) Part 7.
-
-### The rest of the tool
-
-The last two tranches: the 641 tests of the 84 remaining files.  Read; the probes that
-were run are named.
-
-- **The security checks of the tool are where the port is thinnest.**  A cached native
-  binary is run because it exists, where the Rust refuses one that is group-writable, a link
-  or setuid.  `verify-self` walks the manifest and checks no path, no added file and no signed
-  index.  Android packaging stops before the APK, so the four tests behind
-  `doc/security/2026-11-android-ship-debug-keystore.md` have nothing to guard.  The port's
-  `#c` check carries the count of parameters and none of the type refusals.
-- **A cache that does not know what it holds.**  The image of the standard library is named
-  by the version alone (`lil_cli.loft`), so an edited `default/` answers from the old image;
-  a C shim is taken by its date, with no key over its source.
-- **Commands that answer without doing the work**: `debug` moves a line number over the
-  text, `develop` writes a marker nothing reads, `compat check` prints "compatible",
-  `cache prune` empties the live generation too, `--migrate-long` is three text replaces and
-  turns `x: longitude` into `x: integeritude`.
-- **The C runtime matches the Rust wherever it was read and is guarded almost nowhere**:
-  the arena, the hash, vector growth, the memory limit, the paged reader, the engine host's
-  seal and admit, the git query's closed vocabulary.  What a loft program cannot see needs a
-  test in C.
-- **Run and equal**: a subtraction past the smallest integer answers null on the Rust, the
-  port's interpreter and its C.
-
-### The whole ledger
-
-All 1,493 tests inside `src/` have a property and a verdict, and a check of every push says so
-(`probes/src_tests.py --check`): a `covered` row names a test that is there, a `made` row the Part of
-[PORT_WORK.md](PORT_WORK.md) that builds it, a `leaves` row its reason.
+All 1,493 have a property and a verdict in [src-ledger-judged.tsv](src-ledger-judged.tsv);
+`probes/src_tests.py --ledger` writes [src-ledger.tsv](src-ledger.tsv) from it, and `--check`, at every push,
+holds it: a `covered` row names a test that is there, a `made` row the Part of [PORT_WORK.md](PORT_WORK.md)
+that builds it, a `leaves` row its reason.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 583 | 25 | 5 | — |
+| The port has a counterpart | 586 | 21 | 2 | 1 |
 | Not ported when it was read: the tool must still do it | 127 | 8 | 3 | 1 |
-| The C runtime | 247 | 3 | 1 | — |
+| The C runtime | 250 | — | — | — |
 | A loft program can see it | 230 | — | — | 1 |
 | The Rust alone | 16 | — | — | 252 |
-| **1,493** | **1,206** | **33** | **8** | **254** |
+| **1,493** | **1,209** | **29** | **5** | **255** |
 
-- **33 tests are still to write**, most of them for what the port has already (Part 8, row 29).
-- **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
-  fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real
-  count of tests to write, the latter in C (R17).
-- **41 of the 222 rows covered at first rest on the suite's attic**, and 14 on a `.loft` test only a
-  Rust harness runs.
+The 29 that no test holds yet, by what they wait on:
+
+| Waits on | Rows | In PORT_WORK |
+|---|---|---|
+| A step back in the debugger, and the debugger in a page | 11 | Part 13, 11 |
+| The profiler | 3 | Part 13, 11 |
+| A library that runs compiled under an interpreted program | 5 | Part 5, 3 |
+| A function of a compiled program that is replaced while it runs | 2 | Part 8, 18 |
+| The header sweep and the build per file, which @PLN253 is changing | 3 | Part 8, 26 and 29 |
+| A program in C that calls a loft function by name | 1 | Part 8, 19 |
+| The library files a release names, and the `crate` of a page's bridge | 2 | Part 8, 28 and 29 |
+| Times of a build, which only a maintainer reads: the owner decides | 2 | Part 8, 25 |
+
+- **What leaves is whole mechanisms of the Rust**: the layout self-check, the reverse call index, the
+  readers and writers between its own graph and store records (62 tests).
+- **The flat `registry.txt` format goes (R16)**, and its tests with it.
+- **Many rows share a test.**  A feature that was missing has one test that states what it does, where the
+  Rust had one for each part.
 - **Not every row was shown on a defect.**  Where one was, the note says so.  Any other covered row is a
   reading that a test asserts the property.
+
+**The other way round**: what the Rust does and no test inside `src/` guards has no row.  Held against each
+other are the commands and options (151 runs), the switches a user can set, the keys of `loft.toml` and the
+answers to 149 wrong programs; what differed is cured, or a row of PORT_WORK.  414 switches of the Rust's own
+passes are named in maintainer guides only, and leave with those passes.
 
 For the owner:
 
@@ -500,15 +371,12 @@ of the cut itself.
   (run by the release workflow) and `check-release-published.py`.  `CONTRACT_VERSION`:
   `check_contract_goldens.sh` and its loft twin.  The two constants move to a file neither
   implementation owns before either script is touched.
-- **The registry's trusted keys are Rust source.**  `registry-sign.sh` and
-  `registry-heartbeat.sh` read the key bytes from `src/registry_keys.rs` and build
-  `loft-keygen` with cargo; C has Ed25519 verification only.  `registry-sign.sh` runs its
-  trust check only `if [ -f src/registry_keys.rs ]` and otherwise prints a warning and signs:
-  deleting the file turns the check off.  The keys get a home and the check fails without
-  them BEFORE P7, whatever else of P4 is done.
-- **An owner's hard rule is not guarded on the port today.**  `runtime_lifetime.py` greps
-  `src` and `default` only; its patterns match in `selfhost/src` and `lib/loft_*` now.  A
-  path change — the first retarget to make.
+- **The registry's trusted keys are Rust source to the scripts.**  The keys and the key tool are in loft
+  too (`lil_integrity::trusted_keys`, `selfhost/front/keygen.loft`), but `registry-sign.sh` and
+  `registry-heartbeat.sh` read the bytes from `src/registry_keys.rs` and build `loft-keygen` with cargo.
+  `registry-sign.sh` runs its trust check only `if [ -f src/registry_keys.rs ]` and otherwise prints a
+  warning and signs: deleting the file turns the check off.  The two scripts read the loft side, and fail
+  without it, BEFORE P7.
 - **Two ownership and IR audits want more than a new parser.**  `o_proxy_check.py`: the port
   spells the read `len(dep) == 0` at about 60 sites and carries 4 of the `@FR-O-Proxy asks`
   declarations.  `ir_walker_audit.py`: the port's `children()` ends in `_ => []` where the

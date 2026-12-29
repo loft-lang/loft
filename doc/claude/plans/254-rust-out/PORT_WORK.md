@@ -200,8 +200,7 @@ Done as well: outside its file a library's `type Handle = integer` is no number 
 
 ## Part 5 — The port's package tool does what it says
 
-From the ledger of the tests inside `src/` ([README § The registry and
-installing](README.md#the-registry-and-installing)).  Done: a signature decides whether an index or
+From the ledger of the tests inside `src/` ([README](README.md#the-tests-inside-src)).  Done: a signature decides whether an index or
 an advisory feed is used, and the lock and the index decide the bytes; a release is chosen by range,
 yank, deprecation, prerelease, floor and declared break; an advisory refuses or warns, and `audit`
 reads the feed; `pin` writes the lock the compiler reads, under the home the compiler reads; the
@@ -226,8 +225,7 @@ no Rust, no network and no real key.
 
 ## Part 6 — Refusals the port does not give: the sandbox and the lexer
 
-From the ledger of the tests inside `src/` ([README § The compiler
-front](README.md#the-compiler-front)).  Done: a number that is none, a letter after a float, an
+From the ledger of the tests inside `src/` ([README](README.md#the-tests-inside-src)).  Done: a number that is none, a letter after a float, an
 unknown escape; and of the sandbox that a script must end (no unproved `while`, no recursion, no
 call that aborts), that its memory fits the profile's budget, that a profile may not allow the
 library its own script stands in, the path selectors `?`, `**/x.loft` and `*.loft`, the fix each
@@ -252,8 +250,7 @@ Nothing is left here but the check below.
 
 ## Part 7 — What only the Rust produces, and one path the port reads otherwise
 
-From the ledger of the tests inside `src/` ([README § The C writer, JSON, file access and the
-IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
+From the ledger of the tests inside `src/` ([README](README.md#the-tests-inside-src)).
 
 | Order | What | State |
 |---|---|---|
@@ -275,8 +272,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 
 ## Part 8 — The tool's safeguards the port does not have
 
-From the last tranches of the ledger of the tests inside `src/` ([README § The rest of the
-tool](README.md#the-rest-of-the-tool)).  The security rows first.  "In the source" means the
+From the last tranches of the ledger of the tests inside `src/` ([README](README.md#the-tests-inside-src)).  The security rows first.  "In the source" means the
 line was read here; the rest is the ledger pass's reading.  No row is open; what they left stands
 below the table.
 
