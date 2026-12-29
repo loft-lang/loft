@@ -7,8 +7,9 @@
 //
 // `said/<name>.txt` holds the programs.  A case is `=== <name>`, the program, and then `--- run <code>` or
 // `--- check <code>` with everything that is said below it, up to the next `=== `.  `run` is
-// `loft --errors=compact <program>`; `check` is that with `--check`, for a program that is refused; `native` is
-// that with `--native`; and `both` says it interpreted and compiled.
+// `loft --interpret --errors=compact <program>`; `check` has `--check` in that place, for a program that is
+// refused; `native` has `--native`; and `both` says it interpreted and compiled.  (Without a word loft compiles a
+// program through C, which takes five times as long and says the same.)
 // More words on that line are for the run: `NAME=value` its environment, `--option` before the program.
 //
 // A place written `3:52|17` is said at either column.  The loft written in Rust names the place its reader had
@@ -29,7 +30,7 @@ fn runs_of(how: text) -> vector<vector<text>> {
     "check" => [["--check"]],
     "native" => [["--native"]],
     "both" => [["--interpret"], ["--native"]],
-    _ => [[]],
+    _ => [["--interpret"]],
   }
 }
 
