@@ -205,43 +205,34 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
         fi = field_init_node(e, mods);
         dv: ir::Node? = null;
         if fi != null {
-          // `parse_stored_default`: a vector literal is no default a construction site can
-          // replay, so it is hoisted into a function of its own, `n___dflt_<Struct>_<field>`,
-          // minted here on the first pass and re-read into it on the second; the stored default
-          // is the call (`default_value_fn`).  A template's field whose type names its type
-          // variable is not hoisted.
-          // (A default reading `$` that no construction site can replay — anything but plain
-          // arithmetic over the record's fields — is a function OF THE RECORD
-          // (`@FR-F-Default-Field`) in Rust,
-          // `t_<n><S>___dflt_<S>_<field>` (its `self` is `$`): registered here on the first pass,
-          // the default itself not carried.)
+          // `parse_stored_default`: a default no construction site can replay in place is a
+          // function of its own, `n___dflt_<Struct>_<field>`, minted here on the first pass and
+          // re-read into it on the second; the stored default is the call (`default_value_fn`).
+          // (One that reads `$` is a function OF THE RECORD (`@FR-F-Default-Field`), its one
+          // parameter what `$` names inside it.  In a generic struct that is `G<T>`, and the
+          // function is a generic one: each instance's default calls its own copy,
+          // `instance_default`.)
           // (`calls_below`, `@FR-F-Order`: a default calling a function declared below is hoisted
           // on the first pass, whatever it answers, and the second pass follows that decision.)
-          sn = el::def(e, d).name;
-          own_body = len(e.type_vars) == 0 || !el_types::names_type_var(e, t!);
-          below = if e.first_pass { calls_undeclared(e, fi!, []) } else { el::made_nr(e, "n___dflt_{sn}_{fname}") >= 0 || el::made_nr(e, "t_{len(sn)}{sn}___dflt_{sn}_{fname}") >= 0 };
-          // (Below a lambda `$` is written as the parameter by the first pass, see `dollar_as_self`.)
-          of_record = reads_dollar(e, fi!) || (!e.first_pass && el::made_nr(e, "t_{len(sn)}{sn}___dflt_{sn}_{fname}") >= 0);
-          // (An instance made above the struct has read what the first pass left: nothing, where
-          // the default calls a function declared further down.)
-          unread = of_record && len(e.type_vars) > 0 && !e.first_pass && len([for ua in el::def(e, d).attributes if ua.name == fname && (ua.value[0] ?? ir::NdNull) is NdNull { 1 }]) > 0;
-          if unread && !dollar_hoists(e, fi!, t!) {
-            el::diag_error(e, leftmost_token(e, fi!), "the default of `{fname}` reads `$` and calls a function declared below the generic struct — declare that function above `{sn}`");
-            dv = ir::NdNull;
-          } else if of_record && len(e.type_vars) > 0 && (below || dollar_hoists(e, fi!, t!)) {
-            // One function serves every instance, and each lays its fields out for itself.
-            if !e.first_pass {
-              el::diag_error(e, leftmost_token(e, fi!), "in a generic struct the default of `{fname}` cannot build a value from `$` — give `{fname}` where the struct is made");
+          dflt_nm = default_name(e, d, fname);
+          dflt_nr = if e.first_pass { -1 } else { el::made_nr(e, "n_{dflt_nm}") };
+          below = if e.first_pass { calls_undeclared(e, fi!, []) } else { dflt_nr >= 0 };
+          rec = record_in_scope(e, d);
+          // (Below a lambda `$` is written as the parameter by the first pass, `dollar_as_param`.)
+          of_record = reads_dollar(e, fi!) || (dflt_nr >= 0 && el::def(e, dflt_nr).attributes[0]?.name == el::RECORD_PARAM);
+          // Each instance of a generic enum lays its variants out for itself.
+          laid_out_apart = of_record && rec != d && el::def(e, d).def_type == el::DT_ENUM_VALUE;
+          if below || laid_out_apart || (of_record && dollar_hoists(e, fi!, t!)) || (!of_record && (hoists_field_default(e, fi!, t!) || builds_nullable_record(e, fi!, t!))) {
+            // (A value of type `vector<T>` names its `T` through the record.)
+            if of_record || el_types::names_type_var(e, t!) {
+              dollar_as_param(e, fi!, false);
+              prev_dr = e.dollar_record;
+              e.dollar_record = rec;
+              dv = hoisted_default(e, dflt_nm, tn!, fi!, pre_args: [el_definitions::Argument { name: el::RECORD_PARAM, typedef: record_param_type(e, rec), constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
+              e.dollar_record = prev_dr;
+            } else {
+              dv = hoisted_default(e, dflt_nm, tn!, fi!);
             }
-            dv = ir::NdNull;
-          } else if of_record && (below || dollar_hoists(e, fi!, t!)) && own_body {
-            dollar_as_self(e, fi!, false);
-            prev_dr = e.dollar_record;
-            e.dollar_record = d;
-            dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!, pre_args: [el_definitions::Argument { name: "self", typedef: ir::TyReference { n: d, dep: [] }, constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
-            e.dollar_record = prev_dr;
-          } else if (below || hoists_default(e, fi!, t!) || builds_nullable_record(e, fi!, t!)) && !of_record && own_body {
-            dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!);
           } else {
             dv = field_default_value(e, fi!, t!);
           }
@@ -856,6 +847,77 @@ fn dollar_hoists(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   el_types::base(t) is TyText && !(e.p.nodes[init] is SMember || e.p.nodes[init] is SName || e.p.nodes[init] is SDollar)
 }
 
+// The name of the function field `fname` of `d` takes its default from.  A variant's names its
+// enum as well: two enums may each have a variant of one name.
+fn default_name(e: el::El, d: integer, fname: text) -> text {
+  def = el::def(e, d);
+  if def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 {
+    return "__dflt_{el::def(e, def.parent).name}_{def.name}_{fname}";
+  }
+  "__dflt_{def.name}_{fname}"
+}
+
+// `Parser::record_in_scope`: the record a default of `d` reads through `$`.  A generic struct
+// `G<T>` names itself at its own variables, as `g: G<T>` does in a function's header.
+fn record_in_scope(e: el::El, d: integer) -> integer {
+  def = el::def(e, d);
+  variant = def.def_type == el::DT_ENUM_VALUE;
+  template = if variant { def.parent } else { d };
+  if template < 0 || el::def(e, template).def_type != el::DT_TYPE_TEMPLATE {
+    return d;
+  }
+  own: vector<ir::TypeT> = [];
+  for tv in el::def(e, template).type_params {
+    own += [ir::TyReference { n: tv, dep: [] }];
+  }
+  name = def.name;
+  open = el_types::instance_def(e, template, own);
+  at = if open >= 0 && variant { el::variant_of(e, open, name) } else { open };
+  if at < 0 { d } else { at }
+}
+
+// `Parser::record_param_type`: the type a default's function takes the record `d` at.  A variant
+// of a generic enum's instance is taken as that enum, whose arguments bind the function's type
+// variables.
+pub fn record_param_type(e: el::El, d: integer) -> ir::TypeT {
+  def = el::def(e, d);
+  if def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 && el::def(e, def.parent).instance_of >= 0 {
+    return ir::TyEnum { n: def.parent, is_ref: true, dep: [] };
+  }
+  ir::TyReference { n: d, dep: [] }
+}
+
+// `Parser::instance_default` (`@FR-G-Mono`): the stored default of a template's field or
+// parameter, for an instance whose record or parameters are of the types `own`: a default that
+// became a function is a generic function there, and the instance calls it at its own types.
+pub fn instance_default(e: el::El, dflt: ir::Node, own: vector<ir::TypeT>) -> ir::Node {
+  match el_ir::unspan(dflt) {
+    NdCall { def_nr: g, args } => {
+      if el::def(e, g).def_type != el::DT_GENERIC {
+        return dflt;
+      }
+      types: vector<ir::TypeT> = [];
+      for a in args {
+        types += [match el_ir::unspan(a) { NdVar { n: v } => if v >= 0 { own[v] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } }];
+      }
+      if el_ex_instance::binds_to_itself(e, g, types) {
+        return dflt;
+      }
+      inst = el_ex_instance::instance_for(e, g, types);
+      if inst < 0 { ir::NdNull } else { ir::NdCall { def_nr: inst, args: args } }
+    },
+    _ => dflt
+  }
+}
+
+// `hoists_default` for a field: an empty list of a type variable is a constant, replayed in place.
+fn hoists_field_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
+  if !(t is TyOptional) && el_types::names_type_var(e, t) && match e.p.nodes[init] { SVecLit { items } => len(items) == 0, _ => false } {
+    return false;
+  }
+  hoists_default(e, init, t)
+}
+
 // Does the syntax under `n` hand a bare variant to a call (`area(Dot)`)?  One of an enum with
 // fields is a record that is built for the call.
 fn passes_variant(e: el::El, n: integer) -> boolean {
@@ -880,18 +942,18 @@ fn passes_variant(e: el::El, n: integer) -> boolean {
   false
 }
 
-// Write each `$` below a lambda under `n` as `self`, the parameter it names in the default's own
+// Write each `$` below a lambda under `n` as the parameter it names in the default's own
 // function: the lambda captures it as it does any other (`@FR-F-Default-Field`).
-fn dollar_as_self(e: el::El, n: integer, inside: boolean) {
+fn dollar_as_param(e: el::El, n: integer, inside: boolean) {
   if inside {
     if e.p.nodes[n] is SDollar { at } {
-      e.p.nodes[n] = SName { at: at, name: "self", member: "", via: "", made: false };
+      e.p.nodes[n] = SName { at: at, name: el::RECORD_PARAM, member: "", via: "", made: false };
       return;
     }
   }
   below = inside || e.p.nodes[n] is SLambda;
   for c in el_length::children(e, n) {
-    dollar_as_self(e, c, below);
+    dollar_as_param(e, c, below);
   }
 }
 
@@ -1037,8 +1099,11 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
     body = len(e.p.nodes) - 1;
   }
   ctx = e.context;
+  // `@FR-G-Gen` — over a type variable of the header it stands in, it is a generic function.
   tvs = e.type_vars;
-  e.type_vars = [];
+  if !el_types::any_names_type_var(e, [for pa in pre_args { pa.typedef }]) {
+    e.type_vars = [];
+  }
   // Rust reads the default once in place before it hoists it, and the definitions that read
   // minted stay: a vector literal whose element no earlier site put in a vector makes
   // `vector<E>` and `main_vector<E>` at its `]`, BEFORE the function.

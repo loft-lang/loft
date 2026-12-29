@@ -718,7 +718,8 @@ pub fn enum_fn(e: el::El) {
   members: vector<ir::NameNr> = [];
   todo: vector<ir::NameNr> = [];
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 {
+    // (What the compiler made — a default's function, a lambda — is called by itself.)
+    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 || d.made {
       continue;
     }
     recv = receiver_def_nr(e, d#index);

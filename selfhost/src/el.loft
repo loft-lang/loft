@@ -1103,6 +1103,10 @@ pub struct LoftOp {
 pub const STD_SOURCE = 0;
 // `El.line` while a body the compiler made is read: no statement in it opens a line.
 pub const PAST_EVERY_LINE = 1073741824;
+
+// The parameter a field default's function takes its record in, `$` in the default.  Not `self`:
+// that would make it a method, and a variant's method is dispatched on the enum.
+pub const RECORD_PARAM = "__record";
 // The function a debugger compiles beside a stopped program, to ask or to write.
 pub const ASKED = "dbg_at_a_stop__";
 pub const MAIN_SOURCE = 1;
