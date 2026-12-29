@@ -7,6 +7,7 @@ use syntax::*;
 use el;
 use el_schema;
 use narrow;
+use type_names;
 use el_ir;
 use el_ex_substitute;
 use el_dispatch;
@@ -2266,37 +2267,7 @@ fn tuple_member_key(e: el::El, t: ir::TypeT) -> text {
 // differs from the reader's spelling (`display_type_name`) at an integer range, a keyed
 // collection's keys and a type variable.
 pub fn key_name(e: el::El, t: ir::TypeT) -> text {
-  match t {
-    TyOptional { inner } => "{key_name(e, inner)}?",
-    TyRewritten { inner } => key_name(e, inner),
-    TyRefVar { inner } => "&{key_name(e, inner)}",
-    TyEnum { n } => def_key_name(e, n),
-    TyReference { n } => def_key_name(e, n),
-    TyVector { inner } => type_key::vector_of(inner, key_name(e, inner)),
-    TySorted { n, keys } => "sorted<{el::def(e, n).name},{type_key::sort_keys(keys)}>",
-    TyIndex { n, keys } => "index<{el::def(e, n).name},{type_key::sort_keys(keys)}>",
-    TyHash { n, names } => "hash<{el::def(e, n).name},{type_key::names(names)}>",
-    TyRadix { n, names } => "spatial<{el::def(e, n).name},{type_key::names(names)}>",
-    TyTrie { n, key } => "trie<{el::def(e, n).name}[{key}]>",
-    TyRoutine { n } => "fn {el::def(e, n).name}[{n}]",
-    TyIterator { step } => "iterator<{key_name(e, step)}>",
-    TyTuple { elems } => "({join([for m in elems { key_name(e, m) }], ", ")})",
-    TyFunction { args, result, consts } => {
-      ps = join([for a in args { if ((consts >> a#index) & 1) == 1 { "const {key_name(e, a)}" } else { key_name(e, a) } }], ", ");
-      ret_ref = ((consts >> 32) & 1) == 1;
-      ret_const = ((consts >> 33) & 1) == 1;
-      r_peeled = if ret_ref { match result { TyRefVar { inner: rvi } => rvi, _ => result } } else { result };
-      r_pref = "{if ret_const { \"const \" } else { \"\" }}{if ret_ref { \"&\" } else { \"\" }}";
-      if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {r_pref}{key_name(e, r_peeled)}" }
-    },
-    _ => type_key::plain(t)
-  }
-}
-
-// A struct or enum by its name; a type variable's placeholder by the `__typevar_` row
-// (`TYPEVAR_ROW_PREFIX`) its runtime type is minted under.
-fn def_key_name(e: el::El, n: integer) -> text {
-  if is_type_var_placeholder(e, n) { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name }
+  type_names::type_name(e.b, t)
 }
 
 // The definition a tuple type is stored as, or -1 where none is made yet.
@@ -2922,36 +2893,48 @@ fn is_foreign_self_reference(e: el::El, d: integer, g: integer) -> boolean {
 // the bound arguments, in creation order, so a nested one finds its inner argument paired — as
 // Rust does before declaring the monomorph, predicting its result and ranking it — each with the
 // lexer past the call, where a tuple it closes is made (`at`, else the call at `e.at`).  A tuple or a
-// foreign self-reference closes only where the template's own types name it (loft#2546).  The
-// pairs are not carried: the port substitutes each type where it reads it (`close_open`).
+// foreign self-reference closes only where the template's own types name it (loft#2546).
 pub fn open_instance_bindings(e: el::El, g: integer, vars: vector<integer>, bounds: vector<ir::TypeT>, at: integer = -1) {
-  own = open_instances_named_by(e, g);
+  _ = closed_instances(e, g, vars, bounds, at: at);
+}
+
+// The definitions `open_instance_bindings` closes to, in creation order.
+pub fn closed_instances(e: el::El, g: integer, vars: vector<integer>, bounds: vector<ir::TypeT>, at: integer = -1) -> vector<integer> {
+  closed: vector<integer> = [];
+  own: vector<integer> = [];
+  own_known = false;
   binds: vector<TypeBinding> = [for h in vars { TypeBinding { holder: h, bound: bounds[h#index] ?? ir::TyVoid } }];
   n = len(e.b.data.definitions);
   d = 0;
   while d < n {
     if is_open_instance(e, d) {
       tuple_record = el::def(e, d).instance_of < 0;
-      if own.contains(d) || !(tuple_record || is_foreign_self_reference(e, d, g)) {
-        hit = false;
-        for a in el::def(e, d).instance_args {
-          for h in vars {
-            if type_mentions(e, a, h) {
-              hit = true;
-            }
+      hit = false;
+      for a in el::def(e, d).instance_args {
+        for h in vars {
+          if type_mentions(e, a, h) {
+            hit = true;
           }
         }
-        if hit {
+      }
+      if hit {
+        if !own_known {
+          own = open_instances_named_by(e, g);
+          own_known = true;
+        }
+        if own.contains(d) || !(tuple_record || is_foreign_self_reference(e, d, g)) {
           args = [for a in el::def(e, d).instance_args { close_open(e, a, binds) }];
           bound = if tuple_record { tuple_def(e, args, if at >= 0 { el::pos_at(e, at) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } }) } else { instance_def(e, el::def(e, d).instance_of, args) };
           if bound >= 0 && bound != d {
             binds += [TypeBinding { holder: d, bound: e.b.data.definitions[bound]!.returned[0] ?? ir::TyReference { n: bound, dep: [] } }];
+            closed += [bound];
           }
         }
       }
     }
     d += 1;
   }
+  closed
 }
 
 // The tuple shapes `t` holds, innermost first (`copy_instance_field`'s walk, reversed).

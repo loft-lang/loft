@@ -1062,7 +1062,9 @@ pub fn caprebind_keep() -> bool {
 /// `LOFT_NO_CAPREBIND_MINT=1` — `@FR-L-CapRebind`: a whole-value rebind of a captured VECTOR
 /// local that reads the local itself (`a = a + [3]`, `a = a[0..1]`) works in the local's store
 /// again, where the default first moves the local to a fresh store while a closure record
-/// holds the old one (`Parser::concat_into_a_held_store`).  The bisect step for a closure that
+/// holds the old one (`Parser::concat_into_a_held_store`); and a record literal whose plain field
+/// has a lambda that captures the local it is assigned to refills the store that lambda holds
+/// (`Parser::arm_capture_watch`).  The bisect step for a closure that
 /// sees its local's later rebind.
 #[must_use]
 pub fn caprebind_mint() -> bool {

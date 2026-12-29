@@ -13,7 +13,7 @@ use cgen::(Cx);
 use cgen_w::*;
 use cgen_types;
 use loop_shape;
-use opt_non_sentinel;
+use opt_tuple_reads;
 use cgen_fn;
 use cgen_ref;
 use cgen_tables;
@@ -22,21 +22,6 @@ use cgen_apart;
 use cgen;
 use per_file;
 use cgen_scalar;
-
-const SCALAR_GETTERS = ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum"];
-
-// Is `t` a scalar (`data::is_scalar`): a type no heap stands behind?
-fn scalar(t: ir::TypeT) -> boolean {
-  match cgen_types::base(t) {
-    TyInteger { spec: _ } => true,
-    TyBoolean => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyEnum { n: _, is_ref, dep: _ } => !is_ref,
-    _ => false,
-  }
-}
 
 // `vr_ptr_params`: the parameter positions of `d` at which a value record arrives by pointer.
 // The IR's tuples (a tuple the source writes) of three or more SCALAR members the body only
@@ -53,8 +38,7 @@ pub fn vr_ptr_params(x: Cx, d: integer) -> vector<integer> {
   body = if len(def.code) == 0 { ir::NdNull } else { def.code[0]! };
   // An `__apv` twin's call site writes its own arguments: such a function keeps every value
   // record by value.
-  apv = (cgen_apart::value_plan(x).twin_rec[d] ?? -1) >= 0;
-  if apv {
+  if (cgen_apart::value_plan(x).twin_rec[d] ?? -1) >= 0 {
     return out;
   }
   // `@FR-R-ValueRecord`'s parameters of three or more members the body only reads.
@@ -73,103 +57,23 @@ pub fn vr_ptr_params(x: Cx, d: integer) -> vector<integer> {
     shape = cgen_vr::ctype(x, tps[tpi#index + 1]!);
     a = args[tpi]!;
     link = cgen_types::base(def.variables.variables[a]!.type_def[0] ?? ir::TyVoid) is TyRefVar;
-    ro = if placed_body { !per_file::is_written_elsewhere(x.placed, d, tpi) } else { param_read_only(x.b, body, a) };
+    ro = if placed_body { !per_file::is_written_elsewhere(x.placed, d, tpi) } else { opt_tuple_reads::param_read_only(x.b, body, a) };
     if is_tuple(shape) && len(tuple_members(shape)) >= 3 && !link && ro {
       out += [tpi];
     }
   }
-  i = 0;
-  for v in def.variables.variables {
-    if !v.argument {
-      continue;
+  // The IR's tuples: read off the header for a callee placed from it (`tuple_reads`).
+  for r in opt_tuple_reads::tuple_read_params(x.b, d) {
+    if !out.contains(r) {
+      out += [r];
     }
-    wide = match cgen_types::base(v.type_def[0] ?? ir::TyVoid) {
-      TyTuple { elems } => len(elems) >= 3 && all_scalar(elems),
-      _ => false,
-    };
-    ro = if placed_body { !per_file::is_written_elsewhere(x.placed, d, i) } else { param_read_only(x.b, body, v#index) };
-    if wide && !out.contains(i) && ro {
-      out += [i];
-    }
-    i += 1;
   }
   out.sort();
   out
 }
 
-fn all_scalar(ts: vector<ir::TypeT>) -> boolean {
-  for t in ts {
-    if !scalar(t) {
-      return false;
-    }
-  }
-  true
-}
-
 fn def_name(b: ir::Bundle, d: integer) -> text {
   if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
-}
-
-fn mentions(v: ir::Node, a: integer) -> boolean {
-  hit = [false];
-  opt_non_sentinel::walk(v, fn(n: ir::Node) {
-    match n {
-      NdVar { n: x } => { if x == a { hit[0] = true; } },
-      _ => {},
-    }
-  });
-  hit[0]!
-}
-
-// `vr_param_read_only` (`param_read_only` without the lent set): does `body` only read
-// parameter `a` — never rebind it, write into it, or hand it where it may be written?
-fn param_read_only(b: ir::Bundle, body: ir::Node, a: integer) -> boolean {
-  calls: vector<ir::Node> = [];
-  ok = [true];
-  opt_non_sentinel::walk(body, fn(n: ir::Node) {
-    match n {
-      NdSet { var, inner: _ } => { if var == a { ok[0] = false; } },
-      NdTuplePut { var, idx: _, inner: _ } => { if var == a { ok[0] = false; } },
-      NdCall { def_nr: _, args: _ } => { calls += [n]; },
-      _ => {},
-    }
-  });
-  if !ok[0]! {
-    return false;
-  }
-  for c in calls {
-    match c {
-      NdCall { def_nr, args } => {
-        if def_nr < 0 || def_nr >= len(b.data.definitions) {
-          continue;
-        }
-        def = b.data.definitions[def_nr]!;
-        name = def.name;
-        for x in args {
-          i = x#index;
-          writes_into = (name.starts_with("OpSet") && i == 0) || (name == "OpCopyRecord" && i == 1);
-          if writes_into {
-            if mentions(x, a) {
-              return false;
-            }
-          } else if loop_shape::var_of(loop_shape::unspan(x)) == a {
-            read = SCALAR_GETTERS.contains(name) || name == "OpGetField" || name == "OpConvBoolFromRef" || name == "OpRefIsNull" || name == "OpFreeRef" || name == "OpFreeRefIfDistinct" || name == "OpClear" || (name == "OpCopyRecord" && i == 0);
-            if !read && !name.starts_with("Op") && i < len(def.attributes) {
-              read = match cgen_types::base(def.attributes[i]!.typedef[0] ?? ir::TyVoid) {
-                TyRefVar { inner: _ } => false,
-                _ => true,
-              };
-            }
-            if !read {
-              return false;
-            }
-          }
-        }
-      },
-      _ => {},
-    }
-  }
-  true
 }
 
 // `tuple_arg_address`: the address argument `i` (written `code`, of `shape`) goes to a callee
@@ -180,7 +84,7 @@ fn tuple_arg_address(w: W, args: vector<ir::Node>, i: integer, code: text, shape
   if v >= 0 && code == (w.names[v] ?? "") {
     named = false;
     for o in args {
-      if o#index != i && mentions(o, v) {
+      if o#index != i && opt_tuple_reads::mentions(o, v) {
         named = true;
       }
     }

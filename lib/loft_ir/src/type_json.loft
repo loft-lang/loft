@@ -1,0 +1,165 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+//! @PLN249 — a type as one line of JSON, and back: how a header's key file names a type that no
+//! declaration of its file does (`@shared`, `@vector`, `@keyed`).  The text is the one
+//! `ir_schema::type_to_json` writes: a tagged object, definition numbers as they are.
+//! Part of the store-resident IR (`@I63`).
+
+use ir;
+
+fn quoted(s: text) -> text {
+  json_string(s).to_json()
+}
+
+fn numbers(list: vector<integer>) -> text {
+  "[{[for n in list { "{n}" }].join(",")}]"
+}
+
+fn sort_keys(keys: vector<ir::SortKey>) -> text {
+  "[{[for k in keys { "{{\"name\":{quoted(k.name)},\"asc\":{k.asc}}}" }].join(",")}]"
+}
+
+fn names_text(names: vector<ir::NameRef>) -> text {
+  "[{[for n in names { quoted(n.name) }].join(",")}]"
+}
+
+fn types_text(types: vector<ir::TypeT>) -> text {
+  "[{[for t in types { to_text(t) }].join(",")}]"
+}
+
+// `kind` with nothing beside it.
+fn bare(kind: text) -> text {
+  "{{\"k\":\"{kind}\"}}"
+}
+
+// `kind` over definition `n`: `more` between the number and the dependencies.
+fn over_def(kind: text, n: integer, more: text, dep: vector<integer>) -> text {
+  "{{\"k\":\"{kind}\",\"n\":{n},{more}\"dep\":{numbers(dep)}}}"
+}
+
+pub fn to_text(t: ir::TypeT) -> text {
+  match t {
+    TyOptional { inner } => "{{\"k\":\"Optional\",\"inner\":{to_text(inner)}}}",
+    TyUnknown { n } => "{{\"k\":\"Unknown\",\"n\":{n}}}",
+    TyNull => bare("Null"),
+    TyVoid => bare("Void"),
+    TyNever => bare("Never"),
+    TyBoolean => bare("Boolean"),
+    TyFloat => bare("Float"),
+    TySingle => bare("Single"),
+    TyCharacter => bare("Character"),
+    TyKeys => bare("Keys"),
+    TyInteger { spec } => "{{\"k\":\"Integer\",\"spec\":{{\"min\":{spec.min},\"max\":{spec.max},\"not_null\":{spec.not_null},\"forced\":{spec.forced_size}}}}}",
+    TyText { dep } => "{{\"k\":\"Text\",\"dep\":{numbers(dep)}}}",
+    TyEnum { n, is_ref, dep } => over_def("Enum", n, "\"ref\":{is_ref},", dep),
+    TyReference { n, dep } => over_def("Reference", n, "", dep),
+    TyRefVar { inner } => "{{\"k\":\"RefVar\",\"t\":{to_text(inner)}}}",
+    TyVector { inner, dep } => "{{\"k\":\"Vector\",\"t\":{to_text(inner)},\"dep\":{numbers(dep)}}}",
+    TyRoutine { n } => "{{\"k\":\"Routine\",\"n\":{n}}}",
+    TyIterator { step, inner, keeps } => {
+      kept = if keeps != 0 { ",\"keeps\":{keeps}" } else { "" };
+      "{{\"k\":\"Iterator\",\"step\":{to_text(step)},\"inner\":{to_text(inner)}{kept}}}"
+    },
+    TySorted { n, keys, dep } => over_def("Sorted", n, "\"keys\":{sort_keys(keys)},", dep),
+    TyIndex { n, keys, dep } => over_def("Index", n, "\"keys\":{sort_keys(keys)},", dep),
+    TyTrie { n, key, dep } => over_def("Trie", n, "\"key\":{quoted(key)},", dep),
+    TyRadix { n, names, dep } => over_def("Radix", n, "\"names\":{names_text(names)},", dep),
+    TyHash { n, names, dep } => over_def("Hash", n, "\"names\":{names_text(names)},", dep),
+    TyFunction { args, result, dep, consts } => "{{\"k\":\"Function\",\"args\":{types_text(args)},\"result\":{to_text(result)},\"dep\":{numbers(dep)},\"consts\":{consts}}}",
+    TyRewritten { inner } => "{{\"k\":\"Rewritten\",\"t\":{to_text(inner)}}}",
+    TyTuple { elems } => "{{\"k\":\"Tuple\",\"elems\":{types_text(elems)}}}",
+  }
+}
+
+fn number(j: JsonValue, name: text) -> integer {
+  j.field(name).as_long() ?? 0
+}
+
+fn truth(j: JsonValue, name: text) -> boolean {
+  j.field(name).as_bool() ?? false
+}
+
+fn dep_of(j: JsonValue) -> vector<integer> {
+  list = j.field("dep");
+  [for i in 0..list.len() { list.item(i).as_long() ?? 0 }]
+}
+
+fn keys_of(j: JsonValue) -> vector<ir::SortKey> {
+  list = j.field("keys");
+  [for i in 0..list.len() { ir::SortKey { name: list.item(i).field("name").as_text() ?? "", asc: list.item(i).field("asc").as_bool() ?? false } }]
+}
+
+fn names_of(j: JsonValue) -> vector<ir::NameRef> {
+  list = j.field("names");
+  [for i in 0..list.len() { ir::NameRef { name: list.item(i).as_text() ?? "" } }]
+}
+
+fn types_of(j: JsonValue, name: text) -> vector<ir::TypeT> {
+  list = j.field(name);
+  [for i in 0..list.len() { type_of(list.item(i)) }]
+}
+
+// The type `to_text` wrote as `s`; `TyUnknown` for a text it did not write.
+pub fn from_text(s: text) -> ir::TypeT {
+  type_of(json_parse(s))
+}
+
+fn type_of(j: JsonValue) -> ir::TypeT {
+  kind = j.field("k").as_text() ?? "";
+  n = number(j, "n");
+  if kind == "Null" {
+    ir::TyNull
+  } else if kind == "Void" {
+    ir::TyVoid
+  } else if kind == "Never" {
+    ir::TyNever
+  } else if kind == "Boolean" {
+    ir::TyBoolean
+  } else if kind == "Float" {
+    ir::TyFloat
+  } else if kind == "Single" {
+    ir::TySingle
+  } else if kind == "Character" {
+    ir::TyCharacter
+  } else if kind == "Keys" {
+    ir::TyKeys
+  } else if kind == "Integer" {
+    s = j.field("spec");
+    ir::TyInteger { spec: ir::IntegerSpec { min: number(s, "min"), max: number(s, "max"), not_null: truth(s, "not_null"), forced_size: number(s, "forced") } }
+  } else if kind == "Text" {
+    ir::TyText { dep: dep_of(j) }
+  } else if kind == "Enum" {
+    ir::TyEnum { n: n, is_ref: truth(j, "ref"), dep: dep_of(j) }
+  } else if kind == "Reference" {
+    ir::TyReference { n: n, dep: dep_of(j) }
+  } else if kind == "RefVar" {
+    ir::TyRefVar { inner: type_of(j.field("t")) }
+  } else if kind == "Optional" {
+    ir::TyOptional { inner: type_of(j.field("inner")) }
+  } else if kind == "Vector" {
+    ir::TyVector { inner: type_of(j.field("t")), dep: dep_of(j) }
+  } else if kind == "Routine" {
+    ir::TyRoutine { n: n }
+  } else if kind == "Iterator" {
+    ir::TyIterator { step: type_of(j.field("step")), inner: type_of(j.field("inner")), keeps: if j.has_field("keeps") { number(j, "keeps") } else { 0 } }
+  } else if kind == "Sorted" {
+    ir::TySorted { n: n, keys: keys_of(j), dep: dep_of(j) }
+  } else if kind == "Index" {
+    ir::TyIndex { n: n, keys: keys_of(j), dep: dep_of(j) }
+  } else if kind == "Trie" {
+    ir::TyTrie { n: n, key: j.field("key").as_text() ?? "", dep: dep_of(j) }
+  } else if kind == "Radix" {
+    ir::TyRadix { n: n, names: names_of(j), dep: dep_of(j) }
+  } else if kind == "Hash" {
+    ir::TyHash { n: n, names: names_of(j), dep: dep_of(j) }
+  } else if kind == "Function" {
+    ir::TyFunction { args: types_of(j, "args"), result: type_of(j.field("result")), dep: dep_of(j), consts: number(j, "consts") }
+  } else if kind == "Rewritten" {
+    ir::TyRewritten { inner: type_of(j.field("t")) }
+  } else if kind == "Tuple" {
+    ir::TyTuple { elems: types_of(j, "elems") }
+  } else {
+    ir::TyUnknown { n: n }
+  }
+}

@@ -6,7 +6,8 @@
 PROGRAM_DIR holds `main.loft` and its libraries in `lib/`.  Each executable builds a copy of it per
 file; the `.hdr.keys` files are then compared as sets of lines, counted by the line's first word.
 `--lines` prints the lines that differ.  The exit code is 0 where every line is the same;
-`@build` never is between two compilers, as it names the one that wrote the header.
+`@build`, `@api` and `@components` are left out: each is a compiler's own signature or hash, read
+back by that compiler alone.
 
 PORT is the executable of `selfhost/front/loft.loft`, with LOFT_LIL_STD_STORE and LOFT_RUNTIME_DIR
 set.  An executable that writes no header is refused (VOID): nothing would be compared.
@@ -33,10 +34,13 @@ def headers(loft, program, work):
         for name in names:
             if name.endswith(".hdr.keys"):
                 with open(os.path.join(top, name), encoding="utf-8") as f:
-                    found[name] = f.read().splitlines()
+                    found[name] = [x for x in f.read().splitlines() if not x.startswith(OWN)]
     if run.returncode != 0 or not found:
         sys.exit(f"VOID: {loft} exit {run.returncode}, {len(found)} headers\n{run.stderr[-400:]}")
     return found
+
+
+OWN = ("@build ", "@api ", "@components ")
 
 
 def kind(line):

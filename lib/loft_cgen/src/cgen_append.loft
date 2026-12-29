@@ -9,6 +9,7 @@
 
 use cgen_transient;
 use ir;
+use cgen;
 use cgen::(Cx);
 use cgen_w::*;
 use cgen_fn;
@@ -110,7 +111,7 @@ pub fn append_site(x: Cx, w: W, v: ir::Node, ind: integer) -> boolean {
     return false;
   }
   site = opt_append_twin::call_site(x.b, v, w.index, w.ap_memo);
-  if site.callee < 0 {
+  if site.callee < 0 || !cgen::body_seen(x, w.index, site.callee) {
     return false;
   }
   args = site.args;

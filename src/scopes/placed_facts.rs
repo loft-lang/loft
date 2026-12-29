@@ -472,7 +472,8 @@ pub(crate) fn facts_of(cx: &mut FactCx, d: u32) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for f in FACTS {
         let answer = answer_of(cx, f, d);
-        if cx.data.parse_facts_taken {
+        // The return class is the body's as parsed, and has no other answer.
+        if cx.data.parse_facts_taken && f.name != FACT_RETURN_CLASS {
             let parsed = cx.data.parse_facts.get(&(d, f.name));
             if parsed != answer.as_ref() {
                 let p = parsed.map_or_else(|| "-".to_string(), |a| format!("={a}"));
@@ -517,6 +518,9 @@ pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores, hooks: FactHooks) 
         }
     }
     data.parse_facts = taken;
+    // The non-null answers kept while the facts were taken are about the bodies as parsed; the
+    // final facts read the final bodies.
+    data.nn_memo = crate::data::PassAny::default();
     data.parse_facts_taken = true;
     data.parse_bodies = (0..data.definitions())
         .filter(|&d| data.body_carried(d) && *data.def(d).code() != crate::data::Value::Null)

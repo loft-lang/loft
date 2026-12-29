@@ -5,6 +5,7 @@
 // Expression elaboration, part: what a body's tail reads: a local it views or owns, a keyed
 // field to copy out, a stored reference, and the parameter a place is rooted at.
 use el_ex_base::*;
+use binds;
 use ir;
 use syntax::*;
 use el;
@@ -355,7 +356,7 @@ pub fn enum_view_local_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, resu
 pub fn coalesce_bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_tp: ir::TypeT, result: ir::TypeT) -> boolean {
   ts = el_ex_deliver::tail_syntax(e, vars.body);
   coalesce = ts >= 0 && match e.p.nodes[ts] { SBin { op } => op == "??", _ => false };
-  if !coalesce || !(el_types::base(result) is TyReference) || result is TyOptional {
+  if !coalesce || heap_def(result) < 0 {
     return false;
   }
   block = match el_ir::unspan(raw_tail(code)) { NdBlock { block: nb } => nb[0].name == "ncc", _ => false };
@@ -368,6 +369,38 @@ pub fn coalesce_bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_t
     }
   }
   (e.first_pass || block) && local && !ls_views_local(e, vars, el_types::deps(body_tp)) && !reads_call_temp(e, vars, ts, body_tp)
+}
+
+// `ref_return`'s `ls` for a tail that is a call answering a record handed to it (`un(m)`): the
+// first local of this frame the call's type borrows, which the ladder judges in place of the call's
+// own buffer.  -1 for any other tail, and where the call borrows only parameters.
+pub fn call_lent_local(e: el::El, vars: el_vars::Vars, tail: ir::Node, tp: ir::TypeT) -> integer {
+  match el_ir::unspan(tail) {
+    NdCall { def_nr, args } => {
+      own = hidden_ref_arg(vars, args);
+      if own < 0 || !binds::loft_defined(e.b, def_nr) || !returns_argument_view(el::def(e, def_nr)) {
+        return -1;
+      }
+      for d in el_types::deps(tp) {
+        if d >= 0 && d < len(vars.vars) && d != own && !vars.vars[d].argument && !starts_with(el_vars::label(vars, d), "__") {
+          return d;
+        }
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// …and is that local no buffer — a view of a parameter, or a variant's record under its enum?
+// The call's whole answer is copied into the return buffer then (`Bind`, the copy leg).
+pub fn call_bind_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node, tp: ir::TypeT, result: ir::TypeT) -> boolean {
+  m = call_lent_local(e, vars, tail, tp);
+  if m < 0 {
+    return false;
+  }
+  variant = el_types::struct_enum_def(el_types::base(result)) >= 0 && el_types::base(el_vars::tp(vars, m)) is TyReference;
+  el_ex_copy::views_an_argument(vars, m) || variant
 }
 
 // `Parser::return_tail_is_join`: an `if` at the tail, through blocks.
@@ -776,7 +809,8 @@ pub fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, re
   // read twice (tag, then value) off the call — the call is named once, in a work ref minted
   // before this road's own, and the slot re-read off the name (`enum_slot_read_named`).  A
   // projection's name borrows its container: it frees nothing.
-  named = enum_slot_name(e, vars, value, enum_result && result is TyOptional);
+  slot_tail = (vars.tail_tp[0] ?? result) is TyOptional;
+  named = enum_slot_name(e, vars, value, enum_result && result is TyOptional && slot_tail);
   nbase = ir::NdNull;
   if named >= 0 {
     match el_ir::unspan(value) {
@@ -795,9 +829,6 @@ pub fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, re
   if e.first_pass {
     if unrenamed && !el_expressions::buffer_bound(e) && !enum_result {
       rename_onto(e, vars, rb, w);
-      if !e.view_renamed.contains(d) {
-        e.view_renamed += [d];
-      }
     } else {
       if !enum_result {
         el_trace::retpromo(e, vars, w, "Bind");
@@ -847,7 +878,8 @@ pub fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, re
   if copied != null && enum_result && result is TyOptional {
     match el_ir::unspan(value) {
       NdCall { def_nr: vfd, args: vfa } => {
-        if el::def(e, vfd).name == "OpGetField" && len(vfa) == 3 {
+        // (A dense field answered as `E?` is no slot: only the copy's own test stands.)
+        if el::def(e, vfd).name == "OpGetField" && len(vfa) == 3 && slot_tail {
           copied = el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [vfa[0]!, vfa[1]!]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), copied!);
         }
       },

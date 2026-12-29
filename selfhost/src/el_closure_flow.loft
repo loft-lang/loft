@@ -21,6 +21,7 @@ use el_ex_object;
 use scope_fn;
 use scope_par_writes;
 use binds;
+use own;
 use diagnostics;
 
 // `Parser::record_closure_arguments` — each argument of the call to `callee` that
@@ -141,7 +142,7 @@ pub struct KeptWalk {
 
 // A capture's write: `OpSetInt4(record, pos, FnRefDnr(v))` into a `__closure_*` record — a lambda
 // capturing the parameter, whose record keeps the closure half beside it (`@FR-L-Fn`, loft#1869).
-fn into_record(e: el::El, f: ir::Function, args: vector<ir::Node>) -> boolean {
+fn into_record(b: ir::Bundle, f: ir::Function, args: vector<ir::Node>) -> boolean {
   if len(args) != 3 || !(el_ir::unspan(args[2]!) is NdFnRefDnr) {
     return false;
   }
@@ -150,7 +151,7 @@ fn into_record(e: el::El, f: ir::Function, args: vector<ir::Node>) -> boolean {
     return false;
   }
   match el_types::base(f.variables[h]!.type_def[0] ?? ir::TyVoid) {
-    TyReference { n } => n >= 0 && n < len(e.b.data.definitions) && starts_with(el::def(e, n).name, "__closure_"),
+    TyReference { n } => n >= 0 && n < len(b.data.definitions) && starts_with(b.data.definitions[n]!.name, "__closure_"),
     _ => false
   }
 }
@@ -182,15 +183,15 @@ fn var_of_node(n: ir::Node) -> integer {
   }
 }
 
-fn walk(e: el::El, f: ir::Function, n: ir::Node, k: KeptWalk) {
+fn walk(b: ir::Bundle, f: ir::Function, n: ir::Node, k: KeptWalk) {
   match n {
-    NdSpan { inner } => walk(e, f, inner, k),
+    NdSpan { inner } => walk(b, f, inner, k),
     NdFnRefDnr { n: v } => { k.written += [v]; },
     NdYield { inner } => {
       if env_variable("LOFT_NO_YIELD_FN_REFUSE") == null {
         sources(inner, k.yields);
       }
-      walk(e, f, inner, k);
+      walk(b, f, inner, k);
     },
     NdSet { var: to, inner } => {
       s: vector<integer> = [];
@@ -200,15 +201,15 @@ fn walk(e: el::El, f: ir::Function, n: ir::Node, k: KeptWalk) {
         k.from_to += [to];
         k.from_x += [x];
       }
-      walk(e, f, inner, k);
+      walk(b, f, inner, k);
     },
     NdCall { def_nr: d, args } => {
-      if el::def(e, d).name == "OpSetInt4" && into_record(e, f, args) {
-        walk(e, f, args[0]!, k);
-        walk(e, f, args[1]!, k);
+      if b.data.definitions[d]!.name == "OpSetInt4" && into_record(b, f, args) {
+        walk(b, f, args[0]!, k);
+        walk(b, f, args[1]!, k);
         return;
       }
-      if el::def(e, d).name == "OpSetInt4" {
+      if b.data.definitions[d]!.name == "OpSetInt4" {
         mk = member_kept(f, args);
         if mk >= 0 {
           k.written += [mk];
@@ -223,27 +224,27 @@ fn walk(e: el::El, f: ir::Function, n: ir::Node, k: KeptWalk) {
         }
       }
       for c in args {
-        walk(e, f, c, k);
+        walk(b, f, c, k);
       }
     },
-    NdCallRef { args } => { for c in args { walk(e, f, c, k); } },
-    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { walk(e, f, c, k); } },
-    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { walk(e, f, c, k); } },
-    NdInsert { items } => { for c in items { walk(e, f, c, k); } },
-    NdTuple { items } => { for c in items { walk(e, f, c, k); } },
-    NdParallel { arms } => { for c in arms { walk(e, f, c, k); } },
-    NdReturn { inner } => walk(e, f, inner, k),
-    NdDrop { inner } => walk(e, f, inner, k),
-    NdTuplePut { inner } => walk(e, f, inner, k),
+    NdCallRef { args } => { for c in args { walk(b, f, c, k); } },
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { walk(b, f, c, k); } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { walk(b, f, c, k); } },
+    NdInsert { items } => { for c in items { walk(b, f, c, k); } },
+    NdTuple { items } => { for c in items { walk(b, f, c, k); } },
+    NdParallel { arms } => { for c in arms { walk(b, f, c, k); } },
+    NdReturn { inner } => walk(b, f, inner, k),
+    NdDrop { inner } => walk(b, f, inner, k),
+    NdTuplePut { inner } => walk(b, f, inner, k),
     NdIf { cond, t, f: other } => {
-      walk(e, f, cond, k);
-      walk(e, f, t, k);
-      walk(e, f, other, k);
+      walk(b, f, cond, k);
+      walk(b, f, t, k);
+      walk(b, f, other, k);
     },
     NdIter { create, next, init } => {
-      walk(e, f, create, k);
-      walk(e, f, next, k);
-      walk(e, f, init, k);
+      walk(b, f, create, k);
+      walk(b, f, next, k);
+      walk(b, f, init, k);
     },
     _ => {}
   }
@@ -289,11 +290,11 @@ fn yielded_has(ks: Keeps, f: integer, p: integer) -> boolean {
 // the call: written to a fn-ref slot as a function number alone (`FnRefDnr`), directly or through
 // a local assigned from the parameter, or YIELDED by a generator (`@FR-G-Own`, loft#2909).  Each
 // fn-typed parameter passed on as another call's argument is a forward, for the fixpoint.
-fn kept_here(e: el::El, function: integer, ks: Keeps) {
-  def = el::def(e, function);
+fn kept_here(b: ir::Bundle, function: integer, ks: Keeps) {
+  def = b.data.definitions[function]!;
   f = def.variables;
   k = KeptWalk { written: [] };
-  walk(e, f, def.code[0] ?? ir::NdNull, k);
+  walk(b, f, def.code[0] ?? ir::NdNull, k);
   seen = reach_back(k.from_to, k.from_x, k.written);
   for v in reach_back(k.from_to, k.from_x, k.yields) {
     if is_fn_param(f, v) {
@@ -323,38 +324,29 @@ fn kept_here(e: el::El, function: integer, ks: Keeps) {
   }
 }
 
-// `Parser::check_closure_keeps` — refuse every recorded closure argument whose
-// callee keeps that parameter: in its own body, or by passing it on to a callee that keeps it
-// (a fixpoint over the forwards).
-pub fn check_closure_keeps(e: el::El) {
-  check_worker_carriers(e);
-  el_given_answers::check_given_answers(e);
-  if len(e.ca_callee) == 0 {
-    return;
-  }
-  callees = e.ca_callee;
-  args = e.ca_arg;
-  ats = e.ca_at;
-  e.ca_callee = [];
-  e.ca_arg = [];
-  e.ca_at = [];
+// `closure_keeps` — which parameters each function of `queue` keeps, by itself or handed on to a
+// callee that keeps it (a fixpoint over the forwards), and which it yields.  A function placed
+// from its header (@PLN249) answers as its body did.
+fn closure_keeps(b: ir::Bundle, roots: vector<integer>) -> Keeps {
   ks = Keeps { fn_nr: [] };
-  queue: vector<integer> = [for c in callees { c }];
+  queue: vector<integer> = [for c in roots { c }];
   #ends "each callee is asked once"
   while len(queue) > 0 {
     fq = queue[len(queue) - 1]!;
-    queue = [for q in queue if q#index < len(queue) - 1 { q }];
-    if ks.fn_nr.contains(fq) || fq < 0 || fq >= len(e.b.data.definitions) {
+    queue.remove(len(queue) - 1);
+    if ks.fn_nr.contains(fq) || fq < 0 || fq >= len(b.data.definitions) {
       continue;
     }
     ks.fn_nr += [fq];
+    fact = own::placed_fact(b, fq, "keeps_closure");
+    if fact != null {
+      placed_keeps(fact!, fq, ks);
+      continue;
+    }
     start = len(ks.fw_callee);
-    kept_here(e, fq, ks);
-    i = start;
-    #ends "the forwards are a finite list"
-    while i < len(ks.fw_callee) {
+    kept_here(b, fq, ks);
+    for i in start..len(ks.fw_callee) {
       queue += [ks.fw_callee[i]!];
-      i += 1;
     }
   }
   // A parameter handed on to a callee's kept parameter is kept too.
@@ -371,6 +363,54 @@ pub fn check_closure_keeps(e: el::El) {
       }
     }
   }
+  ks
+}
+
+// The header's answer for placed function `f`: `k<p>` a kept parameter, `y<p>` a yielded one.
+fn placed_keeps(fact: text, f: integer, ks: Keeps) {
+  for t in fact.split(' ') {
+    if t.size() < 2 {
+      continue;
+    }
+    p = t[1..t.size()] as integer ?? continue;
+    if t.starts_with("k") {
+      ks.kept_fn += [f];
+      ks.kept_param += [p];
+    } else if t.starts_with("y") {
+      ks.yielded_fn += [f];
+      ks.yielded_param += [p];
+    }
+  }
+}
+
+// `closure_keeps_fact` — `closure_keeps` of function `d` as a header carries it, "" for none.
+pub fn closure_keeps_fact(b: ir::Bundle, d: integer) -> text {
+  ks = closure_keeps(b, [d]);
+  kept = [for f in ks.kept_fn if f == d { ks.kept_param[f#index]! }];
+  yielded = [for f in ks.yielded_fn if f == d { ks.yielded_param[f#index]! }];
+  kept.sort();
+  yielded.sort();
+  tokens = [for p in kept { "k{p}" }];
+  tokens += [for p in yielded { "y{p}" }];
+  tokens.join(" ")
+}
+
+// `Parser::check_closure_keeps` — refuse every recorded closure argument whose
+// callee keeps that parameter: in its own body, or by passing it on to a callee that keeps it
+// (a fixpoint over the forwards).
+pub fn check_closure_keeps(e: el::El) {
+  check_worker_carriers(e);
+  el_given_answers::check_given_answers(e);
+  if len(e.ca_callee) == 0 {
+    return;
+  }
+  callees = e.ca_callee;
+  args = e.ca_arg;
+  ats = e.ca_at;
+  e.ca_callee = [];
+  e.ca_arg = [];
+  e.ca_at = [];
+  ks = closure_keeps(e.b, callees);
   for c in callees {
     i = c#index;
     arg = args[i]!;

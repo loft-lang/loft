@@ -97,3 +97,38 @@ pub fn reaches_itself(b: ir::Bundle, st: per_file::PlacedState, d: integer) -> b
   }
   false
 }
+
+// `call_graph::reaching`: every function whose calls reach one of `targets`, those included.
+pub fn reaching(b: ir::Bundle, st: per_file::PlacedState, targets: vector<integer>) -> vector<integer> {
+  n = len(b.data.definitions);
+  callers: vector<CalledBy> = [for _ in 0..n { CalledBy { by: [] } }];
+  for d in 0..n {
+    for c in direct_callees(b, st, d) {
+      callers[c]!.by += [d];
+    }
+  }
+  seen: vector<boolean> = [for _ in 0..n { false }];
+  out: vector<integer> = [];
+  for t in targets {
+    if !(seen[t] ?? true) {
+      seen[t] = true;
+      out += [t];
+    }
+  }
+  at = 0;
+  #ends "a function joins `out` once (seen), and each round takes the next one"
+  while at < len(out) {
+    for c in callers[out[at]!]!.by {
+      if !seen[c]! {
+        seen[c] = true;
+        out += [c];
+      }
+    }
+    at += 1;
+  }
+  out
+}
+
+struct CalledBy {
+  by: vector<integer>,
+}

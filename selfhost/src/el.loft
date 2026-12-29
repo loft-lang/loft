@@ -9,6 +9,7 @@
 // needs) and the definition table (the Rust `Data`); the walk is in the `el_*` modules, one
 // subject each.
 use ir;
+use crt;
 use per_file;
 use lex::*;
 use syntax::*;
@@ -206,6 +207,15 @@ pub struct StepOver {
   pub site: integer
 }
 
+// The work refs the work-buffer promotions added to a function and the order they stand in
+// (`Function::work_refs`, `Function::work_claims`), kept from one round to the next
+// (`LOFT_RENUMBER_VARS`): by definition number, empty for one with none.  Those the body claimed
+// are not here: a stored body has none, and the added ones are ordered among themselves.
+pub struct WorkClaims {
+  pub refs: vector<integer>,
+  pub claims: vector<integer>
+}
+
 // `@FR-F-Ends` (`Parser::LoopWalk`) — a `for` over a collection, waiting for its body (`body`,
 // a syntax node) and then for every body of the program (`el_loop_walk::decide`): the function
 // `d`, where the loop's keyword stands, the walked place (`v`, `f`, `depth` as
@@ -272,7 +282,18 @@ pub struct WalkFn {
   pub group: integer,
   // where the item starts, which orders a group's members and the groups one reaches
   pub line: integer,
-  pub col: integer
+  pub col: integer,
+  // A partner of a lone job's member, in the walk from its header: it orders the walk, and is
+  // never walked.
+  pub placed: boolean = false
+}
+
+// What a placed file's header says of one of its functions (`Header::mentions`).
+pub struct PlacedMark {
+  pub d: integer,
+  pub line: integer,
+  pub col: integer,
+  pub names: text
 }
 
 // A `use` name the header sweep bound (`Walk::uses`): its own element type, so the walk's copy
@@ -514,6 +535,11 @@ pub struct LambdaFrame {
   pub frame: integer,
   // The lambda the program wrote, where `lambda` is a generic instance's copy of it; -1 = itself.
   pub of: integer = -1
+}
+
+pub struct LateSupers {
+  pub iface: integer,
+  pub names: vector<text>,
 }
 
 // `Parser::captured_own` (`@FR-B-Scope`, loft#3017): the variable lambda `lambda` captures as `name`
@@ -819,9 +845,6 @@ pub struct El {
   // The functions whose body tail the first pass could not type (a struct declared below them):
   // the second pass's body block keeps no deps for a vector answer, as Rust's does (rv6).
   pub p1_untyped_tail: vector<integer>,
-  // The functions whose return buffer the first pass renamed onto a `MaterializeView` work ref
-  // (`view_tail`) rather than a call's own buffer: a mid-body literal there keeps its work ref.
-  pub view_renamed: vector<integer>,
   // `Parser::param_copy_binds` (`@FR-R-Rebind`, U4, the bind form): `context * 65536 + p` for each
   // function whose returned local the first pass proved bound once, by a whole copy of parameter
   // `p` (`syn_param_copy_bind`).  The second pass lowers `r = p` into the buffer only for these.
@@ -834,10 +857,6 @@ pub struct El {
   // Why `literal_instance` refused a generic literal in other words than "no field names it": a field
   // that binds the variable to a second type, or a short lambda that waits for the field's type.
   pub lit_why: text,
-  // The function the second pass is reading hands one of its parameters back from a tail (a
-  // bare name in a tail or an arm): Rust's first pass gave its result that borrow, so a call of
-  // it inside its own body gives no store away (`call_gives_away_its_store`).
-  pub self_view_tail: boolean,
   // `Data::fn_fields_settled`: set as the drop cascades are made (the parse unit is finished),
   // to the number of definitions then.  A definition below it answers for what its fn fields'
   // closure records hold (`owns_droppable`'s `fn_field_record` arm); 0 before.
@@ -1049,6 +1068,7 @@ pub struct El {
   pub closure_rec: integer,
   pub closure_var: integer,
   pub step_over: vector<StepOver>,
+  pub work_claims: vector<WorkClaims>,
   // `ref_linked_tuple_locals` (`@FR-T-Ref-Rep`): each tuple local (definition, name) the first
   // pass saw handed to a `&(…)` parameter that links the `__tuple<…>` record — the second pass
   // builds it as that record.
@@ -1136,6 +1156,9 @@ pub struct El {
   pub links_moved: vector<LinkStruct> = [],
   pub par_deferred: vector<DeferredPar>,
   pub forward_bound_holders: vector<integer> = [],
+  // `Parser::iface_super_names`: the interfaces whose header names a superinterface the first pass
+  // had not read yet, and every name each header gives.
+  pub late_supers: vector<LateSupers> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
   pub lambda_frames: vector<LambdaFrame> = [],
   pub captured_own: vector<CapturedOwn> = [],
@@ -1230,6 +1253,12 @@ pub struct El {
   // library name (`reset_uses`).
   pub placed_binds: vector<PlacedBinds> = [],
   pub late_call_edges: vector<text> = [],
+  // The keyed collection types the placed files' functions hold: no body parsed here registers them
+  // (`Data::placed_keyed`).
+  pub placed_keyed: vector<ir::TypeT> = [],
+  // The element types whose vector wrapper waits for a definition of a lone member.
+  pub late_vectors: vector<ir::TypeT> = [],
+  pub placed_marks: vector<PlacedMark> = [],
   pub placed_rows: vector<PlacedRows> = [],
   pub placing_files: vector<text> = [],
   pub source_keys: vector<SourceKeys> = [],
@@ -1338,7 +1367,6 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     owed_buffer: [],
     registry: el_ask_registry::nobody(),
     p1_untyped_tail: [],
-    view_renamed: [],
     param_copy_binds: [],
     lit_unbound: -1,
     lit_why: "",
@@ -1394,6 +1422,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     closure_rec: -1,
     closure_var: -1,
     step_over: [],
+    work_claims: [],
     ref_tuple_links: [],
     pending_tuple_args: [],
     compound_params: [],
@@ -1973,6 +2002,16 @@ pub fn declares(el: El) -> boolean {
   el.first_pass && el.header_sweep != 2
 }
 
+// `Parser::walk_restart`: a walk begins with no body read but those of the placed partners.
+pub fn restart_walk(e: El) {
+  e.walk_read = [];
+  for d in e.walk_list {
+    if e.walk_fns[d]!.placed {
+      e.walk_read += [WalkRead { def: d }];
+    }
+  }
+}
+
 pub fn reset_uses(el: El) {
   el.use_names = [UseSource { name: "std", source: STD_SOURCE }];
   for u in el.preloaded_uses {
@@ -1984,7 +2023,7 @@ pub fn reset_uses(el: El) {
   el.match_subject_roots = [];
   // `Parser::walk_restart` (@PLN251 O3): every walk starts here, with no body of it read; and
   // `walk_boundary` (O4): what it finds comes after what was found before.
-  el.walk_read = [];
+  restart_walk(el);
   if el.walk_mention {
     el.walk_no += 1;
     el.diags.walk_key = el.walk_no * 4294967296;
@@ -2082,7 +2121,7 @@ pub fn note_source_file(el: El, source: integer, file: text) {
 }
 
 // A path as one space to compare in: relative to the working directory made absolute, `.` and
-// `..` steps folded (`plain_canonical`, without following links).
+// `..` steps folded and its links followed (`file_access::plain_canonical`).
 pub fn absolute(p: text) -> text {
   full = if starts_with(p, "/") { p } else { "{env_variable("PWD") ?? ""}/{p}" };
   parts: vector<text> = [];
@@ -2098,7 +2137,7 @@ pub fn absolute(p: text) -> text {
     }
     parts += [seg];
   }
-  "/{join(parts, "/")}"
+  crt::followed_path("/{join(parts, "/")}")
 }
 
 // `#package` (`@FR-F-Package`, `Data::note_package_file`).
@@ -2232,7 +2271,7 @@ pub fn is_private_import(el: El, source: integer, key: text, d: integer) -> bool
 // `Data::passes_on`: what an importer of `d`'s source receives — a `pub` definition or an
 // unresolved stub.  (A name-only type, not `pub` but named by a `pub` signature, is refused
 // where a library declares one: `name_only_types`.)
-fn passes_on(el: El, d: integer) -> boolean {
+pub fn passes_on(el: El, d: integer) -> boolean {
   def(el, d).pub_visible || def(el, d).def_type == DT_UNKNOWN || el.name_only.contains(d)
 }
 
@@ -2687,6 +2726,7 @@ pub fn add_def(el: El, name: text, position: ir::Position, def_type: integer) ->
     returned_fact: "",
     returned_const: false,
     returned_ref: false,
+    returned_ref_param: own::MAX,
     native_answer_tp: NO_TYPE,
     op_hot: false,
     op_cold: false,
@@ -2960,6 +3000,20 @@ pub fn lambda_take(el: El, root: text) -> integer {
   el.lambda_roots += [key];
   el.lambda_next += [1];
   0
+}
+
+// `Parser::lambdas_named`: how many lambdas each function of the pass has made, to go back to where a
+// literal is read a second time.
+pub fn lambda_marks(el: El) -> vector<integer> {
+  [for k in el.lambda_next { k }]
+}
+
+// `Parser::reread_literal`: a literal whose first read is given up is read again, and the lambdas in
+// it are the ones the first pass made: they take the same numbers.
+pub fn lambda_rewind(el: El, marks: vector<integer>) {
+  for k in 0..len(el.lambda_next) {
+    el.lambda_next[k] = marks[k] ?? 0;
+  }
 }
 
 // `Parser::site_file` / `source_name::name` (@PLN229): the name a call site's file argument

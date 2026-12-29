@@ -525,7 +525,7 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
           for o in bl.operators {
             el_ex_handed::view_lent_arm_owners(e, vars, o);
           }
-          bl = el_ex_instance_rewrite::fill_return_copy(e, vars, bl, el_types::without_deps(rb), yielded, true);
+          bl = el_ex_instance_rewrite::fill_return_copy(e, vars, bl, el_types::without_deps(ret), yielded, true);
         }
       } else {
         held: vector<integer> = [];

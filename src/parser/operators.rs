@@ -3802,8 +3802,12 @@ impl Parser {
         self.produced = None;
         // Where the operand starts — `e!` quotes it in the halt's message (`@FR-N-Present`).
         let operand_start = *self.lexer.peek_pos();
+        self.read_untyped_constant = false;
         let mut t = self.parse_single(var_tp, code, parent_tp);
         self.settle_operand(code);
+        // `@FR-F-Order` — `K(2)` above `const K = f;` above `fn f`: pass 1 has no type for the
+        // constant yet, and pass 2 finds the function it holds.
+        let untyped_callee = std::mem::take(&mut self.read_untyped_constant);
         // --show-types --trace: log the type after the initial
         // `parse_single` (variable, literal, parenthesised expr).
         self.record_type_trace(&t);
@@ -3820,7 +3824,9 @@ impl Parser {
             // `if c { [1,2] } else { [3,4] }[0]` is unaffected, because its type is a
             // vector, not `Void`.
             || (self.lexer.peek_token("[") && !matches!(t, Type::Void))
-            || (self.lexer.peek_token("(") && matches!(t, Type::Function(..)))
+            || (self.lexer.peek_token("(")
+                && (matches!(t, Type::Function(..))
+                    || (untyped_callee && matches!(t, Type::Unknown(_)))))
             || self.lexer.peek_token("?")
             // `@FR-N-Present` — `e!` is written against its operand; a `!` after a space
             // starts the next expression's negation.
@@ -4454,6 +4460,17 @@ impl Parser {
                         );
                     }
                     t = *ret_type;
+                } else {
+                    // Named on both passes, as the call's own temporary is.
+                    self.create_unique("__fn_ref_tmp", &t);
+                    while !self.lexer.peek_token(")") && !self.lexer.peek_token("") {
+                        self.expression(&mut Value::Null);
+                        if !self.lexer.has_token(",") {
+                            break;
+                        }
+                    }
+                    self.lexer.token(")");
+                    *code = Value::Null;
                 }
             }
             // Plan-07 phase 1, steps 1.11 + 1.12 — wrap the chained

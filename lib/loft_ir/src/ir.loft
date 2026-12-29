@@ -376,6 +376,9 @@ pub struct Definition {
   pub test_mark: boolean,
   // C23-R7 the compiler made it (`Definition::made`): the name index files it under `#made`
   pub made: boolean,
+  // @FR-B-RefType-Return the one parameter a `-> &T` answer borrows (`Definition::returned_ref_param`),
+  // which the type of a `-> &integer` answer cannot say; 65535 = not settled
+  pub returned_ref_param: integer,
 }
 
 // C23-R7 — `Definition::label`: the name when the compiler made `d`, else "": what a test of a
@@ -596,6 +599,21 @@ pub struct Bundle {
   // `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
   // the parser admitted, which the pass must find again in the lowered body.
   pub tail_self_admitted: vector<integer>,
+  // `Data::per_file`: each file's unit is built apart, so no pass reads the body of a function of
+  // another file; `Data::copied_callees` and the sources that share a package, which with it say
+  // who another file can call (`binds::callable_elsewhere`).
+  pub per_file: boolean,
+  pub copied_callees: vector<integer>,
+  pub package_sources: vector<integer>,
+  // Under `LOFT_PIN_RETURN_CLASS`, by definition number and packed as `own::pack_class` does, 0 for
+  // none: the class every ask about a function's answer is given (`Data::pinned_classes` while the
+  // scope pass runs, `Data::settled_classes` after it), and the class its body had as parsed, which
+  // its header carries (`@fact return_class`).
+  pub return_classes: vector<integer>,
+  pub parsed_classes: vector<integer>,
+  // `Data::scoped`: the scope pass has started, so a fact of a function placed from its header is
+  // read as its final body answers it (`own::placed_fact`).
+  pub scoped: boolean,
   // What the C is built into: a program of this machine, a WASI module, a page's module, which opens no
   // library and waits by giving the stack back (`cgen_page.loft`), or an ESP-IDF app (`cgen_device.loft`).
   pub target: integer,

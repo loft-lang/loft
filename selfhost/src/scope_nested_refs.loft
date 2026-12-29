@@ -13,6 +13,7 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use own;
 use scope_fn;
 use scope_reshape_refusals;
 
@@ -258,7 +259,19 @@ fn whole_written_ref_params(b: ir::Bundle) -> hash<WholeEntry[key]> {
   rows: hash<WholeEntry[key]> = [];
   edges: vector<WholeEdge> = [];
   for def in b.data.definitions {
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
+    // A function placed from its header (@PLN249 B10) writes what its header says.
+    fact = own::placed_fact(b, def#index, "whole_ref");
+    if fact != null {
+      for e in fact!.split(' ') {
+        pw = e.split(':');
+        if len(pw) == 2 {
+          p = pw[0]! as integer ?? continue;
+          _ = whole_note(rows, def#index, p, if pw[1]! == "s" { WHOLE_SWAP } else { WHOLE_INTO });
+        }
+      }
+      continue;
+    }
+    if def.def_type != 1 || len(def.code) == 0 || scope_fn::is_null(def.code[0]!) {
       continue;
     }
     collect_whole_in_node(b, def#index, def.variables, def.code[0]!, rows, edges);
@@ -275,6 +288,93 @@ fn whole_written_ref_params(b: ir::Bundle) -> hash<WholeEntry[key]> {
     }
   }
   rows
+}
+
+// `whole_ref_facts`: per function, the `&` record parameters it writes whole as a header carries
+// them, `p:i` for a write into the place and `p:s` for a swap; "" for none.
+pub fn whole_ref_facts(b: ir::Bundle) -> vector<text> {
+  rows = whole_written_ref_params(b);
+  [for def in b.data.definitions {
+    entries: vector<text> = [];
+    for a in def.attributes {
+      w = whole_get(rows, def#index, a#index);
+      if w != WHOLE_NONE {
+        entries += ["{a#index}:{if w == WHOLE_SWAP { "s" } else { "i" }}"];
+      }
+    }
+    entries.join(" ")
+  }]
+}
+
+// A parameter `q` function `d` hands on as parameter `at` of `callee`.
+struct HandOn {
+  d: integer,
+  q: integer,
+  callee: integer,
+  at: integer
+}
+
+// `swap_step`: the parameters `node` of function `d` swaps itself, into `direct`, and those it
+// hands on.
+fn swap_step(b: ir::Bundle, d: integer, f: ir::Function, node: ir::Node, direct: vector<integer>, hands_on: vector<HandOn>) {
+  u = scope_fn::unspan(node);
+  match u {
+    NdSet { var, inner } => if !is_repoint(b, inner) && !direct.contains(var) {
+      direct += [var];
+    },
+    NdCallRef { args } => for a in args {
+      q = passed_param(b, f, a);
+      if q >= 0 && value_whole(scope_fn::tp(f, q)) == WHOLE_SWAP && !direct.contains(q) {
+        direct += [q];
+      }
+    },
+    NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) {
+      for a in args {
+        q = passed_param(b, f, a);
+        if q >= 0 {
+          hands_on += [HandOn { d: d, q: q, callee: def_nr, at: a#index }];
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    swap_step(b, d, f, ch, direct, hands_on);
+  }
+}
+
+// `swap_facts`: per function, the parameters it swaps, itself or through what it hands them on
+// to, as a header carries them; "" for none.
+pub fn swap_facts(b: ir::Bundle) -> vector<text> {
+  swaps: vector<vector<integer>> = [for _ in b.data.definitions { [] }];
+  hands_on: vector<HandOn> = [];
+  for def in b.data.definitions {
+    d = def#index;
+    placed = own::placed_numbers(b, d, "swaps");
+    if placed != null {
+      swaps[d] = placed!;
+    } else if def.def_type == 1 && len(def.code) > 0 && !(scope_fn::unspan(def.code[0]!) is NdNull) {
+      direct: vector<integer> = [];
+      swap_step(b, d, def.variables, def.code[0]!, direct, hands_on);
+      swaps[d] = [for p in direct if p < len(def.attributes) { p }];
+    }
+  }
+  changed = true;
+  #ends "a round goes on only when a parameter joined, of which there are finitely many"
+  while changed {
+    changed = false;
+    for h in hands_on {
+      if h.q < len(b.data.definitions[h.d]!.attributes) && swaps[h.callee]!.contains(h.at) && !swaps[h.d]!.contains(h.q) {
+        swaps[h.d] += [h.q];
+        changed = true;
+      }
+    }
+  }
+  [for ps in swaps {
+    ordered = [for p in ps { p }];
+    ordered.sort();
+    [for p in ordered { "{p}" }].join(" ")
+  }]
 }
 
 fn is_link_local(f: ir::Function, v: integer) -> boolean {

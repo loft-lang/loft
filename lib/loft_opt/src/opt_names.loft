@@ -9,6 +9,7 @@
 // A set of definitions is a vector of marks, one per definition of the program.
 
 use ir;
+use crt;
 use type_hooks;
 use cgen_types;
 use cgen_natives;
@@ -457,7 +458,7 @@ pub fn is_stdlib(d: ir::Definition) -> boolean {
 
 // The functions a unit writes for `root` (`emit_unit_for`): every reachable function that is
 // no operator and no native the C runtime implements, the root first, the others in
-// definition order.
+// the order of their places.
 pub fn written_functions(b: ir::Bundle, root: integer) -> vector<integer> {
   written_functions_of(b, [root], [])
 }
@@ -469,8 +470,8 @@ pub fn written_functions_from(b: ir::Bundle, root: integer, extra: vector<intege
 }
 
 // The functions a unit of `roots` writes (`emit_unit_for`'s `fns`): the roots first, then every
-// function they and `extra` reach, in definition order — no operator, no native the runtime
-// implements.
+// function they and `extra` reach — no operator, no native the runtime implements; each group in
+// the order of its places (file, line, position), as Rust's `emit_unit_with` writes them.
 pub fn written_functions_of(b: ir::Bundle, roots: vector<integer>, extra: vector<integer>) -> vector<integer> {
   written_functions_of_placed(b, per_file::empty_placed_state(), roots, extra)
 }
@@ -484,13 +485,8 @@ pub fn written_functions_of_placed(b: ir::Bundle, st: per_file::PlacedState, roo
     all += [e];
   }
   reach = reachable_functions_placed(b, st, all);
-  out: vector<integer> = [];
-  for r in reach {
-    if r && roots.contains(r#index) {
-      out += [r#index];
-    }
-  }
-  // The rest by where each stands in its file (`emit_unit_with`'s sort): a definition made while
+  // The roots first, so a refusal names the function asked for before one it reaches; then both by
+  // where each stands in its file (`emit_unit_with`'s sort): a definition made while
   // a body is read is numbered in the order the bodies were read, which a read ahead from
   // another file changes; by its place in the source, a file's functions are in the same order
   // in every build the file is in (@PLN249's gate).  The name, then the number, part the
@@ -504,10 +500,14 @@ pub fn written_functions_of_placed(b: ir::Bundle, st: per_file::PlacedState, roo
   rest: vector<Placed> = [];
   for r in reach {
     d = b.data.definitions[r#index]!;
-    if !r || roots.contains(r#index) || d.def_type != FUNCTION || d.name.starts_with("Op") {
+    if !r {
       continue;
     }
-    if is_stdlib(d) && cgen_natives::native_c(d.name) != null {
+    own = roots.contains(r#index);
+    if !own && (d.def_type != FUNCTION || d.name.starts_with("Op")) {
+      continue;
+    }
+    if !own && is_stdlib(d) && cgen_natives::native_c(d.name) != null {
       continue;
     }
     p = d.position;
@@ -526,18 +526,15 @@ pub fn written_functions_of_placed(b: ir::Bundle, st: per_file::PlacedState, roo
     // A tab sorts before every byte a path or a name holds, so a file or a name that is the
     // start of another comes first, as Rust's string order puts it.
     rest += [Placed {
-      key: "{names[at]!}\t{p.line:010}\t{p.pos:010}\t{d.name}\t{r#index:010}",
+      key: "{if own { 0 } else { 1 }}\t{names[at]!}\t{p.line:010}\t{p.pos:010}\t{d.name}\t{r#index:010}",
       def: r#index
     }];
   }
   rest.sort_by(fn(k: Placed) -> text { k.key });
-  for f in rest {
-    out += [f.def];
-  }
-  out
+  [for f in rest { f.def }]
 }
 
-// A function a unit writes and where it stands: its file, line and column, then its name, then its
+// A function a unit writes and where it stands: whether a root, its file, line and column, then its name, then its
 // number (`written_functions_of`).
 struct Placed {
   key: text,
@@ -742,16 +739,25 @@ fn drive(path: text) -> integer {
   if letter && (after == '/' as integer || after == '\\' as integer) { 2 } else { 0 }
 }
 
-// The absolute path `path` with its `.` and `..` steps taken (`source_name::resolved`, which also
-// follows links), and `/` between its parts; any other path as given.
+// The absolute path `path` with its `.` and `..` steps taken and its links followed
+// (`source_name::resolved`), and `/` between its parts; any other path as given.
 fn resolved(path: text) -> text {
   n = drive(path);
   if n > 0 {
     return "{path[0..n]}{resolved(path[n..].replace("\\", "/"))}";
   }
-  if !path.starts_with("/") || path.find("/.") == null {
+  if !path.starts_with("/") {
     return path;
   }
+  crt::followed_path(if path.find("/.") == null { path } else { folded(path) })
+}
+
+// `path` from the root of the file system, a relative one read from the working directory.
+pub fn absolute(path: text) -> text {
+  if path.starts_with("/") { resolved(path) } else { folded("{directory()}/{path}") }
+}
+
+fn folded(path: text) -> text {
   parts: vector<text> = [];
   for part in path.split('/') {
     if part == ".." {
@@ -800,4 +806,29 @@ pub fn name_from(given: text, given_main: text, given_std: text) -> text {
     }
   }
   file[at + 1..file.size()]
+}
+
+pub fn clean_ident(s: text) -> text {
+  [for c in s { if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { "{c}" } else { "_" } }].join("")
+}
+
+// `Parser::upgrade_fill_name`: the function that fills field `a_nr` of struct `d_nr` with its
+// default, for a store upgrade.
+pub fn upgrade_fill_name(b: ir::Bundle, d_nr: integer, a_nr: integer) -> text {
+  def = b.data.definitions[d_nr]!;
+  "__fill_{clean_ident(def.name)}__{clean_ident(def.attributes[a_nr]!.name)}"
+}
+
+// `Parser::upgrade_fill_defs`: every upgrade fill the program holds.  Only the upgrade drain calls
+// one, and the drain is the program's, so a per-file build writes each with its struct's file.
+pub fn upgrade_fill_defs(b: ir::Bundle) -> vector<integer> {
+  names: vector<text> = [];
+  for d in b.data.definitions {
+    if d.def_type == STRUCT {
+      for a in d.attributes {
+        names += ["n_{upgrade_fill_name(b, d#index, a#index)}"];
+      }
+    }
+  }
+  [for d in b.data.definitions if d.def_type == FUNCTION && d.name.starts_with("n___fill_") && names.contains(d.name) { d#index }]
 }

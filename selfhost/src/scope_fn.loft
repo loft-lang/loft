@@ -493,7 +493,7 @@ pub fn native_writes(b: ir::Bundle, c: integer, i: integer) -> boolean {
     return false;
   }
   d = b.data.definitions[c]!;
-  if d.name.starts_with("Op") || (len(d.code) > 0 && !(d.code[0]! is NdNull)) {
+  if d.name.starts_with("Op") || !binds::native_callee(b, c) {
     return false;
   }
   at = d.attributes[i] ?? return false;

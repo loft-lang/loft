@@ -2413,6 +2413,10 @@ that variable, field or element by its own name"
 
         self.vars
             .append(&mut self.data.definitions[d_nr as usize].variables);
+        // `@FR-O-Borrow-Final`: a lambda's pass 2 starts from clean lists, as a function's does.
+        if !self.first_pass {
+            self.vars.strip_carried_deps();
+        }
         for (a_nr, a) in arguments.iter().enumerate() {
             if self.first_pass {
                 let v_nr = self.create_var(a.var_name(), &a.typedef);
@@ -2992,6 +2996,10 @@ that variable, field or element by its own name"
 
         self.vars
             .append(&mut self.data.definitions[d_nr as usize].variables);
+        // `@FR-O-Borrow-Final`: a lambda's pass 2 starts from clean lists, as a function's does.
+        if !self.first_pass {
+            self.vars.strip_carried_deps();
+        }
         for (a_nr, a) in arguments.iter().enumerate() {
             if self.first_pass {
                 let v_nr = self.create_var(a.var_name(), &a.typedef);
@@ -3369,6 +3377,7 @@ that variable, field or element by its own name"
                     Type::Enum(syn, true, _) if inline_copy => Some(*syn),
                     _ => None,
                 };
+                self.note_watched_read(v_nr, true);
                 if v_nr != u16::MAX && !inline_copy {
                     captured_var_nrs.push(v_nr);
                     *self
@@ -7687,17 +7696,33 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// Is `n` a call of a loft function given the holder of `place` — a prefix of it, `b` or
     /// `&b` for `b.ints` (`&b` lowers to `OpCreateStack(b)`)?  The callee reaches the place
     /// through it, and no read of the place stands in the caller to say so.  A call through a
-    /// function value may too ([`Self::closure_may_reach`]).
+    /// function value may too ([`Self::closure_may_reach`]), and so may one that is handed a
+    /// closure, which it can call.
     fn gives_holder_to_a_call(&self, n: &Value, place: &(u16, Vec<PlaceStep>)) -> bool {
         match n.unspan() {
             Value::Call(d, args) => {
                 !self.data.def(*d).name().starts_with("Op")
-                    && args.iter().any(|a| self.is_holder_of(a, place))
+                    && args.iter().any(|a| {
+                        self.is_holder_of(a, place)
+                            || self.is_closure_value(a) && self.closure_may_reach(place.0, true)
+                    })
             }
             Value::CallRef(_, args) => {
                 self.closure_may_reach(place.0, true)
                     || args.iter().any(|a| self.is_holder_of(a, place))
             }
+            _ => false,
+        }
+    }
+
+    /// Is `a` a function value that may carry captures: a local or parameter of a function type,
+    /// or a lambda written here with the record of what it captured?
+    fn is_closure_value(&self, a: &Value) -> bool {
+        match a.unspan() {
+            Value::Var(v) => matches!(self.vars.tp(*v).base(), Type::Function(..)),
+            Value::FnRef(_, clos, _) => *clos != u16::MAX,
+            Value::Block(b) => b.operators.last().is_some_and(|t| self.is_closure_value(t)),
+            Value::Insert(ops) => ops.last().is_some_and(|t| self.is_closure_value(t)),
             _ => false,
         }
     }
@@ -9949,7 +9974,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         // A captured link's list is read from the record in its slot, whose type the read says.
         let parent = match self.data.type_def_nr(parent_tp) {
-            u32::MAX => self.holder_type(ps.first()?)?,
+            u32::MAX => self.holder_type(&self.vars, ps.first()?)?,
             d => self.data.def(d).known_type(),
         };
         // @PLN25 single-payload: appending to a NESTED collection field of a `__nullable<S>`
@@ -11389,9 +11414,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.an_arm_answers(v, &[], &|e| match e.unspan() {
             Value::Var(x) => *x < self.vars.count() && self.vars.is_argument(*x),
             Value::Call(d, _) => {
-                crate::use_analysis::names_a_place(&self.data, *d)
-                    || (matches!(self.data.def(*d).def_type, DefType::Function)
-                        && crate::use_analysis::may_return_a_borrow(&self.data, *d))
+                !self.reads_built_store(e)
+                    && (crate::use_analysis::names_a_place(&self.data, *d)
+                        || (matches!(self.data.def(*d).def_type, DefType::Function)
+                            && crate::use_analysis::may_return_a_borrow(&self.data, *d)))
             }
             _ => false,
         })
@@ -11400,7 +11426,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// Does `test` hold for what an arm of `v` ends in?  A parser temporary a block binds and
     /// answers (`y.sub[0]!` is `{ _ncr_1 = y.sub[0]; …; _ncr_1 }`, `a ?? b` binds `__ncc_1`)
     /// stands for the value it was bound to.
-    fn an_arm_answers(
+    pub(super) fn an_arm_answers(
         &self,
         v: &Value,
         temps: &[(u16, &Value)],
@@ -11462,10 +11488,21 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                         || self.vars.promoted_from(*x) != u16::MAX)
             }
             Value::TupleGet(b, _) => *b < self.vars.count(),
-            Value::Call(d, _) => crate::use_analysis::names_a_place(&self.data, *d),
+            Value::Call(d, _) => {
+                crate::use_analysis::names_a_place(&self.data, *d) && !self.reads_built_store(e)
+            }
             // A tuple read off a record is the tuple of its members' reads.
             Value::Tuple(items) => items.iter().any(|i| self.compound_answers_place(i)),
             _ => false,
+        })
+    }
+
+    /// Does the projection `v` read out of the store a list literal, or a copy, built for
+    /// itself (`_vec_1 = OpGetField(__vdb_1, 0, …)`)?  What it answers is the value just made,
+    /// no place something else names, so a tuple member takes it as it is (`@FR-T-Cons`).
+    fn reads_built_store(&self, v: &Value) -> bool {
+        crate::use_analysis::view_source_place(&self.data, v).is_some_and(|(root, _)| {
+            root < self.vars.count() && self.vars.label(root).starts_with("__vdb_")
         })
     }
 

@@ -94,7 +94,7 @@ pub fn calls_in(b: ir::Bundle, node: ir::Node) -> vector<Site> {
 // `@FR-Fact-Kind`): a native, an unknown number and a function on a cycle have none; every answer is kept, the cycle's `none`
 // until the walk that met it answers.
 pub fn of(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
-  if !enabled() || d < 0 || d >= len(b.data.definitions) {
+  if !enabled() || d < 0 || d >= len(b.data.definitions) || opt_writes::out_of_sight(b, w, d) {
     return none();
   }
   if len(w.istate) == 0 {

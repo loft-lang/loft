@@ -784,7 +784,9 @@ fn call_mints(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean 
     if d.returned_ref {
       return false;
     }
-    if binds::loft_defined(b, fn_nr!) && (!binds::return_adopts_fresh_store(d) || (scope_fn::unspan(value) is ir::NdCall && answers_without_a_buffer(d))) {
+    // Copied by both emitters; or a named call's answer that nothing else holds: one handed over with
+    // no buffer, or a record, which the bind's own lowering adopts or copies (`holds_own_store`).
+    if binds::loft_defined(b, fn_nr!) && (!binds::return_adopts_fresh_store(d) || (scope_fn::unspan(value) is ir::NdCall && (answers_without_a_buffer(d) || own::heap_def_nr(scope_fn::base(d.returned[0] ?? ir::TyVoid)) != null))) {
       return true;
     }
   }

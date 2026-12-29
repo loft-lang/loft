@@ -444,7 +444,8 @@ fn tuple_place(e: el::El, vars: el_vars::Vars, x: Ex, subject: integer) -> Ex? {
       if len(re) == 0 || !ref_tuple_record_ok(re) {
         return null;
       }
-      td = el_types::tuple_def(e, [for m in re { el_types::without_deps(m) }], el::pos_at(e, subject));
+      // (A tuple read out of a record has its definition; one that has none lies in no place.)
+      td = el_types::tuple_def_of(e, [for m in re { el_types::without_deps(m) }]);
       rec = if td >= 0 { el_ex_link::tuple_field_record(e, el_ir::unspan(x.code), td) } else { null };
       if rec == null || place_root(e, rec!) < 0 || !el_ex_link::is_place_read_node(e, rec!) {
         return null;
@@ -1051,6 +1052,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
               ag = if ug != null && al.fcond != null { el_ir::v_if(al.fcond!, ug!, ir::NdBoolean { b: false }) } else if ug != null { ug! } else { al.fcond! };
               gb = if ug != null || len(al.binds) > 0 { el_ir::v_block(al.binds + [ag], ir::TyBoolean, "match_guard") } else { ag };
               out += [MArm { cond: el_ir::v_if(al.cond, gb, ir::NdBoolean { b: false }), code: ac_al, tp: b.tp }];
+            } else if len(al.binds) == 0 {
+              out += [MArm { cond: al.cond, code: ac_al, tp: b.tp }];
             } else {
               ai = el_ir::v_block(al.binds + [b_al], arm_own_tp(e, b), "match_arm");
               if !e.first_pass && el_types::base(b.tp) is TyReference && !(b.tp is TyOptional) {
@@ -2405,6 +2408,9 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   el_vars::set_skip_free(vars, elm, "collect_iterator_subject");
   cnt = el_vars::create_unique(vars, "stream_n", int_t);
   el_vars::set_defined(vars, cnt);
+  if e.first_pass {
+    el_ex_literal::vector_of(e, elem);
+  }
   setup: vector<ir::Node> = [];
   if !e.first_pass {
     // (The second pass names the vector's rows: a wrapper made this pass is laid out now,
@@ -2556,6 +2562,43 @@ fn repeats_the_element(e: el::El, item: integer, element: ir::TypeT, sed: intege
     _ => {}
   }
   true
+}
+
+// `build_lexeme_literal_match`: is the token `x` some variant whose `#lexeme` field equals the text
+// literal the pattern node `n` writes?  The field is read where it stands, behind its variant's
+// tag.  Null where `n` is no text literal, or no variant of `sed` marks such a field.
+pub fn lexeme_test(e: el::El, vars: el_vars::Vars, sed: integer, n: integer, x: ir::Node) -> ir::Node? {
+  lit = match e.p.nodes[n] { PLit { e: le } => if le != null && (e.p.nodes[le!] is SString) { le! } else { -1 }, _ => -1 };
+  if sed < 0 || lit < 0 {
+    return null;
+  }
+  want = el_ex_pattern::pattern_literal(e, vars, lit);
+  test: ir::Node? = null;
+  for va in el::def(e, sed).attributes {
+    vd = el::variant_of(e, sed, va.name);
+    if vd < 0 {
+      continue;
+    }
+    for a in el::def(e, vd).attributes {
+      if !e.lexeme_fields.contains("{vd}:{a.name}") || !(el_types::base(a.typedef[0] ?? ir::TyVoid) is TyText) {
+        continue;
+      }
+      if e.first_pass {
+        return ir::NdBoolean { b: true };
+      }
+      held = el_ex_base::field_get(e, vd, a#index, x);
+      if held == null {
+        continue;
+      }
+      disc = match va.value[0] ?? ir::NdNull { NdEnum { ord: o } => o, _ => 0 };
+      tag = el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [x, ir::NdInt { n: 0 }])]), ir::NdInt { n: disc }]);
+      same = el_ex_operator::builtin_op(e, vars, "==", ex(held!, a.typedef[0] ?? ir::TyVoid), want).code;
+      branch = el_ir::v_if(tag, same, ir::NdBoolean { b: false });
+      test = if test == null { branch } else { el_ir::v_if(test!, ir::NdBoolean { b: true }, branch) };
+      break;
+    }
+  }
+  test
 }
 
 pub fn lexeme_lit_pattern(e: el::El, sed: integer, el0: integer) -> integer {
@@ -3018,28 +3061,14 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     }
   }
   // Built on the first pass too: what the body answers there decides its text delivery.
-  // `@FR-P-Rest` / `@FR-B-Copy`: a vector match BOUND to a local (`r = match …`) sinks the bind
-  // into each arm — a rest capture materialised fresh and copied into a store of the local's
-  // own, a literal arm binding the local to the literal's store (`sink_bind_arms`).
+  // An untyped `[]` arm of a vector match is the vector's empty literal.
   if !e.first_pass && el_types::base(result) is TyVector && !el_types::is_unknown(el_types::base(result)) {
     vvt = el_types::without_deps(el_types::base(result));
     for a in out {
       out[a#index].code = rewrite_untyped_empty_arm(e, vars, a.code, vvt);
     }
   }
-  sink_to = vars.assign_target;
-  sunk = false;
   res_elm = match el_types::base(result) { TyVector { inner: rve } => rve, _ => elm };
-  if !e.first_pass && bind && len(vars.cursor) == 0 && el_types::base(result) is TyVector && sink_to >= 0 && !vars.vars[sink_to].argument {
-    sb = sink_bind_arms(e, vars, out, res_elm, sink_to);
-    if sb != null {
-      out = sb!.arms;
-      result = ir::TyVoid;
-      vars.sunk_tp = sb!.tp;
-      vars.sunk_bind = sink_to;
-      sunk = true;
-    }
-  }
   // (A RECORD answered at a function's tail is delivered by the tail's own materialisation
   // (`materialize_match_value`: each element binding copied into the buffer where present, a
   // `null` arm the sentinel) — `@FR-O-Buffer` / `@FR-B-View`; only a vector goes through here.)
@@ -3055,8 +3084,11 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   // (…and so do arms joined to the pointer of a tagged slot, each read through its tag above.)
   slot_joined = !el_ex_base::is_nullable_wrapper(e, result) && len([for st in slot_arms if el_ex_base::is_nullable_wrapper(e, st) { 1 }]) > 0;
   bound_record = bind && el_types::base(result) is TyReference && (!(result is TyOptional) || slot_joined);
+  // (A VECTOR match bound to a local answers its arms as they stand too: the bind writes itself
+  // into them, as into any branch's, `sink_vec_bind_into_arms`.)
+  bound_vec = bind && len(vars.cursor) == 0 && el_types::base(result) is TyVector && vars.assign_target >= 0 && !vars.vars[vars.assign_target].argument;
   bound_opt_vec = bind && el_types::base(result) is TyVector && has_null_arm;
-  if !sunk && !record_tail && !bound_record && !opt_vec_tail && !bound_opt_vec {
+  if !record_tail && !bound_record && !opt_vec_tail && !bound_vec && !bound_opt_vec {
   if !e.first_pass && len(vars.cursor) == 0 && (el_types::base(result) is TyReference || el_types::base(result) is TyVector) {
     // (Delivered arm by arm into the buffer, as Rust's `Materialize` of a match tail is — the
     // return-promotion report asks no ladder there, also where this port refuses the arms.)
@@ -3225,93 +3257,6 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
 }
 
 pub struct BufferArms { pub arms: vector<SMArm>, pub tp: ir::TypeT }
-
-// The arms of a vector match bound to local `r`, the bind sunk into each: an untyped `[]` arm is
-// the vector's empty literal (made first, as Rust's arm parse minted its store first), a literal
-// arm binds `r` to it (`r = {#Vector …}`), and an arm answering a capture it bound (a rest,
-// materialised fresh) gives `r` a store of its own and copies the capture in
-// (`OpAppendVector(r, t#1, row)`).  The match answers `r`, borrowing that store.  Null for an arm
-// of another form.
-fn sink_bind_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::TypeT, r: integer) -> BufferArms? {
-  if len(out) == 0 {
-    return null;
-  }
-  row = el_ex_vector::append_row(e, elm);
-  rows = vector_rows(e, el_types::without_deps(elm), 0, true);
-  if row < 0 || rows == null {
-    return null;
-  }
-  vt = ir::TyVector { inner: el_types::without_deps(elm), dep: [] };
-  codes: vector<ir::Node> = [];
-  for a in out {
-    c = el_ir::unspan(a.code);
-    if el_ex_literal::is_empty_literal(c) {
-      c = el_ir::unspan(el_ex_literal::empty_literal_to(e, vars, vt));
-    } else {
-      match c {
-        NdBlock { block: sbl0 } => if sbl0[0].name == "block" && len(sbl0[0].operators) == 1 && (el_ex_literal::is_empty_literal(el_ir::unspan(sbl0[0].operators[0]!)) || (el_ir::unspan(sbl0[0].operators[0]!) is NdNull)) {
-          c = el_ir::unspan(el_ex_literal::empty_literal_to(e, vars, vt));
-        },
-        _ => {}
-      }
-    }
-    codes += [c];
-  }
-  // Every arm of a carried form before anything is minted for the local.
-  for c in codes {
-    ok = match c {
-      NdBlock { block } => block[0].name == "Vector" || (block[0].name == "slice_binding" && len(block[0].operators) > 0 && ((el_ir::unspan(el_ir::last(block[0].operators)) is NdVar) || match el_ir::unspan(el_ir::last(block[0].operators)) { NdBlock { block: lvb0 } => lvb0[0].name == "Vector", _ => false })),
-      _ => false
-    };
-    if !ok {
-      return null;
-    }
-  }
-  rdb = -1;
-  rdbs: vector<integer> = [];
-  arms: vector<SMArm> = [];
-  for c in codes {
-    bl = match c { NdBlock { block } => block[0], _ => return null };
-    if bl.name == "Vector" {
-      for vdep0 in el_types::deps(bl.result[0] ?? ir::TyVoid) {
-        if !rdbs.contains(vdep0) { rdbs += [vdep0]; }
-      }
-      arms += [SMArm { guard: out[c#index]!.guard, code: el_ir::v_set(r, c) }];
-      continue;
-    }
-    last = el_ir::unspan(el_ir::last(bl.operators));
-    if match last { NdBlock { block: lvb } => lvb[0].name == "Vector", _ => false } {
-      for vdep1 in match last { NdBlock { block: lvb1 } => el_types::deps(lvb1[0].result[0] ?? ir::TyVoid), _ => [] } {
-        if !rdbs.contains(vdep1) { rdbs += [vdep1]; }
-      }
-      bl.operators[-1] = el_ir::v_set(r, last);
-      bl.result = [ir::TyVoid];
-      arms += [SMArm { guard: out[c#index]!.guard, code: ir::NdBlock { block: [bl] } }];
-      continue;
-    }
-    // loft#1840 — `@FR-B-Copy`: the local now holds a COPY of the arm's capture, a place, so a
-    // `+=` into it that nothing reads is a lost write (`lower_vec_copy_bind`'s
-    // `mark_copy_bound`, which the arm's copy stands for; a literal arm builds the local).
-    if el_ex_assign::copied_place(e, last) {
-      el_vars::mark_copy_bound(vars, r, "lower_vec_copy_bind");
-    }
-    st = el_ex_literal::literal_store(e, vars, r, rows!);
-    if rdb < 0 {
-      rdb = len(vars.vars) - 1;
-      for sv in st {
-        match sv { NdCall { def_nr: sd, args: sa } => { if el::def(e, sd).name == "OpDatabase" { rdb = match el_ir::unspan(sa[0]!) { NdVar { n: dn } => dn, _ => rdb }; } }, _ => {} }
-      }
-      // (Rust's `vector_db` for the local's store mints its element temp too, named nowhere in
-      // the code: `_elm_N` borrowing that store.)
-      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [rdb] });
-      if rdb >= 0 && !rdbs.contains(rdb) { rdbs += [rdb]; }
-    }
-    bl.operators[-1] = ir::NdInsert { items: st + [el::cl(e, "OpAppendVector", [ir::NdVar { n: r }, last, ir::NdInt { n: row }])] };
-    bl.result = [ir::TyVoid];
-    arms += [SMArm { guard: out[c#index]!.guard, code: ir::NdBlock { block: [bl] } }];
-  }
-  BufferArms { arms: arms, tp: ir::TyVector { inner: el_types::without_deps(elm), dep: rdbs } }
-}
 
 // A slice `match` at a vector function's tail whose first arm answers its rest capture, the
 // return buffer renamed onto it (the capture is the hidden parameter): every other arm's vector
@@ -3636,7 +3581,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
           if nm == "" && sed >= 0 && e.p.nodes[el0] is PName {
             pat = el0;
           } else if nm == "" && sed >= 0 && e.p.nodes[el0] is PLit {
-            pat = lexeme_lit_pattern(e, sed, el0);
+            pat = if lexeme_lit_pattern(e, sed, el0) >= 0 { el0 } else { -1 };
             if pat < 0 {
               el::refuse(e, "a cursor pattern element that is a rest, a group or a rule: {syn_kind(e, el0)}");
               return null;
@@ -3662,7 +3607,10 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
       sidx = el::cl(e, "OpAddInt", [ir::NdVar { n: base }, ir::NdInt { n: sn#index }]);
       at = if el_ex_substitute::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, sidx]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, sidx]) };
       sp = seg_pats[sn#index] ?? -1;
-      if sp >= 0 {
+      lext = if sp >= 0 { lexeme_test(e, vars, sed, sp, rooted_elem(e, elm, at, sv)) } else { null };
+      if lext != null {
+        cond = both(cond, lext!);
+      } else if sp >= 0 {
         va = el_ex_pattern::slice_variant(e, vars, sp, sed, rooted_elem(e, elm, at, sv), names);
         if va == null {
           return null;
@@ -3737,6 +3685,9 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
         xs = pattern_bind(vars, rn, ir::TyVector { inner: rt, dep: [] }, names);
         el_vars::set_defined(vars, xs);
         if e.first_pass {
+          // (`subrule_run` mints the answer and its element on this pass too.)
+          el_vars::set_defined(vars, el_vars::create_unique(vars, "rule_x", rt));
+          el_vars::set_defined(vars, el_vars::create_unique(vars, "rule_elm", ir::TyReference { n: el_ex_substitute::type_def_nr(e, rt), dep: [] }));
           base = osg;
           seg_names = [];
           seg_pats = [];
@@ -4068,11 +4019,13 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     at = slice_place_at(e, place, pos);
     lit = match e.p.nodes[pn] { PLit { e: le } => le ?? -1, _ => -1 };
     if lit >= 0 && sed >= 0 {
-      pn = lexeme_lit_pattern(e, sed, pn);
-      if pn < 0 {
+      lext = lexeme_test(e, vars, sed, pn, slice_elem(e, elm, at));
+      if lext == null {
         no_lexeme(e, np.pat, elm);
         return null;
       }
+      conds += [lext!];
+      continue;
     } else if lit >= 0 && np.name == "" {
       if !literal_fits(e, pn, elm) {
         return null;

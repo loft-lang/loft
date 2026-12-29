@@ -121,7 +121,8 @@ pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex, at: integ
     },
     _ => return x
   };
-  bare = reads_a_capture_whole(e, x.code);
+  // (A template lambda's read is stamped, `is_capture_stamp`, and is copied as an arm's is.)
+  bare = reads_a_capture_whole(e, x.code) && !is_capture_stamp(x.code);
   if !bare && (!hands_over_a_capture(e, vars, x.code) || env_variable("LOFT_NO_CAPTURE_ARM_COPY") != null) {
     return x;
   }
@@ -138,9 +139,20 @@ pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex, at: integ
   ex(code, views_the_copy(e, vars, x.tp, w, code, named))
 }
 
+// Is `n` a template lambda's read of a capture, which closes into the read in each instance?
+pub fn is_capture_stamp(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => block[0].name == "tvcapture",
+    _ => false
+  }
+}
+
 // Does a path of `n` hand over a captured record whole?  Every tail not named here has a store of
 // its own or views a place, and neither is copied by a bind.
 fn hands_over_a_capture(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  if is_capture_stamp(n) {
+    return true;
+  }
   match el_ir::unspan(n) {
     NdIf { t, f } => hands_over_a_capture(e, vars, t) || hands_over_a_capture(e, vars, f),
     NdBlock { block } => {
@@ -239,6 +251,9 @@ fn is_a_captured_cell(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 fn copy_capture_tails(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, copied: ir::TypeT, named: vector<integer>) -> ir::Node {
   if !hands_over_a_capture(e, vars, n) {
     return n;
+  }
+  if is_capture_stamp(n) {
+    return copy_into(e, n, w, copied);
   }
   match n {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: copy_capture_tails(e, vars, inner, w, copied, named) },
@@ -585,6 +600,19 @@ pub fn first_vector_bind(e: el::El, vars: el_vars::Vars, v: integer, t: ir::Type
   }
 }
 
+// `@FR-B-Copy` — the local `v` bound to a copy of the whole vector `x`.  A template lambda's
+// capture is a block until an instance closes it, and is bound as one: declared ahead of it.
+pub fn whole_vector_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
+  copied = vec_copy_bind(e, vars, v, x);
+  if !is_capture_stamp(x.code) || vars.vars[v].argument {
+    return copied;
+  }
+  if !vars.sunk_vectors.contains(v) {
+    vars.sunk_vectors += [v];
+  }
+  ex(declared_ahead(v, copied.code, false), copied.tp)
+}
+
 #long "inherited"
 pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: boolean = false, owned_field: boolean = false) -> Ex {
   elm = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
@@ -863,7 +891,7 @@ pub fn sinkable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, target: int
     // `@FR-O-Detach` — so is one that reads the local it replaces: from the second evaluation
     // the local views the buffer the call is handed, and only a bind of its own swaps that
     // buffer for another before the call clears it.
-    NdCall { def_nr } => if own::opaque_call_tail_lift() && target >= 0 && el_ir::reads_var(code, target) && el_ex_null::loft_defined(el::def(e, def_nr)) || copies_whole_vector(e, vars, code) { 1 } else { 0 },
+    NdCall { def_nr } => if own::opaque_call_tail_lift() && target >= 0 && el_ir::reads_var(code, target) && binds::loft_defined(e.b, def_nr) || copies_whole_vector(e, vars, code) { 1 } else { 0 },
     _ => if copies_whole_vector(e, vars, code) { 1 } else { 0 }
   }
 }
@@ -940,7 +968,7 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
 // bind sinks into, the local set to null ahead of it.
 pub fn is_match_block(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdBlock { block } => ((block[0].name == "match" || block[0].name == "scalar_match") && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) is NdIf) || block[0].name == "block" || (block[0].name == "ncr" && len(block[0].operators) > 0),
+    NdBlock { block } => ((block[0].name == "match" || block[0].name == "scalar_match" || block[0].name == "vector_match") && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) is NdIf) || block[0].name == "block" || (block[0].name == "ncr" && len(block[0].operators) > 0),
     _ => false
   }
 }
@@ -1533,7 +1561,7 @@ pub fn widened(e: el::El, vars: el_vars::Vars, op: text, x: Ex, v: integer) -> E
     td_c = el_ex_closure::tuple_declared(e, vars, x, want_te);
     e.nstore_what = prev_tw;
     if td_c != null {
-      return ex(td_c!, el_ex_closure::converted_tuple_type(td_c!, x, want_te));
+      return ex(el_convert::guard_null_members(e, td_c!, want_te), el_ex_closure::converted_tuple_type(td_c!, x, want_te));
     }
   }
   wc = el_convert::variable_widening(e, vars, x.code, x.tp, cur_vt);

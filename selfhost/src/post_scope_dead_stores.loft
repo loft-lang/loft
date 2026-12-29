@@ -8,6 +8,7 @@
 //   2. `report_lost_field_writes` (`@FR-B-Copy`, `@FR-F-Ret`)
 //   3. `report_writes_dead_after` (`@FR-B-Copy`)
 
+use binds;
 use ir;
 use own;
 use el;
@@ -786,6 +787,11 @@ pub fn callee_written_params(b: ir::Bundle, callee: integer, memo: &vector<Writt
   if callee < 0 || callee >= len(b.data.definitions) || visiting.contains(callee) {
     return [];
   }
+  // A function placed from its header (@PLN249) has no body here: the header says what it writes.
+  placed = own::placed_numbers(b, callee, "writes");
+  if placed != null {
+    return placed!;
+  }
   def = b.data.definitions[callee]!;
   body = def.code[0] ?? ir::NdNull;
   if el_ir::unspan(body) is NdNull {
@@ -1473,7 +1479,7 @@ fn path_call_writes(b: ir::Bundle, node: ir::Node, v: integer, wm: &vector<Writt
   w = 0;
   match u {
     NdCall { def_nr: callee, args } => {
-      if callee >= 0 && callee < len(b.data.definitions) && !starts_with(def_name(b, callee), "Op") && !(el_ir::unspan(b.data.definitions[callee]!.code[0] ?? ir::NdNull) is NdNull) {
+      if callee >= 0 && callee < len(b.data.definitions) && !starts_with(def_name(b, callee), "Op") && !binds::native_callee(b, callee) {
         cw = callee_written_params(b, callee, wm, []);
         for a in args {
           if cw.contains(a#index) && arg_roots(b, a).contains(v) {
@@ -1590,7 +1596,7 @@ fn writes_only_the_copy(b: ir::Bundle, body: ir::Node, node: ir::Node, st: PathL
   top = el_ir::unspan(node);
   outward = match top {
     NdSet { var: to, inner: rhs } => !st.group.contains(to) && match el_ir::unspan(rhs) {
-      NdCall { def_nr: d } => d >= 0 && d < len(b.data.definitions) && !starts_with(def_name(b, d), "Op") && !(el_ir::unspan(b.data.definitions[d]!.code[0] ?? ir::NdNull) is NdNull),
+      NdCall { def_nr: d } => d >= 0 && d < len(b.data.definitions) && !starts_with(def_name(b, d), "Op") && !binds::native_callee(b, d),
       _ => false
     },
     _ => false
