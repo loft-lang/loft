@@ -524,7 +524,7 @@ pub fn owner_slot_capture(b: ir::Bundle, record: integer, a: integer) -> text {
 // Does a closure record this frame builds carry an owner slot for local `v`, so `v`'s ownership
 // moves to that slot and the capture slot beside it only borrows (`@FR-L-CapOwn`, loft#2131)?
 pub fn has_owner_slot(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
-    for w in 0..scope_fn::count(f) {
+  for w in 0..scope_fn::count(f) {
     if is_record_local(f, w) {
       rec = reference_def(f, w);
       if rec >= 0 && ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") && local_slot(b, f, rec, v, "__own") >= 0 {

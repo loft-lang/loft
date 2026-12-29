@@ -3072,9 +3072,13 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   }
   match scope_fn::base(at.typedef[0] ?? ir::TyVoid) {
     // A `__cell_<T>` boxed for this closure is the record's alone, where this frame declares the
-    // binding; a nested lambda relaying it outward has none (loft#1236).
-    TyReference { n: cell } => if cell >= 0 && ir::def_label(b.data.definitions[cell]!).starts_with("__cell_") && scope_fn::var_by_own_name(f, scope_capture_builds::capture_name(b, f, record, a)) >= 0 {
-      return true;
+    // binding; a nested lambda relaying it outward has none (loft#1236), or a variable of the
+    // name that no statement of this frame assigns.
+    TyReference { n: cell } => if cell >= 0 && ir::def_label(b.data.definitions[cell]!).starts_with("__cell_") {
+      bound = scope_fn::var_by_own_name(f, scope_capture_builds::capture_name(b, f, record, a));
+      if bound >= 0 {
+        return scope_fn::has(builds.assigned, bound) || env_variable("LOFT_NO_RELAY_CAPTURE_BORROW") != null;
+      }
     },
     _ => {}
   }

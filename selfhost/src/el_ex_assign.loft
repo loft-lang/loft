@@ -1364,13 +1364,17 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       expression_node(e, vars, first)
     },
     SAssign { at, fixed, op, target, e: rhs } => {
-      el_rebind::repoint_split_bind(e, vars);
+      around = el_rebind::bind_opens(e, vars, n, match e.p.nodes[target] { SName { name: own } => own, _ => "" }, el_ex_null::node_start(e, target));
       // `parts = [] as vector<text>` where it first binds the local: the empty literal
       // declared at that type (a store of its own), as `parts: vector<text> = []` is.
       cd_name = el_ex_bind::empty_cast_bind(e, vars, n, op, target, rhs);
       if cd_name != "" {
         match e.p.nodes[rhs ?? 0] {
-          SAs { e: ce, tp: ct } => { return el_ex_bind::noted_bind(e, vars, el_ex_place::declaration(e, vars, fixed, cd_name, ct, ce)); },
+          SAs { e: ce, tp: ct } => {
+            declared = el_ex_bind::noted_bind(e, vars, el_ex_place::declaration(e, vars, fixed, cd_name, ct, ce));
+            vars.bind_at = around;
+            return declared;
+          },
           _ => {}
         }
       }
@@ -1381,6 +1385,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       first = fbt == -1 || (fbt >= 0 && !el_vars::was_defined(vars, fbt) && !vars.vars[fbt].argument);
       e.last_forward_call = "";
       ab = assignment(e, vars, at, fixed, op, target, rhs);
+      vars.bind_at = around;
       if !e.first_pass && op == "=" {
         el_vars::note_buffer_bind(vars, fbt);
       }
@@ -1414,8 +1419,9 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     },
     // (`q: &integer = a` is the link `q = &a`, annotated: `parse_assign`'s `&`-typed declaration.)
     SLet { fixed, name, amp, tfixed, tp, e: rhs } => {
-      el_rebind::repoint_split_bind(e, vars);
+      around = el_rebind::bind_opens(e, vars, n, name, e.at);
       let_bind = if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else if fixed && !amp && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_bind::const_declaration(e, vars, name, tp!, rhs!, tfixed)) } else { el_ex_bind::noted_bind(e, vars, declaration_noted(e, vars, fixed || amp, name, tp, rhs, tfixed && !amp)) };
+      vars.bind_at = around;
       if !e.first_pass {
         el_vars::note_buffer_bind(vars, el_vars::var(vars, name));
       }

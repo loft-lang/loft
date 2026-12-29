@@ -445,11 +445,11 @@ pub struct CapturedOwn {
   pub own: text
 }
 
-// `Parser::split_at`: the statement at token `tok` of definition `ctx` binds `name` to variable `nr`,
-// apart from the ended one.
+// `Parser::split_at`: the statement at syntax node `node` of definition `ctx` binds `name` to
+// variable `nr`, apart from the ended one.
 pub struct SplitAt {
   pub ctx: integer,
-  pub tok: integer,
+  pub node: integer,
   pub name: text,
   pub nr: integer
 }

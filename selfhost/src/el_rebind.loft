@@ -65,7 +65,7 @@ pub fn rebind_after_block(e: el::El, vars: el_vars::Vars, old: integer, t: ir::T
   }
   el_vars::set_name(vars, name, nv, kind);
   if e.first_pass {
-    e.split_at += [el::SplitAt { ctx: e.context, tok: e.at, name: name, nr: nv }];
+    e.split_at += [el::SplitAt { ctx: e.context, node: vars.bind_at.node, name: name, nr: nv }];
   }
   if len(vars.rebind_frames) > 0 {
     vars.rebind_frames[-1].names += [el_vars::VarName { name: name, nr: old }];
@@ -173,7 +173,7 @@ fn note_rebound(e: el::El, vars: el_vars::Vars, v: integer) {
     return;
   }
   vars.rebound = [for x in vars.rebound if x.nr != v { x }];
-  vars.rebound += [el_vars::Rebound { nr: v, tok: e.at }];
+  vars.rebound += [el_vars::Rebound { nr: v, at: vars.bind_at }];
 }
 
 // `Parser::split_rebound_names`: pass 1, before a lambda is entered, each name it may capture whose
@@ -195,9 +195,9 @@ pub fn split_rebound_names(e: el::El, vars: el_vars::Vars) {
         kept += [x];
         continue;
       }
-      nv = el_vars::add_variable(vars, "{name}#{position_number(e, x.tok)}", el_vars::tp(vars, old), kind);
+      nv = el_vars::add_variable(vars, "{name}#{position_number(e, x.at.tok)}", el_vars::tp(vars, old), kind);
       el_vars::set_name(vars, name, nv, kind);
-      e.split_at += [el::SplitAt { ctx: e.context, tok: x.tok, name: name, nr: nv }];
+      e.split_at += [el::SplitAt { ctx: e.context, node: x.at.node, name: name, nr: nv }];
       // The spelling is the ended binding's again where the block that bound it closes.
       moved = [for bi in vars.bound_in if bi.nr == old { el_vars::BoundAt { nr: nv, block: bi.block, in_loop: bi.in_loop, first_loop: bi.first_loop, first_depth: bi.first_depth } }];
       if len(moved) > 0 {
@@ -216,12 +216,21 @@ pub fn split_rebound_names(e: el::El, vars: el_vars::Vars) {
 // `Parser::repoint_split_bind`: pass 2, before a statement's target is read, the variable pass 1
 // split its bind off to takes the spelling.  Read first, the target was the ended binding's place,
 // its cell where a closure writes it, and the new binding's value went there.
-pub fn repoint_split_bind(e: el::El, vars: el_vars::Vars) {
+//
+// Answers the statement around this one.
+pub fn bind_opens(e: el::El, vars: el_vars::Vars, node: integer, name: text, tok: integer) -> el_vars::BindAt {
+  around = el_vars::BindAt { node: vars.bind_at.node, tok: vars.bind_at.tok };
+  vars.bind_at = el_vars::BindAt { node: node, tok: tok };
+  repoint_split_bind(e, vars, name);
+  around
+}
+
+fn repoint_split_bind(e: el::El, vars: el_vars::Vars, name: text) {
   if e.first_pass {
     return;
   }
   for s in e.split_at {
-    if s.ctx != e.context || s.tok != e.at {
+    if s.ctx != e.context || s.node != vars.bind_at.node || s.name != name {
       continue;
     }
     old = el_vars::program_var(vars, s.name);

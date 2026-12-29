@@ -111,10 +111,16 @@ pub struct BoundAt {
 }
 
 // The spellings a block's split bindings took over, restored when it ends.
-// `Parser::rebound_at`: the ended binding `nr` was bound again by the statement at token `tok`.
+// The statement that is binding a name: its syntax node and first token.
+pub struct BindAt {
+  pub node: integer,
+  pub tok: integer
+}
+
+// `Parser::rebound_at`: the ended binding `nr` was bound again by the statement `at`.
 pub struct Rebound {
   pub nr: integer,
-  pub tok: integer
+  pub at: BindAt
 }
 
 pub struct RebindFrame {
@@ -260,6 +266,8 @@ pub struct Vars {
   // Pass 1: the variables a closure captured, and the ended ones bound again (loft#3017).
   pub closure_took: vector<integer> = [],
   pub rebound: vector<Rebound> = [],
+  // `Parser::assign_at`.
+  pub bind_at: BindAt = BindAt { node: -1, tok: 0 },
   // `Function::names` and `made_names` (C23-R7): the variable a spelling names now, the
   // program's identifiers in one table and the compiler's labels in the other
   pub names: hash<VarName[name]>,
