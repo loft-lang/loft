@@ -62,13 +62,33 @@ fn scan_block(w: Blocks, e: el::El, f: ir::Function, n: ir::Node) {
 }
 
 fn scan_nested(w: Blocks, e: el::El, f: ir::Function, n: ir::Node, top: boolean) {
-  u = el_ir::unspan(n);
-  if !top && u is NdBlock {
+  match n {
+    NdSpan { inner } => {
+      scan_nested(w, e, f, inner, top);
+      return;
+    },
+    _ => {}
+  }
+  if !top && n is NdBlock {
     scan_block(w, e, f, n);
     return;
   }
-  for c in el_ir::children(u) {
-    scan_nested(w, e, f, c, false);
+  match n {
+    NdCall { args: kids } => for kid in kids { scan_nested(w, e, f, kid, false); },
+    NdCallRef { args: kids } => for kid in kids { scan_nested(w, e, f, kid, false); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { scan_nested(w, e, f, kid, false); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { scan_nested(w, e, f, kid, false); },
+    NdInsert { items: kids } => for kid in kids { scan_nested(w, e, f, kid, false); },
+    NdTuple { items: kids } => for kid in kids { scan_nested(w, e, f, kid, false); },
+    NdParallel { arms: kids } => for kid in kids { scan_nested(w, e, f, kid, false); },
+    NdSet { inner: sub } => { scan_nested(w, e, f, sub, false); },
+    NdReturn { inner: sub } => { scan_nested(w, e, f, sub, false); },
+    NdDrop { inner: sub } => { scan_nested(w, e, f, sub, false); },
+    NdYield { inner: sub } => { scan_nested(w, e, f, sub, false); },
+    NdTuplePut { inner: sub } => { scan_nested(w, e, f, sub, false); },
+    NdIf { cond: when, t: yes, f: no } => { scan_nested(w, e, f, when, false); scan_nested(w, e, f, yes, false); scan_nested(w, e, f, no, false); },
+    NdIter { create: made, next: walked, init: start } => { scan_nested(w, e, f, made, false); scan_nested(w, e, f, walked, false); scan_nested(w, e, f, start, false); },
+    _ => {}
   }
 }
 
@@ -98,8 +118,23 @@ fn collect(b: ir::Bundle, w: Blocks, n: ir::Node, top: boolean, out: &vector<App
     },
     _ => {}
   }
-  for c in el_ir::children(u) {
-    collect(b, w, c, false, out);
+  match u {
+    NdSpan { inner: sub } => { collect(b, w, sub, false, out); },
+    NdCall { args: kids } => for kid in kids { collect(b, w, kid, false, out); },
+    NdCallRef { args: kids } => for kid in kids { collect(b, w, kid, false, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect(b, w, kid, false, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect(b, w, kid, false, out); },
+    NdInsert { items: kids } => for kid in kids { collect(b, w, kid, false, out); },
+    NdTuple { items: kids } => for kid in kids { collect(b, w, kid, false, out); },
+    NdParallel { arms: kids } => for kid in kids { collect(b, w, kid, false, out); },
+    NdSet { inner: sub } => { collect(b, w, sub, false, out); },
+    NdReturn { inner: sub } => { collect(b, w, sub, false, out); },
+    NdDrop { inner: sub } => { collect(b, w, sub, false, out); },
+    NdYield { inner: sub } => { collect(b, w, sub, false, out); },
+    NdTuplePut { inner: sub } => { collect(b, w, sub, false, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect(b, w, when, false, out); collect(b, w, yes, false, out); collect(b, w, no, false, out); },
+    NdIter { create: made, next: walked, init: start } => { collect(b, w, made, false, out); collect(b, w, walked, false, out); collect(b, w, start, false, out); },
+    _ => {}
   }
 }
 

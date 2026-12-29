@@ -575,7 +575,7 @@ fn field_type_node(e: el::El, mods: vector<integer>) -> integer? {
         ty = tp;
       },
       SFieldMod { kind } => {
-        if kind != "const" && kind != "computed" && kind != "virtual" && kind != "init" && kind != "assert" && kind != "CHECK" {
+        if kind != "const" && kind != "computed" && kind != "virtual" && kind != "init" && kind != "assert" && kind != "CHECK" && kind != "not null" {
           return null;
         }
       },

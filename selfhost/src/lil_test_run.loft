@@ -910,6 +910,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   }
   slim = if ann.store_limit > 0 { ann.store_limit } else { env_store_limit() };
   crt::set_store_limit(slim);
+  lil_fault::watch_crashes();
   crt::enter_source_dir(anchor_dir, !b.cwd);
   crt::log_reset();
   crt::test_arm(true);
@@ -1243,6 +1244,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   slim = if ann.store_limit > 0 { ann.store_limit } else { env_store_limit() };
   crt::set_store_limit(slim);
   crt::set_env(lil_fault::SOURCE_ROOT, lil_fault::program_root(canonical_path(prog_path)));
+  lil_fault::watch_crashes();
   crt::enter_source_dir(anchor_dir, !b.cwd);
   crt::log_reset();
   strict_env = env_variable("LOFT_STRICT_STORES");
@@ -1277,7 +1279,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     }
     ran
   } else {
-    ran = fill_run::run_main(img, s);
+    ran = fill_run::run_main(b, img, s);
     if !ran || s.fault != "" {
       fill_run::release_halted_frames(b, s);
     }

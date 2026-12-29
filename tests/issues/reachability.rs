@@ -112,13 +112,13 @@ fn a_nullable_variant_into_its_enums_nullable_slot_reports_nothing() {
 struct Holder { e: Entity? }
 fn tag(e: Entity?) -> text { if e { \"any {e.n}\" } else { \"absent\" } }
 fn wider(v: i16?) -> text { if v { \"v {v}\" } else { \"v-null\" } }
-fn probe() -> text { held(Fireball { n: 4 }, null) }
-fn held(p: Fireball?, z: Fireball?) -> text {
+fn into(p: Fireball?, z: Fireball?) -> text {
   l: Entity? = p;
   h = Holder { e: p };
   s: i8? = 3;
   \"{tag(p)}|{tag(z)}|{tag(l)}|{tag(h.e)}|{wider(s)}\"
-}"
+}
+fn probe() -> text { into(Fireball { n: 4 }, null) }"
     )
     .expr("probe()")
     .result(Value::str("any 4|absent|any 4|any 4|v 3"));

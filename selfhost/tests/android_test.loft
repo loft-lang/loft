@@ -37,7 +37,9 @@ fn project(name: text, manifest: text) -> text {
   put("{dir}/outside.txt", "o");
   if manifest != "" { put("{dir}/app/loft.toml", manifest); }
   put("{dir}/ndk/sources/android/native_app_glue/android_native_app_glue.c", "");
-  script("{dir}/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang", "echo built > \"$out\"");
+  for host in ["linux-x86_64", "darwin-x86_64"] {
+    script("{dir}/ndk/toolchains/llvm/prebuilt/{host}/bin/aarch64-linux-android24-clang", "echo built > \"$out\"");
+  }
   for v in ["9.0.0", "34.0.0"] {
     script("{dir}/sdk/build-tools/{v}/aapt2", "cp \"$7\" \"$LOG.xml\"; echo base > \"$out\"");
     script("{dir}/sdk/build-tools/{v}/zipalign", "echo aligned > \"${{@: -1}}\"");

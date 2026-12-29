@@ -205,6 +205,8 @@ impl Parser {
                     return v_set(v, end.clone());
                 }
             }
+            // The answer of a call through a function value is this frame's own.
+            Value::CallRef(..) if absent => return v_set(v, end.clone()),
             Value::Var(x) if matches!(self.vars.tp(*x), Type::Optional(_)) => {}
             Value::Call(..) => {}
             _ => return self.write_value_into(to, v, end, inner),

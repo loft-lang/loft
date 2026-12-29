@@ -27,6 +27,7 @@ use lex::*;
 use syntax::*;
 use el;
 use el_vars;
+use el_rebind;
 use el_types;
 use scope_fn;
 use scope_capture_adoption;
@@ -70,6 +71,7 @@ use el_def_place_return;
 use per_file;
 use el_headers;
 use el_ex_text_return;
+use el_exposed_write;
 use el_ex_substitute;
 use abstract_alias;
 
@@ -1969,6 +1971,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
     e.b.data.definitions[e.context].code = [code];
     el_ex_assign::refuse_unmarked_foreign_return(e, vars, code, el::after_node(e, body!));
+    el_exposed_write::warn(e, vars, code);
     // The return-promotion verdicts Rust's `ref_return` takes on this body, for the route gate.
     el_retpromo::report(e, vars, code, body!, el_retpromo::body_end(e, body!), inferred: infers && e.first_pass);
     if e.first_pass {
@@ -2242,25 +2245,6 @@ pub fn c_param_count(sig: text) -> integer? {
   if s == null { null } else { len(s.params) }
 }
 
-// The local a closure record's slot `name` of type `atp` captures.  Another block may have declared
-// the name first (loft#3140): the local that is captured is one whose type the capture has.
-fn captured_of_type(vars: el_vars::Vars, name: text, atp: ir::TypeT) -> integer {
-  named = el_vars::var(vars, name);
-  if named >= 0 && vars.vars[named]!.argument {
-    return named;
-  }
-  want = match atp { TyReference { n: d } => d, _ => -1 };
-  if want >= 0 {
-    for v in 0..len(vars.vars) {
-      held = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: h } => h, _ => -1 };
-      if held == want && el_vars::written_name_of(vars, v) == name {
-        return v;
-      }
-    }
-  }
-  named
-}
-
 // `add_capture_owner_slots` (`@FR-L-CapOwn`, `@FR-O-Witness`), at a function's pass-1 body end:
 // each closure record of a lambda it made gets, beside every record capture of a LOCAL, a hidden
 // owner slot `<name>__own` of the same shared record type — what the scope pass hands the
@@ -2283,7 +2267,7 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
         continue;
       }
       atp = el_types::base(a.typedef[0] ?? ir::TyVoid);
-      v = captured_of_type(vars, a.name, atp);
+      v = el_rebind::var_by_own_name(vars, a.name);
       if atp is TyFunction && v >= 0 && vars.vars[v]!.argument && el_ex_base::attr_nr(el::def(e, rec), "{a.name}__clos") >= 0 {
         fr = el::made_nr(e, "__fn_record");
         if fr < 0 {
@@ -2332,7 +2316,7 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
       if el_ex_base::attr_nr(el::def(e, rec), base) < 0 {
         continue;
       }
-      v_nr = el_vars::var(vars, base);
+      v_nr = el_rebind::var_by_own_name(vars, base);
       if v_nr < 0 {
         continue;
       }
@@ -2385,15 +2369,7 @@ fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent:
     body_c = e.b.data.definitions[parent]!.code[0] ?? ir::NdNull;
     no_excl = env_variable("LOFT_NO_EXCLUSIVE_CAPTURERS") != null;
     second = -1;
-    scalar = el_vars::program_var(vars, sb.name);
-    if scalar < 0 {
-      // Its block has ended: the name is out of reach, the variable is not.
-      for sv in vars.vars {
-        if sv.name == sb.name {
-          scalar = sv#index;
-        }
-      }
-    }
+    scalar = el_rebind::var_by_own_name(vars, sb.name);
     for ca in capturing {
       if second >= 0 {
         break;
@@ -2407,7 +2383,8 @@ fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent:
     if second >= 0 && !record_cell {
       lam = second;
       pos = if lam >= 0 { el::def(e, lam).position } else { el::def(e, parent).position };
-      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "variable `{sb.name}` is mutated through a closure and captured by {len(capturing)} closures; sharing a mutable variable between closures is not supported — hold the shared state in a struct field instead (e.g. `state = State {{ {sb.name}: ... }}` captured by all closures)", pos.file, pos.line, pos.pos);
+      shown = scope_fn::spelled(sb.name);
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "variable `{shown}` is mutated through a closure and captured by {len(capturing)} closures; sharing a mutable variable between closures is not supported — hold the shared state in a struct field instead (e.g. `state = State {{ {shown}: ... }}` captured by all closures)", pos.file, pos.line, pos.pos);
     }
   }
 }
@@ -3245,7 +3222,7 @@ pub fn mark_width32(e: el::El, from: integer) {
 // author's name becomes an ordinary local again, which pass 2's flip boxes.
 fn withdraw_written_text_buffers(e: el::El, vars: el_vars::Vars, d: integer) {
   for sb in el::def(e, d).scalars_to_box {
-    v = el_vars::var(vars, sb.name);
+    v = el_rebind::var_by_own_name(vars, sb.name);
     if v < 0 || !(el_vars::tp(vars, v) is TyRefVar) {
       continue;
     }
