@@ -3514,6 +3514,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el::refuse(e, "a rebound parameter of a heap type: `{el_vars::name_of(vars, v)}` from {syn_kind(e, rhs!)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // A list does not go into the text or record of an ended block (`@FR-B-Scope`, loft#3410).
   if (e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension) && ended_bind >= 0 && ended_bind == v && (el_vars::was_loop_var(vars, v) || (!el_types::is_collection(el_types::base(el_vars::tp(vars, v))) && !el_types::is_unknown(el_vars::tp(vars, v)))) {
     v = el_rebind::rebind_after_block(e, vars, v, ir::TyUnknown { n: 0 }, el_ex_for::statement_end(e, at));
     ended_bind = -1;
