@@ -51,6 +51,12 @@ another function as soon as the program changed.  A number in a text is no funct
 and `#errors` says so.  A closure or a lambda has no name and its field is left out.  A store file holds the
 names too, so a program that has changed finds the same functions again (loft#3294).
 
+**A write through a link that may name lists of two structs is refused.**  After
+`l = &a.items; if c { l = &b.items; }`, with `a` and `b` of different structs and one of the lists beside a
+hash of the same records, `l += [r]` reached the hash of the wrong struct or of none.  Write inside the
+block that binds `l`, or give each list a link of its own.  Two lists of one struct, and reading through
+such a link, stay as they were (loft#3453).
+
 **A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
 `12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
 digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` still answers the nearest `float`;
@@ -1169,6 +1175,16 @@ freed (loft#3128).
 
 **A tuple local answered inside another tuple is released once.**  `m = (L { n: 3 }, 2); (m, 5)` freed the
 record of `m` twice, in a plain function and in a generic one, for a record, a list, a hash or a variant (loft#3130).
+
+**A write through a link reaches the other collections of the same records.**  With
+`struct Shop { items: vector<Item>, by_id: hash<Item[id]> }`, `l = &shop.items` kept `by_id` in step, and
+`l = &town.shops[0].items`, or any other path longer than one field, did not: `by_id` missed what `l` added
+and kept what `l` removed.  The same went for a link that a closure captured, for an element written past a
+`!`, and for a link bound to one list and then to another, where the write went by the last bind in the text
+(loft#3428, loft#3453).  `b = &shop.by_id; b = []` left the released records in `items` (loft#3468).
+
+**A write through a link to an absent hash fills it.**  With `h: hash<E[k]>?` absent in `p`, `l = &p.h; l += [e]`
+and `l[4] = e` made a hash that only `l` saw, and `p.h` stayed absent (loft#3472).
 
 **A write to a list inside an enum value keeps its index in step.**  With `Open { es: vector<E>, by_k: hash<E[k]> }`,
 `v.es[0] = e`, `v.es.remove(0)`, `v.es.insert(0, e)` and `v.es = [e]` changed the list and not the

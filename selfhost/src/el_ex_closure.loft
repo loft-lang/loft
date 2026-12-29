@@ -40,6 +40,7 @@ use el_ex_null;
 use el_ex_match;
 use el_ex_pattern;
 use el_ex_vector;
+use el_link_records;
 use el_cell;
 use el_ex_deliver;
 use el_ex_assign;
@@ -697,6 +698,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         lc.own = if lv >= 0 || loc == null { el_rebind::own_here(vars, lc.name) } else { loc!.own };
         lc.linked = if lv >= 0 { el_vars::tp(vars, lv) is TyRefVar } else { loc != null && loc!.linked };
         lc.constant = if lv >= 0 { el_types::names_callers_value(el_vars::tp(vars, lv)) && (vars.vars[lv].value_const || vars.const_view_vars.contains(lv)) } else { loc != null && loc!.constant };
+        el_link_records::note_capture(e, vars, lc, loc);
         lc.present = !lc.linked && if lv >= 0 { vars.present.contains(lv) } else { loc != null && el_ex_proof::capture_present(e, vars, loc!) };
       }
       ctx = e.context;
@@ -706,6 +708,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         e.type_vars = [];
       }
       saved_caps = e.captures;
+      saved_path = e.link_path;
+      e.link_path = saved_path + vars.block_path;
       saved_reads = e.capture_reads;
       e.capture_reads = [];
       saved_rec = e.closure_rec;
@@ -753,6 +757,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       key = el_definitions::parse_function(e, at, nm, params, ret, body, made: true, ret_const: ret_const, short_names: if short { names } else { [] }, hint: hint, short: short, ret_amp: ret_amp);
       e.lambda_self_targets = saved_targets;
       e.captures = saved_caps;
+      e.link_path = saved_path;
       e.capture_reads = saved_reads;
       e.closure_rec = saved_rec;
       e.closure_var = saved_var;
@@ -1328,6 +1333,10 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     a = attr_nr(el::def(e, rd), cslot);
     cv = el_vars::program_var(vars, c.name);
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
+    // `@FR-L-CapRef`: the slot of a link to a member of a group holds the record its path named.
+    if cv >= 0 && c.link.held >= 0 {
+      cv = c.link.held;
+    }
     // `@FR-L-CapWrite` — a relayed cell held INLINE is this record's own copy of the value at
     // the build (`box_nested_capture_attrs`), taken from the cell the enclosing record holds: a
     // shared pointer there, or that record's own copy.  Asked before the plain inline capture,
@@ -1393,7 +1402,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     if record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
       el_vars::in_use(vars, cv, true);
       ops += null_local_slot(e, vars, cv);
-      if keyed_kind(el_types::base(c.tp)) {
+      if keyed_kind(el_types::base(c.tp)) && c.link.held < 0 {
         vars.cap_slots += [el_vars::CapSlot { var: cv, clos: w, pos: field_position(e, rd, cslot) }];
       }
       // (A field a forward reference resolved to the dep-less record stores it INLINE: the
@@ -1483,6 +1492,11 @@ pub fn capture_record_at(e: el::El, n: ir::Node) -> integer {
     NdCall { def_nr: gd, args: ga } => {
       if el::def(e, gd).name != "OpGetDbRef" || len(ga) != 2 || el_ir::unspan(ga[0]!) != ir::NdVar { n: e.closure_var } {
         return -1;
+      }
+      // (The slot of a captured link holds the record its list is a field of.)
+      held = el_link_records::captured_record(e, n);
+      if held != null {
+        return match held! { TyReference { n: hn } => if el::def(e, hn).def_type == el::DT_STRUCT { hn } else { -1 }, _ => -1 };
       }
       pos = match el_ir::unspan(ga[1]!) { NdInt { n: pn } => pn, _ => -1 };
       for a in el::def(e, e.closure_rec).attributes {
