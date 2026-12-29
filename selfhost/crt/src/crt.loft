@@ -769,6 +769,12 @@ fn c_ptype_set(tp: integer, kind: integer, size: integer, elem: integer, mn: int
 #c "loft_crt_ptype_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t)"
 fn c_ptype_prefill(tp: integer, img: vector<u8>);
 #c "loft_crt_ptype_prefill" "void(int64_t, const uint8_t*, int64_t)"
+fn c_type_functions(tp: integer, nrs: vector<integer>);
+#c "loft_crt_type_functions" "void(int64_t, const int64_t*, int64_t)"
+fn c_type_function_name(tp: integer, k: integer, name: text, nlen: integer);
+#c "loft_crt_type_function_name" "void(int64_t, int64_t, const char*, int64_t)"
+fn c_ptype_owes(tp: integer);
+#c "loft_crt_ptype_owes" "void(int64_t)"
 fn c_ptype_enum(tp: integer, vt: vector<integer>, dflt: integer);
 #c "loft_crt_ptype_enum" "void(int64_t, const int64_t*, int64_t, int64_t)"
 fn c_ptype_vname(tp: integer, k: integer, name: text, nlen: integer);
@@ -781,6 +787,8 @@ fn c_pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer, g
 #c "loft_crt_pfield_group" "void(int64_t, int64_t, const int64_t*, int64_t, int64_t, int64_t, int64_t)"
 fn c_record_from_text(out: vector<integer>, text: text, len: integer, tp: integer, checked: integer) -> integer;
 #c "loft_crt_record_from_text" "int64_t(int64_t*, int64_t, const char*, int64_t, int64_t, int64_t)"
+fn c_take_parsed(out: vector<integer>) -> integer;
+#c "loft_crt_take_parsed" "int64_t(int64_t*, int64_t)"
 fn c_json_layout(v: vector<integer>);
 #c "loft_crt_json_layout" "void(const int64_t*, int64_t)"
 fn c_json_parse(out: vector<integer>, raw: text, len: integer) -> integer;
@@ -1530,6 +1538,21 @@ pub fn ptype_prefill(tp: integer, img: vector<u8>) {
   c_ptype_prefill(tp, img);
 }
 
+// The functions a text can name in a slot of type `tp` (`@FR-D-Function`), by their numbers; each
+// is named after by `type_function_name`.
+pub fn type_functions(tp: integer, nrs: vector<integer>) {
+  c_type_functions(tp, nrs);
+}
+
+pub fn type_function_name(tp: integer, k: integer, name: text) {
+  c_type_function_name(tp, k, name, name.size());
+}
+
+// The row's type can hold a field with a computed default, which a read of it owes the drain.
+pub fn ptype_owes(tp: integer) {
+  c_ptype_owes(tp);
+}
+
 // An enum row's variants: their record types, and their names by value from 1; `dflt` is the tag
 // it defaults to.
 pub fn ptype_enum(tp: integer, vt: vector<integer>, names: vector<text>, dflt: integer) {
@@ -1554,6 +1577,11 @@ pub fn pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer,
 // `t as vector<T>` / a record read from text as type `tp`: its reference in `out`.
 pub fn record_from_text(out: vector<integer>, t: text, tp: integer, checked: boolean) {
   c_record_from_text(out, t, t.size(), tp, if checked { 1 } else { 0 });
+}
+
+// The record the last read ahead of its cast made, in `out` (`Stores::take_parsed`).
+pub fn take_parsed(out: vector<integer>) {
+  c_take_parsed(out);
 }
 
 // The JsonValue tree's layout: sizes and field positions of the stdlib's JsonValue types.
@@ -3509,6 +3537,21 @@ pub fn followed_path(path: text) -> text {
   real = real_path(path);
   if real == "" { path } else { real }
 }
+
+fn c_private_temp(out: vector<u8>) -> integer;
+#c "loft_crt_private_temp" "int64_t(char*)"
+
+// This user's own directory under the temporary directory, which no other user can write in.
+pub fn private_temp() -> text {
+  buf = room(4096);
+  text_from_byte_range(buf, 0, c_private_temp(buf))
+}
+
+fn c_takes_files(path: text, plen: integer) -> integer;
+#c "loft_crt_takes_files" "int64_t(const char*, int64_t)"
+
+// May this user put a file in the directory `path`?
+pub fn takes_files(path: text) -> boolean { c_takes_files(path, path.size()) != 0 }
 
 fn c_touch(path: text, plen: integer);
 #c "loft_crt_touch" "void(const char*, int64_t)"

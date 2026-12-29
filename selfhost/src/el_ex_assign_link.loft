@@ -31,6 +31,7 @@ use el_ex_bind;
 use el_ex_into;
 use el_ex_assign;
 use el_ex_slot;
+use el_displaced_closures;
 
 fn has_child_rec_read(e: el::El, n: ir::Node) -> boolean {
   u = el_ir::unspan(n);
@@ -619,7 +620,7 @@ pub fn write_into(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) 
   kt = el::def(e, p.rd).known_type;
   bit = if (el_ir::unspan(code) is NdCall) && el_ex_link::gives_away_its_store(e, code) { 32768 } else { 0 };
   src_code = el_ex_place::staged_in(e, vars, to, code, p.rd, kt, p.v, p.bound);
-  dst_place = el_ex_place::release_displaced_closures(e, vars, to, to, p.rec_tp);
+  dst_place = el_displaced_closures::release_displaced_closures(e, vars, to, to, p.rec_tp);
   copy_op = el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }]);
   if !p.nullable {
     return copy_op;

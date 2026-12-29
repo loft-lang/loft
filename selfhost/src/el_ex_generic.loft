@@ -627,6 +627,17 @@ pub fn template_binding(e: el::El, d: integer, types: vector<ir::TypeT>) -> Bind
       bind_type_vars(e, a.typedef[0], types[a#index] ?? ir::TyUnknown { n: 0 }, b);
     }
   }
+  // `@FR-C-Var`: a list or a generic struct the signature makes of `T` holds values of the enum; a `T` on
+  // its own is what the call hands it.
+  for v in b.vars {
+    held = el_types::holds_type_var(e, el::def(e, d).returned[0] ?? ir::TyVoid, v);
+    for a in el::def(e, d).attributes {
+      held = held || el_types::holds_type_var(e, a.typedef[0] ?? ir::TyVoid, v);
+    }
+    if held {
+      b.types[v#index] = el_types::whole_element(e, b.types[v#index] ?? ir::TyVoid);
+    }
+  }
   if !b.ok || len(b.vars) == 0 { null } else { b }
 }
 

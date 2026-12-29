@@ -52,6 +52,10 @@ pub enum How {
     /// absent stays absent.  The two differ where a changed definition lets the value hold
     /// itself, or ends that.
     Child { elem: usize, was: Held, now: Held },
+    /// `@FR-D-Function` — a function value, which a store holds by its number in the program that
+    /// wrote it: for each old number, this program's of the function with that name.  A number
+    /// that is not there has no function here, and the field takes its default.
+    Function(BTreeMap<u32, u32>),
 }
 
 /// Where a layout holds a value that may be absent.
@@ -119,7 +123,8 @@ pub struct UpgradeMap {
     /// its fields from the old field of that name, or its default when the store has none.
     pub projections: BTreeMap<u16, usize>,
     /// `@FR-L-Upgrade-Null` — a field, or the elements of one, lost its `?`.  The layouts may be
-    /// equal all the same: the store is converted, not read raw.
+    /// equal all the same: the store is converted, not read raw.  The same goes for a function
+    /// whose number moved ([`How::Function`]).
     pub fills_null: bool,
 }
 
@@ -436,6 +441,9 @@ impl Deriver<'_> {
         }
         for t in &seen {
             let name = self.name(new, *t);
+            if let Some(named) = d.functions.get(t) {
+                lines.push(format!("{name}={named:?}"));
+            }
             if let Some(l) = full
                 .lines()
                 .find(|l| l.split('\t').next() == Some(name.as_str()))
@@ -596,6 +604,34 @@ impl Deriver<'_> {
         at
     }
 
+    /// Did the store hold a function here, or a number where the program has one now?
+    fn names_function(&self, old: u16, on: &LayoutNode, new: u16) -> bool {
+        self.old.functions.contains_key(&old)
+            || self.new.functions.contains_key(&new) && number_range(on).is_some()
+    }
+
+    /// `@FR-D-Function` — the slot `new` of a function value, from what the store holds in `old`.
+    fn function(&mut self, old: u16, new: u16, nn: &LayoutNode, path: &str) -> Option<How> {
+        let Some(now) = self.new.functions.get(&new) else {
+            self.refuse(
+                path,
+                format!("changes from a function to {}", kind_word(nn)),
+            );
+            return None;
+        };
+        // A store before the names, or one whose field held a number, names no function.
+        let was = self.old.functions.get(&old).map_or(&[][..], Vec::as_slice);
+        let to = was
+            .iter()
+            .filter_map(|w| {
+                let n = now.iter().find(|n| n.name == w.name)?;
+                Some((w.nr, n.nr))
+            })
+            .collect();
+        self.map.fills_null = true;
+        Some(How::Function(to))
+    }
+
     fn how(
         &mut self,
         old: u16,
@@ -666,6 +702,7 @@ impl Deriver<'_> {
             // What the reference points at is checked on the FIELD (`record`), where the
             // target is recorded; the 12 bytes themselves are re-pointed.
             (LayoutNode::Ref, LayoutNode::Ref) => Some(How::Reference),
+            _ if self.names_function(old, on, new) => self.function(old, new, nn, path),
             _ => {
                 if let (Some((olo, ohi, onull)), Some((nlo, nhi, nnull))) =
                     (number_range(on), number_range(nn))

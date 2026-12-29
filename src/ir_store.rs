@@ -729,6 +729,12 @@ fn write_db_type(stores: &mut Stores, r: &Record, t: &SchemaType) {
         e.set_field_int(stores, ds::KEY_START, i64::from(k.start));
     }
     materialize_field_groups(stores, r, ds::DBTYPE_FIELD_GROUPS, &t.field_groups);
+    let names: Vec<String> = t.functions.iter().map(|f| f.name.clone()).collect();
+    name_list(stores, r, ds::DBTYPE_FUNCTION_NAMES, &names);
+    let nrs = r.field_recvec(ds::DBTYPE_FUNCTION_NRS, ds::INT_STRIDE);
+    for f in &t.functions {
+        nrs.push(stores).set_field_int(stores, 0, i64::from(f.nr));
+    }
 }
 
 /// Write one native `database::Parts` into the already-allocated `DbParts` record.

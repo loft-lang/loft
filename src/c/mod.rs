@@ -35,10 +35,7 @@ mod tidy;
 pub(crate) mod tls;
 mod unicode;
 mod units;
-pub use link::{
-    DROP_CLOSURE, NET_DEFINE, RECIPE_OPEN as TYPE_RECIPE, TYPE_NAMED, adopt_seed_types,
-    dispatcher_code,
-};
+pub use link::{DROP_CLOSURE, NET_DEFINE, TYPE_NAMED, adopt_seed_types, dispatcher_code};
 pub use units::COPY_MARK;
 mod wide_ledger;
 
@@ -1703,8 +1700,9 @@ impl<'a> Cx<'a> {
                 u8::from(self.stores.type_holds_file(tp))
             };
             let enum_top = plain_enum_top(&t.parts);
+            let functions = function_column(&mut out, tp, t);
             let row = format!(
-                "{}, {}, {keys}, {}, {file}, {enum_top} }}",
+                "{}, {}, {keys}, {}, {file}, {enum_top}{functions} }}",
                 row.strip_suffix(" }").unwrap_or(&row),
                 u8::from(self.stores.type_owns_heap(tp)),
                 u8::from(self.stores.is_linked(tp))
@@ -2577,6 +2575,8 @@ pub(crate) fn plain_native(name: &str) -> Option<&'static str> {
         "n_store_lazy_query",
         "n_store_lazy_range",
         "n_struct_from_jsonvalue",
+        "n_store_parse_ahead",
+        "n_store_parse_ahead_json",
         "n_struct_to_json",
         "n_struct_to_json_pretty",
         "n_env_variables",
@@ -2613,6 +2613,44 @@ fn host_native_c(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The last column of the copy table's row of `tp`: the functions a text can name there, written to
+/// `out` ([`function_rows`]).  Empty for any other type.
+fn function_column(out: &mut String, tp: u16, t: &crate::database::Type) -> String {
+    if !t.is_function() {
+        return String::new();
+    }
+    let _ = writeln!(out, "{}", function_rows(tp, &t.functions));
+    format!(", loft_fns{tp}")
+}
+
+/// The functions a text can name in a slot of type `tp` (`@FR-D-Function`), as its row of the
+/// type table points at them.
+fn function_rows(tp: u16, functions: &[crate::database::NamedFunction]) -> String {
+    let mut rows: Vec<String> = functions
+        .iter()
+        .map(|f| format!("{{ {}, {} }}", f.nr, body::c_string(&f.name)))
+        .collect();
+    rows.push("{ 0, 0 }".to_string());
+    format!(
+        "static const loft_fnname loft_fns{tp}[] = {{ {} }};",
+        rows.join(", ")
+    )
+}
+
+/// Is `name` a native that reads a value from a text, a `JsonValue` or a store file, where a
+/// function is given by its name (`@FR-D-Function`)?
+fn reads_data(name: &str) -> bool {
+    matches!(
+        name,
+        "OpCastVectorFromText"
+            | "n_struct_from_jsonvalue"
+            | "n_store_parse_ahead"
+            | "n_store_parse_ahead_json"
+            | "n_swap_world"
+    ) || name.starts_with("n_store_load")
+        || is_lazy_native(name)
+}
+
 /// Does the unit reach a function whose name `pred` accepts?
 fn reachable_has(data: &Data, roots: &[u32], pred: impl Fn(&str) -> bool) -> bool {
     crate::opt::names::reachable_functions(data, roots)
@@ -2630,6 +2668,8 @@ fn json_native_c(name: &str) -> Option<&'static str> {
         // Written by the type's render function (`struct_json_native`).
         "n_struct_to_json" | "n_struct_to_json_pretty" => Some("loft_show"),
         "n_struct_from_jsonvalue" => Some("loft_struct_from_jsonvalue"),
+        "n_store_parse_ahead" => Some("loft_store_parse_ahead"),
+        "n_store_parse_ahead_json" => Some("loft_store_parse_ahead_json"),
         "n_json_null" => Some("loft_json_null"),
         "n_json_bool" => Some("loft_json_bool"),
         "n_json_number" => Some("loft_json_number"),
@@ -2838,7 +2878,20 @@ fn emit_unit_with(
             }
         }
     }
-    for d in crate::opt::names::reachable_functions(data, roots) {
+    let from_roots = crate::opt::names::reachable_functions(data, roots);
+    // A text or a store file names a function the program itself may not (`@FR-D-Function`).
+    let reads = from_roots.iter().any(|&d| reads_data(data.def(d).name()));
+    let readable = if hosted.is_none() && reads {
+        stores.functions_read()
+    } else {
+        Vec::new()
+    };
+    for &d in &readable {
+        if !all.contains(&d) {
+            all.push(d);
+        }
+    }
+    for d in from_roots {
         let cascade = data.drop_cascade_nr(data.def(d).closure_record());
         if cascade != u32::MAX && !all.contains(&cascade) {
             all.push(cascade);
@@ -2921,6 +2974,10 @@ fn emit_unit_with(
     cx.split_units.set(split);
     if split {
         link::seed_link(&cx);
+    }
+    // Each is called through the value its slot holds: an arm of its signature's dispatcher.
+    for &d in &readable {
+        cx.fn_value(d);
     }
     // @PLN249: a file placed from its header calls its package's prebuilt library from its own
     // unit, out of this one's reach; the program still opens it and builds the runtime that
@@ -3942,6 +3999,7 @@ fn unit_defines(
             n.starts_with("n_json_")
                 || n.starts_with("t_9JsonValue_")
                 || n == "n_struct_from_jsonvalue"
+                || n == "n_store_parse_ahead_json"
         })
         || (cx.show_types.borrow().iter())
             .chain(cx.parse_types.borrow().iter())
@@ -4272,7 +4330,7 @@ fn emit_program_counted(
             let callable = per_file_roots(data, main, data.def(main).source);
             // @PLN249 B9 — the function values the other units of the link name, and the
             // sidecars: nothing this build writes names one a placed file's load reads.
-            let seeded = link::seeded_functions(data);
+            let seeded = link::seeded_functions(data, stores);
             let (out, unwritten) = emit_per_file(data, stores, &[main], &callable, &seeded, shape)?;
             // One duplicate-name table for every name kept, not one per name.
             let _fn_dups = FnDupsScope::enter(data);
@@ -7139,7 +7197,7 @@ fn emit_tests_shaped(
     {
         let own = tests.first().map_or(u16::MAX, |&t| data.def(t).source);
         let callable = per_file_roots(data, u32::MAX, own);
-        let seeded: Vec<u32> = link::seeded_functions(data)
+        let seeded: Vec<u32> = link::seeded_functions(data, stores)
             .into_iter()
             .filter(|d| !tests.contains(d))
             .collect();
@@ -7165,7 +7223,7 @@ fn emit_tests_shaped(
     let mut out = format!("#define LOFT_HALT_RELEASE 1\n{unit}");
     let _ = write!(
         out,
-        "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = argc > 1 ? argv[1] : 0;\n    if (argc > 1) {{ argv[1] = argv[0]; argv++; argc--; }}\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    {}\n    cx->in_test = 1;\n",
+        "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = loft_test_named(&argc, &argv);\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    {}\n    cx->in_test = 1;\n",
         anchor(stores)
     );
     // Each test runs in a wrapper of its own, called through a `volatile` pointer that no

@@ -989,6 +989,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
         result = join_fn_arm(result, b);
         result = join_int_arm(e, vars, result, b, body ?? node);
+        result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), b);
         // `merge_dependencies` (`joined_deps`): a text result borrows what any arm's text does,
         // since every arm can deliver the match's value (loft#978).
         if el_types::base(result) is TyText && el_types::base(b.tp) is TyText {
@@ -1588,6 +1589,7 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         }
         result = join_fn_arm(result, b);
         result = join_int_arm(e, vars, result, b, body);
+        result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), b);
         if el_types::base(result) is TyVector && el_types::base(b.tp) is TyVector {
           tvj = el_types::deps(result);
           for tvx in outside_deps(e, b.code, el_types::deps(b.tp)) {
@@ -2114,6 +2116,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
         }
         result = join_fn_arm(result, b);
         result = join_int_arm(e, vars, result, b, body);
+        result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), b);
         wild = e.p.nodes[spats[0]!] is PWild;
         is_null_pat = len([for sp0 in spats if pat_is_null(e, sp0) { 1 }]) > 0;
         if guard == null && wild {
@@ -2895,6 +2898,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             }
             result = join_fn_arm(result, ab);
             result = join_int_arm(e, vars, result, ab, body);
+            result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), ab);
           }
           for anm in rev(arm_names) {
             el_vars::restore_name(vars, anm.name, anm.nr);
@@ -3033,6 +3037,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           }
           result = join_fn_arm(result, b);
           result = join_int_arm(e, vars, result, b, body);
+          result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), b);
         }
         for nm in rev(names) {
           el_vars::restore_name(vars, nm.name, nm.nr);

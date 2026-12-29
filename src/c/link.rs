@@ -15,6 +15,7 @@
 use super::{Cx, c_ident, c_name};
 use crate::data::{Data, DefType};
 use crate::database::{BASE_TYPES, NumberRange, Parts, Stores};
+use crate::per_file::{RECIPE_OPEN, from_c_ident};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -119,15 +120,7 @@ pub fn dispatcher_code(line: &str) -> Option<&str> {
 /// The seed this build was handed: the per-file build's ([`crate::per_file::seed`]), else the
 /// file `LOFT_C_LINK_SEED` names, read once.
 fn seed() -> Seed {
-    crate::per_file::seed()
-        .or_else(|| {
-            crate::env_once!(@value Option<String>, {
-                std::env::var("LOFT_C_LINK_SEED")
-                    .ok()
-                    .and_then(|p| crate::file_access::read_to_string(p.as_str()).ok())
-            })
-            .clone()
-        })
+    crate::per_file::link_seed()
         .map(|t| seed_of(&t))
         .unwrap_or_default()
 }
@@ -167,19 +160,28 @@ pub(crate) fn seeded_kept() -> Vec<String> {
 /// The functions the seed names as values, by definition number: roots of the link build, so
 /// each is declared where its dispatcher arm calls it.
 #[must_use]
-pub(crate) fn seeded_functions(data: &Data) -> Vec<u32> {
+pub(crate) fn seeded_functions(data: &Data, stores: &Stores) -> Vec<u32> {
     let s = seed();
+    // A unit that reads a value from a text or a store file reads a function by its name, and
+    // may be handed any the program has (`@FR-D-Function`).
+    let mut out = if s.parses.is_empty() && s.sidecars.is_empty() {
+        Vec::new()
+    } else {
+        stores.functions_read()
+    };
     if s.fns.is_empty() {
-        return Vec::new();
+        return out;
     }
     let by_name: HashMap<String, u32> = (0..data.definitions())
         .filter(|&d| matches!(data.def(d).def_type(), DefType::Function))
         .map(|d| (c_name(data, d), d))
         .collect();
-    s.fns
-        .iter()
-        .filter_map(|n| by_name.get(n).copied())
-        .collect()
+    for d in s.fns.iter().filter_map(|n| by_name.get(n).copied()) {
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
 }
 
 /// A sidecar a unit's load or persist names, written as either arm writes it (`store_native`):
@@ -223,7 +225,7 @@ pub(crate) fn seed_link(cx: &Cx) {
             cx.parse_number(tp);
         }
     }
-    for d in seeded_functions(cx.data) {
+    for d in seeded_functions(cx.data, cx.stores) {
         cx.fn_value(d);
     }
     if !s.sidecars.is_empty() {
@@ -257,9 +259,6 @@ pub(crate) fn seed_link(cx: &Cx) {
         }
     }
 }
-
-/// Opens the line of recipes before an extern line of a type ([`recipe_comment`]).
-pub const RECIPE_OPEN: &str = "/* @type ";
 
 /// @PLN249 — how to make type `tp` and each type it is made of, for a program that builds the
 /// file apart: a type only a file's bodies use is made by no declaration the program places
@@ -341,6 +340,7 @@ fn recipe(
         Parts::Trie(c, f) => format!("trie {} {}", part(*c, out)?, key_name(*c, *f)?),
         Parts::Byte(m, n) => format!("byte {m} {}", u8::from(*n)),
         Parts::Short(m, n) => format!("short {m} {}", u8::from(*n)),
+        Parts::Int(..) if row.is_function() => format!("function {}", c_ident(&row.name)),
         Parts::Int(m, n) => format!("int {m} {}", u8::from(*n)),
         Parts::ShortRaw(m, n) => format!("shortraw {m} {}", u8::from(*n)),
         Parts::IntRaw(m, n) => format!("intraw {m} {}", u8::from(*n)),
@@ -403,30 +403,6 @@ fn recipe_name(
         return format!("main_vector<{}>", names.ident(*c));
     }
     row.name.clone()
-}
-
-/// [`c_ident`] read back.
-fn from_c_ident(s: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut it = s.chars();
-    while let Some(ch) = it.next() {
-        if ch != '_' {
-            out.push(ch);
-            continue;
-        }
-        match it.next()? {
-            '_' => out.push('_'),
-            'u' => {
-                let hex: String = it.by_ref().take(6).collect();
-                out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
-            }
-            h => {
-                let hex: String = std::iter::once(h).chain(it.next()).collect();
-                out.push(char::from(u8::from_str_radix(&hex, 16).ok()?));
-            }
-        }
-    }
-    Some(out)
 }
 
 /// @PLN249 — make in the program's `stores` every type the link's units name that the
@@ -553,6 +529,9 @@ fn make_type(
                 stores.index(c, &key)
             }
         }
+        // Made with its names before the link unit is written (`seeded_function_types`); one that
+        // is not there has none, and the link names it.
+        "function" => return None,
         "byte" | "short" | "int" | "shortraw" | "intraw" => {
             let (m, n) = narrow(&mut words)?;
             match kind {

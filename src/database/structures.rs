@@ -184,6 +184,8 @@ pub(super) fn read_pointer(path: &[String]) -> String {
 pub(super) struct WalkErr {
     pub at: usize,
     pub path: Vec<String>,
+    /// What the value should have been, where its place alone does not say it.
+    pub why: Option<String>,
 }
 
 /// The part of a collection's `Parts` that `insert_record` dispatches on, copied out so the
@@ -240,7 +242,12 @@ impl Stores {
     /// A `field == MAX` call (creating the element record itself, which IS the enum) and any
     /// non-nullable parent are returned unchanged.  Shared by `record_new` / `record_finish` so
     /// the create + finalize halves agree on the type/offset.
-    fn nullable_field_parent(&self, data: &DbRef, parent_tp: u16, field: u16) -> (u16, DbRef) {
+    pub(super) fn nullable_field_parent(
+        &self,
+        data: &DbRef,
+        parent_tp: u16,
+        field: u16,
+    ) -> (u16, DbRef) {
         if field != u16::MAX {
             let owner = self.key_owner(parent_tp);
             if owner != parent_tp {
@@ -3335,9 +3342,11 @@ impl Stores {
         let slot = self.field_ref(to, rec_tp, field);
         self.set_default_value(tp, &slot);
         let list = self.read_slot;
+        let staged = self.stages(content);
         let mut idx = 0usize;
         while let Some(value_at) = next {
-            let res = self.record_new(to, rec_tp, field);
+            let res = self.new_entry(staged, to, rec_tp, field);
+            let owed = self.owed_mark();
             self.read_slot = list.element();
             let seen = failed.len();
             // `@FR-F-Read-Ref` — an element's position is its segment of the path.
@@ -3359,8 +3368,10 @@ impl Stores {
             if misfit {
                 self.read_slot = list.element();
                 self.write_absent_element(content, &res);
+                self.owed_back(owed);
+                self.owe_whole(content, &res);
             }
-            self.record_finish(to, &res, rec_tp, field);
+            self.finish_entry(staged, to, &res, rec_tp, field);
             next = rd.next_item(start)?;
             idx += 1;
         }
@@ -3384,8 +3395,9 @@ impl Stores {
     ) -> Result<(), crate::json::Fault> {
         let (start, mut more) = rd.open_object();
         if self.unfilled_record(rec_tp, field) {
-            self.write_absent_fields(tp, to, 0, &[]);
+            self.write_absent_fields(tp, to, 0, &[], false);
         }
+        let mut owed_by = Vec::new();
         let fld = if to.rec == 0 { 0 } else { to.pos };
         let rec = if to.rec == 0 {
             let size = self.types[tp as usize].size;
@@ -3456,6 +3468,7 @@ impl Stores {
                     *to
                 };
                 let seen = failed.len();
+                let owed = self.owed_mark();
                 let around = self.read_slot;
                 self.read_slot = ReadSlot::of(&self.record_fields(tp)[f_nr as usize]);
                 let r = self.read_into(rd, failed, value_at, f_content, tp, f_nr, &target, key_at);
@@ -3470,9 +3483,12 @@ impl Stores {
                     e.path.insert(0, name.clone());
                 }
                 // A misfit stays absent: the default pass writes it.
-                if !misfit {
+                if misfit {
+                    self.owed_back(owed);
+                } else {
                     note_found(&mut found, &mut found_more, f_nr);
                 }
+                self.owed_member(&mut owed_by, f_nr, owed);
             } else {
                 rd.parse_value(value_at)?;
             }
@@ -3484,7 +3500,7 @@ impl Stores {
             rec,
             pos: fld,
         };
-        self.write_absent_fields(tp, &base, found, &found_more);
+        self.write_absent_fields(tp, &base, found, &found_more, true);
         Ok(())
     }
 
@@ -3592,6 +3608,7 @@ impl Stores {
             };
             if let Some(why) = misfit {
                 failed.push(WalkErr {
+                    why: None,
                     at: 0,
                     path: vec![format!("$ref \"{ptr}\" {why}")],
                 });
@@ -3656,6 +3673,7 @@ impl Stores {
             }
         } else {
             failed.push(WalkErr {
+                why: None,
                 at: key_at,
                 path: vec![name],
             });
@@ -3710,12 +3728,14 @@ impl Stores {
         // default is the FIELD's question, not the type's, and
         // [`Self::write_absent_value`] is where that question is answered.
         let mismatch = || WalkErr {
+            why: None,
             at,
             path: Vec::new(),
         };
         if matches!(parsed, crate::json::Parsed::Null) {
             let misfit = self.parse_checked && self.is_strict_enum_field(tp, rec_tp, field);
             self.write_absent_at(tp, rec_tp, field, to);
+            self.owe_absent_at(tp, rec_tp, field, to);
             return if misfit { Err(mismatch()) } else { Ok(()) };
         }
         // `@FR-D-Json` — a `JsonValue` holds whatever JSON stands there; a tag of its own
@@ -3760,8 +3780,10 @@ impl Stores {
                     self.set_default_value(tp, &slot);
                 }
                 let list = self.read_slot;
+                let staged = self.stages(c);
                 for (idx, item) in items.iter().enumerate() {
-                    let res = self.record_new(to, rec_tp, field);
+                    let res = self.new_entry(staged, to, rec_tp, field);
+                    let owed = self.owed_mark();
                     self.read_slot = list.element();
                     if let Some(r) = self.read_refs.as_mut() {
                         r.path.push(idx.to_string())
@@ -3773,11 +3795,13 @@ impl Stores {
                         failed.push(e);
                         self.read_slot = list.element();
                         self.write_absent_element(c, &res);
+                        self.owed_back(owed);
+                        self.owe_whole(c, &res);
                     }
                     for e in &mut failed[seen..] {
                         e.path.insert(0, format!("[{idx}]"));
                     }
-                    self.record_finish(to, &res, rec_tp, field);
+                    self.finish_entry(staged, to, &res, rec_tp, field);
                 }
                 self.read_slot = list;
                 Ok(())
@@ -3795,7 +3819,7 @@ impl Stores {
                 if matches!(body, crate::json::Parsed::Object(_))
                     && self.unfilled_record(rec_tp, field)
                 {
-                    self.write_absent_fields(tp, to, 0, &[]);
+                    self.write_absent_fields(tp, to, 0, &[], false);
                 }
                 self.walk_parsed_struct(body, tp, to, &object, failed, at)
             }
@@ -3895,7 +3919,7 @@ impl Stores {
                 // first: a tag alone (`Circle`) answers what `Circle{}` answers, and a
                 // payload that stops at a member leaves the rest absent.
                 if enum_tp != u16::MAX && self.types[enum_tp as usize].size > 1 {
-                    self.write_absent_fields(enum_tp, to, 0, &[]);
+                    self.write_absent_fields(enum_tp, to, 0, &[], payload.is_none());
                     if let Some(body) = payload {
                         return self.walk_parsed_into(body, enum_tp, rec_tp, field, to, failed, at);
                     }
@@ -3909,6 +3933,13 @@ impl Stores {
             | Parts::ShortRaw(_, _)
             | Parts::Int(_, _)
             | Parts::IntRaw(_, _) => {
+                if self.types[tp as usize].is_function() {
+                    return self.read_function(parsed, tp, to).map_err(|why| WalkErr {
+                        at,
+                        path: Vec::new(),
+                        why: Some(why),
+                    });
+                }
                 let Some(n) = parsed.as_whole().filter(|n| self.number_fits(tp, *n)) else {
                     return Err(mismatch());
                 };
@@ -3930,6 +3961,37 @@ impl Stores {
             // P213: a closure record's child — same JSON restriction as DbRef.
             Parts::ChildRec(_) => Err(mismatch()),
         }
+    }
+
+    /// `@FR-D-Function` — the slot `to` of a function value of type `tp` takes the function the
+    /// text names in full.  Nothing else is one: the answer says what the text should name.
+    fn read_function(
+        &mut self,
+        parsed: &crate::json::Parsed,
+        tp: u16,
+        to: &DbRef,
+    ) -> Result<(), String> {
+        use crate::json::Parsed;
+        if let Parsed::Str(name) = parsed
+            && let Some(nr) = self.types[tp as usize].function_nr(name)
+        {
+            self.store_mut(to)
+                .set_i32_raw(to.rec, to.pos, nr.cast_signed());
+            return Ok(());
+        }
+        Err(if parsed.as_whole().is_some() {
+            format!(
+                "{} is not the name of a function. Write this text again with this loft, or put \
+                 the function's name there.",
+                crate::json::to_exact_json(parsed)
+            )
+        } else {
+            format!(
+                "{} is not the name of a function of type `{}`.",
+                crate::json::to_exact_json(parsed),
+                self.types[tp as usize].function_type()
+            )
+        })
     }
 
     /// `@FR-N-Cast?` — is field `field` of `rec_tp` an enum that may not be null and declares no
@@ -3970,6 +4032,25 @@ impl Stores {
         self.write_absent_value(tp, rec_tp, field, &slot);
     }
 
+    /// [`Self::owe_absent`] for the value [`Self::write_absent_at`] wrote.
+    fn owe_absent_at(&mut self, tp: u16, rec_tp: u16, field: u16, to: &DbRef) {
+        if field == u16::MAX || rec_tp == u16::MAX {
+            self.owe_whole(tp, to);
+            return;
+        }
+        // A collection field arrives with the record itself, any other with its own slot.
+        let at = self
+            .record_fields(rec_tp)
+            .get(field as usize)
+            .filter(|_| self.content(tp) == u16::MAX)
+            .map_or(0, |f| u32::from(f.position));
+        let base = DbRef {
+            pos: to.pos - at,
+            ..*to
+        };
+        self.owe_absent(&base, rec_tp, field);
+    }
+
     /// Schema-driven struct fill from a [`crate::json::Parsed::Object`].
     /// Matches fields by name, recurses into the walker for each
     /// value (passing the field's key byte offset as the recursion's
@@ -3986,6 +4067,7 @@ impl Stores {
     ) -> Result<(), WalkErr> {
         let crate::json::Parsed::Object(entries) = parsed else {
             return Err(WalkErr {
+                why: None,
                 at,
                 path: Vec::new(),
             });
@@ -4004,6 +4086,7 @@ impl Stores {
         // read) keeps the same path and parks the same references as `read_struct`.
         self.read_place(to.store_nr, rec, fld, tp);
         let tracked = self.read_refs.is_some();
+        let mut owed_by = Vec::new();
         for (name, key_at, value) in entries {
             // A key no field has matches nothing here and is skipped, not refused — as
             // `Self::read_struct` does.  Refusing it
@@ -4038,6 +4121,7 @@ impl Stores {
                             break;
                         }
                         failed.push(WalkErr {
+                            why: None,
                             at: *key_at,
                             path: vec![name.clone()],
                         });
@@ -4047,6 +4131,7 @@ impl Stores {
                         r.path.push(name.clone())
                     }
                     let seen = failed.len();
+                    let owed = self.owed_mark();
                     let around = self.read_slot;
                     self.read_slot = ReadSlot::of(f);
                     // A collection is written from the record's own place ([`Self::write_absent_at`]).
@@ -4067,11 +4152,13 @@ impl Stores {
                     if let Err(e) = res {
                         // absent: the default pass writes it
                         failed.push(e);
+                        self.owed_back(owed);
                     } else if f_nr < 64 {
                         found |= 1 << f_nr;
                     } else {
                         found_more.push(f_nr as u16);
                     }
+                    self.owed_member(&mut owed_by, nr, owed);
                     for e in &mut failed[seen..] {
                         e.path.insert(0, name.clone());
                     }
@@ -4084,7 +4171,7 @@ impl Stores {
             rec,
             pos: fld,
         };
-        self.write_absent_fields(tp, &base, found, &found_more);
+        self.write_absent_fields(tp, &base, found, &found_more, true);
         Ok(())
     }
 
@@ -4099,8 +4186,16 @@ impl Stores {
     /// named: `found` holds a bit per field number below 64, `found_more` the numbers
     /// from 64 up.  A key the text simply omits is the same question as one written
     /// `null`, and gets the same answer (loft#870).  With nothing named it is the prefill
-    /// of a record no caller prefilled (`@FR-H-Claim`).
-    fn write_absent_fields(&mut self, tp: u16, base: &DbRef, found: u64, found_more: &[u16]) {
+    /// of a record no caller prefilled (`@FR-H-Claim`).  `last`: no member is read after this,
+    /// so a default the program computes is owed ([`Self::owe_absent`]).
+    fn write_absent_fields(
+        &mut self,
+        tp: u16,
+        base: &DbRef,
+        found: u64,
+        found_more: &[u16],
+        last: bool,
+    ) {
         for f_nr in 0..self.record_fields(tp).len() as u16 {
             let f = &self.record_fields(tp)[f_nr as usize];
             let named = if f_nr < 64 {
@@ -4124,6 +4219,9 @@ impl Stores {
                     pos: base.pos + u32::from(position),
                 };
                 self.write_absent_value(f_content, tp, f_nr, &slot);
+                if last {
+                    self.owe_absent(base, tp, f_nr);
+                }
             }
         }
     }
@@ -4142,6 +4240,7 @@ impl Stores {
         at: usize,
     ) -> Result<(), WalkErr> {
         let mismatch = || WalkErr {
+            why: None,
             at,
             path: Vec::new(),
         };
@@ -4273,6 +4372,14 @@ impl Stores {
             };
             (c, f.content)
         };
+        // A function's default is its number: the declaration names it, and may name one that a
+        // text cannot (`@FR-D-Function`).
+        if self.types[content as usize].is_function() {
+            let crate::keys::Content::Long(nr) = c else {
+                return false;
+            };
+            return self.write_narrow_value(content, nr, slot);
+        }
         // An enum field's default is its discriminant (`typedef::fold_declared_default`); the
         // walker's enum arm reads a variant by NAME, so it goes in as the name.
         let held = match self.types[content as usize].parts {
@@ -4354,6 +4461,7 @@ impl Stores {
         // at compile time for a type where it can happen (`Data::parse_unfillable`).
         if !nullable
             && self.parse_unfilled.is_none()
+            && !self.fills_later(rec_tp, field)
             && matches!(self.types[tp as usize].parts, Parts::Enum(_))
             && !self.types[tp as usize].declared_name().starts_with("__")
             && self.types[tp as usize].default_tag == 0

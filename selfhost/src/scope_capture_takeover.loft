@@ -20,6 +20,7 @@ use scope_fn;
 use scope_handles;
 use binds;
 use ir_pass_tree;
+use scope_closure_copy;
 
 pub const ESCAPE_MOVE = "capture escape move";
 
@@ -216,16 +217,18 @@ fn store_owner(f: ir::Function, v: integer) -> integer {
   v
 }
 
-// The closure records `fn_nr`'s answer holds a frame of (`Deps::callee_frame1`): the record type of
-// each local a callee-frame note of its returned function type names.  A factory placed from its
-// header (@PLN249) answers as its body did.
+// The closure records `fn_nr`'s answer holds a frame of: the record type of each local a
+// callee-frame note of its returned function type names.  The note names one local at most: a
+// function that answers a lambda at one exit and another at the next is read exit by exit
+// (`LOFT_NO_ANSWER_PER_EXIT=1` reads the note alone).
+// A factory placed from its header (@PLN249) answers as its body did.
 pub fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
-  out: vector<integer> = [];
   fact = own::placed_fact(b, fn_nr, "frame_records");
   if fact != null {
     return [for t in fact!.split(' ') if t.starts_with("#") { t[1..t.size()] as integer ?? continue }];
   }
   def = b.data.definitions[fn_nr]!;
+  out: vector<integer> = [];
   if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
     return out;
   }
@@ -241,14 +244,17 @@ pub fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
     if w < 0 || w >= scope_fn::count(def.variables) {
       continue;
     }
-    record = match scope_fn::base(scope_fn::tp(def.variables, w)) {
-      TyReference { n } => n,
-      _ => -1
-    };
-    if record < 0 || record >= len(b.data.definitions) {
-      continue;
+    record = match scope_fn::base(scope_fn::tp(def.variables, w)) { TyReference { n } => n, _ => -1 };
+    if record >= 0 && record < len(b.data.definitions) && !scope_fn::has(out, record) {
+      out += [record];
     }
-    out += [record];
+  }
+  if env_variable("LOFT_NO_ANSWER_PER_EXIT") == null {
+    for r in scope_closure_copy::answered_records(b, fn_nr) {
+      if !scope_fn::has(out, r) {
+        out += [r];
+      }
+    }
   }
   out
 }
@@ -474,11 +480,36 @@ fn collect_fn_temp_copies(n: ir::Node, f: ir::Function, a: integer, out: &vector
   }
 }
 
-fn fn_owners(code: ir::Node, f: ir::Function, a: integer) -> vector<integer> {
+// The locals the variable `held` takes the closure of through a call that hands one back.
+fn collect_handed_back(b: ir::Bundle, n: ir::Node, f: ir::Function, held: integer, out: vector<integer>) {
+  match n {
+    NdSet { var: t, inner: val } => if t == held && scope_fn::unspan(val) is NdCall {
+      for v in scope_closure_copy::names_answered(b, val) {
+        if is_fn_var(f, v) && !scope_fn::is_argument(f, v) && !scope_fn::has(out, v) {
+          out += [v];
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    collect_handed_back(b, ch, f, held, out);
+  }
+}
+
+fn fn_owners(b: ir::Bundle, code: ir::Node, f: ir::Function, a: integer) -> vector<integer> {
   if !is_fn_var(f, a) || scope_fn::is_argument(f, a) {
     return [];
   }
   out: vector<integer> = [a];
+  // A name given the answer of a call that hands back a closure holds what one of the names the
+  // call was given holds.
+  at = 0;
+  #ends "each local of the frame joins the list once"
+  while at < len(out) {
+    collect_handed_back(b, code, f, out[at]!, out);
+    at += 1;
+  }
   collect_fn_temp_copies(code, f, a, out);
   out
 }
@@ -503,64 +534,63 @@ fn has_capture(caps: vector<Capture>, c: Capture) -> boolean {
 
 fn collect_owners_walk(b: ir::Bundle, ops: Ops, root_code: ir::Node, f: ir::Function, n: ir::Node, out: &vector<OwnerEntry>, refused: &vector<integer>) {
   match n { NdSpan { inner } => { collect_owners_walk(b, ops, root_code, f, inner, out, refused); return; }, _ => {} }
-  match n {
-    NdCall { def_nr: fn_nr, args } => {
-      for c in factory_captures(b, fn_nr) {
-        if c.fn_ref {
-          a = if c.param < len(args) { ir_pass_tree::var_of(args[c.param]!) ?? -1 } else { -1 };
-          if a >= 0 {
-            for o in fn_owners(root_code, f, a) {
-              idx = find_owner_idx(out, o);
-              if idx >= 0 {
-                if out[idx]!.kind == HOOKS_CAPTURED && !has_capture(out[idx]!.caps, c) {
-                  out[idx].caps += [c];
-                }
-              } else {
-                out += [OwnerEntry { o: o, caps: [c], kind: HOOKS_CAPTURED, skip: 0, depth: 0 }];
+  // `p = wrapc; p(f)` reaches `wrapc`.
+  fn_nr = match n { NdCall { def_nr } => def_nr, NdCallRef { var } => scope_closure_copy::known_target(f, root_code, var), _ => -1 };
+  args: vector<ir::Node> = match n { NdCall { args: ca } => ca, NdCallRef { args: ra } => ra, _ => [] };
+  if fn_nr >= 0 {
+    for c in factory_captures(b, fn_nr) {
+      if c.fn_ref {
+        for a in scope_closure_copy::names_answered(b, args[c.param] ?? ir::NdNull) {
+          for o in fn_owners(b, root_code, f, a) {
+            idx = find_owner_idx(out, o);
+            if idx >= 0 {
+              if out[idx]!.kind == HOOKS_CAPTURED && !has_capture(out[idx]!.caps, c) {
+                out[idx].caps += [c];
               }
+            } else {
+              out += [OwnerEntry { o: o, caps: [c], kind: HOOKS_CAPTURED, skip: 0, depth: 0 }];
             }
           }
-        } else if c.param < len(args) {
-          pl = owner_place(b, ops, f, args[c.param]!);
-          if pl != null {
-            o = store_owner(f, pl!.var);
-            is_ref = scope_fn::base(scope_fn::tp(f, o)) is TyReference;
-            if o >= 0 && o < scope_fn::count(f) && !scope_fn::is_argument(f, o) && is_ref && !scope_fn::has(refused, o) {
-              hkind = -1;
-              hskip = 0;
-              hdepth = 0;
-              if !type_hooks::owns_droppable(b, pl!.tp) {
-                hkind = HOOKS_OWNER;
-              } else if pl!.exact {
-                hkind = HOOKS_CAPTURED;
-              } else if pl!.except && pl!.depth > 0 && o == pl!.var && !scope_fn::is_compiler_generated(f, o) {
-                hkind = HOOKS_EXCEPT;
-                hskip = pl!.skip;
-                hdepth = pl!.depth;
-              } else if pl!.has_element && element_owner(b, f, o, pl!.element, pl!.depth) {
-                hkind = HOOKS_ELEMENT;
+        }
+      } else if c.param < len(args) {
+        pl = owner_place(b, ops, f, args[c.param]!);
+        if pl != null {
+          o = store_owner(f, pl!.var);
+          is_ref = scope_fn::base(scope_fn::tp(f, o)) is TyReference;
+          if o >= 0 && o < scope_fn::count(f) && !scope_fn::is_argument(f, o) && is_ref && !scope_fn::has(refused, o) {
+            hkind = -1;
+            hskip = 0;
+            hdepth = 0;
+            if !type_hooks::owns_droppable(b, pl!.tp) {
+              hkind = HOOKS_OWNER;
+            } else if pl!.exact {
+              hkind = HOOKS_CAPTURED;
+            } else if pl!.except && pl!.depth > 0 && o == pl!.var && !scope_fn::is_compiler_generated(f, o) {
+              hkind = HOOKS_EXCEPT;
+              hskip = pl!.skip;
+              hdepth = pl!.depth;
+            } else if pl!.has_element && element_owner(b, f, o, pl!.element, pl!.depth) {
+              hkind = HOOKS_ELEMENT;
+            }
+            idx = find_owner_idx(out, o);
+            if hkind >= 0 && idx >= 0 && out[idx]!.kind == hkind && out[idx]!.skip == hskip && out[idx]!.depth == hdepth {
+              if !has_capture(out[idx]!.caps, c) {
+                out[idx].caps += [c];
               }
-              idx = find_owner_idx(out, o);
-              if hkind >= 0 && idx >= 0 && out[idx]!.kind == hkind && out[idx]!.skip == hskip && out[idx]!.depth == hdepth {
-                if !has_capture(out[idx]!.caps, c) {
-                  out[idx].caps += [c];
-                }
-              } else if hkind >= 0 && idx < 0 {
-                out += [OwnerEntry { o: o, caps: [c], kind: hkind, skip: hskip, depth: hdepth }];
-              } else {
-                if idx >= 0 {
-                  out.remove(idx);
-                }
-                if !scope_fn::has(refused, o) {
-                  refused += [o];
-                }
+            } else if hkind >= 0 && idx < 0 {
+              out += [OwnerEntry { o: o, caps: [c], kind: hkind, skip: hskip, depth: hdepth }];
+            } else {
+              if idx >= 0 {
+                out.remove(idx);
+              }
+              if !scope_fn::has(refused, o) {
+                refused += [o];
               }
             }
           }
         }
       }
-    },
-    _ => {}
+    }
   }
   match n {
     NdCall { args: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
@@ -1492,6 +1522,14 @@ fn hook_of(b: ir::Bundle, ops: Ops, node: ir::Node, owner: integer) -> boolean {
   false
 }
 
+// Is `n` the statement `v = null`?
+fn resets_name(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => var == v && inner is NdNull,
+    _ => false
+  }
+}
+
 fn release_takeover(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>, o: integer, hooks: vector<ir::Node>, held: vector<integer>, free: ir::Node, clear: boolean) -> ir::Node {
   idx = find_owner_idx(owners, o);
   if idx < 0 {
@@ -1595,6 +1633,14 @@ fn visit_list(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntr
         if hk_idx >= 0 && hook_of(b, ops, cur[hk_idx]!, ro) {
           hooks += [cur[hk_idx]!];
           cur[hk_idx] = ir::NdNull;
+        }
+        // A name reset twice behind its release (`scope_closure_keep::made_over_dead`) is reset with
+        // the free, and keeps naming a closure that a holder took over.
+        resets = [for i in k + 1..len(cur) if resets_name(cur[i]!, ro) { i }];
+        if len(resets) > 1 {
+          first = resets[0]!;
+          cur[k] = v_block("release and reset", [cur[k]!, cur[first]!]);
+          cur[first] = ir::NdNull;
         }
         cur[k] = release_takeover(b, ops, f, owners, ro, hooks, held, cur[k]!, false);
       } else if co >= 0 {

@@ -50,7 +50,7 @@ pub fn header_file_path(dir: text, label: text) -> text {
 }
 
 fn is_loader_fn(nm: text) -> boolean {
-  nm == "n_store_load" || nm == "n_store_load_url" || nm == "n_store_load_url_trusted" || nm == "n_swap_world"
+  nm == "n_store_load" || nm == "n_store_load_url" || nm == "n_store_load_url_trusted" || nm == "n_swap_world" || nm.starts_with("n_store_parse_ahead")
 }
 
 fn calls_loader(b: ir::Bundle, n: ir::Node) -> boolean {

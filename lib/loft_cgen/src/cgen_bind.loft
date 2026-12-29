@@ -477,6 +477,12 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     _ => -1,
   };
   opaque = if fv >= 0 { binds::opaque_callref_bind(b, w.defs, tp, bare_value) } else { null };
+  // `rebinds_a_place`: a rebind bound plainly with nothing to release holds the PLACE a `-> &T`
+  // function answered (`@FR-B-RefType-Return`), and owns neither that store nor the last one.
+  if rb != null && !v_arg && arm == "R3" && rb!.free == "none" && binds::owner_witness(f, var) == null
+      && (env_variable("LOFT_C_PLACE_CALL_FREES") ?? "") == "" {
+    opaque = null;
+  }
   if opaque != null {
     witnessed = binds::owner_witness(f, var) != null;
     dst = temp(w, "ref");

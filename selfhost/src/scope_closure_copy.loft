@@ -38,15 +38,44 @@ pub fn is_copier(b: ir::Bundle, d: integer) -> boolean {
 // What a function value may be: a closure made for it, and the parameters it may be itself.
 pub struct Gives {
   pub own: boolean,
-  pub params: vector<integer>
+  pub params: vector<integer>,
+  // One the function itself captured.
+  pub captured: boolean = false
+}
+
+// The block that reads a function value out of a record: a closure's capture, or a struct's field.
+pub const FIELD_READ = "fn_ref_field_read";
+
+// `LOFT_NO_GIVEN_ANSWER_REFUSAL=1` accepts a function that answers a given closure at one exit and
+// its own at another, and one that hands a given closure back as a function value; a call through a
+// function value is then not read as answering a closure of the caller's own (`@FR-L-CapOwn`).
+pub fn given_answer_refusal_off() -> boolean {
+  env_variable("LOFT_NO_GIVEN_ANSWER_REFUSAL") != null
+}
+
+// Is `n` the read of a closure the lambda with variables `f` captured?
+fn reads_capture(f: ir::Function, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => if block[0]!.name == FIELD_READ && len(block[0]!.operators) > 0 {
+      match scope_fn::unspan(block[0]!.operators[-1]!) {
+        NdCall { args } => {
+          v = if len(args) > 0 { ir_pass_tree::var_of(args[0]!) ?? -1 } else { -1 };
+          return v >= 0 && scope_fn::is_argument(f, v) && f.variables[v]!.name == "__closure";
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  false
 }
 
 // The values `n` may yield, a branch arm by arm; an arm that returns yields none.
-fn arms(n: ir::Node, out: vector<ir::Node>) {
+pub fn arms(n: ir::Node, out: vector<ir::Node>) {
   u = scope_fn::unspan(n);
   match u {
     NdIf { t, f } => { arms(t, out); arms(f, out); },
-    NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" { out += [u]; } else if len(block[0]!.operators) > 0 {
+    NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" || block[0]!.name == FIELD_READ { out += [u]; } else if len(block[0]!.operators) > 0 {
       arms(block[0]!.operators[-1]!, out);
     },
     NdInsert { items } => if len(items) > 0 { arms(items[-1]!, out); },
@@ -94,7 +123,90 @@ pub fn gives(b: ir::Bundle, g: integer, asked: vector<integer>) -> Gives {
   out
 }
 
-fn value_gives(b: ir::Bundle, f: ir::Function, body: ir::Node, n: ir::Node, asked: vector<integer>, seen: vector<integer>, out: Gives) {
+// The closure record of each lambda an exit of function `g` answers, itself or by a local's name.
+pub fn answered_records(b: ir::Bundle, g: integer) -> vector<integer> {
+  d = b.data.definitions[g]!;
+  body = d.code[0] ?? ir::NdNull;
+  todo = answers(b, g);
+  names: vector<integer> = [];
+  out: vector<integer> = [];
+  at = 0;
+  #ends "a name adds what it was given once, and the body holds finitely many values"
+  while at < len(todo) {
+    n = scope_fn::unspan(todo[at]!);
+    at += 1;
+    match n {
+      NdVar { n: v } => if !scope_fn::is_argument(d.variables, v) && !scope_fn::has(names, v) {
+        names += [v];
+        todo += given_to(body, v);
+      },
+      NdFnRef { def_nr, var } => if var != scope_fn::NONE { note_record(b, def_nr, out); },
+      NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" && len(block[0]!.operators) > 0 {
+        match scope_fn::unspan(block[0]!.operators[-1]!) {
+          NdFnRef { def_nr, var } => if var != scope_fn::NONE { note_record(b, def_nr, out); },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+fn note_record(b: ir::Bundle, lambda: integer, out: vector<integer>) {
+  record = if lambda >= 0 && lambda < len(b.data.definitions) { b.data.definitions[lambda]!.closure_record } else { -1 };
+  if record >= 0 && record < len(b.data.definitions) && !scope_fn::has(out, record) {
+    out += [record];
+  }
+}
+
+// The function a call of the local `v` reaches, where every value given to `v` in `code` is that
+// one; -1 for any other.
+pub fn known_target(f: ir::Function, code: ir::Node, v: integer) -> integer {
+  if scope_fn::is_argument(f, v) {
+    return -1;
+  }
+  leaves: vector<ir::Node> = [];
+  for x in given_to(code, v) {
+    arms(x, leaves);
+  }
+  found = -1;
+  for l in leaves {
+    d = match l {
+      NdNull => continue,
+      NdFnRef { def_nr, var } => if var == scope_fn::NONE { def_nr } else { -1 },
+      NdInt { n } => n,
+      _ => -1
+    };
+    if d < 0 || (found >= 0 && found != d) {
+      return -1;
+    }
+    found = d;
+  }
+  found
+}
+
+// The locals and parameters whose closure the value `n` may be: a name as it stands, at the end of
+// a block, in an arm of a branch, or handed back by a call.
+pub fn names_answered(b: ir::Bundle, n: ir::Node) -> vector<integer> {
+  leaves: vector<ir::Node> = [];
+  arms(n, leaves);
+  out: vector<integer> = [];
+  for l in leaves {
+    match l {
+      NdVar { n: v } => if !scope_fn::has(out, v) { out += [v]; },
+      NdCall { def_nr, args } => for p in gives(b, def_nr, []).params {
+        for v in names_answered(b, args[p] ?? ir::NdNull) {
+          if !scope_fn::has(out, v) { out += [v]; }
+        }
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+pub fn value_gives(b: ir::Bundle, f: ir::Function, body: ir::Node, n: ir::Node, asked: vector<integer>, seen: vector<integer>, out: Gives) {
   match scope_fn::unspan(n) {
     NdVar { n: v } => if scope_fn::is_argument(f, v) {
       if !scope_fn::has(out.params, v) {
@@ -107,7 +219,9 @@ fn value_gives(b: ir::Bundle, f: ir::Function, body: ir::Node, n: ir::Node, aske
       }
     },
     NdFnRef { var } => if var != scope_fn::NONE { out.own = true; },
-    NdBlock => { out.own = true; },
+    NdBlock { block } => if block[0]!.name == FIELD_READ { out.captured = out.captured || reads_capture(f, n); } else { out.own = true; },
+    // A function value answers a closure of its own (`el_given_answers`).
+    NdCallRef => { out.own = true; },
     NdCall { def_nr, args } => {
       of = gives(b, def_nr, asked);
       out.own = out.own || of.own;

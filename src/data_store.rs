@@ -552,16 +552,18 @@ pub(crate) const PTFIELDS: u32 = 4; // Hash/Radix (vector<integer>)
 pub(crate) const PTTRIE_KEY: u32 = 16; // Trie's key FIELD INDEX (content is at PTCONTENT)
 
 /// `DbType` (`database::Type`) record — `parents` is derived, not stored.
-pub(crate) const DBTYPE_STRIDE: u32 = 40;
+pub(crate) const DBTYPE_STRIDE: u32 = 48;
 pub(crate) const DBTYPE_SIZE: u32 = 0; // u16
 pub(crate) const DBTYPE_ALIGN: u32 = 8; // u8
 pub(crate) const DBTYPE_NAME: u32 = 16;
 pub(crate) const DBTYPE_PARTS: u32 = 20; // vector<DbParts> (box-of-one)
 pub(crate) const DBTYPE_KEYS: u32 = 24; // vector<Key>
 pub(crate) const DBTYPE_FIELD_GROUPS: u32 = 28; // vector<LinkedFieldGroup>
-pub(crate) const DBTYPE_COMPLEX: u32 = 32;
-pub(crate) const DBTYPE_LINKED: u32 = 33;
-pub(crate) const DBTYPE_DEFAULT_TAG: u32 = 34; // the tag an enum defaults to (1 byte)
+pub(crate) const DBTYPE_FUNCTION_NAMES: u32 = 32; // vector<text>
+pub(crate) const DBTYPE_FUNCTION_NRS: u32 = 36; // vector<integer>
+pub(crate) const DBTYPE_COMPLEX: u32 = 40;
+pub(crate) const DBTYPE_LINKED: u32 = 41;
+pub(crate) const DBTYPE_DEFAULT_TAG: u32 = 42; // the tag an enum defaults to (1 byte)
 
 /// `Bundle { data: Data, types: vector<DbType>, cwd: boolean }` — the saved-bundle store root
 /// (D2a step 4): `Data` inlined at offset 0, the schema vector at `BUNDLE_TYPES`, and whether
@@ -2122,6 +2124,8 @@ mod tests {
         assert_eq!(pos(ids.db_type, "parts"), DBTYPE_PARTS);
         assert_eq!(pos(ids.db_type, "keys"), DBTYPE_KEYS);
         assert_eq!(pos(ids.db_type, "field_groups"), DBTYPE_FIELD_GROUPS);
+        assert_eq!(pos(ids.db_type, "function_names"), DBTYPE_FUNCTION_NAMES);
+        assert_eq!(pos(ids.db_type, "function_nrs"), DBTYPE_FUNCTION_NRS);
         assert_eq!(pos(ids.db_type, "complex"), DBTYPE_COMPLEX);
         assert_eq!(pos(ids.db_type, "linked"), DBTYPE_LINKED);
         assert_eq!(pos(ids.db_type, "default_tag"), DBTYPE_DEFAULT_TAG);

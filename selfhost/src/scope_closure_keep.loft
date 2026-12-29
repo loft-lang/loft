@@ -25,9 +25,12 @@ use scope_drops;
 use scope_displaced_closure;
 use scope_handles;
 use ir_pass_tree;
+use scope_closure_copy;
 use scope_called_closures;
 use scope_phase;
 use scope_mixed_names;
+use scope_wrapped_builds;
+use scope_capture_takeover;
 
 // A build, a flow or an argument build of the confinement walk: the record (or fn-ref) `a`,
 // the holder `g`, the callee and argument, the loop (-1 outside every loop).
@@ -906,7 +909,8 @@ pub fn only_calls_argument(b: ir::Bundle, callee: integer, arg: integer) -> bool
     return false;
   }
   scalar = match scope_fn::base(d.attributes[arg]!.typedef[0] ?? ir::TyVoid) {
-    TyFunction { result } => !scope_displaced_closure::may_carry(b, result, []),
+    // A function value answers no closure it was handed or holds (`el_given_answers`).
+    TyFunction { result } => (scope_fn::base(result) is TyFunction && !scope_closure_copy::given_answer_refusal_off()) || !scope_displaced_closure::may_carry(b, result, []),
     _ => false
   };
   if !scalar {
@@ -1040,6 +1044,11 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
   for r in scope_mixed_names::frame_builds(b, f, code) {
     if !scope_scan::list_has_key(out.given, r) {
       out.given += [scope_scan::VarList { v: r, items: [] }];
+    }
+  }
+  for m in scope_wrapped_builds::moved(b, f, code) {
+    if !scope_scan::list_has_key(out.given, m.v) {
+      out.given += [m];
     }
   }
   confined = pass_confined_records(b, f, code);
@@ -1920,7 +1929,7 @@ fn branch_results(n: ir::Node, out: vector<ir::Node>) {
 
 // `closure_keep_set`'s walk at a holder `p` set from a value branch: the same sharing as `p = x`
 // on every path that yields another holder (`pick = if c { fwd } else { inner }`, loft#2923).
-fn branch_share(k: ClosureKeep, kw: KeepWalk, p: integer, rhs: ir::Node) {
+fn branch_share(b: ir::Bundle, k: ClosureKeep, kw: KeepWalk, p: integer, rhs: ir::Node) {
   if !branch_join_share() {
     scope_scan::set_add(kw.foreign, p);
     return;
@@ -1939,7 +1948,12 @@ fn branch_share(k: ClosureKeep, kw: KeepWalk, p: integer, rhs: ir::Node) {
       },
       NdNull => {},
       NdInt => {},
-      _ => scope_scan::set_add(kw.foreign, p)
+      // An arm that is a call handed a closure hands that one back.
+      _ => if t is NdCall && lends_closure(b, k, t) {
+        kw.shared = true;
+      } else {
+        scope_scan::set_add(kw.foreign, p);
+      }
     }
   }
 }
@@ -1963,7 +1977,7 @@ fn lends_closure(b: ir::Bundle, k: ClosureKeep, a: ir::Node) -> boolean {
       return wide && !ir_pass_tree::is_operator(d) && scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction
         && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0;
     },
-    NdCallRef { args } => { return wide && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0; },
+    NdCallRef { args } => { return wide && scope_closure_copy::given_answer_refusal_off() && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0; },
     _ => { return false; }
   }
   tails: vector<ir::Node> = [];
@@ -1999,16 +2013,16 @@ fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, datab
           } else {
             scope_scan::set_add(kw.foreign, p);
           },
-          NdCallRef { args } => if env_variable("LOFT_NO_HAND_BACK_NAME") == null && len([for a in args if lends_closure(b, k, a) { 1 }]) > 0 {
+          NdCallRef { args } => if scope_closure_copy::given_answer_refusal_off() && env_variable("LOFT_NO_HAND_BACK_NAME") == null && len([for a in args if lends_closure(b, k, a) { 1 }]) > 0 {
             kw.shared = true;
           } else {
             scope_scan::set_add(kw.foreign, p);
           },
           NdBlock { block } => if block[0].name != "fn_ref_with_closure" {
-            branch_share(k, kw, p, rhs);
+            branch_share(b, k, kw, p, rhs);
           },
-          NdIf => branch_share(k, kw, p, rhs),
-          NdInsert => branch_share(k, kw, p, rhs),
+          NdIf => branch_share(b, k, kw, p, rhs),
+          NdInsert => branch_share(b, k, kw, p, rhs),
           NdNull => {},
           NdInt => {},
           _ => scope_scan::set_add(kw.foreign, p)
@@ -2655,8 +2669,51 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
       if pr.at == at { out += pr.ops; }
     }
   }
+  // The second reset of these names: see `made_over_dead`.
+  for t in made_over_dead(b, dead, bl) {
+    out += [scope_fn::v_set(t, ir::NdNull)];
+  }
   out += kl.post;
   out
+}
+
+// The names of `dead` that the pass `bl` gives a closure a call made over the closure of another of
+// them, by number: `b` of `b = wrap(f)`.
+//
+// `b` is released ahead of `f` (`@FR-H-Drop`).  Where a name from outside the loop keeps `b`'s
+// closure, that one is not released, and it takes `f`'s over (`@FR-L-CapOwn`): the release of `f`
+// reads so through the name `b`, which therefore names its closure until all of them had their turn.
+// The pass resets it twice, and `scope_capture_takeover` moves the first reset to where `b`'s closure
+// is freed.  `LOFT_NO_WRAPPER_NAMED_TO_END=1` resets it once.
+fn made_over_dead(b: ir::Bundle, dead: vector<integer>, bl: ir::Block) -> vector<integer> {
+  out: vector<integer> = [];
+  if len(dead) < 2 || env_variable("LOFT_NO_WRAPPER_NAMED_TO_END") != null {
+    return out;
+  }
+  for op in bl.operators {
+    wrappers_in(b, op, -1, dead, out);
+  }
+  sort(out);
+  out
+}
+
+// Collects them from `n`, which stands in the value given to the dead name `by` (-1: to none).
+fn wrappers_in(b: ir::Bundle, n: ir::Node, by: integer, dead: vector<integer>, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  to = by;
+  match u {
+    NdSet { var } => if scope_fn::has(dead, var) { to = var; },
+    NdCall { def_nr, args } => if by >= 0 && (scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyFunction) {
+      for p in scope_capture_takeover::captured_params(b, def_nr) {
+        f = if p < len(args) { var_of(args[p]!) } else { -1 };
+        if f >= 0 && f != by && scope_fn::has(dead, f) { scope_scan::set_add(out, by); }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    wrappers_in(b, c, to, dead, out);
+  }
 }
 
 // What ends with a loop's pass, and where its fn-ref stands among the frame's locals.

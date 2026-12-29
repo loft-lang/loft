@@ -152,6 +152,7 @@ unchanged is copied raw.
 | a type that holds itself (`next: N?`) changes | each value held in a record of its own is converted, chain by chain |
 | a type starts or stops holding itself | the value moves into a record of its own, or back into the field (`@FR-L-OutOfLine`); absent stays absent |
 | a stored closure whose captures changed | **refused**: its record belongs to a function named by number, which only the program that wrote it can read |
+| a field holds a function (`functions=` in the sidecar lists each by number and name, `@FR-D-Function`) | the function of that name in this program; one it does not have, or that has no name, becomes the field's default and one line says which; a store without the list gives the default everywhere |
 | enum variant added / removed | nothing to do / a value of the removed variant becomes null |
 | a field removed and one added in the same type | **refused** as a rename: do it in two steps (below) |
 | key of a keyed collection changed | rebuilt by insertion under the new key |

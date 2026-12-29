@@ -109,6 +109,8 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_store_persist_copy", n_store_persist_copy),
     ("n_store_load", n_store_load),
     ("n_store_upgrade_owed_next", n_store_upgrade_owed_next),
+    ("n_store_parse_ahead", n_store_parse_ahead),
+    ("n_store_parse_ahead_json", n_store_parse_ahead_json),
     ("n_store_upgrade_owed_record", n_store_upgrade_owed_record),
     ("n_store_upgrade_owed_finish", n_store_upgrade_owed_finish),
     ("n_store_upgrade_owed_old", n_store_upgrade_owed_old),
@@ -1247,6 +1249,22 @@ fn n_store_load(stores: &mut Stores, stack: &mut DbRef) {
     let v_path = stores.get::<Str>(stack);
     let v_ref = stores.get::<DbRef>(stack);
     let ok = stores.load_path(v_ref.store_nr, std::path::Path::new(v_path.str()));
+    stores.put(stack, ok);
+}
+
+/// A read whose computed defaults the drain fills (`Stores::parse_ahead`).
+fn n_store_parse_ahead(stores: &mut Stores, stack: &mut DbRef) {
+    let checked = stores.get::<bool>(stack);
+    let tp = stores.get::<i64>(stack) as u16;
+    let text = stores.get::<Str>(stack);
+    let ok = stores.parse_ahead(text.str(), tp, checked);
+    stores.put(stack, ok);
+}
+
+fn n_store_parse_ahead_json(stores: &mut Stores, stack: &mut DbRef) {
+    let tp = stores.get::<i64>(stack) as u16;
+    let src = stores.get::<DbRef>(stack);
+    let ok = stores.parse_ahead_json(&src, tp);
     stores.put(stack, ok);
 }
 

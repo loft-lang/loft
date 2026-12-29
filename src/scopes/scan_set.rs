@@ -412,6 +412,12 @@ impl Scopes<'_> {
         );
         self.split_ended_name(ov, value, function);
         let v = *self.var_mapping.get(&ov).unwrap_or(&ov);
+        // `@FR-L-CapOwn` — a closure's record local that lets go of its record: the name the closure
+        // was built for holds it from here on, so nothing is displaced and nothing is released
+        // (`replaced_builds::let_go_where_kept`).
+        if super::replaced_builds::lets_go(ov, value, function, data) {
+            return v_set(v, value.clone());
+        }
         // Did THIS bind start a new binding of a name whose earlier one has ended
         // (`(B-Scope)`)?  Its split is registered by this bind.  Read by the written-out join
         // below (loft#2687).

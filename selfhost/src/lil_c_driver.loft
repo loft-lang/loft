@@ -159,6 +159,12 @@ pub fn default_native_emit_path(prog_path: text) -> text {
   "{dir}/{st}.c"
 }
 
+// Where a build writes the C it compiles: beside the program, or where its builds are kept when that
+// directory is not the user's to write in.
+pub fn build_c_path(prog_path: text) -> text {
+  "{usable_dir(prog_path, "")}{file_name::file_stem(prog_path)}.c"
+}
+
 pub fn fnv_hex(parts: vector<text>) -> text {
   lil_shim::key_of(parts)
 }
@@ -179,8 +185,37 @@ fn native_cache_dir_for(prog_path: text) -> text {
   if env_dir != "" {
     return env_dir;
   }
+  usable_dir(prog_path, "cache")
+}
+
+// The directories a build of the program `prog_path` may keep its work in for the next one
+// (`build_dirs`): `.loft` beside the program, then a directory of the program's own in this user's
+// loft cache, then one in their private temporary directory.  A program an administrator installed
+// lies where the user cannot write.
+fn build_dirs(prog_path: text) -> vector<text> {
+  path = lil_test_run::canonical_path(prog_path);
+  key = per_file::content_hash(per_file::dir_of(path));
   d = lil_test_run::parent_dir(prog_path);
-  if d == "" { ".loft/cache" } else { "{d}/.loft/cache" }
+  out = [if d == "" { ".loft" } else { "{d}/.loft" }];
+  kept = cache_dir();
+  if kept != null { out += ["{kept!}/programs/{key}"]; }
+  out + ["{crt::private_temp()}/programs/{key}"]
+}
+
+// Is `dir` there, or can it be made, and may this user put a file in it (`takes_files`)?
+fn takes_files(dir: text) -> boolean {
+  _ = mkdir_all(dir);
+  crt::takes_files(dir)
+}
+
+// `sub` in the first of the program's build directories where it takes files; beside the program
+// when none does, so what fails names that one.
+pub fn usable_dir(prog_path: text, sub: text) -> text {
+  dirs = build_dirs(prog_path);
+  for d in dirs {
+    if takes_files("{d}/{sub}") { return "{d}/{sub}"; }
+  }
+  "{dirs[0]!}/{sub}"
 }
 
 // What the machine at hand says about the program's C libraries (`c::c_library_facts`).

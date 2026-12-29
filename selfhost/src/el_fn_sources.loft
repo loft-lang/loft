@@ -44,6 +44,13 @@ pub fn note_value(e: el::El, vars: el_vars::Vars, v: integer, value: ir::Node) {
   add_tail(e, given, value);
 }
 
+// What the one value `value` may give `v`.
+pub fn sources_of(e: el::El, v: integer, value: ir::Node) -> el_vars::FnSources {
+  given = el_vars::FnSources { v: v };
+  add_tail(e, given, value);
+  given
+}
+
 fn add_tail(e: el::El, given: el_vars::FnSources, value: ir::Node) {
   match scope_fn::unspan(value) {
     NdVar { n } => if n != given.v && !given.named.contains(n) {

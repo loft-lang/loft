@@ -25,7 +25,7 @@ fn plain_native(name: text) -> text {
   if name == "" || name.starts_with("n_parallel_") || name.starts_with("n_store_load_") {
     return "";
   }
-  if name == "n_hash_sorted" || name == "n_hash_unsorted" || name == "n_keyed_entry_ints" || name == "n_keyed_entry_text" || name == "n_radix_sorted" || name == "n_spatial_range" || name == "n_trie_prefix" || name == "t_4hash_len" || name == "n_store_load" || name == "n_store_load_url" || name == "n_store_load_url_trusted" || name == "n_store_persist_copy" || name == "n_store_memory" || name == "n_store_verify" || name == "n_store_bind_lazy" || name == "n_store_lazy_query" || name == "n_store_lazy_range" || name == "n_struct_from_jsonvalue" || name == "n_struct_to_json" || name == "n_struct_to_json_pretty" || name == "n_env_variables" {
+  if name == "n_hash_sorted" || name == "n_hash_unsorted" || name == "n_keyed_entry_ints" || name == "n_keyed_entry_text" || name == "n_radix_sorted" || name == "n_spatial_range" || name == "n_trie_prefix" || name == "t_4hash_len" || name == "n_store_load" || name == "n_store_load_url" || name == "n_store_load_url_trusted" || name == "n_store_persist_copy" || name == "n_store_memory" || name == "n_store_verify" || name == "n_store_bind_lazy" || name == "n_store_lazy_query" || name == "n_store_lazy_range" || name == "n_struct_from_jsonvalue" || name.starts_with("n_store_parse_ahead") || name == "n_struct_to_json" || name == "n_struct_to_json_pretty" || name == "n_env_variables" {
     return "";
   }
   c = cgen_natives::native_c(name) ?? "";

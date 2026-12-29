@@ -1516,6 +1516,18 @@ impl Parser {
                         .map(|(p, t)| Self::resolve_type_var(data, &p.typedef, v, t))
                         .find(|r| !r.is_unknown())
                         .unwrap_or(Type::Unknown(0));
+                    // `@FR-C-Var` — a list or a generic struct the signature makes of `T` holds
+                    // values of the enum; a `T` on its own is what the call hands it.
+                    let held = params
+                        .iter()
+                        .map(|p| &p.typedef)
+                        .chain([data.def(g_nr).returned()])
+                        .any(|t| Self::holds_type_var(data, t, v));
+                    let bound = if held {
+                        Self::whole_element(data, bound)
+                    } else {
+                        bound
+                    };
                     (v, bound)
                 })
                 .collect(),

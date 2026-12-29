@@ -428,6 +428,10 @@ impl Scopes<'_> {
         }
         releases.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         out.extend(releases.into_iter().map(|(_, release)| release));
+        // The second reset of these names: see `made_over_dead`.
+        for t in made_over_dead(&dead, bl, data) {
+            out.push(v_set(t, Value::Null));
+        }
         out.extend(link_post);
         out
     }
@@ -1196,6 +1200,46 @@ pub(crate) struct ClosureKeep {
     pub(super) classes: Vec<(u16, ClosureClass)>,
 }
 
+/// The names of `dead` that the pass `bl` gives a closure a call made over the closure of another of
+/// them, by number: `b` of `b = wrap(f)`.
+///
+/// `b` is released ahead of `f` (`@FR-H-Drop`).  Where a name from outside the loop keeps `b`'s
+/// closure, that one is not released, and it takes `f`'s over (`@FR-L-CapOwn`): the release of `f`
+/// reads so through the name `b`, which therefore names its closure until all of them had their turn.
+/// The pass resets it twice, and `capture_takeover` moves the first reset to where `b`'s closure is
+/// freed.  `LOFT_NO_WRAPPER_NAMED_TO_END=1` resets it once.
+fn made_over_dead(dead: &[u16], bl: &Block, data: &Data) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::new();
+    if dead.len() < 2 || crate::env_once!(crate::keys::env_set("LOFT_NO_WRAPPER_NAMED_TO_END")) {
+        return out;
+    }
+    let over_another = |b: u16, call: &Value| {
+        let Value::Call(g, args) = call else {
+            return false;
+        };
+        matches!(data.def(*g).returned().base(), Type::Function(..))
+            && crate::capture_takeover::captured_params(data, *g)
+                .into_iter()
+                .any(|p| {
+                    matches!(args.get(p).map(Value::unspan), Some(Value::Var(f))
+                        if *f != b && dead.contains(f))
+                })
+    };
+    for op in &bl.operators {
+        op.walk(&mut |n| {
+            if let Value::Set(b, value) = n
+                && dead.contains(b)
+                && !out.contains(b)
+                && value.any_node(&mut |c| over_another(*b, c))
+            {
+                out.push(*b);
+            }
+        });
+    }
+    out.sort_unstable();
+    out
+}
+
 impl ClosureKeep {
     /// Does record local `r` hold nothing after each of its builds, the closure having moved to
     /// the name it was built for ([`Scopes::closure_keep_moved_build`])?
@@ -1357,6 +1401,9 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         given: super::called_closures::given_builds(data, function, code),
         ..ClosureKeep::default()
     };
+    for (r, backings) in super::wrapped_builds::moved(data, function, code) {
+        out.given.entry(r).or_insert(backings);
+    }
     // What the record captured stays with the frame, so no backing goes along.
     for (record, _) in super::mixed_names::frame_builds(data, function, code) {
         out.given.entry(record).or_default();
@@ -1455,7 +1502,8 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                     }
                 }
                 Value::CallRef(_, args)
-                    if !crate::keys::hand_back_name_off()
+                    if crate::keys::given_answer_refusal_off()
+                        && !crate::keys::hand_back_name_off()
                         && args.iter().any(|a| lends_closure(a, keep, data)) =>
                 {
                     *shared = true;
@@ -1474,6 +1522,8 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                             Value::Var(x) if keep.holders.contains(x) => *shared = true,
                             Value::Block(b) if b.name == "fn_ref_with_closure" => {}
                             Value::Null | Value::Int(_) => {}
+                            // An arm that is a call handed a closure hands that one back.
+                            Value::Call(..) if lends_closure(t, keep, data) => *shared = true,
                             _ => {
                                 foreign.insert(*h);
                             }
@@ -3030,7 +3080,10 @@ pub(super) fn only_calls_argument(data: &Data, callee: u32, arg: usize) -> bool 
     let Type::Function(_, answer, ..) = p.typedef.base() else {
         return false;
     };
-    if type_may_carry_fnref(answer, data, &mut HashSet::default()) {
+    // A function value answers no closure it was handed or holds (`Parser::check_given_answers`).
+    let its_own =
+        matches!(answer.base(), Type::Function(..)) && !crate::keys::given_answer_refusal_off();
+    if !its_own && type_may_carry_fnref(answer, data, &mut HashSet::default()) {
         return false;
     }
     let walk = confinement_walk(data, def.variables());
@@ -3100,7 +3153,9 @@ fn lends_closure(a: &Value, keep: &ClosureKeep, data: &Data) -> bool {
             matches!(data.def(*d).returned().base(), Type::Function(..))
                 && args.iter().any(|a| lends_closure(a, keep, data))
         }
-        Value::CallRef(_, args) if wide => args.iter().any(|a| lends_closure(a, keep, data)),
+        Value::CallRef(_, args) if wide && crate::keys::given_answer_refusal_off() => {
+            args.iter().any(|a| lends_closure(a, keep, data))
+        }
         _ => false,
     }
 }

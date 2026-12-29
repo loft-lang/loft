@@ -30,6 +30,7 @@ use scope_buffers;
 use scope_handles;
 use scope_tuple_members;
 use scope_handoff;
+use scope_replaced_builds;
 use ir_fill_loop;
 
 #long "inherited"
@@ -37,6 +38,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   value = value_in;
   scope_branches::split_ended_name(s, f, ov, value);
   v = scope_scan::mapped(s, ov);
+  // `@FR-L-CapOwn` — a closure's record local that lets go of its record: the name the closure was
+  // built for holds it from here on, so nothing is displaced and nothing is released.
+  if scope_replaced_builds::lets_go(b, ov, value, f) {
+    return ir::NdSet { var: v, inner: value };
+  }
   // Did THIS bind start a new binding of a name whose earlier one has ended (`@FR-B-Scope`)?  Its
   // split is registered by this bind.  Read by the written-out join below (loft#2687).
   split_here = v != ov && !scope_scan::in_scope(s, v);

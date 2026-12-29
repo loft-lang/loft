@@ -283,6 +283,8 @@ pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector
       TyTuple { elems: sub } => {
         inner = el_vars::create_unique(vars, "ncc_inner", et);
         el_vars::set_defined(vars, inner);
+        // (Read for the test alone: the member stays the tuple's, `@FR-O-Borrow`.)
+        el_vars::set_skip_free(vars, inner, "coalesce_not_null");
         if !e.first_pass {
           el_vars::set_var_type(vars, inner, et);
         }
@@ -333,6 +335,8 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
       TyTuple { elems: sub } => {
         inner = el_vars::create_unique(vars, "ncc_rec_inner", et);
         el_vars::set_defined(vars, inner);
+        // (Read for the test alone: the member stays the record's, `@FR-O-Borrow`.)
+        el_vars::set_skip_free(vars, inner, "coalesce_not_null");
         if !e.first_pass {
           el_vars::set_var_type(vars, inner, et);
         }

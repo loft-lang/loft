@@ -193,10 +193,11 @@ fn fresh(hdr_dir: text, lib: Lib) -> boolean {
   source != null && source!.size() == lib.keys.source_len && per_file::content_hash(source!) == lib.keys.source_hash
 }
 
+// The state directory of program `abs_file` (`held_state`): the headers and the units lie below it.
 pub fn state_dir(abs_file: text) -> text {
-  d = lil_test_run::parent_dir(abs_file);
-  st = file_name::file_stem(abs_file);
-  if d == "" { ".loft/per-file/{st}" } else { "{d}/.loft/per-file/{st}" }
+  st = "per-file/{file_name::file_stem(abs_file)}";
+  hdr = lil_c_driver::usable_dir(abs_file, "{st}/hdr");
+  hdr[0..hdr.size() - 4]
 }
 
 fn remove_dir_contents(dir_path: text) {

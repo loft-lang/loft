@@ -69,6 +69,7 @@ use el_ex_place_write;
 use opt_vr_disturb;
 use scope_capture_keep;
 use el_ex_slot;
+use el_displaced_closures;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
@@ -485,6 +486,23 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
             vars.place_setup = [el_ir::v_set(f3c, el0)];
             p.code = ir::NdCall { def_nr: tgd, args: [ir::NdVar { n: f3c }, tga[1]!] };
           }
+        }
+      },
+      _ => {}
+    }
+  }
+  // (So is the element a collection member grows in, reached through `!`: `v[0]!.0 += [8]`.)
+  if !e.first_pass && op == "+=" && (e.p.nodes[target] is STupleGet) && el_types::is_collection(el_types::base(p.tp)) {
+    match el_ir::unspan(p.code) {
+      NdCall { def_nr: mgd, args: mga } => {
+        held_at = el_ir::unspan(mga[0] ?? ir::NdNull);
+        unwrapped = match held_at { NdBlock { block: mgb } => mgb[0].name == "ncr", _ => false };
+        if el::def(e, mgd).name == "OpGetField" && len(mga) == 3 && unwrapped {
+          mpl = el_vars::create_unique(vars, "_place", el_types::base(place_type(e, vars, held_at)));
+          vars.compiler_named += [mpl];
+          vars.field_places += [mpl];
+          vars.place_setup = [el_ir::v_set(mpl, mga[0]!)];
+          p.code = ir::NdCall { def_nr: mgd, args: [ir::NdVar { n: mpl }, mga[1]!, mga[2]!] };
         }
       },
       _ => {}
@@ -2193,7 +2211,7 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
     }
   }
   src_code = if e.first_pass { x.code } else { staged_place_source(e, vars, place, x.code, rd, kt) };
-  dst_place = if e.first_pass { place } else { release_displaced_closures(e, vars, raw_place, place, pt) };
+  dst_place = if e.first_pass { place } else { el_displaced_closures::release_displaced_closures(e, vars, raw_place, place, pt) };
   // (The place keeps its own line: where the record is built in it, its writes stand on other lines.)
   at_place = if e.first_pass || (dst_place is NdSpan) { dst_place } else { el_ex_deliver::respan(raw_place, dst_place) };
   ex(el::cl(e, "OpCopyRecord", [src_code, at_place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
@@ -2306,7 +2324,7 @@ fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: 
   }
   found = g!.found;
   src_code = staged_place_source(e, vars, ir::NdVar { n: found }, val, rd, kt);
-  dst_place = release_displaced_closures(e, vars, ir::NdVar { n: found }, ir::NdVar { n: found }, pt);
+  dst_place = el_displaced_closures::release_displaced_closures(e, vars, ir::NdVar { n: found }, ir::NdVar { n: found }, pt);
   group_elem_end(e, g!, [el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }])], true)
 }
 
@@ -2822,95 +2840,6 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   }
   // (Built apart, the literal is a record written into the place: the place's turn comes first.)
   ex(el::cl(e, "OpCopyRecord", [rcode, record_place_turn(e, vars, place, ex(rcode, rec.tp)), ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid)
-}
-
-struct DisplacedClosure {
-  path_pos: vector<integer>,
-  path_kt: vector<integer>,
-  crec: integer,
-  record: integer
-}
-
-fn collect_displaced_closures(e: el::El, tp: ir::TypeT, path_pos: vector<integer>, path_kt: vector<integer>, out: vector<DisplacedClosure>, seen: vector<integer>) {
-  d = match el_types::base(tp) {
-    TyReference { n } => if el_types::is_pointer(el_types::base(tp)) || seen.contains(n) { -1 } else { n },
-    _ => -1
-  };
-  if d < 0 {
-    return;
-  }
-  kt = el::def(e, d).known_type;
-  for a in el::def(e, d).attributes {
-    crec = el_schema::field_position(e, kt, "{a.name}__closure_rec");
-    if crec != el::NO_TYPE && crec >= 0 && a.assigned_lambda_d_nr != el::NONE && a.assigned_lambda_d_nr >= 0 {
-      record = el::def(e, a.assigned_lambda_d_nr).closure_record;
-      if record != el::NONE && record >= 0 {
-        out += [DisplacedClosure { path_pos: path_pos, path_kt: path_kt, crec: crec, record: record }];
-      }
-    } else {
-      at = el_types::base(a.typedef[0] ?? ir::TyVoid);
-      match at {
-        TyReference { n: m } => {
-          if !el_types::is_pointer(at) {
-            pos = el_schema::field_position(e, kt, a.name);
-            if pos != el::NO_TYPE && pos >= 0 {
-              collect_displaced_closures(e, a.typedef[0] ?? ir::TyVoid, path_pos + [pos], path_kt + [el::def(e, m).known_type], out, seen + [d]);
-            }
-          }
-        },
-        _ => {}
-      }
-    }
-  }
-}
-
-// `Parser::release_displaced_closures` (`@FR-L-CapOwn`, loft#1877): bind `___oldrec_N` views of
-// any inline closure records overwritten at `to` so their capture cascades run before the copy.
-// No hook runs: `@FR-H-Drop-Not` leaves an overwritten field's droppables to the author.
-pub fn release_displaced_closures(e: el::El, vars: el_vars::Vars, raw_to: ir::Node, to: ir::Node, tp: ir::TypeT) -> ir::Node {
-  if e.first_pass {
-    return to;
-  }
-  fields: vector<DisplacedClosure> = [];
-  collect_displaced_closures(e, tp, [], [], fields, []);
-  if len(fields) == 0 {
-    return to;
-  }
-  rroot = use_place_root(e, to);
-  ops: vector<ir::Node> = [];
-  for f in fields {
-    sub = raw_to;
-    for p in f.path_pos {
-      sub = el::cl(e, "OpGetField", [sub, ir::NdInt { n: p }, ir::NdInt { n: f.path_kt[p#index]! }]);
-    }
-    fld = el::cl(e, "OpGetField", [sub, ir::NdInt { n: f.crec }, ir::NdInt { n: 0 }]);
-    old = el_vars::create_unique(vars, "__oldrec", ir::TyReference { n: f.record, dep: if rroot >= 0 { [rroot] } else { [] } });
-    el_vars::set_skip_free(vars, old, "bind_displaced_closure");
-    ops += [el_ir::v_set(old, el::cl(e, "OpRefFromChildRec", [fld]))];
-  }
-  ops += [raw_to];
-  el_ir::v_block(ops, tp, "displaced_closures")
-}
-
-// Does record `rd` hold a closure, itself or in a record field it holds inline
-// (`release_displaced_closures`' walk)?
-pub fn holds_closure(e: el::El, rd: integer, seen: vector<integer>) -> boolean {
-  for x in seen {
-    if x == rd {
-      return false;
-    }
-  }
-  for a in el::def(e, rd).attributes {
-    t = el_types::base(a.typedef[0] ?? ir::TyVoid);
-    if t is TyFunction {
-      return true;
-    }
-    inner = struct_ref(e, t);
-    if inner >= 0 && len(el_types::deps(t)) == 0 && holds_closure(e, inner, seen + [rd]) {
-      return true;
-    }
-  }
-  false
 }
 
   // `parse_assign_op_inner`'s whole-vector arm for a vector field of a record local (P154, loft#897, loft#939).
@@ -4705,12 +4634,16 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if el_types::base(x.tp) is TyVector && el_ex_bind::is_match_block(x.code) && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
     return el_ex_bind::sink_block(e, vars, v, x);
   }
-  ux = el_ex_tuple::unbox_tuple_element(e, vars, x);
+  ux = el_ex_tuple::unbox_tuple_element(e, vars, x, bind: true);
   if ux != null {
     x = ux!;
   }
   x = el_ex_tuple::unbox_tuple_bind(e, vars, v, x);
-  x = el_ex_tuple::unbox_for_declared(e, vars, x, declared!);
+  tbx = el_ex_tuple::tuple_bound(e, vars, x);
+  if tbx == null {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  x = el_ex_tuple::unbox_for_declared(e, vars, tbx!, declared!);
   // A flag or a plain enum declared, a number, a flag or an enum given: only a cast brings one to the
   // other here, though a call converts it.
   scalar_to = el_types::base(declared!) is TyBoolean || el_convert::plain_enum(el_types::base(declared!));
@@ -4754,7 +4687,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
         c = el_ex_closure::tuple_declared(e, vars, x, want);
         e.nstore_what = prev_tw2;
         if c != null && !e.first_pass {
-          _ = el_vars::change_var_type(e, vars, v, el_ex_closure::tuple_declared_type(x, want));
+          _ = el_vars::change_var_type(e, vars, v, el_ex_closure::converted_tuple_type(c!, x, want));
         }
       },
       _ => {}

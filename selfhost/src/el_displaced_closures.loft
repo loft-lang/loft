@@ -1,0 +1,81 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The closure records a whole-record write displaces (`@FR-L-CapOwn`): found in the record type,
+// and bound to views ahead of the copy, so that what their captures own is released.
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_schema;
+use el_ex_base::*;
+use el_ex_place;
+
+struct DisplacedClosure {
+  path_pos: vector<integer>,
+  path_kt: vector<integer>,
+  crec: integer,
+  record: integer
+}
+
+fn collect_displaced_closures(e: el::El, tp: ir::TypeT, path_pos: vector<integer>, path_kt: vector<integer>, out: vector<DisplacedClosure>, seen: vector<integer>) {
+  d = match el_types::base(tp) {
+    TyReference { n } => if el_types::is_pointer(el_types::base(tp)) || seen.contains(n) { -1 } else { n },
+    _ => -1
+  };
+  if d < 0 {
+    return;
+  }
+  kt = el::def(e, d).known_type;
+  for a in el::def(e, d).attributes {
+    crec = el_schema::field_position(e, kt, "{a.name}__closure_rec");
+    if crec != el::NO_TYPE && crec >= 0 && a.assigned_lambda_d_nr != el::NONE && a.assigned_lambda_d_nr >= 0 {
+      record = el::def(e, a.assigned_lambda_d_nr).closure_record;
+      if record != el::NONE && record >= 0 {
+        out += [DisplacedClosure { path_pos: path_pos, path_kt: path_kt, crec: crec, record: record }];
+      }
+    } else {
+      at = el_types::base(a.typedef[0] ?? ir::TyVoid);
+      match at {
+        TyReference { n: m } => {
+          if !el_types::is_pointer(at) {
+            pos = el_schema::field_position(e, kt, a.name);
+            if pos != el::NO_TYPE && pos >= 0 {
+              collect_displaced_closures(e, a.typedef[0] ?? ir::TyVoid, path_pos + [pos], path_kt + [el::def(e, m).known_type], out, seen + [d]);
+            }
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+}
+
+// `Parser::release_displaced_closures` (`@FR-L-CapOwn`, loft#1877): bind `___oldrec_N` views of
+// any inline closure records overwritten at `to` so their capture cascades run before the copy.
+// No hook runs: `@FR-H-Drop-Not` leaves an overwritten field's droppables to the author.
+pub fn release_displaced_closures(e: el::El, vars: el_vars::Vars, raw_to: ir::Node, to: ir::Node, tp: ir::TypeT) -> ir::Node {
+  if e.first_pass {
+    return to;
+  }
+  fields: vector<DisplacedClosure> = [];
+  collect_displaced_closures(e, tp, [], [], fields, []);
+  if len(fields) == 0 {
+    return to;
+  }
+  rroot = el_ex_place::use_place_root(e, to);
+  ops: vector<ir::Node> = [];
+  for f in fields {
+    sub = raw_to;
+    for p in f.path_pos {
+      sub = el::cl(e, "OpGetField", [sub, ir::NdInt { n: p }, ir::NdInt { n: f.path_kt[p#index]! }]);
+    }
+    fld = el::cl(e, "OpGetField", [sub, ir::NdInt { n: f.crec }, ir::NdInt { n: 0 }]);
+    old = el_vars::create_unique(vars, "__oldrec", ir::TyReference { n: f.record, dep: if rroot >= 0 { [rroot] } else { [] } });
+    el_vars::set_skip_free(vars, old, "bind_displaced_closure");
+    ops += [el_ir::v_set(old, el::cl(e, "OpRefFromChildRec", [fld]))];
+  }
+  ops += [raw_to];
+  el_ir::v_block(ops, tp, "displaced_closures")
+}

@@ -193,14 +193,6 @@ impl Parser {
             if !dest_c.base().is_equal(src_c.base())
                 || (may_be_absent(src_c) && !may_be_absent(dest_c))
             {
-                // A named list of one variant beside a list of its enum is copied as it stands.
-                if !may_be_absent(src_c)
-                    && self
-                        .variant_parent_enum(src_c)
-                        .is_some_and(|whole| whole.is_equal(dest_c.base()))
-                {
-                    return;
-                }
                 self.refuse_unlike_elements(dest_tp, part_tp);
             }
             return;
@@ -1238,6 +1230,10 @@ impl Parser {
                     for (i, v) in values.iter_mut().enumerate() {
                         if !self.first_pass {
                             crate::parser::widen_bare_fn_ref(v, &types[i]);
+                        }
+                        if let Some(written) = self.record_as_tuple(v, &types[i]) {
+                            types[i] = written;
+                            continue;
                         }
                         if let Some(owned) = self.tuple_member_owned_copy(v, &types[i]) {
                             types[i] = owned;
@@ -5284,6 +5280,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // `__tuple<…>` record, so frame borrows on the body's tuple members do not enter the
         // vector's element type.
         elem_type = crate::data::Data::normalize_stored_tuple_type(&elem_type);
+        // `@FR-C-Var` — and one that yields a variant fills a list of the enum, as an item of a
+        // literal does: a list of one variant is stored smaller than the list it is joined to.
+        if !declared {
+            elem_type = Self::whole_element(&self.data, elem_type);
+            if let Some(wide) = self.widen_variant_members(&elem_type) {
+                self.convert(&mut body, &elem_type, &wide);
+                elem_type = wide;
+            }
+        }
         let body_known =
             !elem_type.is_unknown() && !crate::data::Data::type_has_unresolved(&elem_type);
         // `@FR-L-Null-Tag`, `@FR-I-Comp` — a comprehension no type was declared for is a vector of
@@ -5296,7 +5301,17 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         } else {
             self.nullable_record_element(&elem_type)
         };
-        let (nullable_hint, value_tp) = match stored {
+        let written = if declared {
+            None
+        } else {
+            self.written_tuple(&elem_type)
+        };
+        let boxed = written.is_some();
+        let (nullable_hint, value_tp) = match stored.or(written) {
+            Some(written) if boxed => {
+                *in_t = crate::data::Data::normalize_stored_tuple_type(&written);
+                (false, in_t.clone())
+            }
             Some(stored) if !declared => {
                 *in_t = stored;
                 (true, elem_type.without_deps())
@@ -5306,7 +5321,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let body_resolved = !crate::data::Data::type_has_unresolved(&elem_type);
         let same_kind = body_resolved && elem_type.is_equal(in_t);
         let same = same_kind && elem_type.same_element_storage(in_t);
-        if !nullable_hint && (!declared || same || crate::data::Data::type_has_unresolved(in_t)) {
+        if !nullable_hint
+            && !boxed
+            && (!declared || same || crate::data::Data::type_has_unresolved(in_t))
+        {
             *in_t = elem_type;
         } else if same_kind || (nullable_hint && elem_type.is_equal(&value_tp)) {
             // The same kind at another width — `integer(-6, 6)` for `integer`, a tuple with
@@ -8400,7 +8418,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// `@FR-L-Null-Tag` — a struct laid into the vector has no value to spend on absence, so an
     /// `S?` item gives the tagged slot a written `vector<S?>` has; every other type is its own
     /// slot.
+    ///
+    /// `@FR-T-Record` — the tuple a call answers is a `vector<(…)>` element like one written out,
+    /// under the type a declaration names (loft#3379).
     pub(super) fn inferred_element(&mut self, tp: Type) -> Type {
+        if let Some(written) = self.written_tuple(&tp) {
+            return crate::data::Data::normalize_stored_tuple_type(&written);
+        }
         self.nullable_record_element(&tp).unwrap_or(tp)
     }
 
@@ -10138,7 +10162,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
         let mut keyed_stage_end: Option<(u16, u16)> = None;
         let link_kt = self.link_word_elem_kt(in_t);
+        let record_shape = Type::Reference(ed_nr, Deps::none());
         for p in res {
+            // A tuple read out of a record of the element's own shape is laid in as that record.
+            let (p, shape) = match self.record_of_unbox(p, ed_nr) {
+                Some(record) => (record, &record_shape),
+                None => (p, shape),
+            };
             // route through `vector_of` so narrow integer
             // aliases (i32, u8) produce the same narrow-element vector
             // db type as struct fields get via `fill_database`.  Without
@@ -10758,6 +10788,89 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         matches!(self.vars.tp(root).base(), Type::RefVar(_))
     }
 
+    /// The tuple type a declaration writes for the record a call answers one in
+    /// (`Reference(__tuple<…>)`); `None` for any other type.  A tuple has ONE type inside a tuple
+    /// or a list, whatever built it: the record is how a call hands the value over
+    /// (`@FR-T-Record`, loft#3379).  A tuple with a droppable member stays the record: a list of
+    /// records releases its elements' hooks, a list of written tuples leaves them to the frame
+    /// that built them (`Parser::cascade_element_for`).
+    fn written_tuple(&self, tp: &Type) -> Option<Type> {
+        match tp {
+            Type::Reference(d, _)
+                if !crate::keys::boxed_member_kept()
+                    && !self.data.type_owns_droppable_anywhere(tp) =>
+            {
+                self.data.boxed_tuple(*d).map(|t| self.untagged_members(&t))
+            }
+            // (A tuple that may be absent is no written one.)
+            Type::Optional(_) => None,
+            _ => None,
+        }
+    }
+
+    /// The tuple `t` with an `S?` member named as the source writes it: a stored one is the tagged
+    /// slot `__nullable<S>` (`@FR-L-Null-Tag`), which a reader of the member asks for by `S?`.
+    fn untagged_members(&self, t: &Type) -> Type {
+        match t {
+            Type::Tuple(elems) => {
+                Type::Tuple(elems.iter().map(|e| self.untagged_members(e)).collect())
+            }
+            Type::Optional(inner) if matches!(inner.base(), Type::Tuple(_)) => {
+                Type::optional(self.untagged_members(inner))
+            }
+            _ => self.data.slot_value_type(t).unwrap_or_else(|| t.clone()),
+        }
+    }
+
+    /// The record of `td` a tuple value `v` is only read out of, member by member: written to a
+    /// place of the same shape it is one record copy, or none where the call that answers it
+    /// builds in the place (`@FR-T-Record`).  `None` where a member is a copy already, and for a
+    /// tuple with a droppable member, whose hook runs once however the record is copied.
+    pub(crate) fn record_of_unbox<'a>(&self, v: &'a Value, td: u32) -> Option<&'a Value> {
+        let Value::Block(b) = v.unspan() else {
+            return None;
+        };
+        if self.first_pass || b.name != "tuple_unbox" || td == u32::MAX {
+            return None;
+        }
+        let [head, members] = &b.operators[..] else {
+            return None;
+        };
+        let Value::Set(cursor, record) = head.unspan() else {
+            return None;
+        };
+        let Type::Reference(d, _) = self.vars.tp(*cursor).base() else {
+            return None;
+        };
+        let read_only = !members
+            .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "tuple_member_copy"));
+        (*d == td
+            && read_only
+            && !self
+                .data
+                .type_owns_droppable_anywhere(&Type::Reference(td, Deps::none())))
+        .then_some(&**record)
+    }
+
+    /// The tuple record `val` as the written tuple a literal's member is, answering its type: its
+    /// members read off the record a call filled, or off a copy of the place `val` names
+    /// (`@FR-T-Cons`).  `None` for a value of any other type.
+    pub(crate) fn record_as_tuple(&mut self, val: &mut Value, tp: &Type) -> Option<Type> {
+        let written = self.written_tuple(tp)?;
+        let Type::Tuple(elems) = written.base().clone() else {
+            return None;
+        };
+        if self.first_pass {
+            return Some(Type::Tuple(elems));
+        }
+        let copy = self
+            .tuple_member_owned_copy(val, tp)
+            .and_then(|owned| owned.deps_ref().cloned());
+        let record = std::mem::replace(val, Value::Null);
+        *val = self.unbox_tuple(record, &elems, false, copy.as_ref());
+        Some(Type::Tuple(Self::unboxed_member_types(val, &elems)))
+    }
+
     /// Rewrite a tuple member that names a heap LOCAL into an owned copy of it,
     /// answering the copy's type.
     ///
@@ -10778,6 +10891,17 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// (`@FR-B-Ref-Alias` — a parameter reaches the source), so copying it here would change what
     /// the caller sees; and a member that is already a fresh value has no source to diverge from.
     pub(crate) fn tuple_member_owned_copy(&mut self, val: &mut Value, tp: &Type) -> Option<Type> {
+        self.tuple_member_copy(val, tp, false)
+    }
+
+    /// The copy [`tuple_member_owned_copy`](Self::tuple_member_owned_copy) makes, for a member of
+    /// a tuple a plain bind takes: `m = h.p` off a PARAMETER is a copy too (`@FR-B-View-Base`),
+    /// where a literal's member keeps the parameter's alias.
+    pub(crate) fn tuple_member_bound_copy(&mut self, val: &mut Value, tp: &Type) -> Option<Type> {
+        self.tuple_member_copy(val, tp, true)
+    }
+
+    fn tuple_member_copy(&mut self, val: &mut Value, tp: &Type, bound: bool) -> Option<Type> {
         if self.first_pass {
             return None;
         }
@@ -10796,7 +10920,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let borrows_a_place = deps.iter().any(|&d| {
                 (d as usize) < self.vars.count() as usize
                     && !self.vars.work_texts().contains(&d)
-                    && !self.vars.is_argument(d)
+                    && !(self.vars.is_argument(d)
+                        && !(bound && self.vars.tp(d).heap_def_nr().is_some()))
             });
             // A `??` answers its present value through its own `__ncc_N` temporary, which is
             // freed when the statement ends — a type with no deps says nothing about that, so
@@ -10839,7 +10964,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if let Type::Tuple(elems) = tp.base()
             && let Value::Tuple(items) = val.unspan_mut()
         {
-            let owned = self.tuple_members_copied(items, elems)?;
+            let owned = self.tuple_members_copied(items, elems, bound)?;
             return Some(if tp.is_optional() {
                 Type::optional(owned)
             } else {
@@ -10927,7 +11052,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                         // opposite direction to the cure and one no value cell would have shown.
                         None => {
                             !self.data.type_owns_droppable_anywhere(tp)
-                                && self.projection_root_needs_copy(val)
+                                && (bound || self.projection_root_needs_copy(val))
                         }
                     } =>
             {
@@ -11165,6 +11290,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             // A member copied already: its answer is the copy.
             Value::Block(bl) if bl.name == "tuple_member_copy" => false,
+            // A tuple record read out: a local's is copied into the reader's own, any other
+            // names what the record does.
+            Value::Block(bl) if bl.name == "tuple_unbox" => match bl.operators.first() {
+                Some(op) if let Value::Set(_, record) = op.unspan() => {
+                    !matches!(record.unspan(), Value::Var(_))
+                        && self.an_arm_answers(record, temps, test)
+                }
+                _ => false,
+            },
             Value::Block(bl) => {
                 let mut inner = temps.to_vec();
                 for op in &bl.operators {
@@ -11199,11 +11333,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// member of a tuple local, or a record projection.  `@FR-T-Cons`.
     fn compound_answers_place(&self, v: &Value) -> bool {
         self.an_arm_answers(v, &[], &|e| match e.unspan() {
-            Value::Var(x) => *x < self.vars.count() && !self.vars.label(*x).starts_with('_'),
+            // (A parameter the body writes is read through a local of its own.)
+            Value::Var(x) => {
+                *x < self.vars.count()
+                    && (!self.vars.label(*x).starts_with('_')
+                        || self.vars.promoted_from(*x) != u16::MAX)
+            }
             Value::TupleGet(b, _) => *b < self.vars.count(),
             Value::Call(d, _) => {
                 crate::use_analysis::names_a_place(&self.data, *d) && !self.reads_built_store(e)
             }
+            // A tuple read off a record is the tuple of its members' reads.
+            Value::Tuple(items) => items.iter().any(|i| self.compound_answers_place(i)),
             _ => false,
         })
     }
@@ -11217,13 +11358,52 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         })
     }
 
+    /// Is `v` a tuple an `if`, a `match`, a block, a `!` or a `??` answers, with a NAMED place in
+    /// one of its arms?  A plain bind of one copies it (`@FR-B-Copy`).
+    /// `LOFT_NO_TUPLE_CHOICE_COPY=1` binds the place's own members.
+    pub(crate) fn tuple_choice_answers_place(&self, v: &Value) -> bool {
+        !self.first_pass
+            && !crate::keys::tuple_choice_shared()
+            && match v.unspan() {
+                Value::If(..) => true,
+                Value::Block(b) => b.name != "tuple_unbox",
+                _ => false,
+            }
+            && self.compound_answers_place(v)
+    }
+
+    /// The variable the first arm of `v` that answers a named place reads.
+    fn choice_place_root(&self, v: &Value) -> Option<u16> {
+        let root = std::cell::Cell::new(None);
+        self.an_arm_answers(v, &[], &|e| {
+            let of = |e: &Value| match e.unspan() {
+                Value::Var(x) | Value::TupleGet(x, _) => Some(*x),
+                other => other.base_var(),
+            };
+            root.set(match e.unspan() {
+                Value::Tuple(items) => items
+                    .iter()
+                    .find(|i| self.compound_answers_place(i))
+                    .and_then(of),
+                other => of(other),
+            });
+            root.get().is_some_and(|r| r < self.vars.count())
+        });
+        root.get().filter(|r| *r < self.vars.count())
+    }
+
     /// Each of the member reads `items` a tuple literal's member would copy, copied; the type of
     /// the tuple they are then, `None` where none was.
-    fn tuple_members_copied(&mut self, items: &mut [Value], elems: &[Type]) -> Option<Type> {
+    fn tuple_members_copied(
+        &mut self,
+        items: &mut [Value],
+        elems: &[Type],
+        bound: bool,
+    ) -> Option<Type> {
         let mut types = elems.to_vec();
         let mut copied = false;
         for (item, tp) in items.iter_mut().zip(types.iter_mut()) {
-            if let Some(owned) = self.tuple_member_owned_copy(item, tp) {
+            if let Some(owned) = self.tuple_member_copy(item, tp, bound) {
                 *tp = owned;
                 copied = true;
             }
@@ -11353,8 +11533,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let base = match &src {
                 Value::Var(v) => *v,
                 Value::TupleGet(b, _) => *b,
-                // A member of a member (`t.0.1`) lives in the tuple its temp was read out of.
-                other => crate::use_analysis::nested_member_read(other)?.0,
+                // A member of a member (`t.0.1`) lives in the tuple its temp was read out of; a
+                // choice in the place its first naming arm reads.
+                other => match crate::use_analysis::nested_member_read(other) {
+                    Some((tmp, ..)) => tmp,
+                    None => self
+                        .choice_place_root(other)
+                        .or_else(|| tp.depend().first().copied())?,
+                },
             };
             let hold_tp = tp.depending(base);
             let h = self.create_unique("tuphold", &hold_tp);
@@ -12144,7 +12330,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // so vector storage uses the flat narrow-int path.  The
             // semantic difference (d_nr vs. integer) is recovered at
             // read-back time via fn-ref unbox.
-            Type::Function(..) => self.database.int(0, false),
+            Type::Function(..) => self.database.function(&self.data.function_slot_name(in_t)),
             Type::Reference(r, _) | Type::Enum(r, _, _) => self.data.def(*r).known_type(),
             Type::Hash(tp, key, _) => {
                 let r = self.database.keyed_type(&self.data, in_t);

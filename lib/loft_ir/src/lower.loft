@@ -2381,6 +2381,12 @@ fn wrapper_disambig(b: ir::Bundle, t0: ir::TypeT, seen: &vector<integer>, out: &
         }
         return;
       }
+      TyFunction { args, result, dep: _, consts: _ } => {
+        for a in args {
+          wrapper_disambig(b, a, seen, out);
+        }
+        cur = result;
+      }
       _ => { return; }
     }
   }
@@ -2395,6 +2401,18 @@ pub fn wrapper_name_of(b: ir::Bundle, inner: ir::TypeT) -> text {
 
 // The `main_vector<T>` wrapper of vector type `ts` (`Data::owned_vector_type`): the type of the
 // definition named `main_vector<` the element's key name `>`; null when the image has none.
+// `Data::function_slot_name`: the name of the store type of a function value of type `t`.
+pub fn function_slot_name(b: ir::Bundle, t: ir::TypeT) -> text? {
+  key = type_names::function_key(b, t);
+  if key == null {
+    return null;
+  }
+  out = key!;
+  seen: vector<integer> = [];
+  wrapper_disambig(b, t, seen, out);
+  out
+}
+
 pub fn main_vector_of(b: ir::Bundle, ts: vector<ir::TypeT>) -> integer? {
   t = ts[0];
   if t == null {

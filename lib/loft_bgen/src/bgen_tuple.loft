@@ -16,7 +16,6 @@ use ir;
 use frame;
 use binds;
 use bgen;
-use el_ir;
 use narrow;
 
 // The members of a tuple type, read through `base`: an absent tuple is a tuple of null members
@@ -75,8 +74,23 @@ pub fn linked_members(g: bgen::Gen, n: ir::Node, out: vector<integer>) {
     }
     _ => {}
   }
-  for c in el_ir::children(n) {
-    linked_members(g, c, out);
+  match n {
+    NdSpan { inner } => { linked_members(g, inner, out); },
+    NdCall { args } => for kid in args { linked_members(g, kid, out); },
+    NdCallRef { args } => for kid in args { linked_members(g, kid, out); },
+    NdBlock { block } => for kid in block[0]!.operators { linked_members(g, kid, out); },
+    NdLoop { block } => for kid in block[0]!.operators { linked_members(g, kid, out); },
+    NdInsert { items } => for kid in items { linked_members(g, kid, out); },
+    NdTuple { items } => for kid in items { linked_members(g, kid, out); },
+    NdParallel { arms } => for kid in arms { linked_members(g, kid, out); },
+    NdSet { inner } => { linked_members(g, inner, out); },
+    NdReturn { inner } => { linked_members(g, inner, out); },
+    NdDrop { inner } => { linked_members(g, inner, out); },
+    NdYield { inner } => { linked_members(g, inner, out); },
+    NdTuplePut { inner } => { linked_members(g, inner, out); },
+    NdIf { cond: when, t: yes, f: no } => { linked_members(g, when, out); linked_members(g, yes, out); linked_members(g, no, out); },
+    NdIter { create, next, init } => { linked_members(g, create, out); linked_members(g, next, out); linked_members(g, init, out); },
+    _ => {}
   }
 }
 

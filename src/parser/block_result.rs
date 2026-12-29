@@ -110,6 +110,8 @@ impl Parser {
             // `LOFT_NO_LAMBDA_ANSWERS_VALUE=1` answers the slot again.
             let answer = t.unrewritten().without_deps();
             let answer = self.data.slot_value_type(&answer).unwrap_or(answer);
+            // `@FR-C-Var` — no function answers one variant, declared or inferred.
+            let answer = Self::whole_element(&self.data, answer);
             adopted = self.boxed_tuple_return(answer);
             self.data.definitions[self.context as usize].returned = adopted.clone();
             // Remembered past the body, where `infer_ret_defs` is cleared: the late
@@ -228,6 +230,32 @@ impl Parser {
             let w = self.materialize_collection_value(&mut l[last], &tp);
             if w != u16::MAX {
                 return self.vars.tp(w).clone();
+            }
+        }
+        // The TUPLE half: `{ w = (L { … }, 5); w }` hands on a copy of a local the block ends
+        // (`@FR-B-Copy`), or the list, the record or the tuple that takes it releases the
+        // member beside the work-ref it was built in.  A member that must not be copied stays.
+        if context != "return from block"
+            && !self.first_pass
+            && !crate::keys::tuple_choice_shared()
+            && matches!(t.base(), Type::Tuple(_))
+            && let Some(Value::Var(w)) = l.last().map(Value::unspan)
+            && !self.vars.is_argument(*w)
+            && Self::block_defines_var(&l[..l.len() - 1], *w)
+            && !self.data.type_owns_droppable_anywhere(t)
+        {
+            let last = l.len() - 1;
+            if let Some(owned) = self.tuple_member_bound_copy(&mut l[last], t) {
+                // Bound as a statement, so that the local's release comes after the read.
+                let copied = self.create_unique("tupcopied", &owned);
+                self.vars.defined(copied);
+                let value = std::mem::replace(&mut l[last], Value::Null);
+                l[last] = crate::data::v_block(
+                    vec![crate::data::v_set(copied, value), Value::Var(copied)],
+                    owned.clone(),
+                    "tuple_member_copy",
+                );
+                return owned;
             }
         }
         // #416 — set when the vector match/if tail below was materialised into the
@@ -682,7 +710,13 @@ impl Parser {
                     // and naming it is the same mint marker a struct-literal arm carries.
                     result.with_deps(&Deps::frame1(w))
                 } else {
-                    result.with_deps_of(t)
+                    // A tuple read out of a record names the record's owner.
+                    match (result.base(), l[last].unspan()) {
+                        (Type::Tuple(elems), Value::Block(b)) if b.name == "tuple_unbox" => {
+                            Type::Tuple(Self::unboxed_member_types(&l[last], elems))
+                        }
+                        _ => result.with_member_deps_of(t),
+                    }
                 };
                 // loft#1540 — and its own `const` parameters: the sibling's were set aside for
                 // the conversion (see the top of this function), and the join is what BOTH arms
@@ -701,6 +735,11 @@ impl Parser {
                 } else {
                     honest
                 }
+            } else if context != "return from block" && matches!(t.base(), Type::Tuple(_)) {
+                // A tuple's members say each what they borrow, which the declared type cannot:
+                // without it the bind of `{ x = 1; (L { n: x }, 5) }` owned the record beside the
+                // work-ref it was built in, and both released it.
+                result.with_member_deps_of(t)
             } else {
                 result.clone()
             };

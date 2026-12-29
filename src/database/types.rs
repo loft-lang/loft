@@ -2513,6 +2513,44 @@ impl Stores {
         }
     }
 
+    /// `@FR-D-Function` — the four-byte slot of a function value of the type written `signature`
+    /// (`fn(integer) -> text`).  It holds the function's number in this build, so it is no
+    /// number a text may give: one type per signature carries the names instead
+    /// ([`Type::functions`]).
+    pub fn function(&mut self, signature: &str) -> u16 {
+        if let Some(nr) = self.names.get(signature) {
+            return *nr;
+        }
+        let num = self.types.len() as u16;
+        self.types
+            .push(Type::new(signature, Parts::Int(0, false), 4));
+        self.names.insert(signature.to_string(), num);
+        num
+    }
+
+    /// Every function a read of a text, a `JsonValue` or a store file can leave in a slot
+    /// (`@FR-D-Function`): those a text can name, and the declared defaults.
+    #[must_use]
+    pub fn functions_read(&self) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        for t in &self.types {
+            out.extend(t.functions.iter().map(|f| f.nr));
+            if let Parts::Struct(fields) | Parts::EnumValue(_, fields) = &t.parts {
+                out.extend(fields.iter().filter_map(|f| match &f.default {
+                    Some(crate::keys::Content::Long(nr))
+                        if self.types[f.content as usize].is_function() && *nr != 0 =>
+                    {
+                        u32::try_from(*nr).ok()
+                    }
+                    _ => None,
+                }));
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// 4-byte UNSIGNED integer field type — a range that is non-negative and runs past
     /// `i32::MAX` (`u32`).  Stored raw, no shift; a `u32?` slot keeps `u32::MAX` for null.
     ///
@@ -3882,6 +3920,17 @@ pub struct Type {
     /// rows re-render the image's dump exactly.  The image is only WALKED through it, never
     /// searched; the converter files each entry again in this build's order.
     pub(super) key_order: KeyOrder,
+    /// `@FR-D-Function` — for the slot of a function value ([`Type::is_function`]), the functions
+    /// a text can name there and a render names; empty for any other type.
+    pub functions: Vec<NamedFunction>,
+}
+
+/// A function of the program a stored function value may be: the number its slot holds in this
+/// build, and the name a text and a store file know it by (`save`, `buttons::save`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedFunction {
+    pub nr: u32,
+    pub name: String,
 }
 
 /// The key order a keyed collection's stored entries follow (loft#2237, [`Type`]'s
@@ -3913,6 +3962,35 @@ impl Type {
     #[must_use]
     pub fn declared_name(&self) -> &str {
         declared_name(&self.name)
+    }
+
+    /// Is this the four-byte slot of a function value ([`Stores::function`])?  No type a program
+    /// declares can be named so.
+    #[must_use]
+    pub fn is_function(&self) -> bool {
+        self.name.starts_with("fn(")
+    }
+
+    /// The type of a function slot as the program writes it.
+    #[must_use]
+    pub fn function_type(&self) -> &str {
+        self.name.split_once('#').map_or(&self.name, |(tp, _)| tp)
+    }
+
+    /// The name a stored function value `nr` is written by; `None` for a closure, a lambda and
+    /// any other function a text cannot name.
+    #[must_use]
+    pub fn function_name(&self, nr: u32) -> Option<&str> {
+        self.functions
+            .iter()
+            .find(|f| f.nr == nr)
+            .map(|f| f.name.as_str())
+    }
+
+    /// The number of the function a text names `name`.
+    #[must_use]
+    pub fn function_nr(&self, name: &str) -> Option<u32> {
+        self.functions.iter().find(|f| f.name == name).map(|f| f.nr)
     }
     // @PLN11 D2a read seam — `complex`/`linked`/`size`/`align` are `pub(super)`
     // (computed by `finish`); expose them `pub(crate)` so the schema
@@ -3976,6 +4054,7 @@ impl Type {
             plain_vectors: PlainVectors::default(),
             release_plan: ReleasePlan::default(),
             key_order: KeyOrder::NullFirst,
+            functions: Vec::new(),
         }
     }
 
@@ -4054,6 +4133,7 @@ impl Type {
             plain_vectors: PlainVectors::default(),
             release_plan: ReleasePlan::default(),
             key_order: KeyOrder::NullFirst,
+            functions: Vec::new(),
         }
     }
 
@@ -4077,6 +4157,7 @@ impl Type {
             plain_vectors: PlainVectors::default(),
             release_plan: ReleasePlan::default(),
             key_order: KeyOrder::NullFirst,
+            functions: Vec::new(),
         }
     }
 

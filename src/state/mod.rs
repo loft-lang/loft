@@ -2607,7 +2607,7 @@ impl State {
                 let saved_frames: Vec<_> =
                     std::mem::take(&mut self.coroutine_frame_mut(idx).call_frames);
 
-                // S27: restore the generator's text_positions entries that were removed at yield.
+                // S27: put back the generator's text_positions entries, which a yield takes out.
                 if self.track_text_positions() {
                     let saved: std::collections::BTreeSet<u32> =
                         std::mem::take(&mut self.coroutine_frame_mut(idx).saved_text_positions);

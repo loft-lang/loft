@@ -1223,7 +1223,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   lil_profile::native_notice();
-  c_tmp = lil_c_driver::default_native_emit_path(file_name);
+  c_tmp = lil_c_driver::build_c_path(file_name);
   // A program a `[sandbox]` policy governs is built whole (`@FR-Cap-Deny`), and so is one whose types are
   // held against a running program's.
   auto_per_file = open_world

@@ -1288,13 +1288,40 @@ pub fn runs_a_call(e: el::El, n: integer) -> boolean {
   false
 }
 
+// The field a write to `target` lands in: `target`, or for a member of a tuple field
+// (`v[i]!.t.0`) the field that holds the tuple.
+pub fn written_field(e: el::El, target: integer) -> integer {
+  match e.p.nodes[target] {
+    STupleGet { e: tuple } => if tuple == null { target } else {
+      field = written_field(e, tuple!);
+      if (e.p.nodes[field] is SMember) { field } else { target }
+    },
+    _ => target
+  }
+}
+
+// The write target `target` with its field read off the local of node `through`.
+fn target_through(e: el::El, target: integer, through: integer) -> integer {
+  made = match e.p.nodes[target] {
+    STupleGet { at, e: tuple, index } => {
+      below = target_through(e, tuple ?? -1, through);
+      STupleGet { at: at, e: below, index: index }
+    },
+    SMember { at, name } => SMember { at: at, e: through, name: name, args: [], call: false },
+    _ => return target
+  };
+  e.p.nodes += [made];
+  len(e.p.nodes) - 1
+}
+
 // `keep[i]?.k += add`: the whole discharge is held ONCE in a `__place_N` — the element where
 // it is there, the type's default record where it is not (`@FR-N-Default`: a write through `?`
 // onto an absent place lands in that default, which is dropped) — and the field is read and
 // written through it.
 pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target: integer, subject: integer, rhs: integer) -> Ex {
-  field = match e.p.nodes[target] { SMember { name: fnm } => fnm, _ => "" };
-  at = match e.p.nodes[target] { SMember { at: fat } => fat, _ => 0 };
+  held_field = written_field(e, target);
+  field = match e.p.nodes[held_field] { SMember { name: fnm } => fnm, _ => "" };
+  at = match e.p.nodes[held_field] { SMember { at: fat } => fat, _ => 0 };
   s = el_ex_assign::expression(e, vars, subject);
   if el_types::is_unknown(s.tp) || struct_ref(e, el_types::base(s.tp)) < 0 {
     if !el_types::is_unknown(s.tp) {
@@ -1323,13 +1350,13 @@ pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target:
   }
   e.p.nodes += [SName { at: at, name: el_vars::name_of(vars, pl), member: "", made: el_vars::made(vars, pl) }];
   through = len(e.p.nodes) - 1;
-  e.p.nodes += [SMember { at: at, e: through, name: field, args: [], call: false }];
+  place_node = target_through(e, target, through);
   // (`place! op= …` marked the target present: the member read through the bound place is it.)
   outer_present = vars.present_place;
   if outer_present == target {
-    vars.present_place = len(e.p.nodes) - 1;
+    vars.present_place = place_node;
   }
-  w = el_ex_place::place_assignment(e, vars, op, len(e.p.nodes) - 1, rhs);
+  w = el_ex_place::place_assignment(e, vars, op, place_node, rhs);
   vars.present_place = outer_present;
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
@@ -1527,7 +1554,7 @@ pub fn widened(e: el::El, vars: el_vars::Vars, op: text, x: Ex, v: integer) -> E
     td_c = el_ex_closure::tuple_declared(e, vars, x, want_te);
     e.nstore_what = prev_tw;
     if td_c != null {
-      return ex(el_convert::guard_null_members(e, td_c!, want_te), el_ex_closure::tuple_declared_type(x, want_te));
+      return ex(el_convert::guard_null_members(e, td_c!, want_te), el_ex_closure::converted_tuple_type(td_c!, x, want_te));
     }
   }
   wc = el_convert::variable_widening(e, vars, x.code, x.tp, cur_vt);

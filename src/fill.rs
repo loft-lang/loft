@@ -5153,7 +5153,7 @@ fn cast_vector_from_text<const F: bool>(s: &mut State) {
     let v_db_tp = operands.get::<u16>(0);
     let v_checked = operands.get::<u8>(2);
     let v_val = s.string();
-    let new_value = s.db_from_text(v_val.str(), v_db_tp, v_checked != 0);
+    let new_value = s.db_from_text(v_val.str(), v_db_tp, v_checked);
     s.put_stack_m::<F, _>(new_value);
 }
 

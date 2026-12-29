@@ -2,5 +2,5 @@
 // Prints `6 6`.
 struct P { a: integer }
 fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
-fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
+fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { fn() -> integer { f() } } }
 fn main() { p = P { a: 4 }; f = fn() -> integer { p.a }; a = either(false, f); p.a = 6; println("{a()} {f()}"); }

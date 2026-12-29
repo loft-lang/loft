@@ -295,7 +295,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
       // table.  An `Op…` and a type's own `operator to_text` (`@C177` reaches every override)
       // are no file access.
       fold = true;
-    } else if n.starts_with("n_json_") || n.starts_with("t_9JsonValue_") || n == "n_struct_from_jsonvalue" {
+    } else if n.starts_with("n_json_") || n.starts_with("t_9JsonValue_") || n == "n_struct_from_jsonvalue" || n == "n_store_parse_ahead_json" {
       json_tree = true;
     } else if n == "n_parse_errors_of" {
       parse_errors = true;
@@ -780,6 +780,22 @@ pub fn assemble_roots(b: ir::Bundle, roots_in: vector<integer>, head: text, name
 
 // `emit_unit_for` for one or more roots (`[main]` or `tests`).
 #long "inherited"
+// Is one of `reached` a native that reads a value from a text, a `JsonValue` or a store file, where
+// a function is given by its name (`@FR-D-Function`)?
+fn reads_data(b: ir::Bundle, reached: vector<boolean>) -> boolean {
+  for on in reached {
+    if !on {
+      continue;
+    }
+    n = b.data.definitions[on#index]!.name;
+    if n == "OpCastVectorFromText" || n == "n_struct_from_jsonvalue" || n == "n_store_parse_ahead" || n == "n_store_parse_ahead_json"
+      || n == "n_swap_world" || n.starts_with("n_store_load") || cgen::is_lazy_native(n) {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: boolean, roots_in: vector<integer>, head: text, names: text, max_depth: integer) -> Assembled {
   x = cgen::new_cx_with_placed(b, st, split);
   if max_depth <= 0 {
@@ -795,6 +811,16 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
   if opt_names::reachable_functions_placed(b, st, roots_in)[def_named(b, "n_store_bind_lazy")] ?? false {
     for dr in b.lazy_drivers {
       drivers += [dr.d];
+    }
+  }
+  // A text or a store file names a function the program itself may not (`@FR-D-Function`).
+  if reads_data(b, opt_names::reachable_functions_placed(b, st, roots_in)) {
+    for nf in types::functions_read(b.types) {
+      x.fn_values[nf] = true;
+      _ = cgen_fnval::fn_number(x, nf);
+      if !drivers.contains(nf) {
+        drivers += [nf];
+      }
     }
   }
   roots: vector<integer> = [];

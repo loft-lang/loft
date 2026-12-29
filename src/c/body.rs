@@ -7781,6 +7781,9 @@ impl FnWriter<'_> {
         if r.is_ok() && !first && arm == "element-copy" {
             self.copy_beside_decision(var, x, line);
         }
+        if r.is_ok() && !first && arm == "join" {
+            self.release_beside_decision(var, x, line);
+        }
         if r.is_ok() && !first && !released {
             self.copy_leaves_its_store(var, x, arm, line);
         }
@@ -7823,6 +7826,22 @@ impl FnWriter<'_> {
                 data.def(d).name(),
                 self.vars.name(var),
                 rb.arm.trace_name(),
+            ));
+        }
+    }
+
+    /// `@FR-H-FreeTwice` — under the same checker, a rebind whose displaced store this writer
+    /// releases where `bind_lowering` releases none is a finding: the store has another owner,
+    /// and only the C program frees it under that owner.
+    fn release_beside_decision(&self, var: u16, x: &Value, line: u32) {
+        if std::env::var("LOFT_OWN_ORACLE").is_ok_and(|m| m == "check-records")
+            && matches!(x.unspan(), Value::CallRef(_, _))
+            && self.rebinds_a_place(var, x)
+        {
+            self.cx.bind_finding(format!(
+                "RED {}: store-refree {} (v{var}) rebound at line {line} releases a store the bytecode leaves to its owner (@FR-H-FreeTwice)",
+                self.cx.data.def(self.d).name(),
+                self.vars.name(var),
             ));
         }
     }
@@ -7942,7 +7961,7 @@ impl FnWriter<'_> {
         let name = self.var(var);
         self.join_arg_bare = false;
         if self.join_stmt(var, x, first, &name, ind)?
-            || self.opaque_callref_stmt(var, x, &name, ind)?
+            || self.opaque_callref_stmt(var, x, first, &name, ind)?
         {
             self.set_arm(if self.join_arg_bare {
                 "join-arg-bare"
@@ -8333,15 +8352,29 @@ impl FnWriter<'_> {
         }
     }
 
+    /// Does `bind_lowering` bind this rebind of a local plainly, with nothing displaced to
+    /// release?  A parameter and a witnessed local answer no: their own rules say what is kept.
+    fn rebinds_a_place(&self, var: u16, x: &Value) -> bool {
+        if self.params[var as usize] || self.vars.owner_witness(var).is_some() {
+            return false;
+        }
+        let rb = crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, var, x);
+        matches!(rb.arm, crate::bind_lowering::ReArm::Plain)
+            && rb.free == crate::bind_lowering::DisplacedFree::None
+    }
+
     /// `v = f(…)` through a function value whose target nothing here resolves
     /// (`use_analysis::opaque_callref_bind`, `@FR-O-Unknown`): the body a function value names
     /// answers a store the caller owns on every exit (`@FR-O-Opaque`), so `v` adopts it and
     /// releases the store it displaces (`State::bind_fn_ref_result`).  False when the bind is
-    /// not one.
+    /// not one, and for a rebind `bind_lowering` binds plainly with nothing to release: a
+    /// temporary that holds the PLACE a `-> &T` function answered (`@FR-B-RefType-Return`) owns
+    /// neither that store nor the one it named on the pass before.
     fn opaque_callref_stmt(
         &mut self,
         var: u16,
         x: &Value,
+        first: bool,
         name: &str,
         ind: usize,
     ) -> Result<bool, String> {
@@ -8350,6 +8383,9 @@ impl FnWriter<'_> {
             || crate::use_analysis::opaque_callref_bind(data, self.d, self.vars.tp(var), x.unspan())
                 .is_none()
         {
+            return Ok(false);
+        }
+        if !first && !crate::keys::c_place_call_frees() && self.rebinds_a_place(var, x) {
             return Ok(false);
         }
         let witnessed = self.vars.owner_witness(var).is_some();
@@ -8678,18 +8714,32 @@ impl FnWriter<'_> {
                     .iter()
                     .filter(|o| !matches!(o.unspan(), Value::Line(_)))
                     .collect();
-                // The definition number is pushed first; statements between the two values
-                // (a displaced record's release) run before the closure is read.
-                let (Some(d), Some(clos)) = (ops.first(), ops.last()) else {
-                    return Err("a function value read with an unexpected shape".into());
+                // The definition number is pushed first, after what makes the record this read is of
+                // (`(text as T).f()`), whose release runs after the closure is read.
+                // Statements between the two values (a displaced record's release) run before it.
+                let releases = |o: &Value| {
+                    matches!(o.unspan(), Value::Call(d, _)
+                        if self.cx.data.def(*d).name().starts_with("OpFree"))
                 };
-                if ops.len() < 2 {
+                let number = ops
+                    .iter()
+                    .position(|o| {
+                        matches!(o.unspan(), Value::Call(d, _)
+                            if self.cx.data.def(*d).name() == "OpGetInt4")
+                    })
+                    .unwrap_or(0);
+                let at = ops.iter().rposition(|o| !releases(o)).unwrap_or(0);
+                if at <= number {
                     return Err("a function value read with an unexpected shape".into());
                 }
+                for o in &ops[..number] {
+                    self.stmt(o, ind)?;
+                }
+                let (d, clos) = (ops[number], ops[at]);
                 let first = self.expr(d, ind)?;
                 let dt = self.temp(CType::Int);
                 self.line(ind, &format!("{dt} = {};", as_int(first)?));
-                for o in &ops[1..ops.len() - 1] {
+                for o in &ops[number + 1..at] {
                     self.stmt(o, ind)?;
                 }
                 let d = E::new(dt, K::Int);
@@ -8702,6 +8752,9 @@ impl FnWriter<'_> {
                         as_ref(clos)?
                     ),
                 );
+                for o in &ops[at + 1..] {
+                    self.stmt(o, ind)?;
+                }
                 Ok(())
             }
             // A function named as a value: its definition number.
@@ -11499,6 +11552,44 @@ impl FnWriter<'_> {
                     K::Ref,
                 )));
             }
+            // The same two reads where the program computes a default: the drain around the call
+            // fills it, and the cast takes the record.
+            "n_store_parse_ahead_json" => {
+                let [val, tp] = args else {
+                    return Err(format!("{name} with an unexpected operand list"));
+                };
+                let tp =
+                    u16::try_from(Self::literal(tp, "type")?).map_err(|_| "a type out of range")?;
+                self.cx.parse_type(tp)?;
+                let val = self.expr(val, ind)?;
+                return Ok(Some(E::new(
+                    format!(
+                        "loft_store_parse_ahead_json(cx, loft_ptypes, {}, {tp_c})",
+                        as_ref(val)?,
+                        tp_c = self.cx.parse_number(tp)
+                    ),
+                    K::Bool,
+                )));
+            }
+            "n_store_parse_ahead" => {
+                let [val, tp, checked] = args else {
+                    return Err(format!("{name} with an unexpected operand list"));
+                };
+                let tp =
+                    u16::try_from(Self::literal(tp, "type")?).map_err(|_| "a type out of range")?;
+                self.cx.parse_type(tp)?;
+                let checked = matches!(checked.unspan(), Value::Boolean(true));
+                let val = self.expr(val, ind)?;
+                return Ok(Some(E::new(
+                    format!(
+                        "loft_store_parse_ahead(cx, loft_ptypes, {}, {tp_c}, {})",
+                        as_view(val)?,
+                        u8::from(checked),
+                        tp_c = self.cx.parse_number(tp)
+                    ),
+                    K::Bool,
+                )));
+            }
             _ => return Ok(None),
         };
         let [val, tp] = args else {
@@ -11645,6 +11736,12 @@ impl FnWriter<'_> {
                 self.cx.parse_type(tp)?;
                 let checked = Self::literal(checked, "checked")?;
                 let v = self.expr(v, ind)?;
+                if checked & 2 != 0 {
+                    return Ok(E::new(
+                        format!("((void) ({}), loft_take_parsed(cx))", as_view(v)?),
+                        K::Ref,
+                    ));
+                }
                 Ok(E::new(
                     format!(
                         "loft_record_from_text(cx, loft_ptypes, {}, {tp_c}, {checked})",

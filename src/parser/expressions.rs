@@ -476,6 +476,15 @@ pub(super) fn ir_mentions_var(val: &Value, target: u16) -> bool {
     }
 }
 
+/// The type of the tuple `Parser::convert` rebuilt member by member into `code`: a heap member
+/// names the copy the rebuild made of it, which the declared type cannot say (loft#3370).
+fn converted_members(code: &Value) -> Option<&Type> {
+    match code.unspan() {
+        Value::Block(b) if b.name == "tuple_convert" => Some(&b.result),
+        _ => None,
+    }
+}
+
 /// The member list of a tuple VALUE: a literal tuple of member reads, or the tuple an unboxed
 /// `vector<(…)>` element ends in (`Parser::unbox_tuple_from_dbref`).
 fn unboxed_members(code: &mut Value) -> Option<&mut Vec<Value>> {
@@ -7152,19 +7161,21 @@ use a separate collection or add after the loop"
             && !self.amp_pending
             && matches!(to, Value::Var(_))
             && (matches!(code.unspan(), Value::TupleGet(..))
-                || crate::use_analysis::nested_member_read(code).is_some())
+                || crate::use_analysis::nested_member_read(code).is_some()
+                || self.tuple_choice_answers_place(code))
             && matches!(s_type.base(), Type::Tuple(_))
         {
             // A member that is itself a tuple (`m = t.0`, `(m, z) = t`) is bound as a tuple
-            // literal takes it: each heap member copied (loft#3129).
-            if let Some(owned) = self.tuple_member_owned_copy(code, &s_type.clone()) {
+            // literal takes it: each heap member copied (loft#3129).  So is the tuple a branch, a
+            // block, a `!` or a `??` answers, once it has answered (loft#3341, loft#3355).
+            if let Some(owned) = self.tuple_member_bound_copy(code, &s_type.clone()) {
                 s_type = owned;
             }
         } else if op == "="
             && !self.amp_pending
             && matches!(to, Value::Var(_))
             && unboxed_members(code).is_some()
-            && let Type::Tuple(elems) = s_type.base().clone()
+            && let Type::Tuple(elems) = s_type.base()
             && elems.iter().any(|e| !crate::data::is_scalar(e.base()))
         {
             // The same bind with a tuple-typed FIELD or ELEMENT as its source:
@@ -7179,26 +7190,7 @@ use a separate collection or add after the loop"
             // above: the record keeps its members.  An element of a `vector<(…)>` arrives
             // unboxed (`{ __ref = v[i]; (member reads off __ref) }`), and its members are the
             // element record's own, so they take the same copy inside the unbox.
-            let mut types = elems.clone();
-            let mut members = unboxed_members(code)
-                .map(std::mem::take)
-                .unwrap_or_default();
-            for (i, t) in elems.iter().enumerate() {
-                if let Some(m) = members.get_mut(i)
-                    && let Some(owned) = self.tuple_member_owned_copy(m, t)
-                {
-                    types[i] = owned;
-                }
-            }
-            if let Some(slot) = unboxed_members(code) {
-                *slot = members;
-            }
-            // `@FR-N-Shape`: the shape was read through `?`, so a `?` it carried is kept.
-            s_type = if s_type.peel_optional().1 {
-                Type::optional(Type::Tuple(types))
-            } else {
-                Type::Tuple(types)
-            };
+            self.copy_unboxed_members(code, &mut s_type);
         }
         // tuples.md T-Ref — a tuple LITERAL bound to a local that is the SOURCE OF A `&` LINK
         // (recorded in pass 1 at the link or the call) and carries a heap element is built as
@@ -8809,12 +8801,29 @@ use a separate collection or add after the loop"
                 && self
                     .ref_linked_tuple_locals
                     .contains(&(self.context, self.vars.name(var_nr).to_string()));
+        // A local first bound to the record a call answers and then to a tuple written out, or
+        // read off a field, is the tuple: pass 2 reads the record into it (loft#3379).
         if op == "="
+            && self.first_pass
             && !keeps_record
-            && self.unboxes_stored_tuple(&s_type, f_type)
-            && self.convert(code, &s_type, f_type)
+            && var_nr != u16::MAX
+            && !matches!(s_type, Type::Optional(_))
+            && matches!(s_type.base(), Type::Tuple(_))
+            && self.unboxes_stored_tuple(self.vars.tp(var_nr), &s_type)
         {
-            s_type = f_type.clone();
+            self.vars.set_type(var_nr, s_type.without_deps());
+        }
+        if op == "=" && !keeps_record && self.unboxes_stored_tuple(&s_type, f_type) {
+            let names_a_place = self.tuple_choice_answers_place(code);
+            if self.convert(code, &s_type, f_type) {
+                s_type = f_type.clone();
+                if let Type::Tuple(elems) = f_type.base() {
+                    s_type = Type::Tuple(Self::unboxed_member_types(code, elems));
+                }
+                if names_a_place {
+                    self.copy_unboxed_members(code, &mut s_type);
+                }
+            }
         }
         // @PLN85 cluster V — a vector `+=` is an IN-PLACE append: `buf` keeps its OWN
         // backing store; the appended source is COPIED in and consumed.  `change_var`
@@ -9003,7 +9012,7 @@ use a separate collection or add after the loop"
                 }
                 _ => f_type.clone(),
             };
-            shape.with_member_deps_of(&s_type)
+            shape.with_member_deps_of(converted_members(code).unwrap_or(&s_type))
         } else {
             s_type
         };
@@ -9460,7 +9469,10 @@ use a separate collection or add after the loop"
             && self.changes_representation(&s_type, &target)
             && self.convert(code, &s_type, &target)
         {
-            s_type = target;
+            s_type = match converted_members(code) {
+                Some(members) => target.with_member_deps_of(members),
+                None => target,
+            };
         }
         // `(E-Asgn-Compound)` — a compound write stores `v₁ op v₂`, never the right side itself,
         // so the right side's type says nothing about the place's.  Retyping the variable to it
@@ -11721,6 +11733,32 @@ use a separate collection or add after the loop"
         Some(shadow)
     }
 
+    /// `@FR-B-Copy` — each heap member of the tuple `code` reads off a record is copied, `tp` its
+    /// type after it.
+    fn copy_unboxed_members(&mut self, code: &mut Value, tp: &mut Type) {
+        let Type::Tuple(mut types) = tp.base().clone() else {
+            return;
+        };
+        let Some(slot) = unboxed_members(code) else {
+            return;
+        };
+        let mut members = std::mem::take(slot);
+        for (m, t) in members.iter_mut().zip(types.iter_mut()) {
+            if let Some(owned) = self.tuple_member_bound_copy(m, t) {
+                *t = owned;
+            }
+        }
+        if let Some(slot) = unboxed_members(code) {
+            *slot = members;
+        }
+        // `@FR-N-Shape`: the shape was read through `?`, so a `?` it carried is kept.
+        *tp = if tp.peel_optional().1 {
+            Type::optional(Type::Tuple(types))
+        } else {
+            Type::Tuple(types)
+        };
+    }
+
     /// `@FR-B-Copy` with `@FR-T-Cons` — the whole-tuple bind `u = src` as the tuple of its
     /// member reads, each heap member given a frame-local backing by
     /// [`tuple_member_owned_copy`](Self::tuple_member_owned_copy), so the bound value is
@@ -12445,20 +12483,8 @@ use a separate collection or add after the loop"
                     self.refuse_looked_up_key_write(&vars[0]);
                 }
                 let elems_vec = elems.clone();
-                let tuple_d_nr = self.data.tuple_def(&mut self.lexer, &elems_vec);
-                let offsets: Vec<u16> = crate::data::stored_tuple_offsets_for_def(
-                    &self.data,
-                    &self.database,
-                    tuple_d_nr,
-                    elems_vec.len(),
-                )
-                .unwrap_or_else(|| {
-                    crate::data::element_stack_offsets(&elems_vec)
-                        .into_iter()
-                        .map(|x| x as u16)
-                        .collect()
-                });
-                let host_field_pos = (first_pos as u16).saturating_sub(offsets[0]);
+                let host_field_pos =
+                    (first_pos as u16).saturating_sub(self.first_leaf_offset(&elems_vec));
                 let rhs_pos = *self.lexer.pos();
                 let mut rhs = Value::Null;
                 let rhs_type = self.expression(&mut rhs);
@@ -12621,6 +12647,20 @@ use a separate collection or add after the loop"
                         }
                     }
                     rhs_type = Type::Tuple(rhs_elems.clone());
+                }
+                // What a branch, a block, a `!` or a `??` answers is copied once it has answered.
+                if self.tuple_choice_answers_place(&rhs)
+                    && let Some(owned) = self.tuple_member_bound_copy(&mut rhs, &rhs_type.clone())
+                {
+                    if let Type::Tuple(owned) = owned.base() {
+                        rhs_elems.clone_from(owned);
+                    }
+                    rhs_type = owned;
+                }
+                if !self.first_pass {
+                    for (i, e) in rhs_elems.iter_mut().enumerate() {
+                        *e = Self::nested_member_type(&rhs, i, e);
+                    }
                 }
                 // T1.4: create a temp variable for the RHS tuple, then read elements.
                 let tmp_tp = rhs_type.clone();
@@ -12885,9 +12925,18 @@ use a separate collection or add after the loop"
                 None
             };
             let rhs_at = *self.lexer.peek_pos();
-            let rhs_tp = self.expression(&mut rhs);
+            let mut rhs_tp = self.expression(&mut rhs);
             if let Some(prev) = saved_expected {
                 self.expected = prev;
+            }
+            // The record a call answers a tuple in is the tuple a written one is (`t.0 = pair(6)`),
+            // as it is where a literal takes it (`@FR-T-Record`).
+            if member_for_null
+                .as_ref()
+                .is_some_and(|m| matches!(m.base(), Type::Tuple(_)))
+                && let Some(written) = self.record_as_tuple(&mut rhs, &rhs_tp)
+            {
+                rhs_tp = written;
             }
             if let Some(wide) = member_for_null
                 .as_ref()
@@ -13701,14 +13750,14 @@ use a separate collection or add after the loop"
                         && assigned_fn_ref(code, var_nr) == Some(lambda);
                     self.vars.note_fn_lambda(var_nr, held.then_some(lambda));
                     if op == "=" {
-                        self.name_arm_closures(code, var_nr);
+                        self.bind_given_closure(code);
+                        if !self.keeps_in_own_arm(code, var_nr) {
+                            self.name_arm_closures(code, var_nr);
+                        }
                     }
-                    let mut given = crate::variables::FnSources::default();
-                    assigned_fn_sources(code, var_nr, &self.data, &mut given);
-                    if op == "=" {
-                        self.name_displaced_closure(var_nr, &given);
+                    if !(op == "=" && self.keep_in_own_arm(code, var_nr)) {
+                        self.note_assigned_closure(code, var_nr, op == "=");
                     }
-                    self.vars.note_fn_sources(var_nr, given);
                 }
                 self.last_closure_lambda = u32::MAX;
                 // `@FR-B-Ref-Lvalue` — `x = &E!` links the place `E` and then halts where it is
@@ -16595,6 +16644,30 @@ use a separate collection or add after the loop"
             },
         );
         value.renumber_frame_var(w, name);
+    }
+
+    /// Is `code` an assignment [`Self::keep_in_own_arm`] writes arm by arm?  Not where `var` may hold
+    /// the closure of another name: an arm's release of what it held would release that one's.
+    pub(super) fn keeps_in_own_arm(&self, code: &Value, var: u16) -> bool {
+        let mut given = crate::variables::FnSources::default();
+        assigned_fn_sources(code, var, &self.data, &mut given);
+        super::given_closure::has_own_arm(code, var)
+            && given.named.iter().all(|&n| n == var)
+            && !self.vars.is_argument(var)
+            && self
+                .vars
+                .fn_sources(var)
+                .is_some_and(|s| s.named.is_empty())
+    }
+
+    /// Note what the assignment `code` gives the fn local `var` (`bind`: by `=`).
+    pub(super) fn note_assigned_closure(&mut self, code: &Value, var: u16, bind: bool) {
+        let mut given = crate::variables::FnSources::default();
+        assigned_fn_sources(code, var, &self.data, &mut given);
+        if bind {
+            self.name_displaced_closure(var, &given);
+        }
+        self.vars.note_fn_sources(var, given);
     }
 
     /// `@FR-L-CapOne` — `fwd = made(1); if c { fwd = oth; }`: from here on `fwd` may hold either

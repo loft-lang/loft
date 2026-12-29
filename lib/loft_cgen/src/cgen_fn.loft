@@ -1164,13 +1164,9 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     line(w, ind, "{shown};");
     return held_value(w, json, "text");
   }
-  // `T.parse(JsonValue)`: the struct walk over the tree (`loft_parse.h`), over the parse
-  // table's rows for the type.
-  if route == "n_struct_from_jsonvalue" && len(args) == 2 {
-    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
-    cgen_parse::parse_type(x, w, tp);
-    val = expr(x, w, args[0], ind);
-    return E { code: "loft_struct_from_jsonvalue(cx, loft_ptypes, {as_ref(w, val)}, {cgen::parse_number(x, tp)})", kind: K_REF };
+  // `T.parse(JsonValue)`, and the reads whose computed defaults the drain fills.
+  if route == "n_struct_from_jsonvalue" || route.starts_with("n_store_parse_ahead") {
+    return cgen_ref::read_call(x, w, route, args, ind);
   }
   if route.starts_with("n_parallel_") {
     pe = cgen_par::par_native(x, w, route, args, ind);
@@ -1948,27 +1944,24 @@ fn fn_sig(x: Cx, key: text) -> integer {
 
 // A function value read out of a record: `{ d = …; …; closure }` (`fn_ref_field_read`).
 fn fn_ref_field_read(x: Cx, w: W, all: vector<ir::Node>, target: text, ind: integer) {
-  ops: vector<ir::Node> = [];
-  for o in all {
-    match loop_shape::unspan(o) {
-      NdLine { n: _ } => {},
-      _ => { ops += [o]; },
-    }
-  }
-  if len(ops) < 2 {
+  read = cgen_fnref::field_read(x, all);
+  if read.closure <= read.number {
     refuse(w, "a function value read with an unexpected shape");
     return;
   }
-  first = expr(x, w, ops[0], ind);
-  dt = temp(w, "int");
-  line(w, ind, "{dt} = {as_int(w, first)};");
-  for o in ops {
-    if o#index > 0 && o#index < len(ops) - 1 {
+  dt = "";
+  for o in read.steps {
+    if o#index == read.number {
+      first = expr(x, w, o, ind);
+      dt = temp(w, "int");
+      line(w, ind, "{dt} = {as_int(w, first)};");
+    } else if o#index == read.closure {
+      clos = expr(x, w, o, ind);
+      line(w, ind, "{target} = loft_fn_make(cx, {dt}, {as_ref(w, clos)});");
+    } else {
       stmt(x, w, o, ind);
     }
   }
-  clos = expr(x, w, ops[len(ops) - 1], ind);
-  line(w, ind, "{target} = loft_fn_make(cx, {dt}, {as_ref(w, clos)});");
 }
 
 // A call through function value `v` (`call_ref`): the dispatcher of its signature.

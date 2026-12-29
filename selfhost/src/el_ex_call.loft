@@ -34,6 +34,7 @@ use el_ex_assign;
 use el_ex_place;
 use el_ex_object;
 use el_closure_flow;
+use el_given_closure;
 use el_ex_member;
 use el_ex_generic;
 use el_ex_store;
@@ -1241,6 +1242,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       },
       _ => {}
     }
+  }
+  handed = el_given_closure::name_given_closure(e, vars, d, list, types);
+  if handed != null {
+    return ex(handed!.code, handed!.tp);
   }
   plain_fn = el_types::base(ret) is TyFunction && len([for x in el_types::deps(ret) if x < el_ex_assign::CALLEE_FRAME { x }]) == 0;
   // A tuple of plain scalars travels as a value; one holding a text or a heap member is boxed
