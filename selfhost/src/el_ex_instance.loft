@@ -1981,7 +1981,9 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           absent = el::cl(e, "OpVectorIsNull", [a2[0]!]);
           return if nm == "OpRefIsNull" { absent } else { el::cl(e, "OpNot", [absent]) };
         }
-        cb = if still_ref { ir::TyVoid } else { el_types::base(bound) };
+        // (So is a stored reference read out of a record, a captured `S`: a record whatever the
+        // variable stands for.)
+        cb = if still_ref || calls(e, el_ir::unspan(a2[0]!), "OpGetDbRef") { ir::TyVoid } else { el_types::base(bound) };
         conv = match cb {
           TyInteger { spec: _ } => "OpConvBoolFromInt",
           TyText { dep: _ } => "OpConvBoolFromText",

@@ -459,10 +459,10 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
 
 // A returned value already built into its `__tuple<…>` record: the `synthetic_tuple_return`
 // block, or an element read unboxed first (`tuple_unbox`) whose tail is that block —
-// `return v[i]` under a declared tuple of another spelling.
+// `return v[i]` under a declared tuple of another spelling, `return p` of a tuple at another width.
 fn built_into_record(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdBlock { block } => block[0].name == "synthetic_tuple_return" || (block[0].name == "tuple_unbox" && len(block[0].operators) > 0 && built_into_record(block[0].operators[-1]!)),
+    NdBlock { block } => block[0].name == "synthetic_tuple_return" || ((block[0].name == "tuple_unbox" || block[0].name == "tuple_return_unbox") && len(block[0].operators) > 0 && built_into_record(block[0].operators[-1]!)),
     _ => false
   }
 }
@@ -1034,7 +1034,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
   }
   if lambda && !tmpl_lam && !e.first_pass && el_types::base(result) is TyVector {
-    code = el_ex_deliver::lambda_early_exits(e, vars, code, result);
+    code = el_ex_deliver_exit::lambda_early_exits(e, vars, code, result);
   }
   lam_done = false;
   if lam_param >= 0 && !e.first_pass && rb >= 0 && !tmpl_lam {
@@ -1490,8 +1490,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // (A written branch tail stands in a `return` too where its arms' work refs were unified,
     // `unify_if_branches_work_refs`; it keeps the delivery its first pass chose, `Bind`.)
     bound_join = if leaves && expr_tail && e.ret_site_unsettled && !e.first_pass { param_join_return(e, vars, code) } else { null };
-    view_answer = bound_join != null;
-    delivered = if was_null_tail { null } else if bound_join != null { bound_join } else if leaves { code } else { var_return(e, vars, code, rb) };
+    // (One of its arms may answer a view, `Set { inner } => same(inner)` beside `_ => Nil`: that
+    // branch is copied inside its `return` too, `@FR-F-Ret`.)
+    bound_view = if leaves && bound_join == null && expr_tail && !e.first_pass && answers_a_branch(code) { branch_view_return(e, vars, code, rb, answered: true) } else { null };
+    view_answer = bound_join != null || bound_view != null;
+    delivered = if was_null_tail { null } else if bound_join != null { bound_join } else if bound_view != null { bound_view } else if leaves { code } else { var_return(e, vars, code, rb) };
     if delivered == null && !was_null_tail {
       // The branch copied whole types the body as the buffer's record (`view_answer`).
       delivered = branch_view_return(e, vars, code, rb);
@@ -3389,7 +3392,7 @@ pub fn join_leaf(n: ir::Node) -> ir::Node {
 // one value.  A branch with a null leaf, a nullable local or a `return` inside is copied arm by
 // arm in Rust: not carried, so it answers null and the tail stays refused.
 #long "inherited"
-pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -> ir::Node? {
+pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, answered: boolean = false) -> ir::Node? {
   d = e.context;
   bl = match code { NdBlock { block } => block[0], _ => return null };
   // The first pass keeps a record match's arms in a `scalar_match` block around the chain.
@@ -3400,8 +3403,8 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     }
   }
   // (A tail the work-ref rename answered through a `return` — `return if …` — is copied inside
-  // it, the `return` kept.)
-  was_return = returned_branch_reads_shadow(vars, code);
+  // it, the `return` kept: `answered` says the caller found one.)
+  was_return = answered || returned_branch_reads_shadow(vars, code);
   if was_return {
     match el_ir::unspan(el_ir::last(bl.operators)) {
       NdReturn { inner: wri } => { bl.operators[-1] = el_ir::unspan(wri); },
@@ -3819,6 +3822,15 @@ fn rot_partner(vars: el_vars::Vars, v: integer) -> boolean {
     }
   }
   false
+}
+
+// Does body `code` end in `return if …`?
+fn answers_a_branch(code: ir::Node) -> boolean {
+  bl = match code { NdBlock { block } => block[0], _ => return false };
+  len(bl.operators) > 0 && match el_ir::unspan(el_ir::last(bl.operators)) {
+    NdReturn { inner } => el_ir::unspan(inner) is NdIf,
+    _ => false
+  }
 }
 
 // Does body `code` end in `return if …` whose arms read a by-value tuple parameter's shadow

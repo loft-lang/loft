@@ -782,6 +782,19 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           return code;
         }
         code = ir::NdBlock { block: [bl] };
+      } else if tail_buf < 0 && row >= 0 && result is TyOptional && el_ex_deliver_exit::part_of_a_local(e, vars, tail) {
+        // (A part of a local's record at the tail, `d.v` under `vector<T>?`, is bound and copied in
+        // below, where it is present; every earlier exit is delivered here, `@FR-F-Ret`.)
+        for op in bl.operators {
+          if op#index < len(bl.operators) - 1 {
+            bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
+          }
+        }
+        if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], rb) > allowed_nulls {
+          el::refuse(e, "a vector `return` before the body's end");
+          return code;
+        }
+        code = ir::NdBlock { block: [bl] };
       } else if tail_buf < 0 && row >= 0 && delivers_apart(e, tail, rb) {
         // A slice or file read tail is delivered into the buffer below, and so is every earlier
         // `return` (`deliver_mid_vector_returns`, loft#2998).
@@ -1376,6 +1389,12 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
             return ir::NdBlock { block: [ob] };
           }
         }
+        // (A field read off what a call answered, `made(n).v`, stands in no local: it runs into
+        // `__fwd`, which fills the buffer, as the dense result's does below.)
+        ptd = match ptl { NdCall { def_nr: ptdn } => ptdn, _ => -1 };
+        if !was_return && ptd >= 0 && el::def(e, ptd).name == "OpGetField" && place_root(e, ptl) < 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_base::tail_answers_own_store(e, ptd) && len(el_types::deps(ob.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, ptl)) == 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
+          return el_ex_deliver_exit::forward_copy_tail(e, vars, ob, ptl, rb, ba, result);
+        }
         // `vector_view_tail_root` (loft#2644): an `OpGetField` tail viewing one local's store is
         // bound first, `__vtail = <tail>`, and copied into the buffer where present — left raw the
         // answer was a view into a store the frame frees.
@@ -1480,7 +1499,8 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // call leg, Rust's CopyBorrow — and a `reduce` block's accumulator, a fresh build
   // (`var_bound_from_fresh_call`): copied in on the second pass, `Bind`.)
   // (A held discharge's member, `made(2)!.w`, is `Bind` on its work ref from the first pass on.)
-  held_root = el_ex_base::held_record_root(e, ptail_blk);
+  // (…or the local that holds a copy of a temporary's part, `wrap(c).inner.v`.)
+  held_root = el_ex_base::held_part_root(e, ptail_blk);
   call_field = (!e.first_pass || held_root >= 0) && call_field_tail(e, tail);
   // (`CopyBorrow` where the answer borrows a visible argument: no clear at the entry, for a tail
   // that borrows nothing takes `Rename`, whose `ref_return` opens the body with one.)
@@ -1734,7 +1754,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   late_call_rw = if tsubj < 0 && (!had_ba || !el_ir::reads_var(tail, rb)) && ba >= 0 && rb >= 0 && tcd >= 0 && !el_walk::native_here(e, tcd) && !el_ex_text_return::forwards_foreign_store(e, tcd, 0) && len(tc_args) > 0 {
     match el_ir::unspan(tc_args[-1]!) { NdVar { n: lrwn } => if starts_with(el_vars::label(vars, lrwn), "__ref_") && !vars.vars[lrwn].argument && lrwn != rb { lrwn } else { -1 }, _ => -1 }
   } else { -1 };
-  if (literal || el_ex_copy::returned_local(vars, tail) >= 0 || (local >= 0 && el_ex_copy::views_an_argument(vars, local)) || tsubj >= 0 || renamed_too_late || call_field || reduce_tail || ncr_loc >= 0 || late_call_rw >= 0) && ba >= 0 && !had_ba {
+  if (literal || el_ex_copy::returned_local(vars, tail) >= 0 || (local >= 0 && el_ex_copy::views_an_argument(vars, local)) || tsubj >= 0 || renamed_too_late || call_field || held_root >= 0 || reduce_tail || ncr_loc >= 0 || late_call_rw >= 0) && ba >= 0 && !had_ba {
     ret = el_types::with_deps(ret, el_types::deps(ret) + [ba]);
     e.b.data.definitions[d].returned = [ret];
   }
@@ -2273,45 +2293,6 @@ fn lambda_arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   done
 }
 
-// Is `tail` a list the lambda's own frame holds: a local that is not its buffer, or a place in
-// one (`b.v`)?  It is copied into the buffer as a literal is, and released with the frame.
-fn local_view_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> boolean {
-  root = match tail {
-    NdVar { n } => n,
-    NdCall { def_nr } => if el_ex_base::projection_op(el::def(e, def_nr).name) { place_root(e, tail) } else { -1 },
-    _ => -1
-  };
-  root >= 0 && !vars.vars[root].argument && !el_types::deps(el_vars::tp(vars, root)).contains(e.closure_var)
-}
-
-// Is `tail` a list a closure captured, or a place in one?
-fn closure_view(e: el::El, tail: ir::Node) -> boolean {
-  e.closure_var >= 0 && el_ex_deliver_exit::closure_rooted(e, tail)
-}
-
-// `deliver_mid_vector_returns` for a lambda (`@FR-F-Ret`): a `return` of a local list before the
-// body's end answers the buffer, as every other exit does.
-pub fn lambda_early_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> ir::Node {
-  bl = match code { NdBlock { block } => block[0], _ => return code };
-  // (A closing `return x` is the body's value, delivered as a tail without the word is.)
-  match el_ir::unspan(bl.operators[-1] ?? ir::NdNull) {
-    NdReturn { inner } => if local_view_tail(e, vars, el_ir::unspan(inner)) || closure_view(e, el_ir::unspan(inner)) {
-      bl.operators[-1] = inner;
-    },
-    _ => {}
-  }
-  buf = el_ex_return::vector_buffer(e, vars);
-  row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
-  last = len(bl.operators) - 1;
-  if buf < 0 || row < 0 || last < 1 || el_ex_copy::local_vector_returns(vars, bl.operators[0..last]) == 0 {
-    return ir::NdBlock { block: [bl] };
-  }
-  for at in 0..last {
-    bl.operators[at] = el_ex_base::mid_deliver(e, vars, bl.operators[at]!, buf, row);
-  }
-  ir::NdBlock { block: [bl] }
-}
-
 // A lambda's literal (or comprehension) tail copied into its buffer `rb`, the body clearing it
 // first and answering it; the result borrows the buffer.  Any other tail is left as it is.
 #long "inherited"
@@ -2373,10 +2354,14 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
       }
       el::refuse(e, "a function returning a nullable vector from this tail: if");
     }
+    if !e.first_pass && el_ex_return::branch_value(otail) {
+      // (Left as it stood, an arm that views a list handed that list out, to be freed twice.)
+      el::refuse(e, "a function returning a nullable vector from this tail: match");
+    }
     // (A list of this frame's own, a capture's, or no list: the buffer takes what it is, the null
     // included, as `mid_deliver` has an early `return` give it.)
     ono = otail is NdNull || calls(e, otail, "OpNullRefSentinel");
-    if !e.first_pass && orec >= 0 && (ono || local_view_tail(e, vars, otail) || closure_view(e, otail)) {
+    if !e.first_pass && orec >= 0 && (ono || el_ex_deliver_exit::local_view_tail(e, vars, otail) || el_ex_deliver_exit::closure_view(e, otail)) {
       nb = ir::NdVar { n: rb };
       nown = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
       nsrc = if ono { el::cl(e, "OpNullRefSentinel", []) } else { bl.operators[-1]! };
@@ -2434,7 +2419,7 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
       return ir::NdBlock { block: [bl] };
     }
   }
-  if !lit && !local_view_tail(e, vars, el_ir::unspan(bl.operators[-1])) {
+  if !lit && !el_ex_deliver_exit::local_view_tail(e, vars, el_ir::unspan(bl.operators[-1])) {
     // A branch tail or a whole vector handed back is delivered into the lambda's buffer too
     // (`materialize_vector_arms_into`, `borrow_tail_copy`), the buffer's own type borrowing it:
     // not carried for a lambda, refused by name.
@@ -2709,7 +2694,8 @@ fn known_opt_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     NdBlock { block } => len(block[0].operators) > 0 && (if block[0].name == "Vector" { literal_backing_store(block[0]) >= 0 } else { known_opt_arms(e, vars, block[0].operators[-1]!) }),
     NdInsert { items } => len(items) > 0 && known_opt_arms(e, vars, items[-1]!),
     NdVar { n: v } => v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyVector,
-    NdCall { def_nr } => len(hidden_ref_args(e, vars, n)) > 0 || projection_op(el::def(e, def_nr).name) || el::def(e, def_nr).name == "OpNullRefSentinel",
+    // (A captured list, read off the closure record, is a view copied in as a projection is.)
+    NdCall { def_nr } => len(hidden_ref_args(e, vars, n)) > 0 || projection_op(el::def(e, def_nr).name) || el::def(e, def_nr).name == "OpNullRefSentinel" || el_ex_deliver_exit::closure_rooted(e, n),
     _ => false
   }
 }
