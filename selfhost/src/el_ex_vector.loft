@@ -514,7 +514,8 @@ fn held_projection(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node? {
   match el_ir::unspan(n) {
     NdCall { def_nr: pd, args: pa } => match el_ir::unspan(pa[0] ?? ir::NdNull) {
       NdCall { def_nr: cd } => {
-        if !el_ex_assign::minting_call(e, pa[0]!) {
+        // (A `-> &T` call is a place in its argument already, `@FR-B-RefType-Return`: read as it is.)
+        if !el_ex_assign::minting_call(e, pa[0]!) || el_ex_assign::linked_container(e, ex(n, ir::TyVoid)) >= 0 {
           return null;
         }
         rt = el::def(e, cd).returned[0] ?? ir::TyVoid;

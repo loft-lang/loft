@@ -197,6 +197,13 @@ pub fn omitted_argument(e: el::El, vars: el_vars::Vars, callee: integer, nr: int
   for r_nr in len(r.seen)..len(given) {
     r.seen += [given[r_nr]!];
   }
+  // (A `null` handed over is read there as the null of its parameter's type: the default uses it as a
+  // value, where no parameter gives a bare null its type.)
+  for n_nr in 0..len(r.seen) {
+    if el_ir::is_null(r.seen[n_nr]!) {
+      r.seen[n_nr] = el_convert::null_value(e, el::def(e, callee).attributes[n_nr]!.typedef[0] ?? ir::TyVoid) ?? ir::NdNull;
+    }
+  }
   // A hoisted default (`n___dflt_<fn>_<param>` / `t_…___dflt_…`) is called at each site
   // that leaves the parameter out, handed a buffer of the caller's as any call is.
   hoisted = match el_ir::unspan(dv) { NdCall { def_nr: hdn } => if el::is_default_fn(e, hdn) { hdn } else { -1 }, _ => -1 };

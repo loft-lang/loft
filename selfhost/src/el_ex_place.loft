@@ -3312,7 +3312,8 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
           }
         }
       }
-      ir::TyVoid
+      // (A `-> &T` call is the place its body answers, `@FR-B-RefType-Return`.)
+      if el::def(e, def_nr).returned_ref { el_types::peel_link(el::def(e, def_nr).returned[0] ?? ir::TyVoid) } else { ir::TyVoid }
     },
     _ => ir::TyVoid
   }
