@@ -2219,6 +2219,15 @@ impl Run<'_> {
             // whose other arm gave `x` a store of its own (`cur = match cur { C { a } =>
             // id(a[0]!), _ => Z }`).
             Self::read(s, x)
+        } else if in_place && stores > 0 && old.contains(&Pt::Null) && stores + 1 == old.len() {
+            // A path that gave `x` nothing yet (`if a { r = mk(5); }  if b { r = lent(g); }`)
+            // takes a store of its own, and the others the one `x` holds there.
+            let held = Self::read(s, x);
+            let mut cp = self.copied_into(s, node, true);
+            cp.pts
+                .extend(held.pts.into_iter().filter(|p| *p != Pt::Null));
+            cp.corr.extend(held.corr);
+            cp
         } else {
             // Outside the in-place case (a stash re-initialised in place, an exchange) the
             // code generator resets the slot before the copy's `OpDatabase` — before the
