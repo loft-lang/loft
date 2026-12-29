@@ -2138,6 +2138,9 @@ impl Parser {
     /// @C191 — first a `&` element link is bound again after each append it follows
     /// (`scopes::link_reaim`), so the refusal reads the re-bound body.
     pub(crate) fn check_reshape_under_reference(&mut self) {
+        // `@FR-L-CapOwn` — a closure a call writes to its `&` parameter is a bind here: what is
+        // refused below, and the scope pass, read whose closure each name holds.
+        crate::scopes::bind_written(&mut self.data);
         let forms = crate::scopes::by_index_forms(&mut self.data, &self.database);
         crate::timeout::checkpoint_phase("parse/reshape-refusals/element-links");
         crate::scopes::reaim_element_links(&mut self.data, &self.database);

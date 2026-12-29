@@ -1599,7 +1599,8 @@ struct Run<'a> {
     /// A sibling argument's view into a record a callee's whole write replaces
     /// (`Run::sibling_views_of_written`): the write releases the old record inside a store that
     /// lives on, and the heap graphs follow stores, not the records within one, so they veto
-    /// none of them.
+    /// none of them.  Nor do they follow a closure a callee writes through its `&` parameter
+    /// (`Run::closures_written`), whose leak is kept here too.
     sibling_write_found: BTreeSet<Finding>,
     /// A function breaking its contract with its caller: a body a call through a function value
     /// reaches answering a store a parameter holds (`Run::value_answer`, `@FR-O-Opaque`), a

@@ -1825,7 +1825,7 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
 /// A function of this compilation with a body of its own that a variant can copy: not native,
 /// not an operator, not a template, a closure body, a place-returning function or a variant.
 /// And one [`in_reach`] of `caller`.
-fn movable_callee(data: &Data, caller: u32, f: u32) -> bool {
+pub(crate) fn movable_callee(data: &Data, caller: u32, f: u32) -> bool {
     let def = data.def(f);
     in_reach(data, caller, f)
         && matches!(def.def_type, DefType::Function)

@@ -1052,7 +1052,7 @@ fn returns_in(n: ir::Node, out: vector<ir::Node>) {
 
 // A function of this compilation with a body of its own
 // that a variant can copy.
-fn movable_callee(b: ir::Bundle, from: integer, g: integer) -> boolean {
+pub fn movable_callee(b: ir::Bundle, from: integer, g: integer) -> boolean {
   if g < from || g >= len(b.data.definitions) {
     return false;
   }
@@ -2710,7 +2710,7 @@ fn unbind_buffer(n: ir::Node, w: integer) -> ir::Node {
 
 // A definition `g`'s twin under `name`: the same body, no `pub` API, no parent.  A variant is a
 // twin (@FR-Fact-Twin) whose key — the source definition and the mask — is spelled into its name.
-fn add_twin(b: ir::Bundle, g: integer, name: text, why: text) -> integer {
+pub fn add_twin(b: ir::Bundle, g: integer, name: text, why: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[g]!];
   b.data.definitions[t].name = name;

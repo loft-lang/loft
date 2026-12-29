@@ -111,6 +111,7 @@ pub(crate) use closure_keep::value_may_carry_fnref;
 pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure, released_here};
 pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
 pub(crate) use wrapper_chains::{call_by_name, name_inner_calls};
+pub(crate) use written_answers::bind_written;
 mod disturbance;
 mod drops;
 mod fn_param_targets;
@@ -171,6 +172,7 @@ mod view_walk;
 mod witness;
 mod wrapped_builds;
 mod wrapper_chains;
+mod written_answers;
 pub(crate) use witness::{binds_a_moved_join, projection_roots, witnessed_mix_locals};
 
 pub(crate) use backings::tuple_projection_of;

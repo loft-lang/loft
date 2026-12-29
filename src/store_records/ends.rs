@@ -1703,3 +1703,90 @@ impl Run<'_> {
 fn slot_store_kept() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SLOT_STORE_KEPT").is_some())
 }
+
+/// Does function `d` write a closure through its `&` parameter `i` on every run, itself or by a
+/// call it hands that parameter to?  A write inside a branch or a loop answers no: whether it leaves
+/// a closure behind is a fact of the run (loft#3443).  `asked` are the functions being answered
+/// already.
+fn writes_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u32>) -> bool {
+    let def = data.def(d);
+    let Ok(p) = u16::try_from(i) else {
+        return false;
+    };
+    if asked.contains(&d)
+        || !def.variables.is_argument(p)
+        || !matches!(def.variables.tp(p).base(), crate::data::Type::RefVar(inner)
+            if matches!(inner.base(), crate::data::Type::Function(..)))
+    {
+        return false;
+    }
+    let Value::Block(body) = def.code.unspan() else {
+        return false;
+    };
+    asked.push(d);
+    let hit = body.operators.iter().any(|n| match n.unspan() {
+        Value::Set(x, _) => *x == p,
+        Value::Call(g, args) if !data.def(*g).name().starts_with("Op") => {
+            args.iter().enumerate().any(|(j, a)| {
+                matches!(a.unspan(), Value::Var(v) if *v == p) && writes_closure(data, *g, j, asked)
+            })
+        }
+        _ => false,
+    });
+    asked.pop();
+    hit
+}
+
+impl Run<'_> {
+    /// `@FR-L-CapOwn` — a call that writes a closure through its `&` argument (loft#3403): nothing
+    /// releases the one the caller's name held, which no other name of the frame has.
+    /// `LOFT_RECORDS_NO_WRITTEN_CLOSURE=1` reads the call as writing none.
+    pub(super) fn closures_written(&mut self, s: &mut State, d: u32, args: &[Value]) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_WRITTEN_CLOSURE").is_some()) {
+            return;
+        }
+        for (i, a) in args.iter().enumerate() {
+            let Value::Call(op, of) = a.unspan() else {
+                continue;
+            };
+            if self.data.def(*op).name() != "OpCreateStack"
+                || !writes_closure(self.data, d, i, &mut Vec::new())
+            {
+                continue;
+            }
+            let Some(Value::Var(w)) = of.first().map(Value::unspan) else {
+                continue;
+            };
+            let held = Self::pts(s, *w);
+            for k in Self::stores_of(&held) {
+                let elsewhere = s
+                    .vars
+                    .iter()
+                    .any(|(v, p)| v != w && p.contains(&Pt::Store(k)));
+                if !info_of(s, k).has(LIVE) || elsewhere {
+                    continue;
+                }
+                let name = self.var_name(*w);
+                let detail = format!(
+                    "`{name}` is given another closure through a `&` argument, and nothing \
+                     releases the one it held"
+                );
+                self.sibling_write_found.insert(Finding {
+                    kind: "leak",
+                    site: k.site,
+                    detail: detail.clone(),
+                });
+                self.find("leak", k.site, detail);
+            }
+            // What it holds now, the callee made or was given: this frame does not know.
+            Self::hand_on(
+                s,
+                &Val {
+                    pts: held,
+                    corr: BTreeSet::new(),
+                },
+            );
+            self.bind(s, *w, &Val::null());
+        }
+    }
+}
