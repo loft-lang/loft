@@ -775,7 +775,9 @@ fn call_mints(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean 
     if d.returned_ref {
       return false;
     }
-    if binds::loft_defined(b, fn_nr!) && !binds::return_adopts_fresh_store(d) {
+    // Copied by both emitters; or a named call's answer that may be the argument's, which the bind's
+    // own lowering adopts or copies: the local holds a store of its own on every run.
+    if binds::loft_defined(b, fn_nr!) && (value is NdCall || !binds::return_adopts_fresh_store(d)) {
       return true;
     }
   }
