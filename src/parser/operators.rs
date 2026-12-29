@@ -1355,9 +1355,14 @@ impl Parser {
     }
 
     /// Is this operand's type still a TYPE VARIABLE — a template's `T` / `T?`, whose
-    /// placeholder is an attribute-less struct rather than a real type (loft#1020)?
+    /// placeholder is an attribute-less struct rather than a real type (loft#1020)?  A link to
+    /// one (`s: &T?`) is one too: it is read through (`@FR-B-Ref-Uniform`).
     fn is_type_var_operand(&self, tp: &Type) -> bool {
-        matches!(tp.base(), Type::Reference(d, _) if self.data.is_type_var_placeholder(*d))
+        match tp.base() {
+            Type::RefVar(inner) => self.is_type_var_operand(inner),
+            Type::Reference(d, _) => self.data.is_type_var_placeholder(*d),
+            _ => false,
+        }
     }
 
     /// The lowering of `x == null` / `x != null` for an operand of CONCRETE type `tp`

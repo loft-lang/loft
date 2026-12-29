@@ -1216,6 +1216,9 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
 
+**A generic function tests its `&T?` parameter for `null`.**  `if s != null { s = t; }` stopped the program for a
+number, a boolean or an enum, and took an absent text or list for a present one (loft#3425).
+
 **A generic function answers a list or `null`.**  `if i < len(v) { v[i] } else { null }` stopped the interpreter where
 the element is itself a list, and answered `null` for it on `--native`; a `r: T? = null` that took such an element
 later did the same (loft#3412).
