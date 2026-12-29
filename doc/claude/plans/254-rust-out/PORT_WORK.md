@@ -300,22 +300,24 @@ Done, each with a test that is red on its fault:
 | 11 | The lifetime report knows a re-mint through a key | `selfhost/tests/lifetime_report_test.loft` |
 | 5 | A diagnostic says what to write instead, at the place it stands, and `loft fix` applies those edits alone; it guessed its own from the message.  On every program of the comparison: 74 fixes the same, none the Rust's alone, 2 the port's alone.  Codes the port does not raise bring none (`view-copied`, `walk-or-write` and 20 more) | `selfhost/tests/diagnostics_text_test.loft`; `probes/diag_compare.py --fixes` |
 | 6 | A fault that ends an interpreted program is shown with its source line and the calls that led there; a call too many names the function it was for, and what to write instead (`lil_fault`) | `tests/error_messages/cases/` 17–28: the 11 that compile give the Rust's text |
+| 17 | A program or a directory whose name on disk is not valid UTF-8 is refused with that reason | `selfhost/tests/source_files_test.loft` |
+| 20 | Its own files go to `LOFT_TMPDIR`, and to a whole path whatever `TMPDIR` says.  A name of what lives a moment ends in its process, and the next loft that makes one drops those whose process is gone (`scratch`) | `selfhost/tests/file_name_test.loft`, `selfhost/tests/scratch_test.loft` |
+| 21 | A system's library that a component needs (`[native] runtime-libs`) and that is not there is told with the advice to install it, before the component is looked for | `selfhost/tests/components_test.loft` |
+| 22 | A `#c` binding that is not what the system's header declares is named, with both texts (`c_refusal`) | `selfhost/tests/c_refusal_test.loft` |
+| 23 | `LOFT_PAGE_CACHE_BYTES` bounds the memory that a store read over HTTP takes, in a compiled program of either half too (loft#3396) | `selfhost/tests/page_cap_test.loft` |
+| 26 | What a run keeps goes when it lay unused for `LOFT_CACHE_TTL_HOURS`, or when it is more than `LOFT_CACHE_MAX_MB`; a sidecar without its image goes; a header that another loft wrote is not read | `selfhost/tests/kept_file_test.loft`, `selfhost/tests/per_file_state_test.loft` |
+| 35 | An interpreted write into a value that `expose` pinned stops the program; the port let it through and said nothing.  A fault of the runtime ends a loop too, and no native is called after it | `selfhost/tests/exposed_write_test.loft` |
 
 Open, found by reading the rows that were to leave once more against R20:
 
 | Row | What the Rust has | State |
 |---|---|---|
 | 16 | An interpreted program that ends by a signal is reported: the function, the operator and the source line it was at, and the report is kept in a file (`LOFT_CRASH_FILE`, `src/crash_report.rs`).  The port names the signal of a compiled program alone | read |
-| 17 | A program or a directory whose name on disk is not valid UTF-8 is refused with that reason; the port says `no such file` | measured |
 | 18 | `LOFT_LIVE_FLIP`: a function of a compiled program is handed to the interpreter while the program runs (`src/live_dispatch.rs`) | read |
 | 19 | A host program loads a loft program and calls a function of it by name, with typed arguments and answers (`loft::host`, `src/host.rs`).  In C, over the units a program is compiled to | read |
-| 20 | Its own files go to `LOFT_TMPDIR`, and to a whole path whatever `TMPDIR` says; what a loft that was killed left behind is removed, and never what belongs to a process that lives | measured: `LOFT_TMPDIR` is not read |
-| 21 | A package that names a system's library in `[native] runtime-libs` is refused when that library is not there, with the advice to install it; a name of another system is passed over.  The port says it at `loft install` alone | measured |
-| 22 | Where the C declared by a `#c` binding is not that of the system's header, the message names the binding and quotes both; the port shows what the C compiler said | read |
-| 23 | `LOFT_PAGE_CACHE_BYTES` bounds the memory that a store read over HTTP takes (`REMOTE_STORES.md`) | read |
 | 24 | On Windows: a package is told from its neighbour whatever the case and the separator, `\\?\C:\work` is `C:\work`, a drive is taken only before a root, a library is linked with its `.lib`, a script runs with the bash beside Git.  On a Mac: a library carries `@rpath/<name>`.  Written for the most part; nothing runs it there | read |
-| 25 | The checks of the repository that stand in `src/`: Python reads UTF-8, the counts of what only one system can run, the corpus of the fuzzer, the reviewed list of operations that write, the times of the suites | read |
-| 26 | What is kept between two runs: a file nobody used for long goes, one that lost its image goes, a new file takes the place of an old one whole, a header of another compiler is not read, and a unit without code never stands for one with code | read |
+| 25 | The checks of the repository that stand in `src/`: the corpus of the fuzzer, the reviewed list of operations that write, the times of the suites.  What only one system can run is counted by `selfhost/tests/windows_hazards_test.loft`; its three lists still lie in `src/` | read |
+| 26 | A unit without code never stands for one with code, in a build per file (@PLN253 has that build in hand); a new file that takes the place of an old one does so whole, which no test says | read |
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
 | 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
 | 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port nothing reads the key: every library runs inside, and nothing says so | read |
@@ -323,6 +325,9 @@ Open, found by reading the rows that were to leave once more against R20:
 | 32 | A pinned library that is behind the newest release is named once in a run, with the command that takes it (`PKG_REGISTRY_RESOLUTION.md`, `LOFT_NO_UPGRADE_NOTICE`) | read |
 | 33 | A warning can be turned off by itself: `LOFT_NO_API_ADVICE`, `LOFT_NO_CONSTANT_CONDITION`, `LOFT_NO_DEAD_STORES`, `LOFT_NO_HINT_NOT_NULL`, `LOFT_NO_LOST_TEMP_WRITE`, `LOFT_NO_NARROW_FALLBACK` and `LOFT_NO_VARIANT_FIELD` (`DIAGNOSTICS.md`).  The port raises the warnings and reads none of the seven | read |
 | 34 | `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error, and `LOFT_LIB_ORDER` prints each switch between libraries | read |
+
+**A program in a directory its user cannot write to does not run**, on either half (loft#3395); the port fails there
+with `LOFT_PER_FILE=0` too, which cures the Rust.
 
 Rows 30 to 34 come from holding the Rust's commands, options, switches, codes and manifest keys against the
 port's.  Of the commands, the 124 options and the codes of `DIAGNOSTICS.md` the port has each one; of the manifest
@@ -332,8 +337,8 @@ one pass of the Rust on or off or print what it did; the rest that a person can 
 
 **Row 29: there, and no test says so.**  Each needs one that goes red on the defect the ledger names:
 
-- a library's names, its aliases and its generics answer the same from the kept image as from the source; a
-  wrapper made while a library is read is found from every file; two types keep their names in a kept table;
+- a library's names, its aliases and its generics answer the same from the kept image as from the source; two
+  types keep their names in a kept table (a wrapper made while a library is read: `warm_run_test.loft`);
 - the header pass declares what the whole compile ends with, over every program;
 - both passes read one text of a file that changes on disk between them, and a source held in memory is
   compared by the path it was given;

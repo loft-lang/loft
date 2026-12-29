@@ -458,20 +458,20 @@ were run are named.
 
 ### The whole ledger
 
-All 1,488 tests inside `src/` have a property and a verdict, and a check of every push says so
+All 1,491 tests inside `src/` have a property and a verdict, and a check of every push says so
 (`probes/src_tests.py --check`): a `covered` row names a test that is there, a `made` row the Part of
 [PORT_WORK.md](PORT_WORK.md) that builds it, a `leaves` row its reason.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 548 | 57 | 17 | — |
-| Not ported when it was read: the tool must still do it | 95 | 40 | 8 | 1 |
-| The C runtime | 246 | 4 | 2 | — |
-| A loft program can see it | 226 | 3 | 2 | 1 |
+| The port has a counterpart | 567 | 41 | 10 | — |
+| Not ported when it was read: the tool must still do it | 120 | 15 | 3 | 1 |
+| The C runtime | 247 | 3 | 1 | — |
+| A loft program can see it | 229 | — | — | 1 |
 | The Rust alone | 16 | — | — | 251 |
-| **1,488** | **1,131** | **104** | **29** | **253** |
+| **1,491** | **1,179** | **59** | **14** | **253** |
 
-- **104 tests are still to write**, 25 of them for what the port has already (Part 8, row 29).
+- **59 tests are still to write**, most of them for what the port has already (Part 8, row 29).
 - **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
   fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real
   count of tests to write, the latter in C (R17).
