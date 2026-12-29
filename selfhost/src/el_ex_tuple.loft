@@ -957,6 +957,42 @@ fn hold_projection_root(e: el::El, vars: el_vars::Vars, code: ir::Node) -> HeldR
   HeldRoot { code: el_ir::v_block([el_ir::v_set(held, code), ir::NdVar { n: held }], el_types::with_deps(rt!, [held]), "inline_container"), holder: held }
 }
 
+// port: link_answer_holder — the variable that holds the place a call of `def_nr`, a `-> &T`
+// function, answers (`@FR-B-RefType-Return`): the root of the argument the place lives in, through
+// further such calls.  -1 for any other call, and where the argument is a temporary.
+// `LOFT_NO_LINK_IN_PLACE=1` answers -1, and the read takes a copy of the record.
+pub fn link_answer_holder(e: el::El, def_nr: integer, args: vector<ir::Node>) -> integer {
+  if !el::def(e, def_nr).returned_ref || env_variable("LOFT_NO_LINK_IN_PLACE") != null {
+    return -1;
+  }
+  at = -1;
+  for ra in el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid) {
+    if ra < 0 || ra >= len(el::def(e, def_nr).attributes) || el::def(e, def_nr).attributes[ra]!.hidden {
+      continue;
+    }
+    if at >= 0 {
+      return -1;
+    }
+    at = ra;
+  }
+  if at < 0 || at >= len(args) { -1 } else { link_argument_root(e, args[at]!) }
+}
+
+fn link_argument_root(e: el::El, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).returned_ref {
+        return link_answer_holder(e, def_nr, args);
+      }
+      if el::def(e, def_nr).name == "OpCreateStack" || names_a_place(e, def_nr) {
+        return if len(args) == 0 { -1 } else { link_argument_root(e, args[0]!) };
+      }
+    },
+    _ => {}
+  }
+  held_place_root(e, n)
+}
+
 // port: held_place_root — the variable `n` is a place in, through element and field reads and the
 // `!` of an element (`v[i]!`, whose block names the element and tests it); -1 for any other value.
 fn held_place_root(e: el::El, n: ir::Node) -> integer {

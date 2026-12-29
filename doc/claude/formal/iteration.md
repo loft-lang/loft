@@ -205,7 +205,9 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         slice of one, and each keyed kind; never a range, a
                                         text, a generator or a type's `next` — removes x from the
                                         collection, and the walk goes on with the element that
-                                        followed x: none skipped, none given twice.  Over a slice
+                                        followed x: none skipped, none given twice.  A walk over
+                                        l?, l! or l ?? d that removes is over l itself where l is
+                                        present, whether l is a field, a local or a link.  Over a slice
                                         the slice's end moves back by one, so it still ends at
                                         the element it would have ended at.
                it#remove                on a cursor made by `as` over such a collection

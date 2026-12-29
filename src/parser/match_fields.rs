@@ -2101,6 +2101,10 @@ impl Parser {
         // `@FR-L-CapOwn` — a closure a call writes to its `&` parameter is a bind here: what is
         // refused below, and the scope pass, read whose closure each name holds.
         crate::scopes::bind_written(&mut self.data);
+        // `@FR-E-Place-Held` — an element of a called link's list, handed to a function that moves the
+        // list, is a copy (`scopes::link_keep`).
+        crate::timeout::checkpoint_phase("parse/reshape-refusals/called-links");
+        crate::scopes::keep_called_links(&mut self.data, &self.database);
         let forms = crate::scopes::by_index_forms(&mut self.data, &self.database);
         crate::timeout::checkpoint_phase("parse/reshape-refusals/element-links");
         crate::scopes::reaim_element_links(&mut self.data, &self.database);

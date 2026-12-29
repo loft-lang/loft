@@ -342,7 +342,13 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // `@FR-Col-Group` — a removal in the walk owes the other members of the group.  (What a call
   // answers is the walk's own: no other member of it is read again.)
   // @FR-O-Proxy asks alloc — a source no local holds is a fresh value of the walk
-  if par == null && el_types::is_collection(el_types::base(x.tp)) && !el_ex_iter_attr::is_source_place(e, x.code) && len(el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, el_types::without_deps(x.tp)))) > 0 {
+  vars.links.walk_from = [];
+  checked = if par == null { el_group::hold_checked(e, vars, x.code, x.tp) } else { null };
+  if checked != null {
+    x = ex(checked!.code, x.tp);
+    vars.links.walk_hold = checked!.ahead;
+    vars.links.walk_from = [checked!.from];
+  } else if par == null && el_types::is_collection(el_types::base(x.tp)) && !el_ex_iter_attr::is_source_place(e, x.code) && len(el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, el_types::without_deps(x.tp)))) > 0 {
     x = held_walk(e, vars, x);
   }
   if keyed_kind(x.tp) && !(x.tp is TyOptional) {
@@ -457,6 +463,10 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // (The port's first pass types a literal of records as unknown where Rust has its vector: a
   // literal source is hoisted whatever this pass typed it.)
   vec = if par == null && in_type is TyUnknown && !(e.p.nodes[source] is SVecLit) { -1 } else { el_vars::create_unique(vars, "vector", in_type) };
+  if vec >= 0 && len(vars.links.walk_from) > 0 {
+    el_group::record_origin(vars, vec, vars.links.walk_from[0]!.read, vars.links.walk_from[0]!.def);
+    vars.links.walk_from = [];
+  }
   el_vars::set_iteration_source(vars, vec);
   if !e.first_pass {
     el_vars::set_var_type(vars, vec, in_type);

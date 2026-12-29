@@ -89,6 +89,7 @@ use scope_arm_binds;
 use scope_capture_binds;
 use scope_tuple_binds;
 use scope_held_answer;
+use scope_held_places;
 use store_records;
 use call_groups;
 
@@ -198,6 +199,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // @PLN164 C3 — the callee half of `@FR-B-Disturb`, built once over the parser's bodies as the
   // pre-loop rewrites left them.
   ops.disturbed = scope_view_walk::disturbed_params(b);
+  ops.disturbs = [for _ in b.data.definitions { false }];
+  for p in ops.disturbed {
+    ops.disturbs[p.d] = true;
+  }
   ops.cw_done = scope_call_writes::memo_done(b);
   ops.cw_mask = scope_call_writes::memo_mask(b);
   vw = scope_view_walk::new_walker(b, ops.disturbed);
@@ -235,8 +240,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       // A join copied into a container gives its bare call arms an owner before any analysis.
       vars = scope_fn::copy_function(d.variables);
+      // `@FR-E-Place` — a held place something moves is addressed where it is used.
+      placed = scope_held_places::address_where_used(b, d.code[0]!, vars, ops.disturbs);
       // `@FR-L-CapOne` — each captured value of a rebound fn local has a name of its own.
-      named = scope_value_names::one_name_per_value(b, d.code[0]!, vars);
+      named = scope_value_names::one_name_per_value(b, placed, vars);
       // `@FR-L-CapOwn` — a closure written in a wrapping call has a name to move to.
       wrapped = scope_wrapped_builds::name_each(b, named, vars);
       // …and one a call makes over a closure another call made has a name beside that one's.

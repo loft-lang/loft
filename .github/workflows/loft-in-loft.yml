@@ -9,9 +9,9 @@ name: Loft in loft (defined test corpus)
 # `@EXPECT_WARNING`, multi-round function peeling, and `[sandbox]` admission.  An unlisted program
 # that fails (or a listed holdout that regresses to a wrong answer) fails its shard, naming the half.
 #
-# Two stages so the ~20 min of tool compilation (`run_front` and `cgen --ship`, each 5–9 GB in cc1)
-# happens once in parallel across two 15 GB runners instead of serially or repeated per shard, and
-# four lightweight shards then sweep ~600 programs each without installing Rust.
+# `loft` is built once, then each tool on a runner of its own (the three stages on one runner share
+# its four cores and come near the job's limit), and four shards then sweep the corpus with them,
+# without installing Rust.
 #
 # A diff can break it — the compiler (`src/`, `default/`) moves what the port must reproduce, the
 # port (`selfhost/`) is what runs, and any new defined test under `tests/` or `lib/` must pass
@@ -70,16 +70,11 @@ jobs:
           builds=$(python3 selfhost/bench/scratch.py workflow-builds)
           echo "builds=$builds" >> "$GITHUB_OUTPUT"
 
-  build:
-    # @windows-exempt: builds the Linux self-host binaries that the sharded loft-in-loft legs run
-    name: loft in loft — build (${{ matrix.tool }})
-    needs: tools
+  loft:
+    # @windows-exempt: the Linux `loft` the legs below build with and run
+    name: loft in loft — loft
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        tool: ${{ fromJSON(needs.tools.outputs.builds) }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -96,22 +91,49 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
             ${{ runner.os }}-cargo-
-      - name: Build loft
-        run: cargo build --release --bin loft
+      # Beside `loft`, what the tests start: the language server, the debug adapter and the
+      # builder of the components.
+      - name: Build loft and its servers
+        run: cargo build --release --bin loft --bin loft-components --bin loft-lsp --bin loft-dap
+      - name: Upload them
+        uses: actions/upload-artifact@v4
+        with:
+          name: lil-bin-loft
+          path: |
+            target/release/loft
+            target/release/loft-components
+            target/release/loft-lsp
+            target/release/loft-dap
+          retention-days: 7
+
+  build:
+    # @windows-exempt: builds the Linux self-host binaries that the sharded loft-in-loft legs run
+    name: loft in loft — build (${{ matrix.tool }})
+    needs: [tools, loft]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(needs.tools.outputs.builds) }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download loft
+        uses: actions/download-artifact@v4
+        with:
+          name: lil-bin-loft
+          path: target/release
       - name: Build ${{ matrix.tool }}
         run: |
-          # Each self-host tool compiles on its own 15 GB runner; the C generator's optimised build
-          # peaks near 9 GB in cc1, and the cap leaves the runner room beside it.
+          # The tool compiles alone on its 15 GB runner: the C generator's optimised build peaks
+          # near 9 GB in cc1, and the cap leaves the runner room beside it.
           ulimit -v 13000000
-          mkdir -p target/lil-bin
-          python3 selfhost/bench/lil_check.py --build-tool ${{ matrix.tool }} --out target/lil-bin
-          if [ "${{ matrix.tool }}" = "runner" ]; then
-            # What the tests start beside `loft`: the language server, the debug adapter and the
-            # builder of the components.
-            cargo build --release --bin loft-components --bin loft-lsp --bin loft-dap
-            cp target/release/loft target/release/loft-components target/release/loft-lsp \
-              target/release/loft-dap target/lil-bin/
-          fi
+          chmod +x target/release/loft
+          case "${{ matrix.tool }}" in
+            lil_*) out=target/lil-bin/stages/${{ matrix.tool }} ;;   # the stages a program passes
+            *) out=target/lil-bin ;;
+          esac
+          python3 selfhost/bench/lil_check.py --build-tool ${{ matrix.tool }} --out "$out"
       - name: Upload ${{ matrix.tool }}
         uses: actions/upload-artifact@v4
         with:
@@ -139,9 +161,9 @@ jobs:
           merge-multiple: true
           path: target/lil-bin
       - name: Mark binaries executable
-        # The artifact drops the executable bit; `stages/` holds run_front's three stage binaries.
+        # The artifact drops the executable bit; `stages/` holds the three stage binaries.
         run: |
-          chmod +x target/lil-bin/loft* target/lil-bin/run_front target/lil-bin/cgen
+          chmod +x target/lil-bin/loft* target/lil-bin/cgen
           find target/lil-bin/stages -type f -exec chmod +x {} +
           # Where the toolchain's own tests look for the `loft` they start, and for the servers
           # beside it.

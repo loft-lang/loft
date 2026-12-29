@@ -39,6 +39,7 @@ Exit: 0 all asked for is ready, 3 something still has to be built here, 1 an err
 """
 import argparse
 import concurrent.futures as cf
+import contextlib
 import gzip
 import hashlib
 import json
@@ -68,7 +69,7 @@ SHIP_ARTIFACT = "ship-tool-"
 SHIP_DIR = os.path.join("target", "ship-tools")
 LOOKUP_SECONDS = 10
 DOWNLOAD_SECONDS = 300
-KEEP_DOWNLOADS = 3
+KEEP_RUNS = 3
 DAILY_WAITS = (5, 10)
 SOURCES = "selfhost and lib sources"
 OFFERS = f"https://github.com/{REPO}/releases/download/tools"
@@ -383,10 +384,18 @@ def _download(root, run, artifact):
                     raise
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        kept = sorted((os.path.join(base, d) for d in os.listdir(base) if not d.startswith(".")),
-                      key=os.path.getmtime, reverse=True)
-        for old in kept[KEEP_DOWNLOADS:]:
-            shutil.rmtree(old, ignore_errors=True)
+        # A run's artifacts, one per tool, are kept and dropped together: a check fetches them side
+        # by side.
+        newest = {}
+        for d in os.listdir(base):
+            if not d.startswith("."):
+                with contextlib.suppress(FileNotFoundError):  # another run dropped it
+                    at = os.path.getmtime(os.path.join(base, d))
+                    newest[d.split("-")[0]] = max(at, newest.get(d.split("-")[0], 0))
+        kept = sorted(newest, key=newest.get, reverse=True)[:KEEP_RUNS]
+        for d in os.listdir(base):
+            if not d.startswith(".") and d.split("-")[0] not in kept:
+                shutil.rmtree(os.path.join(base, d), ignore_errors=True)
     os.utime(dest)
     return dest
 

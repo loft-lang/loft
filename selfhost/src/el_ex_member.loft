@@ -1634,7 +1634,7 @@ pub fn call_expression(e: el::El, vars: el_vars::Vars, at: integer, f: integer?,
       el::diag_error(e, at, "a call does not take type arguments — `{shown_ta}(…)` infers them from its arguments; where an argument does not fix one, give the value a declared type (`a: vector<integer> = []`)");
     }
   }
-  el_ex_call::width32_call_result(e, call_expression_inner(e, vars, at, f, args))
+  el_ex_call::width32_call_result(e, el_group::refile_after_sort(e, vars, call_expression_inner(e, vars, at, f, args)))
 }
 
 // Is the called name a file-scope constant whose value is a function, no local taking the name?
@@ -2473,7 +2473,7 @@ pub fn method_call(e: el::El, vars: el_vars::Vars, at: integer, re: integer, nam
   if el_ex_member::held_receiver(e, re, rx) {
     rx = el_ex_member::chain_hold(e, vars, rx, true);
   }
-  method_call_on(e, vars, at, rx, re, name, args)
+  el_group::refile_after_sort(e, vars, method_call_on(e, vars, at, rx, re, name, args))
 }
 
 // `method_call` over a receiver already read.

@@ -390,6 +390,7 @@ impl Parser {
         // loft#2409 — the arguments are read with expectations of their own; the caller's
         // (an `if` arm's, a return's) is what it was once the call is read.
         let ambient = self.expected.clone();
+        let sorted = matches!(name.as_str(), "sort" | "sort_by").then(|| on.clone());
         let tp = self.parse_method_selecting_inner(val, hint_nr, on, select, &name);
         self.expected = ambient;
         let (positional, named) = std::mem::replace(&mut self.method_facts, outer);
@@ -397,6 +398,9 @@ impl Parser {
             self.recall_vector_builtin(&name, positional.first());
             self.check_call_arguments(&name, val, &positional, &named);
             self.method_checked = true;
+        }
+        if let Some(list) = sorted {
+            self.refile_after_sort(val, &list);
         }
         self.width32_call_result(val, tp)
     }

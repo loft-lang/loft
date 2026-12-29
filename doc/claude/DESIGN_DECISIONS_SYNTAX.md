@@ -716,6 +716,32 @@ the construction states what it answers.
 `loft-suite/rules/closures/L-CapFields/two-closure-fields-of-one-struct-over-one-value-are-refused.loft`.
 **Catalogue:** `formal/operational.md` `(E-Asgn-Compound)` · `formal/closures.md` `(L-CapFields)`.
 
+## C220 — What a call puts a closure in does not outlive the closure it calls
+
+**Decision.** `fn held(f: fn() -> integer) -> H { H { h: fn() -> integer { f() } } }` answers a struct
+whose closure calls `f`, and `f` stays its caller's.  So in `if c { f = made(5); o = held(f); }`, with
+`o` from outside the block, the call is refused: `f` is released at the block's end.  The same goes for a
+struct or a closure given by `&`, and for a closure made in the call's own line.  The cure the refusal
+names is to bind `f` first beside `o`, ahead of the block, or, in a function that answers the struct, to
+take the closure as a parameter.
+**Why.** The kept closure read a released store: a crash or a wrong answer with no message.  Letting
+the struct take `f` over would release a closure its caller still names.
+**What it costs.** Programs whose run takes only the safe paths were right and are refused with the rest:
+a store behind a condition that is false.  Where the one path there is
+puts the closure away, every program probed read a released store.
+**The second form.** A function that may give its `&` parameter the closure it is handed, on some paths
+only (`fn cput(l: &fn() -> integer, f: fn() -> integer, c: boolean) { if c { l = f; } }`), is refused where it is
+called.  After `cput(a, f, c)` that closure has one owner or two, and the text at the call does not say
+which.  The way out is the choice at the call, `if c { a = f; }`, or a function that answers the closure.
+A call that never gives it was right, and is refused with the rest.
+**Revisit when.** A closure is a value with a copy of its own (@PLN239 P5).
+Proposed 2026-12-29 (loft#3402); the owner has not ruled on it yet.
+**Holds at:** `@C220` — `src/scopes/outlived_closures.rs` (`refusals`); `(L-CapOwn)` in
+[formal/closures.md](formal/closures.md); switch `LOFT_NO_OUTLIVED_CLOSURE_REFUSAL=1`; guard
+`loft-suite/rules/closures/L-CapOwn/3402-a-struct-that-outlives-the-closure-it-calls-refused.loft`, and
+`3402c-a-closure-given-to-a-link-on-some-paths-refused.loft` beside it for the second form.
+**Catalogue:** `formal/closures.md` `(L-CapOwn)`.
+
 ## C219 — A function answers a closure it was given or one it makes, never either
 
 **Decision.** `fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { f } else { made(9) } }`

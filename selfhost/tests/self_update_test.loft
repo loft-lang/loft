@@ -183,7 +183,9 @@ fn test_a_bundle_replaces_what_it_has() {
 fn test_a_program_can_still_be_run() {
   base = pair("mode");
   run: process::Command = "chmod 755 {process::path("{base}/new/bin/loft")}";
-  if run.run().ok {
+  // Windows has no such mode: there `chmod` succeeds and the staged file still does not answer to `-x`.
+  staged: process::Command = "test -x {process::path("{base}/new/bin/loft")}";
+  if run.run().ok && staged.run().ok {
     assert(apply(base, false).problem == "", "applied");
     t: process::Command = "test -x {process::path("{base}/root/bin/loft")}";
     assert(t.run().ok, "it may run");

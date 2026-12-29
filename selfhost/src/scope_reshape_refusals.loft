@@ -41,6 +41,7 @@ use scope_view_walk;
 use scope_view_places;
 use binds;
 use scope_capture_keep;
+use scope_link_keep;
 
 // One program shape the compiler refuses, ready to
 // be reported: the analysis runs over the image, the diagnostics collector on the parser's side.
@@ -645,12 +646,15 @@ fn check_call(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, callee: 
   places: vector<CPlace> = [];
   opaque: vector<integer> = [];
   cleared: vector<integer> = [];
+  // An element of a called link's list is the exception: `scope_link_keep` copies the one a callee
+  // only reads, so one that is left is written, and that write is lost at any depth.
+  links: vector<boolean> = [for a in args { scope_link_keep::hands_a_held_link(b, a) }];
   if known {
     for ei in walker.dstart[callee]!..walker.dend[callee]! {
       e = walker.dmap[ei]!;
       // A container inside an element of the parameter is left to the materialise; only a
       // removal keeps the reach it had when the map named the whole parameter.
-      if e.depth == 0 || e.cause == opt_vr_disturb::REMOVED || e.cause == opt_vr_disturb::RELEASED {
+      if e.depth == 0 || links.contains(true) || e.cause == opt_vr_disturb::REMOVED || e.cause == opt_vr_disturb::RELEASED {
         places += [CPlace { slot: e.slot, f: e.f, cause: e.cause, depth: e.depth, deepest: e.deepest }];
       }
       if e.opaque {
@@ -715,6 +719,9 @@ fn check_call(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, callee: 
     for arg in args {
       j = arg#index;
       if j == k || scope_fn::has(reported, k * 65536 + j) {
+        continue;
+      }
+      if pl.depth > 0 && pl.cause != opt_vr_disturb::REMOVED && pl.cause != opt_vr_disturb::RELEASED && !links[j]! {
         continue;
       }
       // Only a parameter that can NAME an element is a hazard; a scalar `&` parameter links to

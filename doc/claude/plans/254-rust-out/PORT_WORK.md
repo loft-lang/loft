@@ -32,6 +32,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
+| 1, before the rest | [Fifteen programs the corpus of the base finds wrong](#the-corpus-of-the-base-fifteen-programs) | each passes interpreted and compiled |
 | 5 | Part 8, row 30: a library that runs in a process of its own, or on another machine | the programs of `PLACEMENT.md` answer as on the Rust |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
 | 7 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
@@ -46,6 +47,25 @@ the offer.  When fewer than three are left, say that too.
 
 `cloud-no-rust` has the rest of Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
 the ledger of the tests inside `src/` ([Part 13, 12](#12-the-ledger-says-what-is-there-today)).  Parts 0, 2, 4 and 9 are done but for what they name.
+
+### The corpus of the base: fifteen programs
+
+The corpus jobs on `integration-ready` name these; the next pull request is cut from there.  Run each on
+the current base first, since some may be right by then, and take the first group first: one cause, three
+programs.  Offer each group by itself as soon as it passes.
+
+- **A function that returns a record from a `match` that is a block** is refused ("a function returning a
+  record from something other than a literal: block match"): `selfhost/tests/source_name_test.loft`,
+  `slot_check_test.loft`, `type_names_test.loft`.
+- **Refused or wrong in the suite**: `F-Order/items-used-above-their-declaration-tuple-signatures-below`
+  ("a call returning a heap value other than a record"), `F-Default-Fit/3242-…` ("the stack holds 8 bytes
+  where 40 are popped"), `L-Null-Which/3358-…`, `L-OutOfLine/a-tuple-member-of-a-recursive-type-…`,
+  `N-Store/153-…` (a list set to `null` reads as length 0), and the two package programs of `F-Surface`
+  (`a-package-publishes-only-…`, `a-package-share-reaches-…`).
+- **`selfhost/tests/profile_test.loft`** ends with exit code 1.
+- **Past their time limit**: `selfhost/tests/run_test.loft`, `fill_test.loft`, `debug_reverse_test.loft`,
+  `store_records_test.loft`.  The limit stays; find what is slow, or cut the file in parts that each
+  stay inside it.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 

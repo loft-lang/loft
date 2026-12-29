@@ -95,7 +95,7 @@ pub fn root(b: ir::Bundle, v: ir::Node) -> integer {
 }
 
 // The parameters, its own return buffer excluded.
-fn params(d: ir::Definition) -> vector<integer> {
+pub fn params(d: ir::Definition) -> vector<integer> {
   rb = binds::hidden_return_buffer_attr(d) ?? -1;
   out: vector<integer> = [];
   for a in d.attributes {
@@ -112,7 +112,7 @@ fn params(d: ir::Definition) -> vector<integer> {
   out
 }
 
-fn writes_param(b: ir::Bundle, args: vector<ir::Node>, t: integer, ps: vector<integer>) -> boolean {
+pub fn writes_param(b: ir::Bundle, args: vector<ir::Node>, t: integer, ps: vector<integer>) -> boolean {
   a = args[t];
   if a == null {
     return true;

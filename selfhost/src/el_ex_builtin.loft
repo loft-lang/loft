@@ -297,9 +297,10 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
   }
   // `@FR-Col-Group` (`group_elem_remove`, loft#1669): a vector member of a linked collection
   // group unlinks the removed element from every keyed sibling before `OpRemoveVector`.
-  coll = el_ir::unspan(x.code);
+  opened = el_group::open_checked(e, vars, x.code, x.tp);
+  coll = el_ir::unspan(opened.place);
   if el_group::grouped(e, vars, coll) {
-    ops: vector<ir::Node> = [];
+    ops: vector<ir::Node> = opened.ahead;
     idx_val = i.code;
     if !(el_ir::unspan(i.code) is NdVar || el_ir::unspan(i.code) is NdInt) {
       idx_tmp = el_vars::create_unique(vars, "__elm_idx", count_type(e));

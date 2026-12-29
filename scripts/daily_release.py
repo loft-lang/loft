@@ -14,11 +14,11 @@ daily: the commit whose parent on main is of an earlier day.  A later merge of t
 nothing here.  The files go to two places:
 
 `daily-<version>`, a pre-release of its own.  Its files are never replaced.  A system whose build
-failed is missing until the same commit's run is started again; its tag names that commit, and no
-other one is let in.
+failed, or never got a machine, is missing until that job is started again, and the text of the page
+names it until then; its tag names that commit, and no other one is let in.
 
 `daily`, a pre-release whose links stay the same: the files of the newest daily, byte for byte.  A
-system that daily misses keeps the files it had.  A target that already holds a commit after this
+system that daily misses keeps the files it had, and the text names it and their version.  A target that already holds a commit after this
 one is left alone, so a run that ends late takes nothing back.
 
 Both have the same names, per target:
@@ -56,6 +56,9 @@ REPO = "loft-lang/loft"
 TAG = "daily"
 NEW = "new."  # the start of a name while its file is not in place yet
 TITLE = "Daily build (not a release)"
+# What a daily holds when every build ended (the targets of `daily-build.yml`), as its text names them.
+SYSTEMS = {"x86_64-unknown-linux-gnu": "Linux (x86_64)", "aarch64-apple-darwin": "macOS (Apple silicon)",
+           "x86_64-pc-windows-msvc": "Windows (x86_64)"}
 FILES = """- `loft-<system>.zip` is all you need: unpack it and run `bin/loft`. The Linux build runs on any \
 system with glibc 2.28 or newer.
 - `loft-<system>.txt` names the version and the commit each file was built from, and when.
@@ -72,8 +75,7 @@ its own, named after its version, whose files never change.
 DAY_NOTES = """The build of `main` after its first merge of {day} (UTC), commit {commit}. **Not a release:** it has \
 not been through the release checklist. For anything you depend on, take the latest release.
 
-`loft --version` says {version}. The files on this page are never replaced; a system that is missing here \
-did not build.
+`loft --version` says {version}. The files on this page are never replaced.
 
 {files}
 """
@@ -189,29 +191,36 @@ class Release:
         if p.returncode and "404" not in p.stderr + p.stdout:
             raise SystemExit(f"daily_release: {p.stderr.strip()[:300]}")
         self.there = not p.returncode
-        told = json.loads(p.stdout) if self.there else {"assets": [], "body": notes}
+        told = json.loads(p.stdout) if self.there else {"assets": [], "body": ""}
         self.assets = {a["name"]: a["id"] for a in told["assets"]}
-        self.stale = told["body"].replace("\r\n", "\n").strip() != notes.strip()
+        self.body = told["body"] or ""
 
-    def commit(self, target):
-        """The commit the files of `target` are from, or `None`."""
+    def about(self, target, what):
+        """What the `.txt` of `target` says of `what`, or `None` where the target is not complete."""
         name = f"loft-{target}.txt"
         if name not in self.assets:
             return None
         text = out_of(["gh", "release", "download", self.tag, "-R", REPO, "-p", name, "-O", "-"])
-        said = re.search(r"^commit: ([0-9a-f]{40})$", text, re.M)
+        said = re.search(rf"^{what}: (\S+)$", text, re.M)
         return said and said[1]
 
     def ready(self, commit):
-        """Make the release where it is not there yet, and give it the text it should have."""
+        """Make the release where it is not there yet."""
         if not self.there:
             out_of(["gh", "release", "create", self.tag, "-R", REPO, "--target", commit, "--prerelease",
                     "--latest=false", "--title", self.title, "--notes", self.notes])
-        elif self.stale:
-            out_of(["gh", "release", "edit", self.tag, "-R", REPO, "--notes", self.notes])
+            self.there, self.body = True, self.notes
+
+    def say(self, *more):
+        """Give the release its text, and after it the lines `more`."""
+        text = "\n".join([self.notes, *more]).strip()
+        if self.body.replace("\r\n", "\n").strip() != text:
+            out_of(["gh", "release", "edit", self.tag, "-R", REPO, "--notes", text])
+            self.body = text
 
     def upload(self, where, names):
         out_of(["gh", "release", "upload", self.tag, "-R", REPO, *(os.path.join(where, n) for n in names)])
+        self.assets.update(dict.fromkeys(names))  # there now; its number is asked for where it is needed
 
     def add(self, where, names):
         """The files of a target that is not complete here; the last one says that it is."""
@@ -249,6 +258,24 @@ class Release:
             self.assets[name] = ids[NEW + name]
 
 
+def missing(day):
+    """A line per system the day's own release does not have."""
+    return [f"**No {name} build:** it did not finish. It is added to this page once that build is run again."
+            for target, name in SYSTEMS.items() if f"loft-{target}.txt" not in day.assets]
+
+
+def behind(newest):
+    """A line per system whose files on `daily` are not of the newest day there."""
+    held = {}
+    for target in SYSTEMS:
+        commit = newest.about(target, "commit")  # a `.txt` of before dailies had versions names only that
+        held[target] = commit and (newest.about(target, "version") or version_of(commit))
+    last = max((v for v in held.values() if v), key=lambda v: v.rpartition(".")[2], default=None)
+    return [f"**No {SYSTEMS[target]} build of {last}:** "
+            + (f"the files here are still those of {version}." if version else "there are no files for it here yet.")
+            for target, version in held.items() if version != last]
+
+
 def publish(top, targets, commit, dry_run):
     """Put what was built in the directory `top` on the day's own release, then on `daily`."""
     version, stamp = version_of(commit), scratch.source_stamp(ROOT)
@@ -271,13 +298,18 @@ def publish(top, targets, commit, dry_run):
                 if not dry_run:
                     day.add(tmp, names)
                 print(f"{target}: {'would be' if dry_run else 'is'} on {tag}: {', '.join(names)}")
-            old = newest.commit(target)
+            old = newest.about(target, "commit")
             if old and after(commit, old):
                 print(f"{target}: {TAG} left alone, it holds {old[:10]}, which is this commit or a later one")
                 continue
             if not dry_run:
                 newest.put(tmp, names)
             print(f"{target}: {TAG} {'would be' if dry_run else 'is'} {commit[:10]}, was {old[:10] if old else 'empty'}")
+        if not dry_run:  # after each system: a run that is stopped leaves a text that is true
+            day.say(*missing(day))
+    if not dry_run:
+        day.say(*missing(day))
+        newest.say(*behind(newest))
 
 
 def main():
