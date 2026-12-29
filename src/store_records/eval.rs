@@ -263,12 +263,19 @@ impl Run<'_> {
             {
                 let mut s = st;
                 // The release arm is the free, or the owner's drop hook then the free (a taken
-                // store whose hooks the closure runs, "owner release"): the free is last.
+                // store whose hooks the closure runs, "owner release"): the free is last, and may
+                // stand with the reset of its name behind it ("release and reset").
                 if b.name == "capture takeover"
                     && let Some(Value::If(_, _, free)) = b.operators.last().map(Value::unspan)
                     && let free = match free.unspan() {
                         Value::Block(r) if r.name == "owner release" => {
                             r.operators.last().map_or(&Value::Null, Value::unspan)
+                        }
+                        f => f,
+                    }
+                    && let free = match free {
+                        Value::Block(r) if r.name == "release and reset" => {
+                            r.operators.first().map_or(&Value::Null, Value::unspan)
                         }
                         f => f,
                     }

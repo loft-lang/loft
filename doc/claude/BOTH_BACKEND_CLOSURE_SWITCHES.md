@@ -224,3 +224,8 @@ after the frame's releases, where a bare closure is computed ahead of them (`ret
 **`LOFT_NO_TUPLE_ARM_DELIVERY=1`** takes an arm that answers a tuple to hand out every record of the frame, whichever
 closure is in it (`capture_adoption::arm_value_delivers_record`), so the arm's own releases are left out.  Guard for
 both: `L-CapOwn/3260-a-tuple-with-a-closure-in-it-is-answered-before-the-releases.loft`.
+
+**`LOFT_NO_WRAPPER_NAMED_TO_END=1`** resets a name that a loop pass gives a closure made over another of the pass
+(`b = wrap(f)`) once, with its release (`closure_keep::made_over_dead`).  Where a name from outside the loop keeps `b`'s
+closure, the release of `f` then finds no name that says the closure is taken over, and frees it.  Guard:
+`L-CapOwn/a-chain-of-closures-a-loop-pass-wraps-is-released-whole-or-not-at-all.loft`.
