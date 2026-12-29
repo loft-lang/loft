@@ -22,6 +22,7 @@ use el;
 use lil_test_run;
 use lil_components;
 use lil_c_driver;
+use lil_placement_rt;
 use program_layouts;
 use env_key;
 use lil_build_times;
@@ -1372,7 +1373,8 @@ fn build_held(
   rt_dir: text,
   loft_root: text,
   out_c: text,
-  times: lil_build_times::Report
+  times: lil_build_times::Report,
+  native_requested: boolean = true
 ) -> PerFileResult {
   prep = prepare(std, file_name, lib_dirs, loft_root, times);
   if prep.status == 1 {
@@ -1405,13 +1407,16 @@ fn build_held(
   if b_main == null {
     return PerFileResult { status: 2, err_code: rc_cmp, cwd: false, msg: "" };
   }
+  if !native_requested && len(lil_placement_rt::placed_libs_of(b_main!, file_name)) > 0 {
+    return PerFileResult { status: 1, err_code: 0, cwd: b_main!.cwd, msg: "placed library" };
+  }
   main_cwd = b_main!.cwd;
   if layouts == LAYOUTS_STUCK {
     return PerFileResult { status: 1, err_code: 0, cwd: main_cwd, msg: "the state of a moved layout cannot be removed" };
   }
   if layouts == LAYOUTS_MOVED {
     // This build said the program's warnings already.
-    return build_held(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c, times);
+    return build_held(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c, times, native_requested);
   }
   if rc_em != 0 {
     _ = delete("{raw_main_c}.refused");
@@ -1468,10 +1473,11 @@ pub fn build_program_per_file_c(
   rt_dir: text,
   loft_root: text,
   out_c: text,
-  times: lil_build_times::Report
+  times: lil_build_times::Report,
+  native_requested: boolean = true
 ) -> PerFileResult {
   held = hold_state(file_name);
-  r = build_held(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, loft_root, out_c, times);
+  r = build_held(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, loft_root, out_c, times, native_requested);
   let_go(file_name, held);
   r
 }

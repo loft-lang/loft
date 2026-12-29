@@ -281,6 +281,8 @@ selfhost/src/lil_frame.loft	a frame of a stopped program, a host module of the R
 selfhost/src/lil_keygen.loft	the keys the registry is trusted by, a host module of the Rust
 selfhost/src/lil_line.loft	the lines typed at a prompt, a host module of the Rust
 selfhost/src/lil_literal.loft	a value of a running program as the loft source that makes it, a host module of the Rust
+selfhost/src/lil_placement_rt.loft	out-of-process and remote library placement (`PLACEMENT.md`) caller routing, layout gate, and `LOFT_REQUIRE_PLACEMENT`, a host module of the Rust
+selfhost/src/lil_placement_serve.loft	`--lib-worker` and `--lib-server` loops for out-of-process and remote library placement (`PLACEMENT.md`), a host module of the Rust
 selfhost/src/lil_profile.loft	the profiler, a host module of the Rust
 selfhost/src/lil_reload.loft	live code reload, a host module of the Rust
 selfhost/src/lil_reverse.loft	differential reverse-stepping VM moments, paired with the C runtime's 256-byte store diff, a runtime module of the Rust

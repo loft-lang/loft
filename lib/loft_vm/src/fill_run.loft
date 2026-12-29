@@ -125,6 +125,29 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
   if s.native == state::PAR_BLOCK {
     s.native = -1;
     par_block(img, s);
+  } else if s.native == state::PLACED_CALL {
+    s.native = -1;
+    s.load_table();
+    ctx.io[0] = s.stack_pos;
+    rc = crt::pl_call(s.placed_def, s.stk, ctx.io);
+    if rc == 0 {
+      s.stack_pos = ctx.io[0] ?? s.stack_pos;
+      if len(s.fn_work) > 0 {
+        s.release_fnref_work();
+      }
+    } else {
+      f_file = crt::pl_fault_file();
+      if f_file != "" {
+        s.asked_path = f_file;
+        s.asked_line = crt::pl_fault_line();
+        s.asked_col = crt::pl_fault_col();
+      }
+      f_chain = crt::pl_fault_chain();
+      if f_chain != "" {
+        s.relayed_frames = [for fnm in f_chain.split('\n') if fnm != "" { fnm }];
+      }
+      s.stop(crt::pl_fault_msg());
+    }
   } else if s.native == state::DISPLAY_OVERRIDE {
     s.native = -1;
     run_display_overrides(img, s);

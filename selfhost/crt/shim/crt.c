@@ -6762,3 +6762,4 @@ int64_t loft_crt_pid_alive(int64_t pid) {
     return kill((pid_t) pid, 0) == 0 || errno == EPERM;
 }
 #endif
+#include "crt_placement.h"

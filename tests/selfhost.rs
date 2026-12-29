@@ -173,6 +173,7 @@ selfhost_files! {
 const PORT_CHECK_FILES: &[&str] = &[
     "abstract_alias_test.loft",
     "env_switches_test.loft",
+    "placement_test.loft",
     "superseded_lib_test.loft",
 ];
 

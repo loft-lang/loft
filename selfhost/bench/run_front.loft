@@ -62,6 +62,8 @@ use native_table;
 use front_bundle;
 use report;
 use lil_test_run;
+use lil_placement_rt;
+use lil_placement_serve;
 
 fn run_defs(a: vector<text>) {
   b = load::load(a[0] ?? "");
@@ -410,11 +412,29 @@ fn main() {
     run_elab([for i in 1..len(a) { a[i]! }]);
     return;
   }
+  if len(a) > 0 && (a[0] == "--lib-worker" || a[0] == "--lib-server") {
+    if len(a) < 4 {
+      eprintln("usage: run_front {a[0]!} <std.store> <wire_or_addr> <pkg_dir>");
+      exit(2);
+    }
+    std_b = load::load(a[1] ?? "");
+    if std_b == null {
+      eprintln("stopped: cannot load std image {a[1] ?? ""}");
+      exit(2);
+    }
+    rc_pl = if a[0] == "--lib-worker" {
+      lil_placement_serve::run_worker(std_b!, a[2] ?? "", a[3] ?? "")
+    } else {
+      lil_placement_serve::run_server(std_b!, a[2] ?? "", a[3] ?? "")
+    };
+    exit(rc_pl);
+  }
   if len(a) > 0 && a[0] == "--emit-image" {
     cli_libs: vector<text> = [];
     cli_project = "";
     no_warn = (env_variable("LOFT_NO_WARNINGS") ?? "") == "1" || (env_variable("LOFT_NO_WARNINGS") ?? "") == "true";
     deny_warn = (env_variable("LOFT_DENY_WARNINGS") ?? "") == "1" || (env_variable("LOFT_DENY_WARNINGS") ?? "") == "true";
+    check_req_pl = false;
     pos_args: vector<text> = [];
     i = 1;
     while i < len(a) {
@@ -431,9 +451,12 @@ fn main() {
       } else if tok == "--deny-warnings" {
         deny_warn = true;
         i += 1;
+      } else if tok == "--require-placement-native" {
+        check_req_pl = true;
+        i += 1;
       } else if (tok == "--log-conf" || tok == "--timeout" || tok == "--width") && i + 1 < len(a) {
         i += 2;
-      } else if tok == "--production" {
+      } else if tok == "--production" || tok == "--open-world" || tok == "--ship" {
         i += 1;
       } else {
         pos_args += [tok];
@@ -454,6 +477,16 @@ fn main() {
         println(dl);
       }
       exit(1);
+    }
+    if check_req_pl {
+      b_pl = load::load(pos_args[0] ?? "");
+      if b_pl != null {
+        why_rp = lil_placement_rt::require_placement_refusal(b_pl!, pos_args[1] ?? "", true);
+        if why_rp != "" {
+          eprintln(why_rp);
+          exit(1);
+        }
+      }
     }
     for dl in rep.diag_lines {
       println(dl);
