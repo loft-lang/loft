@@ -3832,13 +3832,36 @@ use a separate collection or add after the loop"
             matches!(v.unspan(), Value::Set(w, rhs)
                 if p.vars.is_caller_hidden_buf(*w) && *rhs.unspan() == *to.unspan())
         };
-        let (wrote, already_reset) = match &*code {
+        let (wrote, mut already_reset) = match &*code {
             Value::Insert(ls) => (
                 ls.iter().any(writes_field) || ls.iter().any(|o| fills_via_buffer(self, o)),
                 ls.iter().any(|o| resets_a_member(o, clear_keyed_nr)),
             ),
             other => (writes_field(other), false),
         };
+        // A whole write through a `&` link empties the list by the link's own clear.
+        if !already_reset && matches!(to.unspan(), Value::Var(_)) {
+            let clear_nr = self.data.def_nr("OpClearVector");
+            let clears = |v: &Value| {
+                matches!(v.unspan(), Value::Call(d, args)
+                    if *d == clear_nr && args[0].unspan() == to.unspan())
+            };
+            let at = match &*code {
+                Value::Insert(ls) => ls.iter().position(clears),
+                other => clears(other).then_some(0),
+            };
+            if let Some(at) = at {
+                let holders = self.group_holders(to, Some(parent_tp));
+                let resets = self.group_sibling_resets(&holders);
+                let mut ls = match std::mem::replace(code, Value::Null) {
+                    Value::Insert(ls) => ls,
+                    other => vec![other],
+                };
+                ls.splice(at..at, resets);
+                *code = Value::Insert(ls);
+                already_reset = true;
+            }
+        }
         if !wrote {
             return;
         }
@@ -7028,7 +7051,9 @@ use a separate collection or add after the loop"
             // That is exactly what a MATERIALISED binding cannot promise — the
             // write, spelled against the field, could not follow the copy — so the two halves
             // had to land together or not at all.
-            if let Some(parent) = self.field_read_parent_type(code) {
+            if let Some(held) = self.hold_group_record(code, &amp_source, var_nr) {
+                self.pending_link_slot.push(held);
+            } else if let Some(parent) = self.field_read_parent_type(code) {
                 self.vars
                     .mv_field_origin
                     .insert(var_nr, (code.clone(), parent));

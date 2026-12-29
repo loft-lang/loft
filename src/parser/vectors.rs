@@ -6715,13 +6715,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         //     backing while sending the elements to the field: the binding read back EMPTY and
         //     the field was APPENDED to rather than replaced.  A `=` is a rebind here as it is
         //     for every other right-hand side (`v = <other>`, `v = []`) and for the struct-view
-        //     sibling `c = o.i; c = In { … }`.
-        let binding_origin =
-            if is_field || (self.assign_replaces && self.assign_target == vec && vec != u16::MAX) {
-                None
-            } else {
-                self.resolved_group_write(vec)
-            };
+        //     sibling `c = o.i; c = In { … }`.  A `&` link is no such binding: a `=` writes
+        //     through it.
+        let binding_origin = if is_field
+            || (self.assign_replaces
+                && self.assign_target == vec
+                && vec != u16::MAX
+                && !self.vars.is_amp_container_link(vec))
+        {
+            None
+        } else {
+            self.resolved_group_write(vec)
+        };
         //
         // `vec` is deliberately KEPT — the binding is a real variable and everything below
         // that reads it (the pre-allocation, and the `vars` lookups under it) needs one; only
@@ -9898,8 +9903,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             return None;
         }
         let (origin, parent) = self.vars.mv_field_origin.get(&vec)?.clone();
-        self.origin_is_group_member(&origin, &parent)
-            .then_some((origin, parent))
+        (self.origin_is_group_member(&origin, &parent)
+            || self.in_group(&self.group_holders(&origin, Some(&parent))))
+        .then_some((origin, parent))
     }
 
     pub(crate) fn new_record_field_op(&mut self, val: &Value, parent_tp: &Type, op: &str) -> Value {

@@ -2277,6 +2277,9 @@ pub struct Parser {
     pub(crate) slot_links: SlotLinks,
     /// Pass 2: a field link's slot local and the field's known type, per function and link.
     pub(crate) slot_vars: HashMap<(u32, u16), (u16, i32)>,
+    /// The record each `&` link to a member of a linked group reads its field from
+    /// ([`Parser::hold_group_record`]), by function and link.
+    pub(crate) held_records: HashMap<(u32, u16), u16>,
     /// `@FR-O-Detach` for a tuple — the snapshot an assignment's value must read instead of
     /// the tuple it writes (`Parser::snapshot_tuple_self_read`), run as a statement of its own
     /// ahead of the assignment by `parse_assign_op` (loft#2261).
@@ -3257,6 +3260,7 @@ impl Parser {
             slot_bound_depth: HashMap::new(),
             slot_links: SlotLinks::default(),
             slot_vars: HashMap::new(),
+            held_records: HashMap::new(),
             tuple_self_snapshot: None,
             ncc_default_end: None,
             last_place_discharge: false,
