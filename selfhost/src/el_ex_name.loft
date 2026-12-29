@@ -1562,7 +1562,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, name);
         if el::def(e, e.context).def_type == el::DT_GENERIC {
           ctp_dep = el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]);
-          return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: cslot }], ctp_dep, "tvcapture"), ctp_dep);
+          return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: name }], ctp_dep, "tvcapture"), ctp_dep);
         }
         cr = closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
         // `@FR-N-Store`: a shared record's field is its handle, which says nothing of absence;

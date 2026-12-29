@@ -613,7 +613,8 @@ pub fn name_anonymous(e: el::El, n: integer, t: ir::TypeT) {
   match e.p.nodes[n] {
     SStructLit { at, name, member, fields, base } => {
       if name == "" && member == "" && base == null {
-        sd = match el_types::base(t) { TyReference { n: rn } => rn, _ => -1 };
+        // (The item of a collection of nullable records is that record.)
+        sd = el_ex_iter_attr::nullable_payload_struct(e, match el_types::base(t) { TyReference { n: rn } => rn, TyEnum { n: en } => en, _ => -1 });
         if sd >= 0 && el::def(e, sd).def_type == el::DT_STRUCT && el::def_nr(e, el::def(e, sd).name) == sd {
           e.p.nodes[n] = SStructLit { at: at, name: el::def(e, sd).name, member: "", fields: fields, base: base };
           name_fields(e, sd, fields);

@@ -21,7 +21,8 @@
 #   curl -fsSL <url>/install.sh | sh              # latest release, into ~/.local
 #   sh install.sh --prefix /usr/local             # somewhere else
 #   sh install.sh --version 2026.7.2              # a specific release
-#   curl -fsSL <url>/install.sh | sh -s -- --daily  # the newest build of main, not a release
+#   curl -fsSL <url>/install.sh | sh -s -- --daily  # the newest daily build, not a release
+#   sh install.sh --version 2026.12.20261229      # the daily build of one day
 #   sh install.sh --list                          # what would be installed, no changes
 #
 # Prefer to read before running (the script is short on purpose):
@@ -44,7 +45,7 @@ while [ $# -gt 0 ]; do
     --version) VERSION="${2:-}"; [ -n "$VERSION" ] || die "--version needs a version"; shift 2 ;;
     --daily)   DAILY=1; shift ;;
     --list)    LIST=1; shift ;;
-    -h|--help) sed -n '5,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '5,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)         die "unknown option: $1" ;;
   esac
 done
@@ -107,6 +108,12 @@ if [ "$DAILY" = 1 ]; then
   URL="$BASE/daily/$NAME.zip"
   again="  The daily build may be in the middle of its replacement: try again in a minute."
 fi
+# A daily build's version ends in its day; it has a page of its own, with the names of `daily`.
+case "$VERSION" in
+  *.*.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9])
+    NAME="loft-$TRIPLE"
+    URL="$BASE/daily-$VERSION/$NAME.zip" ;;
+esac
 
 if [ "$LIST" = 1 ]; then
   echo "$NAME -> $PREFIX"

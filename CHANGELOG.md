@@ -98,6 +98,12 @@ after the loop (loft#3002, loft#3325).
 (`y = Q { a: x.a, b: x.b };`), or make `x` before the loop when the two are meant to share it.  Closures that
 only read `x`, and sharing outside a loop, are as they were (loft#3002).
 
+**Two names cannot keep closures of one loop pass that share a value written later.**  In
+`f = fn(q) { a.n += 1; a.n + q }; g = fn(q) { a.n + q }; if i == 0 { u = g; } s = f;`, with `a` made in the loop
+and `u` and `s` before it, `u` answered with the `a` of a later pass.  It is an error now, and so is a closure
+that the function returns over a value from before the loop which another closure of the pass writes.  Give each
+a value of its own.  Closures that only read the value are right now (loft#3364, loft#3371).
+
 **A closure over a plain bind of a parameter's part keeps its own copy.**  In
 `fn view(o: Holds) -> fn() -> integer { q = o.i; fn() -> integer { q.a } }` the closure still saw what the
 caller wrote into `o.i` afterwards, where every other plain bind is a copy.  To go on reading the caller's
@@ -1101,6 +1107,45 @@ computed field of a record inside the function's first variable, `h.d.twice`, st
 `held` counts `t.rs`, the second item also counted the first one when `held` takes its parameter as `const`
 (loft#3348).
 
+**A struct written over one that holds a closure releases what that closure captured.**  In a loop,
+`s.h = H { f: fn(q: integer) -> integer { x[0]! + q } }` kept the list `x` of every pass but the last in memory
+until the program ended; 2026.12.0 did not (loft#3420).  A struct made in the outer of two loops, whose closure the
+inner loop writes again, released the captured list twice.
+
+**`null` written through a `&T?` empties the place.**  `fn drop_it(s: &Tree?) { if s != null { s = null; } }`
+left the caller's record as it was, and `s = t` with an absent `t` wrote a record of zeros, for a `&` parameter
+and for a local link alike.  A call that answers its own argument, `s = same(t)`, was released twice there
+(loft#3415).
+
+**`ts[i]!` takes a tuple with a function in it out of its list.**  In a function with no answer of its own the
+interpreter stopped with "`ts[0]` is null" for an element that was there.
+
+**The prompt keeps a value that a function answered as an enum.**  After `v = mk(1)` with `fn mk(n: integer) -> Shape`,
+`loft repl` ran `mk(1)` again at every use of `v`.  It keeps the value now, and shows a variant with fields as loft
+reads it, `Shape::Circle {radius:1.5}`; the debugger shows it the same way.
+
+**A program may name a function of its own `swap_world`.**  `--native` refused the program with "a boolean expected".
+
+**A closure kept from a loop reads its own value where another closure of the pass reads it too.**  After
+`f = fn() { a.n + i }; g = fn() { a.n + 10 + i }; s = if i % 2 == 0 { f } else { g };` in a loop, `s` read a
+value that was already released, and answered with whatever took its place.  Now it keeps its own copy
+(loft#3371, loft#3364).
+
+**A struct built again in a loop may hold a closure over a value of the pass and one from before the loop.**
+`h = H { f: fn(q) { c.a += q; x.a } };` with `x` made in the loop and `c` before it stopped with "a store was
+freed twice".  The closure reads and writes `c` itself, as it does without `x` (loft#3365).
+
+**A closure writes the variable of its own block.**  Where two blocks of a function each had a `q`, a closure in
+the second one could write to the first one's: `if a { q = &s; } if b { q = 2; f = fn() { q = 7; }; f(); }` left
+`q` at 2 and said nothing.  With a text in the first block the program crashed, and with a closure in both it was
+refused as one variable shared by two.  Each block's `q` is a variable of its own now (loft#3017).
+A write to read-only data is refused under such a name too: after `for x in list { … }`, `x = def(b, 1); x.n = 7;`
+with `def` answering `-> const D` changed a copy in silence, where a new name was refused.  Write `w = x` and
+change `w`.
+
+**A name of an ended block takes a list.**  `if a { o = O { n: 1 }; } if b { o = [3, 4]; }` was refused as a
+change of type, also after a text.  Any other value worked already (loft#3410).
+
 **Two blocks may each declare one name and capture it.**  With a `drop` on the value,
 `if c { q = Res { id: 1 }; k = fn() -> integer { q.id }; } else { q = Res { id: 2 }; k = fn() -> integer { q.id }; }`
 stopped with "a store was freed twice", or a `drop` never ran.  Each closure now holds the value of its own
@@ -1253,6 +1298,10 @@ stopped with "a store was freed twice".  An absent element arrives as `null` (#3
 
 **A closure that a call hands back keeps its owner.**  With `h = made(5);`, `back(h)` at the end of a function, in an arm
 of an `if`, or given on to another call released the closure of `h` twice or never (#3234).
+
+**A closure that a call replaces on some paths is released once.**  With `r = R { a: 7 }; f = fn() -> integer { r.a };
+if c { f = made(2); }`, a function that then gave `r` a new value stopped with "a store was freed twice", and one that
+read `r` and answered `f` answered a closure whose value was gone (#2929).
 
 **A closure written in a loop stays alive in the closure made over it.**  With `a` from outside the loop,
 `f = fn() -> integer { i + 4 }; a = wrap(f)`, or the same with the function written in the call, let `a` answer null or

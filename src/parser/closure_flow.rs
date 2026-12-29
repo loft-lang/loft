@@ -352,7 +352,9 @@ fn carriers_of(data: &Data, function: u32) -> FxHashMap<u16, String> {
             .into_iter()
             .next()
         {
-            carriers.entry(root).or_insert(name);
+            carriers
+                .entry(root)
+                .or_insert_with(|| crate::variables::author_spelling(&name));
         }
     }
     let mut changed = true;

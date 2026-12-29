@@ -57,7 +57,9 @@ fi
 # command + args.
 if command -v sha256sum >/dev/null; then SHA256="sha256sum"; else SHA256="shasum -a 256"; fi
 
-VERSION=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+# `LOFT_BUNDLE_VERSION` names the bundle of a daily release.  Not `LOFT_VERSION`: release.yml sets that
+# from the tag, and its smoke step holds the tag against the name Cargo.toml gave.
+VERSION=${LOFT_BUNDLE_VERSION:-$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')}
 DIST="dist"
 mkdir -p "$DIST"
 

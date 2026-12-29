@@ -7,10 +7,70 @@
 //! the function's exit leaves live.
 
 use super::{
-    ABSENT, BTreeSet, ENDED, FREED_NAME, Finding, HANDED, LIVE, MEMBER_BASE, Pt, Pts, Run, SKey,
-    State, Val, Value, cover_on, field_record_holds, forget_holder, guarded_rest_reports, info_of,
-    maybe_stale, normal_alts, slot_holders_off, slot_sole_holder, stale_on_end, uncover_all,
+    ABSENT, BTreeMap, BTreeSet, ENDED, FREED_NAME, Finding, HANDED, LIVE, MEMBER_BASE, Pt, Pts,
+    Run, SKey, State, Val, Value, cover_on, field_record_holds, forget_holder,
+    guarded_rest_reports, info_of, maybe_stale, normal_alts, slot_holders_off, slot_sole_holder,
+    stale_on_end, uncover_all,
 };
+
+/// By a captured fn-ref, the names of the closures calls made over it, each with the lambdas it may
+/// be (`capture_takeover::capturing_lambdas`).
+pub(super) type Takers = BTreeMap<u16, BTreeMap<u16, BTreeSet<u32>>>;
+
+/// For each fn-ref of `code` that a call made a closure over: the locals bound to such a call, and
+/// the names bound to one of those.  A name bound to the captured one (`__fkeep_1 = f`, what a
+/// rebind displaces) has the same.
+pub(super) fn made_over(
+    code: &Value,
+    data: &crate::data::Data,
+    vars: &crate::variables::Function,
+) -> Takers {
+    let mut over = Takers::new();
+    let mut names: Vec<(u16, u16)> = Vec::new();
+    code.walk(&mut |n| {
+        let Value::Set(x, rhs) = n else {
+            return;
+        };
+        if !matches!(vars.tp(*x).base(), crate::data::Type::Function(..)) {
+            return;
+        }
+        match rhs.unspan() {
+            Value::Var(y) if y != x => names.push((*x, *y)),
+            Value::Call(f, args) => {
+                for i in crate::capture_takeover::captured_params(data, *f) {
+                    if let Some(Value::Var(c)) = args.get(i).map(Value::unspan) {
+                        let lambdas = crate::capture_takeover::capturing_lambdas(data, *f, i);
+                        let takers = over.entry(*c).or_default();
+                        takers.entry(*x).or_default().extend(lambdas);
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+    let size = |over: &Takers| -> usize {
+        let of = |t: &BTreeMap<u16, BTreeSet<u32>>| t.values().map(|l| 1 + l.len()).sum::<usize>();
+        over.values().map(of).sum()
+    };
+    let mut before = usize::MAX;
+    while before != size(&over) {
+        before = size(&over);
+        for (x, y) in &names {
+            for takers in over.values_mut() {
+                if let Some(lambdas) = takers.get(y).cloned() {
+                    takers.entry(*x).or_default().extend(lambdas);
+                }
+            }
+            if let Some(of) = over.get(y).cloned() {
+                let own = over.entry(*x).or_default();
+                for (t, lambdas) in of {
+                    own.entry(t).or_default().extend(lambdas);
+                }
+            }
+        }
+    }
+    over
+}
 
 impl Run<'_> {
     /// End the stores `v` names.  `report` is off for a guarded free, whose skip the
@@ -39,7 +99,7 @@ impl Run<'_> {
     /// borrowed by every fn-ref but the one whose own build made it (`fn_record`).
     /// `LOFT_RECORDS_NO_OWN_BUILD=1` reads that one as a borrower too.
     pub(super) fn borrowed_by(&self, v: u16, k: SKey) -> bool {
-        if self.fn_borrowed.get(&v).is_some_and(|b| b.contains(&k)) {
+        if self.fn_borrows(v, k) {
             return true;
         }
         let built_for_it = || {
@@ -52,6 +112,53 @@ impl Run<'_> {
         self.factory_shared.contains(&k.site)
             && !self.fn_fresh_sites.contains(&k.site)
             && !built_for_it()
+    }
+
+    /// Was fn-ref `v` bound to a factory's answer over `k` (`fn_borrowed`), in this pass of a loop
+    /// or while `k` was the newest store of its site (`a = wrap(f)` on each pass: the next `f`
+    /// makes the one `a` borrows the older)?  `LOFT_RECORDS_NO_OLDER_BORROW=1` asks this pass only.
+    pub(super) fn fn_borrows(&self, v: u16, k: SKey) -> bool {
+        let older = k.older
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_OLDER_BORROW").is_some());
+        self.fn_borrowed.get(&v).is_some_and(|b| {
+            b.contains(&k)
+                || older
+                    && b.contains(&SKey {
+                        site: k.site,
+                        older: false,
+                    })
+        })
+    }
+
+    /// Does the take-over `block` of `o`'s closure find nobody to hand it to?  The frame has let go
+    /// every closure made over it, or one it still names may be a lambda the block does not ask
+    /// after.  Its release is then a free, and what goes on reading the closure (`b = wrap(f);
+    /// a = wrap(b)`, `b` let go first; another exit's lambda) reads it after its end.
+    /// `LOFT_RECORDS_NO_TAKER_GONE=1` reads the store as handed on.
+    pub(super) fn takers_gone(&self, st: &State, o: u16, block: &[Value]) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TAKER_GONE").is_some()) {
+            return false;
+        }
+        let Some(takers) = self.fn_over.get(&o) else {
+            return false;
+        };
+        let mut asked: BTreeSet<u32> = BTreeSet::new();
+        for op in block {
+            op.walk(&mut |n| {
+                if let Value::Call(_, args) = n
+                    && let [Value::FnRefDnr(_), Value::Int(l)] = &args[..]
+                    && let Ok(l) = u32::try_from(*l)
+                {
+                    asked.insert(l);
+                }
+            });
+        }
+        let mut held = takers
+            .iter()
+            .filter(|(t, _)| Self::pts(st, **t).iter().any(|p| *p != Pt::Null))
+            .peekable();
+        held.peek().is_none()
+            || held.any(|(_, lambdas)| !asked.is_empty() && !lambdas.is_subset(&asked))
     }
 
     /// [`Self::end`], limited to the stores in `only` when it is given.

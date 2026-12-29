@@ -13,6 +13,7 @@ use binds;
 use fold;
 use el_vars;
 use el_types;
+use el_ex_assign_link;
 use el_schema;
 use el_convert;
 use frame;
@@ -960,22 +961,9 @@ fn local_record_tuple_elems(e: el::El, context: integer, local: text) -> vector<
 
 fn peel_amp_mat(e: el::El, rhs: ir::Node) -> vector<ir::Node> {
   match el_ir::unspan(rhs) {
-    NdBlock { block } => {
-      bl = block[0];
-      if bl.name == "materialized_amp_field" && len(bl.operators) == 4 {
-        match el_ir::unspan(bl.operators[2]!) {
-          NdCall { def_nr, args } => {
-            if el::def(e, def_nr).name == "OpCopyRecord" && len(args) == 3 && el_ir::unspan(bl.operators[3]!) is NdVar {
-              return [el_ir::unspan(bl.operators[3]!), args[0]!];
-            }
-          },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
+    NdBlock { block } => el_ex_assign_link::peel_materialized(e, block[0]),
+    _ => []
   }
-  []
 }
 
 fn unbox_tuple_amp_reads(e: el::El, vars: el_vars::Vars, n: ir::Node, tvars: vector<integer>, tdefs: vector<integer>, dropped: &vector<integer>) -> ir::Node {

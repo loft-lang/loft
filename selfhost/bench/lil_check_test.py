@@ -44,11 +44,18 @@ class SlowPrograms(unittest.TestCase):
             self.assertTrue(all(parts))
             self.assertEqual(sorted(n for p in parts for n in p), sorted(whole))
 
-    def test_no_shard_of_four_has_three_long_programs(self):
-        names = lil_check.LONG_PROGRAMS + [f"tests/scripts/{i}-a.loft" for i in range(200)]
-        parts = [lil_check.in_shard(names, (k, 4)) for k in range(4)]
-        self.assertEqual(sorted(n for p in parts for n in p), sorted(names))
-        self.assertTrue(all(len(set(p) & set(lil_check.LONG_PROGRAMS)) <= 2 for p in parts))
+    def test_the_long_programs_are_spread_by_their_time(self):
+        long = lil_check.LONG_PROGRAMS
+        names = [*long, *(f"tests/scripts/{i}-a.loft" for i in range(200))]
+        for n in (4, 6):
+            parts = [lil_check.in_shard(names, (k, n)) for k in range(n)]
+            self.assertEqual(sorted(p for part in parts for p in part), sorted(names))
+            loads = [sum(long.get(p, 0) for p in part) for part in parts]
+            self.assertLess(max(loads) - min(loads), 100, loads)
+
+    def test_every_long_program_is_there(self):
+        """A name that is moved or gone would be dealt for nothing."""
+        self.assertEqual([p for p in lil_check.LONG_PROGRAMS if not os.path.isfile(os.path.join(lil_check.ROOT, p))], [])
 
     def test_the_sample_is_cut_as_the_workflow_cuts_it(self):
         """`tools-build.yml` runs part K of the sample 1/40 as shard 1+40K of 160."""

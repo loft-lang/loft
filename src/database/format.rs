@@ -2288,11 +2288,13 @@ impl ShowDb<'_> {
                         }
                         return;
                     }
-                    // loft qualifies a real variant as `Enum.Variant` so it
-                    // re-parses unambiguously (a bare `Variant` can't infer its
-                    // enum type in the language parser).
+                    // loft qualifies a real variant so it re-parses unambiguously (a bare
+                    // `Variant` can't infer its enum type in the language parser):
+                    // `Enum.Variant`, and `Enum::Variant {…}` for one written with its fields,
+                    // the only spelling that takes them.
                     if self.loft && v > 0 && (v as usize - 1) < vals.len() {
-                        write!(s, "{}.", self.stores.shown_name(self.known_type)).unwrap();
+                        let of = if payload.is_some() { "::" } else { "." };
+                        write!(s, "{}{of}", self.stores.shown_name(self.known_type)).unwrap();
                     }
                     s.push_str(enum_val);
                     if let Some(st) = payload {

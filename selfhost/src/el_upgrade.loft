@@ -29,7 +29,7 @@ pub fn synth_upgrade_drain(e: el::El) {
   el_read_ahead::read_ahead(e);
   loads: vector<integer> = [];
   for d in e.b.data.definitions {
-    if d.def_type == el::DT_FUNCTION && upgrade_names::is_loader(d.name) {
+    if d.def_type == el::DT_FUNCTION && upgrade_names::is_loader(d) {
       loads += [d#index];
     }
   }

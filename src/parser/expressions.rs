@@ -5834,6 +5834,20 @@ use a separate collection or add after the loop"
             {
                 Some(Type::Optional(Box::new(f_type.clone())))
             }
+            // The same through a link (`@FR-B-Ref-Write`): `s = null` inside `if s != null` writes
+            // the `S?` that `s: &S?` names.
+            Value::Var(v_nr)
+                if self.vars.exists(*v_nr)
+                    && self.narrowed_non_null.contains(v_nr)
+                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_DECLARED_FACE"))
+                    && matches!(self.vars.tp(*v_nr).base(), Type::RefVar(d) if d.is_optional())
+                    && matches!(f_type.base(), Type::RefVar(n) if !n.is_optional()) =>
+            {
+                match f_type.base() {
+                    Type::RefVar(n) => Some(Type::RefVar(Box::new(Type::optional((**n).clone())))),
+                    _ => None,
+                }
+            }
             // A keyed ELEMENT place answers the element's own type, never the receiver's `?`.
             // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?`,
             // and that `?` describes the READ: `(Col-Insert-Absent)` makes the WRITE total — an
@@ -6758,6 +6772,11 @@ use a separate collection or add after the loop"
             || (ended_bind == Some(var_nr)
                 && (crate::data::is_scalar(self.vars.tp(var_nr).base())
                     || self.vars.was_loop_var(var_nr)))
+            // Nor does a list go into an ended text or record (loft#3410).
+            || (op == "="
+                && ended_any == Some(var_nr)
+                && self.lexer.peek_token("[")
+                && !crate::parser::vectors::is_collection(self.vars.tp(var_nr).base()))
         {
             if matches!(code.unspan(), Value::Var(v) if *v == var_nr) {
                 *code = Value::Null;
@@ -7021,7 +7040,9 @@ use a separate collection or add after the loop"
             && var_nr != u16::MAX
             && ended_any == Some(var_nr)
             && !self.vars.was_loop_var(var_nr)
-            && self.vars.is_amp_link(var_nr) != self.amp_pending
+            && (self.vars.is_amp_link(var_nr) != self.amp_pending
+                // Nor is a second link the one a closure captured (loft#3017).
+                || self.amp_pending && self.captured_vars.contains(&(self.context, var_nr)))
             && matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
             && !crate::keys::env_set("LOFT_NO_LINK_SPLIT");
         let (new_binding, new_binding_type);
@@ -7060,6 +7081,10 @@ use a separate collection or add after the loop"
         } else {
             (to, f_type)
         };
+        if op == "=" && self.first_pass && var_nr != u16::MAX && ended_any == Some(var_nr) {
+            self.rebound_at
+                .insert((self.context, var_nr), self.assign_at);
+        }
         if op == "="
             && let Value::Var(v) = to
         {
@@ -9011,6 +9036,7 @@ use a separate collection or add after the loop"
             // loop by a name no `names` lookup ever asks for — measured: two loops worked
             // and the third re-typed the second's binding.  `#` cannot occur in a loft
             // identifier, so the prefix before `#b` is exactly what the program wrote.
+            self.rebound_at.remove(&(self.context, var_nr));
             let bound = self.vars.name(var_nr).to_string();
             let name = bound.split("#b").next().unwrap_or(&bound).to_string();
             var_nr = self.vars.body_local_binding(
@@ -11516,7 +11542,7 @@ use a separate collection or add after the loop"
             self.vars.set_value_const(v);
             self.foreign_bound.insert((self.context, v));
         } else if !self.vars.is_value_const(v) && !self.first_pass {
-            let name = self.vars.name(v).to_string();
+            let name = crate::variables::author_spelling(self.vars.name(v));
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -12113,7 +12139,9 @@ use a separate collection or add after the loop"
         let outer_halt = self.last_place_halt.take();
         let at = *self.lexer.peek_pos();
         let outer_discard = self.discard_slot.take();
+        let outer_at = std::mem::replace(&mut self.assign_at, (at.line, at.pos));
         let tp = self.parse_assign_inner(code);
+        self.assign_at = outer_at;
         let made = self.discard_slot.take();
         self.discard_slot = outer_discard;
         self.bind_moves_owned_join(code);
@@ -12207,6 +12235,7 @@ use a separate collection or add after the loop"
         self.last_place_discharge = false;
         self.last_place_halt = None;
         let vars_before_lhs = self.vars.next_var();
+        self.repoint_split_bind();
         let mut f_type = self.parse_operators(&Type::Unknown(0), code, &mut parent_tp, 0);
         // `@C183` — a whole write of a present head-node local writes its field, which can
         // hold absence, not the record in it; the proof it was present ends at the write.
@@ -13580,6 +13609,11 @@ use a separate collection or add after the loop"
                 if op == "=" {
                     self.refuse_binder_assign(&to, &stmt_start_pos, alias_mark);
                 }
+                // The variable of its own that pass 1 split this bind off to starts here too
+                // (`@FR-B-Scope`).
+                let binds_first = first_bind.is_some()
+                    || matches!(to.unspan(), Value::Var(v)
+                        if self.split_off_at(&stmt_start_pos, *v));
                 let forms_before = self.lexer.call_forms;
                 let result =
                     self.parse_assign_op(code, op, &f_type, &to, parent_tp, var_nr, f2_hoisted);
@@ -13603,7 +13637,7 @@ use a separate collection or add after the loop"
                 if op == "="
                     && let Value::Var(v) = to.unspan()
                 {
-                    self.bind_foreign_value(*v, code, first_bind.is_some());
+                    self.bind_foreign_value(*v, code, binds_first);
                 }
                 // loft#1205 — the discharged read runs before the compound, which was built
                 // for a place the seed has just made non-null.  Prepended FIRST so the F2
@@ -15225,6 +15259,16 @@ use a separate collection or add after the loop"
         true
     }
 
+    /// Does the call `code` name an argument in what its definition answers?
+    fn may_answer_an_argument(&self, code: &Value) -> bool {
+        matches!(code.unspan(), Value::Call(d, _) if {
+            let def = self.data.def(*d);
+            def.returned.depend().iter().any(|&a| {
+                def.attributes.get(a as usize).is_some_and(|attr| !attr.hidden)
+            })
+        })
+    }
+
     /// Is a `&` write-through's right-hand side a READ of another record — which the caller's
     /// binding must receive as a COPY (`@FR-B-Copy`, `@FR-B-Ref-Write`)?  Every spelling of one
     /// held in line or as an element: a field, a vector element (`OpGetVector`, `OpVectorRef`
@@ -15357,7 +15401,16 @@ use a separate collection or add after the loop"
         } else {
             self.amp_rhs_is_place(code)
         };
-        if op != "=" || !(place_rhs || bare_var_rhs) {
+        // A call that may answer an argument hands back a store the caller's binding names
+        // already.  Whether it does is known on the second pass, which mints the work-ref alone.
+        let call_rhs = inner.is_optional()
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_LENT_CALL_COPY"))
+            && matches!(code.unspan(), Value::Call(d, _)
+                if !self.data.def(*d).name().starts_with("Op"));
+        if op != "="
+            || !(place_rhs || bare_var_rhs || call_rhs)
+            || (call_rhs && (self.first_pass || !self.may_answer_an_argument(code)))
+        {
             return false;
         }
         // Keyed on the IR SHAPE, not on the right-hand side's deps: deps accumulate
@@ -15365,25 +15418,19 @@ use a separate collection or add after the loop"
         // and shift every later `__ref_N` — the cross-pass divergence the H5 contract
         // catches.  A field read is a field read on both passes, and so is a bare var.
         let kt = self.data.def(td).known_type();
-        let w = self
-            .vars
-            .work_refs(&record_tp(td, Deps::none()), &mut self.lexer);
+        let rec_tp = record_tp(td, Deps::none());
+        let w = if call_rhs {
+            self.vars.work_refs_p2(&rec_tp, &mut self.lexer)
+        } else {
+            self.vars.work_refs(&rec_tp, &mut self.lexer)
+        };
         self.vars.set_skip_free(w);
         if self.first_pass {
             return false;
         }
-        let copy_d = self.data.def_nr("OpCopyRecord");
         let view = std::mem::replace(code, Value::Null);
-        *code = v_block(
-            vec![
-                v_set(w, Value::Null),
-                self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]),
-                Value::Call(copy_d, vec![view, Value::Var(w), Value::Int(i32::from(kt))]),
-                Value::Var(w),
-            ],
-            record_tp(td, Deps::frame1(w)),
-            "materialized_amp_field",
-        );
+        let tp = record_tp(td, Deps::frame1(w));
+        *code = self.materialized_view(view, w, (kt, tp), s_type, inner.is_optional(), call_rhs);
         // @PLN130 — a NECESSARY copy that was nonetheless invisible: a program whose only
         // copies are these executes two record copies and `--report-copies` still answers
         // `none`. Being emitted into the IR is not the same as producing a user-facing row.
@@ -15395,6 +15442,67 @@ use a separate collection or add after the loop"
             crate::copy_manifest::Origin::ParserMaterialise,
         );
         false
+    }
+
+    /// The copy `assign_refvar_reference` hands over: `view`, of type `s_type`, in a record of its
+    /// own, the work ref `w` of the record type `tp` (`kt` in the schema).  Where the place may be
+    /// null (`nullable`) and the value is absent, `w` stays null (`@FR-B-Ref-Write`).  A value that
+    /// runs code is held first, and what a call answers (`lent`) may be a fresh record, so its
+    /// local owns it as any bind would.
+    fn materialized_view(
+        &mut self,
+        view: Value,
+        w: u16,
+        (kt, tp): (u16, Type),
+        s_type: &Type,
+        nullable: bool,
+        lent: bool,
+    ) -> Value {
+        let copy_d = self.data.def_nr("OpCopyRecord");
+        let absent = nullable
+            && s_type.is_optional()
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_ABSENT_WRITE"));
+        let mut ops = vec![v_set(w, Value::Null)];
+        let source = if absent && !Self::reads_only_value(&self.data, &view) {
+            let held = self.create_unique(
+                "amp_src",
+                &if lent {
+                    s_type.without_deps()
+                } else {
+                    s_type.clone()
+                },
+            );
+            self.vars.defined(held);
+            if !lent {
+                self.vars.set_skip_free(held);
+            }
+            ops.insert(0, v_set(held, view));
+            Value::Var(held)
+        } else {
+            view
+        };
+        let make = [
+            self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]),
+            Value::Call(
+                copy_d,
+                vec![source.clone(), Value::Var(w), Value::Int(i32::from(kt))],
+            ),
+        ];
+        let test = if absent {
+            self.null_test(source, s_type, false)
+        } else {
+            None
+        };
+        match test {
+            Some(is_null) => ops.push(v_if(
+                is_null,
+                Value::Null,
+                v_block(make.to_vec(), Type::Void, "materialized_amp_fill"),
+            )),
+            None => ops.extend(make),
+        }
+        ops.push(Value::Var(w));
+        v_block(ops, tp, "materialized_amp_field")
     }
 
     /// Materialise a `&`-KEYED-parameter write-back's right-hand side into its own store.

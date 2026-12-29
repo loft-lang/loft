@@ -169,3 +169,42 @@ fn the_scratch_sweep_keeps_a_process_its_list_is_too_old_for() {
     );
     fa::remove_dir_all(&dir).unwrap();
 }
+
+/// The directory a killed C build left (`loft_native_c_<pid>`, up to 1 GB) goes an hour after its
+/// last write; a live build's stays, and so does one just left.
+#[test]
+fn the_scratch_sweep_removes_what_a_killed_build_left() {
+    if !lists_processes() {
+        return;
+    }
+    let (dir, live, dead) = fixture("builds", 0);
+    let mut keep = vec![format!("loft_html_{dead}")];
+    for (family, pid) in [
+        ("loft_native_c", live),
+        ("loft_native_c", dead),
+        ("loft_shim_inc", dead),
+    ] {
+        fa::create_dir_all(dir.join(format!("{family}_{pid}"))).unwrap();
+        if pid == live {
+            keep.push(format!("{family}_{pid}"));
+        }
+    }
+    bash(
+        "t=$(date -d '2 hours ago' +%Y%m%d%H%M 2>/dev/null || date -v-2H +%Y%m%d%H%M) && \
+         touch -t \"$t\" \"$1\"/loft_native_c_* \"$1\"/loft_shim_inc_*",
+        &[&dir],
+    );
+    fa::create_dir_all(dir.join(format!("loft_html_{dead}"))).unwrap();
+    sweep(&[], &dir);
+    let left = names(&dir);
+    for name in &keep {
+        assert!(left.contains(name), "{name} went: {left:?}");
+    }
+    for name in [
+        format!("loft_native_c_{dead}"),
+        format!("loft_shim_inc_{dead}"),
+    ] {
+        assert!(!left.contains(&name), "{name} stayed: {left:?}");
+    }
+    fa::remove_dir_all(&dir).unwrap();
+}

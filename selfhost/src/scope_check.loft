@@ -79,6 +79,7 @@ use scope_delivery;
 use scope_capture_copy;
 use scope_loop_captures;
 use scope_value_names;
+use scope_replaced_builds;
 use scope_wrapped_builds;
 use scope_loop_names;
 use scope_arm_bodies;
@@ -256,6 +257,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       orig_code = scope_tuple_fn_mirror::mirror_tuple_fn_members(orig_code, vars);
       // `@FR-H-Drop` — a `return` of another vector releases the elements the buffer still holds.
       orig_code = scope_delivery::release_displaced(b, ops, d_nr, orig_code, vars);
+      // `@FR-L-CapOwn` — a closure replaced on some paths is its name's on the others.
+      orig_code = scope_replaced_builds::let_go_where_kept(b, orig_code, vars);
       why = program[d_nr] ?? "";
       stale = stale_callees(b, from, d_nr, orig_code, refused_nrs);
       // Rust reads the definition's code during a scan (`data.def(d_nr).code()`): the parsed body

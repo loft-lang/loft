@@ -1644,6 +1644,10 @@ impl Parser {
     }
 
     #[cfg(feature = "wasm")]
+    #[expect(
+        clippy::unused_self,
+        reason = "the same signature as the form of the other builds"
+    )]
     fn stored_tuple_free(&self, _source: &Value, _tuple_d_nr: u32) -> i32 {
         0
     }

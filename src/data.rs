@@ -15741,6 +15741,18 @@ impl Data {
         }
     }
 
+    /// `@FR-F-Std` — the function `name` a program is entered by: a test, `main`, a breakpoint, a
+    /// call from the host.  The name is the program's, so its own function answers it, also beside
+    /// a stdlib one of that name that is not `pub`.
+    #[must_use]
+    pub fn entry_nr(&self, name: &str) -> u32 {
+        let key = format!("n_{name}");
+        match self.written_nr(&key) {
+            u32::MAX => self.def_nr(&key),
+            own => own,
+        }
+    }
+
     /// `@FR-F-Std` — `d` as a name a program wrote may reach it: `d` itself, or — when `d` is
     /// a stdlib item that is not `pub` — the current source's own definition of `key`.
     #[must_use]
