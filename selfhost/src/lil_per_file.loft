@@ -22,6 +22,7 @@ use el;
 use lil_test_run;
 use lil_components;
 use lil_c_driver;
+use lil_placement_rt;
 use program_layouts;
 
 struct UsePair {
@@ -1185,7 +1186,8 @@ pub fn build_program_per_file_c(
   deny_warnings: boolean,
   rt_dir: text,
   loft_root: text,
-  out_c: text
+  out_c: text,
+  native_requested: boolean = true
 ) -> PerFileResult {
   abs_file = lil_test_run::canonical_path(file_name);
   main_dir = cgen_names::program_dir(abs_file);
@@ -1244,13 +1246,16 @@ pub fn build_program_per_file_c(
   if b_main == null {
     return PerFileResult { status: 2, err_code: rc_cmp, cwd: false, msg: "" };
   }
+  if !native_requested && len(lil_placement_rt::placed_libs_of(b_main!, file_name)) > 0 {
+    return PerFileResult { status: 1, err_code: 0, cwd: b_main!.cwd, msg: "placed library" };
+  }
   main_cwd = b_main!.cwd;
   if layouts == LAYOUTS_STUCK {
     return PerFileResult { status: 1, err_code: 0, cwd: main_cwd, msg: "the state of a moved layout cannot be removed" };
   }
   if layouts == LAYOUTS_MOVED {
     // This build said the program's warnings already.
-    return build_program_per_file_c(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c);
+    return build_program_per_file_c(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c, native_requested);
   }
   if rc_em != 0 {
     _ = delete("{raw_main_c}.refused");

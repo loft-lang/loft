@@ -1,0 +1,303 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I116 — Worker (`--lib-worker <wire> <pkg_dir> --default <stdlib_dir>`) and remote server
+// (`--lib-server <host:port> <pkg_dir> [--default <stdlib_dir>]`) loops for out-of-process and
+// remote library placement (`PLACEMENT.md`).
+
+use ir;
+use per_file;
+use crt;
+use state;
+use state_ops;
+use fill_run;
+use native_table;
+use bgen_image;
+use diagnostics;
+use diagnostics_text;
+use lil_components;
+use lil_test_ann;
+use lil_test_run;
+use lil_placement_rt;
+
+const DT_FUNCTION = 1;
+
+fn load_library_bundle(std: ir::Bundle, pkg_dir: text, err_out: &text) -> ir::Bundle? {
+  abs_pkg = lil_test_run::canonical_path(pkg_dir);
+  if !exists(abs_pkg) {
+    err_out = "parse error: cannot read library at {pkg_dir}: No such file or directory";
+    return null;
+  }
+  src_sub = "{abs_pkg}/src";
+  scan_dir = if exists(src_sub) && is_dir(src_sub) { src_sub } else { abs_pkg };
+  stems: vector<text> = [];
+  for ent in file(scan_dir).files() {
+    nm = lil_test_run::base_name(ent.path);
+    if nm.ends_with(".loft") && !nm.starts_with(".") {
+      stem = nm[0..nm.size() - 5];
+      if stem != "" && !stems.contains(stem) {
+        stems += [stem];
+      }
+    }
+  }
+  stems.sort();
+  if len(stems) == 0 {
+    err_out = "parse error: cannot read library at {scan_dir}: no .loft files";
+    return null;
+  }
+  pkg_name = lil_placement_rt::read_manifest_name(abs_pkg);
+  consumer_src = "";
+  if exists("{abs_pkg}/loft.toml") && pkg_name != "" {
+    consumer_src += "use {pkg_name};\n";
+  }
+  for st in stems {
+    if st != pkg_name || !exists("{abs_pkg}/loft.toml") {
+      consumer_src += "use {st};\n";
+    }
+  }
+  consumer_src += "fn main() {}\n";
+
+  pdir = lil_test_run::parent_dir(abs_pkg);
+  lib_dirs: vector<text> = [];
+  if pdir != "" {
+    lib_dirs += [pdir];
+  }
+  lib_dirs += [abs_pkg];
+  if scan_dir != abs_pkg {
+    lib_dirs += [scan_dir];
+  }
+
+  vpath = "{abs_pkg}/__placement_worker__.loft";
+  rep = lil_test_run::program_report(vpath);
+  rep.open_calls = true;
+  bases: vector<lil_test_run::TestBaseSlot> = [];
+  placed = per_file::empty_placed_state();
+  ann = lil_test_ann::parse_annotations(consumer_src);
+  sel = lil_test_ann::parse_selector(vpath);
+  b = lil_test_run::compile_bundle_with_placed(std, std, vpath, consumer_src, ann, sel, lib_dirs, "", true, false, bases, rep, placed, true, false);
+  has_err = false;
+  for e in rep.found {
+    if e.level >= diagnostics::DG_ERROR {
+      has_err = true;
+    }
+  }
+  if has_err || b == null {
+    rendered = diagnostics_text::shown(rep.found, diagnostics_text::look(false), false).trim();
+    if rendered != "" {
+      err_out = "parse error: {rendered}";
+    } else if rep.stop_reason != "" {
+      err_out = "parse error: {rep.stop_reason}";
+    } else {
+      err_out = "parse error: failed to compile {pkg_dir}";
+    }
+    return null;
+  }
+  b
+}
+
+fn find_entry_def(b: ir::Bundle, func: text) -> integer {
+  target = "n_{func}";
+  found = -1;
+  for d in b.data.definitions {
+    if d.def_type == DT_FUNCTION && d.name == target {
+      if d.source > 0 {
+        return d#index;
+      }
+      found = d#index;
+    }
+  }
+  found
+}
+
+fn worker_fault_frames(s: state::State) -> text {
+  lines: vector<text> = [];
+  k = s.depth - 1;
+  #decreases k + 1
+  while k >= 0 {
+    fr = s.frame_at(k);
+    if fr.d_nr >= 0 {
+      nm = s.names[fr.d_nr] ?? "";
+      if nm != "" {
+        lines += [nm];
+      }
+    }
+    k -= 1;
+  }
+  lines.join("\n")
+}
+
+fn serve_loop(is_srv: boolean, b: ir::Bundle, img: ir::RunImage, s: state::State) -> integer {
+  step_ctx = fill_run::new_step_ctx(img);
+  registered_tps: vector<integer> = [];
+  io: vector<integer> = [0, 0, 0];
+
+  #ends "exits when REQ_SHUTDOWN (0) is received on the wire or listen socket closes"
+  while true {
+    kind = crt::pl_next_req(is_srv);
+    if kind == 0 {
+      break;
+    }
+    func = crt::pl_req_func();
+    if kind == 2 {
+      d_nr = find_entry_def(b, func);
+      if d_nr < 0 {
+        crt::pl_reply_fault(is_srv, "no function '{func}'", "", 0, 1, "");
+      } else {
+        lay = lil_placement_rt::signature_layout(b, b.data.definitions[d_nr]!);
+        crt::pl_reply_text(is_srv, lay);
+      }
+      continue;
+    }
+    if func == "" {
+      crt::pl_reply_void(is_srv);
+      continue;
+    }
+    d_nr = find_entry_def(b, func);
+    if d_nr < 0 {
+      crt::pl_reply_fault(is_srv, "unknown function `{func}`", "", 0, 1, "");
+      continue;
+    }
+    spec = lil_placement_rt::classify_def(b, d_nr, false);
+    if !spec.ok {
+      crt::pl_reply_fault(is_srv, "`{func}`: unsupported type in signature", "", 0, 1, "");
+      continue;
+    }
+    for tp in spec.compound_tps {
+      if !registered_tps.contains(tp) {
+        registered_tps += [tp];
+        crt::pl_type_default(tp, s.default_of(tp));
+      }
+    }
+
+    s.stack_pos = 0;
+    s.depth = 0;
+    s.fault = "";
+    s.stopped = false;
+    s.unknown = -1;
+    s.overflowed = -1;
+    s.asked_path = "";
+    s.asked_line = 0;
+    s.asked_col = 1;
+    s.relayed_frames.clear();
+    s.native = -1;
+    crt::test_arm(true);
+
+    if crt::pl_prepare_call(is_srv, s.stk, spec.pspec, spec.ret_kind, spec.ret_tp, io) != 0 {
+      crt::pl_reply_fault(is_srv, crt::pl_last_error(), "", 0, 1, "");
+      continue;
+    }
+    args_base = io[0]!;
+    args_size = io[1]!;
+    n_work = io[2]!;
+
+    s.stack_pos = args_base + args_size;
+    end = len(img.code);
+    s.code_pos = end;
+    s.fn_call(d_nr, args_size, img.starts[d_nr] ?? 0);
+    fill_run::run_on(img, s, end, step_ctx);
+
+    if s.fault != "" {
+      if s.fault.starts_with("exit(") {
+        code = (s.fault[5..s.fault.size() - 1] as integer ?? 1) & 255;
+        crt::pl_raw_exit(code);
+      }
+      at = s.place();
+      f_file = at.path;
+      f_line = at.line;
+      if s.overflowed >= 0 && s.overflowed < len(b.data.definitions) {
+        f_file = b.data.definitions[s.overflowed]!.position.file;
+        f_line = b.data.definitions[s.overflowed]!.position.line;
+      } else if s.asked_path != "" {
+        f_file = s.asked_path;
+        f_line = s.asked_line;
+      }
+      chain = worker_fault_frames(s);
+      fill_run::release_halted_frames(b, s);
+      crt::pl_cleanup_call(s.stk, n_work);
+      crt::pl_reply_fault(is_srv, s.fault, f_file, f_line, 1, chain);
+      continue;
+    }
+
+    crt::pl_finish_call(is_srv, s.stk, s.stack_pos, spec.ret_kind, spec.ret_tp, spec.delivery, n_work);
+  }
+  0
+}
+
+fn build_runtime_state(b: ir::Bundle, img_out: &ir::RunImage, err_out: &text) -> state::State? {
+  img = ir::empty_run_image();
+  nats = native_table::of(b);
+  st = bgen_image::stream_debug(b, nats, true);
+  if st.why != "" {
+    err_out = "not carried by the bytecode writer in loft: {st.why}";
+    return null;
+  }
+  bgen_image::install(b, img, nats, st);
+  here = env_variable("PWD") ?? ".";
+  img.source = here;
+  why_c = lil_components::load(b);
+  if why_c != "" {
+    err_out = why_c;
+    return null;
+  }
+  crt::enter_source_dir(here, true);
+  crt::program_run(true);
+  crt::test_arm(true);
+  s = state::new_state(img, 1 << 16);
+  s.load_table();
+  fill_run::install_overrides(b, s);
+  img_out = img;
+  s
+}
+
+pub fn run_worker(std: ir::Bundle, wire_path: text, pkg_dir: text) -> integer {
+  if !crt::pl_worker_attach(wire_path) {
+    eprintln("loft: --lib-worker: {crt::pl_last_error()}");
+    return 1;
+  }
+  err = "";
+  compiled = load_library_bundle(std, pkg_dir, err);
+  if compiled == null {
+    crt::pl_worker_fail_load(err);
+    return 1;
+  }
+  b = compiled!;
+  img = ir::empty_run_image();
+  s_opt = build_runtime_state(b, img, err);
+  if s_opt == null {
+    crt::pl_worker_fail_load(err);
+    return 1;
+  }
+  s = s_opt!;
+  if !crt::pl_worker_ready(crt::live_stores()) {
+    return 1;
+  }
+  rc = serve_loop(false, b, img, s);
+  s.free_state();
+  rc
+}
+
+pub fn run_server(std: ir::Bundle, address: text, pkg_dir: text) -> integer {
+  if !crt::pl_server_bind(address) {
+    eprintln("loft: cannot serve {pkg_dir} on {address}: {crt::pl_last_error()}");
+    return 1;
+  }
+  err = "";
+  compiled = load_library_bundle(std, pkg_dir, err);
+  if compiled == null {
+    eprintln("loft: cannot load {pkg_dir} — {err}");
+    return 1;
+  }
+  b = compiled!;
+  img = ir::empty_run_image();
+  s_opt = build_runtime_state(b, img, err);
+  if s_opt == null {
+    eprintln("loft: cannot load {pkg_dir} — {err}");
+    return 1;
+  }
+  s = s_opt!;
+  crt::pl_server_announce(pkg_dir);
+  rc = serve_loop(true, b, img, s);
+  s.free_state();
+  rc
+}

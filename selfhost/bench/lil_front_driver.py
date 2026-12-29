@@ -83,6 +83,86 @@ def _default_std():
     return cand if os.path.isfile(cand) else ""
 
 
+def _read_pkg_name(pkg_dir):
+    toml = os.path.join(pkg_dir, "loft.toml")
+    if os.path.isfile(toml):
+        in_pkg = False
+        try:
+            with open(toml, "r", encoding="utf-8") as fh:
+                for raw in fh:
+                    line = raw.split("#", 1)[0].strip()
+                    if not line:
+                        continue
+                    if line.startswith("["):
+                        in_pkg = line == "[package]"
+                        continue
+                    if in_pkg and "=" in line:
+                        k, v = line.split("=", 1)
+                        if k.strip() == "name":
+                            return v.strip().strip('"')
+        except OSError:
+            pass
+    return os.path.basename(os.path.abspath(pkg_dir))
+
+
+def _compile_library_pkg(elab, middle, std_path, pkg_dir, tmp_dir):
+    abs_pkg = os.path.realpath(pkg_dir)
+    if not os.path.exists(abs_pkg):
+        return None, f"cannot read library at {pkg_dir}: No such file or directory"
+    src_sub = os.path.join(abs_pkg, "src")
+    scan_dir = src_sub if os.path.isdir(src_sub) else abs_pkg
+    try:
+        stems = sorted(
+            fn[:-5]
+            for fn in os.listdir(scan_dir)
+            if fn.endswith(".loft") and not fn.startswith(".") and fn[:-5]
+        )
+    except OSError as exc:
+        return None, f"cannot read library at {scan_dir}: {exc}"
+    if not stems:
+        return None, f"cannot read library at {scan_dir}: no .loft files"
+    has_toml = os.path.isfile(os.path.join(abs_pkg, "loft.toml"))
+    pkg_name = _read_pkg_name(abs_pkg)
+    lines = []
+    if has_toml and pkg_name:
+        lines.append(f"use {pkg_name};")
+    for st in stems:
+        if not has_toml or st != pkg_name:
+            lines.append(f"use {st};")
+    lines.append("fn main() {}")
+    vpath = os.path.join(tmp_dir, "__placement_worker__.loft")
+    with open(vpath, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    eflags = ["--no-warnings", "--open-world"]
+    parent = os.path.dirname(abs_pkg)
+    if parent:
+        eflags.extend(["--lib", parent])
+    eflags.extend(["--lib", abs_pkg])
+    if scan_dir != abs_pkg:
+        eflags.extend(["--lib", scan_dir])
+    raw_p = os.path.join(tmp_dir, "lib.raw.store")
+    closed_p = os.path.join(tmp_dir, "lib.closed.store")
+    p1 = subprocess.run(
+        [elab, "--emit-raw", "--mode", "image", *eflags, raw_p, vpath, std_path],
+        env=_stage_env(False),
+        capture_output=True,
+        text=True,
+    )
+    if p1.returncode != 0 or not os.path.isfile(raw_p):
+        msg = (p1.stderr or p1.stdout or f"failed to compile {pkg_dir}").strip()
+        return None, msg
+    p2 = subprocess.run(
+        [middle, "--close", raw_p, closed_p, std_path],
+        env=_stage_env(False),
+        capture_output=True,
+        text=True,
+    )
+    if p2.returncode != 0 or not os.path.isfile(closed_p):
+        msg = (p2.stderr or p2.stdout or f"failed to close {pkg_dir}").strip()
+        return None, msg
+    return closed_p, ""
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] in (["--help"], ["-h"]):
@@ -113,6 +193,22 @@ def main(argv=None):
 
     tmp = tempfile.mkdtemp(prefix="loft-stage-")
     try:
+        if cmd0 in ("--lib-worker", "--lib-server"):
+            if len(args) < 4:
+                print(f"usage: run_front {cmd0} <std.store> <wire_or_addr> <pkg_dir>", file=sys.stderr)
+                return 2
+            std_path, wire_or_addr, pkg_dir = args[1], args[2], args[3]
+            closed_p, err = _compile_library_pkg(elab, middle, std_path, pkg_dir, tmp)
+            if not closed_p:
+                if cmd0 == "--lib-worker":
+                    _run_passthrough([vm, "--worker-fail-load", wire_or_addr, f"parse error: {err}"], for_vm=True)
+                else:
+                    print(f"loft: cannot load {pkg_dir} — parse error: {err}", file=sys.stderr)
+                return 1
+            if cmd0 == "--lib-worker":
+                return _run_passthrough([vm, "--serve-worker", closed_p, wire_or_addr], for_vm=True)
+            return _run_passthrough([vm, "--serve-server", closed_p, wire_or_addr, pkg_dir], for_vm=True)
+
         if cmd0 == "--dump":
             eflags = []
             pos_args = []
@@ -182,12 +278,16 @@ def main(argv=None):
         if cmd0 == "--emit-image":
             eflags = []
             pos_args = []
+            check_req_pl = False
             i = 1
             while i < len(args):
                 tok = args[i]
                 if tok in ("--lib", "--project") and i + 1 < len(args):
                     eflags.extend([tok, args[i + 1]])
                     i += 2
+                elif tok == "--require-placement-native":
+                    check_req_pl = True
+                    i += 1
                 elif tok in ("--no-warnings", "--deny-warnings", "--open-world", "--ship"):
                     if tok == "--ship":
                         os.environ["LOFT_SHIP"] = "1"
@@ -208,7 +308,12 @@ def main(argv=None):
             rc = _run_passthrough([elab, "--emit-raw", "--mode", "image", *eflags, raw_p, spec, std_path])
             if rc != 0 or not os.path.isfile(raw_p):
                 return rc
-            return _run_passthrough([middle, "--close", raw_p, out_store, std_path])
+            rc = _run_passthrough([middle, "--close", raw_p, out_store, std_path])
+            if rc != 0 or not os.path.isfile(out_store):
+                return rc
+            if check_req_pl:
+                return _run_passthrough([vm, "--check-require-placement", out_store, spec], for_vm=True)
+            return 0
 
         if cmd0 == "--emit-std":
             if len(args) < 3:

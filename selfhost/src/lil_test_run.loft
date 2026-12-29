@@ -76,6 +76,7 @@ use lil_reload;
 use lil_auto_install;
 use lil_layout;
 use lil_layout_base;
+use lil_placement_rt;
 
 pub struct TestOutcome {
   pub fn_name: text,
@@ -853,6 +854,9 @@ pub fn require_native_libs_refusal(b: ir::Bundle, prog_path: text) -> text {
       continue;
     }
     ld = find_pkg_root(df);
+    if ld != "" && lil_placement_rt::is_placed_pkg(ld) {
+      continue;
+    }
     lib_id = if ld != "" { canonical_path(ld) } else { df };
     if first_lib == "" {
       first_lib = lib_id;
@@ -947,6 +951,22 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     rep.failed = 1;
     return rep;
   }
+  why_rp = lil_placement_rt::require_placement_refusal(b, f, false);
+  if why_rp != "" {
+    rep.stop_code = 1;
+    rep.stop_reason = why_rp;
+    rep.failed = 1;
+    return rep;
+  }
+  pl_cwd = if !b.cwd { anchor_dir } else { "" };
+  pl_slots: vector<integer> = [];
+  why_pl = lil_placement_rt::install_slots(b, img, f, pl_cwd, pl_slots);
+  if why_pl != "" {
+    rep.stop_code = 1;
+    rep.stop_reason = "loft: {why_pl}";
+    rep.failed = 1;
+    return rep;
+  }
   crt::clear_args();
   for ua in ann.user_args {
     crt::add_arg(ua);
@@ -982,6 +1002,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       s.ebase = ebase;
       s.elen = ndefs;
     }
+    lil_placement_rt::apply_slots(s, pl_slots);
     mark = crt::serial_now();
     live_before = crt::live_stores();
     texts_before = crt::live_texts();
@@ -1058,6 +1079,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   if text_tl_on {
     crt::text_tl_summary();
   }
+  lil_placement_rt::shutdown();
   crt::test_arm(false);
   crt::set_store_limit(0);
   crt::leave_source_dir();
@@ -1272,6 +1294,11 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     eprintln(why_rn);
     return 1;
   }
+  why_rp = lil_placement_rt::require_placement_refusal(b, prog_path, false);
+  if why_rp != "" {
+    eprintln(why_rp);
+    return 1;
+  }
   if start != "" {
     for d in b.data.definitions { if d.name == "n_{start}" { img.main = d#index; } }
   }
@@ -1282,6 +1309,13 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   why_c = lil_components::load(b);
   if why_c != "" {
     eprintln("loft: {why_c}");
+    return 1;
+  }
+  pl_cwd = if !b.cwd { anchor_dir } else { "" };
+  pl_slots: vector<integer> = [];
+  why_pl = lil_placement_rt::install_slots(b, img, prog_path, pl_cwd, pl_slots);
+  if why_pl != "" {
+    eprintln("loft: {why_pl}");
     return 1;
   }
   crt::clear_args();
@@ -1311,6 +1345,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   live_before = crt::live_stores();
   texts_before = crt::live_texts();
   fill_run::install_overrides(b, s);
+  lil_placement_rt::apply_slots(s, pl_slots);
   log_cfg = debug_log::from_env();
   ok = if log_cfg.active {
     dbg_st = bgen_image::stream_debug(b, img.natives, true);
@@ -1344,6 +1379,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   if text_tl_on {
     crt::text_tl_summary();
   }
+  lil_placement_rt::shutdown();
   crt::release_stores_since(mark);
   s.free_state();
   crt::test_arm(false);

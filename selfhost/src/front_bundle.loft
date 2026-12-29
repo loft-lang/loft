@@ -26,7 +26,7 @@ pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
   elaborated.sql_plans = image.sql_plans;
   elaborated.lazy_drivers = image.lazy_drivers;
   elaborated.lazy_refusal = image.lazy_refusal;
-  elaborated.open_world = image.open_world;
+  elaborated.open_world = elaborated.open_world || image.open_world;
   elaborated.consts = image.consts;
   // The standard library's admitted tail self-calls (`@FR-R-TailSelf`), beside the program's own.
   // Only those: past the library the two bundles number their definitions apart, and a body the
