@@ -101,19 +101,28 @@ pub(super) fn coalesce_tail_calls(v: &Value) -> Vec<&Value> {
 /// a whole, at any depth of forwarding (`parser::callee_param_reassigns`): a whole-value
 /// write-back no `Set` here shows.  A callee that only writes fields through the link displaces
 /// nothing, so neither the buffer it fills nor the store a view names needs keeping from it.
+/// So are the locals a `&` LINK names (`l = &a`) that is written whole (`l = null`) or handed to
+/// such a parameter: the write lands in `a`, and no `Set` of `a` shows it.
+/// `LOFT_NO_LINK_REBOUND_UNPOOLED=1` leaves those out.
 pub(super) fn amp_rebound_locals(ops: &[Value], data: &Data) -> HashSet<u16> {
     struct Walk<'a> {
         data: &'a Data,
         create_stack: u32,
         cache: crate::parser::ParamWalk,
         out: HashSet<u16>,
+        links: Links,
     }
     fn walk(v: &Value, w: &mut Walk) {
+        if let Value::Set(l, rhs) = v.unspan() {
+            w.links.bound(*l, rhs, w.create_stack);
+        }
         if let Value::Call(d, args) = v.unspan() {
             for (i, a) in args.iter().enumerate() {
-                if let Value::Call(cs, cargs) = a.unspan()
-                    && *cs == w.create_stack
-                    && let Some(Value::Var(x)) = cargs.first().map(Value::unspan)
+                let named = match a.unspan() {
+                    Value::Var(l) => Some(*l),
+                    linked => linked_local(linked, w.create_stack),
+                };
+                if let Some(x) = named
                     && w.data
                         .def(*d)
                         .attributes()
@@ -124,7 +133,7 @@ pub(super) fn amp_rebound_locals(ops: &[Value], data: &Data) -> HashSet<u16> {
                         .copied()
                         .unwrap_or(true)
                 {
-                    w.out.insert(*x);
+                    w.out.insert(x);
                 }
             }
         }
@@ -135,11 +144,57 @@ pub(super) fn amp_rebound_locals(ops: &[Value], data: &Data) -> HashSet<u16> {
         create_stack: data.def_nr("OpCreateStack"),
         cache: crate::parser::ParamWalk::default(),
         out: HashSet::default(),
+        links: Links::default(),
     };
     for op in ops {
         walk(op, &mut w);
     }
-    w.out
+    if crate::env_once!(std::env::var_os("LOFT_NO_LINK_REBOUND_UNPOOLED").is_some()) {
+        return w.out;
+    }
+    w.links.reach(w.out)
+}
+
+/// The local `v` links to, where it is `OpCreateStack(Var(x))`.
+fn linked_local(v: &Value, create_stack: u32) -> Option<u16> {
+    match v.unspan() {
+        Value::Call(cs, args) if *cs == create_stack => match args.first().map(Value::unspan) {
+            Some(Value::Var(x)) => Some(*x),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The binds of a body as [`amp_rebound_locals`] reads its links: the local each name is linked
+/// to, and the names any other value is bound or written to.
+#[derive(Default)]
+struct Links {
+    of: Vec<(u16, u16)>,
+    written: Vec<u16>,
+}
+
+impl Links {
+    fn bound(&mut self, l: u16, rhs: &Value, create_stack: u32) {
+        if let Some(x) = linked_local(rhs, create_stack) {
+            self.of.push((l, x));
+        } else if !matches!(rhs.unspan(), Value::Null) {
+            self.written.push(l);
+        }
+    }
+
+    /// `out` with every local a written link names, through any number of links.
+    fn reach(self, mut out: HashSet<u16>) -> HashSet<u16> {
+        let mut todo: Vec<u16> = out.iter().copied().chain(self.written).collect();
+        while let Some(l) = todo.pop() {
+            for (m, x) in &self.of {
+                if *m == l && out.insert(*x) {
+                    todo.push(*x);
+                }
+            }
+        }
+        out
+    }
 }
 
 #[expect(clippy::too_many_lines, reason = "inherited")]

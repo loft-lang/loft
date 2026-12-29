@@ -1216,6 +1216,9 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
 
+**A record replaced through a link in a loop is released once.**  `a = mk(i); l = &a; l = null;` in a loop freed a
+store twice, or read a freed one (loft#3426).
+
 **A generic function tests its `&T?` parameter for `null`.**  `if s != null { s = t; }` stopped the program for a
 number, a boolean or an enum, and took an absent text or list for a present one (loft#3425).
 

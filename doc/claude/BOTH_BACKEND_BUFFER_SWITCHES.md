@@ -455,3 +455,11 @@ written as a function's answer (`{ mk(x).xs }`) as the value itself, so a list o
 gave the block is handed up after the block released it, and a name bound to such a block becomes the
 return buffer.  By default the list is copied out inside the block (`Parser::written_tail`).  Guard:
 `rules/calls/F-Ret/3165b-a-written-block-answers-a-list-of-a-calls-result.loft`.
+
+**`LOFT_NO_LINK_REBOUND_UNPOOLED=1`** (`@FR-B-Ref-Write`, `@FR-H-FreeTwice`, default-ON, scope pass,
+BOTH backends) keeps the pooled buffer of a call whose result local a `&` link writes whole
+(`a = mk(i); l = &a; l = null;` in a loop).  The write releases the record the buffer still names,
+so the next pass builds in a freed one.  By default such a local counts as rebound
+(`amp_rebound_locals`), as one handed to a `&` parameter that writes it does, and the call makes a
+record of its own on each pass.  Guard: the suite cell
+`rules/binding/B-Ref-Write/3426-a-record-replaced-through-a-link-in-a-loop-is-released-once.loft`.
