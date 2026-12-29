@@ -89,6 +89,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     first_set: scope_fn::NONE,
     null_led: null_led_in(b, orig_code),
     displaced_owned: [],
+    owned_in_block: [],
     null_led_first: [],
     split_from: [],
     split_count: [],

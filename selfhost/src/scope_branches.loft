@@ -47,7 +47,7 @@ fn returned_in(n: ir::Node, v: integer) -> boolean {
 }
 
 // The right-hand sides of `v`'s binds.
-fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
+pub fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
   match scope_fn::unspan(n) {
     NdSet { var, inner } => if var == v { out += [inner]; },
     _ => {}
@@ -62,9 +62,7 @@ fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
 // the questions asked of its target (does it displace a value?), which the ended binding would
 // answer for the new one (loft#2977).
 pub fn split_ended_name(s: scope_scan::Scopes, f: ir::Function, ov: integer, value: ir::Node) {
-  existing = scope_scan::get(s.var_mapping, ov);
-  // An existing split is replaced only once its own scope has ended too.
-  if dead(s, ov) && (existing < 0 || dead(s, existing)) {
+  if name_has_ended(s, ov) {
     nv = split_variable(s, f, ov, [value]);
     scope_scan::put(s.var_mapping, ov, nv);
   }
@@ -535,6 +533,13 @@ fn find_first_ref_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, re
     },
     _ => {}
   }
+}
+
+// Has every binding of the name `ov` ended?  An existing split is replaced only once its own scope
+// has ended too.
+pub fn name_has_ended(s: scope_scan::Scopes, ov: integer) -> boolean {
+  existing = scope_scan::get(s.var_mapping, ov);
+  dead(s, ov) && (existing < 0 || dead(s, existing))
 }
 
 fn dead(s: scope_scan::Scopes, v: integer) -> boolean {

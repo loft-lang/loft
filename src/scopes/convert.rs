@@ -283,6 +283,7 @@ impl Scopes<'_> {
             // Registered BEFORE the loop is scanned, for the reason `scan_if` gives at its
             // own pre-init: the body's `Set` must see the variable as already assigned and
             // take the reassignment path, not `claim()`.
+            self.split_names_read_after(v, &bl.operators[i + 1..], function);
             let mut hoist: Vec<u16> = Vec::new();
             self.locals_read_after(v, &bl.operators[i + 1..], function, &mut hoist);
             for &h in &hoist {
@@ -313,6 +314,9 @@ impl Scopes<'_> {
                 && crate::keys::split_before_rebind()
             {
                 self.split_ended_name(*ov, value, function);
+            }
+            if let Value::Set(ov, _) = v.unspan() {
+                self.note_owned_in_block(*ov, &bl.operators[i..], function, data);
             }
             let next = bl.operators[i + 1..]
                 .iter()
@@ -705,6 +709,68 @@ impl Scopes<'_> {
         }
         self.fnref_bound.pop();
         ls
+    }
+
+    /// `@FR-B-Scope`, `@FR-O-Owner` — one name bound in several blocks is several bindings, and the
+    /// parser gives the name the deps of all of them:
+    ///
+    /// ```text
+    /// { r = mk(0); … }   { r = place(h); … }   { r = place(h); … }
+    /// ```
+    ///
+    /// The binding `block` starts with its bind of `ov` owns what it holds where each bind of it
+    /// there takes a value a call made: the deps are another block's.
+    /// `LOFT_NO_BLOCK_OWN_BIND=1` leaves them on it.
+    fn note_owned_in_block(&mut self, ov: u16, block: &[Value], function: &Function, data: &Data) {
+        let v = *self.var_mapping.get(&ov).unwrap_or(&ov);
+        if self.var_scope.contains_key(&v)
+            || function.is_skip_free(v)
+            // @FR-O-Proxy asks free — is there a dep list for `scan_set` to shed?
+            || function.tp(v).depend().is_empty()
+            || crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_OWN_BIND").is_some())
+        {
+            return;
+        }
+        let mut binds = Vec::new();
+        for op in block {
+            super::branches::binds_of(op, ov, &mut binds);
+        }
+        if binds.iter().all(|value| {
+            matches!(value.unspan(), Value::Call(d, _)
+                if data.loft_defined(*d) && data.def(*d).return_adopts_fresh_store())
+        }) {
+            self.owned_in_block.insert(v);
+        }
+    }
+
+    /// `@FR-B-Scope` — a name `op` binds inside a block of its own (the arms of a written out
+    /// `r = if … { … } else { … }`) and `rest` reads is one binding of the block both stand in.
+    /// Where an earlier binding of the name has ended it gets its variable here: left to the
+    /// blocks, each took one of its own and the read found the last of them.
+    /// `LOFT_NO_SPLIT_READ_AFTER=1` leaves it to them.
+    fn split_names_read_after(&mut self, op: &Value, rest: &[Value], function: &mut Function) {
+        if rest.is_empty()
+            || !matches!(
+                op.unspan(),
+                Value::If(..) | Value::Block(_) | Value::Loop(_)
+            )
+            || crate::env_once!(std::env::var_os("LOFT_NO_SPLIT_READ_AFTER").is_some())
+        {
+            return;
+        }
+        let mut bound = Vec::new();
+        collect_sets_in(op, &HashMap::default(), &mut bound);
+        for ov in bound {
+            if self.name_has_ended(ov)
+                && !function.was_loop_var(ov)
+                && first_use_in_seq(rest, ov) == Some(FirstUse::Read)
+            {
+                let mut binds = Vec::new();
+                super::branches::binds_of(op, ov, &mut binds);
+                let nv = self.split_variable(function, ov, &binds);
+                self.var_mapping.insert(ov, nv);
+            }
+        }
     }
 
     /// loft#1156 — the locals a LOOP, or a statement BLOCK, first assigns that something AFTER it
