@@ -1111,7 +1111,7 @@ impl Parser {
 
     /// Is `v` a branch each arm of which answers a value: an `if`, or a `match`, which is the
     /// `if` chain its block ends in?
-    fn is_branch_value(v: &Value) -> bool {
+    pub(crate) fn is_branch_value(v: &Value) -> bool {
         match v.unspan() {
             Value::If(..) => true,
             Value::Block(bl) if super::control::is_match_wrapper(bl.name) => bl
