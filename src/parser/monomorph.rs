@@ -1250,8 +1250,7 @@ impl Parser {
         let mut elem = Self::substitute_all((**elem).clone(), bindings);
         // `@FR-L-Null-Tag` — a variable bound to `S?` has its elements behind their tag, as a
         // written `vector<S?>` has: over the bare `S?` the wrapper's row had the width of `S`.
-        if matches!(&elem, Type::Optional(record) if matches!(record.as_ref(), Type::Reference(..)))
-        {
+        if matches!(&elem, Type::Optional(_)) && matches!(elem.base(), Type::Reference(..)) {
             elem = self.data.element_binding(&mut self.lexer, elem);
         }
         self.refuse_closure_carrying_collection(&elem);
