@@ -13458,7 +13458,7 @@ impl Data {
         if a_nr == usize::MAX {
             return u32::MAX;
         }
-        let Type::Routine(d_nr) = self.attr_type(e_nr, a_nr) else {
+        let Type::Routine(d_nr) = *self.attr_type(e_nr, a_nr).base() else {
             return u32::MAX;
         };
         let in_scope = self.children_of(e_nr).any(|v| {

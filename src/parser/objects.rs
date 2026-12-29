@@ -60,9 +60,8 @@ pub(crate) struct FieldSinks {
     filled_collections: HashSet<String>,
     /// loft#1266 — the VECTOR members this literal filled in bulk, each owing its linked
     /// group's other members an `OpIndexGroup`.  Deferred to the end of `parse_object`
-    /// rather than emitted at the field, because the answer depends on which OTHER members
-    /// the literal fills — and a member later in the same literal is not known yet when an
-    /// earlier one is handled.
+    /// rather than emitted at the field: a member later in the same literal may file records
+    /// of its own, and the walk is to find those too.
     group_fills: Vec<Value>,
     /// loft#1574 — a collection member of a literal rebuilt into a whole local reads that local,
     /// or runs code that must precede the release the rebuild makes: the literal is parsed
@@ -9130,10 +9129,7 @@ impl Parser {
             self.object_init(&mut list, td_nr, 0, code, &found_fields, &primed);
             // loft#1266 — the linked-group maintenance a bulk vector fill skips, emitted
             // once the whole body is read and AFTER `object_init`, which is the last thing
-            // that can write a member's header.  A member this literal filled itself is
-            // skipped: it owns its records, and indexing the group's into it releases them
-            // out from under the member that holds them (measured on the loft#889 shape,
-            // where only `LOFT_POISON=1` shows the read landing on freed bytes).
+            // that can write a member's header.
             let fills = std::mem::take(&mut sinks.group_fills);
             self.group_keyed_member_writes(&mut list, code, td_nr);
             if !fills.is_empty() {
@@ -11111,10 +11107,8 @@ impl Parser {
                     // of a group that is simply empty.  The assignment and append spellings
                     // gained this in loft#1152; the constructor is their sibling.
                     //
-                    // Recorded rather than emitted, because which siblings are owed it is not
-                    // decidable here: a member the SAME literal fills owns its own records and
-                    // must be left alone, and a member later in the literal has not been seen
-                    // yet.  `parse_object` knows both once the body is read.
+                    // Recorded rather than emitted: a member later in the literal may add records
+                    // to the vector, and one walk at the end indexes them all.
                     return Some(field_ref);
                 }
                 list.push(value.clone());

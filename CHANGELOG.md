@@ -38,6 +38,13 @@ another function as soon as the program changed.  A number in a text is no funct
 and `#errors` says so.  A closure or a lambda has no name and its field is left out.  A store file holds the
 names too, so a program that has changed finds the same functions again (loft#3294).
 
+**A list and an index over the same records are written as the list.**  A struct with `by_item: hash<Bid[item]>`
+and `all: vector<Bid>` is one set of records.  It was printed, written as JSON, compared and hashed through
+whichever field was declared first; with the index first, a record whose key came twice was left out, and two
+structs that differed in it were equal.  Now it goes through the list, wherever that is declared, so
+such a struct prints `{all:[…]}` where it printed `{by_item:[…]}`.  A text in the old form is still read, and
+a struct with no list prints as it did (loft#3203).
+
 **A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
 `12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
 digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` still answers the nearest `float`;
@@ -1089,6 +1096,14 @@ release refuses it and says so, rather than reading it wrong.
 do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A write to a list inside an enum value keeps its index in step.**  With `Open { es: vector<E>, by_k: hash<E[k]> }`,
+`v.es[0] = e`, `v.es.remove(0)`, `v.es.insert(0, e)` and `v.es = [e]` changed the list and not the
+index.  Where another variant kept a list at the same place and a number behind it, the write changed that
+number, or the program crashed (loft#3405).
+
+**A struct literal may fill a list and its index from names or calls.**  `Shop { by: x, all: y }` puts the records of
+both in both, as it did where they were written out; each field held only its own (loft#3203).
 
 **Two packages with an enum and a method of the same names each answer their own values.**  With
 `use shapes_a::*; use shapes_b::*;`, each with a `Shape` and an `area` per variant, `b.area(5)` on a value of

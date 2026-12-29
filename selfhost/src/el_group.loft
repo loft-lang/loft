@@ -326,7 +326,7 @@ pub fn given(e: el::El, tp: integer, off: integer, before: const vector<integer>
   false
 }
 
-// The re-index a struct literal owes: `bulk` are the byte offsets of its vector members filled in
+// The re-index a struct literal owes (loft#1266): `bulk` are the byte offsets of its vector members filled in
 // bulk, `handed` those of every collection member it gives records to.  `group_filled_twice`.
 pub fn literal_fills(e: el::El, r: ir::Node, tp: integer, bulk: const vector<integer>, handed: const vector<integer>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
