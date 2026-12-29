@@ -731,7 +731,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
       if !(el_types::base(fr!.tp) is TyText) {
         el_vars::set_skip_free(vars, v, "bind_single_is_captures");
       }
-      if !e.first_pass && !vars.mv_origins.contains(v) && raw_read != null {
+      if (!e.first_pass || (el_types::base(fr!.tp) is TyText)) && !vars.mv_origins.contains(v) && raw_read != null {
         vars.mv_origins += [v];
         vars.mv_origin_reads += [raw_read!];
         vars.mv_origin_defs += [r0.vd];

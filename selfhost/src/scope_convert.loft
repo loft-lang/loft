@@ -400,6 +400,7 @@ fn respan(stmt: ir::Node, n: ir::Node) -> ir::Node {
 // `LOFT_NO_BLOCK_OWN_BIND=1` leaves them on it.
 fn note_owned_in_block(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, ops: vector<ir::Node>, from: integer, f: ir::Function) {
   v = scope_scan::mapped(s, ov);
+  // @FR-O-Proxy asks free — is there a dep list for `scan_set` to shed?
   if scope_scan::in_scope(s, v) || scope_fn::is_skip_free(f, v) || len(scope_fn::deps(f, v)) == 0 || env_variable("LOFT_NO_BLOCK_OWN_BIND") != null {
     return;
   }
