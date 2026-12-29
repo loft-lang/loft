@@ -781,6 +781,18 @@ fn asked_row(e: el::El, t: ir::TypeT) {
   }
 }
 
+// Has every tuple in `t` a record with a row?
+fn tuples_laid_out(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyTuple { elems } => {
+      td = el_types::tuple_def_of(e, elems);
+      td >= 0 && el::def(e, td).known_type != el_schema::NO_TYPE
+    },
+    TyVector { inner } => tuples_laid_out(e, inner),
+    _ => true
+  }
+}
+
 // Was the record this instance answers an open instance in the template `t` (`-> Box<T>`), closed by
 // the bindings (`from_open`)?  A plain record's literal was delivered nowhere by the template and stays
 // in its own store (`Parser::promote_monomorph_record_return`).
@@ -929,8 +941,13 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       vector_parts(e, uv.type_def[0] ?? ir::TyVoid, h, unnamed);
     }
     for ut in unnamed {
+      // (A tuple over two variables went to its final row with the first of them: half bound, it
+      // is no type of the program and has no row.)
+      if len(all_hs) > 0 && h != all_hs[0] && !tuples_laid_out(e, ut) {
+        continue;
+      }
       ur = el_schema::content_type(e, ut);
-      uf = el_schema::content_type(e, el_ex_generic::wrapper_element_plain(e, el_types::close_open(e, el_ex_generic::substitute_var(ut, h, bound), vbinds)));
+      uf = el_schema::content_type(e, el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, ut, left_hs, left_bounds)));
       if ur >= 0 && uf >= 0 && ur != el::NO_TYPE && uf != el::NO_TYPE && ur != uf && !wrap_rows.contains(ur) {
         wrap_rows += [ur, uf];
       }

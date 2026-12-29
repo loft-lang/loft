@@ -1878,8 +1878,12 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       // @FR-B-RefType-Return — a `-> &T` call roots in the borrowed parameter's argument.
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref {
         p = el::def(e, def_nr).returned_ref_param;
+        // (A `&` parameter is handed a link to the argument, `OpCreateStack(d)`.)
         if p < len(args) {
-          return place_root(e, args[p]!);
+          return match el_ir::unspan(args[p]!) {
+            NdCall { def_nr: link, args: linked } => if el::def(e, link).name == "OpCreateStack" && len(linked) == 1 { place_root(e, linked[0]!) } else { place_root(e, args[p]!) },
+            _ => place_root(e, args[p]!)
+          };
         }
         for a in args {
           r = place_root(e, a);

@@ -1138,7 +1138,7 @@ pub fn demote_field(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fiel
 }
 
 pub fn skip_free_named(vars: el_vars::Vars, n: text) {
-  nr = el_vars::var(vars, n);
+  nr = el_vars::var(vars, n, el_vars::Made);
   if nr >= 0 && !vars.vars[nr].argument {
     el_vars::set_skip_free(vars, nr, "mark_skip_free_by_name");
   }
