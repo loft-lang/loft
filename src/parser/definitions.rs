@@ -9130,7 +9130,7 @@ impl Parser {
     }
 
     /// What fills the field just read, and what that reads.
-    fn field_fill(&self, d_nr: u32, a_name: &String, at: Position) -> FieldFill {
+    fn field_fill(&self, d_nr: u32, a_name: &str, at: Position) -> FieldFill {
         let a = self.data.attr(d_nr, a_name);
         let fill = if a == usize::MAX {
             Fill::Written
@@ -9145,7 +9145,7 @@ impl Parser {
             }
         };
         FieldFill {
-            name: a_name.clone(),
+            name: a_name.to_string(),
             at,
             fill,
             reads: self.init_field_deps.clone(),
@@ -9826,7 +9826,7 @@ impl Parser {
     pub(crate) fn parse_stored_default(
         &mut self,
         d_nr: u32,
-        a_name: &String,
+        a_name: &str,
         a_type: &mut Type,
         value: &mut Value,
     ) -> bool {
@@ -9839,7 +9839,7 @@ impl Parser {
             self.late_default_ends.remove(&key);
         } else if let Some(&(end, taken)) = self.late_default_ends.get(&key) {
             self.late_defaults.push(LateDefault {
-                field: a_name.clone(),
+                field: a_name.to_string(),
                 a_type: a_type.clone(),
                 value: self.lexer.link(),
             });
@@ -9855,31 +9855,14 @@ impl Parser {
     fn read_stored_default(
         &mut self,
         d_nr: u32,
-        a_name: &String,
+        a_name: &str,
         a_type: &mut Type,
         value: &mut Value,
     ) -> bool {
         self.enter_field_table(d_nr, a_name);
         let first = *self.lexer.peek_pos();
         self.default_reads_later = false;
-        // #91: enable dep tracking so $.field accesses are recorded
-        // for circular-init detection (same as init(expr) path).
-        self.init_field_tracking = true;
-        self.init_field_deps.clear();
-        self.default_paths.clear();
-        self.default_path_reads.clear();
-        self.init_reads_record = false;
-        // @PLN22 Phase 1 — hint the field's enum so a bare variant
-        // default (`level: Level = Warning`) resolves against the
-        // declared field type.
-        // `@FR-T-Chk` — a DEFAULT is checked against the declared type, so
-        // `fn takes(f: fn(integer) -> integer = |x| { x * 2 })` infers `x`
-        // exactly as a caller passing the same lambda would.
-        // A field default is the same position as a parameter's (`argument_hint`): a bare
-        // `vector<E>` literal default resolves its variants against `E` as well.
-        if let Some(h) = self.argument_hint(a_type.clone()) {
-            self.expected = h;
-        }
+        self.begin_default_reading(a_type);
         // `@FR-F-Default-Field` — where the default's value is BUILT decides whether it
         // can be replayed.  Mark the source position first: a default that
         // turns out to need a temporary is re-parsed from here into a
@@ -9891,37 +9874,15 @@ impl Parser {
         let said = self.lexer.diagnostics().mark();
         let null_literal = self.lexer.peek_token("null");
         let start = *self.lexer.pos();
-        let dflt_fn = match self.data.def(d_nr) {
-            // Two enums may each have a variant of this name.
-            v if v.def_type() == DefType::EnumValue && v.parent != u32::MAX => {
-                let owner = self.data.def(v.parent).name();
-                format!("__dflt_{owner}_{}_{a_name}", v.name())
-            }
-            s => format!("__dflt_{}_{a_name}", s.name()),
-        };
+        let dflt_fn = self.field_default_fn_name(d_nr, a_name);
         // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
         // OF THE RECORD: its one parameter is what `$` names inside it.  In a generic
         // struct that is `G<T>`, and the function is a generic one: each instance's default
         // calls its own copy (`Parser::instance_default`).
         let record_nr = self.record_in_scope(d_nr);
-        let record = Argument {
-            name: Self::RECORD_PARAM.to_string(),
-            typedef: self.record_param_type(record_nr),
-            default: Value::Null,
-            constant: false,
-            ref_pos: (0, 0),
-            const_pos: (0, 0),
-            name_made: false,
-        };
+        let record = self.record_argument(record_nr);
         if !matches!(a_type.base(), Type::Unknown(0)) {
-            // (Only a function that takes the record reads its fields: `Var(0)` is a local else.)
-            self.init_field_tracking = self
-                .hoisted_default_signature(&dflt_fn, std::slice::from_ref(&record))
-                .is_none_or(|(params, _)| !params.is_empty());
-            let outer = self.dollar_record.replace(record_nr);
-            let again =
-                self.minted_default_again(&dflt_fn, std::slice::from_ref(&record), a_type, &start);
-            self.dollar_record = outer;
+            let again = self.field_default_again(&dflt_fn, record_nr, &record, a_type, &start);
             if let Some(call) = again {
                 *value = call;
                 self.expected = Type::Unknown(0);
@@ -9971,28 +9932,7 @@ impl Parser {
         if matches!(a_type.base(), Type::Unknown(0)) {
             *a_type = tp.clone();
         }
-        // A field default is a store into the field, so it meets the field's conversion
-        // the way a parameter default and a struct literal's field do — through `convert`
-        // (`@FR-C-Num`, `@FR-C-Tuple`).  It met nothing: `f: u8 = 256` read 0 with no
-        // diagnostic, and `p: float = 7` stored the integer's BITS, so the field read
-        // 3.5e-323 on the interpreter and did not compile natively.  A collection is not
-        // asked here: a keyed collection's default is a `vector` literal until the function
-        // it is hoisted into delivers it at the field's type (loft#703), and that function
-        // converts its own result.
-        let dtype_concrete = match &tp {
-            Type::Rewritten(inner) => inner.as_ref(),
-            other => other,
-        };
-        if !self.first_pass
-            && !a_type.is_unknown()
-            && !dtype_concrete.is_unknown()
-            && !crate::parser::vectors::is_collection(a_type)
-            && !matches!(value, Value::Null)
-            && !self.convert(value, &tp, a_type)
-        {
-            let at = *self.lexer.pos();
-            self.validate_convert("default value", &tp, a_type, &at);
-        }
+        self.convert_stored_default(value, &tp, a_type);
         // A default is lowered HERE, in the STRUCT's context, which has no
         // frame, and replayed at every construction site inside some
         // FUNCTION.  So it may reference only the record being built
@@ -10016,16 +9956,7 @@ impl Parser {
         // apart, so the replay question cannot be asked without it.
         // (A reading that met an error stopped there: what follows may read the record.)
         let reads_record = self.init_reads_record || self.lexer.diagnostics().mark() != said;
-        let site = DefaultSite::Field {
-            reads_record,
-            // A struct enum's variant literal builds at the VARIANT's offsets as a nested
-            // struct's does at its own (`@FR-F-Default-Field`): `d: Node = NdInt { n: 7 }`
-            // replayed in place wrote its tag and `n` over the record's first fields.
-            struct_typed: matches!(
-                a_type.base(),
-                Type::Reference(_, _) | Type::Enum(_, true, _)
-            ),
-        };
+        let site = Self::field_default_site(reads_record, a_type);
         // The checked narrowing `convert` gives a nullable narrow field is pass 2's alone, so
         // pass 1 asks the same TYPE question to mint the function it will be hoisted into.
         // A default reading a function declared further down has no type yet in pass 1
@@ -10046,11 +9977,7 @@ impl Parser {
         // (A struct whose first field is being read has no field yet, as a type variable has none.)
         open.retain(|tv| *tv != d_nr);
         let takes_record = reads_record || !open.is_empty();
-        let params = if takes_record {
-            std::slice::from_ref(&record)
-        } else {
-            &[]
-        };
+        let params = &std::slice::from_ref(&record)[..usize::from(takes_record)];
         // As a parameter's default: the walk that declares the field decides, and every later
         // reading follows it — finding the function that walk minted under the key its
         // parameters gave it.  Decided again, the readings disagree both ways: a name declared
@@ -10076,11 +10003,7 @@ impl Parser {
             && matches!(value.unspan(), Value::Var(_))
             && !reads_record;
         let mint = if names_one_below {
-            if let Value::Var(v) = value.unspan() {
-                let named = format!("n_{}", self.vars.name(*v));
-                self.named_below
-                    .push((d_nr, a_name.clone(), self.data.source, named));
-            }
+            self.note_named_below(d_nr, a_name, value);
             *value = Value::Null;
             false
         } else if self.declares() {
@@ -10089,37 +10012,10 @@ impl Parser {
             self.minted_default_nr(&dflt_fn, params) != u32::MAX
         };
         if mint {
-            // The function's own reading of the default reports what is wrong with it.  This one
-            // is read where no local can live: `{ q = 4; q }` lost `q`.
             self.lexer.rewind_diagnostics(said);
             self.note_default_lambdas(&start, named_before);
-            // A non-empty KEYED default was refused here because loft had no
-            // keyed literal as a VALUE at all — `[K { … }]` was a `vector<K>`
-            // wherever it stood alone, so there was nothing for the function
-            // it moves into to return.  A keyed literal is a value now, so it is
-            // lowered like any other default needing a temporary.
             self.lexer.revert(value_start);
-            // So are the fields it reads: read in place, a local named as a field is (`y = 3`) was
-            // taken for that field.
-            self.init_field_deps.clear();
-            self.default_paths.clear();
-            self.default_path_reads.clear();
-            self.init_dollar_uses = 0;
-            self.init_dollar_field_reads = 0;
-            if takes_record {
-                self.init_field_tracking = true;
-                // The stored default is the call with `Var(0)` — the placeholder every
-                // construction site rewrites to the record it builds — so each construction
-                // calls it with its own record, as it stands at that moment (declaration
-                // order).  This is also the function a store upgrade calls to fill an added
-                // field (@PLN196).
-                let outer = self.dollar_record.replace(record_nr);
-                *value = self.default_value_fn(&dflt_fn, &[record], a_type, vec![Value::Var(0)]);
-                self.dollar_record = outer;
-                self.init_field_tracking = false;
-            } else {
-                *value = self.default_value_fn(&dflt_fn, &[], a_type, Vec::new());
-            }
+            *value = self.hoist_stored_default(&dflt_fn, record, record_nr, takes_record, a_type);
             self.record_default_sources(d_nr, a_name);
         } else {
             // A tuple's member read off the record is read where the field is filled, and the
@@ -10127,6 +10023,157 @@ impl Parser {
             self.drop_member_copies(value);
         }
         true
+    }
+
+    /// The place a field's default is read at: may it read the record, and is the field a record.
+    fn field_default_site(reads_record: bool, a_type: &Type) -> DefaultSite {
+        DefaultSite::Field {
+            reads_record,
+            // A struct enum's variant literal builds at the VARIANT's offsets as a nested
+            // struct's does at its own (`@FR-F-Default-Field`): `d: Node = NdInt { n: 7 }`
+            // replayed in place wrote its tag and `n` over the record's first fields.
+            struct_typed: matches!(
+                a_type.base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            ),
+        }
+    }
+
+    /// What the reading of a field's default starts from, the field of type `a_type`.
+    fn begin_default_reading(&mut self, a_type: &Type) {
+        // #91: enable dep tracking so $.field accesses are recorded
+        // for circular-init detection (same as init(expr) path).
+        self.init_field_tracking = true;
+        self.init_field_deps.clear();
+        self.default_paths.clear();
+        self.default_path_reads.clear();
+        self.init_reads_record = false;
+        // @PLN22 Phase 1 — hint the field's enum so a bare variant
+        // default (`level: Level = Warning`) resolves against the
+        // declared field type.
+        // `@FR-T-Chk` — a DEFAULT is checked against the declared type, so
+        // `fn takes(f: fn(integer) -> integer = |x| { x * 2 })` infers `x`
+        // exactly as a caller passing the same lambda would.
+        // A field default is the same position as a parameter's (`argument_hint`): a bare
+        // `vector<E>` literal default resolves its variants against `E` as well.
+        if let Some(h) = self.argument_hint(a_type.clone()) {
+            self.expected = h;
+        }
+    }
+
+    /// The call of the function an earlier reading of this default made of it, if one did.
+    fn field_default_again(
+        &mut self,
+        dflt_fn: &str,
+        record_nr: u32,
+        record: &Argument,
+        a_type: &Type,
+        start: &Position,
+    ) -> Option<Value> {
+        // (Only a function that takes the record reads its fields: `Var(0)` is a local else.)
+        self.init_field_tracking = self
+            .hoisted_default_signature(dflt_fn, std::slice::from_ref(record))
+            .is_none_or(|(params, _)| !params.is_empty());
+        let outer = self.dollar_record.replace(record_nr);
+        let again = self.minted_default_again(dflt_fn, std::slice::from_ref(record), a_type, start);
+        self.dollar_record = outer;
+        again
+    }
+
+    /// The default `value` of a function field names a function declared below: it is that function
+    /// once every name is known.
+    fn note_named_below(&mut self, d_nr: u32, a_name: &str, value: &Value) {
+        if let Value::Var(v) = value.unspan() {
+            let named = format!("n_{}", self.vars.name(*v));
+            self.named_below
+                .push((d_nr, a_name.to_string(), self.data.source, named));
+        }
+    }
+
+    /// The name of the function that the default of `d_nr`'s field `a_name` becomes.
+    fn field_default_fn_name(&self, d_nr: u32, a_name: &str) -> String {
+        match self.data.def(d_nr) {
+            // Two enums may each have a variant of this name.
+            v if v.def_type() == DefType::EnumValue && v.parent != u32::MAX => {
+                let owner = self.data.def(v.parent).name();
+                format!("__dflt_{owner}_{}_{a_name}", v.name())
+            }
+            s => format!("__dflt_{}_{a_name}", s.name()),
+        }
+    }
+
+    /// The one parameter of a default that reads `$`: the record `record_nr`.
+    fn record_argument(&self, record_nr: u32) -> Argument {
+        Argument {
+            name: Self::RECORD_PARAM.to_string(),
+            typedef: self.record_param_type(record_nr),
+            default: Value::Null,
+            constant: false,
+            ref_pos: (0, 0),
+            const_pos: (0, 0),
+            name_made: false,
+        }
+    }
+
+    /// A field default is a store into the field, so it meets the field's conversion
+    /// the way a parameter default and a struct literal's field do — through `convert`
+    /// (`@FR-C-Num`, `@FR-C-Tuple`).  It met nothing: `f: u8 = 256` read 0 with no
+    /// diagnostic, and `p: float = 7` stored the integer's BITS, so the field read
+    /// 3.5e-323 on the interpreter and did not compile natively.  A collection is not
+    /// asked here: a keyed collection's default is a `vector` literal until the function
+    /// it is hoisted into delivers it at the field's type (loft#703), and that function
+    /// converts its own result.
+    fn convert_stored_default(&mut self, value: &mut Value, tp: &Type, a_type: &Type) {
+        let dtype_concrete = match tp {
+            Type::Rewritten(inner) => inner.as_ref(),
+            other => other,
+        };
+        if !self.first_pass
+            && !a_type.is_unknown()
+            && !dtype_concrete.is_unknown()
+            && !crate::parser::vectors::is_collection(a_type)
+            && !matches!(value, Value::Null)
+            && !self.convert(value, tp, a_type)
+        {
+            let at = *self.lexer.pos();
+            self.validate_convert("default value", tp, a_type, &at);
+        }
+    }
+
+    /// The default read again as the body of the function `dflt_fn`, and the call that the field
+    /// stores.  The lexer stands at the default's first token; what is wrong with the default is
+    /// reported here, and not by the first reading, where no local can live (`{ q = 4; q }`).
+    ///
+    /// A non-empty KEYED default is lowered like any other that needs a temporary: `[K { … }]` is a
+    /// value, which the function returns.
+    fn hoist_stored_default(
+        &mut self,
+        dflt_fn: &str,
+        record: Argument,
+        record_nr: u32,
+        takes_record: bool,
+        a_type: &Type,
+    ) -> Value {
+        // The fields it reads are read again too: read in place, a local named as a field is
+        // (`y = 3`) was taken for that field.
+        self.init_field_deps.clear();
+        self.default_paths.clear();
+        self.default_path_reads.clear();
+        self.init_dollar_uses = 0;
+        self.init_dollar_field_reads = 0;
+        if !takes_record {
+            return self.default_value_fn(dflt_fn, &[], a_type, Vec::new());
+        }
+        self.init_field_tracking = true;
+        // The stored default is the call with `Var(0)` — the placeholder every construction site
+        // rewrites to the record it builds — so each construction calls it with its own record, as
+        // it stands at that moment (declaration order).  This is also the function a store upgrade
+        // calls to fill an added field (@PLN196).
+        let outer = self.dollar_record.replace(record_nr);
+        let call = self.default_value_fn(dflt_fn, &[record], a_type, vec![Value::Var(0)]);
+        self.dollar_record = outer;
+        self.init_field_tracking = false;
+        call
     }
 
     /// Replace each member of the tuple literal `value` that copies a value by the value it copies.

@@ -48,15 +48,15 @@ pub fn hold(e: el::El, vars: el_vars::Vars, callee: integer, default: ir::Node, 
       }
       continue;
     }
-    if r.held.contains(k) || t is TyUnknown || t is TyNever || !binds::reads_var(default, k) {
-      continue;
-    }
     pt = el::def(e, callee).attributes[k]!.typedef[0] ?? ir::TyVoid;
     // An untyped `[]` is the empty list of its parameter's type, built where it stands.
-    if el_ex_literal::is_empty_literal(given[k]!) && el_types::base(pt) is TyVector {
+    if el_ex_literal::is_empty_literal(given[k]!) && el_types::base(pt) is TyVector && binds::reads_var(default, k) {
       given[k] = el_ex_literal::empty_literal_to(e, vars, el_types::without_deps(el_types::base(pt)), elm: false);
       t = match given[k]! { NdBlock { block } => block[0].result[0] ?? pt, _ => pt };
       types[k] = t;
+    }
+    if r.held.contains(k) || t is TyUnknown || t is TyNever || !binds::reads_var(default, k) {
+      continue;
     }
     if is_var(given[k]!) {
       later = [for k2 in k + 1..len(given) if !is_var(given[k2]!) && !same_again(e, given[k2]!) { k2 }];
