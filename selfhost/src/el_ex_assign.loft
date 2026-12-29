@@ -1773,6 +1773,35 @@ fn value_is_foreign(e: el::El, vars: el_vars::Vars, n: ir::Node, scope: vector<i
   }
 }
 
+// Does a `return` inside `n` hand out foreign data?
+fn returns_foreign(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  hit = match n { NdReturn { inner } => value_is_foreign(e, vars, inner, [], []), _ => false };
+  if hit {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if returns_foreign(e, vars, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-Const-Foreign` — a function whose result is foreign data says so: `-> const T`.  Declared
+// `-> T` it would hand the caller read-only data as a writable value.  Asked of the body's last
+// value and of every `return`.
+pub fn refuse_unmarked_foreign_return(e: el::El, vars: el_vars::Vars, code: ir::Node, at: integer) {
+  d = el::def(e, e.context);
+  if e.first_pass || d.returned_const || d.returned_ref {
+    return;
+  }
+  tail = match el_ir::unspan(code) { NdBlock => value_is_foreign(e, vars, code, [], []), _ => false };
+  if tail || returns_foreign(e, vars, code) {
+    tp = el_diag::diag_type_name(e, d.returned[0] ?? ir::TyVoid);
+    el::diag_error(e, at, "'{el_diag::diag_fn_short_name(d.name)}' returns read-only data the program does not own (a mapped file or a library's buffer) as a writable `{tp}` — declare it `-> const {tp}`, or return a copy");
+  }
+}
+
 // `binds_foreign_value`: does the statement bind `target` to foreign data — a value that is no
 // other local's (a whole-local bind copies), or a slice view of a foreign-bound local?  A slice
 // view of a foreign local is foreign itself, as `@PLN174` lets a view stand in for the copy.  A
@@ -2112,10 +2141,18 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // value-const, so every write through it is refused.
   if op == "=" && fb_known != -2 {
     fv = match e.p.nodes[target] { SName { name: fvn, member: _, made: fvmade } => el_vars::var(vars, fvn, el_vars::node_kind(fvmade)), _ => -1 };
-    if fv >= 0 && first_bind && binds_foreign_value(e, vars, r.code, fv) {
-      el_vars::set_value_const(vars, fv, "bind_foreign_value");
-      if !vars.foreign_bound.contains(fv) {
-        vars.foreign_bound += [fv];
+    if fv >= 0 && (first_bind || !e.first_pass) && binds_foreign_value(e, vars, r.code, fv) {
+      // (On the first pass a declared local is not yet marked defined: only the statement that
+      // made the local binds it first.)
+      if fresh {
+        el_vars::set_value_const(vars, fv, "bind_foreign_value");
+        if !vars.foreign_bound.contains(fv) {
+          vars.foreign_bound += [fv];
+        }
+      } else if !e.first_pass && !vars.vars[fv]!.value_const {
+        // A later binding of foreign data would hand it out as writable.
+        fnm = el_vars::written_name_of(vars, fv);
+        el::diag_error(e, at, "'{fnm}' is writable, and this value is read-only data the program does not own (a mapped file or a library's buffer) — bind it to a name of its own (`m = file_map(p)`), and copy that where a writable value is needed (`{fnm} = m`)");
       }
     }
   }

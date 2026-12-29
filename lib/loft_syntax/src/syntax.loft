@@ -1170,6 +1170,7 @@ fn op_token(p: Syntax) -> integer? {
     [Ne] => add(p, SName { at: at, name: "!=", member: "" }),
     [Lt] => add(p, SName { at: at, name: "<", member: "" }),
     [Le] => add(p, SName { at: at, name: "<=", member: "" }),
+    [Gt, AssignGlued] => add(p, SName { at: at, name: ">=", member: "" }),
     [Gt] => add(p, SName { at: at, name: ">", member: "" }),
     [Bang] => add(p, SName { at: at, name: "!", member: "" }),
     [Amp] => add(p, SName { at: at, name: "&", member: "" }),

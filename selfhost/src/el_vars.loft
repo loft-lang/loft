@@ -156,6 +156,8 @@ pub struct LoopLast {
 pub struct LoopColl {
   pub lv: integer,
   pub coll_var: integer = -1,
+  // The place the loop walks, as the program reads it.
+  pub place: ir::Node = ir::NdNull,
   pub scratch_var: integer = -1,
   pub db_tp: integer = -1,
   // Is it an `index<T[…]>`, whose cursor is an internal record number?

@@ -2169,7 +2169,7 @@ pub fn non_null_slot_reads_null(tp: ir::TypeT) -> boolean {
 
 // Field name when `node` is a direct `.field` read whose non-nullable slot cannot read null.
 pub fn not_null_field_name(e: el::El, node: integer, tp: ir::TypeT) -> text {
-  if tp is TyOptional || el_ex_base::is_nullable_wrapper(e, tp) || non_null_slot_reads_null(tp) {
+  if tp is TyOptional || el_types::is_pointer(tp) || el_ex_base::is_nullable_wrapper(e, tp) || non_null_slot_reads_null(tp) {
     return "";
   }
   match e.p.nodes[node] {

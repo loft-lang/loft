@@ -353,3 +353,11 @@ fn test_a_package_in_its_place() {
   assert(len(found) == 1 && found[0]!.name == "zp" && found[0]!.version == "0.1.0", "and it is found: {found}");
   clear(d);
 }
+
+#test
+fn test_a_pair_of_one_commit_is_offered_no_second_try() {
+  one = lil_registry_cache::pair_verdict("signature INVALID", "https://x/index.json", "244a89024ed9dc929c7905aa0d422d5bfb0d29b6");
+  assert(one.starts_with("signature INVALID") && one.contains("registry commit 244a89024ed9dc929c7905aa0d422d5bfb0d29b6") && !one.contains("again"), one);
+  two = lil_registry_cache::pair_verdict("signature INVALID", "https://x/index.json", "");
+  assert(two.contains("https://x/index.json") && two.contains("run the command again shortly") && two.contains("even with --allow-unsigned"), two);
+}

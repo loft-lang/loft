@@ -501,7 +501,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   }
   el_vars::push_loop(vars, lv);
   vars.active_values += [x.code];
-  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: vec }];
+  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: vec, place: orig_x_code }];
   if par == null && is_loop_source_place(e, orig_x_code) {
     record_loop_source_places(e, vars, orig_x_code);
   }

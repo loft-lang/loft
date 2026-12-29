@@ -1,0 +1,1268 @@
+=== a_declaration_spelled_like_a_stdlib_type_variable_compiles_in_source_0
+enum K { Ka, Kb }
+enum T { Ta, Tb }
+type U = integer;
+struct P { n: integer }
+fn run() -> integer {
+    ps: vector<P> = [P { n: 3 }, P { n: 1 }, P { n: 2 }];
+    ps.sort_by(|p| { p.n });
+    u: U = 40;
+    k = match K.Kb { Ka => 1, Kb => 2 };
+    t = match T.Ta { Ta => 10, Tb => 20 };
+    u + k + t + ps[0].n * 100 + (min_of([7, 5, 9]) ?? 0)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 157,
+        "Test failed {test_value} != 157"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_programs_type_variable_reaches_the_stdlib_generics_on_a_continued_parse
+fn fold<T, U>(v: vector<T>, init: U, f: fn(U, T) -> U) -> U { v.reduce(init, f) }
+fn run() -> integer { fold([1, 2, 3], 0, |acc, n| { acc + n }) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_struct_named_like_a_stdlib_type_variable_compiles
+struct U { a: integer }
+fn run() -> integer {
+    u = U { a: 5 };
+    v = [1, 2].map(|n| { n * 3 });
+    t = [1, 2].reduce(0, |acc, n| { acc + n });
+    u.a + len(v) + t
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 10,
+        "Test failed {test_value} != 10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p234_lexer_accepts_tuple_index_then_struct_field
+struct Point { x: integer, y: integer }
+fn run() -> integer {
+    p = Point { x: 10, y: 20 };
+    r: (Point, integer) = (p, 5);
+    inner = r.0;
+    inner.x
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 10,
+        "Test failed {test_value} != 10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p234_runtime_tuple_with_struct_return_int_field
+struct Point { x: integer, y: integer }
+fn make() -> (Point, integer) {
+    p = Point { x: 10, y: 20 };
+    (p, 5)
+}
+fn run() -> integer {
+    r = make();
+    r.1
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p234_runtime_via_run_fn
+struct Point { x: integer, y: integer }
+fn make() -> (Point, integer) {
+    (Point { x: 10, y: 20 }, 5)
+}
+fn run() -> integer {
+    r = make();
+    r.1
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p235_for_tuple_destructure_int_text
+fn run() -> integer {
+    items: vector<(integer, text)> = [(1, "one"), (2, "two"), (3, "three")];
+    total = 0;
+    for (n, label) in items {
+        total += n + len(label);
+    }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 17,
+        "Test failed {test_value} != 17"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p235_for_tuple_destructure_three_arity
+fn run() -> integer {
+    triples: vector<(integer, integer, integer)> = [(1, 2, 3), (4, 5, 6)];
+    sum = 0;
+    for (a, b, c) in triples {
+        sum += a + b + c;
+    }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 21,
+        "Test failed {test_value} != 21"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p235_for_tuple_destructure_two_arity
+fn run() -> integer {
+    pairs: vector<(integer, integer)> = [(1, 2), (3, 4), (5, 6)];
+    sum = 0;
+    for (a, b) in pairs {
+        sum += a + b;
+    }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 21,
+        "Test failed {test_value} != 21"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p235_par_half_args_swapped
+fn diff(x: integer, y: integer) -> integer { x - y }
+fn run() -> integer {
+    pairs: vector<(integer, integer)> = [(10, 1), (20, 5)];
+    out = 0;
+    for (a, b) in pairs par(r = diff(b, a), 2) { out += r; }
+    out
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == -24,
+        "Test failed {test_value} != -24"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p235_par_half_three_arity
+fn sum3(a: integer, b: integer, c: integer) -> integer { a + b + c }
+fn run() -> integer {
+    triples: vector<(integer, integer, integer)> = [(1, 2, 3), (4, 5, 6)];
+    total = 0;
+    for (a, b, c) in triples par(r = sum3(a, b, c), 4) { total += r; }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 21,
+        "Test failed {test_value} != 21"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p235_par_half_two_arity_int_int
+fn add(a: integer, b: integer) -> integer { a + b }
+fn run() -> integer {
+    pairs: vector<(integer, integer)> = [(1, 2), (3, 4), (5, 6), (7, 8)];
+    sum = 0;
+    for (a, b) in pairs par(r = add(a, b), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 36,
+        "Test failed {test_value} != 36"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p236_param_returning_if_unaffected
+struct P { x: integer, y: integer }
+fn pick(c: boolean, a: P, b: P) -> P {
+    if c { a } else { b }
+}
+fn run() -> integer {
+    p1 = P { x: 1, y: 2 };
+    p2 = P { x: 3, y: 4 };
+    chosen = pick(false, p1, p2);
+    chosen.x * 10 + chosen.y
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 34,
+        "Test failed {test_value} != 34"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p236_struct_return_from_else_if_chain
+struct P { x: integer, y: integer }
+fn make_p(c: integer) -> P {
+    if c == 1 { P { x: 11, y: 12 } }
+    else if c == 2 { P { x: 21, y: 22 } }
+    else { P { x: 31, y: 32 } }
+}
+fn run() -> integer {
+    a = make_p(1);
+    b = make_p(2);
+    c = make_p(3);
+    (a.x + a.y) + (b.x + b.y) + (c.x + c.y)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 129,
+        "Test failed {test_value} != 129"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p236_struct_return_from_if_else_false
+struct P { x: integer, y: integer }
+fn make_p(c: boolean) -> P {
+    if c { P { x: 1, y: 2 } } else { P { x: 3, y: 4 } }
+}
+fn run() -> integer { p = make_p(false); p.x * 100 + p.y }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 304,
+        "Test failed {test_value} != 304"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p236_struct_return_from_if_else_true
+struct P { x: integer, y: integer }
+fn make_p(c: boolean) -> P {
+    if c { P { x: 1, y: 2 } } else { P { x: 3, y: 4 } }
+}
+fn run() -> integer { p = make_p(true); p.x * 100 + p.y }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 102,
+        "Test failed {test_value} != 102"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p236_tuple_return_from_if_else
+fn min_max(lo: integer, hi: integer) -> (integer, integer) {
+    if lo <= hi { (lo, hi) } else { (hi, lo) }
+}
+fn run() -> integer {
+    r1 = min_max(5, 2);
+    r2 = min_max(1, 9);
+    (r1.0 * 100 + r1.1) + (r2.0 * 1000 + r2.1)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 1214,
+        "Test failed {test_value} != 1214"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p239_for_loop_over_generic_vector
+fn p239_count<T>(v: vector<T>) -> integer {
+    n = 0;
+    for _ in v { n = n + 1; }
+    return n;
+}
+
+pub fn test() {
+    test_value = {p239_count([10, 20, 30])};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p240_bounded_generic_two_operator_tuple_return
+fn p240_classify<T: Ordered>(a: T, b: T) -> (integer, integer) {
+    p240lt = if a < b { 1 } else { 0 };
+    p240gt = if a > b { 1 } else { 0 };
+    return (p240lt, p240gt);
+}
+
+pub fn test() {
+    test_value = {p240_classify(3, 5).0};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p241_singleton_bool
+fn p241_singleton_b<T>(x: T) -> vector<T> {
+    p241_out_b: vector<T> = [];
+    p241_out_b += [x];
+    return p241_out_b;
+}
+
+pub fn test() {
+    test_value = {p241_singleton_b(true)[0]};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p241_singleton_float
+fn p241_singleton_f<T>(x: T) -> vector<T> {
+    p241_out_f: vector<T> = [];
+    p241_out_f += [x];
+    return p241_out_f;
+}
+
+pub fn test() {
+    test_value = {p241_singleton_f(2.5)[0]};
+    assert(
+        test_value == 2.5,
+        "Test failed {test_value} != 2.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p241_singleton_in_if_branch
+fn p241_cond_singleton<T>(x: T, p241_pick: boolean) -> vector<T> {
+    p241_out_c: vector<T> = [];
+    if p241_pick {
+        p241_out_c += [x];
+    }
+    return p241_out_c;
+}
+
+pub fn test() {
+    test_value = {p241_cond_singleton(7, true)[0]};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p241_singleton_int
+fn p241_singleton<T>(x: T) -> vector<T> {
+    p241_out: vector<T> = [];
+    p241_out += [x];
+    return p241_out;
+}
+
+pub fn test() {
+    test_value = {p241_singleton(42)[0]};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p241_singleton_text
+fn p241_singleton_t<T>(x: T) -> vector<T> {
+    p241_out_t: vector<T> = [];
+    p241_out_t += [x];
+    return p241_out_t;
+}
+
+pub fn test() {
+    test_value = {p241_singleton_t("hello")[0]};
+    assert(
+        test_value == "hello",
+        "Test failed {test_value} != \"hello\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p243_bounded_generic_tuple_with_text_method_call
+struct P243Item { p243_id: integer }
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P243Item) -> text { return "item-{self.p243_id}"; }
+fn p243_show_pair<T: Shown>(p243x: T) -> (text, text) {
+    return (p243x.shown(), "x");
+}
+
+pub fn test() {
+    test_value = {p243_show_pair(P243Item { p243_id: 7 }).0};
+    assert(
+        test_value == "item-7",
+        "Test failed {test_value} != \"item-7\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p250_loop_destructure_first_arg
+struct P250P { p250_v: integer }
+fn p250_make_pair(a: P250P, b: P250P) -> (P250P, P250P) { (a, b) }
+fn p250_run(n: integer) -> integer {
+    p250_last = -1;
+    for p250_i in 0..n {
+        p250_pa = P250P { p250_v: p250_i };
+        p250_pb = P250P { p250_v: p250_i + 100 };
+        (p250_q1, p250_q2) = p250_make_pair(p250_pa, p250_pb);
+        p250_last = p250_q1.p250_v;
+    }
+    return p250_last;
+}
+
+pub fn test() {
+    test_value = {p250_run(3)};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p251_tuple_with_fnref_in_struct_field_call
+struct P251S2 { p251_t2: (fn(integer) -> integer, integer) }
+fn p251_call() -> integer {
+    p251_add5 = fn(p251_x2: integer) -> integer { p251_x2 + 5 };
+    p251_s2 = P251S2 { p251_t2: (p251_add5, 99) };
+    return p251_s2.p251_t2.0(10);
+}
+
+pub fn test() {
+    test_value = {p251_call()};
+    assert(
+        test_value == 15,
+        "Test failed {test_value} != 15"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p251_tuple_with_fnref_in_struct_field_read
+struct P251S { p251_t: (fn(integer) -> integer, integer) }
+fn p251_build() -> integer {
+    p251_add5 = fn(p251_x: integer) -> integer { p251_x + 5 };
+    p251_s = P251S { p251_t: (p251_add5, 99) };
+    return p251_s.p251_t.1;
+}
+
+pub fn test() {
+    test_value = {p251_build()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p252_bounded_generic_for_loop_per_item_dispatch
+interface V {
+    fn ok(self: Self) -> boolean
+}
+struct P { v: integer }
+fn ok(self: P) -> boolean { return self.v > 0; }
+fn p252_count<T: V>(items: vector<T>) -> integer {
+    n = 0;
+    for it in items {
+        if it.ok() { n += 1; }
+    }
+    return n;
+}
+
+pub fn test() {
+    test_value = {p252_count([P{v:1}, P{v:0}, P{v:3}])};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p253_hash_remains_functional_after_seeding
+struct P253E { p253_name: text, p253_value: integer }
+struct P253T { p253_data: hash<P253E[p253_name]> }
+fn p253_lookup() -> integer {
+    p253_t = P253T { p253_data: [] };
+    p253_t.p253_data += [P253E { p253_name: "alpha", p253_value: 1 }];
+    p253_t.p253_data += [P253E { p253_name: "beta", p253_value: 2 }];
+    p253_t.p253_data += [P253E { p253_name: "gamma", p253_value: 3 }];
+    p253_a = p253_t.p253_data["alpha"];
+    p253_b = p253_t.p253_data["beta"];
+    p253_g = p253_t.p253_data["gamma"];
+    p253_sum = 0;
+    if p253_a != null { p253_sum = p253_sum + p253_a.p253_value; }
+    if p253_b != null { p253_sum = p253_sum + p253_b.p253_value; }
+    if p253_g != null { p253_sum = p253_sum + p253_g.p253_value; }
+    return p253_sum;
+}
+
+pub fn test() {
+    test_value = {p253_lookup()};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p255_capture_generic_vector_struct_return
+struct P255S { p255_v: integer }
+fn p255_make<T>(p255_x: T) -> vector<T> {
+    p255_o: vector<T> = [];
+    p255_o += [p255_x];
+    return p255_o;
+}
+fn p255_get() -> integer {
+    p255_vp = p255_make(P255S { p255_v: 99 });
+    return p255_vp[0].p255_v;
+}
+
+pub fn test() {
+    test_value = {p255_get()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p322_iterator_for_literal_vector_no_leak
+fn nums() -> iterator<integer> {
+    for n in [10, 20, 30] {
+        yield n;
+    }
+}
+fn run() -> integer {
+    total = 0;
+    #ends "nums() runs out" for n in nums() { total = total + n; }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 60,
+        "Test failed {test_value} != 60"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p324_for_loop_accumulate_into_vector_works
+fn count() -> iterator<integer> {
+    yield 1;
+    yield 2;
+    yield 3;
+}
+fn run() -> integer {
+    out: vector<integer> = [];
+    #ends "count() runs out" for v in count() { out += [v]; }
+    out[0] + out[1] + out[2]
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p325_comprehension_over_generator_terminates
+fn count() -> iterator<integer> {
+    yield 1;
+    yield 2;
+    yield 3;
+}
+fn run() -> integer {
+    out = [for v in count() { v * 100 }];
+    out[0] + out[1] + out[2]
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 600,
+        "Test failed {test_value} != 600"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p326_iterator_of_struct_for_loop
+struct P326Pt { x: integer, y: integer }
+fn points() -> iterator<P326Pt> {
+    yield P326Pt { x: 1, y: 2 };
+    yield P326Pt { x: 3, y: 4 };
+    yield P326Pt { x: 5, y: 6 };
+}
+fn run() -> integer {
+    sum = 0;
+    #ends "points() runs out" for pt in points() { sum = sum + pt.x + pt.y; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 21,
+        "Test failed {test_value} != 21"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p326_iterator_of_struct_manual_next
+struct P326Pt2 { x: integer, y: integer }
+fn points() -> iterator<P326Pt2> {
+    yield P326Pt2 { x: 10, y: 20 };
+    yield P326Pt2 { x: 30, y: 40 };
+}
+fn run() -> integer {
+    it = points();
+    a = it#next;
+    b = it#next;
+    a.x + a.y + b.x + b.y
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 100,
+        "Test failed {test_value} != 100"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p327_for_loop_over_tuple_yield_count_matches_yields
+fn pairs() -> iterator<(integer, integer)> {
+    yield (10, 20);
+    yield (30, 40);
+}
+fn run() -> integer {
+    n = 0;
+    #ends "pairs() runs out" for _ in pairs() { n = n + 1; }
+    n
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p327_for_loop_over_tuple_yield_iterates_body
+fn pairs() -> iterator<(integer, integer)> {
+    yield (1, 10);
+    yield (2, 20);
+    yield (3, 30);
+}
+fn run() -> integer {
+    sum = 0;
+    #ends "pairs() runs out" for p in pairs() { sum = sum + p.0 + p.1; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 66,
+        "Test failed {test_value} != 66"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p327_native_iterator_of_tuple_for_loop
+fn pairs() -> iterator<(integer, integer)> {
+    yield (1, 10);
+    yield (2, 20);
+    yield (3, 30);
+}
+fn run() -> integer {
+    sum = 0;
+    #ends "pairs() runs out" for p in pairs() { sum = sum + p.0 + p.1; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 66,
+        "Test failed {test_value} != 66"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p327_native_iterator_of_tuple_manual_next
+fn pairs() -> iterator<(integer, integer)> {
+    yield (10, 20);
+    yield (30, 40);
+}
+fn run() -> integer {
+    it = pairs();
+    a = it#next;
+    b = it#next;
+    a.0 + a.1 + b.0 + b.1
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 100,
+        "Test failed {test_value} != 100"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p328_closure_yielding_for_loop_empty_generator
+fn fns() -> iterator<fn(integer) -> integer> {
+    // empty generator — never yields
+}
+fn run() -> integer {
+    n = 0;
+    #ends "fns() runs out" for _ in fns() { n = n + 1; }
+    n
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p328_iterator_of_closure_for_loop_noncapturing
+fn fns() -> iterator<fn(integer) -> integer> {
+    yield fn(x: integer) -> integer { x * 10 };
+    yield fn(x: integer) -> integer { x + 100 };
+}
+fn run() -> integer {
+    total = 0;
+    #ends "fns() runs out" for f in fns() { total = total + f(7); }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 177,
+        "Test failed {test_value} != 177"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p328_iterator_of_closure_manual_next_capturing
+fn fns(base: integer) -> iterator<fn(integer) -> integer> {
+    yield fn(x: integer) -> integer { x + base };
+}
+fn run() -> integer {
+    it = fns(100);
+    f = it#next;
+    f(5)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 105,
+        "Test failed {test_value} != 105"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p329_bounded_generic_tuple_text_integer_chained
+struct P329Item { p329_id: integer }
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P329Item) -> text { return "item-{self.p329_id}"; }
+fn p329_show_pair<T: Shown>(p329x: T, n: integer) -> (text, integer) {
+    return (p329x.shown(), n);
+}
+
+pub fn test() {
+    test_value = {p329_show_pair(P329Item { p329_id: 9 }, 7).1};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p329_bounded_generic_tuple_text_text_chained_second_elem
+struct P329Second { p329_second_id: integer }
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P329Second) -> text { return "item-{self.p329_second_id}"; }
+fn p329_pair_second<T: Shown>(p329x: T) -> (text, text) {
+    return ("first", p329x.shown());
+}
+
+pub fn test() {
+    test_value = {p329_pair_second(P329Second { p329_second_id: 8 }).1};
+    assert(
+        test_value == "item-8",
+        "Test failed {test_value} != \"item-8\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p329_bounded_generic_tuple_three_text_chained
+struct P329Tri { p329_tri_id: integer }
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P329Tri) -> text { return "item-{self.p329_tri_id}"; }
+fn p329_show_triple<T: Shown>(p329x: T) -> (text, text, text) {
+    return (p329x.shown(), "middle", p329x.shown());
+}
+
+pub fn test() {
+    test_value = {p329_show_triple(P329Tri { p329_tri_id: 6 }).2};
+    assert(
+        test_value == "item-6",
+        "Test failed {test_value} != \"item-6\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p330_generic_tuple_return_assign_then_chain_first
+struct P330Item { p330_id: integer }
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P330Item) -> text { return "item-{self.p330_id}"; }
+fn p330_pair<T: Shown>(p330x: T) -> (text, text) {
+    return (p330x.shown(), "sentinel");
+}
+fn p330_take_first(p330a: P330Item) -> text {
+    p330r = p330_pair(p330a);
+    p330r.0
+}
+
+pub fn test() {
+    test_value = {p330_take_first(P330Item { p330_id: 13 })};
+    assert(
+        test_value == "item-13",
+        "Test failed {test_value} != \"item-13\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p330_generic_tuple_return_assign_then_chain_second
+struct P330Item2 { p330_id2: integer }
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P330Item2) -> text { return "item-{self.p330_id2}"; }
+fn p330_pair2<T: Shown>(p330x2: T) -> (text, text) {
+    return ("prefix", p330x2.shown());
+}
+fn p330_take_second(p330a2: P330Item2) -> text {
+    p330r2 = p330_pair2(p330a2);
+    p330r2.1
+}
+
+pub fn test() {
+    test_value = {p330_take_second(P330Item2 { p330_id2: 27 })};
+    assert(
+        test_value == "item-27",
+        "Test failed {test_value} != \"item-27\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p549_bug2_return_struct_owned_text_not_double_freed
+struct P549S { p549_a: text, p549_b: text }
+fn p549_gt() -> text { return "a" + "b"; }
+fn p549_mk() -> P549S { return P549S { p549_a: p549_gt(), p549_b: "x" }; }
+
+pub fn test() {
+    test_value = {p549_mk().p549_a};
+    assert(
+        test_value == "ab",
+        "Test failed {test_value} != \"ab\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p549_bug2_return_tuple_owned_text_discarded_not_double_freed
+fn p549_gt() -> text { return "a" + "b"; }
+fn p549_pair() -> (text, text) { return (p549_gt(), "x"); }
+fn p549_discard() -> integer {
+    p549_pair();
+    return 7;
+}
+
+pub fn test() {
+    test_value = {p549_discard()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+Warning[dropped-result]: the result of `p549_pair` is dropped: nothing reads it at p549_bug2_return_tuple_owned_text_discarded_not_double_freed.loft:4:5
+=== p549_bug2_return_tuple_owned_text_not_double_freed
+fn p549_gt() -> text { return "a" + "b"; }
+fn p549_pair() -> (text, text) { return (p549_gt(), "x"); }
+
+pub fn test() {
+    test_value = {p549_pair().0};
+    assert(
+        test_value == "ab",
+        "Test failed {test_value} != \"ab\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p549_generic_aggregate_return_discarded_no_leak
+struct P549Item { p549_id: integer }
+operator to_text(self: P549Item) -> text { return "i{self.p549_id}"; }
+struct P549Pair { p549_a: integer, p549_b: integer }
+fn p549_mk<T: Printable>(_p549x: T) -> P549Pair { return P549Pair { p549_a: 1, p549_b: 2 }; }
+fn p549_discard() -> integer {
+    p549_mk(P549Item { p549_id: 7 });
+    return 42;
+}
+
+pub fn test() {
+    test_value = {p549_discard()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+Warning[dropped-result]: the result of `p549_mk` is dropped: nothing reads it at p549_generic_aggregate_return_discarded_no_leak.loft:6:5
+=== p549_generic_returns_arg_not_double_freed
+struct P549Item { p549_id: integer }
+operator to_text(self: P549Item) -> text { return "i{self.p549_id}"; }
+fn p549_id<T: Printable>(p549x: T) -> T { return p549x; }
+
+pub fn test() {
+    test_value = {p549_id(P549Item { p549_id: 5 }).p549_id};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p549_generic_struct_enum_return_inline_no_leak
+struct P549Item { p549_id: integer }
+operator to_text(self: P549Item) -> text { return "i{self.p549_id}"; }
+enum P549Shape { P549Circle { r: integer }, P549Square { s: integer } }
+fn p549_shape<T: Printable>(_p549x: T) -> P549Shape { return P549Circle { r: 3 }; }
+fn p549_use(e: P549Shape) -> integer { match e { P549Circle { r } => r, P549Square { s } => s } }
+
+pub fn test() {
+    test_value = {p549_use(p549_shape(P549Item { p549_id: 7 }))};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p549_generic_struct_return_inline_no_leak
+struct P549Item { p549_id: integer }
+operator to_text(self: P549Item) -> text { return "i{self.p549_id}"; }
+struct P549Pair { p549_a: integer, p549_b: integer }
+fn p549_mk<T: Printable>(_p549x: T) -> P549Pair { return P549Pair { p549_a: 1, p549_b: 2 }; }
+
+pub fn test() {
+    test_value = {p549_mk(P549Item { p549_id: 7 }).p549_a};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3b_struct_to_json_basic_primitives
+struct U { name: text, age: integer, score: float, ok: boolean }
+fn run() -> text {
+    u = U { name: "Alice", age: 30, score: 4.5, ok: true };
+    u.to_json()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "{{\"name\":\"Alice\",\"age\":30,\"score\":4.5,\"ok\":true}}",
+        "Test failed {test_value} != \"{{\"name\":\"Alice\",\"age\":30,\"score\":4.5,\"ok\":true}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3b_struct_to_json_emits_present_empty_text
+struct U { name: text, age: integer }
+fn run() -> text {
+    u = U { age: 7 };
+    u.to_json()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "{{\"name\":\"\",\"age\":7}}",
+        "Test failed {test_value} != \"{{\"name\":\"\",\"age\":7}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3b_struct_to_json_jsonvalue_field_renders_verbatim
+struct W { name: text, payload: JsonValue }
+fn run() -> text {
+    inner = json_parse(`{{"x":42}}`);
+    w = W { name: "outer", payload: inner };
+    w.to_json()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "{{\"name\":\"outer\",\"payload\":{{\"x\":42}}}}",
+        "Test failed {test_value} != \"{{\"name\":\"outer\",\"payload\":{{\"x\":42}}}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3b_struct_to_json_nested_struct
+struct A { city: text }
+struct U { name: text, addr: A }
+fn run() -> text {
+    u = U { name: "X", addr: A { city: "NYC" } };
+    u.to_json()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "{{\"name\":\"X\",\"addr\":{{\"city\":\"NYC\"}}}}",
+        "Test failed {test_value} != \"{{\"name\":\"X\",\"addr\":{{\"city\":\"NYC\"}}}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3b_struct_to_json_pretty_format
+struct U { name: text, age: integer }
+fn run() -> text {
+    u = U { name: "Alice", age: 30 };
+    u.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "{{\n  \"name\": \"Alice\",\n  \"age\": 30\n}}",
+        "Test failed {test_value} != \"{{\n  \"name\": \"Alice\",\n  \"age\": 30\n}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3b_struct_to_json_round_trip
+struct U { name: text, age: integer }
+fn run() -> integer {
+    u = U { name: "Bob", age: 25 };
+    txt = u.to_json();
+    parsed = U.parse(json_parse(txt));
+    parsed.age
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 25,
+        "Test failed {test_value} != 25"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3b_struct_to_json_string_escapes_control_chars
+struct M { msg: text }
+fn run() -> text {
+    m = M { msg: "line1\nline2\ttab" };
+    m.to_json()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "{{\"msg\":\"line1\\nline2\\ttab\"}}",
+        "Test failed {test_value} != \"{{\"msg\":\"line1\\nline2\\ttab\"}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3b_struct_to_json_string_escapes_quote_and_backslash
+struct M { msg: text }
+fn run() -> text {
+    m = M { msg: "she said \"hi\" \\ done" };
+    m.to_json()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "{{\"msg\":\"she said \\\"hi\\\" \\\\ done\"}}",
+        "Test failed {test_value} != \"{{\"msg\":\"she said \\\"hi\\\" \\\\ done\"}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3b_struct_to_json_vector_integer_field
+struct U { nums: vector<integer> }
+fn run() -> text {
+    u = U { nums: [1, 2, 3] };
+    u.to_json()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "{{\"nums\":[1,2,3]}}",
+        "Test failed {test_value} != \"{{\"nums\":[1,2,3]}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3b_struct_to_json_vector_text_field
+struct U { tags: vector<text> }
+fn run() -> text {
+    u = U { tags: ["dev", "rust"] };
+    u.to_json()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "{{\"tags\":[\"dev\",\"rust\"]}}",
+        "Test failed {test_value} != \"{{\"tags\":[\"dev\",\"rust\"]}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== store_memory_builtin_reports
+fn helper() -> integer { 0 }
+
+pub fn test() {
+    test_value = {store_memory().starts_with("stores:")};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0

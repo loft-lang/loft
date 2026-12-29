@@ -13,6 +13,7 @@
 // An update goes upwards only.  A registry rolled back, by mistake or by somebody, must not walk a user
 // onto a release an advisory covers.
 
+use file_name;
 use crt;
 use process;
 use lil_advisory;
@@ -530,7 +531,7 @@ pub fn run(args: const vector<text>, version: text, root: text, loaded: text, tr
         println("            url     {new.url}\n            sha256  {new.sha256}\n\n--dry-run: nothing was changed.");
         return 0;
       }
-      tmp = "{temp_dir() ?? "."}/loft-self-update-{new.version}-{now()}-{ticks()}";
+      tmp = "{file_name::scratch_dir()}/loft-self-update-{new.version}-{now()}-{ticks()}";
       staged = fetch_bundle(new.url, new.sha256, tmp);
       rc = 1;
       if staged.problem != "" {

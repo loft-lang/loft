@@ -3,7 +3,8 @@
  * from the file the first time a walk touches it, every address comes from the caller's key and
  * the bytes already read, and a byte past the end of the image reads as 0 — so a malformed
  * image answers "absent" and never faults.  Pages are 64 KiB unless `LOFT_PAGE_BYTES` names
- * another size, and the cache is uncapped — the Rust reader's defaults (REMOTE_STORES.md § Paging).
+ * another size, and every page read stays unless `LOFT_PAGE_CACHE_BYTES` caps what is held; then the
+ * page used longest ago makes room (REMOTE_STORES.md § Paging).
  * The source is a local file, or an `http(s)://` image read by `Range` GETs
  * (`HttpRangeProvider`, through `loft_net.h`) in a unit that has the transport (`LOFT_NET`).
  * Each page read is one request of a whole page, counted as the Rust provider counts its fetches,
@@ -31,12 +32,26 @@ static uint64_t loft_pg_page_bytes(loft_cx *cx) {
     return end && *end == 0 && v[0] != '-' && n > 0 && n <= (1ull << 30) ? (uint64_t) n : LOFT_PG_PAGE;
 }
 
+/* PagedReader::new: how many pages of `psize` bytes `LOFT_PAGE_CACHE_BYTES` leaves room for, one at
+ * least; 0, no cap, where it is not a byte count. */
+static uint64_t loft_pg_room(loft_cx *cx, uint64_t psize) {
+    const char *v = getenv("LOFT_PAGE_CACHE_BYTES");
+    if (!v || *v < '0' || *v > '9') return 0;
+    char *end = 0;
+    unsigned long long n = strtoull(v, &end, 10);
+    if (*end) return 0;
+    return n / psize ? (uint64_t) (n / psize) : 1;
+}
+
 typedef struct {
     FILE *f;
     char *url;                 /* the image's URL when it is read over HTTP, else 0 */
     uint64_t size;
     uint8_t **pages;           /* by page number, 0 until read */
     uint64_t npages;
+    /* With a cap (`loft_pg_room`; 0 for none): the pages held, `nheld` of them in no order, and by
+     * page number when each was used last, counted by `clock`. */
+    uint64_t cap, nheld, clock, *held, *used;
     /* The tree a walk reads: the nodes it minted, and the fuel a walk spends — a child pointer
      * that cycles makes a corrupt image's walk end instead of spin (PagedTrie, PagedSpatial). */
     uint32_t nodes, fuel;
@@ -169,12 +184,21 @@ static int loft_pg_open(loft_cx *cx, loft_pg *r, const char *path, char *err, si
     }
     r->pages = (uint8_t **) calloc(r->npages ? (size_t) r->npages : 1, sizeof(uint8_t *));
     if (!r->pages) { fputs("loft: out of memory\n", stderr); abort(); }
+    r->cap = loft_pg_room(cx, r->psize);
+    if (r->cap >= r->npages) r->cap = 0;   /* room for them all */
+    if (r->cap) {
+        r->held = (uint64_t *) calloc((size_t) r->cap, sizeof(uint64_t));
+        r->used = (uint64_t *) calloc((size_t) r->npages, sizeof(uint64_t));
+        if (!r->held || !r->used) { fputs("loft: out of memory\n", stderr); abort(); }
+    }
     return 1;
 }
 
 static void loft_pg_close(loft_cx *cx, loft_pg *r) {
     for (uint64_t p = 0; p < r->npages; p++) free(r->pages[p]);
     free(r->pages);
+    free(r->held);
+    free(r->used);
     free(r->kbuf);
     free(r->url);
     free(r->path);
@@ -183,6 +207,17 @@ static void loft_pg_close(loft_cx *cx, loft_pg *r) {
 #endif
     if (r->f) fclose(r->f);
     memset(r, 0, sizeof *r);
+}
+
+/* PagedReader::evict_to_capacity, before the read: the page used longest ago goes. */
+static void loft_pg_make_room(loft_cx *cx, loft_pg *r) {
+    if (r->nheld < r->cap) return;
+    uint64_t at = 0;
+    for (uint64_t i = 1; i < r->nheld; i++)
+        if (r->used[r->held[i]] < r->used[r->held[at]]) at = i;
+    free(r->pages[r->held[at]]);
+    r->pages[r->held[at]] = 0;
+    r->held[at] = r->held[--r->nheld];
 }
 
 /* PagedReader::prefetch_run: the pages `p` up to `p + n`, none of them resident, by one request to
@@ -205,6 +240,8 @@ static void loft_pg_fetch(loft_cx *cx, loft_pg *r, uint64_t p, uint64_t n) {
         size_t got = fread(b, 1, (size_t) want, r->f);
         if (got < (size_t) want) memset(b + got, 0, (size_t) want - got);
     }
+    if (r->cap)
+        for (uint64_t i = 0; i < n; i++) r->held[r->nheld++] = p + i, r->used[p + i] = ++r->clock;
     if (n == 1) {
         r->pages[p] = b;
         return;
@@ -221,7 +258,10 @@ static void loft_pg_fetch(loft_cx *cx, loft_pg *r, uint64_t p, uint64_t n) {
 /* PagedReader::page: page `p` resident, read on a miss; 0 for a page past the end. */
 static const uint8_t *loft_pg_page(loft_cx *cx, loft_pg *r, uint64_t p) {
     if (p >= r->npages) return 0;
-    if (!r->pages[p]) loft_pg_fetch(cx, r, p, 1);
+    if (!r->pages[p]) {
+        if (r->cap) loft_pg_make_room(cx, r);
+        loft_pg_fetch(cx, r, p, 1);
+    } else if (r->cap) r->used[p] = ++r->clock;
     return r->pages[p];
 }
 
@@ -235,7 +275,10 @@ static void loft_pg_read(loft_cx *cx, loft_pg *r, uint64_t off, void *buf, size_
         if (end > r->npages) end = r->npages;
         while (p < end) {
             uint64_t from = p;
-            while (p < end && !r->pages[p]) p++;
+            /* Under a cap a run fills what room is left; the rest is read when it is wanted. */
+            uint64_t stop = !r->cap || end - p < r->cap - r->nheld ? end : p + (r->cap - r->nheld);
+            if (r->cap && r->nheld == r->cap) break;
+            while (p < stop && !r->pages[p]) p++;
             if (p > from) loft_pg_fetch(cx, r, from, p - from);
             else p++;
         }

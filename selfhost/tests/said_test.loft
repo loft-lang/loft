@@ -1,0 +1,170 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what loft says about a program, to the letter: every message with its line and column, what the
+// program writes and its exit code, by the loft this test runs on.
+//
+// `said/<name>.txt` holds the programs.  A case is `=== <name>`, the program, and then `--- run <code>` or
+// `--- check <code>` with everything that is said below it, up to the next `=== `.  `run` is
+// `loft --errors=compact <program>`; `check` is that with `--check`, for a program that is refused.
+//
+// A place written `3:52|17` is said at either column.  The loft written in Rust names the place its reader had
+// come to, which is often behind the fault; the loft written in loft names the fault.
+//
+// `said/owed.txt` holds the cases the loft written in loft still answers otherwise, with the answer they are
+// owed; no test runs it, and it goes when it is empty (PORT_WORK, Part 10).
+//
+// CHANNEL: the text and the exit code of each case.
+// WITNESS: a case that differs prints both texts.
+// HOLDS: every case of every file; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src
+use process;
+
+struct Case { name: text, check: boolean, code: integer, program: text, want: text }
+
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn cases_of(name: text) -> vector<Case> {
+  dir = "said";
+  for at in ["selfhost/tests/said", "tests/said"] { if exists(at) { dir = at; } }
+  cases: vector<Case> = [];
+  now = Case { name: "", check: false, code: 0, program: "", want: "" };
+  below = false;
+  lines = (file("{dir}/{name}.txt").content() ?? "").split('\n');
+  // The file ends in a line end, behind which no line follows.
+  if len(lines) > 0 && lines[len(lines) - 1] == "" { lines.remove(len(lines) - 1); }
+  for line in lines {
+    if line.starts_with("=== ") {
+      if now.name != "" { cases += [now]; }
+      now = Case { name: line[4..], check: false, code: 0, program: "", want: "" };
+      below = false;
+    } else if !below && (line.starts_with("--- run ") || line.starts_with("--- check ")) {
+      now.check = line.starts_with("--- check ");
+      now.code = (line.split(' ')[2] ?? "") as integer? ?? -1;
+      below = true;
+    } else if below {
+      now.want += "{line}\n";
+    } else if now.name != "" {
+      now.program += "{line}\n";
+    }
+  }
+  if now.name != "" { cases += [now]; }
+  cases
+}
+
+// The folder with all that is in it: a program run there leaves its log and its build.
+fn clear_dir(d: text) {
+  for f in file(d).files() { if f.format == Format.Directory { clear_dir(f.path); } else { _ = delete(f.path); } }
+  _ = delete(d);
+}
+
+// Is `got` the line `want`, at the one column or at the other?
+fn same_line(got: text, want: text) -> boolean {
+  if got == want { return true; }
+  bar = want.rfind("|") ?? -1;
+  if bar < 0 { return false; }
+  first = want[0..bar];
+  colon = first.rfind(":") ?? -1;
+  got == first || got == "{first[0..colon + 1]}{want[bar + 1..]}"
+}
+
+fn same(got: text, want: text) -> boolean {
+  if got == want { return true; }
+  a = got.split('\n');
+  b = want.split('\n');
+  if len(a) != len(b) { return false; }
+  for line in a { if !same_line(line, b[line#index]!) { return false; } }
+  true
+}
+
+// As many at a time as there are places: each is started, and then each is read.
+PLACES = 8;
+
+fn holds(name: text, least: integer) {
+  cases = cases_of(name);
+  assert(len(cases) >= least, "{name} has {len(cases)} cases, not {least}");
+  d = "{temp_dir() ?? "."}/loft-said-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  wrong = "";
+  many = 0;
+  from = 0;
+  #ends "from grows by PLACES in each round"
+  while from < len(cases) {
+    open: vector<process::Lines> = [];
+    for c in cases[from..min(from + PLACES, len(cases))] {
+      at = "{d}/{c.name}.loft";
+      _ = file(at).write(c.program);
+      words = if c.check { ["--check", "--errors=compact"] } else { ["--errors=compact"] };
+      run: process::Command = "{process::path(beside())}";
+      for w in words { run.argv += [w]; }
+      run.argv += [at];
+      open += [run.lines()];
+    }
+    for p in open {
+      c = cases[from + p#index]!;
+      got = "";
+      #ends "the program's output ends when it does"
+      while true {
+        l = p.read_line();
+        if l == null { break; }
+        got += "{l}\n";
+      }
+      r = p.done();
+      got = "{got}{r.stderr}".replace("{d}/", "");
+      if !same(got, c.want) || r.code != c.code {
+        many += 1;
+        if many <= 5 { wrong += "\n== {c.name}: exit {r.code}, not {c.code}\nsaid:\n{got}not:\n{c.want}"; }
+      }
+      _ = delete("{d}/{c.name}.loft");
+    }
+    from += PLACES;
+  }
+  clear_dir(d);
+  assert(many == 0, "{many} of the {len(cases)} of {name} differ{wrong}");
+}
+
+fn test_expressions() { holds("expressions", 116); }
+
+fn test_issues_enhancements() { holds("issues_enhancements", 90); }
+
+fn test_issues_fields_and_lambdas() { holds("issues_fields_and_lambdas", 69); }
+
+fn test_issues_inconsistencies() { holds("issues_inconsistencies", 64); }
+
+fn test_issues_json_diagnostics() { holds("issues_json_diagnostics", 29); }
+
+fn test_issues_json_reading() { holds("issues_json_reading", 149); }
+
+fn test_issues_json_values() { holds("issues_json_values", 82); }
+
+fn test_issues_json_writing() { holds("issues_json_writing", 66); }
+
+fn test_issues_locals_and_coroutines() { holds("issues_locals_and_coroutines", 68); }
+
+fn test_issues_loop_returns() { holds("issues_loop_returns", 33); }
+
+fn test_issues_modules() { holds("issues_modules", 10); }
+
+fn test_issues_reachability() { holds("issues_reachability", 17); }
+
+fn test_issues_references() { holds("issues_references", 23); }
+
+fn test_issues_runtime_basics() { holds("issues_runtime_basics", 42); }
+
+fn test_issues_sweep_findings() { holds("issues_sweep_findings", 29); }
+
+fn test_own_format_alignment() { holds("own_format_alignment", 4); }
+
+fn test_parse_errors() { holds("parse_errors", 431); }
+
+fn test_slot_v2_baseline() { holds("slot_v2_baseline", 28); }
+
+fn test_slots() { holds("slots", 3); }
+
+fn test_strings() { holds("strings", 3); }
+
+fn test_threading_chars() { holds("threading_chars", 41); }

@@ -1,0 +1,809 @@
+=== a8_replace_into_var
+fn test() {
+    s = "hello world";
+    r = s.replace("world", "loft");
+    assert(r == "hello loft", "got {r}");
+}
+
+fn main() { test(); }
+--- run 0
+=== a8_to_lowercase_in_format
+fn test() {
+    s = "HELLO";
+    r = "value: {s.to_lowercase()}";
+    assert(r == "value: hello", "got {r}");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_nullable_collection_is_refused_with_its_discharge
+fn test() {
+    v: vector<integer>? = null;
+    for x in v { }
+}
+--- check 3
+Error: cannot iterate over vector<integer>? because it is NULLABLE — a `vector<integer>` is iterable, but there is no implicit unwrap.  Discharge it first: add `?` (the type's default, an empty collection) or `?? []`; either spelling gives an absent collection zero iterations at a_nullable_collection_is_refused_with_its_discharge.loft:3:17|5
+=== c60_hash_iter_empty
+struct Ent { k: text, v: integer }
+struct Bag { data: hash<Ent[k]> }
+fn run() -> integer {
+    b = Bag { data: [] };
+    count = 0;
+    for _ in b.data { count += 1; }
+    count
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== c60_hash_iter_filter_clause
+struct Ent { k: text, v: integer }
+struct Bag { data: hash<Ent[k]> }
+fn run() -> integer {
+    b = Bag { data: [Ent{k:"a",v:1}, Ent{k:"b",v:20}, Ent{k:"c",v:3}, Ent{k:"d",v:40}] };
+    total = 0;
+    for e in b.data if e.v > 10 { total += e.v; }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 60,
+        "Test failed {test_value} != 60"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== c60_hash_iter_loop_attributes
+struct Ent { k: text, v: integer }
+struct Bag { data: hash<Ent[k]> }
+fn run() -> integer {
+    b = Bag { data: [Ent{k:"c",v:3}, Ent{k:"a",v:1}, Ent{k:"b",v:2}] };
+    total = 0;
+    for e in b.data { total += e.v * (e#index + 1); }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 14,
+        "Test failed {test_value} != 14"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== c60_hash_iter_multi_field_lex
+struct R { region: text, score: integer }
+struct Bag { data: hash<R[region, score]> }
+fn run() -> text {
+    b = Bag { data: [
+        R{region:"east",score:10},
+        R{region:"west",score:30},
+        R{region:"east",score:50},
+        R{region:"west",score:20},
+    ] };
+    out = "";
+    for r in b.data { out += "{r.region}:{r.score},"; }
+    out
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "east:10,east:50,west:20,west:30,",
+        "Test failed {test_value} != \"east:10,east:50,west:20,west:30,\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== c60_hash_iter_single_field_asc
+struct Entry { name: text, count: integer }
+struct Bag { data: hash<Entry[name]> }
+fn run() -> text {
+    b = Bag { data: [
+        Entry{name:"zebra",count:1},
+        Entry{name:"apple",count:5},
+        Entry{name:"mango",count:3},
+    ] };
+    out = "";
+    for e in b.data { out += e.name; out += ","; }
+    out
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "apple,mango,zebra,",
+        "Test failed {test_value} != \"apple,mango,zebra,\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_82_string_type_is_undefined
+struct Bad { x: string }
+--- check 3
+Error: Undefined type string — did you mean 'text'? at issue_82_string_type_is_undefined.loft:1:25
+=== issue_82_text_type_works
+struct Word { key: text, count: integer }
+fn test() {
+    w = Word { key: "hello", count: 1 };
+    assert(w.key == "hello", "key");
+    assert(w.count == 1, "count");
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_83_hash_value_field_named_key_works
+struct Entry { key: text, count: integer }
+struct Db { data: hash<Entry[key]> }
+fn test() {
+    db = Db { data: [] };
+    db.data += [Entry { key: "hello", count: 1 }];
+    e = db.data["hello"];
+    assert(e != null, "entry should exist");
+    assert(e.count == 1, "count should be 1");
+    assert(e.key == "hello", "the key field reads back as itself");
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_83_hash_value_field_renamed_works
+struct Score { id: integer, pts: integer }
+struct Board { scores: hash<Score[id]> }
+fn test() {
+    b = Board { scores: [] };
+    b.scores += [Score { id: 1, pts: 42 }];
+    s = b.scores[1];
+    assert(s != null, "entry should exist");
+    assert(s.pts == 42, "pts should be 42, got {s.pts}");
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_84_for_loop_in_helper_called_from_recursive_fn
+fn sum_vec(v: vector<integer>) -> integer {
+    s = 0;
+    for sv_i in 0..len(v) { s += v[sv_i]; }
+    s
+}
+fn recurse(n: integer) -> integer {
+    if n <= 0 { return 0; }
+    v = [n];
+    sum_vec(v) + recurse(n - 1)
+}
+fn test() {
+    result = recurse(5);
+    assert(result == 15, "expected 15, got {result}");
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_84_merge_sort_too_few_parameters
+fn msort_merge(lp: vector<integer>, rp: vector<integer>) -> vector<integer> {
+    out = [for mg_i in 0..0 { mg_i }];
+    li = 0; ri = 0;
+    ll = len(lp); rl = len(rp);
+    for mg_step in 0..(ll + rl) {
+        if li >= ll && ri >= rl { break; }
+        li = li + mg_step * 0;
+        if li >= ll { out += [rp[ri]]; ri += 1; }
+        else if ri >= rl { out += [lp[li]]; li += 1; }
+        else if lp[li] <= rp[ri] { out += [lp[li]]; li += 1; }
+        else { out += [rp[ri]]; ri += 1; }
+    }
+    out
+}
+fn msort(arr: vector<integer>, lo: integer, hi: integer) -> vector<integer> {
+    sz = hi - lo;
+    if sz <= 1 {
+        base = [for ms_i in 0..0 { ms_i }];
+        if sz == 1 { base += [arr[lo]]; }
+        return base;
+    }
+    mid = lo + sz / 2;
+    msort_merge(msort(arr, lo, mid), msort(arr, mid, hi))
+}
+fn test() {
+    data = [3, 1, 4, 1, 5, 9, 2, 6];
+    out = msort(data, 0, 8);
+    assert(out[0] == 1, "first={out[0]}");
+    assert(out[7] == 9, "last={out[7]}");
+}
+
+fn main() { test(); }
+--- run 0
+Warning: a nullable `integer?` is stored into element 0 of this vector literal of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at issue_84_merge_sort_too_few_parameters.loft:8:34|23
+Warning: a nullable `integer?` is stored into element 0 of this vector literal of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at issue_84_merge_sort_too_few_parameters.loft:9:39|28
+Warning[ordering-of-a-nullable]: both operands of this `<=` may be null (`integer?`), and a null orders below every value, so the test answers for a missing value as for the lowest one at issue_84_merge_sort_too_few_parameters.loft:10:26
+Warning: a nullable `integer?` is stored into element 0 of this vector literal of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at issue_84_merge_sort_too_few_parameters.loft:10:47|36
+Warning: a nullable `integer?` is stored into element 0 of this vector literal of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at issue_84_merge_sort_too_few_parameters.loft:11:27|16
+Warning: a nullable `integer?` is stored into element 0 of this vector literal of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at issue_84_merge_sort_too_few_parameters.loft:19:35|22
+=== issue_85_hash_null_lookup_then_insert_integer_key
+struct Item { id: integer, val: integer }
+struct Db { data: hash<Item[id]> }
+fn test() {
+    db = Db { data: [] };
+    e0 = db.data[0];
+    assert(e0 == null, "pre-insert lookup should be null");
+    db.data += [Item { id: 0, val: 42 }];
+    e1 = db.data[0];
+    assert(e1 != null, "inserted item must be findable");
+    assert(e1.val == 42, "val should be 42, got {e1.val}");
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_85_hash_null_lookup_then_insert_text_key
+struct Word { word: text, count: integer }
+struct WordDb { freq: hash<Word[word]> }
+fn test() {
+    db = WordDb { freq: [] };
+    e0 = db.freq["hello"];
+    assert(e0 == null, "pre-insert lookup should be null");
+    db.freq += [Word { word: "hello", count: 1 }];
+    e1 = db.freq["hello"];
+    assert(e1 != null, "inserted word must be findable");
+    assert(e1.count == 1, "count should be 1, got {e1.count}");
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_89_optional_ref_text_param_with_arg
+fn test() {
+    d = directory("sub");
+    assert(d.len() >= 0, "directory returned something");
+}
+
+fn main() { test(); }
+--- run 0
+=== n7_format_ops_generate_correct_rust
+struct Flt { v: float }
+
+pub fn test() {
+    test_value = {f = Flt { v: 3.14 }; "{f.v}"};
+    assert(
+        test_value == "3.14",
+        "Test failed {test_value} != \"3.14\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p139_bool_vec_write_through_loop
+fn test() {
+    flags = [true, false, true, true];
+    flag = false;
+    for f in flags { flag = f; }
+    assert(flag == true, "last flag, got {flag}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p139_enum_vec_same_type_write_through_loop
+enum Dir { North, East, South, West }
+fn test() {
+    dirs: vector<Dir> = [North, East, South, West];
+    first_d = Dir.North;
+    for elem in dirs { first_d = elem; }
+    assert(first_d == West, "last element wins, got {first_d}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p139_enum_vec_two_loops_same_function
+enum D { A, B, C, W }
+fn test() {
+    dirs: vector<D> = [A, B, C, W];
+    count = 0;
+    for _ in dirs { count += 1; }
+    first = D.A;
+    last = D.A;
+    n = 0;
+    for elem in dirs {
+        if n == 0 { first = elem; }
+        last = elem;
+        n += 1;
+    }
+    assert(count == 4, "count: {count}");
+    assert(first == A, "first: {first}");
+    assert(last == W, "last: {last}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p1_2_short_lambda_explicit_types
+fn test() {
+    f = fn(x: integer) -> integer { x * 2 };
+    assert(f(5) == 10, "expected 10");
+    assert(f(21) == 42, "expected 42");
+}
+
+fn main() { test(); }
+--- run 0
+=== p1_2_short_lambda_inferred_type
+fn apply(f: fn(integer) -> integer, x: integer) -> integer { f(x) }
+fn test() {
+    result = apply(|n| { n * 3 }, 7);
+    assert(result == 21, "expected 21, got {result}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p1_2_short_lambda_two_params
+fn test() {
+    add = fn(a: integer, b: integer) -> integer { a + b };
+    assert(add(3, 4) == 7, "expected 7");
+}
+
+fn main() { test(); }
+--- run 0
+=== p1_2_short_lambda_zero_params
+fn test() {
+    f = fn() -> integer { 42 };
+    assert(f() == 42, "expected 42");
+}
+
+fn main() { test(); }
+--- run 0
+=== p1_3_filter_short_lambda
+fn test() {
+    v = [1, 2, 3, 4, 5, 6];
+    evens = filter(v, |x| { x % 2 == 0 });
+    assert(len(evens) == 3, "expected 3 evens");
+    assert(evens[0] == 2, "evens[0]");
+    assert(evens[2] == 6, "evens[2]");
+}
+
+fn main() { test(); }
+--- run 0
+=== p1_3_map_short_lambda
+fn test() {
+    v = [1, 2, 3];
+    r = map(v, |x| { x * 10 });
+    assert(r[0] == 10, "r[0]");
+    assert(r[1] == 20, "r[1]");
+    assert(r[2] == 30, "r[2]");
+}
+
+fn main() { test(); }
+--- run 0
+=== p1_3_reduce_short_lambda
+fn test() {
+    v = [1, 2, 3, 4, 5];
+    total = reduce(v, 0, |acc, x| { acc + x });
+    assert(total == 15, "expected 15, got {total}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p213_struct_field_basic_int
+struct Box { cb: fn(integer) -> integer }
+fn run() -> integer {
+    n = 5;
+    b = Box { cb: fn(x: integer) -> integer { x + n } };
+    b.cb(10)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 15,
+        "Test failed {test_value} != 15"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p213_struct_field_multi_int_capture
+struct Acc { add: fn(integer) -> integer }
+fn run() -> integer {
+    base = 100;
+    factor = 3;
+    a = Acc { add: fn(n: integer) -> integer { base + n * factor } };
+    a.add(7)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 121,
+        "Test failed {test_value} != 121"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p216_tuple_capture_int_first
+fn run() -> integer {
+    t = (3, 7);
+    f = fn(x: integer) -> integer { t.0 + x };
+    f(10)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 13,
+        "Test failed {test_value} != 13"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p216_tuple_capture_int_second
+fn run() -> integer {
+    t = (3, 7);
+    f = fn(x: integer) -> integer { t.1 + x };
+    f(10)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 17,
+        "Test failed {test_value} != 17"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p216_tuple_capture_three_elements
+fn run() -> integer {
+    t = (1, 2, 3);
+    f = fn(x: integer) -> integer { t.0 + t.1 + t.2 + x };
+    f(100)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 106,
+        "Test failed {test_value} != 106"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p2_r6_yield_inside_par_body_rejected
+fn gen(items: vector<integer>) -> iterator<integer> {
+    for a in items par(b = double(a), 1) {
+        yield b;
+    }
+}
+fn double(x: integer) -> integer { x * 2 }
+--- check 3
+Error: yield is not allowed inside a par(...) parallel body at p2_r6_yield_inside_par_body_rejected.loft:3:16|9
+=== p4d_fn_ref_as_struct_field
+struct Holder { f: fn(integer) -> integer }
+fn dbl(x: integer) -> integer { x + x }
+fn triple(x: integer) -> integer { x * 3 }
+fn test() {
+    h1 = Holder { f: dbl };
+    h2 = Holder { f: triple };
+    assert(h1.f(10) == 20, "h1.f(10)={h1.f(10)}");
+    assert(h2.f(10) == 30, "h2.f(10)={h2.f(10)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p4d_tuple_as_struct_field
+struct Pair { v: (integer, integer) }
+fn test() {
+    p = Pair { v: (3, 4) };
+    assert(p.v.0 == 3, "p.v.0={p.v.0}");
+    assert(p.v.1 == 4, "p.v.1={p.v.1}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p4d_tuple_field_default_init
+struct Pair { v: (text, integer) }
+fn test() {
+    p = Pair {};
+    assert(p.v.0 == "", "v.0='{p.v.0}'");
+    assert(p.v.1 == 0, "v.1={p.v.1}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p4d_tuple_field_mixed_with_text
+struct Mixed {
+    name: text,
+    coords: (integer, integer),
+    scale: float
+}
+fn test() {
+    m = Mixed { name: "origin", coords: (10, 20), scale: 1.5 };
+    assert(m.coords.0 == 10, "x={m.coords.0}");
+    assert(m.coords.1 == 20, "y={m.coords.1}");
+    assert(m.scale == 1.5, "scale={m.scale}");
+    assert(m.name == "origin", "name={m.name}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p4d_tuple_field_nested_asymmetric
+struct Triple { v: ((integer, integer, integer), (integer, integer)) }
+fn test() {
+    t = Triple { v: ((1, 2, 3), (10, 20)) };
+    a = t.v.0;
+    b = t.v.1;
+    assert(a.0 == 1 && a.1 == 2 && a.2 == 3, "a");
+    assert(b.0 == 10 && b.1 == 20, "b");
+}
+
+fn main() { test(); }
+--- run 0
+=== p4d_tuple_field_nested_homogeneous
+struct Nested { v: ((integer, integer), (integer, integer)) }
+fn test() {
+    n = Nested { v: ((1, 2), (3, 4)) };
+    inner1 = n.v.0;
+    inner2 = n.v.1;
+    assert(inner1.0 == 1, "0.0={inner1.0}");
+    assert(inner1.1 == 2, "0.1={inner1.1}");
+    assert(inner2.0 == 3, "1.0={inner2.0}");
+    assert(inner2.1 == 4, "1.1={inner2.1}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p4d_tuple_field_nested_mixed
+struct Pair { v: ((integer, text), (text, integer)) }
+fn test() {
+    p = Pair { v: ((1, "a"), ("b", 2)) };
+    i1 = p.v.0;
+    i2 = p.v.1;
+    assert(i1.0 == 1, "i1.0");
+    assert(i1.1 == "a", "i1.1={i1.1}");
+    assert(i2.0 == "b", "i2.0={i2.0}");
+    assert(i2.1 == 2, "i2.1");
+}
+
+fn main() { test(); }
+--- run 0
+=== p4d_tuple_field_text_pair
+struct A { v: (text, text) }
+fn test() {
+    a = A { v: ("hello", "world") };
+    assert(a.v.0 == "hello", "0={a.v.0}");
+    assert(a.v.1 == "world", "1={a.v.1}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p4d_tuple_field_with_fn_ref
+struct Pair { v: (fn(integer) -> integer, integer) }
+fn p_dbl(x: integer) -> integer { x + x }
+fn p_triple(x: integer) -> integer { x * 3 }
+fn test() {
+    p1 = Pair { v: (p_dbl, 21) };
+    p2 = Pair { v: (p_triple, 14) };
+    pf1 = p1.v.0;
+    pf2 = p2.v.0;
+    assert(pf1(p1.v.1) == 42, "p1.v.0(p1.v.1)={pf1(p1.v.1)}");
+    assert(pf2(p2.v.1) == 42, "p2.v.0(p2.v.1)={pf2(p2.v.1)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p4d_tuple_field_with_reference
+struct Inner { v: integer }
+struct Outer { pair: (Inner, integer) }
+fn test() {
+    o = Outer { pair: (Inner { v: 7 }, 11) };
+    inner = o.pair.0;
+    assert(inner.v == 7, "inner.v={inner.v}");
+    assert(o.pair.1 == 11, "second={o.pair.1}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p4d_tuple_field_with_vector
+struct WithVec { v: (vector<integer>, integer) }
+fn test() {
+    w = WithVec { v: ([1, 2, 3], 42) };
+    assert(w.v.0[0] == 1, "vec[0]={w.v.0[0]}");
+    assert(w.v.0[1] == 2, "vec[1]={w.v.0[1]}");
+    assert(w.v.0[2] == 3, "vec[2]={w.v.0[2]}");
+    assert(w.v.1 == 42, "second={w.v.1}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p86_lambda_capture_multi_mutation
+fn test() {
+    count = 0;
+    total = 0;
+    add = fn(x: integer) { count += 1; total += x; };
+    add(10);
+    add(20);
+    add(12);
+    assert(count == 3, "count: {count}");
+    assert(total == 42, "total: {total}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p86_lambda_capture_text_mutation
+fn test() {
+    log = "";
+    append = fn(s: text) { log += s; log += ","; };
+    append("a");
+    append("bb");
+    append("ccc");
+    assert(log == "a,bb,ccc,", "log: {log}");
+}
+
+fn main() { test(); }
+--- run 0
+=== pln40_const_contents_still_mutable
+struct Inner { f: integer }
+struct Rec { const r: Inner }
+fn test() {
+    t = Rec { r: Inner { f: 1 } };
+    t.r.f = 5;
+    assert(t.r.f == 5, "contents of a const struct field remain mutable");
+}
+
+fn main() { test(); }
+--- run 0
+=== pln40_const_field_default_and_override
+struct Cfg { const port: integer = 8080 }
+fn test() {
+    a = Cfg {};
+    b = Cfg { port: 9000 };
+    assert(a.port == 8080 && b.port == 9000, "const default when omitted, override at construction");
+}
+
+fn main() { test(); }
+--- run 0
+=== pln40_const_reassign_rejected
+struct Rec { const x: integer }
+fn test() { t = Rec { x: 1 }; t.x = 5; }
+--- check 3
+Error: cannot reassign const field 'x' of struct 'Rec' — const fields are write-once-at-construction at pln40_const_reassign_rejected.loft:2:39|31
+=== pln40_const_reassign_via_ref_rejected
+struct Rec { const x: integer }
+fn touch(t: Rec) { t.x = 9; }
+fn test() { t = Rec { x: 1 }; touch(t); }
+--- check 3
+Error: cannot reassign const field 'x' of struct 'Rec' — const fields are write-once-at-construction at pln40_const_reassign_via_ref_rejected.loft:2:28|20
+=== pln40_const_scalar_compound_rejected
+struct Rec { const n: integer }
+fn test() { r = Rec { n: 1 }; r.n += 1; }
+--- check 3
+Error: cannot reassign const field 'n' of struct 'Rec' — const fields are write-once-at-construction at pln40_const_scalar_compound_rejected.loft:2:40|31
+=== pln40_const_struct_field_accepted
+struct Cell { const c_color: integer, height: integer }
+fn test() {
+    c = Cell { c_color: 7, height: 3 };
+    assert(c.c_color == 7 && c.height == 3, "const field constructs and reads");
+}
+
+fn main() { test(); }
+--- run 0
+=== pln40_enum_variant_bound_local_copy_allowed
+enum Kx { V { const r: integer }, Other { z: integer } }
+fn test() {
+    x = V { r: 5 };
+    if x is V { r } { n = r; n += 4; assert(n == 9 && r == 5, "a copy of a const variant field is mutable"); }
+}
+
+fn main() { test(); }
+--- run 0
+=== pln40_enum_variant_const_compound_rejected
+enum Kx { V { const n: integer }, Other { z: integer } }
+fn test() { x = V { n: 1 }; if x is V { _g = 0; x.n += 1; } }
+--- check 3
+Error: cannot reassign const field 'n' of variant 'V' — const fields are write-once-at-construction at pln40_enum_variant_const_compound_rejected.loft:2:58|49
+=== pln40_enum_variant_const_reassign_rejected
+enum Kx { V { const r: integer }, Other { z: integer } }
+fn test() { x = V { r: 1 }; if x is V { _g = 0; x.r = 5; } }
+--- check 3
+Error: cannot reassign const field 'r' of variant 'V' — const fields are write-once-at-construction at pln40_enum_variant_const_reassign_rejected.loft:2:57|49
+=== pln40_enum_variant_vc_append_rejected
+enum Kx { V { v: const vector<integer> }, Other { z: integer } }
+fn test() { x = V { v: [1] }; if x is V { _g = 0; x.v += [2]; } }
+--- check 3
+Error: cannot mutate value-const field 'v' of variant 'V' — its value is read-only (rebind with '=' to re-point, or drop 'const') at pln40_enum_variant_vc_append_rejected.loft:2:62|51
+=== pln40_enum_variant_vc_element_rejected
+enum Kx { V { v: const vector<integer> }, Other { z: integer } }
+fn test() { x = V { v: [1] }; if x is V { _g = 0; x.v[0] = 9; } }
+--- check 3
+Error: Cannot modify value-const field 'V.v'; its value is read-only at pln40_enum_variant_vc_element_rejected.loft:2:62|51
+=== pln40_vc_append_rejected
+struct Rec { v: const vector<integer> }
+fn test() { r = Rec { v: [1] }; r.v += [2]; }
+--- check 3
+Error: cannot mutate value-const field 'v' of struct 'Rec' — its value is read-only (rebind with '=' to re-point, or drop 'const') at pln40_vc_append_rejected.loft:2:44|33
+=== pln40_vc_element_rejected
+struct Rec { v: const vector<integer> }
+fn test() { r = Rec { v: [1] }; r.v[0] = 9; }
+--- check 3
+Error: Cannot modify value-const field 'Rec.v'; its value is read-only at pln40_vc_element_rejected.loft:2:44|33
+=== pln40_vc_fully_frozen_append_rejected
+struct Fz { const v: const vector<integer> }
+fn test() { f = Fz { v: [1] }; f.v += [2]; }
+--- check 3
+Error: cannot mutate value-const field 'v' of struct 'Fz' — its value is read-only (rebind with '=' to re-point, or drop 'const') at pln40_vc_fully_frozen_append_rejected.loft:2:43|32
+=== pln40_vc_nested_rejected
+struct Inner { x: integer }
+struct Rec { r: const Inner }
+fn test() { t = Rec { r: Inner { x: 1 } }; t.r.x = 9; }
+--- check 3
+Error: Cannot modify value-const field 'Rec.r'; its value is read-only at pln40_vc_nested_rejected.loft:3:54|44
+=== pln40_vc_rebind_allowed
+struct Rec { v: const vector<integer> }
+fn test() {
+    r = Rec { v: [1] };
+    r.v = [2, 3];
+    assert(len(r.v) == 2, "a value-const field may be rebound, re-pointing the slot");
+}
+
+fn main() { test(); }
+--- run 0
+=== pln40_vc_scalar_rejected
+struct Rec { c: const integer }
+fn test() { r = Rec { c: 1 }; r.c = 9; }
+--- check 3
+Error: cannot mutate value-const field 'c' of struct 'Rec' — its value is read-only (rebind with '=' to re-point, or drop 'const') at pln40_vc_scalar_rejected.loft:2:39|31
+=== s11_bare_fn_ref
+fn double(x: integer) -> integer { x * 2 }
+fn apply(f: fn(integer) -> integer, x: integer) -> integer { f(x) }
+fn test() {
+    assert(apply(double, 7) == 14, "bare fn ref");
+}
+
+fn main() { test(); }
+--- run 0
+=== s11_bare_fn_ref_map
+fn triple(x: integer) -> integer { x * 3 }
+fn test() {
+    v = [1, 2, 3];
+    r = map(v, triple);
+    assert(r[0] == 3);
+    assert(r[1] == 6);
+}
+
+fn main() { test(); }
+--- run 0
+=== s8_hash_value_struct_key_field_accepted
+struct Item { key: text, value: integer }
+struct Container { data: hash<Item[key]> }
+fn test() { }
+
+fn main() { test(); }
+--- run 0
+=== s9_char_plus_char
+fn test() {
+    c = 'h';
+    d = 'i';
+    r = c + d;
+    assert(r == "hi", "expected 'hi' got '{r}'");
+}
+
+fn main() { test(); }
+--- run 0
+=== s9_text_index_plus_text_index
+fn test() {
+    a = "hello";
+    r = a[0] + a[1];
+    assert(r == "he");
+}
+
+fn main() { test(); }
+--- run 0

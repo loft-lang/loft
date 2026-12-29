@@ -176,8 +176,16 @@ pub fn strip_compact_code(s: text) -> text {
 // A diagnostic at a place with its stable kebab-case `code`: the code is its frozen identity,
 // and the prose beside it may change (`@PLN102` E1).  A warning or an advice that does not
 // reach the author is dropped, and `last_dropped` says so.
+// Is this refusal already given of this very place?  Two walks that reach one fault say it once.
+fn said_already(d: Diagnostics, lvl: integer, msg: text, target_file: text, ln: integer, cl: integer) -> boolean {
+  for e in d.entries {
+    if e.line == ln && e.col == cl && e.level == lvl && e.message == msg && e.file == target_file { return true; }
+  }
+  false
+}
+
 pub fn add_at_coded(d: Diagnostics, lvl: integer, code: text, msg: text, target_file: text, ln: integer, cl: integer) {
-  drop_it = (lvl == DG_ADVICE || lvl == DG_WARNING) && !reaches_author(d, target_file);
+  drop_it = if lvl == DG_ADVICE || lvl == DG_WARNING { !reaches_author(d, target_file) } else { said_already(d, lvl, msg, target_file, ln, cl) };
   d.last_dropped = drop_it;
   if drop_it {
     return;

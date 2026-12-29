@@ -9,6 +9,7 @@
 // Part of the parser (`@I58`) and of the sandbox policy and its enforcement (`@I82`).
 
 use ir;
+use component_rows;
 use sandbox_policy;
 use sandbox_policy::*;
 use syntax;
@@ -17,6 +18,7 @@ use el_ir;
 use el_types;
 use el_length;
 use el_dispatch;
+use file_name;
 use diagnostics;
 use sandbox_total;
 use upgrade_names;
@@ -250,26 +252,15 @@ fn display_def_name(nm: text) -> text {
   nm
 }
 
+// The library a definition belongs to, which `allow_libs` admits whole: its file without the number a
+// file of the standard library begins with (`01_code` is `code`).  An operator that asks for no
+// capability is the language itself, whichever of those files declares it.
 fn def_lib_name(e: el::El, b: ir::Bundle, d_nr: integer) -> text {
   def = b.data.definitions[d_nr]!;
-  if def.source == el::STD_SOURCE {
-    fp = def.position.file;
-    if fp.ends_with("02_files.loft") || fp.find("02_files") != null {
-      return "files";
-    }
-    if fp.ends_with("03_text.loft") || fp.find("03_text") != null {
-      return "text";
-    }
-    if fp.ends_with("01_code.loft") || fp.find("01_code") != null {
-      return "code";
-    }
-    return "std";
-  }
-  if def.source == el::MAIN_SOURCE {
-    return "main";
-  }
-  lbl = el::source_label(e, def.source);
-  if lbl != "" { lbl } else { "lib" }
+  if def.source == el::STD_SOURCE && def.cap == "" && def.name.starts_with("Op") { return "code"; }
+  stem = file_name::file_stem(if def.position.file != "" { def.position.file } else { e.file });
+  numbered = stem.find("_") ?? 0;
+  if numbered > 0 && len([for c in stem[..numbered] if c < '0' || c > '9' { 1 }]) == 0 { stem[numbered + 1..] } else { stem }
 }
 
 fn cap_of_def(b: ir::Bundle, d_nr: integer, cap_info: SyntaxCapInfo) -> text {
@@ -918,6 +909,18 @@ fn check_reached_symbol(
       return;
     }
     msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a `#c` binding to the C symbol `{sym.c_symbol}` — native code is not permitted (`native_ffi = false`).\n  fix: add its library `{lib}` to `allow_libs` (you vet the C library it binds), or set `native_ffi = true` for this profile.\n  note: a `#cap` grant cannot admit this — a capability says what data the script may touch, and a C call runs machine code loft cannot inspect.";
+    if !errors.contains(msg) {
+      errors += [msg];
+    }
+    return;
+  }
+  // A function of a component is machine code too.
+  part = component_rows::row_of(b, sym_nr);
+  if part >= 0 {
+    if has_prof && prof.native_ffi {
+      return;
+    }
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a native FFI bridge from loft's component `{b.c_libraries[part]!.name}` — native code is not permitted (`native_ffi = false`).\n  fix: add its library `{lib}` to `allow_libs` (you vet its native code), or set `native_ffi = true` for this profile.";
     if !errors.contains(msg) {
       errors += [msg];
     }

@@ -15,6 +15,8 @@ use component_rows;
 use opt_names;
 use crt;
 use lil_shim;
+use lil_host;
+use lil_manifest;
 use lil_tls;
 
 STAMP = ".loft-ffi-abi";
@@ -71,9 +73,35 @@ pub fn missing(name: text) -> text {
 // Fill in the row at `at` of the program's C libraries: the library that serves it, or why none does.
 pub fn resolve(b: ir::Bundle, at: integer) {
   name = b.c_libraries[at]!.name;
+  libs = lil_manifest::read(file("{b.c_libraries[at]!.pkg_dir}/loft.toml").content() ?? "").component_libs;
+  lost = absent_of(libs, lil_shim::host());
+  if lost != "" {
+    b.c_libraries[at].shipped = "";
+    b.c_libraries[at].variants = needs(name, lost);
+    return;
+  }
   found = path(name);
   b.c_libraries[at].shipped = found;
   b.c_libraries[at].variants = if found == "" { missing(name) } else { "" };
+}
+
+// The system a library is spelled for, as `lil_shim::host` names it; "" where the name does not tell.
+fn spelled_for(lib: text) -> text {
+  if lib.contains(".so") { "Linux" } else if lib.ends_with(".dylib") { "Darwin" } else if lib.ends_with(".dll") { "Windows" } else { "" }
+}
+
+/// The first of `libs` that system `host` should have and has not, "" for none.  A library spelled for
+/// another system is not asked for: a package lists those of every system it runs on.
+pub fn absent_of(libs: const vector<text>, host: text) -> text {
+  for l in libs {
+    whose = spelled_for(l);
+    if (whose == "" || whose == host) && !crt::loads(l) { return l; }
+  }
+  ""
+}
+
+fn needs(name: text, lib: text) -> text {
+  "loft's component `{name}` needs the system library `{lib}`, which is not installed on this {lil_shim::host()} ({lil_host::host_triple()}): install it with your OS package manager"
 }
 
 // Give the interpreter the C of program `b` (`lil_shim::load`) and the components its packages name.
