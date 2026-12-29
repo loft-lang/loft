@@ -1204,6 +1204,11 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         // (The member of a call's answer, `mk(k).ys`: copied before this frame frees the record, an
         // absent one as absent, as `return mk(k).ys;` is.)
         if nrow >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_slot::slot_call_def(e, ptl) >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
+          // (The answer is the caller's buffer, which the caller releases: the result says so.)
+          mbret = el::def(e, d).returned[0];
+          if ba >= 0 && !el_types::deps(mbret).contains(ba) {
+            e.b.data.definitions[d].returned = [el_types::with_deps(mbret, el_types::deps(mbret) + [ba])];
+          }
           mbuf = ir::NdVar { n: rb };
           ob.operators[-1] = el_ir::respan(ob.operators[-1], ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [mbuf, ptl, ir::NdInt { n: nrow }]), mbuf] });
           ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
