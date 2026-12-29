@@ -2,11 +2,10 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-Merge `tuxedo-merger` before you go on: it holds your last offer (#3348, #3350 to #3352, #3398, the receipts), and its cells are in the language suite.  `src/parser/definitions.rs` and `selfhost/src/el_dispatch.loft` now ask both `made` and the name whether the compiler wrote a function.
+Merge `tuxedo-merger` before you go on: it holds your cure of #3111, and its seven cells are in the language suite, the two that replace a file included.  Three quick checks were red on that offer and are repaired there; run them before you offer: `scripts/ir_walker_audit.py optional --check-ratchet` (a shape test asks `.base()`), `scripts/o_proxy_check.py` (an empty owner list says which fact it reads) and `scripts/join.py quality-rows --check`.
 
 | Order | Work | Done when |
 |---|---|---|
-| 1 | **#3111**, one of the five oldest issues: in a generic, a value a call hands back or a tuple's member is not copied.  Offer it by itself as soon as it is right on both halves; the rows below wait for it | the cells pass on both halves, with the leak check on |
 | 4 | **#3385, decided by the owner** (P7-Q5, P7-Q6): every `match` has an arm for each value or a catch-all: a boolean, a tuple, and one number or text too.  A variable takes what its position can still have | as the issue says; `(M-Total)` and the two rows of p7-questions changed |
 | 5 | **#3400**: `if d is Dot { d }` as the filter of a comprehension stops the compiler.  A message that says the braces after `is Dot` name fields is enough | as the issue says |
 | 6 | **#3404**: a field behind `v is V && p && ...` is warned about as unchecked; the warning gates, so a right program is refused | as the issue says |
