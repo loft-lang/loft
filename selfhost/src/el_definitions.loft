@@ -1312,12 +1312,16 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           // (`named_a_forward_reference`: a default calling a function declared below is hoisted
           // on the first pass, taking every earlier parameter of a known type.)
           forward_call = e.first_pass && el_def_fields::calls_undeclared(e, init!, [for fa in arguments { fa.name }]);
+          earlier_names = [for fa in arguments { fa.name }];
+          if el_def_fields::coalesces_parameters(e, init!, earlier_names) {
+            heap_default = false;
+          }
           // (`minted_default_nr`: a later pass follows the first pass's decision, and a default
           // inside a method may be a method too, made under the key `fn_key` gives it.)
           dflt_key = if len(arguments) > 0 { fn_key(e, dflt_nm, [arguments[0]]) } else { "" };
           minted = !el::declares(e) && (el::made_nr(e, "n_{dflt_nm}") >= 0 || (dflt_key != "" && el::made_nr(e, dflt_key) >= 0));
           // (A lambda's value is its definition, which every call site replays as it is.)
-          param_hoist = !(e.p.nodes[init!] is SLambda) && !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!) || el_def_fields::reads_field(e, init!) || el_def_fields::reads_tuple_member(e, init!) || el_def_fields::calls_parameter(e, init!, [for fa in arguments { fa.name }]) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
+          param_hoist = !(e.p.nodes[init!] is SLambda) && !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!, params: earlier_names) || el_def_fields::reads_field(e, init!) || el_def_fields::reads_tuple_member(e, init!) || el_def_fields::calls_parameter(e, init!, [for fa in arguments { fa.name }]) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
           d = if empty_amp { ir::NdVar { n: len(arguments) } } else if tp != null && !amp && !starts_with(name, "__") && param_hoist && can_hoist {
             if tuple_hoist && !el_ex_closure::holds_lambda(e, init!) && !(e.p.nodes[init!] is SBlock) {
               pvars = el_vars::new_vars(name, e.file);
@@ -1370,7 +1374,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             }
             // `@FR-F-Order` — the body sweep reads a signature the header sweep declared: the
             // default it minted is a call of that function, whose body is read already.
-            if e.header_sweep == 2 && md >= 0 { ir::NdCall { def_nr: md, args: call_args } } else { el_def_fields::hoisted_default(e, dflt_nm, tp!, init!, pre_args: used_args, call_args: call_args) }
+            if e.header_sweep == 2 && md >= 0 {
+              el_def_fields::read_in_place_lambdas(e, init!, arguments);
+              ir::NdCall { def_nr: md, args: call_args }
+            } else { el_def_fields::hoisted_default(e, dflt_nm, tp!, init!, pre_args: used_args, call_args: call_args, earlier: arguments) }
           } else {
             el_def_fields::param_default(e, init!, t!, arguments, fn_nm: name)
           };

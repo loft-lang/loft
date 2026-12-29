@@ -434,26 +434,16 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     return -1;
   }
   d = signature_instance(e, g, fb, nm);
-  for vt in b!.types {
-    bt = el_types::list_element(e, vt);
-    if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
-      continue;
-    }
-    // (`S?` of a struct that links to itself is stored as its record's number: `child_rec<S>`.)
-    blw = el_schema::link_word_row(e, el_types::without_deps(bt));
-    btd = el_ex_substitute::type_def_nr(e, el_types::without_deps(el_types::base(bt)));
-    if blw >= 0 {
-      _ = el_schema::vector_type(e, blw);
-    } else if btd >= 0 {
-      _ = el_schema::vector_type(e, el::def(e, btd).known_type);
-    }
-  }
   if !has_body(e, g) {
+    bound_rows(e, b!.types);
     // (Rust fills it from the first pass's body until then, which asks the bound types' rows here.)
     binding_rows(e, g, fb.vars, fb.types);
     e.stale += [el::StaleInstance { d: d, g: g, holders: fb.vars, bounds: fb.types }];
   } else if !fill_all(e, d, g, fb.vars, fb.types) {
     return -1;
+  } else {
+    // (After the body: the wrapper of a list the body builds lies before the list's own row.)
+    bound_rows(e, b!.types);
   }
   d
 }
@@ -730,6 +720,24 @@ fn fn_result_boxes(e: el::El, t: ir::TypeT) -> boolean {
       _ => false
     },
     _ => false
+  }
+}
+
+// The `vector<…>` row of each type an instance is bound to.
+fn bound_rows(e: el::El, types: vector<ir::TypeT>) {
+  for vt in types {
+    bt = el_types::list_element(e, vt);
+    if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
+      continue;
+    }
+    // (`S?` of a struct that links to itself is stored as its record's number: `child_rec<S>`.)
+    blw = el_schema::link_word_row(e, el_types::without_deps(bt));
+    btd = el_ex_substitute::type_def_nr(e, el_types::without_deps(el_types::base(bt)));
+    if blw >= 0 {
+      _ = el_schema::vector_type(e, blw);
+    } else if btd >= 0 {
+      _ = el_schema::vector_type(e, el::def(e, btd).known_type);
+    }
   }
 }
 
