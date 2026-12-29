@@ -856,7 +856,8 @@ fn passes_variant(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
     SCall { args } => {
       for a in args {
-        vn = match e.p.nodes[a] { SName { name } => name, _ => "" };
+        an = match e.p.nodes[a] { SArg { e: named } => named ?? a, _ => a };
+        vn = match e.p.nodes[an] { SName { name } => name, _ => "" };
         // (A constant, or a variant of an enum without fields, is a number and stays in place.)
         if (vn[0] ?? ' ').is_uppercase() && len([for d in e.b.data.definitions if d.name == vn && (d.def_type == el::DT_CONSTANT || (d.def_type == el::DT_ENUM_VALUE && d.parent >= 0 && el_types::struct_enum_def(el::def(e, d.parent).returned[0] ?? ir::TyVoid) < 0)) { 1 }]) == 0 {
           return true;

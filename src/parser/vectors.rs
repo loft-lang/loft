@@ -6502,6 +6502,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     is_field,
                     &res.iter().collect::<Vec<_>>(),
                 )
+                || self.unstaged_part_gives_holder(
+                    val,
+                    is_field,
+                    &in_t,
+                    &res.iter().collect::<Vec<_>>(),
+                )
                 || (named_elsewhere && !self.stage_before_elements))
         {
             self.stage_before_elements = false;
@@ -7708,6 +7714,43 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         })
     }
 
+    /// `@FR-E-Asgn-Compound` — does a part of a literal built for the field `dest` give the
+    /// field's holder to a call (`t.rs += [R { n: held(t) }]`) where the parts cannot all be
+    /// evaluated ahead of the build?  The callee reads the field itself, `const` or not, so no
+    /// copy of the field stands in for it: the literal is built in a buffer of its own.
+    fn unstaged_part_gives_holder(
+        &self,
+        dest: &Value,
+        is_field: bool,
+        in_t: &Type,
+        parts: &[&Value],
+    ) -> bool {
+        if !is_field || crate::data::is_scalar(in_t) || matches!(in_t.base(), Type::Text(_)) {
+            return false;
+        }
+        let Some(place) = self.field_place(dest) else {
+            return false;
+        };
+        let gives = |p: &Value| p.any_node(&mut |n| self.gives_holder_to_a_call(n, &place));
+        let names =
+            |p: &Value| p.any_node(&mut |n| self.field_place(n).is_some_and(|q| q == place));
+        parts.iter().any(|p| gives(p))
+            && parts
+                .iter()
+                .any(|p| !self.stages_as_a_call(p, in_t) && (gives(p) || names(p)))
+    }
+
+    /// Is `part`, an element of type `in_t`, a call whose answer a temp can hold ahead of the
+    /// build ([`Self::stage_literal_parts`])?
+    fn stages_as_a_call(&self, part: &Value, in_t: &Type) -> bool {
+        matches!(part.unspan(), Value::Call(_, _))
+            && match in_t.base() {
+                Type::Vector(_, _) => self.call_retbuf(part).is_some(),
+                Type::Reference(_, _) | Type::Enum(_, true, _) => true,
+                _ => false,
+            }
+    }
+
     /// `@FR-E-Asgn-Compound` — may a call in `parts` change the collection `dest` through a name
     /// this function does not see: the caller's closure behind a function value, or another
     /// argument that holds the same collection?  An element made in its place before such a call
@@ -7932,27 +7975,25 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
                 None => names.iter().any(|v| Self::mentions_var(n, *v)),
             };
-            let user_call = |p: &Value| matches!(p.unspan(), Value::Call(_, _));
             let writes = {
                 let ro: Vec<&Value> = parts.iter().map(|p| &**p).collect();
                 self.literal_part_may_write_destination(vec, dest, is_field, &ro)
             };
             // Every record or vector part that names the destination must be a call for the
             // staging to carry it; any other shape keeps the snapshot.
-            let vector_elem = matches!(in_t.base(), Type::Vector(_, _));
             let stageable = scalar_elem
                 || parts.iter().all(|p| {
-                    (user_call(p) && (!vector_elem || self.call_retbuf(p).is_some()))
-                        || !p.any_node(&mut |n| names_dest(self, n))
+                    self.stages_as_a_call(p, in_t) || !p.any_node(&mut |n| names_dest(self, n))
                 });
             // A RECORD part that is a call naming the destination is staged whether or not
             // the call may write it: the snapshot cannot carry a read made inside the callee
             // through a place prefix, and the temps a call's arguments are lifted into outlive
             // a snapshot the scope pass releases at the build (loft#2335).
             let record_call_reads = record_elem
-                && parts
-                    .iter()
-                    .any(|p| user_call(p) && p.any_node(&mut |n| names_dest(self, n)));
+                && parts.iter().any(|p| {
+                    matches!(p.unspan(), Value::Call(_, _))
+                        && p.any_node(&mut |n| names_dest(self, n))
+                });
             // Any element type: a read through a place prefix is the callee's, so only an
             // evaluation before the build sees what the destination held.
             let prefix_reads = parts

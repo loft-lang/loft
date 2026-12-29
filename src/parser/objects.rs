@@ -8455,6 +8455,19 @@ impl Parser {
         self.bind_instance_code(code, d)
     }
 
+    /// The stored default of field `a` of `d`, bound to `d`: an instance reads its TEMPLATE's, as
+    /// [`Parser::field_check`] does, since what it calls may be declared below the struct.
+    pub(crate) fn field_default_code(&mut self, d: u32, a: usize) -> Value {
+        let template = self.data.def(d).instance_of;
+        let owner = if template != u32::MAX && a < self.data.def(template).attributes().len() {
+            template
+        } else {
+            d
+        };
+        let code = self.data.attr_value(owner, a);
+        self.bind_instance_code(code, d)
+    }
+
     /// The message of that check, read where [`Parser::field_check`] reads the check.
     pub(crate) fn field_check_message(&self, d: u32, a: usize) -> Value {
         let template = self.data.def(d).instance_of;
@@ -10602,8 +10615,7 @@ impl Parser {
             // OpDatabase/set_default_value.  The Reference-recursion / to_default paths
             // below would write inner-struct field defaults over the inline enum bytes
             // and corrupt the record; "absent" is exactly discriminant 0, so skip it.
-            let default = self.data.attr_value(td_nr, aid);
-            let mut default = self.bind_instance_code(default, td_nr);
+            let mut default = self.field_default_code(td_nr, aid);
             let tagged = match tp.base() {
                 Type::Enum(e, true, _) if self.data.def(*e).name.starts_with("__nullable<") => {
                     Some(*e)

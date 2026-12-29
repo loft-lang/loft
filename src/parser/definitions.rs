@@ -9738,6 +9738,7 @@ impl Parser {
         let loops_before = self.vars.loops_opened();
         let said = self.lexer.diagnostics().mark();
         let null_literal = self.lexer.peek_token("null");
+        let block = self.lexer.peek_token("{");
         let start = *self.lexer.pos();
         let dflt_fn = format!("__dflt_{}_{a_name}", self.data.def(d_nr).name());
         // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
@@ -9767,14 +9768,7 @@ impl Parser {
                 self.record_default_sources(d_nr, a_name);
                 // One function serves every instance, and each lays its fields out for itself.
                 if self.init_reads_record && self.data.def_type(d_nr) == DefType::TypeTemplate {
-                    self.lexer.pos_diagnostic(
-                        Level::Error,
-                        &start,
-                        &format!(
-                            "in a generic struct the default of `{a_name}` cannot build a value \
-                             from `$` — give `{a_name}` where the struct is made"
-                        ),
-                    );
+                    self.refuse_open_record_default(a_name, &start);
                 }
                 return true;
             }
@@ -9881,14 +9875,23 @@ impl Parser {
         // variable no frame allocated; and a callee whose body grew a hidden parameter after
         // the declaring walk read the default made a later reading want a function nobody
         // minted, which left the struct unread from the call on (`@FR-F-Order`).
+        let builds = loops
+            || built_nothing
+            || self.lexer.diagnostics().mark() != said
+            || !default_replayable_in_place(value, site)
+            || self.calls_an_unread_text_body(value);
+        // One function would serve every instance of a generic struct, and each lays its fields
+        // out for itself: what reads the record is read where the instance is made, or refused.
+        if self.init_reads_record && self.data.def_type(d_nr) == DefType::TypeTemplate {
+            // (A mistake in the default says so itself; a block's locals have no place here.)
+            if builds && !self.first_pass && (block || self.lexer.diagnostics().mark() == said) {
+                self.lexer.rewind_diagnostics(said);
+                self.refuse_open_record_default(a_name, &start);
+            }
+            return true;
+        }
         let mint = if self.declares() {
-            checked_narrow
-                || calls_below
-                || loops
-                || built_nothing
-                || self.lexer.diagnostics().mark() != said
-                || !default_replayable_in_place(value, site)
-                || self.calls_an_unread_text_body(value)
+            checked_narrow || calls_below || builds
         } else {
             self.minted_default_nr(&dflt_fn, params) != u32::MAX
         };
@@ -9928,6 +9931,20 @@ impl Parser {
         }
         true
     }
+
+    /// `@FR-F-Default-Field` — the default of a generic struct's field reads `$` and builds a
+    /// value: the function it would become has no layout to read, each instance has its own.
+    fn refuse_open_record_default(&mut self, a_name: &str, start: &Position) {
+        self.lexer.pos_diagnostic(
+            Level::Error,
+            start,
+            &format!(
+                "in a generic struct the default of `{a_name}` cannot build a value from `$` — \
+                 give `{a_name}` where the struct is made"
+            ),
+        );
+    }
+
     pub(crate) fn parse_field_default(
         &mut self,
         value: &mut Value,
@@ -10902,8 +10919,7 @@ impl Parser {
         let a_type = self.data.def(d_nr).attributes()[a_nr].typedef.clone();
         // An instance of a generic struct reads its own fields where its template's default
         // reads the template's (`Parser::TV_FIELD`), as a construction site's default does.
-        let default = self.data.def(d_nr).attributes()[a_nr].value.clone();
-        let mut default = self.bind_instance_code(default, d_nr);
+        let mut default = self.field_default_code(d_nr, a_nr);
         // The two shapes `object_init` treats apart, treated the same: a struct-enum unit
         // variant builds in a work-ref of its own, every other default reads `$` as the record.
         if let Some(own) = Self::variant_default_ref(&default) {
