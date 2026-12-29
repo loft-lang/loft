@@ -265,3 +265,8 @@ on the paths that leave `f` as it was (`src/scopes/replaced_builds.rs`).  Both t
 releases what it answered.  Guards:
 `L-CapOwn/2929y-a-closure-a-call-replaces-on-some-paths-is-the-names-on-the-others.loft`,
 `H-Drop/2929b-the-hook-of-what-a-replaced-closure-captured-runs-once.loft`.
+
+**`LOFT_NO_PASS_END_VIEW_RESET=1`** (`@FR-L-CapOwn`, `@FR-H-FreeTwice`, the scope pass, BOTH backends) leaves a loop
+pass's view of a closure pointing at the record that pass released (`closure_keep_pass_end`, `src/scopes/closure_keep.rs`).
+A closure kept from an earlier pass and replaced after the loop is then held against that released record.  Guard:
+`L-CapOwn/3371c-a-closure-kept-from-an-earlier-pass-may-be-replaced-after-the-loop.loft`.

@@ -2440,6 +2440,10 @@ the table of 20,000, and every walk over it read that whole table.  The next row
 again at the size of what is left, and `store_reclaim` can then return the memory.  A hash whose rows come and
 go keeps its size, where its table used to double each time it filled up with removed rows (#3116).
 
+**A closure kept from an earlier pass of a loop can be replaced after the loop.**  With `if i == 0 { s = f; }`
+in a loop whose closures share a struct, writing another closure to `s` afterwards could stop the program ("a
+store was freed twice").
+
 ## 2026-12
 
 ### May need a change in your setup
