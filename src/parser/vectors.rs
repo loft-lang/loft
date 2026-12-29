@@ -2553,6 +2553,7 @@ that variable, field or element by its own name"
         self.reject_written_link_captures(d_nr);
         self.reject_rebound_heap_parameter_captures(d_nr);
         self.relay_nested_captures(&captured);
+        self.note_captured_vars(d_nr, &captured);
 
         self.data.def_used(d_nr);
 
@@ -3110,6 +3111,7 @@ that variable, field or element by its own name"
         self.reject_written_link_captures(d_nr);
         self.reject_rebound_heap_parameter_captures(d_nr);
         self.relay_nested_captures(&captured);
+        self.note_captured_vars(d_nr, &captured);
 
         self.data.def_used(d_nr);
 

@@ -719,7 +719,13 @@ impl Parser {
     /// ended binding's, and pass 2's first bind of the ended binding then met it as a type
     /// change (`if c { b = later_r(); return b.a } b = earlier_v();`).  Pass 2 splits wherever
     /// pass 1 did, so the split is the statement's on both passes.
+    ///
+    /// Where a closure captured the ended binding, a new variable at any type (loft#3017): the
+    /// closure holds that variable's value, its cell or its store, and none of the new binding's.
     pub(crate) fn rebind_split_unforced(&self, old: u16, tp: &Type) -> bool {
+        if self.first_pass && self.captured_vars.contains(&(self.context, old)) {
+            return true;
+        }
         if tp.is_unknown() || self.vars.is_declared(old) {
             return false;
         }
@@ -730,6 +736,25 @@ impl Parser {
             &self.rebind_names(old).1,
             self.vars.name_kind(old),
         )) != u16::MAX
+    }
+
+    /// The variables of this body the lambda just parsed captured, for
+    /// [`Self::rebind_split_unforced`].
+    pub(crate) fn note_captured_vars(&mut self, lambda: u32, captured: &[(String, Type)]) {
+        if !self.first_pass {
+            return;
+        }
+        for (name, _) in captured {
+            let v = self.vars.var(crate::variables::VarName::written(name));
+            if v != u16::MAX {
+                self.captured_vars.insert((self.context, v));
+                let own = self.vars.name(v);
+                if own != name {
+                    self.captured_own
+                        .insert((lambda, name.clone()), own.to_string());
+                }
+            }
+        }
     }
 
     /// `@FR-B-Scope`, loft#2913 — the per-loop twin of [`Self::rebind_split_unforced`]: a

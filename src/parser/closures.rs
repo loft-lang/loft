@@ -1318,6 +1318,28 @@ impl Parser {
                     continue;
                 }
             }
+            // A variable that shares its spelling with an earlier one has a slot by its own name
+            // (`@FR-B-Scope`, loft#3017), which `scopes::local_slot` asks first.
+            if beside.is_none()
+                && let Some(own) = self.captured_own.get(&(lambda, name.clone())).cloned()
+            {
+                self.capture_alias
+                    .insert((lambda, name.clone()), own.clone());
+                if self.data.attr(into, &own) == usize::MAX {
+                    self.union_slot_frames.insert((into, own.clone()), frame);
+                    let at = self.data.add_attribute(&mut self.lexer, into, &own, tp);
+                    self.data.definitions[into as usize].attributes[at].value_const = value_const;
+                    if let Some(shared) = self
+                        .data
+                        .closure_shared_vectors
+                        .get(&(from, name.clone()))
+                        .cloned()
+                    {
+                        self.data.closure_shared_vectors.insert((into, own), shared);
+                    }
+                }
+                continue;
+            }
             let at = self.data.attr(into, &name);
             let other_frame = at != usize::MAX
                 && crate::keys::frame_capture_slots()
