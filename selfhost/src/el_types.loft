@@ -3320,3 +3320,12 @@ pub fn variant_parent(e: el::El, t: ir::TypeT) -> integer {
     _ => -1
   }
 }
+
+// port: lists_answered_whole
+// `@FR-F-Ret` — does an instance answering a `ret` copy the part of an argument it answers?  A
+// list's bind takes the store it is handed, so a borrowed one would be the caller's own list under
+// a second name; a record's bind copies a borrowed answer.
+// `LOFT_NO_LIST_PART_ANSWER_COPY=1` publishes the borrow.
+pub fn lists_answered_whole(ret: ir::TypeT) -> boolean {
+  (base(ret) is TyVector) && env_variable("LOFT_NO_LIST_PART_ANSWER_COPY") == null
+}

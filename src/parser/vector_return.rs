@@ -98,7 +98,8 @@ impl Parser {
                     && !self.vars.is_argument(*o)
                     && (self.var_views_local(*o)
                         || self.var_defined_by_projection(body, *o)
-                        || self.call_bound_view_of_argument(body, *o))
+                        || self.call_bound_view_of_argument(body, *o)
+                        || self.views_an_argument_list(*o))
                     && matches!(self.vars.tp(*o).ret_promo_base(), Type::Vector(_, _)) =>
             {
                 Some(vec![*o])
@@ -132,6 +133,17 @@ impl Parser {
         matches!(self.vars.tp(o).ret_promo_base(), Type::Vector(_, d) if d.iter().any(|&a| {
             self.vars.is_argument(a) && attrs.get(a as usize).is_some_and(|at| !at.hidden)
         })) && body.iter().any(|s| any_call_def(s, o))
+    }
+
+    /// `@FR-F-Ret` — does the local `o` name a list that lies in what the caller passed (`w = p[0]!`,
+    /// `w = if c { p[0]! } else { … }`)?  Answered, it is copied out, as the tail `w` is.
+    /// `LOFT_NO_LIST_PART_ANSWER_COPY=1` hands up the caller's own list.
+    fn views_an_argument_list(&self, o: u16) -> bool {
+        let attrs = self.data.def(self.context).attributes();
+        Self::lists_answered_whole(self.vars.tp(o))
+            && self.vars.tp(o).depend().iter().any(|&a| {
+                self.vars.is_argument(a) && attrs.get(a as usize).is_some_and(|at| !at.hidden)
+            })
     }
 
     /// #448 — is the fn's `returned` type already classified to deliver into the

@@ -750,7 +750,10 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
 // `owned`, which is what it answers: every exit hands up the one store the instance made.
 pub fn fill_return_copy(e: el::El, vars: el_vars::Vars, body: ir::Block, owned: ir::TypeT, yielded: vector<integer>, views: boolean) -> ir::Block {
   bl = body;
-  copy = el_vars::create_unique(vars, "__ret_copy", owned);
+  // (A list's copy is bare: `OpReplaceVector` writes into a store the copy has, absent included, and
+  // a `τ?` local starts without one.)
+  filled = if el_types::base(owned) is TyVector { el_types::base(owned) } else { owned };
+  copy = el_vars::create_unique(vars, "__ret_copy", filled);
   el_vars::set_defined(vars, copy);
   rec = match el_types::base(owned) { TyVector { inner } => el_ex_vector::append_row(e, inner), _ => -1 };
   ops: vector<ir::Node> = [for o0 in bl.operators { o0 }];
@@ -758,10 +761,8 @@ pub fn fill_return_copy(e: el::El, vars: el_vars::Vars, body: ir::Block, owned: 
     ops = copy_pass(e, vars, ops, p, yielded, copy, rec, false, owned);
   }
   ops = copy_pass(e, vars, ops, -1, yielded, copy, rec, true, owned);
-  if views {
-    n = len(ops);
-    ops = [for vo in ops { el_ex_generic::copy_returned_views_into(e, vars, vo, copy, owned, rec, vo#index + 1 == n) }];
-  }
+  n = len(ops);
+  ops = [for vo in ops { el_ex_generic::copy_returned_views_into(e, vars, vo, copy, filled, rec, views, vo#index + 1 == n) }];
   bl.operators = [el_ir::v_set(copy, ir::NdNull)] + ops;
   bl.result = [owned];
   bl
@@ -785,12 +786,32 @@ fn locals_returned_from_another_store(e: el::El, vars: el_vars::Vars, ops: vecto
           deps += [dp];
         }
       }
-      if len(stores) > 0 && !same_set(stores, deps) {
+      if (len(stores) > 0 && !same_set(stores, deps)) || bound_to_a_part(e, ops, y) {
         out += [y];
       }
     }
   }
   out
+}
+
+// Does a bind in `ops` give `x` a part of what no variable names (`if c { w = r[0]!.xs }`)?  It lies in
+// a record the frame does not know as `x`'s store.
+fn bound_to_a_part(e: el::El, ops: vector<ir::Node>, x: integer) -> boolean {
+  for o in ops {
+    match o {
+      NdSet { var, inner } => if var == x {
+        source = binds::projected_source(e.b, inner, true);
+        if source != null && !(source! is NdVar) {
+          return true;
+        }
+      },
+      _ => {}
+    }
+    if bound_to_a_part(e, el_ir::children(o), x) {
+      return true;
+    }
+  }
+  false
 }
 
 fn same_set(a: vector<integer>, b: vector<integer>) -> boolean {

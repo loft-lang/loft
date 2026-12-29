@@ -1682,7 +1682,7 @@ fn patch_short_tret_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, promoted:
 fn derive_monomorph_deps(e: el::El, d: integer, g: integer) {
   rt = el::def(e, d).returned[0] ?? ir::TyVoid;
   rb = el_types::base(el_types::peel_link(rt));
-  if len(el_types::deps(rt)) != 0 || !(rb is TyText || el_ex_assign::dbref_type(rb)) {
+  if len(el_types::deps(rt)) != 0 || !(rb is TyText || el_ex_assign::dbref_type(rb)) || el_types::lists_answered_whole(rt) {
     return;
   }
   f = el::def(e, d).variables;

@@ -1640,11 +1640,16 @@ impl Parser {
     }
 
     /// The bind of `v` to a store of its own that `replace` fills; its `first` one declares it.
+    /// (A list declared so is bare: a `τ?` local starts without the store `replace` writes into.)
     fn owning_bind(&mut self, v: u16, replace: Value, first: bool) -> Value {
         for d in self.vars.tp(v).depend() {
             self.vars.make_independent(v, d);
         }
         if first {
+            if let list @ Type::Vector(_, _) = self.vars.tp(v).base() {
+                let list = list.clone();
+                self.vars.set_type(v, list);
+            }
             Value::Insert(vec![crate::data::v_set(v, Value::Null), replace])
         } else {
             replace
@@ -1684,11 +1689,13 @@ impl Parser {
                 } else if rebound.contains(v)
                     && tv_typed(*v, &self.vars)
                     && !self.vars.is_argument(*v)
-                    && crate::use_analysis::projection_container_var(&self.data, rhs).is_some()
+                    && (crate::use_analysis::projection_container_var(&self.data, rhs).is_some()
+                        || self.answers_no_list(rhs, self.vars.tp(*v)))
                     && let Some(replace) = self.part_copy(*v, rhs)
                 {
                     // A name bound in more than one place owns one store, and a part read into it
-                    // (`m = x; for … { b = D { … }; m = b.d; }`) is copied there (loft#3195).
+                    // (`m = x; for … { b = D { … }; m = b.d; }`) is copied there (loft#3195), as
+                    // is the `null` of a `r: T? = null`, which marks the store absent.
                     let v = *v;
                     *node = self.owning_bind(v, replace, first);
                 } else if rebound.contains(v)
@@ -1822,7 +1829,7 @@ impl Parser {
                         let mut deps = self.vars.tp(y).depend();
                         deps.sort_unstable();
                         deps.dedup();
-                        !stores.is_empty() && deps != stores
+                        (!stores.is_empty() && deps != stores) || self.bound_to_a_part(ops, y)
                     }
             })
             .collect()
@@ -1849,6 +1856,20 @@ impl Parser {
         stores.sort_unstable();
         stores.dedup();
         stores
+    }
+
+    /// Does a bind give `x` a part of what no variable names (`if c { w = r[0]!.xs }`)?  It lies in
+    /// a record the frame does not know as `x`'s store.
+    fn bound_to_a_part(&self, ops: &[Value], x: u16) -> bool {
+        let mut part = false;
+        for op in ops {
+            op.walk(&mut |v| {
+                part |= matches!(v, Value::Set(y, rhs) if *y == x
+                    && crate::use_analysis::projected_source(&self.data, rhs, true)
+                        .is_some_and(|source| !matches!(source, Value::Var(_))));
+            });
+        }
+        part
     }
 
     /// Does the body hand `x` up — as the tail or through a `return`?
@@ -1891,7 +1912,13 @@ impl Parser {
         yielded: &[u16],
         views: bool,
     ) {
-        let copy = self.create_unique("__ret_copy", &owned);
+        // (A list's copy is bare: `OpReplaceVector` writes into a store the copy has, absent
+        // included, and a `τ?` local starts without one.)
+        let filled = match owned.base() {
+            list @ Type::Vector(_, _) => list.clone(),
+            _ => owned.clone(),
+        };
+        let copy = self.create_unique("__ret_copy", &filled);
         if copy == u16::MAX {
             return;
         }
@@ -1920,11 +1947,9 @@ impl Parser {
         }
         // `@FR-F-Ret` (P4-D25) — and every leaf that VIEWS a store, a field of the instance's
         // own record or of a parameter, fills it too.
-        if views {
-            let n = ops.len();
-            for (i, op) in ops.iter_mut().enumerate() {
-                self.copy_returned_views_into(op, copy, &owned, rec_tp, i + 1 == n);
-            }
+        let n = ops.len();
+        for (i, op) in ops.iter_mut().enumerate() {
+            self.copy_returned_views_into(op, copy, &filled, rec_tp, views, i + 1 == n);
         }
         ops.insert(0, crate::data::v_set(copy, Value::Null));
         *result = owned;
@@ -1957,24 +1982,38 @@ impl Parser {
             .filter(|(_, a)| !a.hidden && crate::data::has_lifetime_concern(&a.typedef))
             .filter_map(|(i, _)| u16::try_from(i).ok())
             .collect();
-        !Self::every_return_leaf_views_one_of_as(
-            &self.data,
-            ops,
-            &params,
-            g_nr,
-            crate::parser::closures::collection_return_views_whole_binds(ret),
-            &self.vars,
-        )
+        // A list is the caller's own whatever it was read out of, as the concrete twin's is.
+        Self::lists_answered_whole(ret)
+            || !Self::every_return_leaf_views_one_of_as(
+                &self.data,
+                ops,
+                &params,
+                g_nr,
+                crate::parser::closures::collection_return_views_whole_binds(ret),
+                &self.vars,
+            )
+    }
+
+    /// `@FR-F-Ret` — does an instance answering a `ret` copy the part of an argument it answers?
+    /// A list's bind takes the store it is handed, so a borrowed one would be the caller's own
+    /// list under a second name; a record's bind copies a borrowed answer.
+    /// `LOFT_NO_LIST_PART_ANSWER_COPY=1` publishes the borrow.
+    pub(super) fn lists_answered_whole(ret: &Type) -> bool {
+        matches!(ret.base(), Type::Vector(_, _))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_LIST_PART_ANSWER_COPY").is_some())
     }
 
     /// Is `v`, in return position, a projection of a store, or a read of one this frame keeps
-    /// ([`Self::views_kept_store`])?  A projection's root is a variable: a call's field is a
-    /// store the call minted.  Any other bare variable is the copies' above to take.
+    /// ([`Self::views_kept_store`])?  What it is read out of does not matter: a variable, a call's
+    /// answer, which the frame holds and frees (`mk(x).xs`), an unwrapped element (`r[0]!.xs`) or
+    /// a choice.  Any other bare variable is the copies' above to take.
     fn is_view_leaf(&self, v: &Value) -> bool {
         self.views_kept_store(v)
             || self.views_argument(v)
+            // (A tuple's member is a part of a variable to the first of the two alone.)
             || (!matches!(v.unspan(), Value::Var(_))
-                && crate::use_analysis::projection_container_var(&self.data, v).is_some())
+                && (crate::use_analysis::projection_container_var(&self.data, v).is_some()
+                    || crate::use_analysis::projected_source(&self.data, v, true).is_some()))
     }
 
     /// `@FR-F-Ret`, `@FR-B-View` — is `v` a local that views a store of the caller's: the element
@@ -2067,13 +2106,15 @@ impl Parser {
 
     /// The copy of [`Self::owned_return_views`]: each view leaf becomes a whole copy into
     /// `copy` — `OpReplaceVector` for a vector, `OpReplaceKeyed` for a keyed kind, the ops the
-    /// concrete spelling of the same bind emits — followed by `copy`.
+    /// concrete spelling of the same bind emits — followed by `copy`.  Without `views` only
+    /// the `null` of a `-> vector<T>?` is written there ([`Self::answers_no_list`]).
     fn copy_returned_views_into(
         &mut self,
         node: &mut Value,
         copy: u16,
         owned: &Type,
         rec_tp: i32,
+        views: bool,
         tail: bool,
     ) {
         let replace = |p: &mut Self, leaf: Value| {
@@ -2090,7 +2131,7 @@ impl Parser {
             let fill = p.collection_copy_into(copy, Value::Var(held), owned, rec_tp)?;
             Some(Value::Insert(vec![crate::data::v_set(held, leaf), fill]))
         };
-        if tail && self.is_view_leaf(node) {
+        if tail && (views && self.is_view_leaf(node) || self.answers_no_list(node, owned)) {
             let leaf = std::mem::replace(node, Value::Null);
             match replace(self, leaf.clone()) {
                 Some(r) => *node = Value::Insert(vec![r, Value::Var(copy)]),
@@ -2099,9 +2140,11 @@ impl Parser {
             return;
         }
         match node {
-            Value::Span(b) => self.copy_returned_views_into(&mut b.1, copy, owned, rec_tp, tail),
+            Value::Span(b) => {
+                self.copy_returned_views_into(&mut b.1, copy, owned, rec_tp, views, tail)
+            }
             Value::Return(inner) => {
-                if self.is_view_leaf(inner) {
+                if views && self.is_view_leaf(inner) || self.answers_no_list(inner, owned) {
                     let leaf = std::mem::replace(&mut **inner, Value::Null);
                     match replace(self, leaf.clone()) {
                         Some(r) => {
@@ -2111,35 +2154,56 @@ impl Parser {
                         None => **inner = leaf,
                     }
                 } else {
-                    self.copy_returned_views_into(inner, copy, owned, rec_tp, true);
+                    self.copy_returned_views_into(inner, copy, owned, rec_tp, views, true);
                 }
             }
             Value::If(_, t, e) => {
-                self.copy_returned_views_into(t, copy, owned, rec_tp, tail);
-                self.copy_returned_views_into(e, copy, owned, rec_tp, tail);
+                self.copy_returned_views_into(t, copy, owned, rec_tp, views, tail);
+                self.copy_returned_views_into(e, copy, owned, rec_tp, views, tail);
             }
             Value::Block(b) => {
                 let n = b.operators.len();
                 for (i, op) in b.operators.iter_mut().enumerate() {
-                    self.copy_returned_views_into(op, copy, owned, rec_tp, tail && i + 1 == n);
+                    self.copy_returned_views_into(
+                        op,
+                        copy,
+                        owned,
+                        rec_tp,
+                        views,
+                        tail && i + 1 == n,
+                    );
                 }
-                if tail {
+                if tail && views {
                     b.result = owned.clone();
                 }
             }
             Value::Loop(b) => {
                 for op in &mut b.operators {
-                    self.copy_returned_views_into(op, copy, owned, rec_tp, false);
+                    self.copy_returned_views_into(op, copy, owned, rec_tp, views, false);
                 }
             }
             Value::Insert(ops) => {
                 let n = ops.len();
                 for (i, op) in ops.iter_mut().enumerate() {
-                    self.copy_returned_views_into(op, copy, owned, rec_tp, tail && i + 1 == n);
+                    self.copy_returned_views_into(
+                        op,
+                        copy,
+                        owned,
+                        rec_tp,
+                        views,
+                        tail && i + 1 == n,
+                    );
                 }
             }
             _ => {}
         }
+    }
+
+    /// Is the leaf `v` the `null` of a `vector<T>?`?  The local that owns the list is written absent
+    /// there, as the concrete twin writes its buffer: the frame made its store on every path.
+    fn answers_no_list(&self, v: &Value, owned: &Type) -> bool {
+        matches!(owned.base(), Type::Vector(_, _))
+            && matches!(v.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpNullRefSentinel")
     }
 
     /// The copy of the collection `leaf` into `copy`, a local of type `owned`: the op a bind of

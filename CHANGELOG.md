@@ -1216,6 +1216,14 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
 
+**A generic function answers a list or `null`.**  `if i < len(v) { v[i] } else { null }` stopped the interpreter where
+the element is itself a list, and answered `null` for it on `--native`; a `r: T? = null` that took such an element
+later did the same (loft#3412).
+
+**A list answered out of an argument is the caller's own.**  After `r = f(p)`, `r += [9]` changed `p` where `f` was
+`{ w = p[0]!; return w; }` (loft#3165), or a generic function answering `p[0]!` or `b.xs` (loft#3147).  A function
+whose answer is a written block, `{ mk(x).xs }`, freed a store twice.
+
 **A name given a choice in a second loop holds what that pass chose.**  After `for _ in 0..2 { r = mk(1); }`, a loop
 with `r = if i % 2 == 0 { o } else { mk(4) }` read `null`, or the list of the pass before, in a compiled program.  A
 name bound in three blocks, a call's value first, left one record behind (loft#3445).
