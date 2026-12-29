@@ -3827,6 +3827,8 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
       // (Visible parameters go to every arm, the hidden buffers only to an arm that declares any.)
       has_hidden = len([for a in el::def(e, nr).attributes if a#index > 0 && a.hidden { a }]) > 0;
       passed = if has_hidden { av } else { av[..common + 1] };
+      // `@FR-F-OneBody`: the arm calls the implementation it stands for, never one it finds by name
+      // (loft#3424).
       call = ir::NdCall { def_nr: nr, args: [for v in passed { ir::NdVar { n: v } }] };
       ls += [el_ir::v_if(el::cl(e, "OpEqInt", [tag, ir::NdInt { n: ord }]), el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull)];
     }

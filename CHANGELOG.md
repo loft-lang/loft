@@ -1090,6 +1090,13 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**Two packages with an enum and a method of the same names each answer their own values.**  With
+`use shapes_a::*; use shapes_b::*;`, each with a `Shape` and an `area` per variant, `b.area(5)` on a value of
+the second package never ended.  It answered in 2026.12.0 (loft#3424).
+
+**A package's variant method can be called as a function.**  `area(a, 5)` is found where `a.area(5)` is, on a
+value of a package's enum.  A program with its own `area` for that enum keeps it (loft#3422).
+
 **A closure kept from a loop reads its own value where another closure of the pass reads it too.**  After
 `f = fn() { a.n + i }; g = fn() { a.n + 10 + i }; s = if i % 2 == 0 { f } else { g };` in a loop, `s` read a
 value that was already released, and answered with whatever took its place.  Now it keeps its own copy

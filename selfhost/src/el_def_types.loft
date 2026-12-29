@@ -357,7 +357,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
     was = e.context;
     e.context = d;
     e.machine_types = e.default;
-    t = el_types::parse_type(e, tp!);
+    t = el_types::alias_target(e, tp!);
     e.machine_types = false;
     e.context = was;
     if t != null && (e.first_pass || !el_types::is_unknown(t!)) {

@@ -2957,10 +2957,45 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
       }
     }
   }
+  if free < 0 {
+    dispatcher = enum_dispatcher(e, source, name, tn);
+    if dispatcher >= 0 {
+      return dispatcher;
+    }
+  }
   if free < 0 && e.source == el::STD_SOURCE && len(el::possible(e, name)) > 0 {
     el::refuse(e, "a call that falls back to a builtin operator");
   }
   free
+}
+
+// `Data::enum_dispatcher` (`@FR-F-Recv`): the dispatcher enum `en` carries for the method `name` of its
+// variants, which `x.m()` reads off the enum's own table: `m(x)` reaches it wherever a variant's `m` is
+// in scope.  It is made after the files that import the variants have bound their names, so no import
+// brings it (loft#3422).  -1 for none.
+fn enum_dispatcher(e: el::El, source: integer, name: text, en: integer) -> integer {
+  if el::def(e, en).def_type != el::DT_ENUM {
+    return -1;
+  }
+  d = -1;
+  for a in el::def(e, en).attributes {
+    if a.name == name {
+      d = match a.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 };
+    }
+  }
+  if d < 0 || el::def(e, d).synthetic != "enum_dispatcher" {
+    return -1;
+  }
+  for v in e.b.data.definitions {
+    if v.def_type == el::DT_ENUM_VALUE && v.parent == en {
+      for sp in [v.name, "{v.name}?"] {
+        if look(e, source, "t_{len(sp)}{sp}_{name}") >= 0 {
+          return d;
+        }
+      }
+    }
+  }
+  -1
 }
 
 // `Parser::parse_call`'s builtins whose answer the receiver's TYPE decides, met where no
