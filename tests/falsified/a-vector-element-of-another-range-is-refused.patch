@@ -1,8 +1,7 @@
-diff --git b/src/data.rs a/src/data.rs
-index 049b70714..38d7117fc 100644
---- b/src/data.rs
-+++ a/src/data.rs
-@@ -3360,10 +3360,8 @@ impl Type {
+diff --git a/src/data/types.rs b/src/data/types.rs
+--- a/src/data/types.rs
++++ b/src/data/types.rs
+@@ -1415,10 +1415,8 @@ impl Type {
                      matches!(self, Type::Optional(_)),
                      matches!(other, Type::Optional(_)),
                  );

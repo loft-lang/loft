@@ -39,7 +39,7 @@
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cv.width == <span class="nm">8</span> <span class="kw">and</span> cv.height == <span class="nm">4</span>, <span class="st">"the canvas is the size you asked for"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cv.<span class="fn-call">get_pixel</span>(<span class="nm">2</span>, <span class="nm">2</span>) == red, <span class="st">"the rectangle painted where it was told to"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cv.<span class="fn-call">get_pixel</span>(<span class="nm">6</span>, <span class="nm">0</span>) == graphics::<span class="fn-call">rgb</span>(<span class="nm">0</span>, <span class="nm">0</span>, <span class="nm">0</span>), <span class="st">"…and nowhere else"</span>);</code></pre>
-<p>Every section below is a function, and <code>main</code> calls each one. A section <code>main</code> does not call still COMPILES — so a renamed API is caught, and the assertions that check the example is RIGHT never run. This guide had exactly that defect: two of its three sections were defined and never called, so it read as verified and one third of it was.</p>
+<p>Every section below is a function, and <code>main</code> calls each one. A section <code>main</code> does not call still COMPILES — so a renamed API is caught, and the assertions that check the example is RIGHT never run.</p>
 <pre><code>  <span class="fn-call">the_alpha_byte_you_cannot_see</span>();
   <span class="fn-call">a_zero_is_a_colour_not_an_answer</span>();
   <span class="fn-call">the_marks_you_can_make</span>();

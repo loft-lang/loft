@@ -1,0 +1,3 @@
+uncarried	0
+port	lib/loft_ir/src/ir.loft
+registered	@PLN166	the plan's definition index and child links are compile-speed structures of the Rust table; the port's el.loft looks a name up in its keyed names and walks the table for a variant, with the same answers

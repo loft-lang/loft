@@ -1,0 +1,16 @@
+uncarried	0
+port	lib/loft_ir/src/ir.loft
+port	selfhost/src/el.loft
+port	selfhost/src/el_def_fields.loft
+port	selfhost/src/el_def_package.loft
+port	selfhost/src/el_def_types.loft
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_member.loft
+port	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_schema.loft
+port	selfhost/src/el_types.loft
+port	selfhost/src/scope_args.loft
+port	selfhost/src/scope_place_result.loft
+port	selfhost/src/scope_pure_reuse.loft
+registered	loft#789	The packages a compilation resolved are asked only by the hint that a published package exports an unknown function, which stands at src/parser/packages.rs.

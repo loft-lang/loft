@@ -426,7 +426,8 @@ const SANCTIONED_CODEGEN_VALUE_VARIANTS: &[&str] = &["RawExpr"];
 
 #[test]
 fn no_unsanctioned_codegen_value_variants() {
-    let src = fa::read_to_string(project_root().join("src/data.rs")).expect("read data.rs");
+    let src =
+        fa::read_to_string(project_root().join("src/data/value.rs")).expect("read data/value.rs");
     // Find the Value enum body.
     let start = src.find("pub enum Value {").expect("Value enum not found");
     let end_rel = src[start..]

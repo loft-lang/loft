@@ -1,0 +1,39 @@
+uncarried	0
+port	lib/loft_bgen/src/bgen.loft
+port	lib/loft_cgen/src/cgen_bind.loft
+port	lib/loft_ir/src/binds.loft
+port	lib/loft_ir/src/ir.loft
+port	lib/loft_ir/src/lower.loft
+port	lib/loft_ir/src/narrow.loft
+port	lib/loft_ir/src/own.loft
+port	lib/loft_opt/src/opt_lease.loft
+port	selfhost/src/el.loft
+port	selfhost/src/el_convert.loft
+port	selfhost/src/el_def_place_return.loft
+port	selfhost/src/el_default.loft
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_dispatch.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_generic.loft
+port	selfhost/src/el_ex_if.loft
+port	selfhost/src/el_ex_member.loft
+port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_ex_return.loft
+port	selfhost/src/el_ex_store.loft
+port	selfhost/src/el_ex_substitute.loft
+port	selfhost/src/el_schema.loft
+port	selfhost/src/el_types.loft
+port	selfhost/src/scope_args.loft
+port	selfhost/src/scope_buffers.loft
+port	selfhost/src/scope_drops.loft
+port	selfhost/src/scope_fn.loft
+port	selfhost/src/scope_free_vars.loft
+port	selfhost/src/scope_inline_returns.loft
+port	selfhost/src/scope_reshape_refusals.loft
+port	selfhost/src/scope_scan.loft
+registered	@PLN88	the port spells a folded integer constant in its vector lowering	selfhost/src/el_ex_vector.loft
+registered	@FR-D-Coll	the port zeroes an omitted collection field's handle where it lowers the field's default	selfhost/src/el_ex_into.loft
+registered	@FR-I-RangeNull	the port builds a counted range's null guard, and names its block, where it lowers the `for`	selfhost/src/el_ex_for.loft
+registered	@PLN253	The gap registered at src/data.rs.

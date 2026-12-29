@@ -1,0 +1,22 @@
+uncarried	0
+port	lib/loft_ir/src/ir.loft
+port	selfhost/src/el.loft
+port	selfhost/src/el_convert.loft
+port	selfhost/src/el_def_fields.loft
+port	selfhost/src/el_def_package.loft
+port	selfhost/src/el_def_types.loft
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_dispatch.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_member.loft
+port	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_ex_operator.loft
+port	selfhost/src/el_ex_substitute.loft
+port	selfhost/src/el_schema.loft
+port	selfhost/src/el_types.loft
+port	selfhost/src/scope_args.loft
+port	selfhost/src/scope_move_elide.loft
+port	selfhost/src/scope_place_result.loft
+port	selfhost/src/scope_pure_reuse.loft
+registered	loft#1769	The port keeps the refusal where the Rust names an unimported library that passes the name on (`el_diag`: the rungs this port does not take, `unimported_provider`, keep the refusal).

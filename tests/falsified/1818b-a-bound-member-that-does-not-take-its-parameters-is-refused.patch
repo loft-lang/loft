@@ -1,8 +1,7 @@
-diff --git a/src/data.rs b/src/data.rs
-index f1d5afa2ed..254a9e6a8e 100644
---- a/src/data.rs
-+++ b/src/data.rs
-@@ -8190,7 +8190,7 @@ impl Data {
+diff --git a/src/data/operators.rs b/src/data/operators.rs
+--- a/src/data/operators.rs
++++ b/src/data/operators.rs
+@@ -413,7 +413,7 @@ impl Data {
          candidates.into_iter().find(|&d| {
              self.def(d).operator_form
                  && self.def(d).def_type != DefType::Generic

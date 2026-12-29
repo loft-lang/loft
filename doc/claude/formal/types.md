@@ -15,7 +15,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 ## Notation
 
 - `Γ` — typing context (variable ⟼ type bindings).
-- `τ, σ` — types (the `Type` enum, `src/data.rs`).
+- `τ, σ` — types (the `Type` enum, `src/data/types.rs`).
 - `&τ` — a **reference type**: the type of a variable that is a live link to a τ-lvalue
   (read/write-through): a type constructor and one of the four bindings (binding.md `B-Bound`),
   introduced with its link semantics in [binding.md](binding.md).  In *this* doc it appears only

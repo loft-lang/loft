@@ -6722,7 +6722,7 @@ A guard can also read what the PATTERN bound, which is where guards earn their k
 
 The underscore `\_` matches anything, and it must be the LAST arm: it matches everything, so an arm written after it could never be selected, and the compiler says so.
 
-Whether you NEED a `\_` depends on the subject.  For an enum the compiler knows every variant, so it requires them all to be covered or a `\_` to be present, and refuses the match otherwise — naming the variants you left out. For an integer, character or text subject there is no finite set to check, so no `\_` is required and none is missed: a value that matches no arm makes the match answer null.  That is the case to watch: the compiler does not refuse it, though it emits `advice\[match-scalar-hole\]` — see "When nothing matches" below.
+Every value needs an arm, so you need a `\_` where the other arms do not name them all.  For an enum and a boolean the compiler knows the values, and refuses a match that leaves one out, naming it.  The numbers, characters and texts are too many to list, so a match over one of them always needs a `\_`, or a name that takes the rest (`n =\> ...`).  Where nothing is meant there, say so: `\_ =\> null` for an answer that may be absent, `\_ =\> {}` for a statement.
 
 ```rust
   x = 7;
@@ -6814,7 +6814,7 @@ Combine patterns with `|` to share the same arm body.
 
 === Tuple patterns
 
-A tuple subject matches element by element.  Write `\_` for an element you do not care about.
+A tuple subject matches element by element.  Write `\_` for an element you do not care about.  Each combination needs an arm here too: a match over a `(Direction, boolean)` that leaves `(South, false)` out is refused by name.
 
 ```rust
   point = (2, "b");
@@ -6851,14 +6851,15 @@ One slice arm is length-constrained, so it never covers every length on its own;
 
 === When nothing matches
 
-This match names no `\_`, and 7 is none of its arms.  On an enum that would not compile; on a scalar there is no finite set to check, so the match answers null and the null travels on.  Give the result a fallback with `??`, or add a `\_` arm.  The compiler advises at the match (`match-scalar-hole`); `LOFT\_NO\_SCALAR\_HOLE` keeps a deliberate hole quiet.
+7 is none of the values these arms name.  The `\_` arm says that the match has no answer for it: the null travels on, the match's type is `text?`, and you give the result a fallback with `??`.
 
 ```rust
   unmatched = match 7 {
     1 => "one",
     2 => "two",
+    _ => null,
   };
-  assert(unmatched == null, "a scalar match that selects no arm answers null");
+  assert(unmatched == null, "the `_` arm answers null");
   assert((unmatched ?? "none") == "none", "so give it a fallback");
 ```
 

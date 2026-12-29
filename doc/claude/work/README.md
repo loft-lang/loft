@@ -19,6 +19,9 @@ git fetch origin && git show origin/tuxedo-merger:doc/claude/work/<your branch>.
   their order.  Do not edit it: say what is done in your commits, and the row goes at the join.
 - **The base**: `git fetch origin && git merge origin/tuxedo-merger`.  Always a merge, never a rebase, and not
   `main`, which is behind.  Do it before each new row.
+- **`src/data.rs` is split** into the files under `src/data/`.  On a conflict in `src/data.rs` take the
+  incoming file, and put your own change in the file that now holds the function: search its name in
+  `src/data/`.
 - **Offer a cut** when one or more rows are finished: push your own branch, with a line in the message of the
   last commit.  Only what has that line is joined, up to that commit:
 
