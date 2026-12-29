@@ -105,7 +105,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">size_of</span>(<span class="en">Rect</span> { w: <span class="nm">3</span>, h: <span class="nm">4</span> }) == <span class="st">"rect"</span>, <span class="st">"guard comparing two bindings, false"</span>);</code></pre>
 <h2 id="wildcard">Wildcard <code>_</code></h2>
 <p>The underscore <code>_</code> matches anything, and it must be the LAST arm: it matches everything, so an arm written after it could never be selected, and the compiler says so.</p>
-<p>Whether you NEED a <code>_</code> depends on the subject.  For an enum the compiler knows every variant, so it requires them all to be covered or a <code>_</code> to be present, and refuses the match otherwise — naming the variants you left out. For an integer, character or text subject there is no finite set to check, so no <code>_</code> is required and none is missed: a value that matches no arm makes the match answer null.  That is the case to watch: the compiler does not refuse it, though it emits <code>advice[match-scalar-hole]</code> — see "When nothing matches" below.</p>
+<p>Every value needs an arm, so you need a <code>_</code> where the other arms do not name them all.  For an enum and a boolean the compiler knows the values, and refuses a match that leaves one out, naming it.  The numbers, characters and texts are too many to list, so a match over one of them always needs a <code>_</code>, or a name that takes the rest (<code>n =&gt; ...</code>).  Where nothing is meant there, say so: <code>_ =&gt; null</code> for an answer that may be absent, <code>_ =&gt; {}</code> for a statement.</p>
 <pre><code>  x = <span class="nm">7</span>;
   kind = match x {
     <span class="nm">1</span> =&gt; <span class="st">"one"</span>,
@@ -163,7 +163,7 @@
   };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(long_side == <span class="nm">8</span>, <span class="st">"a field bound from either variant: {long_side}"</span>);</code></pre>
 <h2 id="tuple-patterns">Tuple patterns</h2>
-<p>A tuple subject matches element by element.  Write <code>_</code> for an element you do not care about.</p>
+<p>A tuple subject matches element by element.  Write <code>_</code> for an element you do not care about.  Each combination needs an arm here too: a match over a <code>(Direction, boolean)</code> that leaves <code>(South, false)</code> out is refused by name.</p>
 <pre><code>  point = (<span class="nm">2</span>, <span class="st">"b"</span>);
   where = match point {
     (<span class="nm">0</span>, _)   =&gt; <span class="st">"origin row"</span>,
@@ -186,12 +186,13 @@
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">total</span>([]) == <span class="nm">0</span>, <span class="st">"the empty arm: {total([])}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">total</span>([<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>]) == <span class="nm">6</span>, <span class="st">"the recursion over the rest: {total([1, 2, 3])}"</span>);</code></pre>
 <h2 id="when-nothing-matches">When nothing matches</h2>
-<p>This match names no <code>_</code>, and 7 is none of its arms.  On an enum that would not compile; on a scalar there is no finite set to check, so the match answers null and the null travels on.  Give the result a fallback with <code>??</code>, or add a <code>_</code> arm.  The compiler advises at the match (<code>match-scalar-hole</code>); <code>LOFT_NO_SCALAR_HOLE</code> keeps a deliberate hole quiet.</p>
+<p>7 is none of the values these arms name.  The <code>_</code> arm says that the match has no answer for it: the null travels on, the match's type is <code>text?</code>, and you give the result a fallback with <code>??</code>.</p>
 <pre><code>  unmatched = match <span class="nm">7</span> {
     <span class="nm">1</span> =&gt; <span class="st">"one"</span>,
     <span class="nm">2</span> =&gt; <span class="st">"two"</span>,
+    _ =&gt; <span class="kw">null</span>,
   };
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(unmatched == <span class="kw">null</span>, <span class="st">"a scalar match that selects no arm answers null"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(unmatched == <span class="kw">null</span>, <span class="st">"the `_` arm answers null"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((unmatched ?? <span class="st">"none"</span>) == <span class="st">"none"</span>, <span class="st">"so give it a fallback"</span>);</code></pre>
 <h2 id="match-inside-an-arm">Match inside an arm</h2>
 <p>Match is an expression, so it can appear inside other expressions, including another match's arm.</p>
@@ -339,14 +340,13 @@ fn main() {
   // everything, so an arm written after it could never be selected, and the
   // compiler says so.
   //
-  // Whether you NEED a `_` depends on the subject.  For an enum the compiler
-  // knows every variant, so it requires them all to be covered or a `_` to be
-  // present, and refuses the match otherwise — naming the variants you left out.
-  // For an integer, character or text subject there is no finite set to check,
-  // so no `_` is required and none is missed: a value that matches no arm makes
-  // the match answer null.  That is the case to watch: the compiler does not
-  // refuse it, though it emits `advice[match-scalar-hole]` — see "When nothing
-  // matches" below.
+  // Every value needs an arm, so you need a `_` where the other arms do not name
+  // them all.  For an enum and a boolean the compiler knows the values, and
+  // refuses a match that leaves one out, naming it.  The numbers, characters and
+  // texts are too many to list, so a match over one of them always needs a `_`,
+  // or a name that takes the rest (`n =&gt; ...`).  Where nothing is meant there,
+  // say so: `_ =&gt; null` for an answer that may be absent, `_ =&gt; {}` for a
+  // statement.
   x = 7;
   kind = match x {
     1 =&gt; "one",
@@ -411,7 +411,8 @@ fn main() {
   assert(long_side == 8, "a field bound from either variant: {long_side}");
   // ## Tuple patterns
   // A tuple subject matches element by element.  Write `_` for an element you
-  // do not care about.
+  // do not care about.  Each combination needs an arm here too: a match over a
+  // `(Direction, boolean)` that leaves `(South, false)` out is refused by name.
   point = (2, "b");
   where = match point {
     (0, _)   =&gt; "origin row",
@@ -441,16 +442,15 @@ fn main() {
   assert(total([]) == 0, "the empty arm: {total([])}");
   assert(total([1, 2, 3]) == 6, "the recursion over the rest: {total([1, 2, 3])}");
   // ## When nothing matches
-  // This match names no `_`, and 7 is none of its arms.  On an enum that would
-  // not compile; on a scalar there is no finite set to check, so the match
-  // answers null and the null travels on.  Give the result a fallback with `??`,
-  // or add a `_` arm.  The compiler advises at the match (`match-scalar-hole`);
-  // `LOFT_NO_SCALAR_HOLE` keeps a deliberate hole quiet.
+  // 7 is none of the values these arms name.  The `_` arm says that the match
+  // has no answer for it: the null travels on, the match's type is `text?`, and
+  // you give the result a fallback with `??`.
   unmatched = match 7 {
     1 =&gt; "one",
     2 =&gt; "two",
+    _ =&gt; null,
   };
-  assert(unmatched == null, "a scalar match that selects no arm answers null");
+  assert(unmatched == null, "the `_` arm answers null");
   assert((unmatched ?? "none") == "none", "so give it a fallback");
 
   // ## Match inside an arm
