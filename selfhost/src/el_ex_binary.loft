@@ -426,6 +426,10 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
   match el_types::base(b) {
     TyTuple { elems } => match el_ir::unspan(subject) {
       NdVar { n: tv } => {
+        // (A tuple inside it is taken into a name first, so that its own members can be asked.)
+        if len([for m in elems if el_types::base(m) is TyTuple { 1 }]) > 0 {
+          return el_ex_operator::tuple_not_null(e, vars, tv, elems);
+        }
         acc: ir::Node? = null;
         for ri in 0..len(elems) {
           idx = len(elems) - 1 - ri;

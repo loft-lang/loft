@@ -2049,8 +2049,9 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
       td = el_types::tuple_def_of(e, elems);
       // (A member the first pass cannot type yet — `pair: (Pt, integer)` with `Pt` declared
       // below — has no record until the stubs resolve: `get_tuple_field` reads on, and the second
-      // pass reads the field, `@FR-F-Order`.)
-      if td < 0 && e.first_pass && el_types::any_unresolved(elems) {
+      // pass reads the field, `@FR-F-Order`.  Neither has a tuple inside a tuple that no
+      // declaration names: it is laid out with the tuple around it, between the passes.)
+      if td < 0 && e.first_pass {
         return ir::NdNull;
       }
       if td < 0 {
