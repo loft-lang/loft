@@ -1446,9 +1446,9 @@ impl Parser {
 
     /// Is every value the branches of `v` end in a name, or a member of a named tuple?  They go
     /// into `out`.  Any other value may be a store that a copy would leave behind.
-    fn names_stores(&self, v: &Value, out: &mut Vec<u16>) -> bool {
+    fn names_stores(v: &Value, out: &mut Vec<u16>) -> bool {
         match Self::handed_up(v) {
-            Value::If(_, t, e) => self.names_stores(t, out) && self.names_stores(e, out),
+            Value::If(_, t, e) => Self::names_stores(t, out) && Self::names_stores(e, out),
             Value::Var(x) | Value::TupleGet(x, _) => {
                 out.push(*x);
                 true
@@ -1503,7 +1503,7 @@ impl Parser {
                 && !self.has_own_backing(v)
                 && (self.lends_its_answer(rhs)
                     || matches!(Self::handed_up(rhs), Value::If(..))
-                        && self.names_stores(rhs, &mut Vec::new()))
+                        && Self::names_stores(rhs, &mut Vec::new()))
             {
                 out.push(v);
             }
@@ -1529,7 +1529,7 @@ impl Parser {
             if !self.vars.is_argument(v)
                 && crate::parser::vectors::is_collection(self.vars.tp(v).base())
                 && (owning.contains(&v) || matches!(Self::handed_up(rhs), Value::If(..)))
-                && self.names_stores(rhs, &mut named)
+                && Self::names_stores(rhs, &mut named)
                 && (owning.contains(&v)
                     || self.vars.tp(v).depend().iter().all(|d| named.contains(d)))
                 && (rebound.contains(&v) || named.iter().any(|n| rebound.contains(n)))
