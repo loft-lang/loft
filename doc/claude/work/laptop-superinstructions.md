@@ -11,6 +11,7 @@ Merge `tuxedo-merger` before you go on: it holds your cure of #3111, and its sev
 | 7 | **#3436** and **#3437**, one set: a `match` whose arms are a call's tuple and a written one is refused, and compiled code refuses an arm that names the tuple first | a cell for each form, on both halves |
 | 8 | **#3471**: a library's method over the variants of an enum answers `a.area(5)`, and `area(a, 5)` is an unknown function.  `(F-OneBody)` says one definition answers both; both halves, Rust and loft in loft | as the issue says |
 | 9 | **#3473** and **#3474**, one set beside #3407 and #3111: a list written to a member of a tuple that holds null; `t.0 += [7]` is lost, and `t.0 = xs` is released twice | a cell for each write (`=`, `+=`, by index), on a local, a field and a parameter, with the leak check on both backends |
+| 10 | **#3477**: a slice of a list field as a statement of its own (`e.v[0..1];`) stops the compiler; warn of a value nobody uses, as for other such statements | as the issue says |
 
 ## Where new cells go
 
