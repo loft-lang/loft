@@ -453,7 +453,7 @@ fn main() {
     print("ran")
 }
 --- loft 3 LOFT_CC=loft-no-such-c-compiler LOFT_NATIVE_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --native <d>/main.loft
-loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (the C backend needs a C compiler and `loft-no-such-c-compiler` could not be run (No such file or directory (os error 2)); install one (Debian/Ubuntu: `apt install build-essential`), or name it in LOFT_CC); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.
+loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (the C backend needs a C compiler and `loft-no-such-c-compiler` could not be run%%; install one (Debian/Ubuntu: `apt install build-essential`), or name it in LOFT_CC); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.
 === source_dir_inside_a_compiled_library_is_the_programs
 --- file lib/wherelib/loft.toml
 [package]

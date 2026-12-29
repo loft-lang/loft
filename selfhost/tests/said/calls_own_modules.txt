@@ -267,6 +267,7 @@ error: import multiple names with parentheses: `use self::tools::(a, b, …)`
   |
 1 | use self::tools::one, two;
 %%^
+
 error: aborting due to 1 previous error
 === use_self_that_binds_nothing
 --- file pkg/loft.toml
@@ -373,6 +374,7 @@ error: Unknown library 'nosuchlib'
   |
 1 | pub fn n() -> integer { nosuchlib::count() }
 %%^
+
 error: aborting due to 1 previous error
 === a_test_named_after_its_module
 --- file modpkg/loft.toml

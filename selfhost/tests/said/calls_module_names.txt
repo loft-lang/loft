@@ -38,6 +38,7 @@ error: `part_list` is declared by more than one module here — cons::catalogue:
   |
 3 | fn main() { println("{part_list()}"); }
 %%^
+
 error: aborting due to 1 previous error
 --- file ambig2/cons/loft.toml
 [package]
@@ -130,11 +131,13 @@ advice[module-name-shadowed]: module 'catalogue' is declared by two files — 'd
   |
 1 | use catalogue::*;
 %%^
+
 error[unknown-function]: Unknown function b_only — did you mean 'a_only'?
   --> dir_b/bare.loft:2:%%
   |
 2 | fn main() { println("{b_only()}") }
 %%^
+
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 
 error: aborting due to 1 previous error

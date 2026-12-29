@@ -72,6 +72,7 @@ use post_scope_lints;
 use sandbox;
 use sandbox_policy;
 use lil_test_ann;
+use lil_type_tape;
 use lil_test_diag;
 use debug_log;
 use lil_profile;
@@ -1460,7 +1461,8 @@ pub fn run_pure_introspect_from_std(
   no_warn: boolean,
   deny_warn: boolean,
   why: text = "",
-  against: text = ""
+  against: text = "",
+  trace: boolean = false
 ) -> integer {
   raw_src = file(prog_path).content();
   if raw_src == null {
@@ -1495,7 +1497,8 @@ pub fn run_pure_introspect_from_std(
     }
   }
   if !has_file_out || len(sections) > 0 || as_json {
-    shown = debug_log::introspect_report(b, img, st, sections, fn_filter, all_fns, as_json, names: rep.names_seen);
+    tape = if trace { lil_type_tape::of_program(read_in_memory(std, src, prog_path, cli_libs, cli_project, telling: true)) } else { [] as vector<debug_log::Taped> };
+    shown = debug_log::introspect_report(b, img, st, sections, fn_filter, all_fns, as_json, names: rep.names_seen, tape: tape);
     if against != "" && !as_json { return differs(against, shown); }
     print(shown);
   }

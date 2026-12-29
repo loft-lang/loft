@@ -94,9 +94,9 @@ test result: ok. 5 passed; 1 file  [ran on the interpreter only — native not e
 
 test result: ok. 5 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
 --- loft 1 @interp LOFT_LEAK_CHECK=1 LOFT_NO_OWNER_WITNESS=1 --tests --deny-warnings subject.loft
-  FAIL  subject.loft::test_first  —  2 store(s) not freed at exit: kt=102 V×2
-  FAIL  subject.loft::test_number  —  2 store(s) not freed at exit: kt=102 V×2
-  FAIL  subject.loft::test_last  —  2 store(s) not freed at exit: kt=102 V×2
+  FAIL  subject.loft::test_first  —  2 store(s) not freed at exit: kt=%% V×2
+  FAIL  subject.loft::test_number  —  2 store(s) not freed at exit: kt=%% V×2
+  FAIL  subject.loft::test_last  —  2 store(s) not freed at exit: kt=%% V×2
   FAIL  subject.loft  (3 failed, 2 passed)
 
 test result: FAILED. 3 failed; 2 passed; 5 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]

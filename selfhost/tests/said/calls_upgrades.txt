@@ -394,10 +394,10 @@ fn main() {
 }
 --- loft 0 --interpret a.loft
 saved false 0
-[cr-check] store upgrade.r: stored reference names store #2, which is not part of the file
+[cr-check] %%: stored reference names store #2, which is not part of the file
 --- loft 0 --native a.loft
 saved false 0
-[cr-check] store_verify: stored reference names store #0, which is not part of the file
+[cr-check] %%: stored reference names store #0, which is not part of the file
 === a_routine_that_drops_a_stored_null_is_warned_about
 --- file b.loft
 struct T { k: integer, i: i32, e: integer? }
@@ -1435,6 +1435,21 @@ warning[never-read]: Parameter from is never read
   |                                                  ^
 
 note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- or
+true {items:[{a:1,b:2},{a:0,b:6}]}
+warning[never-read]: Parameter from is never read
+  --> newer/b.loft:4:%%
+  |
+4 | fn upgrade(from: Release, old: Old, item: Item) { item.a = old.a ?? 4; }
+%%^
+
+warning[upgrade-null-dropped]: `b` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> newer/b.loft:4:%%
+  |
+4 | fn upgrade(from: Release, old: Old, item: Item) { item.a = old.a ?? 4; }
+%%^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
 --- loft 0 @newer --native-c b.loft
 true {items:[{a:1,b:2},{a:0,b:6}]}
 warning[upgrade-null-dropped]: `b` lost its `?`, and this routine does not give it a value: a stored null becomes its default
@@ -1448,6 +1463,21 @@ warning[never-read]: Parameter from is never read
   |
 4 | fn upgrade(from: Release, old: Old, item: Item) { item.a = old.a ?? 4; }
   |                                                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- or
+true {items:[{a:1,b:2},{a:0,b:6}]}
+warning[never-read]: Parameter from is never read
+  --> newer/b.loft:4:%%
+  |
+4 | fn upgrade(from: Release, old: Old, item: Item) { item.a = old.a ?? 4; }
+%%^
+
+warning[upgrade-null-dropped]: `b` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> newer/b.loft:4:%%
+  |
+4 | fn upgrade(from: Release, old: Old, item: Item) { item.a = old.a ?? 4; }
+%%^
 
 note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
 === cell_a_nullable_struct_starts_to_hold_itself
@@ -2663,6 +2693,89 @@ advice[omitted-field-zero]: `Item` literal omits the fields `a`, `b`, `c`, `e`, 
 %%^
 
 note: 13 diagnostics above suggest what to write instead — re-run with `--explain`
+--- or
+5 6 7 [x] 1.5 true q 2.5 High 8 9 10
+0 0 0 [] 0 false  0 Low 0 0 0
+0 0 0 [] 0 false  0 High 0 0 0
+warning[never-read]: Parameter from is never read
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `b` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `c` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `d` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `e` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `f` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `g` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `h` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `k` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `m` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `n` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `o` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+advice[omitted-field-zero]: `Item` literal omits the fields `a`, `b`, `c`, `e`, `f`, `g`, `h`, `m`, `n`, `o`, which take the type's zero — nothing in the declaration chose that value
+  --> b.loft:10:16|13
+   |
+10 |   d = Item { id: 3, k: High };
+%%^
+
+note: 13 diagnostics above suggest what to write instead — re-run with `--explain`
 --- loft 0 --native-c b.loft
 5 6 7 [x] 1.5 true q 2.5 High 8 9 10
 0 0 0 [] 0 false  0 Low 0 0 0
@@ -2734,6 +2847,89 @@ warning[upgrade-null-dropped]: `o` lost its `?`, and this routine does not give 
   |                                                   ^
 
 warning[never-read]: Parameter from is never read
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+advice[omitted-field-zero]: `Item` literal omits the fields `a`, `b`, `c`, `e`, `f`, `g`, `h`, `m`, `n`, `o`, which take the type's zero — nothing in the declaration chose that value
+  --> b.loft:10:16|13
+   |
+10 |   d = Item { id: 3, k: High };
+%%^
+
+note: 13 diagnostics above suggest what to write instead — re-run with `--explain`
+--- or
+5 6 7 [x] 1.5 true q 2.5 High 8 9 10
+0 0 0 [] 0 false  0 Low 0 0 0
+0 0 0 [] 0 false  0 High 0 0 0
+warning[never-read]: Parameter from is never read
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `b` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `c` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `d` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `e` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `f` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `g` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `h` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `k` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `m` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `n` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> b.loft:5:51
+  |
+5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
+  |                                                   ^
+
+warning[upgrade-null-dropped]: `o` lost its `?`, and this routine does not give it a value: a stored null becomes its default
   --> b.loft:5:51
   |
 5 | fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }
@@ -4068,7 +4264,7 @@ warning[linked-group-double-fill]: `by_id`, `by_name`, `ordered` are second rout
 47 |     s.ordered += [Item { id: 10 - i, name: "o", score: 1.0 - 0.5 * (i % 2), tags: [], small: i }];
    |     ^
 
-note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+note: %%
 --- holds sink/a.store.dschema
 LOFT-DSCHEMA v3
 hash=10284669788082766470
@@ -4135,7 +4331,7 @@ warning[linked-group-double-fill]: `by_id`, `by_name`, `ordered` are second rout
 47 |     s.ordered += [Item { id: 10 - i, name: "o", score: 1.0 - 0.5 * (i % 2), tags: [], small: i }];
    |     ^
 
-note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+note: %%
 --- file sink_up/a.loft
 enum Mood { Calm, Busy, Gone }
 enum Shape { Dot, Circle { r: integer }, Box { w: u8, h: u8 } }
@@ -4208,7 +4404,7 @@ warning[linked-group-double-fill]: `by_id`, `by_name`, `ordered` are second rout
 47 |     s.ordered += [Item { id: 10 - i, name: "o", score: 1.0 - 0.5 * (i % 2), tags: [], small: i }];
    |     ^
 
-note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+note: %%
 --- holds sink_up/a.store.dschema
 LOFT-DSCHEMA v3
 hash=10284669788082766470
@@ -4319,7 +4515,7 @@ advice[omitted-field-zero]: `Sink` literal omits the fields `i`, `f`, `sg`, `b`,
 41 |   s = Sink { mood: Calm, shape: Dot };
 %%^
 
-note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+note: %%
 --- loft 0 @sink_up --native-c b.loft
 -7 2.5 1.25 true q top 200 -300 Busy 11 in box 3x4 | items 1:n3:0:2:0 1:n3:0:0:7 1:n3:0:1:-1 10:o:1:0:0 2:n2:0.5:2:-1 2:n2:0.5:0:7 2:n2:0.5:1:-1 9:o:0.5:0:1 3:n1:1:2:2000 3:n1:1:0:7 3:n1:1:1:-1 8:o:1:0:2 | texts ["x","","zz"] | grid [1,2] [] [3] | by_id 3=n1 1=n3 2=n2 9=none | by_name n1 n2 n3 o | ordered 0/1 0.5/2 1/3 1/8 | pins p0 p1 p2 | words w0=2 w1=1 w2=0 | sh s0=30 s1=20 s2=10 3 s1
 advice[linked-group-apart]: `ordered` shares one record set with `items`, `by_id`, `by_name`, which are declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both
@@ -4334,7 +4530,7 @@ advice[omitted-field-zero]: `Sink` literal omits the fields `i`, `f`, `sg`, `b`,
 41 |   s = Sink { mood: Calm, shape: Dot };
 %%^
 
-note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+note: %%
 --- loft 0 @sink_up layout upgrade b.loft a.store
 a.store: upgraded (the old store is kept as a.store.old)
   Sink.added added: filled with its default
@@ -4403,7 +4599,7 @@ advice[omitted-field-zero]: `Sink` literal omits the fields `i`, `f`, `sg`, `b`,
 41 |   s = Sink { mood: Calm, shape: Dot };
 %%^
 
-note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+note: %%
 --- loft 0 @sink_up --native-c b.loft
 -7 2.5 1.25 true q top 200 -300 Busy 11 in box 3x4 | items 1:n3:0:2:0 1:n3:0:0:7 1:n3:0:1:-1 10:o:1:0:0 2:n2:0.5:2:-1 2:n2:0.5:0:7 2:n2:0.5:1:-1 9:o:0.5:0:1 3:n1:1:2:2000 3:n1:1:0:7 3:n1:1:1:-1 8:o:1:0:2 | texts ["x","","zz"] | grid [1,2] [] [3] | by_id 3=n1 1=n3 2=n2 9=none | by_name n1 n2 n3 o | ordered 0/1 0.5/2 1/3 1/8 | pins p0 p1 p2 | words w0=2 w1=1 w2=0 | sh s0=30 s1=20 s2=10 3 s1
 advice[linked-group-apart]: `ordered` shares one record set with `items`, `by_id`, `by_name`, which are declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both
@@ -4418,7 +4614,7 @@ advice[omitted-field-zero]: `Sink` literal omits the fields `i`, `f`, `sg`, `b`,
 41 |   s = Sink { mood: Calm, shape: Dot };
 %%^
 
-note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+note: %%
 === cell_expression_defaults_fill_an_upgrade
 --- file a.loft
 struct Item { id: integer, label: text, price: integer }
@@ -4436,6 +4632,15 @@ warning[linked-group-double-fill]: `h` is a second route to `items`'s records, n
   |
 6 |   w.h += [Item { id: 7, label: "pen", price: 12 }, Item { id: 2, label: "ink", price: 3 }];
   |   ^
+--- or
+saved true
+warning[linked-group-double-fill]: `h` is a second route to `items`'s records, not collections of their own — this block appends to both, so one record set ends up holding everything they were given
+  --> a.loft:6
+  |
+6 |   w.h += [Item { id: 7, label: "pen", price: 12 }, Item { id: 2, label: "ink", price: 3 }];
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 --- holds a.store.dschema
 LOFT-DSCHEMA v3
 hash=15645037693865835807
@@ -5846,6 +6051,20 @@ directory has no GitHub `origin` remote.  Add `repository = "<repo>"` to
 warning: `cellgame` declares no compatibility floor, so a registry PR for it will be REJECTED.
   Run `loft compat levels` for the exact fields, or `loft compat floor` to measure what they should say.
   The tarball and the entry below are still correct for every other use.
+--- or
+loft layout: recorded baseline (1 user types)
+./cellgame-0.0.2.tar.gz
+  package:  cellgame v0.0.2
+  size:     %%
+  sha256:   %%
+
+Index entry to paste into loft-lang/registry/index.json (PKG_REGISTRY.md schema):
+Cannot name the release url: `[package] repository` is undeclared and this
+directory has no GitHub `origin` remote.  Add `repository = "<repo>"` to
+[package].
+warning: `cellgame` declares no compatibility floor, so a registry PR for it will be REJECTED.
+  Run `loft compat levels` for the exact fields, or `loft compat floor` to measure what they should say.
+  The tarball and the entry below are still correct for every other use.
 --- holds layout.lock
 LOFT-DSCHEMA v3
 hash=3467295441701909854
@@ -5869,6 +6088,8 @@ loft = ">=0.8"
 pub struct Item { pub id: integer, pub label: text, pub count: integer = len($.label) }
 --- loft 0 package --tarball-only .
 cellpkg-2.0.tar.gz
+--- or
+./cellpkg-2.0.tar.gz
 --- loft 0 package .
 loft layout: recorded baseline (1 user types)
 ./cellpkg-2.0.tar.gz
@@ -5881,6 +6102,20 @@ Index entry to paste into loft-lang/registry/index.json (PKG_REGISTRY.md schema)
 Cannot name the release url: `[package] repository` is undeclared and this
 directory has no GitHub `origin` remote.  Add `repository = "<repo>"` to
 [package], or run `loft publish --dry-run` from the checkout.
+warning: `cellpkg` declares no compatibility floor, so a registry PR for it will be REJECTED.
+  Run `loft compat levels` for the exact fields, or `loft compat floor` to measure what they should say.
+  The tarball and the entry below are still correct for every other use.
+--- or
+loft layout: recorded baseline (1 user types)
+./cellpkg-2.0.tar.gz
+  package:  cellpkg v2.0
+  size:     %%
+  sha256:   %%
+
+Index entry to paste into loft-lang/registry/index.json (PKG_REGISTRY.md schema):
+Cannot name the release url: `[package] repository` is undeclared and this
+directory has no GitHub `origin` remote.  Add `repository = "<repo>"` to
+[package].
 warning: `cellpkg` declares no compatibility floor, so a registry PR for it will be REJECTED.
   Run `loft compat levels` for the exact fields, or `loft compat floor` to measure what they should say.
   The tarball and the entry below are still correct for every other use.
@@ -5918,6 +6153,20 @@ Index entry to paste into loft-lang/registry/index.json (PKG_REGISTRY.md schema)
 Cannot name the release url: `[package] repository` is undeclared and this
 directory has no GitHub `origin` remote.  Add `repository = "<repo>"` to
 [package], or run `loft publish --dry-run` from the checkout.
+warning: `cellpkg` declares no compatibility floor, so a registry PR for it will be REJECTED.
+  Run `loft compat levels` for the exact fields, or `loft compat floor` to measure what they should say.
+  The tarball and the entry below are still correct for every other use.
+--- or
+loft layout: recorded baseline (1 user types)
+./cellpkg-2.0.tar.gz
+  package:  cellpkg v2.0
+  size:     %%
+  sha256:   %%
+
+Index entry to paste into loft-lang/registry/index.json (PKG_REGISTRY.md schema):
+Cannot name the release url: `[package] repository` is undeclared and this
+directory has no GitHub `origin` remote.  Add `repository = "<repo>"` to
+[package].
 warning: `cellpkg` declares no compatibility floor, so a registry PR for it will be REJECTED.
   Run `loft compat levels` for the exact fields, or `loft compat floor` to measure what they should say.
   The tarball and the entry below are still correct for every other use.
@@ -6275,6 +6524,22 @@ warning[linked-group-double-fill]: `by_id`, `by_name`, `ordered` are second rout
    |     ^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- or
+-7 2.5 1.25 true q top 200 -300 Busy 11 in box 3x4 | items 1:n3:0:2:0 1:n3:0:0:7 1:n3:0:1:-1 10:o:1:0:0 2:n2:0.5:2:-1 2:n2:0.5:0:7 2:n2:0.5:1:-1 9:o:0.5:0:1 3:n1:1:2:2000 3:n1:1:0:7 3:n1:1:1:-1 8:o:1:0:2 | texts ["x","","zz"] | grid [1,2] [] [3] | by_id 3=n1 1=n3 2=n2 9=none | by_name n1 n2 n3 o | ordered 0/1 0.5/2 1/3 1/8 | pins p0 p1 p2 | words w0=2 w1=1 w2=0 | sh s0=30 s1=20 s2=10 3 s1
+saved true
+advice[linked-group-apart]: `ordered` shares one record set with `items`, `by_id`, `by_name`, which are declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both
+  --> a.loft:12:%%
+   |
+12 |   by_id: hash<Item[id]>, by_name: sorted<Item[name]>, ordered: index<Item[score, id]>,
+%%^
+
+warning[linked-group-double-fill]: `by_id`, `by_name`, `ordered` are second routes to `items`'s records, not collections of their own — this block appends to both, so one record set ends up holding everything they were given
+  --> a.loft:47
+   |
+47 |     s.ordered += [Item { id: 10 - i, name: "o", score: 1.0 - 0.5 * (i % 2), tags: [], small: i }];
+%%^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
 --- holds a.store.dschema
 LOFT-DSCHEMA v3
 hash=10284669788082766470

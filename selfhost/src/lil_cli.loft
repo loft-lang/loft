@@ -348,6 +348,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   introspect_bc_out = "";
   introspect_slots_out = "";
   introspect_types_out = "";
+  introspect_trace = false;
 
   has_tests = false;
   tests_dir = "";
@@ -538,7 +539,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     } else if a == "--diff" {
       if i < len(raw_args) { introspect_against = raw_args[i]!; i += 1; }
     } else if a == "--trace" {
-      crt::set_env("LOFT_LOG", "full");
+      introspect_trace = true;
     } else if a == "--fn" {
       if i < len(raw_args) { introspect_fns += [raw_args[i]!]; i += 1; }
     } else if a == "--all-fns" {
@@ -1062,7 +1063,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       no_warnings,
       denied,
       introspect_why,
-      introspect_against
+      introspect_against,
+      introspect_trace
     );
   }
   open_world = if has_html {

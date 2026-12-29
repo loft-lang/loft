@@ -114,8 +114,8 @@ fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>)
   c = file(c_file).content() ?? "";
   dir = q.file_name.dir();
   // What the manifests declare is judged before anything is built.
-  // (Named as the sources name it: whole.)
-  declared = lil_html::declared(lil_test_run::canonical_path(q.file_name), sources);
+  // (A source is named as the program was, which may be from the working directory: each is compared whole.)
+  declared = lil_html::declared(lil_test_run::canonical_path(q.file_name), [for s in sources { lil_test_run::canonical_path(s) }]);
   wrong: vector<text> = [];
   fonts = lil_html::fonts(declared.fonts, wrong);
   files = lil_html::embeds(declared.embeds, wrong);

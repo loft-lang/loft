@@ -305,3 +305,4 @@ selfhost/src/name_view.loft	which names each source sees, for `loft introspect`;
 selfhost/src/el_own_files.loft	which files of a program are its author's own, for the lints; DIAGNOSTICS.md tells who is addressed
 selfhost/src/el_name_style.loft	the naming conventions, which LOFT.md states; no formal rule names them
 selfhost/src/el_api_advice.loft	two advices for the author of a library; R-Escape says why no compiler can share the work they name
+selfhost/src/lil_type_tape.loft	the tape of types of `introspect --show-types --trace`: a debugging view, read from what a telling elaboration kept

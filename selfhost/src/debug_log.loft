@@ -1418,7 +1418,10 @@ fn emit_introspect_slots(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
   r
 }
 
-fn emit_introspect_types(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolean) -> text {
+// A line of the tape of types (`lil_type_tape`), `of` the name of its function's definition.
+pub struct Taped { pub of: text, pub line: text }
+
+fn emit_introspect_types(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolean, tape: const vector<Taped> = []) -> text {
   dashes = "";
   for _ in 0..70 {
     dashes += "-";
@@ -1442,12 +1445,14 @@ fn emit_introspect_types(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
       arg = if v.argument { "arg" } else { "" };
       r += "  {v#index:<4} {arg:<4} {v.name:<24} {report::type_show_in(b, f, v.type_def[0] ?? ir::TyVoid)}\n";
     }
+    steps = [for t in tape if t.of == d.name { "    {t.line}\n" }];
+    if len(steps) > 0 { r += "\n  trace (per-expression types):\n{steps.join("")}"; }
     r += "\n";
   }
   r
 }
 
-pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, sections: vector<text>, fn_filter: vector<text>, all_fns: boolean, as_json: boolean, live_sidecar: text = "", names: text = "") -> text {
+pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, sections: vector<text>, fn_filter: vector<text>, all_fns: boolean, as_json: boolean, live_sidecar: text = "", names: text = "", tape: const vector<Taped> = []) -> text {
   want_all = len(sections) == 0;
   want_bc = want_all || sections.contains("bytecode");
   want_slots = want_all || sections.contains("slots");
@@ -1476,7 +1481,7 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
     bc_txt = show_code_str(b, img, st, cfg, live_sidecar);
   }
   slots_txt = if want_slots { emit_introspect_slots(b, fn_filter, all_fns, live_sidecar) } else { "" };
-  types_txt = if want_types { emit_introspect_types(b, fn_filter, all_fns) } else { "" };
+  types_txt = if want_types { emit_introspect_types(b, fn_filter, all_fns, tape) } else { "" };
   ret_shows: vector<text> = [];
   if want_own {
     for d in b.data.definitions {

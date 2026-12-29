@@ -94,6 +94,20 @@ fn test_what_programs_over_libraries_answer() { called::holds("calls_libraries",
 // where a value is exposed, an element held by its key, and how a library's entry is declared.
 fn test_what_the_rules_make_of_a_program() { called::holds("calls_language", 19); }
 
+// The files that a page carries, from which directory each is taken, and which it may not hold.
+fn test_the_files_of_a_page() { called::holds("calls_embeds", 5); }
+
+// A write into a copy that nothing reads: where it is told, and where it is not.
+fn test_a_write_that_is_lost_is_told() { called::holds("calls_lost_writes", 32); }
+
+// What a call does to the views its caller holds, a body written in parts, the order in which stores are claimed,
+// and a nullable answer built in its caller's place.
+fn test_what_a_call_leaves_of_a_view() { called::holds("calls_views", 18); }
+
+// C libraries and shims bound with `#c`, on both backends: what crosses, what a declaration is refused for, and the
+// databases behind one interface.
+fn test_what_a_c_binding_carries() { called::holds("calls_bindings", 28); }
+
 // One program for each code that a diagnostic carries: what is said with `--explain`, and the rewrites `loft fix` offers.
 fn test_what_each_code_says_and_offers() { called::part_holds("calls_codes", 93, 0, 2); }
 fn test_what_each_code_says_and_offers_too() { called::part_holds("calls_codes", 93, 1, 2); }
