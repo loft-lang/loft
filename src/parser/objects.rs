@@ -843,6 +843,17 @@ impl Parser {
         }
     }
 
+    /// Did pass 1 split the bind of the statement at `start` off to variable `v`?
+    pub(crate) fn split_off_at(&self, start: &Position, v: u16) -> bool {
+        !self.first_pass
+            && self
+                .split_at
+                .iter()
+                .any(|((context, line, pos, _), nr)| {
+                    *nr == v && (*context, *line, *pos) == (self.context, start.line, start.pos)
+                })
+    }
+
     /// Pass 1, where `lambda` ends: the name of its own each captured variable has.
     pub(crate) fn note_captured_own(&mut self, lambda: u32) {
         if !self.first_pass {
@@ -856,17 +867,30 @@ impl Parser {
         }
     }
 
+    /// The name of its own the variable has that `lambda` captures as `spelled`, `None` where that
+    /// is the spelling.  An instance of a template's lambda captures what the template's does.
+    pub(crate) fn captured_own_name(&self, lambda: u32, spelled: &str) -> Option<&String> {
+        let mut at = lambda;
+        while (at as usize) < self.data.definitions.len() {
+            if let Some(own) = self.captured_own.get(&(at, spelled.to_string())) {
+                return Some(own);
+            }
+            at = self.data.def(at).instance_of;
+        }
+        None
+    }
+
     /// The spelling under which `lambda` would capture the variable whose own name is `variable`,
     /// `None` where that spelling is another variable's in it.
     pub(crate) fn captured_as<'n>(&self, lambda: u32, variable: &'n str) -> Option<&'n str> {
         let spelled = variable.split('#').next().unwrap_or(variable);
-        let captured = self.captured_own.get(&(lambda, spelled.to_string()));
+        let captured = self.captured_own_name(lambda, spelled);
         (captured.map_or(spelled, String::as_str) == variable).then_some(spelled)
     }
 
     /// The variable of the body being parsed that `lambda` captures as `spelled`.
     pub(crate) fn captured_variable(&self, lambda: u32, spelled: &str) -> u16 {
-        let own = self.captured_own.get(&(lambda, spelled.to_string()));
+        let own = self.captured_own_name(lambda, spelled);
         self.vars
             .var_by_own_name(own.map_or(spelled, String::as_str))
     }

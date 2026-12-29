@@ -2067,7 +2067,7 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
       NdCall { def_nr: g, args: ga } => if g == s.ops.get_dbref && c >= 0 && len(ga) > 1 {
         rec = var_node(ga[0]!);
         at = match scope_fn::unspan(ga[1]!) { NdInt { n } => n, _ => -1 };
-        if rec >= 0 && at >= 0 && record_field_pos(s, b, f, rec, scope_fn::written_name(f, mapped(s, c))) == at {
+        if rec >= 0 && at >= 0 && record_slot_pos(s, b, f, rec, mapped(s, c), "") == at {
           oh = owner_slot_handoff(s, b, f, rec, c);
           if oh != null {
             rec_v = mapped(s, rec);
@@ -2801,17 +2801,19 @@ pub struct OwnerHolders {
   pub temps: vector<integer>
 }
 
-// The byte position of `field` in record local `rec`'s
-// record, -1 for none.
-fn record_field_pos(s: Scopes, b: ir::Bundle, f: ir::Function, rec: integer, field: text) -> integer {
+// The byte position of the slot of record local `rec` that holds capture `c`, or of the one beside it
+// that `suffix` names; -1 for none.
+fn record_slot_pos(s: Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c: integer, suffix: text) -> integer {
   r = mapped(s, rec);
   record = match scope_fn::base(scope_fn::tp(f, r)) {
     TyReference { n } => n,
     _ => -1
   };
-  if record < 0 || scope_capture_builds::attr(b, record, field) < 0 {
+  slot = if record < 0 { -1 } else { scope_capture_builds::local_slot(b, f, record, c, suffix) };
+  if slot < 0 {
     return -1;
   }
+  field = b.data.definitions[record]!.attributes[slot]!.name;
   t = b.types[b.data.definitions[record]!.known_type];
   if t == null {
     return -1;
@@ -2847,7 +2849,7 @@ pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: intege
   if !scope_capture_adoption::owner_slot_takes(b, f, s.capture_build_backing, record, c) {
     return null;
   }
-  own_pos = record_field_pos(s, b, f, rec, "{scope_fn::written_name(f, c)}__own");
+  own_pos = record_slot_pos(s, b, f, rec, c, "__own");
   if own_pos < 0 {
     return null;
   }

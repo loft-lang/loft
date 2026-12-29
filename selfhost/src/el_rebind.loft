@@ -1,0 +1,292 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a name bound again after its block ended.
+//
+// `@FR-B-Scope`: such a bind starts a binding of its own.  Here is which binds take a variable apart
+// from the ended one, and how that variable is found by the name of its own it then has
+// (`q#300091`): a capture belongs to the variable, not to its spelling (loft#3017).
+use el_ex_base::*;
+use ir;
+use el;
+use el_vars;
+use el_types;
+use el_convert;
+use el_ex_closure;
+
+// `Parser::rebind_names`: the spelling `old` is bound under …
+fn rebind_spelling(vars: el_vars::Vars, old: integer) -> text {
+  bound = el_vars::name_of(vars, old);
+  if bound.contains("#") { bound[0..bound.find("#") ?? len(bound)] } else { bound }
+}
+
+// … and the position-named variable a bind after its block ended takes at `at`.
+fn rebind_own(e: el::El, vars: el_vars::Vars, old: integer, tok: integer) -> text {
+  "{rebind_spelling(vars, old)}#{position_number(e, tok)}"
+}
+
+fn position_number(e: el::El, tok: integer) -> integer {
+  p = el::pos_at(e, tok);
+  col = if p.pos > 99999 { 99999 } else { p.pos };
+  p.line * 100000 + col
+}
+
+// `Parser::rebind_split_unforced` (`@FR-B-Scope`): a bind after `old`'s block ended, at the
+// KNOWN type `t`, that starts a new binding although no type refusal forces it — on the first
+// pass where the ended binding is still untyped, on the second wherever the first split (its
+// position-named variable exists), so the split is the statement's on both passes.
+//
+// Where a closure captured the ended binding, a new variable at any type (loft#3017): the closure
+// holds that variable's value, its cell or its store, and none of the new binding's.  So too where
+// the ended binding held a closure, whose record has one name (`@FR-L-CapOnce`).
+pub fn rebind_split_unforced(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer) -> boolean {
+  if took_part_in_a_closure(e, vars, old) {
+    return true;
+  }
+  if el_types::is_unknown(t) || vars.vars[old].argument || vars.annotated.contains(old) {
+    return false;
+  }
+  if e.first_pass {
+    return el_types::is_unknown(el_vars::tp(vars, old));
+  }
+  el_vars::var(vars, rebind_own(e, vars, old, tok), el_vars::var_kind(vars, old)) >= 0
+}
+
+// `Parser::rebind_after_block`: the new binding `name#<line * 100000 + column>` of the ended
+// `old`, named by the position after the token `tok` (the statement's end for a plain bind, the
+// `=` for a declared one: pass-stable, where a counter is not), typed
+// as its value, its spelling taken over until the enclosing block ends.
+pub fn rebind_after_block(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer) -> integer {
+  name = rebind_spelling(vars, old);
+  kind = el_vars::var_kind(vars, old);
+  nv = el_vars::add_variable(vars, rebind_own(e, vars, old, tok), el_types::unrewritten(t), kind);
+  // (On the second pass only: a cell is made where its variable holds nothing yet.)
+  if !e.first_pass {
+    el_vars::set_defined(vars, nv);
+  }
+  el_vars::set_name(vars, name, nv, kind);
+  if e.first_pass {
+    e.split_at += [el::SplitAt { ctx: e.context, tok: e.at, name: name, nr: nv }];
+  }
+  if len(vars.rebind_frames) > 0 {
+    vars.rebind_frames[-1].names += [el_vars::VarName { name: name, nr: old }];
+  }
+  el_vars::record_binding(vars, nv);
+  nv
+}
+
+// `@FR-B-Scope`, loft#1700: does this bind, after `old`'s block ended, start a binding of its own
+// — a loop's variable at any type; a known type its old binding refuses, that the first pass
+// could not type it against yet (`rebind_split_unforced`), or (an undeclared bind only) that
+// differs from it only in absence or views another base (`views_another_base`)?  The new binding (`rebind_after_block`, named by the token
+// `tok` ends at), or `old`.  The plain bind and the declared one both ask (Rust's two sites).
+pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer, plain: boolean, amp: boolean = false) -> integer {
+  // `body_local_binding` (loft#1145): a body local another loop bound, bound again in this loop
+  // where the retype would be refused or differs only in absence, or where the first pass has no
+  // type for the ended binding yet (`loop_split_unforced`, loft#2913), takes this loop's own binding.
+  link_changes = !el_vars::was_loop_var(vars, old) && (vars.amp_places.contains(old) != amp || amp && vars.closure_took.contains(old)) && (struct_ref(e, el_types::base(t)) >= 0 || el_convert::struct_enum(el_types::base(t)));
+  if link_changes {
+    if old == vars.loop_split_old {
+      vars.loop_split_old = -1;
+    }
+    return rebind_after_block(e, vars, old, t, tok);
+  }
+  if old == vars.loop_split_old {
+    vars.loop_split_old = -1;
+    if !el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::differs_in_absence(e, vars, old, t) || loop_split_unforced(e, vars, old)) {
+      return loop_rebind(e, vars, old, t);
+    }
+    note_rebound(e, vars, old);
+    return old;
+  }
+  if link_changes || el_vars::was_loop_var(vars, old) || rebind_split_unforced(e, vars, old, t, tok) || (!el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || (plain && el_ex_closure::differs_in_absence(e, vars, old, t)) || (plain && el_ex_closure::views_another_base(e, vars, old, t)))) {
+    return rebind_after_block(e, vars, old, t, tok);
+  }
+  note_rebound(e, vars, old);
+  old
+}
+
+// `Parser::loop_split_unforced` (`@FR-B-Scope`, loft#2913): the first pass splits a body local
+// bound again in another loop when the ended binding has no type yet; the second pass needs no
+// answer, since `start_loop` hands each loop the binding the first pass gave it.  One a closure
+// captured, or that held a closure, is split whatever its type (loft#3017).
+fn loop_split_unforced(e: el::El, vars: el_vars::Vars, old: integer) -> boolean {
+  took_part_in_a_closure(e, vars, old) || e.first_pass && !vars.vars[old].argument && !vars.annotated.contains(old) && el_types::is_unknown(el_vars::tp(vars, old))
+}
+
+// `Function::body_local_binding`: this loop's binding of `old`'s spelling — the one pass 1 made
+// (`body_binds`, keyed by the loop's ordinal), else a fresh `name#b<ord>`; the binding split from
+// is registered under its own loop's ordinal first.
+fn loop_rebind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT) -> integer {
+  bound = el_vars::name_of(vars, old);
+  name = if bound.contains("#b") { bound[0..bound.find("#b") ?? len(bound)] } else { bound };
+  ord = el_vars::current_loop_ord(vars);
+  old_ord = el_vars::loop_ord_of(vars, vars.loop_split_was);
+  if old_ord >= 0 && len([for ob in e.body_binds if ob.ctx == e.context && ob.ord == old_ord && ob.name == name { 1 }]) == 0 {
+    e.body_binds += [el::BodyBind { ctx: e.context, ord: old_ord, name: name, nr: old }];
+  }
+  nv = -1;
+  for bb in e.body_binds {
+    if bb.ctx == e.context && bb.ord == ord && bb.name == name {
+      nv = bb.nr;
+    }
+  }
+  if nv >= 0 {
+    if el_types::is_unknown(el_vars::tp(vars, nv)) {
+      el_vars::set_var_type(vars, nv, t);
+    }
+    el_vars::set_name(vars, name, nv);
+  } else {
+    nv = el_vars::add_variable(vars, "{name}#b{ord}", t, el_vars::Written);
+    el_vars::set_name(vars, name, nv);
+    e.body_binds += [el::BodyBind { ctx: e.context, ord: ord, name: name, nr: nv }];
+  }
+  el_vars::record_binding(vars, nv);
+  if !e.first_pass {
+    el_vars::set_defined(vars, nv);
+  }
+  nv
+}
+
+// `bind_after_end` for the name `name`: its binding, when that binding's block has ended and
+// this bind may start one of its own; -1 otherwise.  (A body local bound again in ANOTHER loop
+// is the per-loop split's, loft#1145; a loop's own variable is never that local.)
+pub fn ended_binding(vars: el_vars::Vars, name: text) -> integer {
+  known = el_vars::var(vars, name);
+  if known < 0 || el_vars::name_of(vars, known) != name || !el_vars::binding_ended(vars, known) {
+    return -1;
+  }
+  now = el_vars::current_loop(vars);
+  was = el_vars::binding_loop(vars, known);
+  if el_vars::was_loop_var(vars, known) || !(now >= 0 && was >= 0 && now != was) { known } else { -1 }
+}
+
+// Did a closure capture binding `v`, or did `v` hold one?  Asked on the first pass; the second finds
+// the split at its statement (`repoint_split_bind`).
+fn took_part_in_a_closure(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  e.first_pass && !vars.vars[v].argument && (vars.closure_took.contains(v) || el_types::base(el_vars::tp(vars, v)) is TyFunction)
+}
+
+// `Parser::rebound_at`: pass 1 bound the ended binding `v` again and nothing asked for a variable
+// apart; a closure that follows may (`split_rebound_names`).
+fn note_rebound(e: el::El, vars: el_vars::Vars, v: integer) {
+  if !e.first_pass {
+    return;
+  }
+  vars.rebound = [for x in vars.rebound if x.nr != v { x }];
+  vars.rebound += [el_vars::Rebound { nr: v, tok: e.at }];
+}
+
+// `Parser::split_rebound_names`: pass 1, before a lambda is entered, each name it may capture whose
+// binding took over the variable of an ended one gets a variable apart.  The bind could not know
+// that a closure would follow.
+pub fn split_rebound_names(e: el::El, vars: el_vars::Vars) {
+  if !e.first_pass || len(vars.rebound) == 0 {
+    return;
+  }
+  kept: vector<el_vars::Rebound> = [];
+  for old in 0..len(vars.vars) {
+    for x in vars.rebound {
+      if x.nr != old {
+        continue;
+      }
+      name = el_vars::written_name_of(vars, old);
+      kind = el_vars::var_kind(vars, old);
+      if el_vars::var(vars, name, kind) != old || el_vars::binding_ended(vars, old) {
+        kept += [x];
+        continue;
+      }
+      nv = el_vars::add_variable(vars, "{name}#{position_number(e, x.tok)}", el_vars::tp(vars, old), kind);
+      el_vars::set_name(vars, name, nv, kind);
+      e.split_at += [el::SplitAt { ctx: e.context, tok: x.tok, name: name, nr: nv }];
+      // The spelling is the ended binding's again where the block that bound it closes.
+      moved = [for bi in vars.bound_in if bi.nr == old { el_vars::BoundAt { nr: nv, block: bi.block, in_loop: bi.in_loop, first_loop: bi.first_loop, first_depth: bi.first_depth } }];
+      if len(moved) > 0 {
+        for bp in vars.block_path {
+          if bp == moved[0]!.block && bp#index < len(vars.rebind_frames) {
+            vars.rebind_frames[bp#index].names += [el_vars::VarName { name: name, nr: old }];
+          }
+        }
+        vars.bound_in += [moved[0]!];
+      }
+    }
+  }
+  vars.rebound = kept;
+}
+
+// `Parser::repoint_split_bind`: pass 2, before a statement's target is read, the variable pass 1
+// split its bind off to takes the spelling.  Read first, the target was the ended binding's place,
+// its cell where a closure writes it, and the new binding's value went there.
+pub fn repoint_split_bind(e: el::El, vars: el_vars::Vars) {
+  if e.first_pass {
+    return;
+  }
+  for s in e.split_at {
+    if s.ctx != e.context || s.tok != e.at {
+      continue;
+    }
+    old = el_vars::program_var(vars, s.name);
+    if old < 0 || old == s.nr {
+      return;
+    }
+    el_vars::set_name(vars, s.name, s.nr, el_vars::var_kind(vars, old));
+    if len(vars.rebind_frames) > 0 {
+      vars.rebind_frames[-1].names += [el_vars::VarName { name: s.name, nr: old }];
+    }
+    return;
+  }
+}
+
+// The name of its own the variable has that `name` reaches here: `q#300091`, or `name`.
+pub fn own_here(vars: el_vars::Vars, name: text) -> text {
+  v = el_vars::program_var(vars, name);
+  nm = if v < 0 { name } else { el_vars::name_of(vars, v) };
+  if starts_with(nm, "{name}#") { nm } else { name }
+}
+
+// The variable whose own name is `own`, whichever one the spelling reaches now; a parameter whose
+// name passed to a local is that local.
+pub fn var_by_own_name(vars: el_vars::Vars, own: text) -> integer {
+  named = el_vars::program_var(vars, own);
+  if named >= 0 && el_vars::name_of(vars, named) == own {
+    return named;
+  }
+  for x in vars.vars {
+    if !x.argument && x.name == own {
+      return x#index;
+    }
+  }
+  named
+}
+
+// Pass 1, where lambda `d` ends: the names of their own its captures have.
+pub fn note_captured_own(e: el::El, vars: el_vars::Vars, d: integer, caps: vector<el::Capture>) {
+  for c in caps {
+    own = capture_own(vars, c);
+    if own != c.name {
+      e.captured_own += [el::CapturedOwn { lambda: d, name: c.name, own: own }];
+    }
+  }
+}
+
+// The own name of the variable capture `c` stands for: this body's, or the one a lambda around it
+// relays.
+pub fn capture_own(vars: el_vars::Vars, c: el::Capture) -> text {
+  if c.own != "" && el_vars::program_var(vars, c.name) < 0 { c.own } else { own_here(vars, c.name) }
+}
+
+// `Parser::own_slot`: the slot name of lambda `lambda`'s capture spelled `name`.  An instance of a
+// template's lambda captures what the template's does.
+pub fn own_slot(e: el::El, lambda: integer, name: text) -> text {
+  at = lambda;
+  // (A definition is made after the one it is an instance of.)
+  #decreases at + 1
+  while at >= 0 && at < len(e.b.data.definitions) {
+    for co in e.captured_own {
+      if co.lambda == at && co.name == name {
+        return co.own;
+      }
+    }
+    at = el::def(e, at).instance_of;
+  }
+  name
+}

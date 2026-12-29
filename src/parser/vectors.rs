@@ -1994,7 +1994,9 @@ impl Parser {
                 }
                 let v = outer_vars.var(crate::variables::VarName::written(name));
                 let own = (v != u16::MAX).then(|| outer_vars.name(v))?;
-                (own != name).then(|| (name.clone(), own.to_string()))
+                own.strip_prefix(name.as_str())
+                    .is_some_and(|number| number.starts_with('#'))
+                    .then(|| (name.clone(), own.to_string()))
             })
             .collect();
         let saved_own = std::mem::replace(&mut self.capture_own, owns);
@@ -3302,9 +3304,12 @@ that variable, field or element by its own name"
                     .capture_alias
                     .iter()
                     .find(|((l, _), alias)| *l == d_nr && **alias == slot_name)
-                    .map_or(slot_name.clone(), |((_, orig), _)| orig.clone());
+                    .map_or_else(
+                        || self.spelled_slot(d_nr, &slot_name),
+                        |((_, orig), _)| orig.clone(),
+                    );
                 if own_rec != u32::MAX
-                    && (self.data.attr(own_rec, &cap_name) == usize::MAX
+                    && (self.data.attr(own_rec, &self.own_slot(d_nr, &cap_name)) == usize::MAX
                         || self.capture_attr(d_nr, closure_rec_d, &cap_name) != aid)
                 {
                     continue;
@@ -4214,8 +4219,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     .capture_alias
                     .iter()
                     .find(|((l, _), alias)| *l == *lam && alias.as_str() == base)
-                    .map_or(base.to_string(), |((_, orig), _)| orig.clone());
-                let v_nr = self.vars.var(crate::variables::VarName::written(&local));
+                    .map_or_else(
+                        || self.spelled_slot(*lam, base),
+                        |((_, orig), _)| orig.clone(),
+                    );
+                let v_nr = self.captured_variable(*lam, &local);
                 if v_nr != u16::MAX && self.vars.fn_lambda_of(v_nr).is_none() {
                     let fn_rec = self.fn_record_def();
                     self.data.retype_capture_attr(
@@ -4303,9 +4311,6 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     continue;
                 }
                 let name = self.data.attr_name(rec, a);
-                let own = self.captured_own.get(&(lam, name.clone()));
-                let own = own.unwrap_or(&name).clone();
-                self.vars.captured_own.insert((rec, name.clone()), own);
                 // A captured FN-REF parameter gets one too (@C180): the capture keeps
                 // the function in `<p>` and its closure record in `<p>__clos`; the owner slot
                 // holds that record where the caller hands it over, released by the cascade's
@@ -4313,7 +4318,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if matches!(self.data.attr_type(rec, a).base(), Type::Function(..))
                     && !name.starts_with("__")
                     && self.data.attr(rec, &format!("{name}__clos")) != usize::MAX
-                    && let v = self.captured_variable(lam, &name)
+                    && let v = self.vars.var_by_own_name(&name)
                     && v != u16::MAX
                     && self.vars.is_argument(v)
                 {
@@ -4327,7 +4332,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if name.starts_with("__") {
                     continue;
                 }
-                let v = self.captured_variable(lam, &name);
+                let v = self.vars.var_by_own_name(&name);
                 if v == u16::MAX {
                     continue;
                 }
@@ -4875,10 +4880,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 // `src/store.rs:227`.
                 ensure_tuple_defs_for_capture(&mut self.data, &mut self.lexer, tp);
                 let attr_tp = self.capture_storage(lambda_d_nr, name, tp);
-                let a_nr = self
-                    .data
-                    .add_attribute(&mut self.lexer, record_d_nr, name, attr_tp);
-                self.note_shared_vector(record_d_nr, name, tp);
+                // `@FR-B-Scope` — the slot bears the variable's own name: two variables of one
+                // spelling are two captures (loft#3017).
+                let slot = self.own_slot(lambda_d_nr, name);
+                let a_nr =
+                    self.data
+                        .add_attribute(&mut self.lexer, record_d_nr, &slot, attr_tp);
+                self.note_shared_vector(record_d_nr, &slot, tp);
                 // loft#1869, `@FR-L-CapHeap` — a captured fn-ref that holds a closure keeps its
                 // d_nr in the attribute and its closure RECORD beside it, a shared heap capture
                 // like any struct: `<name>__clos`, adopted or borrowed as `(L-CapOwn)` says.
@@ -4888,7 +4896,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     } else {
                         self.data.def(inner).closure_record()
                     };
-                    let clos = format!("{name}__clos");
+                    let clos = format!("{slot}__clos");
                     let c = self.data.add_attribute(
                         &mut self.lexer,
                         record_d_nr,
@@ -4902,7 +4910,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 // record: the body reaches it through `__closure.<name>`, and a write through
                 // a value-const field is refused at the write (`frozen_through`).
                 if self.capture_const.contains(name) {
-                    let a = self.data.attr(record_d_nr, name);
+                    let a = self.data.attr(record_d_nr, &slot);
                     if a != usize::MAX {
                         self.data.definitions[record_d_nr as usize].attributes[a].value_const =
                             true;
@@ -9304,7 +9312,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         for name in names {
             if self.captured_names.iter().any(|(n, _)| *n == name)
                 || (!self.first_pass
-                    && (record == u32::MAX || self.data.attr(record, &name) == usize::MAX))
+                    && (record == u32::MAX
+                        || self.capture_attr(d_nr, record, &name) == usize::MAX))
             {
                 continue;
             }

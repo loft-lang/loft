@@ -343,7 +343,7 @@ pub fn captured_local(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, rec
   nm = capture_name(b, f, record, a);
   // `LOFT_NO_CAPTURE_BY_BUILD=1` asks the name.
   if env_variable("LOFT_NO_CAPTURE_BY_BUILD") != null {
-    return scope_fn::var(f, nm);
+    return scope_fn::var_by_own_name(f, nm);
   }
   second = -1;
   copied = -1;
@@ -372,8 +372,8 @@ pub fn captured_local(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, rec
   if second >= 0 {
     return second;
   }
-  whole = if copied >= 0 { scope_fn::var(f, scope_fn::name(f, copied)) } else { -1 };
-  if whole >= 0 { whole } else { scope_fn::var(f, nm) }
+  whole = if copied >= 0 { scope_fn::var_by_own_name(f, scope_fn::name(f, copied)) } else { -1 };
+  if whole >= 0 { whole } else { scope_fn::var_by_own_name(f, nm) }
 }
 
 // `captured_local` for a caller that knows the record's type alone.
@@ -388,11 +388,12 @@ pub fn captured_local_of_type(b: ir::Bundle, f: ir::Function, builds: CaptureBui
 }
 
 // The slot of closure record `record` that captures local `c`, or the one beside it that `suffix`
-// names (`__own`, `__clos`, `#exit`); -1 for none.  A slot is spelled as the program wrote the
-// name, and a second bind of that name may have a local of its own (`q#1`).
+// names (`__own`, `__clos`, `#exit`); -1 for none.  A slot bears the captured variable's own name
+// (`q#300091`); one spelled as the program wrote it is `c`'s where `goes_by` says so.
 pub fn local_slot(b: ir::Bundle, f: ir::Function, record: integer, c: integer, suffix: text) -> integer {
   a = capture_slot(b, f, record, "{scope_fn::name(f, c)}{suffix}");
-  if a >= 0 { a } else { capture_slot(b, f, record, "{scope_fn::written_name(f, c)}{suffix}") }
+  written = scope_fn::written_name(f, c);
+  if a >= 0 || !goes_by(f, c, written) { a } else { capture_slot(b, f, record, "{written}{suffix}") }
 }
 
 // loft#3140 — did the build of the record in `w` take another local of `c`'s name?  Then the slot
@@ -414,10 +415,21 @@ fn took_a_namesake(f: ir::Function, builds: CaptureBuilds, w: integer, c: intege
   other
 }
 
-// Is `nm`, a capture's, the name of local `c`: its own, or the one the program wrote where a second
-// bind of the name was given a local of its own (`q#1`)?
+// Is `nm`, a capture's, the name of local `c`: its own, or the one the program wrote where no other
+// local has that name (`@FR-B-Scope`, loft#3017)?
 pub fn goes_by(f: ir::Function, c: integer, nm: text) -> boolean {
-  scope_fn::name(f, c) == nm || scope_fn::written_name(f, c) == nm
+  if scope_fn::name(f, c) == nm {
+    return true;
+  }
+  if scope_fn::written_name(f, c) != nm {
+    return false;
+  }
+  for x in f.variables {
+    if x#index != c && !x.argument && x.name == nm {
+      return false;
+    }
+  }
+  true
 }
 
 // `@FR-L-CapOwn` (loft#2886): the definitions frame `f`
@@ -512,11 +524,10 @@ pub fn owner_slot_capture(b: ir::Bundle, record: integer, a: integer) -> text {
 // Does a closure record this frame builds carry an owner slot for local `v`, so `v`'s ownership
 // moves to that slot and the capture slot beside it only borrows (`@FR-L-CapOwn`, loft#2131)?
 pub fn has_owner_slot(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
-  own_name = "{scope_fn::written_name(f, v)}__own";
-  for w in 0..scope_fn::count(f) {
+    for w in 0..scope_fn::count(f) {
     if is_record_local(f, w) {
       rec = reference_def(f, w);
-      if rec >= 0 && ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") && attr(b, rec, own_name) >= 0 {
+      if rec >= 0 && ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") && local_slot(b, f, rec, v, "__own") >= 0 {
         return true;
       }
     }

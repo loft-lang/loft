@@ -2403,7 +2403,7 @@ pub(super) fn owning_record_locals(
     // Both spellings of "the record took this local's store", the pair `CaptureBuilds` carries:
     // a STRUCT capture names the local outright, a COLLECTION capture names a view whose
     // backing local is this one.
-    let name = function.written_name(v).to_string();
+    let name = function.name(v).to_string();
     // A scalar ARGUMENT the closure mutates lives in a shadow cell (`__bx_<name>`,
     // `promote_boxed_scalar_arg`), and the record's attribute keeps the argument's name: the
     // shadow answers to it.  Unnamed, a run that skipped the build released the cell nowhere
@@ -2449,10 +2449,7 @@ pub(super) fn owning_record_locals(
         for owner in owners {
             let (local, record, a) = group[owner];
             let attr = super::capture_builds::capture_name(data, function, record, a);
-            // Another variable may bear the name (loft#3017): the half is `v`'s where the build took it.
             if clos_half.as_deref() == Some(attr.as_str())
-                && super::capture_builds::captured_local(data, function, builds, local, record, a)
-                    == v
                 || arg_name.as_deref() == Some(attr.as_str())
                 || slot_takes_store_of(data, function, builds, (local, record, a), v)
             {
@@ -3628,10 +3625,6 @@ pub(super) fn stays_beside_a_leaver(
         let over = |r: u32| {
             let slot = super::capture_builds::local_slot(data, function, r, c, "");
             slot != usize::MAX
-                // A record whose build took another variable of the name is not over this one.
-                && records.iter().any(|&(w, of)| {
-                    of == r && !super::capture_builds::took_a_namesake(function, builds, w, c)
-                })
                 && !data.inline_value_capture(&data.attr_type(r, slot))
                 && !records
                     .iter()

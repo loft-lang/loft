@@ -11516,7 +11516,7 @@ use a separate collection or add after the loop"
             self.vars.set_value_const(v);
             self.foreign_bound.insert((self.context, v));
         } else if !self.vars.is_value_const(v) && !self.first_pass {
-            let name = self.vars.name(v).to_string();
+            let name = crate::variables::author_spelling(self.vars.name(v));
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -13546,6 +13546,11 @@ use a separate collection or add after the loop"
                 if op == "=" {
                     self.refuse_binder_assign(&to, &stmt_start_pos, alias_mark);
                 }
+                // The variable of its own that pass 1 split this bind off to starts here too
+                // (`@FR-B-Scope`).
+                let binds_first = first_bind.is_some()
+                    || matches!(to.unspan(), Value::Var(v)
+                        if self.split_off_at(&stmt_start_pos, *v));
                 let forms_before = self.lexer.call_forms;
                 let result =
                     self.parse_assign_op(code, op, &f_type, &to, parent_tp, var_nr, f2_hoisted);
@@ -13569,7 +13574,7 @@ use a separate collection or add after the loop"
                 if op == "="
                     && let Value::Var(v) = to.unspan()
                 {
-                    self.bind_foreign_value(*v, code, first_bind.is_some());
+                    self.bind_foreign_value(*v, code, binds_first);
                 }
                 // loft#1205 — the discharged read runs before the compound, which was built
                 // for a place the seed has just made non-null.  Prepended FIRST so the F2

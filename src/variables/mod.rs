@@ -1013,9 +1013,6 @@ pub struct Function {
     /// Lives on the variable table because a variable NUMBER is only unique within a
     /// function, the same reason `tuphold_origin` above does.
     pub tuple_backings: HashMap<u16, Vec<u16>>,
-    /// `@FR-L-CapOwn`, loft#3017 — closure record and the spelling of one of its captures → the own
-    /// name of the variable it captured: several variables of a body may bear the spelling.
-    pub(crate) captured_own: HashMap<(u32, String), String>,
     /// The tuple variables [`Self::tuple_backings`] has already recorded THIS pass.
     ///
     /// The map above is a join over the assignments of one parse, and the two passes do not
@@ -1356,7 +1353,6 @@ impl Function {
             const_views: std::collections::HashSet::new(),
             group_write_views: HashMap::new(),
             tuple_backings: HashMap::new(),
-            captured_own: HashMap::new(),
             tuple_backings_seen: std::collections::HashSet::new(),
             viewed_argument: std::collections::HashSet::new(),
             loop_ord: 0,
@@ -1669,7 +1665,6 @@ impl Function {
         // CARRIED for the same reason, and read by the same pass.
         self.tuple_backings.clear();
         self.tuple_backings.clone_from(&other.tuple_backings);
-        self.captured_own.clone_from(&other.captured_own);
         // CARRIED for the same reason: `scopes::capture_join_candidates` reads it after
         // parsing (loft#1721).
         self.join_owners.clear();
@@ -1819,7 +1814,6 @@ impl Function {
             const_views: other.const_views.clone(),
             group_write_views: other.group_write_views.clone(),
             tuple_backings: other.tuple_backings.clone(),
-            captured_own: other.captured_own.clone(),
             tuple_backings_seen: std::collections::HashSet::new(),
             viewed_argument: std::collections::HashSet::new(),
             // loft#1145 — the ordinal RESTARTS per pass (it is what makes the key stable),

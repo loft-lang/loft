@@ -111,7 +111,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  the closure's write reaches the outer variable, and a later call sees what
                  the previous one wrote.  This does not weaken (L-CapScalar) — the closure
                  still starts from the creation-time value and still does not see the outer's
-                 later writes — it says only where the closure's OWN write lands.  Sharing one
+                 later writes — it says only where the closure's OWN write lands.  The variable
+                 is the one the name reaches where the closure is written: a name bound again
+                 after its block is another variable (binding.md (B-Scope)).  Sharing one
                  such variable between TWO closures is refused (a decided limit, not a gap);
                  the cure the refusal names is a struct field, which is (L-CapHeap) and shares
                  in both directions.  A capture handed to a `&` parameter inside the closure

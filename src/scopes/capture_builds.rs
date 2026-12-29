@@ -196,7 +196,6 @@ fn captured_only_by_borrowers(
         };
         if !data.def(*record).label().starts_with("__closure_")
             || local_slot(data, function, *record, v, "") == usize::MAX
-            || took_a_namesake(function, built_with, w, v)
         {
             continue;
         }
@@ -2495,13 +2494,9 @@ pub(super) fn free_unless_leaver_holds(
 /// its own ([`capture_slot`]), so a slot of another frame names no local here.
 pub(crate) fn capture_name(data: &Data, function: &Function, record: u32, a: usize) -> String {
     let name = frame_local_name(data, function, record, a);
-    let name = match name.strip_suffix("__clos") {
+    match name.strip_suffix("__clos") {
         Some(base) if capture_slot(data, function, record, base) != usize::MAX => base.to_string(),
         _ => name,
-    };
-    match function.captured_own.get(&(record, name.clone())) {
-        Some(own) => own.clone(),
-        None => name,
     }
 }
 
@@ -2544,8 +2539,8 @@ pub(super) fn captured_local(
 }
 
 /// The slot of closure record `record` that captures local `c`, or the one beside it that
-/// `suffix` names (`__own`, `__clos`, the exit slot).  A slot is spelled as the program wrote the
-/// name, and a second bind of that name may have a local of its own (`q#1`).
+/// `suffix` names (`__own`, `__clos`, the exit slot).  A slot bears the captured variable's own
+/// name (`q#300091`); one spelled as the program wrote it is `c`'s where [`goes_by`] says so.
 pub(crate) fn local_slot(
     data: &Data,
     function: &Function,
@@ -2553,15 +2548,11 @@ pub(crate) fn local_slot(
     c: u16,
     suffix: &str,
 ) -> usize {
-    let spelled = function.written_name(c);
-    if let Some(own) = function.captured_own.get(&(record, spelled.to_string()))
-        && !goes_by(function, c, own)
-    {
-        return usize::MAX;
-    }
     let of = |name: &str| capture_slot(data, function, record, &format!("{name}{suffix}"));
     match of(function.name(c)) {
-        usize::MAX => of(function.written_name(c)),
+        usize::MAX if goes_by(function, c, function.written_name(c)) => {
+            of(function.written_name(c))
+        }
         a => a,
     }
 }
@@ -2578,13 +2569,13 @@ pub(super) fn took_a_namesake(function: &Function, builds: &CaptureBuilds, w: u1
     })
 }
 
-/// Is `name`, a capture's, the name of local `c`: its own, or the one the program wrote where a
-/// second bind of the name was given a local of its own (`q#1`) and no closure tells them apart
-/// (`Function::captured_own`)?
+/// Is `name`, a capture's, the name of local `c`: its own, or the one the program wrote where no
+/// other local has that name (`@FR-B-Scope`, loft#3017)?
 pub(super) fn goes_by(function: &Function, c: u16, name: &str) -> bool {
     function.name(c) == name
         || function.written_name(c) == name
-            && !function.captured_own.values().any(|own| own == name)
+            && !(0..function.next_var())
+                .any(|v| v != c && !function.is_argument(v) && function.name(v) == name)
 }
 
 /// [`captured_local`] for a caller that knows the record's type alone.

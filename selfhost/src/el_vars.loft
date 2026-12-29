@@ -111,6 +111,12 @@ pub struct BoundAt {
 }
 
 // The spellings a block's split bindings took over, restored when it ends.
+// `Parser::rebound_at`: the ended binding `nr` was bound again by the statement at token `tok`.
+pub struct Rebound {
+  pub nr: integer,
+  pub tok: integer
+}
+
 pub struct RebindFrame {
   pub names: vector<VarName>
 }
@@ -251,6 +257,9 @@ pub struct Vars {
   pub block_ord: integer,
   pub bound_in: vector<BoundAt>,
   pub rebind_frames: vector<RebindFrame>,
+  // Pass 1: the variables a closure captured, and the ended ones bound again (loft#3017).
+  pub closure_took: vector<integer> = [],
+  pub rebound: vector<Rebound> = [],
   // `Function::names` and `made_names` (C23-R7): the variable a spelling names now, the
   // program's identifiers in one table and the compiler's labels in the other
   pub names: hash<VarName[name]>,
@@ -2756,7 +2765,8 @@ pub fn pop_loop(v: Vars) -> integer {
   -1
 }
 
-// `Function::written_name`: author's variable name with any `#<digits>` split suffix stripped.
+// `Function::written_name`: author's variable name with any `#<digits>` or `#b<digits>` split suffix
+// stripped.
 pub fn written_name_of(v: Vars, nr: integer) -> text {
   nm = name_of(v, nr);
   h = nm.rfind("#");
@@ -2764,6 +2774,9 @@ pub fn written_name_of(v: Vars, nr: integer) -> text {
     return nm;
   }
   tail = nm[h! + 1..];
+  if starts_with(tail, "b") {
+    tail = tail[1..];
+  }
   if len(tail) == 0 {
     return nm;
   }
