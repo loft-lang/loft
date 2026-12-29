@@ -1160,6 +1160,10 @@ paths (#2929).
 character outside the machine's code page arrived as `?`, so a program could not open a file named on its command
 line, nor one beside itself when its own directory had such a name.  The interpreter was right already.
 
+**A compiled program on Windows moves a file over one it wrote itself.**  `move(from, to, over: true)` answered
+`FileResult.Other` when the program had written to `to` before, and left both files as they were.  A test
+that takes the arguments of `@ARGS` also found its own name in front of them there (`loft --tests --native`).
+
 **The elements of a list from a call run their `drop` when two closures share the list.**  With `x = made();`
 in an `if` and closures over `x` in two structs from outside it, the hooks never ran (loft#3325).
 
