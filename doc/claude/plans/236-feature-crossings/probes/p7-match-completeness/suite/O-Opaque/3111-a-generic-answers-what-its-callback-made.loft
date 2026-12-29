@@ -8,6 +8,7 @@
 // CHANNEL: the exit code; each assert compares the answers, and the argument and the captured record
 //   after them.
 // ARMED: LOFT_LEAK_CHECK=1.
+// @falsified-at: 71fc7db16 — interpret exit 1 -> 0, interpret 27 stores leaked -> clean, native exit 1 -> 0, native 54 stores leaked -> clean
 
 struct R { a: integer, t: text }
 enum E { A { q: integer }, B }

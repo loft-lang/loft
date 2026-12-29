@@ -10,6 +10,7 @@
 // CHANNEL: the exit code; each assert compares the whole answer, writes to it and compares both
 //   arguments after it.
 // ARMED: LOFT_LEAK_CHECK=1.
+// @falsified-at: 71fc7db16 — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 2 assertion failures -> 0
 
 struct K { n: integer }
 struct R { n: integer }

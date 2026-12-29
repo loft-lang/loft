@@ -4,6 +4,7 @@ port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_substitute.loft
 port	selfhost/src/el_ex_generic.loft
 port	selfhost/src/el_ex_instance.loft
+port	selfhost/src/el_ex_handed.loft
 port	selfhost/src/el_ex_instance_rewrite.loft
 port	selfhost/src/el_ex_name.loft
 port	selfhost/src/el_ex_return.loft

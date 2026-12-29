@@ -1102,6 +1102,12 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**A generic function copies what it is handed back, as a function written for one type does.**  With
+`fn id<T>(x: T) -> T { x }`, `y = id(x)` and `t = (id(x), 2); t.0` in another generic were the caller's own value: a
+write to the answer changed the argument, or a store was released twice or never.  A record literal of a
+generic type fills every index of its linked group, and the answer of a callback written in the call,
+`ap(r, |h| { R { a: 3 } })`, is released when it is used in place (loft#3111).
+
 **A tuple local answered inside another tuple is released once.**  `m = (L { n: 3 }, 2); (m, 5)` freed the
 record of `m` twice, in a plain function and in a generic one, for a record, a list, a hash or a variant (loft#3130).
 

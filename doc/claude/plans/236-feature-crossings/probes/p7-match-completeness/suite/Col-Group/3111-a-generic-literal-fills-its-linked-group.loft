@@ -7,6 +7,7 @@
 //
 // CHANNEL: the exit code; each assert compares the length and what a key finds.
 // ARMED: LOFT_LEAK_CHECK=1.
+// @falsified-at: 71fc7db16 — interpret exit 1 -> 0, interpret 2 assertion failures -> 0, native exit 1 -> 0, native 4 assertion failures -> 0
 
 struct K { n: integer, t: text }
 struct G<T> { all: vector<T>, few: vector<K>, by: hash<K[n]> }
