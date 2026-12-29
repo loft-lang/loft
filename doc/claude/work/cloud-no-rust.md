@@ -5,12 +5,12 @@ How to work, offer and claim: [README.md](README.md).
 The owner's rule behind this list: loft in loft is the whole of the Rust version, or better.  It drops nothing
 by itself.  A feature goes only when it is unstable in the Rust version too, and then it leaves the Rust first.
 
-Your offer of the ledger, #3353 and #3002 is merged, and the cells you wrote under `cells/rules/` stand in the
+Your offers up to #3396 are merged, and the cells you wrote under `cells/rules/` stand in the
 language suite now; merge `tuxedo-merger` before you go on.  What you finish next needs a `Ready-to-merge:` line of its own.
 
 | Order | Work | Done when |
 |---|---|---|
-| first | **Offer what is finished**: the widths of the two runtime headers, #3396, the eight differences and the census.  Merge `tuxedo-merger`, run the port with the cures in it, then a commit with a `Ready-to-merge:` line | it is offered |
+| first | **The next offer**: what a killed run left and the limits of the caches, the write into an exposed value, and the tests of the last offer run on a port that holds its cures | it is offered with a `Ready-to-merge:` line |
 | 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
 | 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
 
