@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3471 — `@FR-F-OneBody`, crossed with `@FR-F-Recv`: the `area` a library writes for each variant
+// of its enum answers `area(x, k)` in the program that imports it as it answers `x.area(k)`, when no
+// other package has the name.
+//
+// Axes this file MOVES:  the variant, the holder (variable, call, loop variable, lambda parameter, a
+//                        value `is` found to be the variant), the spelling (function, method, behind
+//                        the library's name).
+// Axes it HOLDS FIXED:   one library, imported whole (`3424-two-packages-…` has two).
+//
+// @ARGS: --lib rules/calls/F-Recv
+// @falsified-at: ba163d5d2 — as the issue measured it, and by hand on a build of the same day.
+//   CHANNEL: refusal — `Unknown function area`; both backends.
+//   WITNESS: `area(box_a(1), 5)`.
+//   HOLDS: `box_a(1).area(5)` and `f_recv_shape_a_lib::area(box_a(1), 5)`.
+//   ARMED: no instrument.
+use f_recv_shape_a_lib::*;
+
+fn over(s: Shape, k: integer) -> integer { area(s, k) }
+
+fn main() {
+  a = box_a(1);
+  assert(area(a, 5) == 106 && a.area(5) == 106, "a variable: {area(a, 5)} {a.area(5)}");
+  assert(f_recv_shape_a_lib::area(a, 5) == 106, "behind the library's name: {f_recv_shape_a_lib::area(a, 5)}");
+  assert(area(dot_a(1), 5) == 156, "a call: {area(dot_a(1), 5)}");
+  assert(over(a, 2) == 103 && over(dot_a(2), 2) == 154, "a parameter: {over(a, 2)} {over(dot_a(2), 2)}");
+  v = [box_a(3), dot_a(4)];
+  each = [for s in v { area(s, 1) }];
+  assert(each == [104, 155], "a loop variable: {each}");
+  mapped = v.map(|s| { area(s, 2) });
+  assert(mapped == [105, 156], "a lambda's parameter: {mapped}");
+  found = 0;
+  if a is Box { found = area(a, 9); }
+  assert(found == 110, "a value found to be the variant: {found}");
+}
