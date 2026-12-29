@@ -148,6 +148,7 @@ selfhost_files! {
     the_selfhost_warm_run_tests_pass => "warm_run_test.loft",
     the_selfhost_windows_hazards_tests_pass => "windows_hazards_test.loft",
     the_selfhost_written_c_tests_pass => "written_c_test.loft",
+    the_selfhost_host_paths_tests_pass => "host_paths_test.loft",
     the_selfhost_bash_tests_pass => "bash_test.loft",
     the_selfhost_own_code_advice_tests_pass => "own_code_advice_test.loft",
     the_selfhost_base_names_tests_pass => "base_names_test.loft",
