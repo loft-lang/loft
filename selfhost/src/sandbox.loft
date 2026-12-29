@@ -9,6 +9,7 @@
 // Part of the parser (`@I58`) and of the sandbox policy and its enforcement (`@I82`).
 
 use ir;
+use own;
 use component_rows;
 use sandbox_policy;
 use sandbox_policy::*;
@@ -383,7 +384,6 @@ fn check_sandboxed_syn_body(
       param_struct += [if len(snames) > 0 { snames[0]! } else { "" }];
     }
   }
-  owned_locals: vector<text> = [];
   local_struct: vector<SandboxDesig> = [];
   for vr in def.variables.variables {
     if !vr.argument {
@@ -397,8 +397,6 @@ fn check_sandboxed_syn_body(
     }
   }
 
-  // First scan `SLet` and untyped `SAssign` bindings in the function's syntax subtree to mark
-  // script-owned locals (`@FR-Cap-Own`: any non-`&` local binding owns its freshly built or copied store).
   body_idx: integer? = match p.nodes[fn_syn_idx]! { SFn { body } => body, _ => null };
   if body_idx == null {
     return;
@@ -411,31 +409,6 @@ fn check_sandboxed_syn_body(
     wi += 1;
     if cur_idx < 0 || cur_idx >= len(p.nodes) {
       continue;
-    }
-    nd = p.nodes[cur_idx]!;
-    match nd {
-      SLet { name: lname, amp, e: rhs } => {
-        is_amp_r = rhs != null && (match p.nodes[rhs!]! { SUnary { op } => op == "&", _ => false });
-        if !amp && !is_amp_r && !param_names.contains(lname) && !owned_locals.contains(lname) {
-          owned_locals += [lname];
-        }
-      }
-      SAssign { op, target, e: rhs } => {
-        if op == "=" {
-          match p.nodes[target]! {
-            SName { name: lname, member: lmem } => {
-              if lmem == "" && !param_names.contains(lname) {
-                is_amp_r = rhs != null && (match p.nodes[rhs!]! { SUnary { op: uop } => uop == "&", _ => false });
-                if !is_amp_r && !owned_locals.contains(lname) {
-                  owned_locals += [lname];
-                }
-              }
-            }
-            _ => {}
-          }
-        }
-      }
-      _ => {}
     }
     // Enqueue child syntax indices:
     for ch in el_length::children_in(p, cur_idx) {
@@ -458,6 +431,8 @@ fn check_sandboxed_syn_body(
     }
   }
   built_locals = collect_built_locals(p, work, param_names);
+  links = links_made(p, work);
+  walked = loops_walked(p, work);
 
   // Walk syntax nodes of the body for `par`/`parallel`, fn-refs, locked param overrides, reads & writes.
   work2: vector<integer> = [body_idx!];
@@ -570,40 +545,25 @@ fn check_sandboxed_syn_body(
           check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, base!, param_names, param_struct, local_struct, built_locals, errors);
         }
       }
-      SAssign { op, target } => {
-        match p.nodes[target]! {
-          SMember { e: recv, name: fname, call: mcall } => {
-            if !mcall {
-              root_var = root_ident_of(p, recv);
-              if root_var == "" || !owned_locals.contains(root_var) {
-                sname = if recv != null { expr_struct_name(b, p, recv!, param_names, param_struct, local_struct) } else { "" };
-                app_links = field_links_for(cap_info, sname, fname, "#append");
-                upd_links = field_links_for(cap_info, sname, fname, "#update");
-                if op == "+=" && len(app_links) > 0 {
-                  for tok in app_links {
-                    if !(has_prof && profile_allows(prof, tok)) {
-                      errors += ["{pos_str}: sandboxed `{dfn.fn_name}` appends to host field `{fname}`, which needs capability `{tok}` — not granted."];
-                    }
-                  }
-                } else if len(upd_links) > 0 {
-                  for tok in upd_links {
-                    if !(has_prof && profile_allows(prof, tok)) {
-                      errors += ["{pos_str}: sandboxed `{dfn.fn_name}` writes host field `{fname}`, which needs capability `{tok}` — not granted."];
-                    }
-                  }
-                } else {
-                  errors += ["{pos_str}: sandboxed `{dfn.fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements."];
-                }
-              }
-            }
-          }
-          SIndex { e: recv } => {
-            root_var = root_ident_of(p, recv);
-            if root_var == "" || !owned_locals.contains(root_var) {
-              errors += ["{pos_str}: sandboxed `{dfn.fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements."];
-            }
-          }
-          _ => {}
+      SAssign { op, target, e: rhs } => {
+        // `r = &…` names a place and writes none.
+        if op != "=" || !is_link_to(p, rhs) {
+          errors += written_place(e, b, cap_info, dfn, def, prof, has_prof, pos_str, target, op, links, param_names, param_struct, local_struct);
+        }
+      }
+      SLet { name: lname, amp, tp, e: rhs } => {
+        if tp == null && !amp && !is_link_to(p, rhs) && name_written(def, links, lname, "=") {
+          errors += [raw_write_refusal(dfn, pos_str)];
+        }
+      }
+      SDestructure { places } => {
+        for pl in places {
+          errors += written_place(e, b, cap_info, dfn, def, prof, has_prof, pos_str, pl, "=", links, param_names, param_struct, local_struct);
+        }
+      }
+      SVarAttr { var, attr } => {
+        if attr == "remove" && removal_reaches_host(def, links, walked, var) {
+          errors += [raw_write_refusal(dfn, pos_str)];
         }
       }
       _ => {}
@@ -611,6 +571,285 @@ fn check_sandboxed_syn_body(
     for ch in el_length::children_in(p, cur_idx) {
       work2 += [ch];
     }
+  }
+}
+
+fn raw_write_refusal(dfn: DesigFn, pos_str: text) -> text {
+  "{pos_str}: sandboxed `{dfn.fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements."
+}
+
+// `@FR-Cap-Write` — the refusals of a write to the place `target`, by whatever form it is spelled.  Who
+// owns the place decides (`@FR-Cap-Own`): the host's needs the field's right, or is refused.
+#long "one arm per spelling of a place"
+fn written_place(
+  e: el::El,
+  b: ir::Bundle,
+  cap_info: SyntaxCapInfo,
+  dfn: DesigFn,
+  def: ir::Definition,
+  prof: SandboxProfile,
+  has_prof: boolean,
+  pos_str: text,
+  target: integer,
+  op: text,
+  links: vector<PlaceLink>,
+  param_names: vector<text>,
+  param_struct: vector<text>,
+  local_struct: vector<SandboxDesig>
+) -> vector<text> {
+  p = &e.p;
+  out: vector<text> = [];
+  match p.nodes[target]! {
+    SMember { e: recv, name: fname, call: mcall } => {
+      root_var = root_ident_of(p, recv);
+      if mcall || (root_var != "" && !write_reaches_host(e, b, def, prof, has_prof, links, root_var)) {
+        return out;
+      }
+      sname = if recv != null { expr_struct_name(b, p, recv!, param_names, param_struct, local_struct) } else { "" };
+      app_links = field_links_for(cap_info, sname, fname, "#append");
+      upd_links = field_links_for(cap_info, sname, fname, "#update");
+      if op == "+=" && len(app_links) > 0 {
+        for tok in app_links {
+          if !(has_prof && profile_allows(prof, tok)) {
+            out += ["{pos_str}: sandboxed `{dfn.fn_name}` appends to host field `{fname}`, which needs capability `{tok}` — not granted."];
+          }
+        }
+      } else if len(upd_links) > 0 {
+        for tok in upd_links {
+          if !(has_prof && profile_allows(prof, tok)) {
+            out += ["{pos_str}: sandboxed `{dfn.fn_name}` writes host field `{fname}`, which needs capability `{tok}` — not granted."];
+          }
+        }
+      } else {
+        out += [raw_write_refusal(dfn, pos_str)];
+      }
+    }
+    SIndex { e: recv } => {
+      root_var = root_ident_of(p, recv);
+      if root_var == "" || write_reaches_host(e, b, def, prof, has_prof, links, root_var) {
+        out += [raw_write_refusal(dfn, pos_str)];
+      }
+    }
+    SName { name: lname, member: lmem } => {
+      if lmem == "" && name_written(def, links, lname, op) {
+        out += [raw_write_refusal(dfn, pos_str)];
+      }
+    }
+    // A tuple held by a name is that name's own value; one in a record lies in the record.
+    STupleGet { e: recv } => {
+      held = recv != null && (match p.nodes[recv!]! { SName { member } => member == "", _ => false });
+      root_var = root_ident_of(p, recv);
+      host = if held {
+        name_written(def, links, root_var, "=")
+      } else {
+        root_var == "" || write_reaches_host(e, b, def, prof, has_prof, links, root_var)
+      };
+      if host {
+        out += [raw_write_refusal(dfn, pos_str)];
+      }
+    }
+    STupleLit { elems } => {
+      for part in elems {
+        out += written_place(e, b, cap_info, dfn, def, prof, has_prof, pos_str, part, "=", links, param_names, param_struct, local_struct);
+      }
+    }
+    SParen { e: inner } => {
+      if inner != null {
+        out += written_place(e, b, cap_info, dfn, def, prof, has_prof, pos_str, inner!, op, links, param_names, param_struct, local_struct);
+      }
+    }
+    SPostfix { e: inner } => {
+      if inner != null {
+        out += written_place(e, b, cap_info, dfn, def, prof, has_prof, pos_str, inner!, op, links, param_names, param_struct, local_struct);
+      }
+    }
+    _ => {}
+  }
+  out
+}
+
+// A name and the variable the place it stands for lies in, "" where no variable names that place.
+struct PlaceLink { name: text, root: text }
+
+fn is_link_to(p: syntax::Syntax, rhs: integer?) -> boolean {
+  rhs != null && (match p.nodes[rhs!]! { SUnary { op } => op == "&", _ => false })
+}
+
+// The names the body binds with `&`: a write of one is a write to the place it names.
+fn links_made(p: syntax::Syntax, nodes: vector<integer>) -> vector<PlaceLink> {
+  out: vector<PlaceLink> = [];
+  for n in nodes {
+    if n < 0 || n >= len(p.nodes) {
+      continue;
+    }
+    match p.nodes[n]! {
+      SLet { name, amp, e: rhs } => {
+        if amp || is_link_to(p, rhs) {
+          out += [PlaceLink { name: name, root: root_ident_of(p, rhs) }];
+        }
+      }
+      SAssign { op, target, e: rhs } => {
+        if op == "=" && is_link_to(p, rhs) {
+          out += [PlaceLink { name: root_ident_of(p, target), root: root_ident_of(p, rhs) }];
+        }
+      }
+      _ => {}
+    }
+  }
+  out
+}
+
+// The name each loop gives the elements of what it walks.
+fn loops_walked(p: syntax::Syntax, nodes: vector<integer>) -> vector<PlaceLink> {
+  out: vector<PlaceLink> = [];
+  for n in nodes {
+    if n < 0 || n >= len(p.nodes) {
+      continue;
+    }
+    match p.nodes[n]! {
+      SFor { binds, source } => {
+        for name in binds {
+          out += [PlaceLink { name: name, root: root_ident_of(p, source) }];
+        }
+      }
+      _ => {}
+    }
+  }
+  out
+}
+
+// Is `def`'s variable `nr` one its caller hands it?  The buffer the compiler adds for the answer is not.
+fn given(def: ir::Definition, nr: integer) -> boolean {
+  vr = def.variables.variables[nr];
+  if vr == null || !vr!.argument {
+    return false;
+  }
+  for attr in def.attributes {
+    if attr.hidden && attr.name == vr!.name {
+      return false;
+    }
+  }
+  true
+}
+
+// Does a name lead to a parameter, over what its type says it borrows from and the links made to it?
+fn reaches_parameter(def: ir::Definition, links: vector<PlaceLink>, name: text) -> boolean {
+  names: vector<text> = [name];
+  at = 0;
+  #ends "a name is queued once, and `at` advances one per round"
+  while at < len(names) {
+    cur = names[at]!;
+    at += 1;
+    if cur == "" {
+      return true;
+    }
+    for vr in def.variables.variables {
+      if vr.name != cur {
+        continue;
+      }
+      if given(def, vr#index) {
+        return true;
+      }
+      if len(vr.type_def) > 0 {
+        for d in own::depend_of(vr.type_def[0]!) {
+          held = def.variables.variables[d];
+          if held != null && !names.contains(held!.name) {
+            names += [held!.name];
+          }
+        }
+      }
+    }
+    for l in links {
+      if l.name == cur && !names.contains(l.root) {
+        names += [l.root];
+      }
+    }
+  }
+  false
+}
+
+// Is a write through `name` one to the host's data (`@FR-Cap-Own`)?  A parameter is the host's, and so is
+// a local that views one: a loop's name, an element or a field bound to a name, a link.  A record of a
+// library the profile allows may have come from the host.  Where two locals share the name, one is enough.
+fn write_reaches_host(
+  e: el::El,
+  b: ir::Bundle,
+  def: ir::Definition,
+  prof: SandboxProfile,
+  has_prof: boolean,
+  links: vector<PlaceLink>,
+  name: text
+) -> boolean {
+  known = false;
+  for vr in def.variables.variables {
+    if vr.name != name {
+      continue;
+    }
+    known = true;
+    if given(def, vr#index) || len(vr.type_def) == 0 {
+      return true;
+    }
+    host = match vr.type_def[0]! {
+      TyReference { n } => !has_prof || profile_allows_lib(prof, def_lib_name(e, b, n)) || reaches_parameter(def, links, name),
+      TyVector { inner: _ } => reaches_parameter(def, links, name),
+      TyRefVar { inner: _ } => reaches_parameter(def, links, name),
+      _ => true
+    };
+    if host {
+      return true;
+    }
+  }
+  !known
+}
+
+// Does writing the variable `name` as a whole, or appending to it, change the host's data?  A `&`
+// parameter is the caller's variable, and a link to a place of the host's is that place.  Any other
+// local is the script's to assign; an append to one goes into the collection it holds.
+fn name_written(def: ir::Definition, links: vector<PlaceLink>, name: text, op: text) -> boolean {
+  for l in links {
+    if l.name == name {
+      return reaches_parameter(def, links, name);
+    }
+  }
+  for vr in def.variables.variables {
+    if vr.name == name && len(vr.type_def) > 0 {
+      if given(def, vr#index) && (vr.type_def[0]! is TyRefVar) {
+        return true;
+      }
+      if op == "+=" && is_collection(vr.type_def[0]!) && reaches_parameter(def, links, name) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// `x#remove` changes the collection the loop over `x` walks, or the one the cursor `x` stands in.  No
+// right names a removal, so a script removes from its own data alone.
+fn removal_reaches_host(def: ir::Definition, links: vector<PlaceLink>, walked: vector<PlaceLink>, name: text) -> boolean {
+  looped = false;
+  for w in walked {
+    if w.name == name {
+      looped = true;
+      if reaches_parameter(def, links, w.root) {
+        return true;
+      }
+    }
+  }
+  !looped && reaches_parameter(def, links, name)
+}
+
+fn is_collection(t: ir::TypeT) -> boolean {
+  match t {
+    TyVector { inner: _ } => true,
+    TyHash { n: _ } => true,
+    TySorted { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
+    TyOptional { inner } => is_collection(inner),
+    TyRefVar { inner } => is_collection(inner),
+    _ => false
   }
 }
 
@@ -627,6 +866,9 @@ fn root_ident_of(p: syntax::Syntax, idx: integer?) -> text {
     if nd is SMember { e } { cur = e; continue; }
     if nd is SIndex { e } { cur = e; continue; }
     if nd is SParen { e } { cur = e; continue; }
+    if nd is STupleGet { e } { cur = e; continue; }
+    if nd is SPostfix { e } { cur = e; continue; }
+    if nd is SUnary { op, e } { if op == "&" { cur = e; continue; } }
     return "";
   }
   ""
@@ -658,6 +900,10 @@ fn expr_struct_name(b: ir::Bundle, p: syntax::Syntax, idx: integer, param_names:
       }
       return "";
     },
+    // An element is of what its collection holds, and a value behind `!` or `?` of what it is without.
+    SIndex { e: ie } => { if ie != null { return expr_struct_name(b, p, ie!, param_names, param_struct, local_struct); } },
+    SPostfix { e: pe } => { if pe != null { return expr_struct_name(b, p, pe!, param_names, param_struct, local_struct); } },
+    SParen { e: pe } => { if pe != null { return expr_struct_name(b, p, pe!, param_names, param_struct, local_struct); } },
     _ => {}
   }
   if nd is SStructLit { name } {
@@ -1024,30 +1270,18 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
     def = b.data.definitions[dfn.def_nr]!;
     pos_str = "{if def.position.file != "" { def.position.file } else { e.file }}:{def.position.line}:{if def.position.pos > 0 { def.position.pos } else { 1 }}";
 
-    visited: vector<integer> = [dfn.def_nr];
-    queue: vector<integer> = [dfn.def_nr];
-    qi = 0;
-    #ends "qi advances one per round, and a def enters queue at most once (visited guards the push)"
-    while qi < len(queue) {
-      cur_d = queue[qi]!;
-      qi += 1;
-      called = sandbox_total::named_in(b, cur_d);
-      for made in upgrade_names::judged_with(b, cur_d) {
-        for r in sandbox_total::named_in(b, made) {
-          if !called.contains(r) {
-            called += [r];
-          }
+    // Another sandboxed function is judged by itself, under its own profile.
+    called = sandbox_total::named_in(b, dfn.def_nr);
+    for made in upgrade_names::judged_with(b, dfn.def_nr) {
+      for r in sandbox_total::named_in(b, made) {
+        if !called.contains(r) {
+          called += [r];
         }
       }
-      for sym_nr in called {
-        if desig_nrs.contains(sym_nr) {
-          if !visited.contains(sym_nr) {
-            visited += [sym_nr];
-            queue += [sym_nr];
-          }
-        } else {
-          check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, cur_d, cap_errs);
-        }
+    }
+    for sym_nr in called {
+      if !desig_nrs.contains(sym_nr) {
+        check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, dfn.def_nr, cap_errs);
       }
     }
   }

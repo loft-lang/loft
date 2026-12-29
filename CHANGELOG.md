@@ -27,6 +27,12 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A designated function's write through a link is judged as a write to what the link names.**  Under a `[sandbox]`
+policy, `n = 9` for a parameter `n: &integer`, `r = &e.hp; r = 9`, `(e.hp, m) = (9, 2)` and `x#remove` in a loop over
+a parameter's list need what `e.hp = 9` needs, and are refused at load without it.  What the function built or copied
+itself it writes freely, also what it answers.  A grant for a field holds for a write of the field itself, not for one
+through a link to it.
+
 **A function field needs a function.**  `Button { label: "Save" }` for a record with `click: fn() -> text` is an
 error now, and so are `text as Button` and `Button.parse(…)`: nothing said which function an absent field holds,
 and calling it stopped the interpreter.  Name one in the literal, or give the field a default,
