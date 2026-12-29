@@ -1250,7 +1250,7 @@ const DEFAULT_CACHE_MAX_MB: u64 = 512;
 /// The program-cache size budget in bytes (`LOFT_CACHE_MAX_MB` × 1 MiB, default
 /// [`DEFAULT_CACHE_MAX_MB`]).  A malformed value falls back to the default.
 #[must_use]
-fn program_cache_budget_bytes() -> u64 {
+pub(crate) fn program_cache_budget_bytes() -> u64 {
     std::env::var("LOFT_CACHE_MAX_MB")
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
@@ -1264,7 +1264,7 @@ fn program_cache_budget_bytes() -> u64 {
 /// indefinitely while a one-off ages out — "store common sets longer, clear when
 /// idle 24 h" (@C71).  A malformed value falls back to the default.
 #[must_use]
-fn cache_ttl() -> std::time::Duration {
+pub(crate) fn cache_ttl() -> std::time::Duration {
     let hours = std::env::var("LOFT_CACHE_TTL_HOURS")
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
