@@ -1340,17 +1340,9 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
   // (A call through a function value answers a record of no buffer this frame knows: `ref_return`
-  // takes no decision at a `return` of one — `return f(4)` is handed up as it is.)
-  // `@FR-O-Buffer` — but one through a PARAMETER answers a store of its own, or the capture of
-  // the closure the caller passed, never the buffer: it is copied in (`materialised_return`), as
-  // the tail's is.  `LOFT_NO_RETURN_FNREF_COPY=1` hands it up as it is.
+  // takes no decision at a `return` of one — `return f(4)` is handed up as it is, and the caller
+  // releases what it is handed, `@FR-O-Opaque`.)
   if el_ir::unspan(x) is NdCallRef {
-    if el_ex_base::calls_a_fnref_parameter(vars, x) && env_variable("LOFT_NO_RETURN_FNREF_COPY") == null {
-      fm = materialised_return(e, vars, v, -1, result);
-      if fm != null {
-        return fm!;
-      }
-    }
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
   // (`ref_return`'s `ls` for a literal is empty: no promotion on the first pass, and none on the
