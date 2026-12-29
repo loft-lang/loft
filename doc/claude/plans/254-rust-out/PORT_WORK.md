@@ -409,6 +409,8 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 |---|---|---|
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
 | 10 | 116 programs of `selfhost/tests/said/owed.txt`: ten the port accepts and the Rust refuses, five it cannot build, 24 warnings too many, and other words for the rest.  `cloud-no-rust` works on them | measured |
+| 11 | `LOFT_MEMORY_LIMIT` counts the compiler's own stores: `LOFT_MEMORY_LIMIT=1M loft --tests x.loft` stops with "store memory limit reached" while the program is still read, where the Rust runs it.  The unit of the compiler reads the variable in its own `main` (`loft_heap_read_limit`, `src/c/loft_store.h`), the program's stores stand in the runtime library beside it.  Two cells of the suite show it: H-ClearRelease and H-Removed | measured |
+| 12 | `fn f(p: H) -> H { if p.id > 0 { p } else { mk(9) } }`: the hook of `H` runs once in both, at another moment | measured |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim

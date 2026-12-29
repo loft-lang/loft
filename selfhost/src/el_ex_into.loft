@@ -3559,7 +3559,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       pre_c: vector<ir::Node> = if len(hda) > 0 { [r] } else { [] };
       pre_t: vector<ir::TypeT> = if len(hda) > 0 { [ir::TyReference { n: d, dep: [] }] } else { [] };
       // A text: the call itself, handed its work text as any text-answering call is.
-      if is_dflt && ft is TyText && base == 0 {
+      if is_dflt && el_types::base(ft) is TyText && base == 0 {
         tc = el_ex_call::call_args(e, vars, hd, pre_c, pre_t);
         if tc == null {
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
@@ -3621,11 +3621,12 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         }
         return [el::cl(e, "OpCopyRecord", [ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: rw }] }, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])];
       }
-      if is_dflt && ft is TyVector {
-        hin = match ft { TyVector { inner } => inner, _ => ir::TyVoid };
+      if is_dflt && el_types::base(ft) is TyVector {
+        hin = match el_types::base(ft) { TyVector { inner } => inner, _ => ir::TyVoid };
         hnm = el_types::elem_name(e, hin);
-        hvt = if hnm == "" { -1 } else { el_schema::elem_vector_store(e, hin, hnm) };
         hrow = el_ex_vector::append_row(e, hin);
+        hvn = if hnm == "" { -1 } else { el_schema::elem_vector_store(e, hin, hnm) };
+        hvt = if hvn < 0 && hrow >= 0 && !e.first_pass { el_schema::vector_type(e, hrow) } else { hvn };
         if hvt < 0 || hrow < 0 {
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
@@ -3634,9 +3635,12 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         // (`add_defaults`: the hidden buffer a callee answers into is the caller's — this frame,
         // not the struct the default was written in, loft#698.)
         el_vars::mark_caller_hidden_buf(vars, hw, "add_defaults");
+        hplace = el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: hvt }]);
+        hvalue = ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: hw }] };
+        // (A field that may be absent takes the answer whole, its null too.)
         return [
           el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]),
-          el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: hvt }]), ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: hw }] }, ir::NdInt { n: hrow }])
+          el::cl(e, if ft is TyOptional { "OpReplaceVector" } else { "OpAppendVector" }, [hplace, hvalue, ir::NdInt { n: hrow }])
         ];
       }
       if is_dflt && keyed_kind(ft) {

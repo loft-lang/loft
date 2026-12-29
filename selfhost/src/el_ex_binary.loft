@@ -603,7 +603,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   d = if kdef != null { kdef! } else { match e.p.nodes[r] {
     SVecLit { items } => if len(items) > 0 && el_types::base(x.tp) is TyVector { el_ex_literal::vector_value(e, vars, r, borrows: [], elem: match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } }).x } else { el_ex_assign::expression(e, vars, r) },
     // (…and so is a comprehension, a template string or a branch, against the subject's type.)
-    _ => if keyed_kind(el_types::base(x.tp)) || el_ex_format::interpolation_target(e, x.tp) >= 0 { el_ex_literal::read_against(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { el_ex_assign::expression(e, vars, r) }
+    _ => if keyed_kind(el_types::base(x.tp)) || el_ex_format::interpolation_target(e, el_types::base(x.tp)) >= 0 { el_ex_literal::read_against(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { el_ex_assign::expression(e, vars, r) }
   } };
   vars.enum_hint = prev_ceh;
   // (The first pass builds a literal default's value into a `_vec_N` whose code it leaves out;

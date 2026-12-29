@@ -205,6 +205,13 @@ fn dropped(n: ir::Node, ops: ir_vr_shape::Ops, p: ir_vr_plan::Plan) -> boolean {
   }
 }
 
+// The null test of tuple local `v`: its presence word, a dense tuple always being there.
+fn presence_test(v: integer, l: ir_vr_shape::Layout, ops: ir_vr_shape::Ops, absent: boolean) -> ir::Node {
+  pi = ir_vr_shape::presence_at(l);
+  present = if pi >= 0 { tget(v, pi) } else { ir::NdBoolean { b: true } };
+  if absent { call(ops.not, [present]) } else { present }
+}
+
 // `Rewrite::uses`
 fn uses(b: ir::Bundle, r: Rw, n: ir::Node) -> ir::Node {
   match n {
@@ -236,9 +243,7 @@ fn uses(b: ir::Bundle, r: Rw, n: ir::Node) -> ir::Node {
         v = ir_vr_shape::var_of(a[0]!);
         key = ir_vr_plan::carrier(r.plan, v);
         if key >= 0 {
-          pi = ir_vr_shape::presence_at(ir_vr_plan::layout(r.w, key));
-          present = if pi >= 0 { tget(v, pi) } else { ir::NdBoolean { b: true } };
-          return if op == ops.ref_is_null { call(ops.not, [present]) } else { present };
+          return presence_test(v, ir_vr_plan::layout(r.w, key), ops, op == ops.ref_is_null);
         }
       }
       if op == ops.get_field {
@@ -566,6 +571,39 @@ struct Ex {
   twins: vector<integer>,
   scope: integer,
   d: integer,
+  // The forwards that carry a dense callee's tuple out of a function that may answer nothing.
+  dense: vector<integer>,
+}
+
+// Collects into `out` the locals of `forwards` that `n` binds to the answer of a callee whose
+// tuple has no presence word.
+#recursive "the depth of the tree"
+fn dense_forwards(w: ir_vr_plan::World, n: ir::Node, forwards: vector<integer>, out: &vector<integer>) {
+  match n {
+    NdSet { var: v, inner } => if scope_fn::has(forwards, v) {
+      match scope_fn::unspan(inner) {
+        NdCall { def_nr: d } => {
+          k = ir_vr_plan::cand(w, d);
+          if k >= 0 && !ir_vr_plan::layout(w, w.cands[k]!.record).presence && !scope_fn::has(out, v) {
+            out += [v];
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    dense_forwards(w, c, forwards, out);
+  }
+}
+
+// The tuple dense tuple `t` is where one that says whether it is there is expected: a dense
+// tuple is present.
+fn widened(w: ir_vr_plan::World, record: integer, t: integer) -> ir::Node {
+  elems: vector<ir::Node> = [for o in ir_vr_plan::layout(w, record).offs { tget(t, o#index) }];
+  elems += [ir::NdBoolean { b: true }];
+  ir::NdTuple { items: elems }
 }
 
 fn ex_body(b: ir::Bundle, e: Ex, code: ir::Node) -> ir::Node {
@@ -646,6 +684,10 @@ fn ex_walk(b: ir::Bundle, e: Ex, n: ir::Node) -> ir::Node {
           return call(ops.free_ref, [a[0]!]);
         }
       }
+      // (A delivery local is the tuple: its null test reads the presence word.)
+      if (def_nr == ops.bool_from_ref || def_nr == ops.ref_is_null) && len(a) == 1 && scope_fn::is_var(a[0]!) && scope_fn::has(e.c.delivered, ir_vr_shape::var_of(a[0]!)) {
+        return respan(n, presence_test(ir_vr_shape::var_of(a[0]!), e.l, ops, def_nr == ops.ref_is_null));
+      }
     },
     NdBlock { block } => return respan(n, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, ex_stmts(b, e, block[0]!.operators, false))] }),
     NdLoop { block } => return respan(n, ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, ex_stmts(b, e, block[0]!.operators, false))] }),
@@ -702,6 +744,9 @@ fn ex_value(b: ir::Bundle, e: Ex, n: ir::Node) -> ir::Node {
         }
         return respan(n, read_into_tuple(v, e.l, ops));
       }
+      if scope_fn::has(e.dense, v) {
+        return respan(n, widened(e.w, e.c.record, v));
+      }
       return n;
     },
     NdBlock { block } => {
@@ -728,9 +773,7 @@ fn ex_value(b: ir::Bundle, e: Ex, n: ir::Node) -> ir::Node {
           dl = ir_vr_plan::layout(e.w, callee);
           dense = ir_vr_shape::tuple_type(dl);
           tv = add_unique(b, e.d, "vr_w", dense, e.scope);
-          elems: vector<ir::Node> = [for o in dl.offs { tget(tv, o#index) }];
-          elems += [ir::NdBoolean { b: true }];
-          return respan(n, vblock([ir::NdSet { var: tv, inner: c2 }, ir::NdTuple { items: elems }], e.tuple, "vr_widen"));
+          return respan(n, vblock([ir::NdSet { var: tv, inner: c2 }, widened(e.w, callee, tv)], e.tuple, "vr_widen"));
         }
         return respan(n, c2);
       }
@@ -830,14 +873,18 @@ pub fn rewrite_callee(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integer
   code = def.code[0] ?? ir::NdNull;
   code = literals_to_tuples(b, code, c.buf, l, w.ops, d, c.leaves, Counter { n: 0 });
   scope = match scope_fn::unspan(code) { NdBlock { block } => block[0]!.scope, _ => 0 };
-  e = Ex { w: w, c: c, l: l, tuple: tuple, twins: twins, scope: scope, d: d };
+  dense: vector<integer> = [];
+  if l.presence {
+    dense_forwards(w, code, c.forwards, dense);
+  }
+  e = Ex { w: w, c: c, l: l, tuple: tuple, twins: twins, scope: scope, d: d, dense: dense };
   code = ex_body(b, e, code);
   for lv in c.delivered {
     vars.variables[lv].type_def = [tuple];
   }
   code = retype_results(code, c.record, old, tuple);
   if scope_fn::has(c.forwards, c.buf) && scope_fn::is_block(code) {
-    code = insert_first(code, ir::NdSet { var: c.buf, inner: null_tuple(l, w.ops) });
+    code = insert_first(code, ir::NdSet { var: c.buf, inner: null_tuple(if scope_fn::has(dense, c.buf) { ir_vr_plan::layout(w, ir_vr_shape::rec_of(l.key)) } else { l }, w.ops) });
   }
   b.data.definitions[d].code = [code];
   b.data.definitions[d].returned = [tuple];

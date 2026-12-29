@@ -4420,7 +4420,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     }
   }
   // (A keyed local is filed record by record from a vector of its own: `comprehension_filed`.)
-  if e.p.nodes[rhs!] is SComprehension && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && !(declared! is TyOptional) {
+  if e.p.nodes[rhs!] is SComprehension && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) {
     return el_ex_loop::comprehension_filed(e, vars, rhs!, declared!, [el_ir::v_set(v, ir::NdNull)], ir::NdVar { n: v });
   }
   // A `vector<T>?` is built in place as its base is.

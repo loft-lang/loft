@@ -234,7 +234,7 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
             e.dollar_record = d;
             dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!, pre_args: [el_definitions::Argument { name: "self", typedef: ir::TyReference { n: d, dep: [] }, constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
             e.dollar_record = prev_dr;
-          } else if (below || hoists_default(e, fi!, t!) || builds_nullable_record(e, fi!, t!)) && !reads_dollar(e, fi!) && own_body {
+          } else if (below || hoists_default(e, fi!, t!) || builds_nullable_record(e, fi!, t!) || needs_a_frame(e, fi!, t!)) && !reads_dollar(e, fi!) && own_body {
             dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!);
           } else {
             dv = field_default_value(e, fi!, t!);
@@ -855,6 +855,39 @@ fn builds_nullable_record(e: el::El, init: integer, t: ir::TypeT) -> boolean {
     TyReference { n: sd } => el::def(e, sd).def_type == el::DT_STRUCT && (e.p.nodes[init] is SStructLit || e.p.nodes[init] is SCall),
     _ => false
   }
+}
+
+// Does field default `init` need a temporary or a buffer, which only a function has
+// (`@FR-F-Default-Field`)?  A branch, a match or a block does, a part taken from a call's answer
+// (`q().e`, `f()[0]`), and a text or an enum's record that is computed.
+fn needs_a_frame(e: el::El, init: integer, t: ir::TypeT) -> boolean {
+  if el_types::base(t) is TyFunction || e.p.nodes[init] is SNull || e.p.nodes[init] is SName {
+    return false;
+  }
+  if builds_value(e, init) || part_of_an_answer(e, init) {
+    return true;
+  }
+  if el_types::struct_enum_def(el_types::base(t)) >= 0 && e.p.nodes[init] is SCall {
+    return true;
+  }
+  el_types::base(t) is TyText && !(e.p.nodes[init] is SString)
+}
+
+// Is there a field, an element or a tuple member under `n` that is read from anything but a name
+// (`E.Aa` and a constant's field are read where they stand)?
+#recursive "the depth of the syntax tree"
+fn part_of_an_answer(e: el::El, n: integer) -> boolean {
+  kids = el_length::children(e, n);
+  part = match e.p.nodes[n] { SMember { call } => !call, SIndex => true, STupleGet { index: _ } => true, _ => false };
+  if part && len(kids) > 0 && !(e.p.nodes[kids[0]!] is SName) {
+    return true;
+  }
+  for c in kids {
+    if part_of_an_answer(e, c) {
+      return true;
+    }
+  }
+  false
 }
 
 // Does a `$`-reading default build a value no construction site replays in place?  A text

@@ -673,6 +673,9 @@ pub fn compile_bundle_with_placed(
         if with_headers {
           bodies = header_write::parse_bodies(b, e.placed);
         }
+        // The sandbox judges the program as it is written: before a pass folds a small function's
+        // body into its caller, which would take the call that is not allowed out of sight.
+        sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
         sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
         if len(sr) > 0 {
           rep.stop_code = 5;
@@ -697,7 +700,6 @@ pub fn compile_bundle_with_placed(
           }
         }
         store_records::observe(b, upto);
-        sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
         sandbox_told(rep, sb_res);
         sb_errs = sb_res.errors;
         copy_placed_state(placed_out, e.placed);
