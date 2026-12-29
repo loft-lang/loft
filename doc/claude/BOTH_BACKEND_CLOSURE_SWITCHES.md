@@ -244,3 +244,10 @@ both: `L-CapOwn/3260-a-tuple-with-a-closure-in-it-is-answered-before-the-release
 (`b = wrap(f)`) once, with its release (`closure_keep::made_over_dead`).  Where a name from outside the loop keeps `b`'s
 closure, the release of `f` then finds no name that says the closure is taken over, and frees it.  Guard:
 `L-CapOwn/a-chain-of-closures-a-loop-pass-wraps-is-released-whole-or-not-at-all.loft`.
+
+**`LOFT_NO_WRAPPED_BUILD_MOVE=1`** (`@FR-L-CapOwn`, before the scope pass and in it, BOTH backends) leaves a closure
+written in a loop to the record local it is built in where a call makes another closure over it
+(`f = fn() { i + 4 }; a = wrap(f)`, or the lambda written in the call; `src/scopes/wrapped_builds.rs`).  The end of the
+pass then frees it while `a`, from outside the loop, still calls it.  With it off the closure is its name's from the
+build on, as a call's answer is.  Guard:
+`L-CapOwn/a-closure-written-in-a-loop-moves-to-the-closure-made-over-it.loft`.
