@@ -14,7 +14,7 @@ use process;
 const TOKEN = "00112233445566778899aabbccddeeff";
 
 // `open <fd> <query>` a connection, `say <fd> <text>` a frame, `hear <fd>` the next one's text.
-const KNOWS = "set -u; cd \"$1\"; export LC_ALL=C LOFT_DEBUG_TOKEN={TOKEN}\nopen() {{ eval \"exec $1<>/dev/tcp/127.0.0.1/$P\"; printf 'GET /%s HTTP/1.1\\r\\nHost: localhost:%s\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n' \"$2\" $P >&$1; while IFS= read -t 20 -r -u $1 l; do [ \"$l\" = $'\\r' ] && break; done; }}\nsay() {{ printf \"\\\\x81\\\\x$(printf %02x $((128 + ${{#2}})))\\\\0\\\\0\\\\0\\\\0$2\" >&$1; }}\nhear() {{ n=$(timeout 20 dd bs=1 count=2 <&$1 2>/dev/null | od -An -tu1 | awk '{{print $2}}'); [ -n \"$n\" ] && timeout 20 dd bs=1 count=$n <&$1 2>/dev/null; echo; }}\n";
+const KNOWS = "set -u; cd \"$1\"; export LC_ALL=C LOFT_DEBUG_TOKEN={TOKEN}\nheld() {{ if command -v timeout >/dev/null; then timeout 20 \"$@\"; else \"$@\"; fi; }}\nopen() {{ eval \"exec $1<>/dev/tcp/127.0.0.1/$P\"; printf 'GET /%s HTTP/1.1\\r\\nHost: localhost:%s\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n' \"$2\" $P >&$1; while IFS= read -t 20 -r -u $1 l; do [ \"$l\" = $'\\r' ] && break; done; }}\nsay() {{ printf \"\\\\x81\\\\x$(printf %02x $((128 + ${{#2}})))\\\\0\\\\0\\\\0\\\\0$2\" >&$1; }}\nhear() {{ n=$(held dd bs=1 count=2 <&$1 2>/dev/null | od -An -tu1 | awk '{{print $2}}'); [ -n \"$n\" ] && held dd bs=1 count=$n <&$1 2>/dev/null; echo; }}\n";
 
 fn shell() -> boolean {
   c: process::Command = "bash {process::flag("-c")} {process::args(["exec 3<>/dev/null"])}";
