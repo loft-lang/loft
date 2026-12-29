@@ -100,6 +100,18 @@ fn same(got: text, want: text) -> boolean {
   true
 }
 
+// `said` with the files in the folder called `own` by their names alone.  The way to it is not always
+// spelled as it was given: Windows has a short name for a long folder, and its own separator.
+pub fn without_folder(said: text, own: text) -> text {
+  out = "";
+  for part in said.split_text(own) {
+    if part#index == 0 { out = part; continue; }
+    at = max(out.rfind(" ") ?? -1, out.rfind("\n") ?? -1);
+    out = "{out[0..at + 1]}{part[1..]}";
+  }
+  out
+}
+
 // As many at a time as there are places: each is started, and then each is read.
 PLACES = 8;
 
@@ -110,7 +122,8 @@ STEP_ELSEWHERE = 8;
 pub fn holds(name: text, least: integer) {
   cases = cases_of(name);
   assert(len(cases) >= least, "{name} has {len(cases)} cases, not {least}");
-  d = "{temp_dir() ?? "."}/loft-said-{now()}-{ticks()}";
+  own = "loft-said-{now()}-{ticks()}";
+  d = "{temp_dir() ?? "."}/{own}";
   _ = mkdir_all(d);
   wrong = "";
   many = 0;
@@ -144,8 +157,7 @@ pub fn holds(name: text, least: integer) {
         got += "{l}\n";
       }
       r = p.done();
-      // (Windows writes the folder with its own separators.)
-      got = "{got}{r.stderr}".replace("{d}/", "").replace("{d}/".replace("/", "\\"), "");
+      got = without_folder("{got}{r.stderr}", own);
       if !same(got, c.want) || r.code != c.code {
         many += 1;
         if many <= 5 { wrong += "\n== {c.name} {g.words.join(" ")}: exit {r.code}, not {c.code}\nsaid:\n{got}not:\n{c.want}"; }
