@@ -27,6 +27,10 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
+`shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
+and left the list without the record.  Write `by_id += [item]`, which files it in both (loft#3467).
+
 **A designated function's write through a link is judged as a write to what the link names.**  Under a `[sandbox]`
 policy, `n = 9` for a parameter `n: &integer`, `r = &e.hp; r = 9`, `(e.hp, m) = (9, 2)` and `x#remove` in a loop over
 a parameter's list need what `e.hp = 9` needs, and are refused at load without it.  What the function built or copied
@@ -1144,6 +1148,14 @@ and kept what `l` removed.  The same went for a link that a closure captured, fo
 
 **A write through a link to an absent hash fills it.**  With `h: hash<E[k]>?` absent in `p`, `l = &p.h; l += [e]`
 and `l[4] = e` made a hash that only `l` saw, and `p.h` stayed absent (loft#3472).
+
+**A list and the hash beside it stay in step.**  With `struct Shop { items: vector<Item>, by_id: hash<Item[id]> }`,
+these changed `items` and not `by_id`: `insert`, `remove`, `clear` and `x#remove` on a list read through `!`, `?` or
+`?? []` (loft#3459); `items += [for …]` and `items = [for …]` (loft#3464); a list that may be absent, given a
+variable (loft#3469).  After `items.sort_by(…)` or `items.sort()` the hash found none of its keys (loft#3465).
+
+**A removal in a walk over `list ?? []` reaches the list.**  Where `list` is a local or a `&` link, the walk went over
+a copy and nothing was removed (loft#3459).
 
 **A local takes a part of its own value through a captured name.**  `match cur { Fork { kids } => { cur = kids[0]!; } … }`
 could release `cur` before the part was read: the program crashed or answered null, and in a loop a record was left

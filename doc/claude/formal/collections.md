@@ -627,7 +627,11 @@ growth step on append and on insert, exact reservations, a smaller reservation k
                 any member leaves every member, by any write route — the element-level writes
                 through the vector member included (v[i] = e, v[i] = null, v.remove(i),
                 e#remove), where a replaced record keeps its identity and is indexed again
-                under the key it now carries.  Membership is a fact about the PAIR — not about
+                under the key it now carries, and sort and sort_by, after which every member
+                finds each record under its key.  A list read through `!`, `?` or `?? d` is the
+                member where it is present; what a default gave in its place is of no group.
+                coll[key] = e on a keyed member is refused by every path that names it: write
+                coll += [e].  Membership is a fact about the PAIR — not about
                 declaration order, not about which member is written first, and not about
                 whether a MEMBER itself is nullable (hash<E[k]>? is a collection over E in
                 that struct, so it is a member).

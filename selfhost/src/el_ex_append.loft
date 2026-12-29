@@ -1848,6 +1848,12 @@ pub fn keyed_subscript_write(e: el::El, vars: el_vars::Vars, gs: ir::Node, x_in:
     return ex(ir::NdNull, ir::TyVoid);
   }
   coll0 = el_ir::unspan(args[0]!);
+  // `@FR-Col-Group` — the write knows no struct and no field, so it cannot file the record in the other
+  // members of a linked group, whatever path names the member.
+  if el_group::grouped(e, vars, coll0) {
+    el::diag_error(e, e.at, "`coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sharing an element type); use `coll += [value]` instead");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   // Tuple element (`tm.0[k] = record`): guarded vehicle mint into `_kvb` + `TuplePut`, then `OpSetKeyed(TupleGet, ...)`.
   match coll0 {
     NdTupleGet { var: tvar, idx: tix } => {

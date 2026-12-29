@@ -1493,7 +1493,7 @@ pub fn call_expression(e: el::El, vars: el_vars::Vars, at: integer, f: integer?,
       el::diag_error(e, at, "a call does not take type arguments — `{shown_ta}(…)` infers them from its arguments; where an argument does not fix one, give the value a declared type (`a: vector<integer> = []`)");
     }
   }
-  el_ex_call::width32_call_result(e, call_expression_inner(e, vars, at, f, args))
+  el_ex_call::width32_call_result(e, el_group::refile_after_sort(e, vars, call_expression_inner(e, vars, at, f, args)))
 }
 
 #long "inherited"
@@ -2322,7 +2322,7 @@ pub fn method_call(e: el::El, vars: el_vars::Vars, at: integer, re: integer, nam
   if !e.first_pass && match e.p.nodes[re] { SMember { call: mcall } => mcall, _ => false } && !(rx.code is NdVar) && match rx.tp { TyReference { dep } => len(dep) == 0, _ => false } && match el_ir::unspan(rx.code) { NdCall { def_nr: mcd } => starts_with(el::def(e, mcd).name, "t_") || starts_with(el::def(e, mcd).name, "n_"), _ => false } {
     rx = el_ex_member::chain_hold(e, vars, rx, true);
   }
-  method_call_on(e, vars, at, rx, re, name, args)
+  el_group::refile_after_sort(e, vars, method_call_on(e, vars, at, rx, re, name, args))
 }
 
 // `method_call` over a receiver already read.

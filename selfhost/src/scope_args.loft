@@ -850,6 +850,13 @@ fn lift_arm_tails_into(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home: 
     _ => return n
   }
   src = match n { NdVar { n: x } => x, _ => -1 };
+  // `@FR-I-For`, `@FR-Col-Group` — a name for the list itself takes no copy of it.
+  if src >= 0 && bound != scope_fn::NONE && bound >= 0 && f.variables[bound]!.amp_link && scope_fn::base(scope_fn::tp(f, bound)) is TyVector {
+    if is_discharge_hoist(f, src) {
+      lf.viewed += [src];
+    }
+    return n;
+  }
   ab = arm_bind(s, b, n, bound, f);
   if src >= 0 && is_discharge_hoist(f, src) && scope_fn::is_dbref(scope_fn::base(scope_fn::tp(f, src)))
     && (ab.kind == 0 || !scope_fn::is_captured(f, bound)) {

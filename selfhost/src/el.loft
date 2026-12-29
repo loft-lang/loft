@@ -101,6 +101,8 @@ pub struct LinkState {
 pub struct LinkTable {
   pub held: vector<HeldRecord> = [],
   pub walk_hold: vector<ir::Node> = [],
+  // The field a walk over a checked list (`x.es!`) reads, until its local is made.
+  pub walk_from: vector<LinkBind> = [],
   pub binds: vector<LinkReach> = [],
   pub frames: vector<LinkState> = [],
   pub left: vector<LinkReach> = []

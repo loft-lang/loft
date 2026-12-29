@@ -1292,7 +1292,16 @@ impl Scopes<'_> {
                     None
                 };
                 let place = projected_root(data, node);
-                let answer = self.arm_bind(node, bound, data, function, materialised);
+                // `@FR-I-For`, `@FR-Col-Group` — a name for the list itself takes no copy of it.
+                let names_the_list = src.is_some()
+                    && bound != u16::MAX
+                    && function.is_amp_link(bound)
+                    && matches!(function.tp(bound).base(), Type::Vector(..));
+                let answer = if names_the_list {
+                    None
+                } else {
+                    self.arm_bind(node, bound, data, function, materialised)
+                };
                 if let Some(x) = src
                     && is_discharge_hoist(function, x)
                     && crate::data::is_dbref(function.tp(x).base())

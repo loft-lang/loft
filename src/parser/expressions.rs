@@ -3826,11 +3826,24 @@ use a separate collection or add after the loop"
     /// VIEW frees only its spine — its hash table, `Ordered` slot list, or b-tree root — and
     /// never a record, so rebuilding it costs nothing the group owns.
     fn group_reindex_after_vector_write(&mut self, code: &mut Value, to: &Value, parent_tp: &Type) {
+        // An optional list takes its value with `OpReplaceVector`; a `[for …]` makes each element in
+        // the list and files it in no other member.
         let append_nr = self.data.def_nr("OpAppendVector");
+        let replace_nr = self.data.def_nr("OpReplaceVector");
+        let record_nr = self.data.def_nr("OpNewRecord");
         let clear_keyed_nr = self.data.def_nr("OpClearKeyed");
         let writes_field = |v: &Value| {
             matches!(v.unspan(), Value::Call(d, args)
-                if *d == append_nr && args.len() == 3 && *args[0].unspan() == *to.unspan())
+                if (*d == append_nr || *d == replace_nr)
+                    && args.len() == 3 && *args[0].unspan() == *to.unspan())
+        };
+        let comprehends = |v: &Value| {
+            matches!(v.unspan(), Value::Loop(_))
+                && v.any_node(&mut |n| {
+                    matches!(n.unspan(), Value::Call(d, args)
+                        if *d == record_nr && *args[0].unspan() == *to.unspan()
+                            && matches!(args[2].unspan(), Value::Int(65535)))
+                })
         };
         // @PLN164 C2 — the second way a statement fills this field: it handed the place to a
         // call as its RETURN BUFFER, so the elements arrive through the callee and no
@@ -3843,12 +3856,18 @@ use a separate collection or add after the loop"
             matches!(v.unspan(), Value::Set(w, rhs)
                 if p.vars.is_caller_hidden_buf(*w) && *rhs.unspan() == *to.unspan())
         };
+        let looped = match &*code {
+            Value::Insert(ls) => ls.iter().any(comprehends),
+            other => comprehends(other),
+        };
         let (wrote, mut already_reset) = match &*code {
             Value::Insert(ls) => (
-                ls.iter().any(writes_field) || ls.iter().any(|o| fills_via_buffer(self, o)),
+                looped
+                    || ls.iter().any(writes_field)
+                    || ls.iter().any(|o| fills_via_buffer(self, o)),
                 ls.iter().any(|o| resets_a_member(o, clear_keyed_nr)),
             ),
-            other => (writes_field(other), false),
+            other => (looped || writes_field(other), false),
         };
         // A whole write through a `&` link empties the list by the link's own clear.
         if !already_reset && matches!(to.unspan(), Value::Var(_)) {
@@ -3890,8 +3909,8 @@ use a separate collection or add after the loop"
             Value::Insert(ls) => ls,
             other => vec![other],
         };
-        let mut ops = resets;
-        ops.extend(body);
+        // (What is written may read the other members: they are emptied after it.)
+        let mut ops = [body, resets].concat();
         ops.extend(fills);
         *code = Value::Insert(ops);
     }

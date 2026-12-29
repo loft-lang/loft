@@ -734,7 +734,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if op == "=" && p.tp is TyOptional && el_types::base(p.tp) is TyVector && e.p.nodes[rhs] is SVecLit {
     vop = el_ir::unspan(p.code);
     vrecv = match vop { NdCall { def_nr: vfd, args: vfa } => if el::def(e, vfd).name == "OpGetField" && len(vfa) == 3 { match el_ir::unspan(vfa[0]!) { NdVar { n: vrv } => vrv, _ => -1 } } else { -1 }, _ => -1 };
-    if vrecv >= 0 && !(el_vars::tp(vars, vrecv) is TyOptional) {
+    // (An empty one is a clear of the list, whatever record holds it.)
+    if (vrecv >= 0 && !(el_vars::tp(vars, vrecv) is TyOptional)) || vec_lit_len(e, unparen(e, rhs)) == 0 {
       p.tp = el_types::base(p.tp);
     }
   }
@@ -784,7 +785,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       vars.comp_place = [];
       cfclears = el_group::clear_vector_at(e, vars, cfplace, p.tp);
       cfitems = match cfc.code { NdInsert { items: cfis } => cfis, _ => [cfc.code] };
-      return ex(ir::NdInsert { items: cfclears + cfitems }, ir::TyVoid);
+      return ex(ir::NdInsert { items: cfclears + cfitems + el_group::sibling_fills(e, vars, cfplace) }, ir::TyVoid);
     }
     if cfroot >= 0 {
       cfeld = if struct_ref(e, cfin) >= 0 { struct_ref(e, cfin) } else { 0 };

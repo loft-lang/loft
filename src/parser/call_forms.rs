@@ -727,6 +727,11 @@ impl Parser {
         }
         self.recall_vector_builtin(name, arg_aliases.first());
         self.check_call_arguments(name, val, &arg_aliases, &named_facts);
+        if matches!(name, "sort" | "sort_by")
+            && let Some(list) = types.first()
+        {
+            self.refile_after_sort(val, list);
+        }
         // Plan-07 phase 1, step 1.13 — wrap user-typed Call / CallRef
         // at the `(` token position so runtime errors inside the call
         // (panic, divide-by-zero in callee, etc.) can be reported with

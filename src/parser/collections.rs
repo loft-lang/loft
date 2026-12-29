@@ -2002,35 +2002,9 @@ impl Parser {
         {
             let db_tp = *db_tp;
             let coll = get_args[0].clone();
-            // Multi-index guard: a keyed STRUCT FIELD cross-linked with a
-            // sibling index (two+ keyed fields sharing an element type,
-            // auto-linked in types.rs) can't be maintained by `OpSetKeyed`
-            // (it lacks the struct + field context to update the siblings).
-            // Detect it and fall through to the update-only `copy_ref` below
-            // (which keeps the shared record consistent — no insert, no
-            // corruption — the update-only behaviour for that case).
-            let mut multi_index = false;
-            if let Value::Call(gf_nr, gf_args) = coll.unspan()
-                && self.data.def(*gf_nr).name() == "OpGetField"
-                && let Some(Value::Int(byte_off)) = gf_args.get(1)
-                && let Value::Var(sv) = gf_args[0].unspan()
-            {
-                let d_nr = match self.vars.tp(*sv) {
-                    Type::Reference(d, _) => *d,
-                    Type::RefVar(inner) => match &**inner {
-                        Type::Reference(d, _) => *d,
-                        _ => u32::MAX,
-                    },
-                    _ => u32::MAX,
-                };
-                if d_nr != u32::MAX {
-                    let struct_tp = self.data.def(d_nr).known_type();
-                    multi_index = self
-                        .database
-                        .keyed_field_is_linked(struct_tp, *byte_off as u16);
-                }
-            }
-            if multi_index {
+            // Multi-index guard: `OpSetKeyed` lacks the struct and the field, so it cannot file the
+            // record in the other members of a linked group, whatever path names the member.
+            if self.in_group(&self.group_holders(&coll, None)) {
                 // `coll[key] = value` on a multi-indexed field would desync
                 // the sibling indexes (OpSetKeyed) or `copy_block` into a
                 // null lookup on an insert-miss (copy_ref) — both corrupt.
@@ -3711,6 +3685,13 @@ use #count instead"
             let held = self.vars.loop_coll_var(index_var);
             if held != u16::MAX && self.ir_has_user_call(&coll) {
                 coll = Value::Var(held);
+            }
+            // `@FR-I-For` — a walk of `l ?? []` that removes is over `l` and not over a copy of it.
+            if let Value::Var(walked) = coll
+                && self.vars.is_iteration_source(walked)
+                && matches!(self.vars.tp(walked), Type::Vector(..))
+            {
+                self.vars.set_amp_link(walked);
             }
             // `@FR-G-Hold` — the element's generator frames go with it (`element_holds_frames`):
             // a handle element is the loop variable's value, a record element its reference.
@@ -5911,7 +5892,14 @@ use #count instead"
             let is_par = matches!(&self.lexer.peek().has, LexItem::Identifier(kw) if kw == "par");
             // `@FR-Col-Group` — a removal in the walk owes the other members of the group.
             // (What a call answers is the walk's own: no other member of it is read again.)
-            let held_record = if is_par
+            // The list a checked source reads: the walk's own local stands for it.
+            let (checked_place, checked_held) = match self.hold_checked(&mut expr, &in_type) {
+                Some((origin, held)) if !is_par => (Some(origin), held),
+                _ => (None, None),
+            };
+            let held_record = if checked_place.is_some() {
+                checked_held
+            } else if is_par
                 || Self::is_source_place(&expr, &self.data)
                 // @FR-O-Proxy asks alloc — a source no local holds is a fresh value of the walk
                 || self
@@ -5923,7 +5911,10 @@ use #count instead"
             } else {
                 self.hold_group_record(&mut expr, &in_type, u16::MAX)
             };
-            let walked_read = expr.clone();
+            let walked_read = match &checked_place {
+                Some((read, _)) => read.clone(),
+                None => expr.clone(),
+            };
             let mut fill = Value::Null;
             // For vector loops, the iterator runs on a unique temp copy so that the loop
             // variable does not alias the user-visible collection.  Record the original
@@ -5994,6 +5985,9 @@ use #count instead"
             };
             if matches!(in_type, Type::Vector(_, _)) {
                 let vec_var = self.create_unique("vector", &in_type);
+                if let Some(read) = checked_place {
+                    self.vars.mv_field_origin.insert(vec_var, read);
+                }
                 // The loop iterates THIS temp — see `Function::iteration_source`.
                 self.vars.set_iteration_source(vec_var);
                 // On the second pass in_type may carry __vdb_N dependencies that
@@ -10083,6 +10077,9 @@ use #count instead"
         // `insert(w, 0, 2)` on a `vector<float>` the integer's bits, and `insert(b, 0, 300)`
         // on a `vector<u8>` a silent 0.  A monomorph lowers a template's site with the element
         // already its type (`TV_INSERT` passes the vector alone).
+        let mut opened = list.to_vec();
+        let mut steps_ahead = self.open_checked(&mut opened[0], &types[0]);
+        let list = opened.as_slice();
         let mut elem = list[2].clone();
         let elem_given = types.get(2).cloned().unwrap_or_else(|| elm_tp.clone());
         if !self.convert_store(
@@ -10144,8 +10141,10 @@ use #count instead"
         // (and so its key) are written — the relink an element write through the group does
         // (`group_elem_write`, loft#1670).
         let holders = self.group_holders(&list[0], None);
-        steps.extend(self.group_relink(&holders, &Value::Var(tmp)));
-        *val = v_block(steps, Type::Void, "insert");
+        let owed = self.group_relink(&holders, &Value::Var(tmp));
+        steps.extend(self.owed_where_present(&list[0], owed));
+        steps_ahead.append(&mut steps);
+        *val = v_block(steps_ahead, Type::Void, "insert");
         Type::Void
     }
 

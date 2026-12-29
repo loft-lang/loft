@@ -247,6 +247,127 @@ impl Parser {
         }
     }
 
+    /// The list a checked read reads where it is present: `x.es` for `x.es!`, `x.es?` and
+    /// `x.es ?? []`, and the name itself where one is checked.  `None` for any other value.
+    pub(crate) fn checked_read(code: &Value) -> Option<&Value> {
+        let (ops, tail) = match code.unspan() {
+            Value::Block(bl) if matches!(bl.name, "ncr" | "ncc") => {
+                (bl.operators.as_slice(), bl.operators.last()?.unspan())
+            }
+            tail @ Value::If(..) => (&[][..], tail),
+            _ => return None,
+        };
+        let present = match tail {
+            Value::If(test, present, _) => {
+                let present = present.unspan();
+                let asks = |n: &Value| {
+                    matches!(n.unspan(), Value::Call(_, a)
+                        if a.len() == 1 && a[0].unspan() == present)
+                };
+                if !test.any_node(&mut |n| asks(n)) {
+                    return None;
+                }
+                present
+            }
+            _ => tail,
+        };
+        let Value::Var(held) = present else {
+            return None;
+        };
+        let read = ops.iter().find_map(|op| match op.unspan() {
+            Value::Set(v, read) if v == held => Some(read.unspan()),
+            _ => None,
+        });
+        Some(read.unwrap_or(present))
+    }
+
+    /// The field a checked read of a member of a linked group reads, as
+    /// `Function::mv_field_origin` keeps it, and the bind of the record held for it — none for a
+    /// link, which holds its own.
+    pub(crate) fn hold_checked(
+        &mut self,
+        code: &mut Value,
+        tp: &Type,
+    ) -> Option<((Value, Type), Option<Value>)> {
+        let read = Self::checked_read(code)?.clone();
+        if self.first_pass || !self.in_group(&self.group_holders(&read, None)) {
+            return None;
+        }
+        if let Value::Var(link) = read {
+            return Some((self.vars.mv_field_origin.get(&link)?.clone(), None));
+        }
+        let held = self.hold_group_record(code, tp, u16::MAX)?;
+        let Value::Set(record, _) = &held else {
+            return None;
+        };
+        let origin = (
+            Self::checked_read(code)?.clone(),
+            self.vars.tp(*record).clone(),
+        );
+        Some((origin, Some(held)))
+    }
+
+    /// `@FR-Col-Group` — a write to `x.es!`, `x.es?` or `x.es ?? []` owes the group what a write to
+    /// `x.es` owes it.  The check is made ahead of the write, in what this answers, and `place` is a
+    /// name for the list it found from then on, so the path runs once.  Empty where `place` is no
+    /// checked read of a member of a group.
+    pub(crate) fn open_checked(&mut self, place: &mut Value, tp: &Type) -> Vec<Value> {
+        let Some((origin, held)) = self.hold_checked(place, tp) else {
+            return Vec::new();
+        };
+        let opened = self.create_unique("opened", tp);
+        self.vars.set_type(opened, tp.clone());
+        self.vars.set_skip_free(opened);
+        self.vars.set_amp_link(opened);
+        self.vars.defined(opened);
+        self.vars.mv_field_origin.insert(opened, origin);
+        let checked = std::mem::replace(place, Value::Var(opened));
+        held.into_iter().chain([v_set(opened, checked)]).collect()
+    }
+
+    /// What a write to an opened list owes the group (`owed`), made only where the list it found is
+    /// the group's: one a default gave in its place shares its records with nothing.
+    pub(crate) fn owed_where_present(&mut self, place: &Value, owed: Vec<Value>) -> Vec<Value> {
+        let read = match place {
+            Value::Var(v) if self.vars.name(*v).starts_with("_opened") => self
+                .vars
+                .mv_field_origin
+                .get(v)
+                .map(|(read, _)| read.clone()),
+            _ => None,
+        };
+        let (Some(read), false) = (read, owed.is_empty()) else {
+            return owed;
+        };
+        let absent = self.cl("OpVectorIsNull", &[read]);
+        vec![v_if(absent, Value::Null, Value::Insert(owed))]
+    }
+
+    /// `@FR-Col-Group` — `sort` and `sort_by` move what the records hold from one to another, so a
+    /// key stands in another record after the call: the other members are filled again from the list.
+    pub(crate) fn refile_after_sort(&mut self, call: &mut Value, tp: &Type) {
+        if self.first_pass {
+            return;
+        }
+        let mut sort = call.clone();
+        let Value::Call(d, args) = sort.unspan_mut() else {
+            return;
+        };
+        if !super::walk_position::is_stdlib_sort_fn(&self.data, *d) || args.is_empty() {
+            return;
+        }
+        let mut ops = self.open_checked(&mut args[0], tp);
+        let holders = self.group_holders(&args[0], None);
+        let resets = self.group_sibling_resets(&holders);
+        if resets.is_empty() {
+            return;
+        }
+        ops.push(sort);
+        ops.extend(resets);
+        ops.extend(self.group_sibling_fills(&holders));
+        *call = Value::Insert(ops);
+    }
+
     /// Is the collection a member of a group in any record it may be read from?
     pub(crate) fn in_group(&self, holders: &[GroupHolder]) -> bool {
         holders
@@ -267,7 +388,7 @@ impl Parser {
         tp: &Type,
         link: u16,
     ) -> Option<Value> {
-        let holders = self.group_holders(code, None);
+        let holders = self.group_holders(Self::checked_read(code).unwrap_or(code), None);
         if !self.in_group(&holders) {
             return None;
         }

@@ -248,7 +248,7 @@ fn orig_def_name(def: ir::Definition) -> text {
   nm
 }
 
-fn is_stdlib_sort_fn(e: el::El, d_nr: integer) -> boolean {
+pub fn is_stdlib_sort_fn(e: el::El, d_nr: integer) -> boolean {
   if d_nr < 0 || d_nr >= len(e.b.data.definitions) {
     return false;
   }

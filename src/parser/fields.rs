@@ -1798,11 +1798,14 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         if self.first_pass {
             return None;
         }
-        let holders = self.group_holders(place, None);
-        if !self.in_group(&holders) && self.linked_clear_release(place, Some(vec_tp)).is_none() {
+        let mut place = place.clone();
+        let mut ops = self.open_checked(&mut place, vec_tp);
+        let holders = self.group_holders(&place, None);
+        if !self.in_group(&holders) && self.linked_clear_release(&place, Some(vec_tp)).is_none() {
             return None;
         }
-        Some(self.clear_vector_at(place, &holders, Some(vec_tp)))
+        ops.extend(self.clear_vector_at(&place, &holders, Some(vec_tp)));
+        Some(ops)
     }
 
     /// `v.remove(i)` — answers whether `i` named an element.  On the vector member of a
@@ -1843,6 +1846,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             if tps.len() != 1 || !self.convert(&mut cd, &tps[0], &crate::data::I32) {
                 diagnostic!(self.lexer, Level::Error, "Invalid index in remove");
             }
+            let opened = self.open_checked(code, vec_tp);
             let elem = self.cl("OpVectorRef", &[code.clone(), cd.clone()]);
             // Typed as the element PLACE resolves — deps included — so the temporary that
             // binds it is a borrow of the vector on both backends; without the deps the
@@ -1860,6 +1864,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 };
                 p.cl("OpRemoveVector", &[coll.clone(), Value::Int(e_tp), idx])
             }) {
+                let ops = [opened, ops].concat();
                 *code = v_block(ops, Type::Boolean, "group_elem_remove");
             } else if !self.first_pass
                 && self.data.type_holds_generator(&elem_tp)
