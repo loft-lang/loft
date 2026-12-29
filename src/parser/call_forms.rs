@@ -478,7 +478,10 @@ impl Parser {
         let mut named_args: Vec<(String, Value, Type)> = Vec::new();
         let mut in_named = false;
         let mut reduce_fwd_init: Option<String> = None;
+        // `@FR-C-Var` — an argument may hold a call of its own, so the place is set per argument.
+        let given_at = Self::call_at(&call_pos);
         loop {
+            self.variant_answers.at = Some(given_at);
             // @F17 — collect named arguments (`name: expr`) at the call site
             // Check for named argument: `name: expr`
             if let Some(arg_name) = self.lexer.peek_named_arg() {
@@ -504,7 +507,9 @@ impl Parser {
                     }
                 }
                 let mut p = Value::Null;
+                let opens = self.argument_opens();
                 let t = self.expression(&mut p);
+                self.note_given(given_at, usize::MAX, &arg_name, opens, &t);
                 self.expected = Type::Unknown(0);
                 let fact = std::mem::take(&mut self.operand_fact);
                 if self.abstract_on() {
@@ -631,7 +636,9 @@ impl Parser {
                     None
                 },
             );
+            let opens = self.argument_opens();
             let mut t = self.expression(&mut p);
+            self.note_given(given_at, arg_idx, "", opens, &t);
             self.pending_reduce_fwd_init = prev_fwd_init;
             if self.first_pass && name == "reduce" && arg_idx == 1 && t.is_unknown() {
                 reduce_fwd_init = self.last_forward_call.take();
@@ -968,6 +975,12 @@ impl Parser {
         };
         self.check_persist_copy_root(name, list, arg_pos);
         self.note_store_handoff(name, types);
+        if matches!(
+            special,
+            "map" | "filter" | "reduce" | "any" | "all" | "count_if"
+        ) {
+            self.open_calls = self.open_calls.saturating_add(1);
+        }
         match special {
             // @PLN105 Phase 1 — deliver(tag, value): hand the value's descriptor
             // handle to the host. Lower to OpDeliver(tag, value, db_tp), filling

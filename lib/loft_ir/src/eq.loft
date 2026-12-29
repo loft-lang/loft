@@ -293,6 +293,8 @@ fn walk(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer, st: EqSta
     PtIndex { content, keys: _ } => keyed(ts, x, y, 1, tp, content, st),
     PtSorted { content, keys: _ } => keyed(ts, x, y, 2, ts[content]!.size, content, st),
     PtOrdered { content, keys: _ } => keyed(ts, x, y, 3, 0, content, st),
+    // A list whose records a linked group shares (`@FR-Col-Group`): record numbers, in list order.
+    PtArray { content } => keyed(ts, x, y, 3, 0, content, st),
     // A spatial and a trie: their elements compared pairwise, in key order on both sides.
     PtRadix { content, fields: _ } => radix(ts, x, y, content, st),
     PtTrie { content, key: _ } => radix(ts, x, y, content, st),
@@ -340,8 +342,8 @@ fn base(x: crt::Pos, y: crt::Pos, tp: integer) -> boolean {
   }
 }
 
-// `eq_fields`: each field at its position — a hidden (`#`) field and every member of a linked group
-// but the first skipped, a plain enum by its byte, a stored reference followed (`eq_reference`).
+// `eq_fields`: each field at its position — a hidden (`#`) field and every member of a linked group but
+// the one that owns its records skipped, a plain enum by its byte, a stored reference followed (`eq_reference`).
 fn fields_eq(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, fields: vector<ir::DbField>, st: EqState) -> boolean {
   for f in fields {
     if f.name.starts_with("#") || !types::group_written(fields, f#index) {

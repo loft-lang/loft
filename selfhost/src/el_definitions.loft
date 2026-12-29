@@ -29,6 +29,7 @@ use el;
 use el_vars;
 use el_rebind;
 use el_types;
+use el_variant_answers;
 use scope_fn;
 use scope_capture_adoption;
 use el_retpromo;
@@ -1234,12 +1235,17 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           // default is the "built nothing" marker, the parameter's own slot — `Var(<index>)`.)
           empty_amp = amp && match e.p.nodes[init!] { SVecLit { items: dvi } => len(dvi) == 0, _ => false };
           method = len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both");
-          own_nm = if method { match el_types::base(arguments[0].typedef) { TyReference { n: on0 } => el::def(e, on0).name, TyEnum { n: on0 } => el::def(e, on0).name, _ => "" } } else { "" };
+          own_nr = if method { el_ex_substitute::type_def_nr(e, el_types::peel_link(arguments[0].typedef)) } else { -1 };
+          own_nm = if own_nr >= 0 { el::def(e, own_nr).name } else { "" };
           dflt_owner = if own_nm != "" { "{own_nm}_" } else { "" };
           dflt_nm = "__dflt_{dflt_owner}{name}_{an}";
           tuple_hoist = el_types::base(t!) is TyTuple && (!method || own_nm != "");
           can_hoist = !method || own_nm != "";
           heap_default = !el_convert::plain_scalar(el_types::base(t!)) && !(el_types::base(t!) is TyText) && !(el_types::base(t!) is TyTuple) && !(el_types::base(t!) is TyEnum && match el_types::base(t!) { TyEnum { is_ref } => !is_ref, _ => false });
+          // (A value of the type variable itself is replayed as the plain name it is.)
+          if match el_types::base(t!) { TyReference { n: hvn } => el_types::is_type_var_placeholder(e, hvn), _ => false } && !el_def_fields::builds_value(e, init!) {
+            heap_default = false;
+          }
           // (`default_hoisted_in_pass_1`: the hoist decision is pass 1's — a default it minted
           // while a type named in it was still unresolved is re-parsed into that function.)
           // (`named_a_forward_reference`: a default calling a function declared below is hoisted
@@ -1250,8 +1256,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           dflt_key = if len(arguments) > 0 { fn_key(e, dflt_nm, [arguments[0]]) } else { "" };
           minted = !el::declares(e) && (el::made_nr(e, "n_{dflt_nm}") >= 0 || (dflt_key != "" && el::made_nr(e, dflt_key) >= 0));
           param_hoist = !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!) || el_def_fields::reads_field(e, init!) || el_def_fields::reads_tuple_member(e, init!) || el_def_fields::calls_parameter(e, init!, [for fa in arguments { fa.name }]) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
-          d = if empty_amp { ir::NdVar { n: len(arguments) } } else if tp != null && !amp && len(tvars) == 0 && len(e.type_vars) == 0 && !starts_with(name, "__") && param_hoist && can_hoist {
-            if tuple_hoist && !el_ex_closure::holds_lambda(e, init!) {
+          d = if empty_amp { ir::NdVar { n: len(arguments) } } else if tp != null && !amp && !starts_with(name, "__") && param_hoist && can_hoist {
+            if tuple_hoist && !el_ex_closure::holds_lambda(e, init!) && !(e.p.nodes[init!] is SBlock) {
               pvars = el_vars::new_vars(name, e.file);
               pvars.boxed_tuple_at = match e.p.nodes[init!] { SCall { at: pca } => pca, _ => -1 };
               for ea in arguments {
@@ -1262,6 +1268,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             }
             used_args: vector<Argument> = [];
             call_args: vector<ir::Node> = [];
+            over_var = el_types::names_type_var(e, t!);
             // The second pass takes the first pass's decision and signature, so a name declared
             // below the default reads the same either way (`@FR-F-Order`); a hidden attribute
             // is the minted function's return buffer, no parameter (`@FR-T-Syn`).
@@ -1292,7 +1299,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
               }
             } else {
               for ea in arguments {
-                if (forward_call && !el_types::is_unknown(ea.typedef)) || el_def_fields::names_any(e, init!, [ea.name]) {
+                // (A value of type `vector<T>` names its `T` through them.)
+                if (forward_call && !el_types::is_unknown(ea.typedef)) || el_def_fields::names_any(e, init!, [ea.name]) || (over_var && el_types::names_type_var(e, ea.typedef)) {
                   used_args += [Argument { name: ea.name, typedef: ea.typedef, constant: ea.constant, dflt: ir::NdNull, name_made: ea.name_made }];
                   call_args += [ir::NdVar { n: ea#index }];
                 }
@@ -1601,6 +1609,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // the body and records that, the second finds it on the definition.
   entry_rt = e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid;
   infers = hint is TyFunction && el_types::is_unknown(hint_ret) && ret == null && (len(short_names) > 0 || short);
+  vars.inferring_short_lambda = infers;
   if infers && !e.first_pass {
     rt = el_ir::clone_type(e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid);
   }
@@ -1695,6 +1704,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         // so what it borrows is what that hint names — the element of the stage before it —
         // and never what the first pass's prediction named.)
         if a#index < len(short_names) && a#index < len(vars.vars) {
+          el_variant_answers::widen_parameter(e, vars, a#index, a.typedef, len(short_names));
           _ = el_vars::change_var_type(e, vars, a#index, a.typedef);
         }
         if a.constant {
@@ -1916,10 +1926,17 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
         it = el_types::with_deps(it, ds);
       }
-      if !(ib is TyText) && !el_ex_generic::scalar_type(it) && !(ib is TyReference) && !el_convert::struct_enum(ib) && !(ib is TyVector) && !(ib is TyTuple) && !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) {
+      if !(ib is TyText) && !el_ex_generic::scalar_type(it) && !(ib is TyReference) && !el_convert::struct_enum(ib) && !(ib is TyVector) && !(ib is TyTuple) && !(it is TyVoid) && !(it is TyNever) && !el_types::is_unknown(it) && !(it is TyNull) {
         el::refuse(e, "a short lambda answering a tuple, a keyed collection or a function its position does not name");
       }
-      el::set_returned(e, e.context, if !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) { it } else { ir::TyVoid });
+      inferred_ret = if it is TyNever && len(vars.invalid_short_return_tp) > 0 {
+        el_types::without_deps(vars.invalid_short_return_tp[0]!)
+      } else if !(it is TyVoid) && !(it is TyNever) && !el_types::is_unknown(it) && !(it is TyNull) {
+        it
+      } else {
+        ir::TyVoid
+      };
+      el::set_returned(e, e.context, inferred_ret);
       // (A text answer: the lambda takes its hidden `&text` buffer now, as a declared text
       // result takes it at its block's end, @P227.)
       if el_types::base(it) is TyText {
@@ -1970,6 +1987,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       code = el_def_place_return::finalize_place_return(e, vars, code, rt);
     }
     e.b.data.definitions[e.context].code = [code];
+    if made && starts_with(name, "__lambda_") {
+      el_variant_answers::settle(e, e.context);
+    }
     el_ex_assign::refuse_unmarked_foreign_return(e, vars, code, el::after_node(e, body!));
     el_exposed_write::warn(e, vars, code);
     // The return-promotion verdicts Rust's `ref_return` takes on this body, for the route gate.
