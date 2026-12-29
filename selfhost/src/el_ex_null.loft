@@ -1702,6 +1702,10 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       if ubp != null {
         x = ubp!;
       }
+      at_record = discharged_at_record(e, vars, x, shown, at);
+      if at_record != null {
+        return ex(at_record!.code, el_types::base(at_record!.tp));
+      }
     },
     _ => {}
   }
@@ -1715,7 +1719,9 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   // the read is a bind's first (`parse_var`'s rule) — with `OpConvBoolFromRef` its test
   // (`handle_present`'s record arm); a slot's read is held in an `_ncr_N`.  Any other record
   // subject is refused by name.
-  record = struct_ref(e, b) >= 0 && !starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<");
+  record = struct_ref(e, b) >= 0;
+  // (A tuple's record is absent where every member is null, `@FR-T-Absent`.)
+  boxed = if record && starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<") { struct_ref(e, b) } else { -1 };
   if record {
     // Any record subject — a local, a slot, a call's answer, a field or an element — is tested
     // where it stands or held in an `_ncr_N` first (below), as `handle_present`'s record arm does.
@@ -1790,13 +1796,14 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     absent = enum_null_test(e, vars, subject, b);
     check = if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
   }
+  if boxed >= 0 {
+    check = match subject { NdVar { n: btv } => el_ex_operator::record_tuple_not_null(e, vars, btv, boxed), _ => null };
+  }
   if check == null {
     el::refuse(e, "a `!` on this type: {type_kind(b)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  pos = el::pos_at(e, at);
-  halt = el::cl(e, "n_panic", [ir::NdText { s: "{shown} is null" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: el_line(e, at) }]);
-  test = el_ir::v_if(el::cl(e, "OpNot", [check!]), halt, ir::NdNull);
+  test = absent_halt(e, check!, shown, at);
   ops: vector<ir::Node> = [];
   if held >= 0 {
     ops += [el_ir::v_set(held, code)];
@@ -1804,6 +1811,47 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   ops += [test, subject];
   bt = ncr_type(e, x.code, b, held);
   ex(el_ir::v_block(ops, bt, "ncr"), bt)
+}
+
+// The halt a `!` of `shown` runs where `check` says the value is absent.
+fn absent_halt(e: el::El, check: ir::Node, shown: text, at: integer) -> ir::Node {
+  pos = el::pos_at(e, at);
+  halt = el::cl(e, "n_panic", [ir::NdText { s: "{shown} is null" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: el_line(e, at) }]);
+  el_ir::v_if(el::cl(e, "OpNot", [check]), halt, ir::NdNull)
+}
+
+// `@FR-T-Record` — a tuple read off a place is discharged at its RECORD, and its members are read
+// after: `v[i]!.0 += [9]` writes the element, as `v[i].0 += [9]` does.  Held as the tuple of its
+// members, the write reached the temporary alone (loft#3379).  Null for any other subject.
+fn discharged_at_record(e: el::El, vars: el_vars::Vars, x: Ex, shown: text, at: integer) -> Ex? {
+  match el_ir::unspan(x.code) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if e.first_pass || bl.name != "tuple_unbox" || len(bl.operators) != 2 {
+        return null;
+      }
+      match el_ir::unspan(bl.operators[0]!) {
+        NdSet { var: cursor, inner: place } => {
+          ct = el_vars::tp(vars, cursor);
+          td = match ct { TyReference { n } => n, _ => -1 };
+          if td < 0 || len(el_types::deps(ct)) == 0 {
+            return null;
+          }
+          read = el_ex_binary::nullable_getter(e, el_ir::unspan(place));
+          held = el_vars::create_unique(vars, "ncr", ct);
+          el_vars::set_var_type(vars, held, ct);
+          check = el_ex_operator::record_tuple_not_null(e, vars, held, td);
+          if check == null {
+            return null;
+          }
+          bl.operators[0] = el_ir::v_set(cursor, el_ir::v_block([el_ir::v_set(held, read), absent_halt(e, check!, shown, at), ir::NdVar { n: held }], ct, "ncr"));
+          ex(ir::NdBlock { block: [bl] }, x.tp)
+        },
+        _ => null
+      }
+    },
+    _ => null
+  }
 }
 
 // `@FR-H-FreeAll` — does `subject` answer a KEYED collection of its own (`f()!`)?  Such a call is

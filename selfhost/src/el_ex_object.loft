@@ -1770,6 +1770,14 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
       el_schema::lay_out_late(e, td);
     }
   }
+  // `@FR-T-Record`: a tuple read out of a record of this shape is written as that record; the store
+  // of a call's answer goes with the copy.
+  whole = el_ex_tuple::record_of_unbox(e, vars, val, td);
+  if whole != null {
+    wkt = el::def(e, td).known_type;
+    wfree = if el_ex_link::gives_away_its_store(e, whole!, vars: vars) { 32768 } else { 0 };
+    return el_ir::v_block([el::cl(e, "OpCopyRecord", [whole!, el::cl(e, "OpGetField", [r, ir::NdInt { n: base }, ir::NdInt { n: wkt }]), ir::NdInt { n: wkt + wfree }])], ir::TyVoid, name);
+  }
   items = match el_ir::unspan(val) { NdTuple { items: vi } => vi, _ => [] };
   vts = match vt { TyTuple { elems: ve } => ve, _ => [] };
   ops: vector<ir::Node> = [];
@@ -1802,7 +1810,9 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
   }
   if td >= 0 && match el_types::base(vt) { TyReference { n: vtd } => vtd == td, _ => false } {
     tkt = ir::NdInt { n: el::def(e, td).known_type };
-    return el_ir::v_block([el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [r, ir::NdInt { n: base }, tkt]), tkt])], ir::TyVoid, name);
+    // (One with a hook keeps the owner that runs it.)
+    tfree = if el_ex_link::gives_away_its_store(e, val, vars: vars) && !el_types::type_owns(e, ir::TyReference { n: td, dep: [] }, []) { 32768 } else { 0 };
+    return el_ir::v_block([el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [r, ir::NdInt { n: base }, tkt]), ir::NdInt { n: el::def(e, td).known_type + tfree }])], ir::TyVoid, name);
   }
   if td < 0 || len(items) != len(elems) || len(vts) != len(elems) {
     return null;
@@ -1991,13 +2001,15 @@ pub fn set_field(e: el::El, d: integer, a: integer, r: ir::Node, val: ir::Node) 
       }
     },
     // A vector value is appended into the field's own vector (`OpAppendVector`), as a vector
-    // field takes a copy.
+    // field takes a copy; a field declared `?` takes the whole-value replace, which leaves it
+    // absent where the source is (`@FR-L-Null`).
     TyVector { inner: fvi } => {
       fvn = el_types::elem_name(e, fvi);
       fvk = if fvn == "" { -1 } else { el_ex_base::vector_store(e, fvi, fvn) };
       fvr = el_ex_vector::append_row(e, fvi);
       if fvk >= 0 && fvr >= 0 {
-        return el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: fvk }]), val, ir::NdInt { n: fvr }]);
+        whole = if at.typedef[0] is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
+        return el::cl(e, whole, [el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: fvk }]), val, ir::NdInt { n: fvr }]);
       }
     },
     _ => {}
@@ -2156,6 +2168,9 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       el::diag_error(e, e.at, "Tuple arity mismatch: left has {len(places)} names, right has {len(bdef.attributes)} elements");
     }
     btmp = el_vars::work_ref(vars, x.tp);
+    if !e.first_pass {
+      el_vars::set_var_type(vars, btmp, x.tp);
+    }
     bsteps: vector<ir::Node> = [el_ir::v_set(btmp, x.code)];
     for pl in places {
       if pl#index >= len(bdef.attributes) {
@@ -2299,7 +2314,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
             return ex(ir::NdNull, ir::TyVoid);
           }
           btes = match bt { TyTuple { elems: bte0 } => bte0, _ => [] };
-          bhold = el_vars::create_unique(vars, "_tup_link", bt);
+          bhold = el_vars::create_unique(vars, "_tup_link", el_ex_tuple::member_view(bt, [btmp]));
           el_vars::set_defined(vars, bhold);
           bucp = el_ex_tuple::tuple_whole_bind_copy(e, vars, bhold, btes);
           if bucp != null {
@@ -2365,6 +2380,16 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       }
       x = ex(ir::NdTuple { items: parts }, ir::TyTuple { elems: elems });
     }
+  }
+  // What a branch, a block, a `!` or a `??` answers is copied once it has answered.
+  if !e.first_pass {
+    bound_x = el_ex_tuple::tuple_choice_bound(e, vars, x);
+    if bound_x == null {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    x = bound_x!;
+    elems = match el_types::base(x.tp) { TyTuple { elems: bes } => [for be in bes { el_ex_tuple::nested_member_type(x.code, be#index, be) }], _ => elems };
+    x = ex(x.code, if x.tp is TyOptional { x.tp } else { ir::TyTuple { elems: elems } });
   }
   tmp = el_vars::work_ref(vars, x.tp);
   if !e.first_pass {

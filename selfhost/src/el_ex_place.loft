@@ -448,6 +448,23 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       _ => {}
     }
   }
+  // (So is the element a collection member grows in, reached through `!`: `v[0]!.0 += [8]`.)
+  if !e.first_pass && op == "+=" && (e.p.nodes[target] is STupleGet) && el_types::is_collection(el_types::base(p.tp)) {
+    match el_ir::unspan(p.code) {
+      NdCall { def_nr: mgd, args: mga } => {
+        held_at = el_ir::unspan(mga[0] ?? ir::NdNull);
+        unwrapped = match held_at { NdBlock { block: mgb } => mgb[0].name == "ncr", _ => false };
+        if el::def(e, mgd).name == "OpGetField" && len(mga) == 3 && unwrapped {
+          mpl = el_vars::create_unique(vars, "_place", el_types::base(place_type(e, vars, held_at)));
+          vars.compiler_named += [mpl];
+          vars.field_places += [mpl];
+          vars.place_setup = [el_ir::v_set(mpl, mga[0]!)];
+          p.code = ir::NdCall { def_nr: mgd, args: [ir::NdVar { n: mpl }, mga[1]!, mga[2]!] };
+        }
+      },
+      _ => {}
+    }
+  }
   // `@PLN102 F2` for an ELEMENT of scalars or texts (`w[len(w) - 1] += 5`): where the element's
   // accessor runs a user call it is bound ONCE in a `__place_N` typed as the vector, and the
   // element is read and written through that.  (A narrow integer is read with its range's start as a
@@ -4611,7 +4628,11 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     x = ux!;
   }
   x = el_ex_tuple::unbox_tuple_bind(e, vars, v, x);
-  x = el_ex_tuple::unbox_for_declared(e, vars, x, declared!);
+  tbx = el_ex_tuple::tuple_bound(e, vars, x);
+  if tbx == null {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  x = el_ex_tuple::unbox_for_declared(e, vars, tbx!, declared!);
   // A flag or a plain enum declared, a number, a flag or an enum given: only a cast brings one to the
   // other here, though a call converts it.
   scalar_to = el_types::base(declared!) is TyBoolean || el_convert::plain_enum(el_types::base(declared!));
@@ -4645,7 +4666,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
         c = el_ex_closure::tuple_declared(e, vars, x, want);
         e.nstore_what = prev_tw2;
         if c != null && !e.first_pass {
-          _ = el_vars::change_var_type(e, vars, v, el_ex_closure::tuple_declared_type(x, want));
+          _ = el_vars::change_var_type(e, vars, v, el_ex_closure::converted_tuple_type(c!, x, want));
         }
       },
       _ => {}

@@ -64,6 +64,21 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   built
 }
 
+// The arm `n` of a boxed tuple's tail that answers the record `td` already — a local that holds it, a
+// call's answer an arm owns — copied into the work ref `w` (`@FR-B-Copy`); null for any other.
+fn record_arm_copied(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td: integer) -> ir::Node? {
+  held = match el_ir::unspan(n) {
+    NdVar { n: hv } => if hv == w { ir::TyVoid } else { el_types::base(el_vars::tp(vars, hv)) },
+    NdBlock { block } => el_types::base(block[0].result[0] ?? ir::TyVoid),
+    _ => ir::TyVoid
+  };
+  if e.first_pass || !(match held { TyReference { n: hd } => hd == td, _ => false }) {
+    return null;
+  }
+  kt = ir::NdInt { n: el::def(e, td).known_type };
+  el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, kt]), el::cl(e, "OpCopyRecord", [n, ir::NdVar { n: w }, kt]), ir::NdVar { n: w }], ir::TyReference { n: td, dep: [w] }, "synthetic_tuple_return")
+}
+
 // `rewrite_tail_tuple_with_work_ref`: the tail of a function answering a boxed tuple, built
 // into the work ref `w` of the `__tuple<…>` record `td` — through an `if`'s arms and a block's
 // tail; a tuple literal's members, or a tuple local's read member by member (a leaf that is a
@@ -86,8 +101,8 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       return if r == null { null } else { ir::NdReturn { inner: r! } };
     },
     NdIf { cond, t, f } => {
-      a = boxed_tail_into(e, vars, t, w, td);
-      b = boxed_tail_into(e, vars, f, w, td);
+      a = boxed_tail_into(e, vars, t, w, td) ?? record_arm_copied(e, vars, t, w, td);
+      b = boxed_tail_into(e, vars, f, w, td) ?? record_arm_copied(e, vars, f, w, td);
       return if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } };
     },
     NdCall { def_nr: cd0, args: ca0 } => {

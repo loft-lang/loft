@@ -2761,6 +2761,15 @@ pub fn tuple_declared_type(x: Ex, want: vector<ir::TypeT>) -> ir::TypeT {
   ir::TyTuple { elems: out }
 }
 
+// The type of the conversion `made` of `x` to a tuple of `want`: one rebuilt member by member names the
+// copies it made (loft#3370).
+pub fn converted_tuple_type(made: ir::Node, x: Ex, want: vector<ir::TypeT>) -> ir::TypeT {
+  match el_ir::unspan(made) {
+    NdBlock { block } => if block[0].name == "tuple_convert" && len(block[0].result) > 0 { block[0].result[0]! } else { tuple_declared_type(x, want) },
+    _ => tuple_declared_type(x, want)
+  }
+}
+
 fn tuple_literal_tails(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdTuple { items: _ } => true,
@@ -2809,7 +2818,9 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
         TyTuple { elems: sub_w0 } => (el_types::base(hv) is TyTuple) && !(w is TyOptional),
         _ => false
       };
-      ok = nested_ok || (len(lit) == len(want) && ((hv is TyNull && w is TyOptional && wb is TyReference) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
+      // (One read off a tuple that is no literal is the same value in a slot that may be absent.)
+      as_is = len(lit) != len(want) && !e.first_pass && !(hv is TyNull) && el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)));
+      ok = nested_ok || as_is || (len(lit) == len(want) && ((hv is TyNull && w is TyOptional && wb is TyReference) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
       if !ok {
         return null;
       }
@@ -2853,6 +2864,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     el_vars::set_var_type(vars, held, x.tp);
   }
   out: vector<ir::Node> = [];
+  tps: vector<ir::TypeT> = [];
   for w in want {
     i = w#index;
     src = if held >= 0 { ir::NdTupleGet { var: held, idx: i } } else { lit[i]! };
@@ -2880,12 +2892,15 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     if c == null {
       return null;
     }
-    out += [c!];
+    // The member is READ out of the temporary, which releases it: the tuple takes a copy.
+    taken = if held >= 0 && !e.first_pass && !(is_scalar(wb2) || wb2 is TyText || wb2 is TyFunction) && (el_ir::unspan(c!) is NdTupleGet) { el_ex_tuple::member_owned_copy(e, vars, held, c!, el_types::with_deps(w, [held])) } else { null };
+    out += [if taken == null { c! } else { taken!.code }];
+    tps += [if taken == null { w } else { taken!.tp }];
   }
   if held < 0 {
     return ir::NdTuple { items: out };
   }
-  wt = ir::TyTuple { elems: want };
+  wt = ir::TyTuple { elems: tps };
   el_ir::v_block([el_ir::v_set(held, x.code), ir::NdTuple { items: out }], wt, "tuple_convert")
 }
 
