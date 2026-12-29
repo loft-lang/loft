@@ -3651,6 +3651,18 @@ impl Function {
         self.find(name).unwrap_or(u16::MAX)
     }
 
+    /// `@FR-B-Scope` — the program's local whose own name is `own` (`q`, `q#300091`), whichever
+    /// variable the spelling reaches now; a parameter whose name passed to a local is that local.
+    pub fn var_by_own_name(&self, own: &str) -> u16 {
+        let named = self.var(VarName::written(own));
+        if named != u16::MAX && self.name(named) == own {
+            return named;
+        }
+        (0..self.next_var())
+            .find(|&v| !self.is_argument(v) && self.name(v) == own)
+            .unwrap_or(named)
+    }
+
     /// `@FR-L-CapScalar` / `@FR-L-CapHeap` — every variable a lambda may capture, under the
     /// SPELLING that reaches it.  Only the program's (`@FR-B-Name`): a lambda's body names what
     /// the program wrote, so the compiler's buffers are no capture, and a program's

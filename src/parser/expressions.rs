@@ -12075,7 +12075,9 @@ use a separate collection or add after the loop"
         let outer_halt = self.last_place_halt.take();
         let at = *self.lexer.peek_pos();
         let outer_discard = self.discard_slot.take();
+        let outer_at = std::mem::replace(&mut self.assign_at, (at.line, at.pos));
         let tp = self.parse_assign_inner(code);
+        self.assign_at = outer_at;
         let made = self.discard_slot.take();
         self.discard_slot = outer_discard;
         self.bind_moves_owned_join(code);
@@ -12169,6 +12171,7 @@ use a separate collection or add after the loop"
         self.last_place_discharge = false;
         self.last_place_halt = None;
         let vars_before_lhs = self.vars.next_var();
+        self.repoint_split_bind();
         let mut f_type = self.parse_operators(&Type::Unknown(0), code, &mut parent_tp, 0);
         // `@C183` — a whole write of a present head-node local writes its field, which can
         // hold absence, not the record in it; the proof it was present ends at the write.

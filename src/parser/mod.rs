@@ -1993,6 +1993,11 @@ pub struct Parser {
     /// `(lambda, spelling)` — the name of its own the captured variable has, where its spelling
     /// named another variable before it (`q#300091`).
     pub(crate) captured_own: std::collections::HashMap<(u32, String), String>,
+    /// `(function, line, column, spelling)` of a statement — the variable pass 1 gave its bind,
+    /// where the spelling had named another ([`Self::rebind_after_block`]).
+    pub(crate) split_at: std::collections::HashMap<(u32, u32, u32, String), u16>,
+    /// Where the assignment being parsed starts.
+    pub(crate) assign_at: (u32, u32),
     /// The same of every name the lambda being parsed may capture, by spelling, and what the
     /// lambdas around it had ([`Self::capture_const_saved`]'s order).
     pub(crate) capture_own: std::collections::HashMap<String, String>,
@@ -3183,6 +3188,8 @@ impl Parser {
             captured_names: Vec::new(),
             captured_vars: HashSet::new(),
             captured_own: std::collections::HashMap::new(),
+            split_at: std::collections::HashMap::new(),
+            assign_at: (0, 0),
             capture_own: std::collections::HashMap::new(),
             capture_own_saved: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),

@@ -1987,7 +1987,10 @@ impl Parser {
             .iter()
             .filter_map(|(name, _)| {
                 if owner.get(name) != Some(&outer_context) {
-                    return self.capture_own.get(name).map(|o| (name.clone(), o.clone()));
+                    return self
+                        .capture_own
+                        .get(name)
+                        .map(|o| (name.clone(), o.clone()));
                 }
                 let v = outer_vars.var(crate::variables::VarName::written(name));
                 let own = (v != u16::MAX).then(|| outer_vars.name(v))?;
@@ -3915,7 +3918,7 @@ that variable, field or element by its own name"
         // has no indirection of its own to reuse.
         let names = self.data.def(self.context).scalars_to_box().to_vec();
         for name in &names {
-            let mut v_nr = self.vars.var(crate::variables::VarName::written(name));
+            let mut v_nr = self.vars.var_by_own_name(name);
             if v_nr == u16::MAX {
                 continue;
             }
@@ -4156,7 +4159,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             return;
         };
         for name in self.data.def(parent_d).scalars_to_box().to_vec() {
-            let v_nr = self.vars.var(crate::variables::VarName::written(&name));
+            let v_nr = self.vars.var_by_own_name(&name);
             // `RefVar` is the fact: this binding already carries its own indirection.
             if v_nr == u16::MAX || !matches!(self.vars.tp(v_nr), Type::RefVar(_)) {
                 continue;
@@ -4418,7 +4421,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         for name in &scalars {
             // The same exemption `finalize_capture_storage` applies: a binding that already
             // carries its own indirection (a hidden `&text` out-parameter) must stay inline.
-            let v_nr = self.vars.var(crate::variables::VarName::written(name));
+            let v_nr = self.vars.var_by_own_name(name);
             if v_nr != u16::MAX && matches!(self.vars.tp(v_nr), Type::RefVar(_)) {
                 continue;
             }
@@ -4496,7 +4499,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// The cell a captured nullable record `name` of the body being parsed takes, by the type
     /// its variable has here.
     fn record_cell_name(&self, name: &str) -> Option<String> {
-        let v = self.vars.var(crate::variables::VarName::written(name));
+        let v = self.vars.var_by_own_name(name);
         if v == u16::MAX || !nullable_record(self.vars.tp(v), &self.data) {
             return None;
         }
@@ -4563,7 +4566,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // an arm that returns and the code after it) leave the cell one owner on each run,
             // which is all @C74 asks for (P17-G4).  Refused where two of them can coexist.
             let body = self.data.def(parent_d).code().clone();
-            let cell = (self.vars).var(crate::variables::VarName::written(name));
+            let cell = self.vars.var_by_own_name(name);
             let coexist = |a: u32, b: u32| {
                 crate::env_once!(std::env::var_os("LOFT_NO_EXCLUSIVE_CAPTURERS").is_some())
                     || !crate::scopes::lambdas_are_mutually_exclusive(&self.data, &body, a, b, cell)

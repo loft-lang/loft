@@ -752,6 +752,31 @@ impl Parser {
         }
     }
 
+    /// Pass 2, before a statement's target is read: the variable pass 1 split its bind off to takes
+    /// the spelling now.  Read first, the target was the ended binding's place — its cell where a
+    /// closure writes it — and the new binding's value went there (loft#3017).
+    pub(crate) fn repoint_split_bind(&mut self) {
+        let crate::lexer::LexItem::Identifier(name) = &self.lexer.peek().has else {
+            return;
+        };
+        let name = name.clone();
+        let (line, pos) = self.assign_at;
+        let Some(&v) = self.split_at.get(&(self.context, line, pos, name.clone())) else {
+            return;
+        };
+        let old = self.vars.var(crate::variables::VarName::written(&name));
+        if self.first_pass || old == v || old == u16::MAX {
+            return;
+        }
+        self.vars.set_name(
+            crate::variables::VarName::new(&name, self.vars.name_kind(old)),
+            v,
+        );
+        if let Some(frame) = self.block_rebinds.last_mut() {
+            frame.push((name, old));
+        }
+    }
+
     /// Pass 1, where `lambda` ends: the name of its own each captured variable has.
     pub(crate) fn note_captured_own(&mut self, lambda: u32) {
         if !self.first_pass {
@@ -777,7 +802,9 @@ impl Parser {
     /// `variable`, `usize::MAX` where it captures none.
     pub(crate) fn variable_attr(&self, lambda: u32, rec: u32, variable: &str) -> usize {
         self.captured_as(lambda, variable)
-            .map_or(usize::MAX, |spelled| self.capture_attr(lambda, rec, spelled))
+            .map_or(usize::MAX, |spelled| {
+                self.capture_attr(lambda, rec, spelled)
+            })
     }
 
     /// `@FR-B-Scope`, loft#2913 — the per-loop twin of [`Self::rebind_split_unforced`]: a
@@ -787,7 +814,9 @@ impl Parser {
     /// (loft#1145), so the name already resolves to the split.  The caller asks it only of a
     /// known value type.
     pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
-        self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
+        self.first_pass
+            && (self.captured_vars.contains(&(self.context, old))
+                || !self.vars.is_declared(old) && self.vars.tp(old).is_unknown())
     }
 
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended
@@ -813,12 +842,21 @@ impl Parser {
             &mut self.lexer,
         );
         if v != u16::MAX {
-            // Assigned by the statement that split it; the caller's own mark went to `old`.
-            self.vars.defined(v);
+            // Assigned by the statement that split it; the caller's own mark went to `old`.  On
+            // pass 2 only, as a body local's: pass 2 inherits the mark, and a cell is made where
+            // its variable holds nothing yet.
+            if !self.first_pass {
+                self.vars.defined(v);
+            }
             self.vars.set_name(
                 crate::variables::VarName::new(&name, self.vars.name_kind(old)),
                 v,
             );
+            if self.first_pass {
+                let (line, pos) = self.assign_at;
+                self.split_at
+                    .insert((self.context, line, pos, name.clone()), v);
+            }
             if let Some(frame) = self.block_rebinds.last_mut() {
                 frame.push((name, old));
             }
