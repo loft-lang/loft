@@ -1913,10 +1913,23 @@ pub fn note_source_file(el: El, source: integer, file: text) {
   el.source_files += [SourceFile { name: file, source: source }];
 }
 
-// A path as one space to compare in: relative to the working directory made absolute, `.` and
-// `..` steps folded (`plain_canonical`, without following links).
-pub fn absolute(p: text) -> text {
-  full = if starts_with(p, "/") { p } else { "{env_variable("PWD") ?? ""}/{p}" };
+// Is this Windows?  (Asked of what it says of itself: the front end also runs where no C can be called.)
+pub fn on_windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
+
+// A path made absolute: relative to the working directory, `.` and `..` steps folded (`plain_canonical`,
+// without following links).
+pub fn absolute(p: text) -> text { absolute_from(p, env_variable("PWD") ?? "", on_windows()) }
+
+// `absolute` from the directory `cwd`.  On Windows either separator parts the names, and a path may begin
+// with a drive (`C:/`) or a server (`//server/`), which stays what it begins with.
+pub fn absolute_from(p: text, cwd: text, windows: boolean) -> text {
+  full = if windows { p.replace("\\", "/") } else { p };
+  if !full.starts_with("/") && drive(full, windows) == "" {
+    full = "{if windows { cwd.replace("\\", "/") } else { cwd }}/{full}";
+  }
+  root = drive(full, windows);
+  if root != "" { full = full[2..]; }
+  if windows && root == "" && full.starts_with("//") { root = "/"; }
   parts: vector<text> = [];
   for seg in full.split('/') {
     if seg == "" || seg == "." {
@@ -1930,12 +1943,32 @@ pub fn absolute(p: text) -> text {
     }
     parts += [seg];
   }
-  "/{join(parts, "/")}"
+  "{root}/{join(parts, "/")}"
+}
+
+// The drive a path begins with (`C:`), "" for none.
+fn drive(p: text, windows: boolean) -> text {
+  if windows && p.size() > 2 && p[1..3] == ":/" { p[..2] } else { "" }
+}
+
+// What tells two files apart: their paths made absolute, and on Windows whatever the case.  Only to compare
+// with, never to show or to open.
+pub fn place(p: text) -> text { place_from(p, env_variable("PWD") ?? "", on_windows()) }
+
+pub fn place_from(p: text, cwd: text, windows: boolean) -> text {
+  at = absolute_from(p, cwd, windows);
+  if windows { at.to_lowercase() } else { at }
+}
+
+// The directories a list in the environment names, parted as `PATH` is: by a `;` on Windows, where a `:`
+// belongs to a drive.
+pub fn directories(listed: text, windows: boolean) -> vector<text> {
+  [for d in listed.split(if windows { ';' } else { ':' }) if d != "" { d }]
 }
 
 // `#package` (`@FR-F-Package`, `Data::note_package_file`).
 pub fn note_package_file(el: El, file: text) {
-  f = absolute(file);
+  f = place(file);
   if !el.package_files.contains(f) {
     el.package_files += [f];
   }
@@ -2012,11 +2045,11 @@ pub fn shares_internals(el: El, owner: text, user: text) -> boolean {
   if len(el.package_files) == 0 {
     return false;
   }
-  ow = absolute(owner);
+  ow = place(owner);
   if !el.package_files.contains(ow) {
     return false;
   }
-  us = absolute(user);
+  us = place(user);
   here = dir_of(ow);
   place = dir_of(us);
   if ow == us || here == "" || place == "" {
@@ -2738,6 +2771,34 @@ pub fn attribute(name: text, tp: ir::TypeT) -> ir::Attribute {
 // How many store types a bundle's schema holds.
 pub fn type_count(b: ir::Bundle) -> integer {
   len(b.types)
+}
+
+// The store type of that name, or -1: a type that has it comes first, wherever it stands.  A `vector<T>`
+// relaid by id keeps its old name too (`rename_type` adds the new one): it answers the `array<T>` it became.
+pub fn type_named(b: const ir::Bundle, name: text) -> integer {
+  for t in b.types {
+    if t.name == name {
+      return t#index;
+    }
+  }
+  // `rename_type` keeps the old name: a `sorted<…>` laid out as `ordered<…>` is still found by it.
+  if name.starts_with("sorted<") {
+    on = "ordered<{name[7..]}";
+    for t in b.types {
+      if t.name == on && (t.parts[0] ?? ir::PtBase) is PtOrdered {
+        return t#index;
+      }
+    }
+  }
+  if name.starts_with("vector<") {
+    an = "array<{name[7..]}";
+    for t in b.types {
+      if t.name == an && (t.parts[0] ?? ir::PtBase) is PtArray {
+        return t#index;
+      }
+    }
+  }
+  -1
 }
 
 // How many definitions the standard library owns at the start of `b` (source 0, before the

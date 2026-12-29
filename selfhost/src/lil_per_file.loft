@@ -540,12 +540,7 @@ fn remove_tree(dir_path: text) {
 // The directories a run looks for libraries in, in order, as `main.uses` keeps them: which file
 // a `use` found holds only while the same directories are asked.
 fn looked_in(hdr_dir: text, lib_dirs: vector<text>) -> text {
-  dirs = lib_dirs;
-  for d in (env_variable("LOFT_LIB") ?? "").split(':') {
-    if d != "" {
-      dirs += [d];
-    }
-  }
+  dirs = lib_dirs + el::directories(env_variable("LOFT_LIB") ?? "", el::on_windows());
   [for d in dirs { "@lib {per_file::stored_file(hdr_dir, d)}\n" }].join("")
 }
 

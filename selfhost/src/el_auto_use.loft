@@ -76,7 +76,7 @@ fn dependency_root(e: el::El, own: text, dep: text) -> text {
     return hit;
   }
   range = el_def_package::declared_range("{own}/loft.toml", dep);
-  published = starts_with("{el::absolute(own)}/", "{el::absolute(el_def_package::registry_dir())}/");
+  published = starts_with("{el::place(own)}/", "{el::place(el_def_package::registry_dir())}/");
   v = el_def_package::newest_cached(dep, el_def_package::cached_versions(dep), if range == "" { [] } else { [range] }, if published { el_def_package::range_floor(range) } else { "" });
   if v == "" { "" } else { "{el_def_package::registry_dir()}/{dep}-{v}" }
 }

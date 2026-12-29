@@ -16,7 +16,7 @@ fn answered(e: el::El, root: text, name: text) -> boolean {
   dirs = ["{root}/lib", el_def_package::script_dir(root), "{el_def_package::home_dir()}/.loft/lib"];
   dirs += [for d in e.flag_lib_dirs { d }];
   dirs += [for d in e.lib_dirs { d }];
-  dirs += [for d in (env_variable("LOFT_LIB") ?? "").split(':') { d }];
+  dirs += el_def_package::search_dirs("LOFT_LIB");
   for d in dirs {
     if d != "" && (exists("{d}/{name}") || exists("{d}/{name}.loft")) {
       return true;

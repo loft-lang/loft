@@ -312,7 +312,7 @@ Open, found by reading the rows that were to leave once more against R20:
 |---|---|---|
 | 18 | `LOFT_LIVE_FLIP`: a function of a compiled program is handed to the interpreter while the program runs (`src/live_dispatch.rs`) | read |
 | 19 | A host program loads a loft program and calls a function of it by name, with typed arguments and answers (`loft::host`, `src/host.rs`).  In C, over the units a program is compiled to | read |
-| 24 | On Windows a package is told from its neighbour whatever the case and the separator.  The rest is asked by `selfhost/tests/{host_paths,bash,shim}_test.loft` on whichever system runs them; no job runs them on Windows or a Mac by itself yet | read |
+| 24 | What the port answers on Windows and a Mac is asked by `selfhost/tests/{places,host_paths,bash,shim}_test.loft`, on every system as far as the rules are about texts.  Open: no job runs them on Windows or a Mac by itself, and no port has been built there yet | **begun** |
 | 25 | The checks of the repository that stand in `src/`: the corpus of the fuzzer, the reviewed list of operations that write, the times of the suites.  What only one system can run is counted by `selfhost/tests/windows_hazards_test.loft`; its three lists still lie in `src/` | read |
 | 26 | A unit without code never stands for one with code, in a build per file (@PLN253 has that build in hand) | read |
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |

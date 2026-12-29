@@ -108,7 +108,7 @@ pub fn reach_by_name(e: el::El, name: text) -> boolean {
       return false;
     }
     // A package that names itself (`graphics::color_r` in `graphics.loft`) is this file.
-    if el::absolute(road.entry) == el::absolute(e.file) {
+    if el::place(road.entry) == el::place(e.file) {
       el::use_alias(e, name, e.source);
     } else {
       heed_advisories(e, name, road.version, -1);
@@ -292,9 +292,9 @@ fn use_decl(e: el::El, it: integer) {
 // The source the file `f` was already loaded as, by its canonical path, or -1: one file is
 // reachable under more than one name, and only its path tells it is the same module (loft#912).
 fn source_loaded_from(e: el::El, f: text) -> integer {
-  canon = el::absolute(f);
+  canon = el::place(f);
   for sf in e.source_files {
-    if el::absolute(sf.name) == canon {
+    if el::place(sf.name) == canon {
       // The program's own file is loaded, as the program: no `use` name answers for it, and a
       // library that `use`s it back binds the definitions already here (loft#2941).
       if sf.source == el::MAIN_SOURCE {
@@ -686,8 +686,8 @@ fn own_module_file(e: el::El, id: text, root: text) -> text {
   // a module of the package (X16).
   if root != "" {
     in_src = "{root}/src/{id}.loft";
-    here_dir = el::absolute(cur_dir);
-    tests = el::absolute("{root}/tests");
+    here_dir = el::place(cur_dir);
+    tests = el::place("{root}/tests");
     if here_dir == tests || starts_with(here_dir, "{tests}/") {
       cands = [in_src] + cands;
     } else {
@@ -695,9 +695,9 @@ fn own_module_file(e: el::El, id: text, root: text) -> text {
     }
   }
   // A file is never its own module (X12).
-  here = el::absolute(e.file);
+  here = el::place(e.file);
   for c in cands {
-    if exists(c) && el::absolute(c) != here {
+    if exists(c) && el::place(c) != here {
       return c;
     }
   }
@@ -727,7 +727,7 @@ fn module_name_clash(e: el::El, id: text, root: text, at: integer) {
       loaded = el::absolute(sf.name);
     }
   }
-  if loaded == "" || loaded == own_canonical {
+  if loaded == "" || el::place(loaded) == el::place(own_canonical) {
     return;
   }
   own_root = package_root(own_canonical);
@@ -795,7 +795,7 @@ pub fn flag_lib_entry(e: el::El, id: text) -> text {
       }
     }
   }
-  for dir in (env_variable("LOFT_ELAB_LIB") ?? "").split(':') {
+  for dir in search_dirs("LOFT_ELAB_LIB") {
     if dir != "" {
       if exists("{dir}/{id}.loft") {
         return "{dir}/{id}.loft";
@@ -940,8 +940,8 @@ pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
   for l in shared {
     far += [manifest_entry_in(l, id)];
   }
-  if (env_variable("HOME") ?? "") != "" {
-    far += [manifest_entry_in("{env_variable("HOME") ?? ""}/.loft/lib", id)];
+  if user_home() != "" {
+    far += [manifest_entry_in("{user_home()}/.loft/lib", id)];
   }
   if cur_dir != "" {
     far += ["{cur_dir}/{id}.loft"];
@@ -968,7 +968,7 @@ fn first_open(candidates: vector<text>, id: text, root: text) -> text {
 
 // The directories an environment variable lists, separated as `PATH` is.
 pub fn search_dirs(name: text) -> vector<text> {
-  [for d in (env_variable(name) ?? "").split(':') if d != "" { d }]
+  el::directories(env_variable(name) ?? "", el::on_windows())
 }
 
 // `Parser::probe_cache_newest`: the newest copy the registry's cache holds that this loft can
@@ -1006,7 +1006,7 @@ fn cached_road(e: el::El, id: text) -> Road {
 // lock of the program's package, never beside a published library or for a script.
 fn registry_ask(e: el::El, id: text, range: text, line: text) -> el_ask_registry::Ask {
   root = package_root(e.file);
-  published = root != "" && starts_with("{el::absolute(root)}/", "{el::absolute(registry_dir())}/");
+  published = root != "" && starts_with("{el::place(root)}/", "{el::place(registry_dir())}/");
   lock = if published { "" } else { governing_lock(e) };
   prog = if e.entry != "" { e.entry } else { e.file };
   // (The tests of a published library are a project of its own, which has no lock.)
@@ -1066,14 +1066,14 @@ pub fn newest_cached(id: text, held: vector<text>, ranges: vector<text>, line: t
 // library declares, unless the project chose a version itself, by its lock or by a declaration
 // (a published library tested as its own project declares floors, not choices).
 fn library_line(e: el::El, id: text, own_range: text) -> text {
-  cache = "{el::absolute(registry_dir())}/";
+  cache = "{el::place(registry_dir())}/";
   root = package_root(e.file);
-  if own_range == "" || root == "" || !starts_with("{el::absolute(root)}/", cache) {
+  if own_range == "" || root == "" || !starts_with("{el::place(root)}/", cache) {
     return "";
   }
   prog = if e.entry != "" { e.entry } else { e.file };
   prog_root = package_root(prog);
-  released = prog_root != "" && starts_with("{el::absolute(prog_root)}/", cache);
+  released = prog_root != "" && starts_with("{el::place(prog_root)}/", cache);
   if governing_lock(e) != "" && (lock_pin_in_force(e, id) != "" || (!released && declared_range(prog, id) != "")) {
     return "";
   }
@@ -1133,7 +1133,7 @@ fn heed_advisories(e: el::El, id: text, version: text, at: integer) {
 // file with no manifest above it, and for one of a published package.
 fn undeclared_registry_dep(e: el::El, id: text, at: integer) {
   root = package_root(e.file);
-  if root == "" || (env_variable("LOFT_NO_UNDECLARED_DEP") ?? "") != "" || starts_with("{el::absolute(root)}/", "{el::absolute(registry_dir())}/") {
+  if root == "" || (env_variable("LOFT_NO_UNDECLARED_DEP") ?? "") != "" || starts_with("{el::place(root)}/", "{el::place(registry_dir())}/") {
     return;
   }
   key = "undeclared-dependency\t{id}";
@@ -1166,12 +1166,12 @@ fn shadowed(cand: text, id: text, root: text) -> boolean {
   if cand == "" || toml_raw("{root}/loft.toml", "[dependencies]", 0, id) == "" {
     return false;
   }
-  c = el::absolute(cand);
+  c = el::place(cand);
   rel = inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
-  if rel != "" && starts_with(c, "{el::absolute("{root}/{rel}")}/") {
+  if rel != "" && starts_with(c, "{el::place("{root}/{rel}")}/") {
     return false;
   }
-  starts_with(c, "{el::absolute(root)}/")
+  starts_with(c, "{el::place(root)}/")
 }
 
 // `Parser::find_sibling_file`: package `id` beside the package, `<parent>/<id>/src/<id>.loft`,
@@ -1198,7 +1198,7 @@ fn program_lib_dirs(e: el::El, prog: text) -> vector<text> {
       out += [d];
     }
   }
-  for d in (env_variable("LOFT_ELAB_LIB") ?? "").split(':') {
+  for d in search_dirs("LOFT_ELAB_LIB") {
     if d != "" && !out.contains(d) {
       out += [d];
     }
@@ -1237,8 +1237,12 @@ pub fn toml_keys(path: text, section: text) -> vector<text> {
 // `LOFT_HOME`, else `HOME` (`registry_index::cache_dir`'s home).
 pub fn home_dir() -> text {
   h = env_variable("LOFT_HOME") ?? "";
-  if h == "" { env_variable("HOME") ?? "." } else { h }
+  if h != "" { h } else if user_home() != "" { user_home() } else { "." }
 }
+
+// The directory of the user, "" where nothing says it.  (Windows names it by a variable of its own, and
+// Git's shell there by both.)
+fn user_home() -> text { env_variable("HOME") ?? env_variable("USERPROFILE") ?? "" }
 
 // The last name of a path.
 pub fn file_name_of(p: text) -> text {

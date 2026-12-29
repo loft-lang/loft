@@ -411,9 +411,9 @@ fn map_placed_node(n: ir::Node, own: integer, placed_own: vector<integer>, stub_
 }
 
 fn is_parsed_source(e: el::El, path: text) -> boolean {
-  canon = el::absolute(path);
+  canon = el::place(path);
   for sf in e.source_files {
-    if el::absolute(sf.name) == canon && !e.placed.placed_sources.contains(sf.source) {
+    if el::place(sf.name) == canon && !e.placed.placed_sources.contains(sf.source) {
       return true;
     }
   }
@@ -629,10 +629,10 @@ pub fn try_place_library(
   if is_parsed_source(e, f) {
     return false;
   }
-  canon = el::absolute(f);
+  canon = el::place(f);
   // Already placed on an earlier `use` or pass: bind `id` / `alias` immediately without recursing.
   for sf in e.source_files {
-    if el::absolute(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
+    if el::place(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
       rebind_placed(e, sf.source, canon, load_dep);
       el::use_alias(e, id, sf.source);
       if alias != "" {
@@ -677,7 +677,7 @@ pub fn try_place_library(
         cycle_prefixes += ["{u.label}::"];
         continue;
       }
-      ucanon = el::absolute(u.path);
+      ucanon = el::place(u.path);
       if e.placing_files.contains(ucanon) {
         cycle_prefixes += ["{u.label}::"];
         continue;
@@ -698,7 +698,7 @@ pub fn try_place_library(
     if r.path == "" || is_parsed_source(e, r.path) {
       continue;
     }
-    if e.placing_files.contains(el::absolute(r.path)) {
+    if e.placing_files.contains(el::place(r.path)) {
       cycle_prefixes += ["{r.label}::"];
       continue;
     }
@@ -713,7 +713,7 @@ pub fn try_place_library(
   e.placing_files.remove(len(e.placing_files) - 1);
 
   for sf in e.source_files {
-    if el::absolute(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
+    if el::place(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
       el::use_alias(e, id, sf.source);
       if alias != "" {
         el::use_alias(e, alias, sf.source);

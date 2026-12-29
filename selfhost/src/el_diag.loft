@@ -3920,9 +3920,9 @@ pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
     for b in e.placed_binds {
       if b.source == s {
         for path in b.uses {
-          canon = el::absolute(path);
+          canon = el::place(path);
           for sf in e.source_files {
-            if sf.source != s && !seen.contains(sf.source) && el::absolute(sf.name) == canon {
+            if sf.source != s && !seen.contains(sf.source) && el::place(sf.name) == canon {
               seen += [sf.source];
               todo += [sf.source];
             }

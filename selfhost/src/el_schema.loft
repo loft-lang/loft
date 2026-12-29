@@ -2219,33 +2219,8 @@ pub fn field_nr(e: el::El, t: integer, name: text) -> integer {
   -1
 }
 
-// `Stores::names`: the schema type of that name, or -1.  A `vector<T>` relaid by id keeps its
-// old name too (`rename_type` adds the new one): it answers the `array<T>` it became.
-pub fn schema_type(e: el::El, name: text) -> integer {
-  for t in e.b.types {
-    if t.name == name {
-      return t#index;
-    }
-  }
-  // `rename_type` keeps the old name: a `sorted<…>` laid out as `ordered<…>` is still found by it.
-  if starts_with(name, "sorted<") {
-    on = "ordered<{name[7..]}";
-    for t in e.b.types {
-      if t.name == on && (t.parts[0] ?? ir::PtBase) is PtOrdered {
-        return t#index;
-      }
-    }
-  }
-  if starts_with(name, "vector<") {
-    an = "array<{name[7..]}";
-    for t in e.b.types {
-      if t.name == an && (t.parts[0] ?? ir::PtBase) is PtArray {
-        return t#index;
-      }
-    }
-  }
-  -1
-}
+// `Stores::names`: the schema type of that name, or -1.
+pub fn schema_type(e: el::El, name: text) -> integer { el::type_named(e.b, name) }
 
 // `Stores::structure`: a new struct type, not yet sized (`u16::MAX`), its number its position.
 // `Stores::structure`: a record type of that name, an enum variant's (`ord` > 0) carrying its

@@ -40,3 +40,38 @@ fn test_every_name_of_the_library_is_found_again() {
 }
 
 struct Seen { name: text, nr: integer }
+
+fn row(name: text, part: ir::DbParts) -> ir::DbType {
+  ir::DbType { name: name, parts: [part], keys: [], complex: false, linked: false, size: 8, align: 8, field_groups: [] }
+}
+
+// Types that are laid out as references are named anew, and are still asked for by the name they had; a type
+// that has that name itself comes first, wherever it stands.
+fn test_a_renamed_type_never_hides_one_of_that_name() {
+  e = el::new_el(syntax::prepare(lex::lex("")), "empty.loft", false);
+  e.b.types = [row("array<Node>", ir::PtArray { content: 0 }), row("ordered<Node[k]>", ir::PtOrdered { content: 0, keys: [] })];
+  assert(el::type_named(e.b, "vector<Node>") == 0, "the array answers to the vector it was");
+  assert(el::type_named(e.b, "sorted<Node[k]>") == 1, "and the ordered to the sorted");
+  assert(el::type_named(e.b, "vector<Leaf>") == -1, "nothing answers to a name nobody had");
+  e.b.types += [row("vector<Node>", ir::PtVector { content: 0 }), row("sorted<Node[k]>", ir::PtSorted { content: 0, keys: [] })];
+  assert(el::type_named(e.b, "vector<Node>") == 2, "the vector itself comes first");
+  assert(el::type_named(e.b, "sorted<Node[k]>") == 3, "and the sorted");
+  assert(el::type_named(e.b, "array<Node>") == 0, "and the array by its own name");
+}
+
+// The name of a method holds the length of its type's name: `t_4Node_x`.  It is read back in one way only while
+// no type's name begins with a digit.
+fn test_the_name_of_a_method_is_read_back() {
+  base = load::load(env_variable("LOFT_SELFHOST_IMAGE"))!;
+  methods = 0;
+  for d in base.data.definitions {
+    if !d.name.starts_with("t_") { continue; }
+    rest = d.name[2..];
+    n = 0;
+    while n < rest.size() && rest[n..n + 1] >= "0" && rest[n..n + 1] <= "9" { n += 1; }
+    long = rest[..n] as integer ?? 0;
+    assert(n > 0 && long > 0 && rest[n + long..n + long + 1] == "_", "`{d.name}`: a type of {long} bytes and then the method");
+    methods += 1;
+  }
+  assert(methods > 100, "the library has methods: {methods}");
+}
