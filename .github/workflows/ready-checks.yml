@@ -557,13 +557,35 @@ jobs:
       # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
       # where a CI run builds its own.
       CI: ''
+      PACKAGES: ca-certificates gcc git libc6-dev python3
     steps:
-      - name: Install what the check needs
+      # The mirror gives these 96 MB in two seconds or in seven minutes.  They are kept under the
+      # list of files apt asks for, so a newer version of one is fetched and kept anew.
+      - name: Which packages the check needs
+        id: packages
         run: |
+          mkdir -p /debs/partial
           apt-get update -q
+          apt-get install -qy --no-install-recommends --print-uris $PACKAGES | grep "^'" | sort > /debs.list
+          echo "key=$(sha256sum /debs.list | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: debs
+        with:
+          path: /debs/*.deb
+          key: check-debs-${{ steps.packages.outputs.key }}
+          restore-keys: check-debs-
+      - name: Install them
+        run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
-            ca-certificates gcc git libc6-dev python3
+            -o Dir::Cache::archives=/debs -o APT::Keep-Downloaded-Packages=true $PACKAGES
+          apt-get -q -o Dir::Cache::archives=/debs autoclean   # what a newer version replaced
           git config --global --add safe.directory '*'
+      # Kept here, not at the end of the job: a red check would keep nothing.
+      - uses: actions/cache/save@v4
+        if: steps.debs.outputs.cache-hit != 'true'
+        with:
+          path: /debs/*.deb
+          key: check-debs-${{ steps.packages.outputs.key }}
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
