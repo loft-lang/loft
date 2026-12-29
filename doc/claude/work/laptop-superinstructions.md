@@ -2,13 +2,12 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-Your cut with the seven issues is merged: merge `tuxedo-merger` before you go on.  It also holds the cure of #3383 (a variant is a type for a parameter alone) and of #3294 and #3334 (a function field in data, and the calculated defaults of a text that is read): #3350 to #3352 touch the same code.
+Merge `tuxedo-merger` now, before you go on: your branch stands on an older one, which lacks what `integration-ready` holds.  One source meets work of others there, `selfhost/src/el_ex_member.loft`, and `CHANGELOG.md` keeps both sides.  Then offer what is finished, with a `Ready-to-merge:` line: #3348, #3350, #3351 and #3352, the eight receipts below, and what the merged tree was checked with.
 
 | Order | Work | Done when |
 |---|---|---|
-| 1 | **#3350, #3351, #3352, #3398**, which you have in hand: a default that is calculated.  #3398 is the same in a generic struct | as the issues say |
+| 1 | **#3398**, which you have in hand: a default that is calculated, in a generic struct.  It need not hold the offer of the four that are finished | as the issue says |
 | 2 | **#3111**, one of the five oldest issues: in a generic, a value a call hands back or a tuple's member is not copied.  The `fixer` releases it; read its last comment first | the cells pass on both halves, with the leak check on |
-| 3 | **#3348**: an append counts items that it has already added | as the issue says |
 | 4 | **#3385, decided by the owner** (P7-Q5, P7-Q6): every `match` has an arm for each value or a catch-all: a boolean, a tuple, and one number or text too.  A variable takes what its position can still have | as the issue says; `(M-Total)` and the two rows of p7-questions changed |
 | 5 | **#3400**: `if d is Dot { d }` as the filter of a comprehension stops the compiler.  A message that says the braces after `is Dot` name fields is enough | as the issue says |
 | 6 | **#3404**: a field behind `v is V && p && ...` is warned about as unchecked; the warning gates, so a right program is refused | as the issue says |

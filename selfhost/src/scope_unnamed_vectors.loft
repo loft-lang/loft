@@ -50,7 +50,9 @@ pub fn name_read_answers(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f:
   nm = Namer { cascades: ops.vec_cascades, count: 0, declared: [] };
   for v in 0..scope_fn::count(f) {
     if scope_fn::fn_label(f, v).starts_with("__ref_") && droppable_vector(nm, b, scope_fn::tp(f, v)) {
-      return visit(nm, b, f, code);
+      out = code;
+      r = visit(nm, b, f, out);
+      return if r != null { r! } else { out };
     }
   }
   code
@@ -76,10 +78,89 @@ fn is_scalar(t: ir::TypeT) -> boolean {
   }
 }
 
-fn visit(nm: &Namer, b: ir::Bundle, f: ir::Function, n: ir::Node) -> ir::Node {
-  kids = scope_fn::children(n);
-  node = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { visit(nm, b, f, c) }]) };
-  match node {
+// Answers the node that takes the place of `n`, or null.
+fn visit(nm: &Namer, b: ir::Bundle, f: ir::Function, n: ir::Node) -> ir::Node? {
+  match n {
+    NdSpan { inner: sub } => {
+      r_inner = visit(nm, b, f, sub);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdCall { args: kids } => for i in 0..len(kids) {
+      r = visit(nm, b, f, kids[i]!);
+      if r != null { kids[i] = r!; }
+    },
+    NdCallRef { args: kids } => for i in 0..len(kids) {
+      r = visit(nm, b, f, kids[i]!);
+      if r != null { kids[i] = r!; }
+    },
+    NdBlock { block: blk } => for i in 0..len(blk[0]!.operators) {
+      r = visit(nm, b, f, blk[0]!.operators[i]!);
+      if r != null { blk[0]!.operators[i] = r!; }
+    },
+    NdLoop { block: blk } => for i in 0..len(blk[0]!.operators) {
+      r = visit(nm, b, f, blk[0]!.operators[i]!);
+      if r != null { blk[0]!.operators[i] = r!; }
+    },
+    NdInsert { items: kids } => for i in 0..len(kids) {
+      r = visit(nm, b, f, kids[i]!);
+      if r != null { kids[i] = r!; }
+    },
+    NdTuple { items: kids } => for i in 0..len(kids) {
+      r = visit(nm, b, f, kids[i]!);
+      if r != null { kids[i] = r!; }
+    },
+    NdParallel { arms: kids } => for i in 0..len(kids) {
+      r = visit(nm, b, f, kids[i]!);
+      if r != null { kids[i] = r!; }
+    },
+    NdSet { inner: sub } => {
+      r_inner = visit(nm, b, f, sub);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdReturn { inner: sub } => {
+      r_inner = visit(nm, b, f, sub);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdDrop { inner: sub } => {
+      r_inner = visit(nm, b, f, sub);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdYield { inner: sub } => {
+      r_inner = visit(nm, b, f, sub);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdTuplePut { inner: sub } => {
+      r_inner = visit(nm, b, f, sub);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdIf { cond: when, t: yes, f: no } => {
+      r_cond = visit(nm, b, f, when);
+      if r_cond != null { n.cond = r_cond!; }
+      r_t = visit(nm, b, f, yes);
+      if r_t != null { n.t = r_t!; }
+      r_f = visit(nm, b, f, no);
+      if r_f != null {
+        made = ir::NdIf { cond: when, t: yes, f: r_f! };
+        again = read_here(nm, b, f, made);
+        return if again != null { again! } else { made };
+      }
+    },
+    NdIter { create: made, next: walked, init: start } => {
+      r_create = visit(nm, b, f, made);
+      if r_create != null { n.create = r_create!; }
+      r_next = visit(nm, b, f, walked);
+      if r_next != null { n.next = r_next!; }
+      r_init = visit(nm, b, f, start);
+      if r_init != null { n.init = r_init!; }
+    },
+    _ => {}
+  }
+  read_here(nm, b, f, n)
+}
+
+// The place of `n` itself, its parts settled.
+fn read_here(nm: &Namer, b: ir::Bundle, f: ir::Function, n: ir::Node) -> ir::Node? {
+  match n {
     NdSet { var, inner } => {
       if is_choice_of_calls(nm, b, f, inner) && !scope_fn::is_argument(f, var) && !scope_fn::is_compiler_generated(f, var)
         && droppable_vector(nm, b, scope_fn::tp(f, var)) {
@@ -102,14 +183,14 @@ fn visit(nm: &Namer, b: ir::Bundle, f: ir::Function, n: ir::Node) -> ir::Node {
     },
     _ => {}
   }
-  result = reader_result(b, f, node);
+  result = reader_result(b, f, n);
   if result == null {
-    return node;
+    return null;
   }
   before = nm.count;
-  read = name_args(nm, b, f, node, false);
+  read = name_args(nm, b, f, n, false);
   if nm.count == before {
-    return node;
+    return null;
   }
   body: vector<ir::Node> = [for v in nm.declared { scope_fn::v_set(v, ir::NdNull) }];
   nm.declared = [];

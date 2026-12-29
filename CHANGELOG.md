@@ -1093,6 +1093,13 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 **A tuple local answered inside another tuple is released once.**  `m = (L { n: 3 }, 2); (m, 5)` freed the
 record of `m` twice, in a plain function and in a generic one, for a record, a list, a hash or a variant (loft#3130).
 
+**Two packages with an enum and a method of the same names each answer their own values.**  With
+`use shapes_a::*; use shapes_b::*;`, each with a `Shape` and an `area` per variant, `b.area(5)` on a value of
+the second package never ended.  It answered in 2026.12.0 (loft#3424).
+
+**A package's variant method can be called as a function.**  `area(a, 5)` is found where `a.area(5)` is, on a
+value of a package's enum.  A program with its own `area` for that enum keeps it (loft#3422).
+
 **A struct written over one that holds a closure releases what that closure captured.**  In a loop,
 `s.h = H { f: fn(q: integer) -> integer { x[0]! + q } }` kept the list `x` of every pass but the last in memory
 until the program ended; 2026.12.0 did not (loft#3420).  A struct made in the outer of two loops, whose closure the
@@ -1102,6 +1109,15 @@ inner loop writes again, released the captured list twice.
 left the caller's record as it was, and `s = t` with an absent `t` wrote a record of zeros, for a `&` parameter
 and for a local link alike.  A call that answers its own argument, `s = same(t)`, was released twice there
 (loft#3415).
+
+**`ts[i]!` takes a tuple with a function in it out of its list.**  In a function with no answer of its own the
+interpreter stopped with "`ts[0]` is null" for an element that was there.
+
+**The prompt keeps a value that a function answered as an enum.**  After `v = mk(1)` with `fn mk(n: integer) -> Shape`,
+`loft repl` ran `mk(1)` again at every use of `v`.  It keeps the value now, and shows a variant with fields as loft
+reads it, `Shape::Circle {radius:1.5}`; the debugger shows it the same way.
+
+**A program may name a function of its own `swap_world`.**  `--native` refused the program with "a boolean expected".
 
 **A closure kept from a loop reads its own value where another closure of the pass reads it too.**  After
 `f = fn() { a.n + i }; g = fn() { a.n + 10 + i }; s = if i % 2 == 0 { f } else { g };` in a loop, `s` read a

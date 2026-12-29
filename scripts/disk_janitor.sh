@@ -25,6 +25,9 @@
 #      - on idle checkouts (untouched > 24h, or > 2h under LOW_GB), drops `test-*` / `bench-*`
 #        binaries while keeping `loft`, `libloft`, and all dependency crates warm (~80 GB -> ~1.5 GB)
 #      - enforces a per-checkout ceiling (`TARGET_KEEP_GB`, default 95 GB; 60 GB under LOW_GB)
+#      The `target/` of the worktrees in the agent sessions' scratch (`SCRATCH_ROOTS`, one and two
+#      levels deep) is swept by the same rules.  Where a program runs, only what nothing built for
+#      BUSY_HOURS goes: cargo's lock guards a build, but not the tests it built while they run.
 #   2. `.loft/cache` entries under `tests/` older than 2 days
 #   3. ignored working-tree scratch older than 3 days (1 under LOW_GB) via `scripts/sweep_ignored.sh`
 # Box-wide:
@@ -32,6 +35,11 @@
 #   5. orphaned `/var/tmp/loft-test-scratch-*`, `sweep_scratch.sh` (`~/.cache/loft-scratch`, `$TMPDIR`,
 #      `/tmp`), headless Chromium `scoped_dir*`, aged `~/.claude/jobs/*/tmp`, aged `agy` `cli-*.log`,
 #      and `~/.debug` older than 14 days.
+# Under PRESSURE_GB (100 GB free) the disk is cleared until GOAL_GB (300 GB) are free: build output
+# of EVERY checkout and session goes, the longest unused first (`sweep_target.py --free-to-gb`), as
+# only what a build makes again is on that list — never a source, a file git does not have or the
+# finished `loft`.  The limit there is MIN_AGE_HOURS (1), and BUSY_HOURS (24) where a program runs;
+# when they leave too little, the log names the largest directories and whose they are.
 set -u
 
 WORKSPACE=${LOFT_JANITOR_WORKSPACE:-$HOME/workspace}
@@ -56,6 +64,18 @@ FLOOR_GB=${LOFT_JANITOR_FLOOR_GB:-$default_floor}
 CRIT_GB=${LOFT_JANITOR_CRIT_GB:-$FLOOR_GB}
 TMP_FLOOR_MB=${LOFT_JANITOR_TMP_FLOOR_MB:-1024}
 TARGET_KEEP_GB=${LOFT_JANITOR_TARGET_KEEP_GB:-95}
+# Room on a full disk: under PRESSURE_GB free, clear until GOAL_GB (a small disk: an eighth, a quarter).
+default_pressure=100; default_goal=300
+if [ "${tot:-0}" -gt 0 ]; then
+  [ $((tot / 8)) -lt "$default_pressure" ] && default_pressure=$((tot / 8))
+  [ $((tot / 4)) -lt "$default_goal" ] && default_goal=$((tot / 4))
+fi
+PRESSURE_GB=${LOFT_JANITOR_PRESSURE_GB:-$default_pressure}
+GOAL_GB=${LOFT_JANITOR_GOAL_GB:-$default_goal}
+MIN_AGE_HOURS=${LOFT_JANITOR_MIN_AGE_HOURS:-1}
+BUSY_HOURS=${LOFT_JANITOR_BUSY_HOURS:-24}
+# The agent sessions' scratch directories, a glob.
+SCRATCH_ROOTS=${LOFT_JANITOR_SCRATCH_ROOTS:-$HOME/.cache/tmp/claude-$(id -u)/s/*/scratchpad}
 
 mode=run; force=0; dry=0; background=0
 for a in "$@"; do
@@ -213,23 +233,34 @@ sweep_ignored() { # <checkout> [--keep <file>]
   fi
 }
 
+scratch_roots=()
+for d in $SCRATCH_ROOTS; do [ -d "$d" ] && scratch_roots+=("$d"); done
+scratch_targets() { # the checkouts of a session's scratch that have a build directory
+  local r c
+  for r in ${scratch_roots[@]+"${scratch_roots[@]}"}; do
+    for c in "$r"/*/ "$r"/*/*/; do
+      c=${c%/}
+      [ -d "$c/target" ] && [ ! -L "$c/target" ] && [ -f "$c/Cargo.toml" ] && echo "$c"
+    done
+  done
+}
+
 kept=()
+sweep_target_of() { # <checkout>
+  local t_args=(--days "$sweep_days" --idle-hours "$idle_hours" --max-gb "$max_gb" --min-age-hours "$MIN_AGE_HOURS")
+  busy "$1" && t_args=(--days "$sweep_days" --idle-hours 0 --max-gb "$max_gb" --min-age-hours "$BUSY_HOURS")
+  if [ "$dry" = 1 ]; then
+    python3 "$target_sweeper" "${t_args[@]}" --dry-run "$1" || kept+=("$(basename "$1")")
+  else
+    python3 "$target_sweeper" "${t_args[@]}" "$1" >> "$STATE/removed.log" 2>/dev/null || kept+=("$(basename "$1")")
+  fi
+}
 loft_checkouts=$(checkouts)
 while read -r co; do
   [ -n "$co" ] || continue
   working_here=0; busy "$co" && working_here=1
   if [ -d "$co/target" ] && [ -n "$target_sweeper" ]; then
-    if [ "$working_here" = 1 ]; then
-      kept+=("$(basename "$co")")
-    else
-      t_args=(--days "$sweep_days" --idle-hours "$idle_hours" --max-gb "$max_gb")
-      [ "$dry" = 1 ] && t_args+=(--dry-run)
-      if [ "$dry" = 1 ]; then
-        python3 "$target_sweeper" "${t_args[@]}" "$co" || kept+=("$(basename "$co")")
-      else
-        python3 "$target_sweeper" "${t_args[@]}" "$co" >> "$STATE/removed.log" 2>/dev/null || kept+=("$(basename "$co")")
-      fi
-    fi
+    sweep_target_of "$co"
   fi
   [ -d "$co/tests" ] && run find "$co/tests" -xdev -path '*/.loft/cache/*' -mindepth 1 -mtime +2 -delete 2>/dev/null
   if [ "$working_here" = 0 ]; then
@@ -241,6 +272,11 @@ while read -r co; do
     [ "$dry" = 0 ] && git -C "$co" worktree prune 2>/dev/null || true
   fi
 done <<< "$loft_checkouts"
+
+while read -r co; do
+  [ -n "$co" ] && [ -n "$target_sweeper" ] || continue
+  printf '%s\n' "$loft_checkouts" | grep -qxF -- "$co" || sweep_target_of "$co"
+done <<< "$(scratch_targets)"
 
 # Other workspace projects that opt in via `.janitor-keep`.
 for d in "$WORKSPACE"/*/; do
@@ -279,11 +315,12 @@ done
 
 # Box-wide temp scratch.
 sweeper="$tools/sweep_scratch.sh"
+own_scratch="$HOME/.cache/tmp/loft-$(id -u)" # where loft itself writes (`platform::scratch_dir`)
 if [ -x "$sweeper" ]; then
   if [ "$dry" = 1 ]; then
-    echo "would: $sweeper --sessions $HOME/.cache/loft-scratch ${TMPDIR:-$HOME/.cache/tmp} $HOME/.cache/tmp /tmp"
+    echo "would: $sweeper --sessions $HOME/.cache/loft-scratch ${TMPDIR:-$HOME/.cache/tmp} $HOME/.cache/tmp $own_scratch /tmp"
   else
-    "$sweeper" --sessions "$HOME/.cache/loft-scratch" "${TMPDIR:-$HOME/.cache/tmp}" "$HOME/.cache/tmp" /tmp >/dev/null 2>&1
+    "$sweeper" --sessions "$HOME/.cache/loft-scratch" "${TMPDIR:-$HOME/.cache/tmp}" "$HOME/.cache/tmp" "$own_scratch" /tmp >/dev/null 2>&1
   fi
 fi
 # Top-level $TMPDIR/.loft/cache aged entries.
@@ -318,6 +355,34 @@ fi
 command -v loft-tmp-cleanup >/dev/null 2>&1 && run loft-tmp-cleanup -q >/dev/null 2>&1
 [ -d "$HOME/.debug" ] && run find "$HOME/.debug" -type f -mtime +14 -delete 2>/dev/null
 
+# Room on a full disk, after everything that is stale by itself.
+short=""
+if [ "$free" -lt "$PRESSURE_GB" ] && [ "$(free_gb)" -lt "$GOAL_GB" ] && [ -n "$target_sweeper" ]; then
+  room=(--free-to-gb "$GOAL_GB" --on "$HOME" --min-age-hours "$MIN_AGE_HOURS" --busy-hours "$BUSY_HOURS")
+  for d in ${scratch_roots[@]+"${scratch_roots[@]}"}; do room+=(--scratch "$d"); done
+  while read -r co; do [ -n "$co" ] && room+=("$co"); done <<< "$loft_checkouts"
+  if [ "$dry" = 1 ]; then
+    python3 "$target_sweeper" --dry-run "${room[@]}"
+  else
+    python3 "$target_sweeper" "${room[@]}" >> "$STATE/removed.log" 2>/dev/null
+    if [ "$(free_gb)" -lt "$GOAL_GB" ]; then
+      # Measuring every directory takes minutes, so the names are read at most once an hour.
+      if [ -z "$(find "$STATE/largest" -mmin -60 2>/dev/null)" ]; then
+        places=()
+        for r in ${scratch_roots[@]+"${scratch_roots[@]}"}; do
+          for d in "$r"/*/; do [ -d "$d" ] && [ ! -L "${d%/}" ] && places+=("${d%/}"); done
+        done
+        for d in "$WORKSPACE"/*/ "$HOME"/.cache/*/ "$HOME"/.loft/*/; do
+          d=${d%/}; [ "$d" = "$HOME/.cache/tmp" ] || [ ! -d "$d" ] || places+=("$d")
+        done
+        python3 "$target_sweeper" --largest 8 ${places[@]+"${places[@]}"} > "$STATE/largest" 2>/dev/null
+      fi
+      short="of the ${GOAL_GB} GB wanted; the rest is in use or cannot be built again.  Largest:
+$(cat "$STATE/largest" 2>/dev/null)"
+    fi
+  fi
+fi
+
 if [ "$dry" = 1 ]; then
   [ ${#kept[@]} -gt 0 ] && echo "kept the targets of: ${kept[*]} (a build is running there)"
   exit 0
@@ -325,7 +390,11 @@ fi
 after=$(free_gb)
 line="disk janitor: ${after} GB free (was ${free} GB)"
 [ ${#kept[@]} -gt 0 ] && line="$line; kept the targets of ${kept[*]} (a build is running there)"
-[ "$after" -gt "$free" ] && echo "$(date '+%F %T') $line" >> "$STATE/log"
+[ -n "$short" ] && line="$line $short"
+{ [ "$after" -gt "$free" ] || [ -n "$short" ]; } && echo "$(date '+%F %T') $line" >> "$STATE/log"
+if [ -n "$short" ] && [ "$after" -lt "$PRESSURE_GB" ] && command -v notify-send >/dev/null 2>&1; then
+  notify-send -u critical "Disk still under ${PRESSURE_GB} GB free" "$line" 2>/dev/null
+fi
 if [ "$after" -lt "$CRIT_GB" ]; then
   msg="$line — still under ${CRIT_GB} GB. Largest: $(top_consumers)"
   echo "$(date '+%F %T') $msg" >> "$STATE/log"

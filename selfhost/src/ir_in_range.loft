@@ -543,13 +543,34 @@ fn for_under_spans(b: ir::Bundle, ops: Ops, f: ir::Function, n: ir::Node, alias:
   }
 }
 
-fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, own: vector<integer>, node: ir::Node, c: Count) -> ir::Node {
-  kids = scope_fn::children(node);
-  if len(kids) == 0 {
-    return node;
+fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, own: vector<integer>, n: ir::Node, c: Count) {
+  match n {
+    NdSpan { inner: sub } => { rewrite_in(b, ops, f, own, sub, c); },
+    NdCall { args: kids } => for kid in kids { rewrite_in(b, ops, f, own, kid, c); },
+    NdCallRef { args: kids } => for kid in kids { rewrite_in(b, ops, f, own, kid, c); },
+    NdInsert { items: kids } => for kid in kids { rewrite_in(b, ops, f, own, kid, c); },
+    NdTuple { items: kids } => for kid in kids { rewrite_in(b, ops, f, own, kid, c); },
+    NdParallel { arms: kids } => for kid in kids { rewrite_in(b, ops, f, own, kid, c); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { rewrite_in(b, ops, f, own, kid, c); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { rewrite_in(b, ops, f, own, kid, c); },
+    NdSet { inner: sub } => { rewrite_in(b, ops, f, own, sub, c); },
+    NdReturn { inner: sub } => { rewrite_in(b, ops, f, own, sub, c); },
+    NdDrop { inner: sub } => { rewrite_in(b, ops, f, own, sub, c); },
+    NdYield { inner: sub } => { rewrite_in(b, ops, f, own, sub, c); },
+    NdTuplePut { inner: sub } => { rewrite_in(b, ops, f, own, sub, c); },
+    NdIf { cond: when, t: yes, f: no } => { rewrite_in(b, ops, f, own, when, c); rewrite_in(b, ops, f, own, yes, c); rewrite_in(b, ops, f, own, no, c); },
+    NdIter { create: made, next: walked, init: start } => { rewrite_in(b, ops, f, own, made, c); rewrite_in(b, ops, f, own, walked, c); rewrite_in(b, ops, f, own, start, c); },
+    _ => {}
   }
-  n2 = ir_pass_tree::with_children(node, [for k in kids { rewrite_in(b, ops, f, own, k, c) }]);
-  bl = match n2 { NdBlock { block } => block[0]!, _ => return n2 };
+  match n {
+    NdBlock { block } => settle(b, ops, f, own, block[0]!, c),
+    _ => {}
+  }
+}
+
+// The statements of one block, whose children are settled.
+fn settle(b: ir::Bundle, ops: Ops, f: ir::Function, own: vector<integer>, bl: ir::Block, c: Count) {
+  found = c.n;
   st = [for o in bl.operators { o }];
   // `n = len(v)` and, as the very next statement, `for i in 0..n`; or `n` is a length local.
   for k in 0..len(st) {
@@ -570,7 +591,10 @@ fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, own: vector<integer>, no
       st[k] = for_under_spans(b, ops, f, st[k]!, a, c);
     }
   }
-  ir::NdBlock { block: [rewrite_for(b, ops, f, ir_pass_tree::with_operators(bl, st), LenBind { n: -1, s: no_src() }, c)] }
+  done = rewrite_for(b, ops, f, ir_pass_tree::with_operators(bl, st), LenBind { n: -1, s: no_src() }, c);
+  if c.n > found {
+    bl.operators = done.operators;
+  }
 }
 
 // The discharge of every in-range record element read
@@ -598,7 +622,8 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     }
     own = opt_length::own_length_locals(b, d#index);
     c = Count { n: 0 };
-    code = rewrite_in(b, ops, d.variables, own, d.code[0]!, c);
+    code = d.code[0]!;
+    rewrite_in(b, ops, d.variables, own, code, c);
     if c.n > 0 {
       b.data.definitions[d#index].code = [code];
       ir_pass_tree::relayout(b, d#index);

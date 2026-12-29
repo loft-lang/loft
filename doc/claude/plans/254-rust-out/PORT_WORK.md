@@ -14,10 +14,7 @@ python3 scripts/integration.py update      # merges origin/integration-ready, mo
 
 - It is a merge, never a rebase: the receipts of the tests name commits (`@falsified-at`), and a rebase
   gives those other names.  A branch without commits of its own simply moves forward.
-- The base is `integration-ready` at `e7f78b3ecb` or later, with the suite at `b2de8dc3` or later.
-- One fault of that base is known and being cured: loft in loft refuses every program that loads
-  `lib/loft_ir/src/binds.loft` ("cannot pass both a collection and the place holding it to
-  `binds_an_owner`").  Seven large tests in `selfhost/tests` fail by it; do not look into it.
+- The base is `integration-ready` as it stands when you fetch it.
 - The same command fetches loft and the check tools of that base ready built (Linux x86_64).  Build none
   of them for the base; a tool is built only once you have changed what it is made of.
 - At a conflict it stops with the list: solve those, `git add` them and run it again.  Not `main`: that
@@ -33,11 +30,21 @@ Two hands work from this file, so each part has one name (`cloud-no-rust` has it
 [its own file](../../work/cloud-no-rust.md)).  A part without your name is not yours, also
 when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and one that is claimed is left.
 
-| Order for `tuxedo-porter` | Part 13 | Why here |
+| Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
+| 2 | Programs the port refuses or takes and the Rust does not: `G-Mono/3216-…` and `N-List/3357-…` ("a text expected, a Ref found"); `selfhost/tests/type_names_test.loft` ("a tuple with a member of this type: TyReference"); `G-Default/an-interface-method-carries-a-default-body`; `ts[i] ?? return` over a tuple (refused in `el_ex_binary.loft`, `coalesce_jump`: no arm takes a tuple); a list of tuples that hold a record; a list in a template bound to a variant; `l[0] += [mk()]`; a `return` in a short lambda, which the port accepts; functions written free, one for each variant, that answer a struct enum or an optional record (loft#3434, `null_ret` in `el_dispatch.loft`) | both halves answer the same, with a cell for each form that has none |
+| 3 | Part 8, rows 33 and 34: the switches the port does not read | a test for each switch |
+| 4 | Part 8, rows 31 and 32: a store that shrank is written together, and the notice of a newer release | a test for each |
+| 5 | Part 8, row 30: a library that runs in a process of its own, or on another machine | the programs of `PLACEMENT.md` answer as on the Rust |
+| 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
+| 7 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
+| 8 | Part 8, row 19: a host program that loads a loft program | the tests of `src/host.rs` pass over the port |
+| 9 | Part 8, rows 27 and 28: the day in the version of a daily build, and the rows of a release | as the rows say |
 
-`cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
+The rows have no order among themselves but this one: when a row waits for something, take the next and say so in
+the offer.  When fewer than three are left, say that too.
+
+`cloud-no-rust` has the rest of Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
 the ledger of the tests inside `src/` ([Part 13, 12](#12-the-ledger-says-what-is-there-today)).  Parts 0, 2, 4 and 9 are done but for what they name.
 
 ## Part 0 — The check says "pass" for a program the port refuses
@@ -540,22 +547,19 @@ with **0 branch-only failures**:
 ### 3. The C writer's time
 
 That loft in loft is too slow is a fault in itself, cured like a wrong answer: a program is never left out
-of the check for its time, and no limit is raised.  These three are yours.  Pieces 1 and 2 can start at
-once, before the merge above: make them on commit `2351980682` itself, and push that small cut to
-`refs/keep/porter-c-writer-time`, so that it can be joined without the rest of the branch.
+of the check for its time, and no limit is raised.  These three are yours.
 
 | Piece | Where | What it does too often | Share of the C writer | State |
 |---|---|---|---|---|
 | 1 | `lib/loft_opt/src/opt_vr_fresh.loft`, `opt_vr_shape.loft`, `opt_vr_view.loft` | each `for k in kids(…)` copies every child three times; walk the arms of the `match` in place | 3.6 % | **done** (`c34890cbf9`): 607/607 shard `0/8` corpus programs byte-for-byte `same`; `store_records_test.loft` `cgen` processor time `220.45 s` -> `189.45 s` |
 | 2 | `lib/loft_ir/src/own.loft`: `def_reaches`, `type_reaches` | goes through all definitions for each type to find its variants; an index from parent to children, made once | 1.5 % | **done** (`6b0eb0b7b0`, pushed to `refs/keep/porter-c-writer-time`): 607/607 shard `0/8` corpus programs byte-for-byte `same`; `store_records_test.loft` `cgen` processor time `189.45 s` -> `185.04 s` |
-| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % | waiting on upstream work in `opt_range.loft` |
+| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % | **done**: the statements are read in place; 5 % of the time of `store_records_test.loft`, the same C for shard `0/8` |
 
 Two things to leave as they are: the function `kids` in `opt_vr_shape.loft` stays, as `wl_walk` in
 `opt_vr_facts.loft` still calls it; and `is_release_statement` and `place_ref_call_inner` in `own.loft`
 have other work in hand.
 
-Piece 3 waits: the same file has other work in hand, and its commit comes first.  Leave every other walk in
-`lib/loft_cgen` and `lib/loft_opt` alone for the same reason.
+Leave every other walk in `lib/loft_cgen` and `lib/loft_opt` alone: they have other work in hand.
 
 **Done when** each piece writes the same C, byte for byte, over a shard of the corpus, with the
 processor time of `store_records_test.loft` before and after in the commit text.  The check gives each step of a program 300 seconds.

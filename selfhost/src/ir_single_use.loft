@@ -112,14 +112,34 @@ fn substitute(v: ir::Node, t: integer, e: ir::Node, s: Sub) -> ir::Node {
 
 struct Count { n: integer }
 
-fn rewrite_in(b: ir::Bundle, f: ir::Function, u: Uses, node: ir::Node, c: Count) -> ir::Node {
-  kids = scope_fn::children(node);
-  if len(kids) == 0 {
-    return node;
+fn rewrite_in(b: ir::Bundle, f: ir::Function, u: Uses, n: ir::Node, c: Count) {
+  match n {
+    NdSpan { inner: sub } => { rewrite_in(b, f, u, sub, c); },
+    NdCall { args: kids } => for kid in kids { rewrite_in(b, f, u, kid, c); },
+    NdCallRef { args: kids } => for kid in kids { rewrite_in(b, f, u, kid, c); },
+    NdInsert { items: kids } => for kid in kids { rewrite_in(b, f, u, kid, c); },
+    NdTuple { items: kids } => for kid in kids { rewrite_in(b, f, u, kid, c); },
+    NdParallel { arms: kids } => for kid in kids { rewrite_in(b, f, u, kid, c); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { rewrite_in(b, f, u, kid, c); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { rewrite_in(b, f, u, kid, c); },
+    NdSet { inner: sub } => { rewrite_in(b, f, u, sub, c); },
+    NdReturn { inner: sub } => { rewrite_in(b, f, u, sub, c); },
+    NdDrop { inner: sub } => { rewrite_in(b, f, u, sub, c); },
+    NdYield { inner: sub } => { rewrite_in(b, f, u, sub, c); },
+    NdTuplePut { inner: sub } => { rewrite_in(b, f, u, sub, c); },
+    NdIf { cond: when, t: yes, f: no } => { rewrite_in(b, f, u, when, c); rewrite_in(b, f, u, yes, c); rewrite_in(b, f, u, no, c); },
+    NdIter { create: made, next: walked, init: start } => { rewrite_in(b, f, u, made, c); rewrite_in(b, f, u, walked, c); rewrite_in(b, f, u, start, c); },
+    _ => {}
   }
-  n2 = ir_pass_tree::with_children(node, [for k in kids { rewrite_in(b, f, u, k, c) }]);
-  // A loop's body is a block of statements like any other (a comprehension's is).
-  bl = match n2 { NdBlock { block } => block[0]!, NdLoop { block } => block[0]!, _ => return n2 };
+  match n {
+    NdBlock { block } => settle(b, f, u, block[0]!, c),
+    NdLoop { block } => settle(b, f, u, block[0]!, c),
+    _ => {}
+  }
+}
+
+// The statements of one block, whose children are settled.
+fn settle(b: ir::Bundle, f: ir::Function, u: Uses, bl: ir::Block, c: Count) {
   st = [for o in bl.operators { o }];
   moved = 0;
   at = 0;
@@ -148,13 +168,10 @@ fn rewrite_in(b: ir::Bundle, f: ir::Function, u: Uses, node: ir::Node, c: Count)
     }
   }
   if moved == 0 {
-    return n2;
+    return;
   }
   c.n += moved;
-  match n2 {
-    NdLoop => ir::NdLoop { block: [ir_pass_tree::with_operators(bl, st)] },
-    _ => ir::NdBlock { block: [ir_pass_tree::with_operators(bl, st)] }
-  }
+  bl.operators = st;
 }
 
 // Every admitted temporary moved into its read;
@@ -185,7 +202,8 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     u = Uses { reads: [for _ in f.variables { 0 }], sets: [for _ in f.variables { 0 }] };
     uses(d.code[0]!, u);
     c = Count { n: 0 };
-    code = rewrite_in(b, f, u, d.code[0]!, c);
+    code = d.code[0]!;
+    rewrite_in(b, f, u, code, c);
     if c.n > 0 {
       if (env_variable("LOFT_TRACE_SINGLE_USE") ?? "0") != "0" {
         eprintln("single-use: {d.name} — {c.n} temporary(ies) moved into their read");

@@ -458,7 +458,8 @@ pub struct SplitAt {
 pub struct VariantMention {
   pub d: integer,
   pub at: ir::Position,
-  pub keyed: text
+  pub keyed: text,
+  pub alias: boolean
 }
 
 pub struct LateCallJoin {

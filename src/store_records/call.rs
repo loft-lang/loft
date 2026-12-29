@@ -1121,6 +1121,11 @@ impl Run<'_> {
             if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some()) {
                 named.retain(|p| !matches!(p, Pt::Store(k) if self.borrowed_by(new, *k)));
             }
+            // …and one `old` reaches that way is no record of `old`'s: `b = wrap(f)` stands beside
+            // `f` as a closure of its own.  `LOFT_RECORDS_NO_TAKER_GONE=1` reads the two as one.
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TAKER_GONE").is_some()) {
+                named.retain(|p| !matches!(p, Pt::Store(k) if self.fn_borrows(old, *k)));
+            }
             let mut s = st;
             // `old` may also be null on some path: a null fn-ref releases nothing, so standing it
             // down there changes nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
@@ -1696,7 +1701,7 @@ impl Run<'_> {
                         v != f
                             && p.contains(&Pt::Store(*k))
                             // A factory's answer borrows the record; it is no holder of it.
-                            && !self.fn_borrowed.get(&v).is_some_and(|b| b.contains(k))
+                            && !self.fn_borrows(v, *k)
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
                                 || !(super::decide::is_record_name(function.label(v))

@@ -109,8 +109,9 @@ fn is_mint(ops: Ops, op: ir::Node, w: integer) -> boolean {
   }
 }
 
-fn patch_list(ops: Ops, list: vector<ir::Node>, once: vector<integer>, c: Count) -> vector<ir::Node> {
+fn patch_list(ops: Ops, list: vector<ir::Node>, once: vector<integer>, c: Count) {
   out: vector<ir::Node> = [];
+  gone = c.n;
   i = 0;
   total = len(list);
   #decreases total - i
@@ -131,25 +132,36 @@ fn patch_list(ops: Ops, list: vector<ir::Node>, once: vector<integer>, c: Count)
     out += [list[i]!];
     i += 1;
   }
-  out
+  if c.n > gone {
+    list.clear();
+    list += out;
+  }
 }
 
-fn patch_node(ops: Ops, v: ir::Node, once: vector<integer>, c: Count) -> ir::Node {
-  kids = scope_fn::children(v);
-  at = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for k in kids { patch_node(ops, k, once, c) }]) };
-  match at {
-    NdBlock { block } => {
-      bl = block[0]!;
-      return ir::NdBlock { block: [ir_pass_tree::with_operators(bl, patch_list(ops, bl.operators, once, c))] };
-    },
-    NdLoop { block } => {
-      bl = block[0]!;
-      return ir::NdLoop { block: [ir_pass_tree::with_operators(bl, patch_list(ops, bl.operators, once, c))] };
-    },
-    NdInsert { items } => {
-      return ir::NdInsert { items: patch_list(ops, items, once, c) };
-    },
-    _ => return at
+fn patch_node(ops: Ops, n: ir::Node, once: vector<integer>, c: Count) {
+  match n {
+    NdSpan { inner: sub } => { patch_node(ops, sub, once, c); },
+    NdCall { args: kids } => for kid in kids { patch_node(ops, kid, once, c); },
+    NdCallRef { args: kids } => for kid in kids { patch_node(ops, kid, once, c); },
+    NdInsert { items: kids } => for kid in kids { patch_node(ops, kid, once, c); },
+    NdTuple { items: kids } => for kid in kids { patch_node(ops, kid, once, c); },
+    NdParallel { arms: kids } => for kid in kids { patch_node(ops, kid, once, c); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { patch_node(ops, kid, once, c); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { patch_node(ops, kid, once, c); },
+    NdSet { inner: sub } => { patch_node(ops, sub, once, c); },
+    NdReturn { inner: sub } => { patch_node(ops, sub, once, c); },
+    NdDrop { inner: sub } => { patch_node(ops, sub, once, c); },
+    NdYield { inner: sub } => { patch_node(ops, sub, once, c); },
+    NdTuplePut { inner: sub } => { patch_node(ops, sub, once, c); },
+    NdIf { cond: when, t: yes, f: no } => { patch_node(ops, when, once, c); patch_node(ops, yes, once, c); patch_node(ops, no, once, c); },
+    NdIter { create: made, next: walked, init: start } => { patch_node(ops, made, once, c); patch_node(ops, walked, once, c); patch_node(ops, start, once, c); },
+    _ => {}
+  }
+  match n {
+    NdBlock { block } => patch_list(ops, block[0]!.operators, once, c),
+    NdLoop { block } => patch_list(ops, block[0]!.operators, once, c),
+    NdInsert { items } => patch_list(ops, items, once, c),
+    _ => {}
   }
 }
 
@@ -183,7 +195,8 @@ pub fn rewrite_program(b: ir::Bundle) {
       continue;
     }
     c = Count { n: 0 };
-    code = patch_node(ops, d.code[0]!, once, c);
+    code = d.code[0]!;
+    patch_node(ops, code, once, c);
     if c.n > 0 {
       b.data.definitions[d#index].code = [code];
     }

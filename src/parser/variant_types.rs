@@ -18,6 +18,8 @@ pub(crate) enum TypePlace {
     Variant,
     /// The element of this kind of keyed collection.
     Keyed(&'static str),
+    /// What a `type` declaration names: an alias of a variant is one, and is judged where it is used.
+    Alias,
 }
 
 /// A variant's name, or a name nothing had declared yet, written as a type.
@@ -25,6 +27,7 @@ pub(crate) struct VariantMention {
     def: u32,
     at: Position,
     keyed: Option<&'static str>,
+    alias: bool,
 }
 
 impl Parser {
@@ -48,7 +51,7 @@ impl Parser {
     ) -> Type {
         let keyed = match place {
             TypePlace::Variant => return t,
-            TypePlace::Whole => None,
+            TypePlace::Whole | TypePlace::Alias => None,
             TypePlace::Keyed(kind) => Some(kind),
         };
         let (Type::Reference(def, _) | Type::Unknown(def)) = t.base() else {
@@ -59,14 +62,22 @@ impl Parser {
             || def == 0
             || !matches!(
                 self.data.def_type(def),
-                DefType::EnumValue | DefType::Unknown
+                DefType::EnumValue | DefType::Unknown | DefType::Type
             )
         {
             return t;
         }
         if self.first_pass {
-            self.variant_mentions
-                .push(VariantMention { def, at, keyed });
+            let alias = place == TypePlace::Alias;
+            self.variant_mentions.push(VariantMention {
+                def,
+                at,
+                keyed,
+                alias,
+            });
+        }
+        if place == TypePlace::Alias {
+            return t;
         }
         let parent = self.data.def(def).parent();
         if keyed.is_some() {
@@ -120,18 +131,36 @@ impl Parser {
         d != u32::MAX && matches!(self.data.def(d).returned().base(), Type::Enum(_, false, _))
     }
 
+    /// What definition `d` names: itself, or what the alias `d` stands for.  An alias used above
+    /// its declaration was noted as the alias.
+    fn behind_alias(&self, d: u32) -> u32 {
+        let mut d = d;
+        for _ in 0..self.data.definitions() {
+            if self.data.def_type(d) != DefType::Type {
+                break;
+            }
+            match self.data.def(d).returned().base() {
+                Type::Reference(next, _) if *next != d => d = *next,
+                _ => break,
+            }
+        }
+        d
+    }
+
     /// Every enum is known once the first pass has read the program.
     pub(super) fn refuse_variant_mentions(&mut self) {
         let mentions = std::mem::take(&mut self.variant_mentions);
         for (i, m) in mentions.iter().enumerate() {
-            let parent = self.data.def(m.def).parent();
-            if self.data.def_type(m.def) != DefType::EnumValue
+            let def = self.behind_alias(m.def);
+            let parent = self.data.def(def).parent();
+            if self.data.def_type(def) != DefType::EnumValue
                 || parent == u32::MAX
+                || (m.alias && !self.plain_enum(parent))
                 || mentions[..i].iter().any(|o| o.at == m.at)
             {
                 continue;
             }
-            let name = self.data.def(m.def).name.clone();
+            let name = self.data.def(def).name.clone();
             let whole = self.data.def(parent).name.clone();
             let msg = if self.plain_enum(parent) {
                 Self::plain_value_type(&name, &whole)

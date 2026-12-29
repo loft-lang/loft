@@ -696,7 +696,7 @@ impl Parser {
         if !ret_mismatch {
             let get_enum = self.cl("OpGetEnum", &[Value::Var(0), Value::Int(0)]);
             let get_int = self.cl("OpConvIntFromEnum", &[get_enum]);
-            self.enum_numbers(nrs.to_vec(), &name, &mut ls, &get_int, &forwarded);
+            self.enum_numbers(nrs.to_vec(), &mut ls, &get_int, &forwarded);
         }
         // No-variant-matched fallback, which only an ABSENT receiver reaches: discriminant 0
         // is no variant, and an uncovered variant is refused (`Disp-Exhaustive`).  An explicit
@@ -731,7 +731,12 @@ impl Parser {
         let mut todo = HashMap::new();
         let mut members: Vec<(u32, String)> = Vec::new();
         for (d_nr, d) in self.data.definitions.iter().enumerate() {
-            if d.def_type != DefType::Function || d.attributes.is_empty() {
+            // `@FR-F-Recv` — a function the program named: a lambda that takes a variant
+            // implements no method.
+            if d.def_type != DefType::Function
+                || d.attributes.is_empty()
+                || d.is_compiler_written_fn()
+            {
                 continue;
             }
             // @FR-F-Recv — the receiver's base type names the variant, so both `self: V` and
@@ -847,7 +852,6 @@ impl Parser {
     pub(crate) fn enum_numbers(
         &mut self,
         nrs: Vec<usize>,
-        name: &str,
         ls: &mut Vec<Value>,
         get_int: &Value,
         forwarded: &ForwardedArgs,
@@ -884,17 +888,10 @@ impl Parser {
                 call_types.extend_from_slice(&forwarded.hidden_types);
             }
             let mut code = Value::Null;
-            let name_pos = *self.lexer.pos();
-            let call_tp = self.call(
-                &mut code,
-                u16::MAX,
-                name,
-                &call_args,
-                &call_types,
-                &[],
-                &[],
-                &name_pos,
-            );
+            // `@FR-F-OneBody` — the arm calls the implementation it stands for.  Asked by name,
+            // another package's variant of that name hid it, and the arm reached this
+            // dispatcher itself (loft#3424).
+            let call_tp = self.call_nr(&mut code, d_nr, &call_args, &call_types, true, &[], None);
             if self.data.def(self.context).returned_ref {
                 let expected = self.data.def(self.context).returned().clone();
                 let _ = self.prepare_place_return_expr(&mut code, &call_tp, &expected);
@@ -1459,6 +1456,7 @@ impl Parser {
             // @PLN217 — a standard-library type definition names a machine width (`i32`,
             // `f64`, `word`), so the 32-bit regime does not read its right-hand side.
             self.machine_types = self.default;
+            self.type_place = TypePlace::Alias;
             let parsed = self.parse_type_full(d_nr, false);
             self.machine_types = false;
             if let Some(tp) = parsed {
@@ -11005,7 +11003,7 @@ impl Parser {
         let loads: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| {
                 self.data.def_type(d) == DefType::Function
-                    && crate::upgrade_names::STORE_LOADS.contains(&self.data.def(d).name())
+                    && crate::upgrade_names::is_loader(self.data.def(d))
             })
             .collect();
         if loads.is_empty() {

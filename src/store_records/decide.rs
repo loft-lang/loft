@@ -639,7 +639,7 @@ impl Run<'_> {
         };
         let borrowed_by_other = |own: u16, other: u16| {
             matches!(self.record_of(st, own).map(|p| Self::stores_of(&p)).as_deref(), Some([k])
-                if self.fn_borrowed.get(&other).is_some_and(|b| b.contains(k)))
+                if self.fn_borrows(other, *k))
         };
         borrowed_by_other(x, y) || borrowed_by_other(y, x)
     }

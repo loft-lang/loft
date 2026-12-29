@@ -718,7 +718,8 @@ pub fn enum_fn(e: el::El) {
   members: vector<ir::NameNr> = [];
   todo: vector<ir::NameNr> = [];
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 {
+    // `@FR-F-Recv` — a function the program named: a lambda that takes a variant implements no method.
+    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 || compiler_written(ir::def_label(d)) {
       continue;
     }
     recv = receiver_def_nr(e, d#index);
@@ -913,6 +914,11 @@ fn type_spelling(e: el::El, t: ir::TypeT) -> text {
   }
   base = el::def(e, tn).name;
   if ut is TyOptional { "{base}?" } else { base }
+}
+
+// `Definition::is_compiler_written_fn`: the body of a lambda, of a default value or of a parallel arm.
+fn compiler_written(label: text) -> boolean {
+  label.starts_with("n___lambda_") || label.starts_with("n___dflt_") || label.starts_with("n___arm_")
 }
 
 // The definition a first parameter of reference type names.
@@ -3787,10 +3793,17 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   if key == "" {
     return;
   }
+  // `@FR-F-OneBody`: two packages may each have an enum of this name, so the second dispatcher is
+  // keyed and joined as a second function of the name is.
+  key = definition_key(e, key, name, [for a in args if !a.name_made { a.typedef }], pos);
+  if key == "" {
+    return;
+  }
   fd = el_definitions::add_fn(e, key, name, args, pos);
   if fd < 0 {
     return;
   }
+  join(e, name, fd);
   e.b.data.definitions[fd].synthetic = "enum_dispatcher";
   ret = el::def(e, from).returned[0] ?? ir::TyVoid;
   if ret_ref {
@@ -3827,6 +3840,8 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
       // (Visible parameters go to every arm, the hidden buffers only to an arm that declares any.)
       has_hidden = len([for a in el::def(e, nr).attributes if a#index > 0 && a.hidden { a }]) > 0;
       passed = if has_hidden { av } else { av[..common + 1] };
+      // `@FR-F-OneBody`: the arm calls the implementation it stands for, never one it finds by name
+      // (loft#3424).
       call = ir::NdCall { def_nr: nr, args: [for v in passed { ir::NdVar { n: v } }] };
       ls += [el_ir::v_if(el::cl(e, "OpEqInt", [tag, ir::NdInt { n: ord }]), el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull)];
     }

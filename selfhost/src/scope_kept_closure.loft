@@ -387,10 +387,23 @@ fn captures_in_loop(n: ir::Node, in_loop: boolean, set_op: integer, closure_op: 
     return true;
   }
   inside = in_loop || n is NdLoop;
-  for c in scope_fn::children(n) {
-    if captures_in_loop(c, inside, set_op, closure_op) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdCall { args: kids } => for kid in kids { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdSet { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdReturn { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdDrop { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdYield { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdTuplePut { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if captures_in_loop(when, inside, set_op, closure_op) { return true; } if captures_in_loop(yes, inside, set_op, closure_op) { return true; } if captures_in_loop(no, inside, set_op, closure_op) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if captures_in_loop(made, inside, set_op, closure_op) { return true; } if captures_in_loop(walked, inside, set_op, closure_op) { return true; } if captures_in_loop(start, inside, set_op, closure_op) { return true; } },
+    _ => {}
   }
   false
 }
@@ -549,8 +562,23 @@ fn walk(n: ir::Node, loops: vector<integer>, line: integer, body: Body, in_arm: 
   } else if u is NdBlock || u is NdInsert {
     list(scope_fn::children(u), loops, line, body, in_arm);
   } else {
-    for c in scope_fn::children(u) {
-      walk(c, loops, line, body, in_arm);
+    match u {
+      NdSpan { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdCall { args: kids } => for kid in kids { walk(kid, loops, line, body, in_arm); },
+      NdCallRef { args: kids } => for kid in kids { walk(kid, loops, line, body, in_arm); },
+      NdBlock { block: blk } => for kid in blk[0]!.operators { walk(kid, loops, line, body, in_arm); },
+      NdLoop { block: blk } => for kid in blk[0]!.operators { walk(kid, loops, line, body, in_arm); },
+      NdInsert { items: kids } => for kid in kids { walk(kid, loops, line, body, in_arm); },
+      NdTuple { items: kids } => for kid in kids { walk(kid, loops, line, body, in_arm); },
+      NdParallel { arms: kids } => for kid in kids { walk(kid, loops, line, body, in_arm); },
+      NdSet { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdReturn { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdDrop { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdYield { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdTuplePut { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdIf { cond: when, t: yes, f: no } => { walk(when, loops, line, body, in_arm); walk(yes, loops, line, body, in_arm); walk(no, loops, line, body, in_arm); },
+      NdIter { create: made, next: walked, init: start } => { walk(made, loops, line, body, in_arm); walk(walked, loops, line, body, in_arm); walk(start, loops, line, body, in_arm); },
+      _ => {}
     }
   }
 }
