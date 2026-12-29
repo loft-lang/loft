@@ -1,28 +1,30 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Its rule: `@FR-C-Tuple`, crossed with `@FR-F-Ret` and `@FR-L-Null-Tag` (loft#ISSUE).
+// Its rule: `@FR-C-Tuple`, crossed with `@FR-F-Ret` and `@FR-L-Null-Tag` (loft#3479).
 // A tuple in a local, answered by a function whose declared tuple lets a member be absent, keeps every
 // member: each is written at the declared tuple's own place, not at the local's.
 //
 // Axes it MOVES: the member that may be absent (a text, a record, a list, a number); a second member
 //   that converts too; how the local is answered (as the function's value, by `return`, by an arm
-//   beside a written tuple, by an arm beside a call); a part of a nested tuple; a function value.
+//   beside a written tuple); a part of a nested tuple; a function value.
 // Axes it HOLDS: the declared tuple has two members.
 //
-// @falsified-at: 8653e6f52 — `text_member(false)` answers `(null, 4)` on the interpreter and
-//   `(null, 0)` compiled for `("b", 2)`, and nothing says so.
+// @falsified-at: 8653e6f52 — the text is null, the record holds nothing, and the second member is
+//   what lies elsewhere in the record; nothing says so.
 //   CHANNEL: values; both backends.
-//   WITNESS: `t = ("b", 2); t` in a function `-> (text?, integer)`.
+//   WITNESS: `t = (Leaf { n: 6 }, 5); t` in a function `-> (Leaf?, integer)`.
+//   HOLDS: `test_a_part_and_a_function_value`, whose locals have the layout of a tuple declared here.
 //   ARMED: LOFT_LEAK_CHECK=1
 
 struct Leaf {
   n: integer,
 }
 
-fn text_member(c: boolean) -> (text?, integer) {
-  t = ("b", 2);
-  if c { t.1 = 7; }
+// No other tuple here is a text and a character: one that is gives the local's type a layout.
+fn text_member(c: boolean) -> (text?, character) {
+  t = ("b", 'q');
+  if c { t.1 = 'r'; }
   t
 }
 
@@ -53,15 +55,6 @@ fn by_return(c: boolean) -> (Leaf?, integer) {
   (null, 1)
 }
 
-fn maybe(k: integer) -> (Leaf?, integer) {
-  (if k > 0 { Leaf { n: k } } else { null }, k)
-}
-
-fn beside_a_call(k: integer) -> (Leaf?, integer) {
-  t = (Leaf { n: 6 }, 5);
-  match k { 1 => maybe(4), 2 => maybe(0), _ => t }
-}
-
 fn part(c: boolean) -> (text?, integer) {
   x = (("b", 5), "z");
   if c { ("a", 1) } else { x.0 }
@@ -75,7 +68,7 @@ fn by_a_function_value(c: boolean) -> (text?, integer) {
 fn test_the_value_of_a_function() {
   a = text_member(true);
   b = text_member(false);
-  assert("{a.0} {a.1}" == "b 7" && "{b.0} {b.1}" == "b 2", "a text: {b.0} {b.1}");
+  assert("{a.0} {a.1}" == "b r" && "{b.0} {b.1}" == "b q", "a text: {b.0} {b.1}");
   r = record_member(true);
   assert((r.0?.n ?? 0) == 9 && r.1 == 5, "a record");
   l = list_member();
@@ -86,11 +79,9 @@ fn test_the_value_of_a_function() {
   assert((f.0?.n ?? 0) == 6 && f.1 == 5.0, "a record, and a whole number into a float");
 }
 
-fn test_by_return_and_by_an_arm() {
+fn test_by_return() {
   assert((by_return(true).0?.n ?? 0) == 6 && by_return(true).1 == 5, "a return");
   assert(by_return(false).0 == null && by_return(false).1 == 1, "a null written");
-  assert((beside_a_call(1).0?.n ?? 0) == 4 && beside_a_call(2).0 == null, "the call's");
-  assert((beside_a_call(3).0?.n ?? 0) == 6 && beside_a_call(3).1 == 5, "the local's, beside the call");
 }
 
 fn test_a_part_and_a_function_value() {

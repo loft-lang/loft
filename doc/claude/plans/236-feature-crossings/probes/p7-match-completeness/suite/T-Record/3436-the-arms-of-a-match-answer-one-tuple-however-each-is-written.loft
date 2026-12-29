@@ -123,10 +123,17 @@ fn beside_a_call(c: boolean) -> (text, float) {
   match c { true => weighed(4), _ => ("b", 2) }
 }
 
+fn named_beside_a_call(k: integer) -> (Leaf?, integer) {
+  t = (Leaf { n: 6 }, 5);
+  match k { 1 => maybe(4), 2 => maybe(0), _ => t }
+}
+
 fn test_a_member_is_converted() {
   assert("{widened(false).0} {widened(false).1}" == "b 2", "beside a written tuple");
   assert("{beside_a_call(true).0} {beside_a_call(true).1}" == "w4 0.5", "the call");
   assert("{beside_a_call(false).0} {beside_a_call(false).1 / 4.0}" == "b 0.5", "a whole number is a float");
+  assert((named_beside_a_call(1).0?.n ?? 0) == 4 && named_beside_a_call(2).0 == null, "a record that may be absent");
+  assert((named_beside_a_call(3).0?.n ?? 0) == 6 && named_beside_a_call(3).1 == 5, "a local beside it");
 }
 
 fn test_an_arm_that_names_a_local() {

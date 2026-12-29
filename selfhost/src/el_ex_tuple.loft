@@ -1681,7 +1681,7 @@ fn members_go_whole(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>)
       return false;
     }
     fits = match el_types::base(h) {
-      TyInteger { min: hl, max: hh } => match el_types::base(w) { TyInteger { min: wl, max: wh } => hl >= wl && hh <= wh, _ => true },
+      TyInteger { spec: hs } => match el_types::base(w) { TyInteger { spec: ws } => hs.min >= ws.min && hs.max <= ws.max, _ => true },
       TyTuple { elems: inner } => match tuple_hint_type(e, w) { TyTuple { elems: outer } => members_go_whole(e, inner, outer), _ => false },
       _ => true,
     };
@@ -1708,11 +1708,9 @@ pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::Ty
               if e.first_pass {
                 return ex(tail, ir::TyReference { n: btd, dep: [] });
               }
-              if widens {
-                tail = store_returned_members(e, vars, tail, t, result);
-              }
+              arm = if widens { store_returned_members(e, vars, tail, t, result) } else { tail };
               bw = el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] });
-              nt = el_expressions::boxed_tail_into(e, vars, tail, bw, btd);
+              nt = el_expressions::boxed_tail_into(e, vars, arm, bw, btd);
               if nt != null {
                 return ex(nt!, ir::TyReference { n: btd, dep: [bw] });
               }
