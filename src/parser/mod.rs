@@ -1998,6 +1998,9 @@ pub struct Parser {
     pub(crate) split_at: std::collections::HashMap<(u32, u32, u32, String), u16>,
     /// Where the assignment being parsed starts.
     pub(crate) assign_at: (u32, u32),
+    /// Pass 1: `(function, variable)` → the statement that bound its name again after its block
+    /// ended, where nothing asked for a variable apart ([`Self::split_rebound_names`]).
+    pub(crate) rebound_at: std::collections::HashMap<(u32, u16), (u32, u32)>,
     /// The same of every name the lambda being parsed may capture, by spelling, and what the
     /// lambdas around it had ([`Self::capture_const_saved`]'s order).
     pub(crate) capture_own: std::collections::HashMap<String, String>,
@@ -3190,6 +3193,7 @@ impl Parser {
             captured_own: std::collections::HashMap::new(),
             split_at: std::collections::HashMap::new(),
             assign_at: (0, 0),
+            rebound_at: std::collections::HashMap::new(),
             capture_own: std::collections::HashMap::new(),
             capture_own_saved: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),

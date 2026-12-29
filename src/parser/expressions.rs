@@ -7053,6 +7053,10 @@ use a separate collection or add after the loop"
         } else {
             (to, f_type)
         };
+        if op == "=" && self.first_pass && var_nr != u16::MAX && ended_any == Some(var_nr) {
+            self.rebound_at
+                .insert((self.context, var_nr), self.assign_at);
+        }
         if op == "="
             && let Value::Var(v) = to
         {
@@ -9004,6 +9008,7 @@ use a separate collection or add after the loop"
             // loop by a name no `names` lookup ever asks for — measured: two loops worked
             // and the third re-typed the second's binding.  `#` cannot occur in a loft
             // identifier, so the prefix before `#b` is exactly what the program wrote.
+            self.rebound_at.remove(&(self.context, var_nr));
             let bound = self.vars.name(var_nr).to_string();
             let name = bound.split("#b").next().unwrap_or(&bound).to_string();
             var_nr = self.vars.body_local_binding(

@@ -2583,7 +2583,8 @@ pub(super) fn took_a_namesake(function: &Function, builds: &CaptureBuilds, w: u1
 /// (`Function::captured_own`)?
 pub(super) fn goes_by(function: &Function, c: u16, name: &str) -> bool {
     function.name(c) == name
-        || function.written_name(c) == name && !function.captured_own.values().any(|own| own == name)
+        || function.written_name(c) == name
+            && !function.captured_own.values().any(|own| own == name)
 }
 
 /// [`captured_local`] for a caller that knows the record's type alone.

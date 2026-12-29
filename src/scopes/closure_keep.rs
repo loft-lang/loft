@@ -2502,10 +2502,7 @@ fn captured_local(
             matches!(function.tp(r).base(), Type::Reference(t, _) if *t == record)
                 && super::capture_builds::goes_by(function, c, &name)
         })
-        .map_or_else(
-            || function.var_by_own_name(&name),
-            |&(_, c)| c,
-        )
+        .map_or_else(|| function.var_by_own_name(&name), |&(_, c)| c)
 }
 
 /// A closure built as an ARGUMENT of a call to a loft function inside a loop: no local holds it,

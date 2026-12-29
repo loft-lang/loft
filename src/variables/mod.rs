@@ -594,15 +594,20 @@ pub fn author_spelling(name: &str) -> String {
 }
 
 /// `f#1` → `f`: the numeric suffix [`Function::loop_binding`] gives a second binding of one
-/// name.  Only that suffix: `f#index` and `f#count` are names the author writes themselves.
+/// name, or the `f#b1` of [`Function::body_local_binding`].  Only those: `f#index` and `f#count`
+/// are names the author writes themselves.
 fn without_binding_number(name: &str) -> &str {
     match name.rsplit_once('#') {
-        Some((written, nr))
-            if !written.is_empty() && !nr.is_empty() && nr.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            written
+        Some((written, nr)) => {
+            let nr = nr.strip_prefix('b').unwrap_or(nr);
+            let numbered = !nr.is_empty() && nr.bytes().all(|b| b.is_ascii_digit());
+            if numbered && !written.is_empty() {
+                written
+            } else {
+                name
+            }
         }
-        _ => name,
+        None => name,
     }
 }
 

@@ -722,8 +722,12 @@ impl Parser {
     ///
     /// Where a closure captured the ended binding, a new variable at any type (loft#3017): the
     /// closure holds that variable's value, its cell or its store, and none of the new binding's.
+    /// So too where the ended binding held a closure, whose record has one name (`@FR-L-CapOnce`).
     pub(crate) fn rebind_split_unforced(&self, old: u16, tp: &Type) -> bool {
-        if self.first_pass && self.captured_vars.contains(&(self.context, old)) {
+        if self.first_pass
+            && (self.captured_vars.contains(&(self.context, old))
+                || matches!(self.vars.tp(old).base(), Type::Function(..)))
+        {
             return true;
         }
         if tp.is_unknown() || self.vars.is_declared(old) {
@@ -748,6 +752,68 @@ impl Parser {
             let v = self.vars.var(crate::variables::VarName::written(name));
             if v != u16::MAX {
                 self.captured_vars.insert((self.context, v));
+            }
+        }
+    }
+
+    /// Pass 1, before a lambda is entered: each name the lambda may capture whose binding took over
+    /// the variable of an ended one gets a variable apart (loft#3017).  The bind could not know that
+    /// a closure would follow; pass 2 finds the split at its statement.
+    pub(crate) fn split_rebound_names(&mut self) {
+        if !self.first_pass || self.rebound_at.is_empty() {
+            return;
+        }
+        let mut rebound: Vec<(u16, (u32, u32))> = self
+            .rebound_at
+            .iter()
+            .filter(|((c, _), _)| *c == self.context)
+            .map(|((_, v), at)| (*v, *at))
+            .collect();
+        rebound.sort_unstable();
+        for (old, (line, pos)) in rebound {
+            let name = self.vars.written_name(old).to_string();
+            let kind = self.vars.name_kind(old);
+            if self.vars.var(crate::variables::VarName::new(&name, kind)) != old
+                || self.binding_ended(old)
+            {
+                continue;
+            }
+            let own = format!(
+                "{name}#{}",
+                u64::from(line) * 100_000 + u64::from(pos.min(99_999))
+            );
+            let tp = self.vars.tp(old).clone();
+            let v = self.vars.add_variable(
+                crate::variables::VarName::new(&own, kind),
+                &tp,
+                &mut self.lexer,
+            );
+            if v == u16::MAX {
+                continue;
+            }
+            self.rebound_at.remove(&(self.context, old));
+            self.vars
+                .set_name(crate::variables::VarName::new(&name, kind), v);
+            self.split_at
+                .insert((self.context, line, pos, name.clone()), v);
+            self.first_bind_at.insert((self.context, v), (line, pos));
+            let bound = self.bound_in_block.get(&(true, self.context, old)).copied();
+            if let Some(at) = bound {
+                self.bound_in_block.insert((true, self.context, v), at);
+            }
+            // The spelling is the ended binding's again where the block that bound it closes.
+            let depth = bound
+                .and_then(|(b, _)| b)
+                .and_then(|b| self.block_path.iter().position(|&p| p == b));
+            let frames = self.block_rebinds.len();
+            let frame = depth.map_or(0, |d| {
+                (d + 1 + frames).saturating_sub(self.block_path.len())
+            });
+            if let Some(frame) = self
+                .block_rebinds
+                .get_mut(frame.min(frames.saturating_sub(1)))
+            {
+                frame.push((name, old));
             }
         }
     }

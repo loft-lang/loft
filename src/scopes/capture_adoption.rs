@@ -3916,8 +3916,9 @@ pub(super) fn record_adopts_capture(
     if let Type::Reference(cell, _) = data.attr_type(record, a)
         && data.def(cell).label().starts_with("__cell_")
     {
-        let bound =
-            function.var_by_own_name(&super::capture_builds::capture_name(data, function, record, a));
+        let bound = function.var_by_own_name(&super::capture_builds::capture_name(
+            data, function, record, a,
+        ));
         if bound != u16::MAX
             && (builds.assigned.contains(&bound)
                 || crate::env_once!(std::env::var_os("LOFT_NO_RELAY_CAPTURE_BORROW").is_some()))

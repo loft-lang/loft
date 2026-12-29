@@ -2315,6 +2315,7 @@ that variable, field or element by its own name"
         let stored_name = format!("n_{lambda_name}");
 
         let outer_context = self.context;
+        self.split_rebound_names();
         let mut outer_vars = std::mem::replace(
             &mut self.vars,
             Function::new(&lambda_name, self.lexer.pos().file.as_str()),
@@ -2882,6 +2883,7 @@ that variable, field or element by its own name"
         }
 
         let outer_context = self.context;
+        self.split_rebound_names();
         let mut outer_vars = std::mem::replace(
             &mut self.vars,
             Function::new(&lambda_name, self.lexer.pos().file.as_str()),
