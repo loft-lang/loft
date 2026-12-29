@@ -13,6 +13,7 @@
 
 use cgen_transient;
 use ir;
+use component_rows;
 use cgen::(Cx, new_cx, STACK_OVERFLOW_HELP, source_name);
 use cgen;
 use cgen_w::*;
@@ -245,6 +246,8 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   engine = false;
   process = false;
   http_fetch = false;
+  // A function of a component loft ships is called through the loft-ffi ABI.
+  bound = false;
   for d in b.data.definitions {
     if !(reached[d#index] ?? false) {
       continue;
@@ -259,6 +262,10 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     }
     if rt == "loft_kernel_http_fetch" {
       http_fetch = true;
+    }
+    if rt == "" && !bound {
+      at = component_rows::row_of(b, d#index);
+      bound = at >= 0 && b.c_libraries[at]!.shipped != "";
     }
     // Asked apart from the chain below: these live in `02_files.loft`, whose branch takes
     // every function of that file.
@@ -315,8 +322,8 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   // `@FR-F-Render-Child`: a render or a typed read of a type that nests continues on a fresh
   // thread stack (`loft_deep_call`), the third way loft code runs on a second thread.
   no_threads = if split || x.threads || engine || deep_walks(x) { "" } else { "#define LOFT_NO_THREADS 1\n" };
-  for tp in 0..len(x.shows) {
-    if (x.shows[tp] ?? false) && tp < len(b.types) && b.types[tp]!.name == "JsonValue" {
+  for tp in 0..len(b.types) {
+    if ((x.shows[tp] ?? false) || (x.tables.parse[tp] ?? false)) && b.types[tp]!.name == "JsonValue" {
       json_tree = true;
     }
   }
@@ -364,7 +371,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   if http_fetch && !fetches && b.tls_lines != "" {
     json += b.tls_lines;
   }
-  if split {
+  if split || bound {
     json += "#define LOFT_FFI 1\n";
   }
   depth = if max_depth <= 0 || ir::shipped_units() { "" } else { "#define LOFT_MAX_CALL_DEPTH {max_depth}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n" };
@@ -631,7 +638,7 @@ pub fn per_file_roots(b: ir::Bundle, st: per_file::PlacedState, main_d: integer,
     if dnr == main_d || d.def_type != 1 || d.rust != "" || !has_code || len(d.type_params) > 0 || per_file::is_made_for_calls(d) || opt_names::is_stdlib(d) {
       continue;
     }
-    is_fill = d.made && (d.name.starts_with("n___upgrade_fill_") || d.name.starts_with("n___upgrade_routine_"));
+    is_fill = d.name.starts_with("n___fill_") || (d.name.starts_with("n___upgrade_") && !d.made);
     is_callable = (per_file::callable_elsewhere(b, st, dnr) || (per_file::is_synthesized_cascade(b, dnr) && !per_file::is_cascade_of_spelled_type(b, dnr))) && d.source != own_src;
     if is_callable || is_fill {
       out += [dnr];

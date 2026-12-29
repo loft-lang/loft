@@ -1,0 +1,557 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — `loft lsp`, by the loft this test runs on: what an editor asks over the Language Server
+// Protocol, and what it is answered (the Rust's `lsp_*.rs` and `extract.rs`).
+//
+// CHANNEL: the protocol itself, its messages in a pipe and its answers read back whole.
+//
+// The test stops at its first line where there is no shell.
+// @ARGS: --lib lib/process/src
+use process;
+
+// ── A session ──
+
+// The language server beside this program: `loft lsp`, or a `loft-lsp` of its own.
+fn server() -> text {
+  for at in [program_directory(), "{program_directory()}/../../release"] {
+    if exists("{at}/loft-lsp") { return "\"{at}/loft-lsp\""; }
+    if exists("{at}/loft") { return "\"{at}/loft\" lsp"; }
+  }
+  "loft lsp"
+}
+
+fn shell() -> boolean {
+  c: process::Command = "bash --version";
+  c.run().ok
+}
+
+fn quoted(t: text) -> text { json_string(t).to_json() }
+
+struct Talk {
+  // The directory the server is opened on, and its files' addresses as an editor writes them.
+  dir: text,
+  at: text,
+  // What is sent, a list for each time the server is waited for; between two of them `between` is run.
+  sent: vector<text>,
+  between: vector<text>,
+  asked: integer,
+}
+
+fn talk(files: vector<text>) -> Talk {
+  d = "{temp_dir() ?? "."}/loft-lsp-{now()}-{ticks()}";
+  assert(mkdir_all("{d}/w/index").ok(), d);
+  for f in files {
+    cut = f.find("|") ?? 0;
+    assert(file("{d}/w/{f[0..cut]}").write(f[cut + 1..f.size()]).ok(), f);
+  }
+  t = Talk { dir: d, at: "file://{d}/w", sent: [""], between: [], asked: 0 };
+  _ = asks(t, "initialize", "{{\"rootUri\":{quoted(t.at)}}}");
+  tells(t, "initialized", "{{}}");
+  t
+}
+
+fn puts(t: Talk, message: text) { t.sent[len(t.sent) - 1] += "Content-Length: {message.size()}\r\n\r\n{message}"; }
+
+fn tells(t: Talk, method: text, params: text) { puts(t, "{{\"jsonrpc\":\"2.0\",\"method\":\"{method}\",\"params\":{params}}}"); }
+
+// Asks `method`; the number its answer comes under.
+fn asks(t: Talk, method: text, params: text) -> integer {
+  t.asked += 1;
+  puts(t, "{{\"jsonrpc\":\"2.0\",\"id\":{t.asked},\"method\":\"{method}\",\"params\":{params}}}");
+  t.asked
+}
+
+fn document(uri: text) -> text { "\"textDocument\":{{\"uri\":{quoted(uri)}}}" }
+
+fn opens(t: Talk, uri: text, source: text) {
+  tells(t, "textDocument/didOpen", "{{\"textDocument\":{{\"uri\":{quoted(uri)},\"languageId\":\"loft\",\"version\":1,\"text\":{quoted(source)}}}}}");
+}
+
+fn changes(t: Talk, uri: text, source: text) {
+  tells(t, "textDocument/didChange", "{{\"textDocument\":{{\"uri\":{quoted(uri)},\"version\":2}},\"contentChanges\":[{{\"text\":{quoted(source)}}}]}}");
+}
+
+// Asks `what` of a document at a place, lines and columns from 0.
+fn asks_at(t: Talk, what: text, uri: text, line: integer, col: integer, more: text = "") -> integer {
+  asks(t, "textDocument/{what}", "{{{document(uri)},\"position\":{{\"line\":{line},\"character\":{col}}}{more}}}")
+}
+
+// Waits for every answer so far, then runs `command` in the server's directory.
+fn meanwhile(t: Talk, command: text) {
+  t.between += [command];
+  t.sent += [""];
+}
+
+struct Heard { all: vector<text>, code: integer }
+
+// Sends it all, and what came back.
+fn heard(t: Talk) -> Heard {
+  _ = asks(t, "shutdown", "null");
+  tells(t, "exit", "null");
+  script = "cd \"$1\"; : > out; {{ ";
+  for s in t.sent {
+    _ = file("{t.dir}/{s#index}.in").write(s);
+    script += "cat {s#index}.in; ";
+    if s#index < len(t.between) {
+      // The last answer due is the one of the highest number so far.
+      due = asked_in(t, s#index);
+      script += "for k in $(seq 600); do grep -q '\"id\":{due}[,}}]' out && break; sleep 0.1; done; (cd w; {t.between[s#index]!}); ";
+    }
+  }
+  script += "}} | HOME=\"$1\" {server()} > out";
+  c: process::Command = "bash {process::flag("-c")} {process::args([script, "sh", t.dir])}";
+  r = c.run(timeout: 280000);
+  whole = file("{t.dir}/out").content() ?? "";
+  away: process::Command = "rm -rf {process::path(t.dir)}";
+  _ = away.run();
+  out: vector<text> = [];
+  for part in whole.split_text("Content-Length: ") {
+    head = part.find("\r\n\r\n") ?? continue;
+    size = part[0..head].trim() as integer ?? 0;
+    body = part[head + 4..part.size()];
+    assert(body.size() == size, "a message of {size} bytes holds {body.size()}: {body}");
+    out += [body];
+  }
+  Heard { all: out, code: r.code }
+}
+
+// The highest number asked under in the first `upto + 1` lists.
+fn asked_in(t: Talk, upto: integer) -> integer {
+  n = 0;
+  for s in t.sent {
+    if s#index <= upto { n += len(s.split_text("\"id\":")) - 1; }
+  }
+  n
+}
+
+// The answer to question `id`, whole.
+fn reply(h: const Heard, id: integer) -> text {
+  for m in h.all {
+    j = json_parse(m);
+    if j.field("id").kind() != "JNull" && j.field("id").as_long() == id { return m; }
+  }
+  assert(false, "question {id} has no answer in {h.all}");
+  ""
+}
+
+fn result(h: const Heard, id: integer) -> text { json_parse(reply(h, id)).field("result").to_json() }
+
+// The findings told of `uri`, those of each time.
+fn findings(h: const Heard, uri: text) -> vector<text> {
+  out: vector<text> = [];
+  for m in h.all {
+    j = json_parse(m);
+    if j.field("method").as_text() == "textDocument/publishDiagnostics" && j.field("params").field("uri").as_text() == uri {
+      out += [j.field("params").field("diagnostics").to_json()];
+    }
+  }
+  out
+}
+
+fn has(whole: text, part: text) { assert(whole.contains(part), "`{part}` is not in:\n{whole}"); }
+
+// `name` of every item of the list `t`.
+fn each(t: text, name: text) -> vector<text> {
+  j = json_parse(t);
+  out: vector<text> = [];
+  for i in 0..j.len() { out += [j.item(i).field(name).as_text() ?? ""]; }
+  out
+}
+
+// `<kind> <label>` of every completion.
+fn offered(t: text) -> vector<text> {
+  j = json_parse(t);
+  [for i in 0..j.len() { "{j.item(i).field("kind").as_long()} {j.item(i).field("label").as_text()}" }]
+}
+
+// `line:column` of the start of every range in the list `t`.
+fn starts(t: text) -> vector<text> {
+  j = json_parse(t);
+  out: vector<text> = [];
+  for i in 0..j.len() {
+    s = j.item(i).field("range").field("start");
+    out += ["{s.field("line").as_long()}:{s.field("character").as_long()}"];
+  }
+  out
+}
+
+// The edits of a workspace edit, `<file> <line>:<column> <new text>` each.
+fn edits(t: text) -> vector<text> {
+  all = json_parse(t).field("changes");
+  out: vector<text> = [];
+  for uri in all.keys() {
+    list = all.field(uri);
+    where_at = starts(list.to_json());
+    for i in 0..list.len() { out += ["{uri[(uri.rfind("/") ?? -1) + 1..uri.size()]} {where_at[i]!} {list.item(i).field("newText").as_text()}"]; }
+  }
+  out
+}
+
+// ── The protocol ──
+
+fn test_a_handshake_and_a_clean_end() {
+  if !shell() { return; }
+  t = talk([]);
+  no = asks(t, "textDocument/signatureHelp", "{{}}");
+  h = heard(t);
+  first = result(h, 1);
+  has(first, "\"name\":\"loft-lsp\"");
+  for word in ["documentSymbolProvider", "hoverProvider", "definitionProvider", "documentFormattingProvider", "documentLinkProvider", "referencesProvider", "renameProvider", "codeActionProvider", "completionProvider", "semanticTokensProvider", "inlayHintProvider", "\"save\":true", "refactor.extract", "\"@\""] { has(first, word); }
+  has(reply(h, no), "-32601");
+  assert(result(h, t.asked) == "null" && h.code == 0, "ended with {h.code}");
+}
+
+// ── Findings ──
+
+const BUF = "file:///buf.loft";
+
+fn test_a_finding_is_told_and_taken_back() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, "fn main() {{\n  nope(3)\n}}\n");
+  changes(t, BUF, "fn main() {{\n  print(\"hi\")\n}}\n");
+  changes(t, BUF, "fn main() {{\n  let x =\n}}\n");
+  told = findings(heard(t), BUF);
+  assert(len(told) == 3, "{told}");
+  one = json_parse(told[0]!);
+  assert(one.len() == 1, told[0]!);
+  has(told[0]!, "nope");
+  place = one.item(0).field("range");
+  assert(one.item(0).field("severity").as_long() == 1 && place.field("start").field("line").as_long() == 1 && place.field("start").field("character").as_long() == 2 && place.field("end").field("character").as_long() == 6, told[0]!);
+  assert(one.item(0).field("data").field("suggestion").as_text() == "move", told[0]!);
+  assert(told[1]! == "[]", told[1]!);
+  assert(json_parse(told[2]!).len() > 0, "half a statement is a finding");
+}
+
+fn test_a_finding_offers_its_repair() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, "fn main() {{\n  nope(3)\n}}\n");
+  finding = "{{\"range\":{{\"start\":{{\"line\":1,\"character\":2}},\"end\":{{\"line\":1,\"character\":6}}}},\"severity\":1,\"message\":\"Unknown function nope\",\"data\":{{\"suggestion\":\"move\"}}}}";
+  q = asks(t, "textDocument/codeAction", "{{{document(BUF)},\"range\":{{\"start\":{{\"line\":1,\"character\":2}},\"end\":{{\"line\":1,\"character\":6}}}},\"context\":{{\"diagnostics\":[{finding}]}}}}");
+  h = heard(t);
+  list = json_parse(result(h, q));
+  fixes = [for i in 0..list.len() if list.item(i).field("kind").as_text() == "quickfix" { i }];
+  assert(len(fixes) == 1, result(h, q));
+  fix = list.item(fixes[0]!);
+  has(fix.field("title").as_text() ?? "", "move");
+  assert(edits(fix.field("edit").to_json()) == ["buf.loft 1:2 move"], fix.to_json());
+}
+
+fn test_a_call_of_what_is_superseded() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, "fn old_add(a: integer, b: integer) -> integer {{ new_add(a, b) }}\n#superseded \"new_add\"\nfn new_add(a: integer, b: integer) -> integer {{ a + b }}\nfn main() -> integer {{ old_add(1, 2) }}\n");
+  told = json_parse(findings(heard(t), BUF)[0]!);
+  met = false;
+  for i in 0..told.len() {
+    d = told.item(i);
+    if (d.field("message").as_text() ?? "").contains("superseded") {
+      met = true;
+      assert(d.field("data").field("suggestion").as_text() == "new_add" && d.field("range").field("start").field("line").as_long() == 3 && d.field("range").field("start").field("character").as_long() == 23, d.to_json());
+    }
+  }
+  assert(met, told.to_json());
+}
+
+// ── What a name is ──
+
+const SHAPES = "struct Point {{\n  x: integer,\n  y: integer,\n}}\nenum Shape {{\n  Circle {{ r: integer }},\n  Square {{ s: integer }},\n}}\n/// Area of a point.\n/// width times height.\nfn area(p: Point) -> integer {{\n  p.x * p.y\n}}\nfn main() {{\n  p = Point {{ x: 1, y: 2 }};\n  print(area(p));\n  frobnicate();\n}}\n";
+
+fn test_the_outline() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, SHAPES);
+  q = asks(t, "textDocument/documentSymbol", "{{{document(BUF)}}}");
+  h = heard(t);
+  assert(each(result(h, q), "name") == ["Point", "Shape", "area", "main"], result(h, q));
+  first = json_parse(result(h, q)).item(0);
+  place = first.field("selectionRange");
+  assert(first.field("kind").as_long() == 23 && place.field("start").field("character").as_long() == 7 && place.field("end").field("character").as_long() == 12, first.to_json());
+}
+
+fn test_what_hovers() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, SHAPES);
+  call = asks_at(t, "hover", BUF, 15, 9);
+  kind = asks_at(t, "hover", BUF, 14, 7);
+  none = asks_at(t, "hover", BUF, 16, 4);
+  h = heard(t);
+  said = json_parse(result(h, call)).field("contents");
+  assert(said.field("kind").as_text() == "markdown", said.to_json());
+  value = said.field("value").as_text() ?? "";
+  has(value, "fn area(p: Point) -> integer");
+  has(value, "Area of a point.");
+  has(value, "width times height.");
+  has(result(h, kind), "struct Point {{ x: integer, y: integer }}");
+  assert(result(h, none) == "null", result(h, none));
+}
+
+fn test_a_field_of_its_own_kind_shows_as_written() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, "struct Tree {{\n  key: integer,\n  left: Tree?,\n}}\nfn main() {{\n  t = Tree {{ key: 1, left: Tree {{ key: 2 }} }};\n  print(\"{{t.left?.key}}\")\n}}\n");
+  q = asks_at(t, "hover", BUF, 5, 7);
+  has(result(heard(t), q), "struct Tree {{ key: integer, left: Tree? }}");
+}
+
+const LOCALS = "fn main() {{\n  count = 5;\n  total = count + 1;\n  greeting = \"hi\";\n  size = greeting.len();\n  print(\"{{total}} {{size}}\");\n}}\n";
+
+fn test_where_a_name_comes_from() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, LOCALS);
+  local = asks_at(t, "definition", BUF, 2, 10);
+  method = asks_at(t, "definition", BUF, 4, 18);
+  std = asks_at(t, "definition", BUF, 5, 4);
+  none = asks_at(t, "definition", BUF, 1, 0);
+  over = asks_at(t, "hover", BUF, 2, 2);
+  hints = asks(t, "textDocument/inlayHint", "{{{document(BUF)},\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":6,\"character\":0}}}}}}");
+  h = heard(t);
+  has(result(h, local), BUF);
+  assert(starts("[{result(h, local)}]") == ["1:2"], result(h, local));
+  has(result(h, method), "default/");
+  has(result(h, std), "default/");
+  assert(result(h, none) == "null", result(h, none));
+  has(result(h, over), "total: integer");
+  labels = each(result(h, hints), "label");
+  assert(labels == [": integer", ": integer", ": text", ": integer"], "{labels}");
+}
+
+fn test_the_colours() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, "struct P {{ x: integer }}\nfn main() {{\n  p = P {{ x: 1 }};\n  q = p.x;\n  s = \"hi\";\n  z = s.len();\n}}\n");
+  q = asks(t, "textDocument/semanticTokens/full", "{{{document(BUF)}}}");
+  h = heard(t);
+  legend = json_parse(result(h, 1)).field("capabilities").field("semanticTokensProvider").field("legend").field("tokenTypes");
+  data = json_parse(result(h, q)).field("data");
+  assert(data.len() > 0 && data.len() % 5 == 0, result(h, q));
+  seen: vector<text> = [];
+  line = 0;
+  col = 0;
+  for i in 0..data.len() / 5 {
+    down = data.item(i * 5).as_long() ?? 0;
+    over = data.item(i * 5 + 1).as_long() ?? 0;
+    col = if down == 0 { col + over } else { over };
+    line += down;
+    seen += ["{line}:{col} {legend.item(data.item(i * 5 + 3).as_long() ?? 0).as_text()}"];
+  }
+  for want in ["0:7 struct", "0:14 type", "1:3 function", "2:2 variable", "3:8 property", "5:8 method"] { assert(seen.contains(want), "{want} is not in {seen}"); }
+}
+
+// ── Completion ──
+
+fn test_what_a_word_can_be() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, "file:///a.loft", "fn main() {{\n  pri\n}}\n");
+  name = asks_at(t, "completion", "file:///a.loft", 1, 5);
+  opens(t, "file:///b.loft", "fn main() {{\n  ret\n}}\n");
+  word = asks_at(t, "completion", "file:///b.loft", 1, 5);
+  opens(t, "file:///c.loft", "fn main() {{\n  prnt\n}}\n");
+  near = asks_at(t, "completion", "file:///c.loft", 1, 6);
+  opens(t, "file:///d.loft", "fn main() {{\n  pn\n}}\n");
+  far = asks_at(t, "completion", "file:///d.loft", 1, 4);
+  opens(t, "file:///e.loft", "fn f() {{\n  total = 1\n  to\n}}\nfn g() {{\n  amount = 2\n  am\n}}\n");
+  in_f = asks_at(t, "completion", "file:///e.loft", 2, 4);
+  in_g = asks_at(t, "completion", "file:///e.loft", 6, 4);
+  h = heard(t);
+  assert(offered(result(h, name)).contains("3 print"), result(h, name));
+  assert(offered(result(h, word)).contains("14 return"), result(h, word));
+  assert(offered(result(h, near)).contains("3 print"), result(h, near));
+  assert(!offered(result(h, far)).contains("3 print"), result(h, far));
+  f = offered(result(h, in_f));
+  g = offered(result(h, in_g));
+  assert(f.contains("6 total") && !f.contains("6 amount"), "{f}");
+  assert(g.contains("6 amount") && !g.contains("6 total"), "{g}");
+}
+
+fn test_what_follows_a_dot() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, "file:///a.loft", "struct Point {{\n  x: integer,\n  y: integer,\n}}\nfn area(self: Point) -> integer {{\n  self.x\n}}\nfn main() {{\n  p = Point {{ x: 1, y: 2 }};\n  p.\n}}\n");
+  members = asks_at(t, "completion", "file:///a.loft", 9, 4);
+  opens(t, "file:///b.loft", "enum Shape {{\n  Circle {{ r: integer }},\n  Square {{ s: integer }},\n}}\nfn main() {{\n  x = Shape.\n}}\n");
+  variants = asks_at(t, "completion", "file:///b.loft", 5, 12);
+  opens(t, "file:///c.loft", "struct A {{ a: integer }}\nstruct B {{ b: text }}\nfn f() {{\n  v = A {{ a: 1 }};\n  v.\n}}\nfn g() {{\n  v = B {{ b: \"x\" }};\n  v.\n}}\n");
+  in_f = asks_at(t, "completion", "file:///c.loft", 4, 4);
+  in_g = asks_at(t, "completion", "file:///c.loft", 8, 4);
+  h = heard(t);
+  m = offered(result(h, members));
+  assert(m.contains("5 x") && m.contains("5 y") && len([for l in m if l.ends_with(" area") { l }]) == 1 && m.contains("2 area"), "{m}");
+  v = offered(result(h, variants));
+  assert(v.contains("20 Circle") && v.contains("20 Square"), "{v}");
+  f = offered(result(h, in_f));
+  g = offered(result(h, in_g));
+  assert(f.contains("5 a") && !f.contains("5 b") && g.contains("5 b") && !g.contains("5 a"), "{f}\n{g}");
+}
+
+// ── The files of a workspace ──
+
+const AREA = "fn area(w: integer) -> integer {{\n  w * w\n}}\n";
+const CALLS = "// area is named here too\nfn main() {{\n  print(area(3))\n}}\n";
+
+fn test_where_a_name_is_used() {
+  if !shell() { return; }
+  t = talk(["a.loft|{AREA}", "b.loft|{CALLS}"]);
+  a = "{t.at}/a.loft";
+  opens(t, a, AREA);
+  incl = ",\"context\":{{\"includeDeclaration\":true}}";
+  first = asks_at(t, "references", a, 0, 3, incl);
+  // A new file is found once something is saved, and an edit that is not saved counts.
+  meanwhile(t, "printf 'fn other() {{\\n  print(area(4))\\n}}\\n' > c.loft");
+  stale = asks_at(t, "references", a, 0, 3, incl);
+  tells(t, "textDocument/didSave", "{{{document(a)}}}");
+  fresh = asks_at(t, "references", a, 0, 3, incl);
+  opens(t, "{t.at}/b.loft", "fn main() {{ }}\n");
+  edited = asks_at(t, "references", a, 0, 3, incl);
+  h = heard(t);
+  found = [for u in each(result(h, first), "uri") { u[(u.rfind("/") ?? -1) + 1..u.size()] }];
+  found.sort();
+  assert(found == ["a.loft", "b.loft"], "{found}");
+  assert(json_parse(result(h, stale)).len() == 2 && json_parse(result(h, fresh)).len() == 3 && json_parse(result(h, edited)).len() == 2, "{result(h, stale)}\n{result(h, fresh)}\n{result(h, edited)}");
+}
+
+fn test_a_method_is_used_on_its_own_kind() {
+  if !shell() { return; }
+  a_text = "fn main() {{\n  s = \"hi\";\n  x = s.len();\n  v = [1, 2, 3];\n  w = v.len();\n  print(\"{{x}} {{w}}\");\n}}\n";
+  t = talk(["a.loft|{a_text}", "b.loft|fn other() {{\n  t = \"yo\";\n  y = t.len();\n  print(\"{{y}}\");\n}}\n"]);
+  opens(t, "{t.at}/a.loft", a_text);
+  q = asks_at(t, "references", "{t.at}/a.loft", 2, 8, ",\"context\":{{\"includeDeclaration\":true}}");
+  r = result(heard(t), q);
+  found = [for u in each(r, "uri") { u[(u.rfind("/") ?? -1) + 1..u.size()] }];
+  found.sort();
+  assert(found == ["a.loft", "b.loft"], r);
+}
+
+fn test_a_new_name() {
+  if !shell() { return; }
+  t = talk(["a.loft|{AREA}", "b.loft|{CALLS}"]);
+  a = "{t.at}/a.loft";
+  b = "{t.at}/b.loft";
+  opens(t, a, AREA);
+  opens(t, b, CALLS);
+  ready = asks_at(t, "prepareRename", a, 0, 3);
+  std = asks_at(t, "prepareRename", b, 2, 4);
+  whole = asks_at(t, "rename", a, 0, 3, ",\"newName\":\"zone\"");
+  bad = [for w in ["fn", "3bad", "a b", ""] { asks_at(t, "rename", a, 0, 3, ",\"newName\":\"{w}\"") }];
+  h = heard(t);
+  assert(json_parse(result(h, ready)).field("placeholder").as_text() == "area", result(h, ready));
+  assert(result(h, std) == "null", result(h, std));
+  got = edits(result(h, whole));
+  got.sort();
+  assert(got == ["a.loft 0:3 zone", "b.loft 2:8 zone"], "{got}");
+  for q in bad { has(reply(h, q), "\"error\""); }
+}
+
+fn test_a_new_name_for_what_is_local() {
+  if !shell() { return; }
+  one = "fn a() {{\n  x = 1\n  x = x + 1\n}}\nfn b() {{\n  x = 9\n}}\n";
+  two = "struct Q {{ w: integer }}\nfn f(w: integer, q: Q) -> integer {{\n  return w + q.w\n}}\n";
+  three = "struct P {{ x: integer }}\nfn h(p: P) {{\n  x = 5;\n  print(\"{{p.x}} {{x}}\");\n}}\n";
+  t = talk(["one.loft|{one}", "two.loft|{two}", "three.loft|{three}"]);
+  opens(t, "{t.at}/one.loft", one);
+  own = asks_at(t, "rename", "{t.at}/one.loft", 1, 2, ",\"newName\":\"total\"");
+  opens(t, "{t.at}/two.loft", two);
+  handed = asks_at(t, "rename", "{t.at}/two.loft", 2, 9, ",\"newName\":\"width\"");
+  opens(t, "{t.at}/three.loft", three);
+  beside = asks_at(t, "rename", "{t.at}/three.loft", 2, 2, ",\"newName\":\"y\"");
+  h = heard(t);
+  got = edits(result(h, own));
+  got.sort();
+  assert(got == ["one.loft 1:2 total", "one.loft 2:2 total", "one.loft 2:6 total"], "{got}");
+  got = edits(result(h, handed));
+  got.sort();
+  assert(got == ["two.loft 1:5 width", "two.loft 2:9 width"], "{got}");
+  got = edits(result(h, beside));
+  assert(len(got) == 2 && got.contains("three.loft 2:2 y"), "{got}");
+}
+
+// ── The text itself ──
+
+fn test_the_layout() {
+  if !shell() { return; }
+  t = talk([]);
+  options = ",\"options\":{{\"tabSize\":2,\"insertSpaces\":true}}";
+  opens(t, BUF, "fn main(){{\n  x=1+2\n}}\n");
+  untidy = asks(t, "textDocument/formatting", "{{{document(BUF)}{options}}}");
+  changes(t, BUF, "fn main() {{\n  x = 1 + 2\n}}\n");
+  tidy = asks(t, "textDocument/formatting", "{{{document(BUF)}{options}}}");
+  h = heard(t);
+  assert(starts(result(h, untidy)) == ["0:0"], result(h, untidy));
+  written = each(result(h, untidy), "newText")[0] ?? "";
+  has(written, "fn main() {{");
+  has(written, "x = 1 + 2");
+  assert(result(h, tidy) == "[]", result(h, tidy));
+}
+
+// The new texts of the extract action offered over lines `from` to `upto`, "" when there is none.
+fn extracted(h: const Heard, q: integer) -> text {
+  list = json_parse(result(h, q));
+  for i in 0..list.len() {
+    if list.item(i).field("kind").as_text() == "refactor.extract" {
+      return edits(list.item(i).field("edit").to_json()).join("\n");
+    }
+  }
+  ""
+}
+
+fn asks_extract(t: Talk, uri: text, from: integer, upto: integer, col: integer) -> integer {
+  asks(t, "textDocument/codeAction", "{{{document(uri)},\"range\":{{\"start\":{{\"line\":{from},\"character\":2}},\"end\":{{\"line\":{upto},\"character\":{col}}}}},\"context\":{{\"diagnostics\":[]}}}}")
+}
+
+fn test_lines_become_a_function() {
+  if !shell() { return; }
+  t = talk([]);
+  opens(t, BUF, "fn f(x: integer) -> integer {{\n  y = x + 1;\n  z = y * 2;\n  return z;\n}}\n");
+  made = asks_extract(t, BUF, 1, 2, 12);
+  cursor = asks_extract(t, BUF, 1, 1, 2);
+  leaves = asks_extract(t, BUF, 2, 3, 11);
+  head = asks_extract(t, BUF, 0, 1, 12);
+  opens(t, "file:///m.loft", "struct P {{ n: integer }}\nfn g(self: P) -> integer {{\n  total = 0;\n  for i in 0..self.n {{\n    total = total + i;\n  }}\n  return total;\n}}\n");
+  method = asks_extract(t, "file:///m.loft", 3, 5, 3);
+  part = asks_extract(t, "file:///m.loft", 4, 5, 3);
+  h = heard(t);
+  got = extracted(h, made);
+  has(got, "fn extracted(x: integer) -> integer");
+  has(got, "z = extracted(x)");
+  assert(extracted(h, cursor) == "" && extracted(h, leaves) == "" && extracted(h, head) == "" && extracted(h, part) == "", "{extracted(h, leaves)}|{extracted(h, head)}|{extracted(h, part)}");
+  got = extracted(h, method);
+  has(got, "total = extracted(");
+  has(got, "self: P");
+  has(got, "total_in: integer");
+  has(got, "total = total_in;");
+}
+
+// ── Tags ──
+
+const FEATURES = "index/features.json|[{{\"number\":1,\"title\":\"Keyed collections\",\"kind\":\"feature\",\"body\":\"Look up records by key.\\n\"}}]";
+
+fn test_a_tag_is_known_and_linked() {
+  if !shell() { return; }
+  p42 = "@" + "P42";
+  p99 = "@" + "P99";
+  tags = "index/tags.json|{{\"@F1\":[{{\"file\":\"a.md\",\"line\":1,\"context\":\"@F1\"}}],\"@GH5\":[{{\"file\":\"a.md\",\"line\":2,\"context\":\"@GH5\"}}],\"{p99}\":[{{\"file\":\"z\",\"line\":1,\"context\":\"{p99} <!--noindex-->\"}}],\"broken\":[{{\"tag\":\"{p99}\",\"refs\":[\"z:1\"]}}]}}";
+  t = talk([tags, FEATURES]);
+  opens(t, BUF, "// @F1 and {p99} and {p42} <!--noindex-->\n// @F\nfn main() {{\n  print(\"hi\")\n}}\n");
+  over = asks_at(t, "hover", BUF, 0, 4);
+  links = asks(t, "textDocument/documentLink", "{{{document(BUF)}}}");
+  offer = asks_at(t, "completion", BUF, 1, 5);
+  before = asks_at(t, "hover", BUF, 0, 21);
+  meanwhile(t, "sleep 1; printf '{{\"@F1\":[{{\"file\":\"a.md\",\"line\":1,\"context\":\"@F1\"}}],\"{p42}\":[{{\"file\":\"P.md\",\"line\":3,\"context\":\"{p42} a bug\"}}]}}' > index/tags.json");
+  after = asks_at(t, "hover", BUF, 0, 21);
+  h = heard(t);
+  has(result(h, over), "@F1");
+  has(result(h, over), "Keyed collections");
+  has(result(h, over), "Look up records");
+  assert(each(result(h, links), "target").contains("https://github.com/loft-lang/features/issues/1"), result(h, links));
+  assert(each(result(h, offer), "label").contains("@F1"), result(h, offer));
+  assert(result(h, before) == "null", result(h, before));
+  has(result(h, after), p42);
+  told = json_parse(findings(h, BUF)[0]!);
+  broken = [for i in 0..told.len() if told.item(i).field("source").as_text() == "loft-tag" { told.item(i).to_json() }];
+  assert(len(broken) == 1 && broken[0]!.contains(p99) && broken[0]!.contains("\"severity\":2"), "{broken}");
+}

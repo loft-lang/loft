@@ -96,7 +96,7 @@ of `tests/docs`; `--lean` gave the text of `--emit-c` in all four.
 | A run (`--native`): open, since it can be reloaded while it runs | The rewrites over the whole program are off: small functions stay calls, records go by reference | A way to ask the check tools for it; the scope passes and the C writer read `open_world` already |
 | `--ship`: closed, plus five things | Assertions without an effect and the calls that only assert are removed (`src/parser/ship_assertions.rs`); so are the checks of `#bound` and `#decreases`; no marks against a second drop; no bound on call depth; functions stay whole | Nothing known: `selfhost/src/el_ship_assertions.loft` removes the assertions, and `LOFT_SHIP` sets the rest.  `scripts/emit_compare.py --form ship` compares it, on `integration-ready` over a sample and the programs in `selfhost/compare/ship` |
 
-The state per line is the readiness table of `scripts/ready_overview.py`; a line nobody measured
+The state per line is the readiness table of `scripts/ready_overview.py --without-rust`; a line nobody measured
 reads "not measured".  Making loft in loft a required check of `main` is the owner's own step and
 no part of this work.
 
@@ -486,7 +486,7 @@ For the owner:
 2. ~~Does the port's store-records checker stand for the three checks of
    `use_analysis.rs`?~~  Ruled: R21, yes, on two conditions.
 3. ~~What is a backslash in a path the compiler is given?~~  Ruled: R18, an error.
-4. ~~Which of the unported features does the tool keep?~~  Ruled: R20, each one until it is dropped by a ruling of its own.
+4. ~~Which of the unported features does the tool keep?~~  Ruled: R20, everything the Rust has.
 
 ## What the scripts need first
 
@@ -624,16 +624,18 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   suite's cell pins; an existing name costs them one question to the file system.  In the C runtime a path that exists goes from
   1,361 ns to 827, a missing one in a directory of 300 files from 47,579 to 735.  macOS and
   Windows fold case and keep the full check.
-- **R20 — an unported feature exists before the cut unless it is dropped by name (owner,
-  2026-12-25).**  The debugger, REPL completion, `api_diff`, the profiler, Android packaging,
-  `--html` embeds and fonts, the ESP image gate, the build phase, the crash report,
-  `LOFT_NET_PROFILE` and `gendoc` keep their rows as `made`.  A feature may be dropped, with
-  care and never several at once: one ruling each, after a look at who uses it, as R16 was.
-  It is dropped from the Rust first, so loft in loft is always built to equal the Rust that is
-  there; its rows turn to `leaves` when the Rust no longer has it.
-  Taking it out there shows its full effect — each test, document, script and library that
-  leaned on it — while the code is still at hand to put back.
-  Time does not weigh against keeping one.
+- **R20 — loft in loft is the whole of the Rust version, or better (owner).**  Everything the
+  Rust version does, loft in loft does before the cut, on every platform the Rust does it on; a
+  difference is accepted only where it is an enhancement.  The debugger, REPL completion,
+  `api_diff`, the profiler, Android packaging, `--html` embeds and fonts, the ESP image gate,
+  the build phase, the crash report, `LOFT_NET_PROFILE` and `gendoc` keep their rows as `made`.
+  That the port lacks a feature, or that it is hard to build there, is never a reason to drop
+  it, and time does not weigh against keeping one.  A feature goes only when the owner finds it
+  unstable in the Rust version too: one ruling each, and it is taken out of the Rust FIRST,
+  which shows its effect on every test, document, script and library while the code is still at
+  hand.  The port then builds all of the Rust that is there.  Its rows turn to `leaves` when the
+  Rust no longer has it; any other `leaves` row is for what only the Rust's own insides need,
+  never for something a user can see.
 - **R21 — the lifetime report takes the place of the three ownership checks of
   `use_analysis.rs` (owner, 2026-12-25).**  A use after free and a double free are found during
   development and testing, and the tool that explains a lifetime stays.  `introspect

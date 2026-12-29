@@ -1,0 +1,108 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F49 — what a key does to the line typed at the prompt (`lil_line`), and what a word under the cursor can
+// be (`lil_complete`; the Rust's `completion_tests`).
+use lil_complete;
+use lil_line;
+
+fn known() -> lil_complete::Names {
+  lil_complete::Names {
+    names: ["Point", "dbl", "print", "println", "x"],
+    members: [
+      lil_complete::Members { name: "p", all: ["scale(", "x", "y"] },
+      lil_complete::Members { name: "s", all: ["len(", "starts_with("] },
+      lil_complete::Members { name: "Color", all: ["Blue", "Green", "Red"] }
+    ]
+  }
+}
+
+// `line` with the cursor at its end: where the word starts, and what it can be.
+fn at_end(line: text) -> text {
+  w = lil_complete::word_at(known(), line, line.size());
+  "{w.from}:{w.all.join(",")}"
+}
+
+fn test_a_word_completes_to_the_names_that_start_with_it() {
+  assert(at_end("pri") == "0:print,println", at_end("pri"));
+  assert(at_end("1 + db") == "4:dbl", at_end("1 + db"));
+  // Only what is before the cursor counts.
+  w = lil_complete::word_at(known(), "db + 1", 1);
+  assert(w.from == 0 && w.all == ["dbl"], "{w}");
+  assert(at_end("") == "0:" && at_end("1 + ") == "4:", "no word is no question");
+}
+
+fn test_a_command_completes_behind_its_colon() {
+  assert(at_end(":by") == "1:bytecode", at_end(":by"));
+  assert(at_end(":slots db") == "7:dbl", at_end(":slots db"));
+}
+
+fn test_a_dot_offers_the_members_of_the_name_before_it() {
+  assert(at_end("p.") == "2:scale(,x,y", at_end("p."));
+  assert(at_end("p.sc") == "2:scale(", at_end("p.sc"));
+  assert(at_end("s.st") == "2:starts_with(", at_end("s.st"));
+  assert(at_end("Color.R") == "6:Red", at_end("Color.R"));
+  assert(at_end("1 + p.x") == "6:x", at_end("1 + p.x"));
+  // Never a name of another kind behind a dot.
+  assert(at_end("p.pri") == "2:", at_end("p.pri"));
+  assert(at_end("foo.") == "4:" && at_end("foo.d") == "4:", at_end("foo.d"));
+  assert(at_end("arr[0].") == "7:" && at_end("f(1).x") == "5:", at_end("arr[0]."));
+}
+
+fn typed(line: text, at: integer) -> lil_line::Reader {
+  r = lil_line::reader();
+  r.line = line;
+  r.at = at;
+  r
+}
+
+// `line` with `|` for the cursor after `keys`.
+fn after(line: text, at: integer, keys: vector<integer>) -> text {
+  r = typed(line, at);
+  for k in keys { assert(lil_line::press(r, k) == -1, "key {k}"); }
+  "{r.line[0..r.at]}|{r.line[r.at..r.line.size()]}"
+}
+
+fn test_the_cursor_moves_by_characters_and_cuts_where_it_is() {
+  // `é` is two bytes and one place.
+  assert(after("aéb", 4, [lil_line::LEFT, lil_line::LEFT]) == "a|éb", after("aéb", 4, [lil_line::LEFT, lil_line::LEFT]));
+  assert(after("aéb", 1, [lil_line::RIGHT]) == "aé|b", "right");
+  assert(after("aéb", 3, [127]) == "a|b", after("aéb", 3, [127]));
+  assert(after("aéb", 1, [lil_line::DELETE]) == "a|b", "delete");
+  assert(after("abc", 0, [lil_line::LEFT, 127]) == "|abc" && after("abc", 3, [lil_line::RIGHT, lil_line::DELETE]) == "abc|", "past an end");
+  assert(after("abc", 1, [lil_line::HOME]) == "|abc" && after("abc", 1, [lil_line::LAST]) == "abc|", "ends");
+  assert(after("one two  ", 9, [23]) == "one |" && after("one two", 3, [11]) == "one|" && after("one two", 3, [21]) == "| two", "words");
+}
+
+fn test_the_past_is_above_and_the_line_being_typed_below_it() {
+  r = typed("new", 3);
+  r.past = ["first", "second"];
+  // As `next` leaves it for a fresh line.
+  lil_line::start(r, "new");
+  for w in ["second", "first", "first"] {
+    assert(lil_line::press(r, lil_line::UP) == -1 && r.line == w && r.at == w.size(), "{r.line}, not {w}");
+  }
+  for w in ["second", "new", "new"] {
+    assert(lil_line::press(r, lil_line::DOWN) == -1 && r.line == w, "{r.line}, not {w}");
+  }
+}
+
+fn test_the_keys_that_end_a_line() {
+  assert(lil_line::press(typed("a", 1), 13) == lil_line::LINE, "enter");
+  assert(lil_line::press(typed("a", 1), 3) == lil_line::DROPPED, "ctrl-c");
+  assert(lil_line::press(typed("a", 1), 9) == lil_line::COMPLETE, "tab");
+  assert(lil_line::press(typed("", 0), 4) == lil_line::END, "ctrl-d on nothing");
+  assert(after("ab", 0, [4]) == "|b", "ctrl-d on a line takes a character");
+}
+
+fn test_what_all_can_be_is_written() {
+  r = typed("1 + pr", 6);
+  lil_line::offer(r, 4, ["print", "println"]);
+  assert(r.line == "1 + print" && r.at == 9, "{r.line}");
+  lil_line::offer(r, 4, []);
+  assert(r.line == "1 + print", "nothing to offer changes nothing");
+  // In the middle of a line only the word goes.
+  r = typed("db + 1", 2);
+  lil_line::offer(r, 0, ["dbl"]);
+  assert(r.line == "dbl + 1" && r.at == 3, "{r.line}");
+}

@@ -7,7 +7,6 @@
 // (doc/claude/plans/91-self-host/12-c-generator.md § The function writer).  A function in, the
 // C definition of its body (`<name>__fr`) out, byte for byte as the Rust writer writes it — or
 // a refusal that names the first construct this writer does not carry, never another body.
-//
 // The function writer of `@I68`, the native C99 generator.
 //
 // Carried: a function whose parameters and locals are 64-bit integers and booleans, answering
@@ -1485,7 +1484,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       }
     }
   }
-  if (route.starts_with("n_store_") && !route.starts_with("n_store_upgrade_owed_") && route != "n_store_reclaim") || route == "n_spatial_range" || route == "n_trie_prefix" || route.starts_with("n_parallel_") || route.starts_with("n_keyed_entry_") || route.starts_with("n_struct_") || route.starts_with("t_9character_is_") || route == "n_hash_sorted" || route == "n_hash_unsorted" || route == "n_radix_sorted" || route == "n_env_variables" || (route == "t_6vector_len" && !plain_rules()) || def.native == "n_swap_world" {
+  if (route.starts_with("n_store_") && !route.starts_with("n_store_upgrade_") && route != "n_store_reclaim") || route == "n_spatial_range" || route == "n_trie_prefix" || route.starts_with("n_parallel_") || route.starts_with("n_keyed_entry_") || route.starts_with("n_struct_") || route.starts_with("t_9character_is_") || route == "n_hash_sorted" || route == "n_hash_unsorted" || route == "n_radix_sorted" || route == "n_env_variables" || (route == "t_6vector_len" && !plain_rules()) || def.native == "n_swap_world" {
     refuse(w, "a call the runtime answers by its name: {if route == "" { def.native } else { route }}");
     return none();
   }
@@ -3961,7 +3960,8 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
       };
       if whole {
         stmt(x, w, inner, ind);
-      } else {
+      } else if !(loop_shape::unspan(inner) is NdNull) {
+        // (A dropped `null` has nothing to run and no type to ask for.)
         dropped(x, w, inner, ind);
       }
     },

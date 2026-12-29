@@ -3248,7 +3248,7 @@ impl Stores {
             host_state: std::ptr::null_mut(),
             claim_log: None,
             read_refs: None,
-            read_range: None,
+            read_slot: super::ReadSlot::default(),
             wired: self.wired.clone(),
             bridge_labels: self.bridge_labels.clone(),
             bt_hints: crate::btree::WalkHints::default(),

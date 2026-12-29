@@ -8,6 +8,7 @@ use ir;
 use syntax::*;
 use el;
 use el_ir;
+use el_place_node;
 use el_ex_copy;
 use el_ex_deliver;
 use el_length;
@@ -944,6 +945,35 @@ pub fn nullable_vector_param(e: el::El, vars: el_vars::Vars, v: integer) -> bool
   v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyOptional && el_types::base(el_vars::tp(vars, v)) is TyVector
 }
 
+// Is `n` a call of a loft function that answers a vector in a store of its own and takes no buffer
+// for it?  An instance of a generic is one.
+pub fn calls_without_a_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 {
+        return false;
+      }
+      d = el::def(e, def_nr);
+      if !(starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyVector) || returns_argument_view(d) || (binds::hidden_return_buffer_attr(d) ?? -1) >= 0 {
+        return false;
+      }
+      !takes_hidden_buffer(vars, args)
+    },
+    _ => false
+  }
+}
+
+// `answers_caller_buffer`: is one of `args` a buffer this frame made for the call's answer?
+pub fn takes_hidden_buffer(vars: el_vars::Vars, args: vector<ir::Node>) -> boolean {
+  for a in args {
+    match el_ir::unspan(a) {
+      NdVar { n: v } => if v >= 0 && v < len(vars.vars) && vars.vars[v].caller_hidden_buf { return true; },
+      _ => {}
+    }
+  }
+  false
+}
+
 pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, row: integer) -> ir::Node {
   match n {
     NdReturn { inner } => match el_ir::unspan(inner) {
@@ -952,7 +982,7 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
       // under its capability's `?` too) never writes the buffer: its answer is bound to a local
       // the scope frees and copied in, as a returned local is (`r = read_bytes(p); return r;`).
       // `LOFT_NO_MID_FORWARD_DELIVERY=1` returns the call's store again.
-      _ if (match el_ir::unspan(inner) { NdCall { def_nr: fcd, args: fca } => answers_own_store(e, fcd, len(fca)), _ => false } || calls_through_a_value(vars, inner)) && env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null => {
+      _ if (match el_ir::unspan(inner) { NdCall { def_nr: fcd, args: fca } => answers_own_store(e, fcd, len(fca)), _ => false } || calls_without_a_buffer(e, vars, inner) || calls_through_a_value(vars, inner)) && env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null => {
         // (Typed by the function's own element, the buffer's: a cast answers a bare `vector`.)
         fwd_elm = match el_types::base(el_vars::tp(vars, buf)) { TyVector { inner: fwe } => fwe, _ => ir::TyVoid };
         fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: fwd_elm, dep: [] }, el_vars::Made);
@@ -1531,7 +1561,7 @@ pub fn reads_through(e: el::El, n: ir::Node, place: ir::Node) -> boolean {
   match n {
     NdSpan { inner } => reads_through(e, inner, place),
     NdCall { args } => {
-      if len(args) > 0 && el_ex_place::same_place_node(e, args[0], place) {
+      if len(args) > 0 && el_place_node::same_place_node(e, args[0], place) {
         return true;
       }
       for a in args {
@@ -1706,7 +1736,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       if (bl.name == "tuple_unbox" || bl.name == "tuple_tmp") && len(bl.operators) > 0 {
         return match el_ir::unspan(bl.operators[0]!) { NdSet { inner } => place_root(e, inner), _ => -1 };
       }
-      if bl.name == "tvtupleread" && len(bl.operators) == 1 {
+      if (bl.name == "tvtupleread" || bl.name == "tvelemread") && len(bl.operators) == 1 {
         return place_root(e, bl.operators[0]!);
       }
       -1
@@ -2425,12 +2455,22 @@ pub fn type_var_elem_stride(e: el::El, elm: ir::TypeT) -> integer? {
   null
 }
 
+// `Parser::element_value`: the value an element of a template's `vector<T?>` reads as, `T?`; the
+// slot `x` reads has the form each instance binds.  Every other element is `x` itself.
+pub fn element_value(e: el::El, x: Ex) -> Ex {
+  if !el_types::stores_nullable(e, x.tp) {
+    return x;
+  }
+  t = el_types::element_type(e, x.tp);
+  ex(el_ir::v_block([x.code], t, "tvelemread"), t)
+}
+
 // An element of the slice subject read at `at` (`OpGetVector(…)`): a struct enum's record in its
 // slot (`OpGetField(…, 0, T)`), a scalar or a text read at 0.
 pub fn slice_elem(e: el::El, elm: ir::TypeT, at: ir::Node) -> ir::Node {
   // `@FR-G-Mono`: a type variable's element stays bare at its stride marker until monomorph binds it.
   if type_var_elem_stride(e, elm) != null {
-    return at;
+    return element_value(e, ex(at, elm)).code;
   }
   // (A plain struct's element is read the same way, at the struct's own type: a view of its
   // slot.)
@@ -2466,13 +2506,13 @@ pub fn set_targets(n: ir::Node) -> vector<integer> {
 // A loop's variable (`loop_variable`), or a fresh `___N` for a `_` binding, defined.
 pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> integer {
   if id == "_" {
-    prior = el_vars::var(vars, "_");
+    prior = el_vars::var(vars, "_", el_vars::Made);
     u = el_vars::create_unique(vars, "_", t);
     if src_id == "_" {
       if prior >= 0 {
         vars.loop_spellings += [el_vars::LoopSpelling { lv: u, name: "_", prior: prior }];
       }
-      el_vars::set_name(vars, "_", u);
+      el_vars::set_name(vars, "_", u, el_vars::Made);
     }
     el_vars::set_defined(vars, u);
     vars.loop_vars += [u];
@@ -2480,13 +2520,14 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
   }
   // `ended_spelling`: a spelling whose earlier binding has ended names that binding again once
   // the loop's body is read (`restore_loop_spelling`, in `pop_loop`, loft#2321).
-  prior = el_vars::var(vars, src_id);
+  src_kind = el_vars::loop_kind(vars, src_id);
+  prior = el_vars::var(vars, src_id, src_kind);
   lv = el_vars::loop_variable(vars, id, t, el_vars::loop_kind(vars, id));
   if src_id != "_" && prior >= 0 && prior != lv && el_vars::binding_ended(vars, prior) {
     vars.loop_spellings += [el_vars::LoopSpelling { lv: lv, name: src_id, prior: prior }];
   }
   if id != src_id {
-    el_vars::set_name(vars, src_id, lv);
+    el_vars::set_name(vars, src_id, lv, src_kind);
   }
   el_vars::set_defined(vars, lv);
   vars.loop_vars += [lv];
@@ -2697,7 +2738,27 @@ pub fn wrapper_row(e: el::El, r: VecRows) -> integer {
 pub struct VecRows {
   pub main_def: integer,
   pub main_known: integer,
-  pub vec_known: integer
+  pub vec_known: integer,
+  // The element where its rows are not those the store is laid out by: a narrow integer.
+  pub narrow: ir::TypeT = ir::TyVoid
+}
+
+// `t` where its elements have rows of their own, void where they are made by the store's.
+fn narrow_of(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyInteger { spec } => if el_types::int4(spec) || el_types::uint4(spec) || el_types::narrow_width(spec) > 0 { t } else { ir::TyVoid },
+    _ => ir::TyVoid
+  }
+}
+
+// The vector row the elements are made and copied by: a narrow element's own (`vector<i32>`),
+// where the store is laid out as the plain `vector<integer>`; any other's is the store's.
+pub fn made_row(e: el::El, r: VecRows) -> integer {
+  if r.narrow is TyInteger {
+    ct = el_schema::content_type(e, r.narrow);
+    if ct >= 0 { return el_schema::vector_type(e, ct); }
+  }
+  r.vec_known
 }
 
 pub fn has_nullable_vec_elem(t: ir::TypeT) -> boolean {
@@ -2908,6 +2969,11 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
   if vk < 0 && ek != el_schema::NO_TYPE {
     vk = el_schema::vector_type(e, ek);
   }
+  // (The library made under the 32-bit regime names its integers `i32`, so what holds the runtime's own
+  // 64-bit ones may be the first `vector<integer>` there is.)
+  if vk < 0 && !e.first_pass && nm == "integer" {
+    vk = el_schema::vector_type(e, el_schema::content_type(e, t));
+  }
   if md < 0 || vk < 0 || el::def(e, md).known_type == el_schema::NO_TYPE {
     // Laid out by `fill_all` after the first pass.
     if !e.first_pass {
@@ -2915,7 +2981,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     }
     return null;
   }
-  VecRows { main_def: md, main_known: el::def(e, md).known_type, vec_known: vk }
+  VecRows { main_def: md, main_known: el::def(e, md).known_type, vec_known: vk, narrow: narrow_of(t) }
 }
 
 
@@ -3165,12 +3231,16 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   // (A vector of narrow vectors: its row is built from the content — `vector<vector<int<…>>>` —
   // not found by a name the library's full-width `vector<integer>` shares.)
   if el_types::narrow_vector(t) {
-    return el_schema::vector_type(e, el_schema::content_type(e, t));
+    return if e.first_pass { -1 } else { el_schema::vector_type(e, el_schema::content_type(e, t)) };
   }
   if t is TyVector {
     evs0 = el_schema::elem_vector_store(e, t, nm);
     if evs0 >= 0 {
       return evs0;
+    }
+    if e.first_pass {
+      sr0 = stored_row(e, t);
+      return if sr0 >= 0 { el_schema::vector_type(e, sr0) } else { -1 };
     }
     ct0 = el_schema::content_type(e, t);
     return if ct0 >= 0 { el_schema::vector_type(e, ct0) } else { -1 };
@@ -3284,6 +3354,7 @@ pub fn refused_build() -> Built {
   Built { x: ex(ir::NdNull, ir::TyUnknown { n: 0 }), items: [], elem: ir::TyUnknown { n: 0 } }
 }
 
+// @C114, loft#923: a keyed collection cannot be a vector element.
 pub fn refuse_keyed_element(e: el::El, t: ir::TypeT, past: integer) {
   kind = match el_types::base(t) {
     TyHash { n: _ } => "hash",
@@ -3312,9 +3383,13 @@ pub fn i32_spec() -> ir::IntegerSpec {
 }
 
 // `Data::body_width32`: is definition `d`'s body under the 32-bit regime — written in a file
-// under it, outside the standard library?  (An instance keeps its template's position.)
+// under it?  The standard library's are marked where they are read, or in the image they came
+// from.  (An instance keeps its template's position, and its template's answer.)
 pub fn body_width32(e: el::El, d: integer) -> boolean {
   wd = el::def(e, d);
+  if wd.width32 || (wd.instance_of >= 0 && el::def(e, wd.instance_of).width32) {
+    return true;
+  }
   len(e.width32_files) > 0 && wd.source != el::STD_SOURCE && e.width32_files.contains(wd.position.file)
 }
 
@@ -3339,7 +3414,7 @@ pub fn start_loop(e: el::El, vars: el_vars::Vars) -> integer {
   vars.ord_stack += [el_vars::LoopOrd { ord: vars.loops_started, depth: len(vars.active_loops), lv: -1 }];
   for bb in e.body_binds {
     if bb.ctx == e.context && bb.ord == vars.loops_started {
-      el_vars::set_name(vars, bb.name, bb.nr);
+      el_vars::set_name(vars, bb.name, bb.nr, el_vars::var_kind(vars, bb.nr));
     }
   }
   vars.loops_started += 1;
@@ -3506,7 +3581,8 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   // `@FR-Op-Def` checks a definition on the second pass.  So such a use is judged on the second
   // pass, which knows every definition (`Parser::call_op_as`).  Either side counts, so one such
   // use hides no other error of the file.
-  if e.first_pass && len([for t in types if programs_own_type(e, t) >= 0 { 1 }]) > 0 {
+  // The standard library compares by conversions it declares further down.
+  if e.first_pass && (e.default || len([for t in types if programs_own_type(e, t) >= 0 { 1 }]) > 0) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // An operand poisoned by a reported error: the error named the cause, and this would name a

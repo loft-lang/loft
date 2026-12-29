@@ -42,8 +42,8 @@ pub(super) fn joined_view_captures(
 
 /// Is the place `value` answers in one of several stores?  A branch says so where it is the
 /// value, the subject a `!` tests (`(if c { a } else { b })!`, held in a temp of its own), or what
-/// a projection reads out of (`b.t?.v`).  A tuple's member behind such a temp counts as well: the
-/// tuple releases it whatever captured it.
+/// a projection reads out of (`b.t?.v`).  A tuple's member counts as well (`k = t.0`): the tuple
+/// releases it whatever captured it (loft#3074).
 fn names_a_join(value: &Value, data: &Data) -> bool {
     let mut tails: Vec<&Value> = Vec::new();
     super::witness::value_tails(value, &mut tails);
@@ -60,9 +60,9 @@ fn names_a_join(value: &Value, data: &Data) -> bool {
                     bound = Some(rhs);
                 }
             });
-            bound
-                .is_some_and(|b| matches!(b.unspan(), Value::TupleGet(..)) || names_a_join(b, data))
+            bound.is_some_and(|b| names_a_join(b, data))
         }
+        Value::TupleGet(..) => true,
         Value::Call(d, args) if crate::use_analysis::names_a_place(data, *d) => {
             args.first().is_some_and(|a| names_a_join(a, data))
         }

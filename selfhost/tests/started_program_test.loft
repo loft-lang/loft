@@ -12,15 +12,16 @@ use process;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
-  own = "{program_directory()}/loft";
-  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
 }
 
 const STARTED = "fn main() {{ println(\"reads {{(file(\"data.txt\").content() ?? \"nothing\").trim()}}\"); _ = file(\"out.txt\").write(\"x\"); }}\n";
 
 // The `lib` of the checkout this loft is of.
 fn libraries() -> text {
-  if exists("{program_directory()}/loft") { "{program_directory()}/../../lib" } else { "{program_directory()}/../../../lib" }
+  if exists("{program_directory()}/loft") || exists("{program_directory()}/loft.exe") { "{program_directory()}/../../lib" } else { "{program_directory()}/../../../lib" }
 }
 
 fn test_a_started_program_lies_in_its_own_directory() {

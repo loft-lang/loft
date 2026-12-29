@@ -1590,6 +1590,16 @@ pub fn pure_reuse_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PURE_REUSE"))
 }
 
+/// `o.s += t` writes only `t`, behind the text the field holds (`@FR-H-TextAppend`,
+/// `scopes::text_append`) — **DEFAULT ON**.  Opt OUT with `LOFT_NO_TEXT_APPEND` (read at the
+/// scope pass): the whole text is read, appended to and written back, the before-half of the
+/// A/B and the first bisect step for a wrong text after such an append.
+#[must_use]
+pub fn text_append_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_TEXT_APPEND"))
+}
+
 /// `LOFT_NO_BOUND_APPEND=1` — `k = f(…); …; dst += k` keeps the bind and the copy
 /// (`@FR-R-BoundAppend` off): the first bisect step for a wrong length or content of a vector
 /// built by appending call results bound first.
@@ -3997,6 +4007,12 @@ pub fn held_answer_in_place() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_HELD_ANSWER_IN_PLACE"))
 }
 
+/// `LOFT_NO_MOVED_ARM_STORE=1` — a local that takes a `??` leaves the literal in the arm beside it to
+/// that literal's own buffer, and still borrows from the temps it took (`@FR-H-Move`).
+pub fn moved_arm_store_off() -> bool {
+    crate::env_once!(env_set("LOFT_NO_MOVED_ARM_STORE"))
+}
+
 /// `LOFT_NO_HAND_BACK_NAME=1` — a call at an exit that may hand back a closure the frame names keeps
 /// no name for its answer, and the frame's release of that closure frees it (`@FR-L-CapOwn`).
 #[must_use]
@@ -4096,6 +4112,14 @@ pub fn captured_vector_one_backing() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ONE_CAPTURED_BACKING"))
 }
 
+/// `LOFT_NO_CAPTURE_OUTLIVES_BLOCK=1` — a value the closures of two structs share ends with the
+/// block that made it, whatever the structs outlive (`capture_home`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn shared_capture_outlives_block() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_OUTLIVES_BLOCK"))
+}
+
 /// `LOFT_NO_CAPTURED_COPY_BACKING=1` — a captured vector copied out of a container the body then
 /// changes is copied into a buffer the local does not name, not into a backing of its own
 /// (`capture_views`, `@FR-L-CapOwn`).
@@ -4188,13 +4212,24 @@ pub fn inner_store_view_kept() -> bool {
 }
 
 /// `LOFT_NO_CAPTOR_LEAVER=1` — a capture two closures of one fn-ref share keeps the last one built
-/// as its only owner where the fn-ref leaves inside a closure that captured it
-/// (`capture_adoption::group_leaver_is_per_run`): on the run that kept the other closure the frame
-/// frees the capture the returned one goes on reading (`@FR-L-CapOne`).
+/// as its only owner where the fn-ref leaves inside a closure that captured it, or a name given
+/// either closure is what leaves (`capture_adoption::group_leaver_is_per_run`): on the run that
+/// kept the other closure the frame frees the capture the returned one goes on reading
+/// (`@FR-L-CapOne`).
 #[must_use]
 pub fn captor_leaver_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_CAPTOR_LEAVER"))
+}
+
+/// `LOFT_NO_MIXED_NAME_RELEASE=1` — a fn local that holds a closure of its frame on one run and a
+/// call's on another is not released where a return released the frame's closure
+/// (`scopes::free_vars`, `@FR-L-CapKeep`), and arms that answer such a name share one exit
+/// (`scopes::held_answer`): the call's closure leaks on its run.
+#[must_use]
+pub fn mixed_name_release_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_MIXED_NAME_RELEASE"))
 }
 
 /// `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1` — a record that stays in its frame keeps owning a

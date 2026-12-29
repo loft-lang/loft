@@ -692,27 +692,61 @@ pub(super) enum WitnessSet {
     MintUnless(Vec<u16>),
 }
 
+/// A block's value is its last operator that is not a release of a scratch local
+/// (`match` binds its fields and frees the text ones after the choice: `OpFreeText(_mv_…)`).
+fn value_tail<'a>(ops: &'a [Value], data: &Data) -> Option<&'a Value> {
+    ops.iter().rev().find(|op| {
+        !matches!(op.unspan(), Value::Line(_))
+            && !matches!(op.unspan(), Value::Call(d, _)
+                if matches!(data.def(*d).name(), "OpFreeText" | "OpFreeRef" | "OpFreeRefIfDistinct"))
+    })
+}
+
 /// The temps a choice's arms deliver through, for [`WitnessSet::MintUnless`]: each leaf is a
 /// null, a compiler temp ([`held_by_compiler_temp`], named by its tail variable), or a
 /// loft-defined call handed a work-ref buffer it answers through (its deps name only
 /// hidden attributes).  `None` when a leaf is anything else, or no leaf is such a call.
 fn choice_delivering_temps(value: &Value, function: &Function, data: &Data) -> Option<Vec<u16>> {
-    // A block's value is its last operator that is not a release of a scratch local
-    // (`match` binds its fields and frees the text ones after the choice: `OpFreeText(_mv_…)`).
-    fn tail<'a>(ops: &'a [Value], data: &Data) -> Option<&'a Value> {
-        ops.iter().rev().find(|op| {
-            !matches!(op.unspan(), Value::Line(_))
-                && !matches!(op.unspan(), Value::Call(d, _)
-                    if matches!(data.def(*d).name(), "OpFreeText" | "OpFreeRef" | "OpFreeRefIfDistinct"))
-        })
+    // A choice only: a lone call is a bind the call arms already lower.
+    let mut choice = false;
+    let mut at = value;
+    loop {
+        match at.unspan() {
+            Value::If(..) => {
+                choice = true;
+                break;
+            }
+            Value::Block(bl) => match value_tail(&bl.operators, data) {
+                Some(t) => at = t,
+                None => break,
+            },
+            _ => break,
+        }
     }
+    let (temps, calls) = if choice {
+        delivering_temps(value, function, data)?
+    } else {
+        return None;
+    };
+    (calls > 0).then_some(temps)
+}
+
+/// The temps `value` delivers its store through, one per leaf, and how many of its leaves are
+/// calls (see [`choice_delivering_temps`]); `None` when a leaf is anything else.
+pub(super) fn delivering_temps(
+    value: &Value,
+    function: &Function,
+    data: &Data,
+) -> Option<(Vec<u16>, usize)> {
     fn walk(n: &Value, f: &Function, data: &Data, out: &mut Vec<u16>, calls: &mut usize) -> bool {
         match n.unspan() {
             Value::If(_, a, b) => walk(a, f, data, out, calls) && walk(b, f, data, out, calls),
             Value::Block(bl) => {
-                tail(&bl.operators, data).is_some_and(|t| walk(t, f, data, out, calls))
+                value_tail(&bl.operators, data).is_some_and(|t| walk(t, f, data, out, calls))
             }
-            Value::Insert(ops) => tail(ops, data).is_some_and(|t| walk(t, f, data, out, calls)),
+            Value::Insert(ops) => {
+                value_tail(ops, data).is_some_and(|t| walk(t, f, data, out, calls))
+            }
             _ if crate::use_analysis::holds_no_store(data, n) => true,
             Value::Var(r) if held_by_compiler_temp(n, f, data) => {
                 out.push(*r);
@@ -752,23 +786,7 @@ fn choice_delivering_temps(value: &Value, function: &Function, data: &Data) -> O
     }
     let mut out = Vec::new();
     let mut calls = 0;
-    // A choice only: a lone call is a bind the call arms already lower.
-    let mut choice = false;
-    let mut at = value;
-    loop {
-        match at.unspan() {
-            Value::If(..) => {
-                choice = true;
-                break;
-            }
-            Value::Block(bl) => match tail(&bl.operators, data) {
-                Some(t) => at = t,
-                None => break,
-            },
-            _ => break,
-        }
-    }
-    (choice && walk(value, function, data, &mut out, &mut calls) && calls > 0).then_some(out)
+    walk(value, function, data, &mut out, &mut calls).then_some((out, calls))
 }
 
 /// `@FR-B-RefType-Return` — is `value` a call to a `-> &…` place-returning function, by name or
@@ -818,7 +836,7 @@ pub(super) fn witness_set_kind(
     // `@FR-H-Move` — an owned-join `??` a bind took (`Parser::bind_moves_owned_join`): its temps
     // are reset behind the bind, so the store is the local's alone — a mint, not a store a
     // compiler temp holds.
-    if coalesce_subject_temp(value, function).is_some_and(|t| function.is_join_moved(t)) {
+    if binds_a_moved_join(function, value) {
         return if reads {
             WitnessSet::MintReading
         } else {
@@ -1010,7 +1028,7 @@ pub(super) fn held_by_compiler_temp(value: &Value, function: &Function, data: &D
                 && function.is_compiler_generated(*r)
                 && (["__ref_", "__rref_", "__vdb_", "__ncc_"]
                     .iter()
-                    .any(|p| function.name(*r).starts_with(p))
+                    .any(|p| function.label(*r).starts_with(p))
                     // The `!` unwrap's lift (`{ __lift_N = t; __lift_N }`) holds the store it
                     // took and frees it at its own scope exit, unless it is marked never-free.
                     // `LOFT_NO_LIFT_TEMP_VIEW=1` reads a bind of it as a mint again.
@@ -1371,19 +1389,45 @@ pub(super) fn value_tails<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
 
 /// The temporary an "ncc" block holds its subject in: what the present arm of its closing `if`
 /// answers.  Read there and not off the statement that binds it, which is one `Set`, or a branch
-/// with a `Set` in each arm once the bind is written out (loft#3177).  A block whose close names
-/// no variable is read by its first `Set`; with neither it answers none, and the caller then
+/// with a `Set` in each arm once the bind is written out (loft#3177).  The releases of what the
+/// subject's arguments held may stand behind that `if`.  A block whose close names no variable is read by its first `Set`; with neither it answers none, and the caller then
 /// treats the block as one that holds nothing.
 pub(crate) fn coalesce_holder(b: &Block) -> Option<u16> {
-    if let Some(Value::If(_, present, _)) = b.operators.last().map(Value::unspan)
-        && let Value::Var(t) = present.unspan()
-    {
-        return Some(*t);
+    let close = b.operators.iter().rev().find_map(|op| match op.unspan() {
+        Value::If(_, present, _) => match present.unspan() {
+            Value::Var(t) => Some(*t),
+            _ => None,
+        },
+        _ => None,
+    });
+    if close.is_some() {
+        return close;
     }
     b.operators.iter().find_map(|op| match op.unspan() {
         Value::Set(t, _) => Some(*t),
         _ => None,
     })
+}
+
+/// `@FR-H-Move` — did the bind of `value` take an owned-join `??` (`Function::is_join_moved` on the
+/// "ncc" block's subject temp), as the value or in an arm of it (loft#3291)?  The parser marks a
+/// temp only where every arm hands the local a store of its own, so a value with one is fresh on
+/// every path.  Any other value answers no, and is read as the view or the mint it is.
+pub(crate) fn binds_a_moved_join(function: &Function, value: &Value) -> bool {
+    match value.unspan() {
+        Value::If(_, t, f) => binds_a_moved_join(function, t) || binds_a_moved_join(function, f),
+        Value::Block(b) if b.name == "ncc" => {
+            coalesce_holder(b).is_some_and(|t| t < function.count() && function.is_join_moved(t))
+        }
+        // Any statement of a block, since releases may stand behind its value: a join inside a
+        // `Set` is that bind's, and one no bind took carries no mark.
+        Value::Block(b) => b
+            .operators
+            .iter()
+            .any(|op| binds_a_moved_join(function, op)),
+        Value::Insert(ops) => ops.iter().any(|op| binds_a_moved_join(function, op)),
+        _ => false,
+    }
 }
 
 /// The subject temp of a `??` value (`{#ncc __ncc_N = subject; if __ncc_N { __ncc_N } else { … } }`)

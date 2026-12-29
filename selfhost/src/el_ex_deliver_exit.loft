@@ -12,6 +12,7 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
+use el_schema;
 use el_trace;
 use el_ex_link;
 use el_ex_vector;
@@ -712,6 +713,12 @@ pub fn leaves_on_every_path(v: ir::Node) -> boolean {
   }
 }
 
+pub fn returns_in(n: ir::Node) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  returns_of(n, out);
+  out
+}
+
 // Every `return` value of `n`, in source order.
 fn returns_of(n: ir::Node, out: vector<ir::Node>) {
   // (Every node, as Rust's `Value::walk` visits them: a `return` met inside an assignment's
@@ -806,7 +813,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
   params: vector<integer> = [];
   for a in el::def(e, e.context).attributes {
     if !a.hidden && heap_def(a.typedef[0] ?? ir::TyVoid) == td {
-      pv = el_vars::var(vars, a.name);
+      pv = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
       if pv >= 0 && vars.vars[pv].argument {
         params += [pv];
       }
@@ -873,6 +880,10 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
 // The tail of a body and the value of a mid-body `return` are both delivered this way.  Null when
 // `x` is not such a literal.
 pub fn object_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, rb: integer, result: ir::TypeT, stage: boolean = true) -> ir::Node? {
+  rb_td = match el_types::base(el_types::peel_link(el_vars::tp(vars, rb))) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  if !el_schema::record_fully_written_by_literal(e, rb_td) {
+    return null;
+  }
   w = -1;
   ops: vector<ir::Node> = [];
   lit_t = result;

@@ -4994,6 +4994,7 @@ fn api_surface_of(
     let abs = file_access::plain_canonical(&entry);
     let default_str = stdlib_default_dir().to_string_lossy().to_string();
     let mut p = parser::Parser::new();
+    p.looks_only = true;
     if let Some(src_dir) = entry.parent() {
         p.lib_dirs.push(src_dir.to_string_lossy().to_string());
     }
@@ -6445,6 +6446,7 @@ fn run_layout_command(sub: &str, file: &str) -> i32 {
     let abs = file_access::plain_canonical(&entry);
     let default_str = stdlib_default_dir().to_string_lossy().to_string();
     let mut p = parser::Parser::new();
+    p.looks_only = true;
     if let Some(src_dir) = entry.parent() {
         p.lib_dirs.push(src_dir.to_string_lossy().to_string());
     }
@@ -8079,7 +8081,8 @@ fn main() {
                 std::process::exit(1);
             }
             let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-            let ok = loft::build_phase::run(&requested, &entry, &manifest, &cwd, force, install);
+            let ok =
+                loft::build_phase::run(&requested, &entry, &manifest, &cwd, force, install, false);
             std::process::exit(i32::from(!ok));
         } else if a == "test" {
             // PKG.6: `loft test [target]` — run package tests.
@@ -9392,6 +9395,17 @@ fn main() {
         .map(|d| file_access::plain_canonical_str(&d))
         .collect();
     let mut p = parser::Parser::new();
+    // A command that only looks leaves the project as it found it: no `loft.lock`, no log file.
+    let looks_only = check_only
+        || introspect_mode
+        || dump_only
+        || sandbox_check_mode
+        || native_emit.is_some()
+        || emit_c.is_some()
+        || emit_c_bodies.is_some()
+        || emit_image.is_some()
+        || emit_run_image.is_some();
+    p.looks_only = looks_only || std::env::var_os(loft::build_phase::LOOKS_ONLY_ENV).is_some();
     p.lib_dirs = lib_dirs;
     p.flag_lib_dirs.clone_from(&flag_lib_dirs);
     // @PLN199 A2 — the functions `compiled_stdlib::mark` will route below, under the same
@@ -9622,7 +9636,7 @@ fn main() {
         // A live-reload session (the install below, `LOFT_LIVE_RELOAD`) is an OPEN program:
         // its code changes under it, so it takes no whole-program rewrite — and the reload's
         // parse-only shadow must see the definitions the running program has.
-        std::env::var_os("LOFT_LIVE_RELOAD").is_some()
+        loft::interp::live_reload::asked()
     };
     // `@FR-R-InlineLeaf`'s lambda clause: the native live tier is open for live reload, not
     // for a debugger, so its lambda literals still inline (`--html --debug` is a debugger).
@@ -10881,6 +10895,17 @@ fn main() {
                 eprintln!("{e}");
                 std::process::exit(1);
             });
+            app_files::refuse_signing_files(
+                std::path::Path::new(&program_dir),
+                "loft.toml: [[embed]]",
+                files
+                    .iter()
+                    .map(|f| (f.page_path.as_str(), f.source.as_path())),
+            )
+            .unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1);
+            });
             embeds_declared = !files.is_empty();
             loft::html_embed::base_fs_js(&files).unwrap_or_else(|e| {
                 eprintln!("{e}");
@@ -11847,12 +11872,15 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
     // Resolved through the SHARED helper so the interpreter and a compiled `--native`
     // binary look in the same places (`.loft/log.conf`, then `log.conf`, beside the
     // program).  They diverging here is how native ended up with no logger at all.
-    let conf_path = logger::Logger::resolve_config_path(log_conf.as_deref(), &abs_file);
-    let mut lg = logger::Logger::from_config_file(&conf_path, &abs_file);
-    if production {
-        lg = lg.forced_production();
+    // (The logger makes its file at once, so a program that is not run gets none.)
+    if !looks_only {
+        let conf_path = logger::Logger::resolve_config_path(log_conf.as_deref(), &abs_file);
+        let mut lg = logger::Logger::from_config_file(&conf_path, &abs_file);
+        if production {
+            lg = lg.forced_production();
+        }
+        state.database.set_logger(lg);
     }
-    state.database.set_logger(lg);
 
     if let Some(out) = emit_c_bodies {
         match loft::c::bodies::emit_bodies(
@@ -12107,9 +12135,14 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         // edited fns into the running `State`.  The shadow session inherits the
         // RESOLVED stdlib dir — a relative `"default"` only exists when the cwd
         // happens to be a loft checkout (#346).
-        if std::env::var_os("LOFT_LIVE_RELOAD").is_some() {
-            state.reload =
-                loft::interp::live_reload::install(&abs_file, &default_str, &p.lib_dirs, &data);
+        if loft::interp::live_reload::asked() {
+            state.reload = loft::interp::live_reload::install(
+                &abs_file,
+                &default_str,
+                &p.lib_dirs,
+                &data,
+                &state.database,
+            );
         }
         // `@C170` — the `D!:` control channel's breakpoints and flips, answered by this
         // interpreter (`LOFT_DEBUG_CONTROL=1`).

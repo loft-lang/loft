@@ -38,6 +38,7 @@ use cgen_names;
 use cgen_unit;
 use cgen_clibs;
 use cgen_page;
+use cgen_device;
 use cgen_tables;
 use opt_destination;
 use opt_version;
@@ -79,8 +80,6 @@ pub STACK_OVERFLOW_HELP = "help: a call that is the last thing its function does
 // nor a constant table only such a function reads.
 RUNTIME_START = "#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n#pragma GCC diagnostic ignored \"-Wunused-variable\"\n#pragma GCC diagnostic ignored \"-Wunused-const-variable\"\n#endif\n";
 
-// Where it ends; the program's own functions after it are reported.
-pub RUNTIME_END = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
 
 // The C runtime every unit starts with: the headers of `dir` (the repository's `src/c`) in the
 // order `RUNTIME` holds them in.  Null where one cannot be read, named in `missing`.
@@ -346,7 +345,8 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     dv: opt_decode_view::no_plan(),
     ps: opt_decode_structure::no_plan(),
     split_units: split,
-    whole: ir::shipped_units(),
+    // An app is shipped, whatever it was asked with.
+    whole: ir::shipped_units() || b.target == ir::DEVICE,
     per_file: placed.per_file,
     placed: placed,
     tp_ids: [],
@@ -552,6 +552,17 @@ fn def_index(b: ir::Bundle, name: text) -> integer {
   -1
 }
 
+// Where what the C is built into starts it.
+fn entry(target: integer, anchor: integer, call: text) -> text {
+  if target == ir::PAGE {
+    return cgen_page::entry(anchor, call);
+  }
+  if target == ir::DEVICE {
+    return cgen_device::entry(anchor, call);
+  }
+  "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n"
+}
+
 // The unit of the program in `b` (`emit_program`): the runtime — whole, so the unit compiles
 // alone (`@C169`) — the program's functions and a `main` that calls the program's.  `runtime_text` is `runtime`'s answer.  The debug unit
 // (`emit_program_with_source_lines`) marks each statement with a `#line`: a function without a
@@ -561,8 +572,94 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
   emit_program_placed(b, per_file::empty_placed_state(), runtime_text)
 }
 
+// `OpVarVector` over a keyed collection local registers `"vector"` (`PtVector(65535)`) in
+// `b.types` during bytecode lowering when no earlier vector created it.
+fn reads_keyed_var_node(vars: vector<ir::Variable>, n: ir::Node) -> boolean {
+  match n {
+    NdVar { n: v } => {
+      if v < 0 || v >= len(vars) {
+        return false;
+      }
+      vt = vars[v]!.type_def[0] ?? ir::TyVoid;
+      if vt is TyRefVar {
+        return false;
+      }
+      bt = binds::base(vt);
+      bt is TySorted || bt is TyHash || bt is TyIndex || bt is TyRadix || bt is TyTrie
+    },
+    NdSpan { pos: _, inner } => reads_keyed_var_node(vars, inner),
+    NdCall { def_nr: _, args } => {
+      for a in args { if reads_keyed_var_node(vars, a) { return true; } }
+      false
+    },
+    NdCallRef { var: _, args } => {
+      for a in args { if reads_keyed_var_node(vars, a) { return true; } }
+      false
+    },
+    NdBlock { block } => {
+      for bl in block {
+        for op in bl.operators { if reads_keyed_var_node(vars, op) { return true; } }
+      }
+      false
+    },
+    NdLoop { block } => {
+      for bl in block {
+        for op in bl.operators { if reads_keyed_var_node(vars, op) { return true; } }
+      }
+      false
+    },
+    NdInsert { items } => {
+      for it in items { if reads_keyed_var_node(vars, it) { return true; } }
+      false
+    },
+    NdSet { var: _, inner } => reads_keyed_var_node(vars, inner),
+    NdReturn { inner } => reads_keyed_var_node(vars, inner),
+    NdDrop { inner } => reads_keyed_var_node(vars, inner),
+    NdYield { inner } => reads_keyed_var_node(vars, inner),
+    NdTuplePut { var: _, idx: _, inner } => reads_keyed_var_node(vars, inner),
+    NdIf { cond, t, f } => reads_keyed_var_node(vars, cond) || reads_keyed_var_node(vars, t) || reads_keyed_var_node(vars, f),
+    NdIter { var: _, create, next, init } => reads_keyed_var_node(vars, create) || reads_keyed_var_node(vars, next) || reads_keyed_var_node(vars, init),
+    NdTuple { items } => {
+      for it in items { if reads_keyed_var_node(vars, it) { return true; } }
+      false
+    },
+    NdParallel { arms } => {
+      for arm in arms { if reads_keyed_var_node(vars, arm) { return true; } }
+      false
+    },
+    _ => false,
+  }
+}
+
+fn note_keyed_var_vector_type(b: ir::Bundle) {
+  for t in b.types {
+    if t.name == "vector" {
+      return;
+    }
+  }
+  for def in b.data.definitions {
+    if def.def_type != 1 || cgen_names::is_operator(b, def#index) || len(def.code) == 0 {
+      continue;
+    }
+    if reads_keyed_var_node(def.variables.variables, def.code[0]!) {
+      b.types += [ir::DbType {
+        name: "vector",
+        parts: [ir::PtVector { content: 65535 }],
+        keys: [],
+        complex: true,
+        linked: false,
+        size: 4,
+        align: 4,
+        field_groups: [],
+      }];
+      return;
+    }
+  }
+}
+
 pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, ship: boolean = false) -> Unit {
   cgen_clibs::bind_twins(b);
+  note_keyed_var_vector_type(b);
   mi = cgen_names::main_index(b);
   main = if mi < 0 { null } else { b.data.definitions[mi] };
   if main == null {
@@ -603,9 +700,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
       callable = cgen_unit::per_file_roots(b, st, mi, main.source);
       seed = cgen_link::read_seed();
       seeded = cgen_link::seeded_functions(b, dups, st.per_file, seed);
-      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), max_depth, keep)
+      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b, st, [mi]), type_name_table(b.types), max_depth, keep)
     } else {
-      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b), type_name_table(b.types), max_depth)
+      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b, st, [mi]), type_name_table(b.types), max_depth)
     };
     if a.refused != "" {
       return refuse(a.refused);
@@ -619,24 +716,24 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
       bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
     }
     prog_body = cgen_tidy::tidy_unit("{a.written}{bind}");
-    cgen_wide_ledger::write(b, a.fns, "{RUNTIME_END}{prog_body}");
-    unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_body}";
+    cgen_wide_ledger::write(b, a.fns, "{cgen_tidy::RUNTIME_END}{prog_body}");
+    unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_body}";
     anchor = if load::program_relative(b) { 1 } else { 0 };
-    unit += if b.target == ir::PAGE { cgen_page::entry(anchor, call) } else { "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n" };
-    tidied = cgen_tidy::drop_unnamed_keeping(unit, RUNTIME_END, keep);
-    return Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "" };
+    unit += entry(b.target, anchor, call);
+    tidied = cgen_tidy::drop_unnamed_keeping(unit, cgen_tidy::RUNTIME_END, keep);
+    return Unit { code: if split { cgen_units::into_units_exporting(tidied, cgen_tidy::RUNTIME_END, keep) } else { tidied }, refused: "" };
   }
   decls = "";
   bodies = "";
   empty_function(b, main, decls, bodies);
-  written = "{cgen_clibs::tables(b)}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
+  written = "{cgen_clibs::tables(b, st, [])}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
   prog_empty = cgen_tidy::tidy_unit(written);
-  cgen_wide_ledger::write(b, [mi], "{RUNTIME_END}{prog_empty}");
-  out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_empty}";
+  cgen_wide_ledger::write(b, [mi], "{cgen_tidy::RUNTIME_END}{prog_empty}");
+  out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_empty}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
-  out += if b.target == ir::PAGE { cgen_page::entry(anchor, call) } else { "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n" };
+  out += entry(b.target, anchor, call);
   // The finished program names what it uses: what nothing names is not written.
-  Unit { code: cgen_tidy::drop_unnamed(out, RUNTIME_END), refused: "" }
+  Unit { code: cgen_tidy::drop_unnamed(out, cgen_tidy::RUNTIME_END), refused: "" }
 }
 
 fn expected_subs_for(expected: vector<ExpectedFail>, name: text) -> vector<text> {
@@ -701,6 +798,7 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
 
 pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, tests: vector<integer>, expected: vector<ExpectedFail>) -> Unit {
   cgen_clibs::bind_twins(b);
+  note_keyed_var_vector_type(b);
   split = !ir::shipped_units() && (per_file::c_units_asked() || (st.per_file && per_file::active()));
   dups = cgen_names::duplicate_fn_names(b);
   keep: vector<text> = [];
@@ -709,9 +807,9 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
     callable = [for c in cgen_unit::per_file_roots(b, st, -1, own_src) if !tests.contains(c) { c }];
     seed = cgen_link::read_seed();
     seeded = [for s in cgen_link::seeded_functions(b, dups, st.per_file, seed) if !tests.contains(s) { s }];
-    cgen_unit::emit_per_file(b, st, tests, callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH, keep)
+    cgen_unit::emit_per_file(b, st, tests, callable, seeded, seed, cgen_clibs::tables(b, st, tests), type_name_table(b.types), MAX_CALL_DEPTH, keep)
   } else {
-    cgen_unit::assemble_roots_placed(b, st, split, tests, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH)
+    cgen_unit::assemble_roots_placed(b, st, split, tests, cgen_clibs::tables(b, st, tests), type_name_table(b.types), MAX_CALL_DEPTH)
   };
   if a.refused != "" {
     return refuse(a.refused);
@@ -724,8 +822,8 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
     bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
   }
   prog_tests = cgen_tidy::tidy_unit("{a.written}{bind}");
-  cgen_wide_ledger::write(b, a.fns, "{RUNTIME_END}{prog_tests}");
-  out = "#define LOFT_HALT_RELEASE 1\n{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_tests}";
+  cgen_wide_ledger::write(b, a.fns, "{cgen_tidy::RUNTIME_END}{prog_tests}");
+  out = "#define LOFT_HALT_RELEASE 1\n{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_tests}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
   wrappers = "";
   // The selector in `argv[1]` stands where a program's path stands: taken out before
@@ -753,8 +851,8 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
   }
   main_body += "    if (!failed) loft_leak_report(cx);\n    return failed ? 1 : 0;\n}}\n";
   full = "{out}\n{wrappers}{main_body}";
-  tidied = cgen_tidy::drop_unnamed_keeping(full, RUNTIME_END, keep);
-  Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "" }
+  tidied = cgen_tidy::drop_unnamed_keeping(full, cgen_tidy::RUNTIME_END, keep);
+  Unit { code: if split { cgen_units::into_units_exporting(tidied, cgen_tidy::RUNTIME_END, keep) } else { tidied }, refused: "" }
 }
 
 // One function body's line of the `bodies` layer.
@@ -828,7 +926,7 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
     if len(roots) == 0 {
       return "";
     }
-    a = cgen_unit::assemble_roots(b, roots, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH);
+    a = cgen_unit::assemble_roots(b, roots, cgen_clibs::tables(b, per_file::empty_placed_state(), roots), type_name_table(b.types), MAX_CALL_DEPTH);
     return if a.refused == "" { "{a.tables}\n" } else { "[refused]\tunit\t{a.refused}\n" };
   }
   if name == "writes" {

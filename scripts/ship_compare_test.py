@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""What `scripts/ship_compare.py` calls the same answer, and what its table says."""
+"""What `scripts/ship_compare.py` calls the same answer, and what its table says; what
+`scripts/lil_tools_fetch.py --ship` installs."""
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lil_tools_fetch as fetch  # noqa: E402
 import ship_compare as s  # noqa: E402
 
 RUN = ("run", "bench/x/bench.loft")
@@ -57,6 +60,16 @@ class Table(unittest.TestCase):
     def test_a_chain_that_stopped_has_no_ratio(self):
         self.assertIn("not finished", self.line(self.ROWS[:3], {RUN: "lil_middle failed: x"}))
 
+    def test_a_program_that_answers_otherwise_has_no_ratio(self):
+        line = self.line(self.ROWS, {RUN: "another answer than the Rust loft"})
+        self.assertTrue(line.endswith("| another answer |"), line)
+
+    def test_the_first_error_says_why_it_answers_otherwise(self):
+        out = "  FAIL  /x/a.loft  (parse errors)\n  Error: no such\n name at 1:2\n  Error: more\n"
+        self.assertEqual(s.first_error(out, ""), "Error: no such")
+        self.assertEqual(s.first_error("  FAIL  a.loft::g  —  assertion failed\n", ""), "FAIL a.loft::g — assertion failed")
+        self.assertEqual(s.first_error("  ok  a.loft\n", "Advice: x\n"), "")
+
     def test_a_tool_that_was_not_built_is_told(self):
         text = s.report(self.ROWS[:1], {}, {"lil_elab": "out of memory"}, {}, [])
         self.assertIn("not compared", text)
@@ -92,6 +105,65 @@ class Programs(unittest.TestCase):
         for work, prog in s.programs():
             self.assertIn(work, s.LAST)
             self.assertTrue(os.path.isfile(os.path.join(s.ROOT, prog)), prog)
+
+
+class Installed(unittest.TestCase):
+    """`lil_tools_fetch.py --ship`: which run a tool is taken from, and what replaces what stood there."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.got, self.dest = (os.path.join(self.tmp.name, d) for d in ("got", "dest"))
+
+    def tool(self, body, **about):
+        there = os.path.join(self.got, "lil_vm")
+        os.makedirs(there, exist_ok=True)
+        with open(os.path.join(there, "about.json"), "w", encoding="utf-8") as f:
+            json.dump({"tool": "lil_vm", "commit": "c1", "digest": "d", "cost": "1 s", **about}, f)
+        exe = os.path.join(there, "lil_vm")
+        if body is None:
+            if os.path.exists(exe):
+                os.unlink(exe)
+            return
+        with open(exe, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.chmod(exe, 0o755)
+
+    def test_the_newest_run_of_this_repositorys_branches_is_taken_per_tool(self):
+        def run(nr, at, repo):
+            return {"id": nr, "created_at": at, "head_sha": f"sha{nr}", "head_repository": repo and {"full_name": repo}}
+        runs = [run(1, "2026-01-01", fetch.REPO), run(2, "2026-01-02", fetch.REPO),
+                run(3, "2026-01-03", "someone/loft"), run(4, "2026-01-04", None)]
+        one, two, gone = s.TOOLS[-1], s.TOOLS[-2], s.TOOLS[0]
+        kept = {1: [one, two], 2: [two], 3: [one, two], 4: [one]}
+
+        def api(path):
+            if path.startswith("workflows/"):
+                return {"workflow_runs": runs}
+            nr = int(re.search(r"runs/(\d+)/", path)[1])
+            self.assertIn(nr, (1, 2), "the artifacts of a fork are not even asked for")
+            return {"artifacts": [{"name": f"ship-tool-{t}", "expired": False} for t in kept[nr]] + [{"name": f"ship-tool-{gone}", "expired": True}, {"name": "ship-loft", "expired": False}]}
+        self.assertEqual(fetch._ship_runs(api), {two: (2, "sha2"), one: (1, "sha1")})
+
+    @unittest.skipIf(os.name == "nt", "the stand-in tools are shell scripts")
+    def test_a_tool_replaces_the_one_before_and_a_bad_one_does_not(self):
+        at = os.path.join(self.dest, "lil_vm", "lil_vm")
+        self.tool("#!/bin/sh\n# one\n")
+        self.assertEqual(fetch._install_ship(self.got, "lil_vm", self.dest)["commit"], "c1")
+        self.tool("#!/bin/sh\n# two\n")
+        fetch._install_ship(self.got, "lil_vm", self.dest)
+        for body, about, why in (("#!/bin/sh\nexit 1\n", {}, "does not start"), (None, {}, "no program"),
+                                 (None, {"not built": "cc1: out of memory"}, "out of memory")):
+            self.tool(body, **about)
+            with self.assertRaisesRegex(fetch.Refused, why):
+                fetch._install_ship(self.got, "lil_vm", self.dest)
+            with open(at, encoding="utf-8") as f:
+                self.assertIn("# two", f.read())
+        self.assertEqual(os.listdir(self.dest), ["lil_vm"], "nothing half done is left")
+
+    def test_no_check_looks_where_they_are(self):
+        with open(fetch.scratch.__file__, encoding="utf-8") as f:
+            self.assertNotIn("ship-tools", f.read())
 
 
 if __name__ == "__main__":

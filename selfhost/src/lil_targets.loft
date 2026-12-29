@@ -5,7 +5,7 @@
 // executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 14a):
 // - `--native-wasm [out.wasm]` (a module for a WASI host: `cgen` + `lil_wasm`)
 // - `--html [out.html]` (one page that holds the program: `lil_wasm` + `lil_html`)
-// - `--native-esp [dir]` (Tanmatsu 32-bit ESP-IDF project emitter + optional `idf.py build`)
+// - `--native-esp [dir]` (an ESP-IDF app for the Tanmatsu: `lil_esp`)
 // - `--native-android [out.apk]` (Android NDK `aarch64-linux-android` cross-compile)
 
 use process;
@@ -17,35 +17,14 @@ use lil_shim;
 use lil_app_files;
 use lil_wasm;
 use lil_html;
-
-const ESP_PARTITIONS = "# Name,   Type, SubType, Offset,   Size,   Flags\nnvs,      data, nvs,     0x19000,  16K,\nphy_init, data, phy,     0x1F000,  4K,\napp,      app,  factory, 0x20000,  8128K,\n";
-
-const ESP_SDKCONFIG = "CONFIG_IDF_TARGET=\"esp32p4\"\nCONFIG_BSP_TARGET_TANMATSU=y\nCONFIG_ESP32P4_SELECTS_REV_LESS_V3=y\nCONFIG_ESP32P4_REV_MIN_1=y\nCONFIG_ESPTOOLPY_FLASHMODE_QIO=y\nCONFIG_ESPTOOLPY_FLASHSIZE_16MB=y\nCONFIG_PARTITION_TABLE_CUSTOM=y\nCONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"partitions.csv\"\nCONFIG_SPIRAM=y\nCONFIG_SPIRAM_SPEED_200M=y\nCONFIG_IDF_EXPERIMENTAL_FEATURES=y\nCONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536\nCONFIG_SPIRAM_MEMTEST=n\nCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y\nCONFIG_COMPILER_OPTIMIZATION_PERF=y\nCONFIG_FREERTOS_HZ=1000\nCONFIG_ESP_MAIN_TASK_STACK_SIZE=65536\nCONFIG_ESP_TASK_WDT_INIT=n\nCONFIG_LOG_DEFAULT_LEVEL_WARN=y\nCONFIG_BT_ENABLED=n\n";
+use lil_esp;
+use lil_android;
 
 fn default_target_out(file_name: text, ext: text) -> text {
   d = file_name.dir();
   at = if d == "" { ".loft" } else { "{d}/.loft" };
   _ = mkdir_all(at);
   "{at}/{lil_c_driver::file_stem(file_name)}.{ext}"
-}
-
-fn emit_monolithic_c(
-  std: ir::Bundle,
-  file_name: text,
-  lib_dirs: vector<text>,
-  project_dir: text,
-  no_warnings: boolean,
-  deny_warnings: boolean,
-  rt_dir: text,
-  out_c: text
-) -> integer {
-  placed = per_file::empty_placed_state();
-  rc = 0;
-  b = lil_test_run::compile_for_cli(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed, false, rc);
-  if b == null {
-    return rc;
-  }
-  lil_c_driver::emit_program_c_file(b!, placed, rt_dir, out_c)
 }
 
 // What a wasm module is built from, and how.
@@ -137,6 +116,9 @@ fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>)
   wrong: vector<text> = [];
   fonts = lil_html::fonts(declared.fonts, wrong);
   files = lil_html::embeds(declared.embeds, wrong);
+  // (What the app is signed with is no file of a page either.)
+  signs = lil_app_files::refused_to_sign(if dir == "" { "." } else { dir }, "loft.toml: [[embed]]", [for f in files { lil_app_files::Carried { rel: f.key, path: f.source, why: "" } }]);
+  if signs != "" { wrong += [signs]; }
   if len(wrong) > 0 {
     eprintln(wrong.join("\n"));
     return 1;
@@ -186,108 +168,48 @@ fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>)
   0
 }
 
-// `--native-esp [dir]` (Tanmatsu ESP-IDF project generator).
-pub fn build_native_esp(
-  std: ir::Bundle,
-  file_name: text,
-  esp_dir_arg: text,
-  assets: vector<text>,
-  lib_dirs: vector<text>,
-  project_dir: text,
-  no_warnings: boolean,
-  deny_warnings: boolean,
-  rt_dir: text
-) -> integer {
-  st = lil_c_driver::file_stem(file_name);
-  pdir = lil_test_run::parent_dir(file_name);
-  out_dir = if esp_dir_arg != "" {
-    esp_dir_arg
-  } else if pdir == "" {
-    ".loft/esp-{st}"
-  } else {
-    "{pdir}/.loft/esp-{st}"
+// `--native-esp [dir]`: an app for the Tanmatsu, in an ESP-IDF project of its own.
+pub fn build_native_esp(std: ir::Bundle, q: Ask) -> integer {
+  out = if q.out != "" { q.out } else { default_target_out(q.file_name, "esp") };
+  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.esp.c";
+  sources: vector<text> = [];
+  rc = write_c(std, q, ir::DEVICE, c_file, sources);
+  if rc != 0 {
+    return rc;
+  }
+  c = file(c_file).content() ?? "";
+  _ = delete(c_file);
+  dir = q.file_name.dir();
+  app = lil_esp::App {
+    c: c, shims: lil_c_driver::linked_sources(lil_c_driver::linked(c)), dir: if dir == "" { "." } else { dir },
+    assets: q.assets, ship: q.ship, rt_dir: q.rt_dir
   };
-  _ = mkdir_all("{out_dir}/main");
-  app_c = "{out_dir}/main/loft_app.c";
-  rc_em = emit_monolithic_c(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, app_c);
-  if rc_em != 0 {
-    return rc_em;
+  why = "";
+  packed = lil_esp::write_project(app, out, why);
+  bin = if why == "" { lil_esp::build_project(app, out, why) } else { "" };
+  if why != "" {
+    return told(why);
   }
-  shims = lil_c_driver::linked_sources(lil_c_driver::linked(file(app_c).content() ?? ""));
-  srcs: vector<text> = ["\"loft_app.c\""];
-  for sh in shims {
-    bn = lil_test_run::base_name(sh);
-    bs = read_bytes(sh);
-    if bs != null {
-      _ = write_bytes("{out_dir}/main/{bn}", bs!);
-      srcs += ["\"{bn}\""];
-    }
-  }
-  _ = file("{out_dir}/CMakeLists.txt").write("cmake_minimum_required(VERSION 3.16)\ninclude($ENV{{IDF_PATH}}/tools/cmake/project.cmake)\nproject({st})\n");
-  _ = file("{out_dir}/partitions.csv").write(ESP_PARTITIONS);
-  _ = file("{out_dir}/sdkconfig.defaults").write(ESP_SDKCONFIG);
-  _ = file("{out_dir}/main/idf_component.yml").write("dependencies:\n  badgeteam/badge-bsp: \"=2.0.5\"\n");
-  _ = file("{out_dir}/main/CMakeLists.txt").write("idf_component_register(SRCS {srcs.join(" ")} INCLUDE_DIRS \".\")\n");
-  for as_item in assets {
-    src_a = if pdir == "" { as_item } else { "{pdir}/{as_item}" };
-    if exists(src_a) && is_file(src_a) {
-      _ = mkdir_all("{out_dir}/assets");
-      bs = read_bytes(src_a);
-      if bs != null {
-        _ = write_bytes("{out_dir}/assets/{lil_test_run::base_name(src_a)}", bs!);
-      }
-    }
-  }
-  idf = env_variable("IDF_PATH") ?? "";
-  if idf != "" && exists("{idf}/export.sh") {
-    bcmd: process::Command = "sh -c '. \"$IDF_PATH/export.sh\" >/dev/null 2>&1 && idf.py -C {out_dir} build'";
-    br = bcmd.run(timeout: 600000);
-    if !br.ok {
-      eprintln("loft: --native-esp: `idf.py build` failed in {out_dir}:\n{br.stderr}");
-      return 1;
-    }
-  } else {
-    println("ESP-IDF project written to {out_dir} (set IDF_PATH and run `idf.py build` to produce application.bin)");
-  }
+  println("{bin} ({file(bin).size} bytes, {packed} of them assets)");
   0
 }
 
-// `--native-android [out.so|out.apk]` (Android NDK cross-compile).
-pub fn build_native_android(
-  std: ir::Bundle,
-  file_name: text,
-  android_out_arg: text,
-  ship: boolean,
-  lib_dirs: vector<text>,
-  project_dir: text,
-  no_warnings: boolean,
-  deny_warnings: boolean,
-  rt_dir: text
-) -> integer {
-  ndk = env_variable("ANDROID_NDK_HOME") ?? env_variable("ANDROID_NDK_ROOT") ?? "";
-  if ndk == "" || !exists(ndk) {
-    eprintln("loft: --native-android requires ANDROID_NDK_HOME pointing to an Android NDK installation");
-    return 1;
+// `--native-android [out.apk|out.so]`: an app for Android, or its library alone.
+pub fn build_native_android(std: ir::Bundle, q: Ask) -> integer {
+  why = "";
+  by = lil_android::ready(q.ship, lil_test_run::find_pkg_root(lil_test_run::canonical_path(q.file_name)), why);
+  if why != "" {
+    return told(why);
   }
-  out_so = if android_out_arg != "" { android_out_arg } else { default_target_out(file_name, "android.so") };
-  tmp_c = "{lil_c_driver::default_native_emit_path(file_name)}.android.c";
-  rc_em = emit_monolithic_c(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, tmp_c);
-  if rc_em != 0 {
-    return rc_em;
+  out = if q.out != "" { q.out } else { default_target_out(q.file_name, "apk") };
+  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.android.c";
+  sources: vector<text> = [];
+  rc = write_c(std, q, ir::HOST, c_file, sources);
+  if rc != 0 {
+    return rc;
   }
-  clang_p = "{ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang";
-  if !exists(clang_p) {
-    _ = delete(tmp_c);
-    eprintln("loft: --native-android: NDK clang not found at {clang_p}");
-    return 1;
-  }
-  opt = if ship { "-O3" } else { "-O2" };
-  acmd: process::Command = "{process::path(clang_p)} -shared -fPIC -std=c11 {process::flag(opt)} -w -I{rt_dir} {process::path(tmp_c)} -lm -ldl -o {process::path(out_so)}";
-  r = acmd.run(timeout: 180000);
-  _ = delete(tmp_c);
-  if !r.ok {
-    eprintln("loft: --native-android: {r.stderr}");
-    return 1;
-  }
-  0
+  c = file(c_file).content() ?? "";
+  _ = delete(c_file);
+  lil_android::build(lil_android::App { program: q.file_name, c: c, assets: q.assets, ship: q.ship, rt_dir: q.rt_dir, out: out }, by, why);
+  if why != "" { told(why) } else { 0 }
 }

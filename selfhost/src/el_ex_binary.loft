@@ -217,7 +217,7 @@ pub fn refuse_defaulted_divisor(e: el::El, op: text, l: integer, r: integer, sig
   quotient = if known { "({left} {div} {right})?" } else { "(a {div} b)?" };
   cure = if len(op) == 1 { quotient } else if known { "{left} = {quotient}" } else { "a = {quotient}" };
   who = if known { "`{owner}`" } else { "the divisor" };
-  el::diag_error_coded(e, "default-as-divisor", el::past_node(e, r), "the `?` belongs to {who}, and its default of 0 cannot be a divisor; write `{cure}`");
+  el::diag_past(e, diagnostics::DG_ERROR, "default-as-divisor", el::after_node(e, r), "the `?` belongs to {who}, and its default of 0 cannot be a divisor; write `{cure}`");
   diagnostics::fix_last(e.diags, "give the answer the default — `{cure}`", "0 is the right answer when {who} is missing or 0", "null coalescing · @F2");
 }
 
@@ -457,6 +457,9 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
   if b is TyFunction {
     return el::cl(e, "OpConvBoolFromInt", [subject]);
   }
+  if el_convert::plain_enum(b) {
+    return el::cl(e, "OpConvBoolFromEnum", [subject]);
+  }
   el_convert::convert_admitting(e, vars, subject, b, ir::TyBoolean)
 }
 
@@ -477,6 +480,15 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   vars.dn4_coalesce = e.p.nodes[l] is SAs;
   x = el_ex_assign::expression(e, vars, l);
   vars.dn4_coalesce = outer;
+  // `@FR-G-Assoc`, `@FR-N-Coal` (loft#3248): `(a ?? [1]) ?? [2]` reads as `a ?? ([1] ?? [2])`;
+  // pass 1 leaves a vector literal or comprehension's code as `NdNull`, so mark it `"Vector"`
+  // here to mint the same view holder `__ncc_N` as pass 2.
+  if e.first_pass && el_ir::unspan(x.code) is NdNull && el_types::base(x.tp) is TyVector {
+    ul = el_ex_base::unparen(e, l);
+    if (e.p.nodes[ul] is SVecLit && el_ex_place::vec_lit_len(e, ul) > 0) || e.p.nodes[ul] is SComprehension || match e.p.nodes[ul] { SBin { op: uop } => uop == "+", _ => false } {
+      x = ex(el_ir::v_block([ir::NdNull], x.tp, "Vector"), x.tp);
+    }
+  }
   if x.tp is TyVoid {
     no_left_value(e, l, "??");
     _ = el_ex_assign::expression(e, vars, r);
@@ -489,6 +501,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     _ = el_ex_assign::expression(e, vars, r);
     return ex(x.code, x.tp);
   }
+  warned_diag = -1;
   // loft#2754: a `??` whose left side is an unparenthesised comparison, `&&` or `||` is a test, never null.
   if !e.first_pass && (el_types::base(x.tp) is TyBoolean) && match e.p.nodes[l] { SBin { op: clop } => is_comparison(clop) || clop == "&&" || clop == "and" || clop == "||" || clop == "or", _ => false } {
     // loft#2754: the coalesce of a whole test is warned, since its default never runs.
@@ -497,7 +510,8 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     // loft#2302: only this `??`'s own left operand, a not-null field read, makes the coalesce redundant.
     nn_fld = el_ex_null::not_null_field_name(e, l, x.tp);
     if nn_fld != "" {
-      // loft#1003 — a `??` after a not-null field read is warned as `redundant-coalesce`.
+      warned_diag = len(e.diags.entries);
+      // loft#1003, loft#1593 — a `??` after a not-null field read is warned as `redundant-coalesce`.
       el::diag_warn(e, "redundant-coalesce", e.p.nodes[l].at, "Redundant null coalescing — '{nn_fld}' is 'not null', default is never used");
       from = el::pos_at(e, el::past_node(e, l) - 1);
       to = el::pos_at(e, el::past_node(e, r) - 1);
@@ -637,7 +651,22 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   vars.coalesce_is_bind = is_bind_coalesce;
   vars.coalesce_past = el::past_node(e, r);
-  el_ex_null::coalesce_with(e, vars, x, d)
+  cw = el_ex_null::coalesce_with(e, vars, x, d);
+  if warned_diag >= 0 && warned_diag < len(e.diags.entries) {
+    ncc_v = match el_ir::unspan(cw.code) {
+      NdBlock { block } => if len(block) > 0 && block[0].name == "ncc" && len(block[0].operators) > 0 {
+        match block[0].operators[0]! { NdSet { var: hv } => hv, _ => -1 }
+      } else { -1 },
+      NdIf { t: vt } => match el_ir::unspan(vt) { NdVar { n: bv } => bv, _ => -1 },
+      _ => -1
+    };
+    if ncc_v >= 0 {
+      vars.ncc_warn_var += [ncc_v];
+      vars.ncc_warn_tp += [x.tp];
+      vars.ncc_warn_diag += [warned_diag];
+    }
+  }
+  cw
 }
 
 // `build_null_coalesce_default` for a record subject: the result is the subject's type (its
@@ -683,7 +712,7 @@ fn branch_mints_on_every_arm(e: el::El, n: ir::Node) -> boolean {
 // `?? break` or a `?? panic(…)` has already asked about (the "ncr" block)?  Its default is never
 // run, so the `??` answers the value itself (`@FR-N-Coal`, loft#3248): held in a `__ncc_N` beside
 // its own buffer, the record had two owners.  Anything else keeps the test and the default.
-fn is_never_absent(n: ir::Node) -> boolean {
+pub fn is_never_absent(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdBlock { block } => block[0].name == "ncr" || block[0].name == "Object" || block[0].name == "EnumUnitLit",
     _ => false
@@ -715,6 +744,8 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdNull => true,
     NdEnum { ord: _, tp: _ } => true,
+    // `null` at a record's place is the sentinel's call (`f() ?? null`).
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel" || owned_subject(e, n),
     NdBlock { block } => {
       bn = block[0].name;
       if bn == "Object" || bn == "EnumUnitLit" || bn == "join-arm-owner" {
@@ -728,6 +759,14 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
           }
         }
         return len(ds) > 0;
+      }
+      // loft#3295 — a checked call (`b()!`): its holder has the call's own store.  A check of a name
+      // (`p!`) binds no holder, and borrows.
+      if bn == "ncr" && len(block[0].operators) > 0 {
+        return match el_ir::unspan(block[0].operators[0]!) {
+          NdSet { inner } => every_tail_is_an_owned_call(e, inner),
+          _ => false
+        };
       }
       owned_subject(e, n)
     },
@@ -785,7 +824,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // (loft#1013, and loft#1506 for an owned record subject the join views).
   // (An operator's read — `k[6]`'s `OpGetVector` — is a view of a record some store holds,
   // not a call answering one.)
-  dbuf = match el_ir::unspan(d.code) { NdCall { def_nr: dc, args } => if starts_with(el::def(e, dc).name, "Op") || el_ex_call::fresh_native_call(e, d.code) { -2 } else { hidden_ref_arg(vars, args) }, _ => -2 };
+  dbuf = match el_ir::unspan(d.code) { NdCall { def_nr: dc, args } => if starts_with(el::def(e, dc).name, "Op") || el_ex_call::fresh_native_call(e, d.code) || el_types::type_var(e, el_types::without_deps(lhs)) >= 0 { -2 } else { hidden_ref_arg(vars, args) }, _ => -2 };
   // A default that is itself a `??` chain ending in a call (`a ?? b ?? make()`) owns that arm
   // as a view of the chain (`own_joined_call_arms`) — not carried.
   if !e.first_pass && chain_ends_in_call(vars, d.code) {

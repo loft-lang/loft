@@ -78,6 +78,10 @@ def lib_dirs(text, path=None):
                         if os.path.exists(sc):
                             cand = sc
                     out.append(cand)
+    if path and "/attic/" in path.replace("\\", "/"):
+        repo_lib = os.path.normpath(os.path.join(root, "lib"))
+        if repo_lib not in out and os.path.isdir(repo_lib):
+            out.append(repo_lib)
     return out
 
 

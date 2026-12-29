@@ -174,7 +174,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       ls += [scope_witness::release_witness(s, w, scope_free_vars::unless_moved(s, b, delivered, w, scope_drops::witness_hook(s, b, f, v, w)))];
       continue;
     }
-    if scope_fn::name(f, v).contains("hash_scratch") {
+    if scope_fn::fn_label(f, v).contains("hash_scratch") {
       if scratch_first {
         scratches += [ir::NdCall { def_nr: scope_fn::def_nr(b, "OpFreeScratch"), args: [ir::NdVar { n: v }] }];
       } else {
@@ -639,13 +639,13 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   // the arm says which closure leaves (`answer_settles_records`), the arm released the others.
   if keep_holder && ret_var >= 0 && !scope_arm_release::answer_settles_records(f, s.def_code, ret_var) && ret_var != v && scope_fn::has(s.closure_keep.holders, ret_var) && env_variable("LOFT_NO_HAND_BACK_NAME") == null {
     for r in local_records {
-      if scope_capture_adoption::arm_value_delivers_record(ir::NdVar { n: ret_var }, r, f, s.def_code) {
+      if scope_capture_adoption::arm_value_delivers_record(b, ir::NdVar { n: ret_var }, r, f, s.def_code) {
         arm_released = false;
       }
     }
   }
   for r in local_records {
-    if !scope_fn::has(s.arm_released_records, r) {
+    if !scope_fn::has(s.arm_released_records, r) || scope_arm_release::name_outlives_arm_release(s, f, v, r) {
       arm_released = false;
     }
   }
@@ -892,6 +892,15 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
         ret_backs = true;
       } else {
         only_ret_backs = false;
+      }
+    }
+    // A returned vector local bound to a `??` views the subject's temp, and holds the default's
+    // store on the path that took it (`join_owners`).
+    if !scope_fn::is_argument(f, src) && scope_fn::base(scope_fn::tp(f, src)) is TyVector {
+      for held in scope_fn::deps(f, src) {
+        if scope_fn::has(scope_fn::join_owners(f, held), v) {
+          backs_return_source = true;
+        }
       }
     }
   }
@@ -1549,8 +1558,20 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   if env_variable("LOFT_NO_CAPTURED_RECORD_STAND_DOWN") != null || len(ls) == 0 {
     return;
   }
-  every_set: vector<FnRefCapSet> = [];
-  collect_fnref_sets(s, s.def_code, every_set);
+  if !s.fn_captures_read {
+    s.fn_captures_read = true;
+    all_sets: vector<FnRefCapSet> = [];
+    collect_fnref_sets(s, s.def_code, all_sets);
+    for fs in all_sets {
+      s.fn_captures += [fs.big, fs.off, fs.h];
+    }
+  }
+  if len(s.fn_captures) == 0 {
+    return;
+  }
+  every_set: vector<FnRefCapSet> = [for k in 0..len(s.fn_captures) / 3 {
+    FnRefCapSet { big: s.fn_captures[k * 3]!, off: s.fn_captures[k * 3 + 1]!, h: s.fn_captures[k * 3 + 2]! }
+  }];
   // A capture its record borrows is the frame's to release, so no name stands down for it
   // (`branch_shared_captures`).
   sets = [for fs in every_set if !borrowed_capture(s, f, fs) { fs }];

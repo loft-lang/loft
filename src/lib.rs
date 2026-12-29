@@ -559,6 +559,7 @@ mod stack;
 pub mod store_guard;
 pub mod timeout;
 pub mod triggers;
+mod upgrade_names;
 pub mod verify_self;
 pub mod vp_census;
 pub mod walks;

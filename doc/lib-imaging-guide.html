@@ -77,7 +77,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(loaded, <span class="st">"map.png should decode"</span>);
   img = loaded ?? <span class="en">Image</span> { };</code></pre>
 <pre><code>  first = img.data[<span class="nm">0</span>];
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first, <span class="st">"the first pixel is in range"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first != <span class="kw">null</span>, <span class="st">"the first pixel is in range"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first.r &gt;= <span class="nm">0</span> &amp;&amp; first.r &lt;= <span class="nm">255</span>, <span class="st">"red is a byte: {first.r}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first.a == <span class="nm">255</span>, <span class="st">"a PNG without alpha arrives opaque, not invisible"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first.<span class="fn-call">value</span>() == first.r * <span class="nm">0x10000</span> + first.g * <span class="nm">0x100</span> + first.b,
@@ -121,7 +121,7 @@
 <pre><code>  img.data[i] = imaging::Pixel { r: 0, g: 0, b: 0 };   // yes
   img.data[i].r = 0;                                    // not a thing
 </code></pre>
-<p>And <code>limit(0, 255)</code> is a RANGE, not a clamp. A channel built from a value that may not fit — <code>bright.r * 2</code> can reach 510 — is REFUSED at compile time (<code>cannot implicitly narrow integer to integer(0, 255)</code>), so you say what an unfitting value becomes. <code>?? 255</code> is the saturating brighten: a value that fits is kept, one that does not becomes 255. (<code>min(…, 255)</code> is not accepted as that proof; the fallback is the spelling the compiler reads.)</p>
+<p>And <code>limit(0, 255)</code> is a RANGE, not a clamp. A channel built from a value that may not fit — <code>bright.r * 2</code> can reach 510 — is REFUSED at compile time (<code>cannot implicitly narrow integer (here 0..=510) to integer limit(0, 255)</code>), so you say what an unfitting value becomes. <code>?? 255</code> is the saturating brighten: a value that fits is kept, one that does not becomes 255. (<code>min(…, 255)</code> is not accepted as that proof; the fallback is the spelling the compiler reads.)</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">the_surprise</span>() {
   bright = imaging::<span class="en">Pixel</span> { r: <span class="nm">200</span>, g: <span class="nm">100</span>, b: <span class="nm">50</span> };</code></pre>
 <p>Doubling, saying what an out-of-range channel becomes: 400 does not fit and becomes 255; 200 and 100 fit and are kept.</p>

@@ -1,0 +1,192 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F6 — Expression elaboration, part: a list written while something it calls may write the same
+// list under another name (`@FR-E-Asgn-Compound`): whether a call may, and the values taken
+// ahead of the first element made.
+use el_ex_base::*;
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_ex_call;
+use el_ex_walk;
+
+// `closure_may_reach`: may a function value called here reach what the local `root` holds?  A
+// closure of this function that captured it does, or one that captured what `root` views; the
+// caller of a parameter may have captured its argument (`param`).  Asked for a WRITE, `param` is
+// false: keeping the old value there copies the whole vector on every `items += [f(x)]`.
+pub fn value_reaches(vars: el_vars::Vars, root: integer, param: boolean) -> boolean {
+  if root < 0 {
+    return false;
+  }
+  if vars.captured.contains(root) || (param && vars.vars[root].argument) {
+    return true;
+  }
+  for d in el_types::deps(el_vars::tp(vars, root)) {
+    if d >= 0 && d < len(vars.vars) && !starts_with(el_vars::label(vars, d), "__") {
+      return true;
+    }
+  }
+  false
+}
+
+// `Value::base_var`: the local a chain of calls starts from, through each first argument; -1
+// where it starts from anything else.
+fn base_var(n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v,
+    NdCall { args } => if len(args) > 0 { base_var(args[0]) } else { -1 },
+    _ => -1
+  }
+}
+
+// `written_by_another_name` (`@FR-E-Asgn-Compound`): may a call in `parts` change the list of
+// `inner` that `root` leads to through a name this function does not see — the caller's closure
+// behind a function value, or another argument that holds the same list?  An element made in its
+// place before such a call is written where the list no longer is.  Only a list the caller can
+// reach has another name, and only an element that is a record of its own is made first: a
+// number or a text is evaluated before it is pushed.
+pub fn written_by_another_name(e: el::El, vars: el_vars::Vars, root: integer, inner: ir::TypeT, parts: vector<ir::Node>) -> boolean {
+  if e.first_pass || el_ex_call::scalar(el_types::base(inner)) || el_types::base(inner) is TyText || !value_reaches(vars, root, param: true) {
+    return false;
+  }
+  goals: vector<ir::TypeT> = [ir::TyVector { inner: inner, dep: [] }, inner];
+  for p in parts {
+    if call_may_name(e, vars, root, goals, p) {
+      return true;
+    }
+  }
+  false
+}
+
+fn call_may_name(e: el::El, vars: el_vars::Vars, root: integer, goals: vector<ir::TypeT>, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCallRef => return true,
+    NdCall { def_nr, args } => {
+      d = el::def(e, def_nr);
+      if !starts_with(d.name, "Op") && d.purity != 1 {
+        for a in args {
+          if a#index >= len(d.attributes) {
+            break;
+          }
+          p = d.attributes[a#index]!;
+          if p.value_const || p.hidden {
+            continue;
+          }
+          pt = p.typedef[0] ?? ir::TyVoid;
+          if el_types::base(pt) is TyFunction {
+            return true;
+          }
+          bv = base_var(a);
+          if (bv < 0 || bv == root || value_reaches(vars, bv, param: true)) && el_ex_walk::type_may_hold(e, pt, goals) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if call_may_name(e, vars, root, goals, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does `n` call a function of the program or a function value, or read the local `root`?
+fn waits(e: el::El, root: integer, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCallRef => return true,
+    NdVar { n: v } => return v == root,
+    NdCall { def_nr } => if !starts_with(el::def(e, def_nr).name, "Op") { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if waits(e, root, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `op` a step that makes room for, makes or closes an element of the list itself?
+fn frame_step(e: el::El, op: ir::Node) -> boolean {
+  match el_ir::unspan(op) {
+    NdSet { inner } => calls(e, el_ir::unspan(inner), "OpNewRecord"),
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpFinishRecord" || el::def(e, def_nr).name == "OpPreAllocVector",
+    _ => false
+  }
+}
+
+// `staging_takes_every_call` and `stage_append_fields`: the steps `ops` of an append with every
+// scalar and text value that is no constant taken into a work reference ahead of the first
+// element, in source order (`@FR-E-Left`).  Null where that leaves a call, or a read of `root`, among the
+// elements — a record or a list value makes one: such a list is built apart.
+pub fn stage_values(e: el::El, vars: el_vars::Vars, root: integer, elm: integer, ops: vector<ir::Node>) -> vector<ir::Node>? {
+  for op in ops {
+    if frame_step(e, op) {
+      continue;
+    }
+    match el_ir::unspan(op) {
+      NdCall { def_nr, args } => {
+        d = el::def(e, def_nr);
+        if !starts_with(d.name, "Op") {
+          return null;
+        }
+        for a in args {
+          if waits(e, root, a) && (el_ir::reads_var(a, elm) || !staged_param(d, a#index)) {
+            return null;
+          }
+        }
+      },
+      _ => if waits(e, root, op) { return null; }
+    }
+  }
+  head: vector<ir::Node> = [];
+  out: vector<ir::Node> = [];
+  for op in ops {
+    nop = op;
+    if !frame_step(e, op) {
+      match el_ir::unspan(op) {
+        NdCall { def_nr, args } => {
+          d = el::def(e, def_nr);
+          nargs: vector<ir::Node> = [];
+          for a in args {
+            if staged_param(d, a#index) && !el_ir::reads_var(a, elm) && !constant(a) {
+              pt = d.attributes[a#index]!.typedef[0] ?? ir::TyVoid;
+              tmp = el_vars::work_ref(vars, pt);
+              el_vars::set_var_type(vars, tmp, pt);
+              head += [el_ir::v_set(tmp, a)];
+              nargs += [ir::NdVar { n: tmp }];
+            } else {
+              nargs += [a];
+            }
+          }
+          nop = ir::NdCall { def_nr: def_nr, args: nargs };
+        },
+        _ => {}
+      }
+    }
+    out += [nop];
+  }
+  head + out
+}
+
+// Is parameter `nr` of the operator `d` a number or a text the program gives it?
+fn staged_param(d: ir::Definition, nr: integer) -> boolean {
+  if nr >= len(d.attributes) || d.attributes[nr]!.constant {
+    return false;
+  }
+  pt = d.attributes[nr]!.typedef[0] ?? ir::TyVoid;
+  el_ex_call::scalar(el_types::base(pt)) || el_types::base(pt) is TyText
+}
+
+fn constant(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdInt | NdLong | NdFloat | NdSingle | NdBoolean | NdText | NdNull | NdEnum => true,
+    _ => false
+  }
+}

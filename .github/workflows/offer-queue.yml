@@ -1,0 +1,265 @@
+name: Queue of the offers
+
+# Checks what agents offer (`scripts/integration.py offer`) before it is joined, all waiting offers
+# in one batch: LOFT_IN_LOFT_WORKFLOW.md § What the queue does.  `scripts/offer_queue.py` says how a
+# batch is chosen and who is refused; `integration.py offers` reads the answers.
+#
+# Started by a push to `offer-queue`, which `offer` makes, or by an offer that is the tip of a cloud
+# session's own branch.  One batch at a time: of the runs that wait GitHub keeps the newest, and a
+# run collects its batch when it starts.
+#
+# At most 6 machines at once: each stage waits for the one before it, and none takes more.
+# It gives way to a run of a pull request and of `integration`: it then ends as `cancelled`, without
+# a machine, and the end of those runs starts it again: `tools-build.yml` by its last job, the
+# others by `workflow_run`, which works once `main` has this file.
+
+on:
+  push:
+    branches: ['offer-queue', 'cloud*', 'claude/**']
+  workflow_run:
+    workflows: ['CI', 'Loft in loft (defined test corpus)', 'Tools (loft and its check tools, for Linux)']
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A push that is no offer has a group of its own, so it takes no waiting run's place.
+  group: >-
+    ${{ (github.event_name != 'push' || github.ref == 'refs/heads/offer-queue'
+    || startsWith(github.event.head_commit.message, 'Offer ')) && 'offer-queue' || format('no-offer-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+env:
+  PYTHONUTF8: '1'
+  GIT_AUTHOR_NAME: loft queue
+  GIT_AUTHOR_EMAIL: queue@loft.invalid
+  GIT_COMMITTER_NAME: loft queue
+  GIT_COMMITTER_EMAIL: queue@loft.invalid
+
+jobs:
+  start:
+    # @windows-exempt: decides whether the Linux queue runs
+    name: collect the batch
+    # Nothing from a fork enters: these events are of this repository's own branches.
+    if: >-
+      github.repository == 'loft-lang/loft' && (github.event_name != 'push'
+      || github.ref == 'refs/heads/offer-queue' || startsWith(github.event.head_commit.message, 'Offer '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      go: ${{ steps.batch.outputs.go }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Does another run go first
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 scripts/offer_queue.py gate; then exit 0; fi
+          gh run cancel "${{ github.run_id }}" -R "${{ github.repository }}"
+          sleep 300   # the cancel ends this job; without it the queue would go on
+          exit 1
+      - name: Merge what waits, oldest first
+        id: batch
+        run: |
+          git clone -q https://github.com/loft-lang/loft-suite.git loft-suite
+          python3 scripts/offer_queue.py batch --out batch | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: batch
+          path: batch
+          retention-days: 3
+
+  first:
+    name: batch
+    needs: start
+    if: needs.start.outputs.go == 'yes'
+    uses: ./.github/workflows/offer-batch.yml
+    with:
+      batch: batch
+
+  sort:
+    # @windows-exempt: reads what the Linux jobs found
+    name: read the batch
+    needs: [start, first]
+    if: ${{ !cancelled() && needs.start.outputs.go == 'yes' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      red: ${{ steps.sort.outputs.red }}
+      alone: ${{ steps.sort.outputs.alone }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: batch
+          path: batch
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: batch-found-*
+          merge-multiple: true
+          path: batch/first
+      - id: sort
+        run: python3 scripts/offer_queue.py sort batch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sorted
+          path: batch
+          retention-days: 3
+
+  alone:
+    # @windows-exempt: the check tools are Linux builds
+    name: alone, ${{ matrix.offer.name }}
+    needs: sort
+    if: needs.sort.outputs.red == 'yes'
+    runs-on: ubuntu-24.04
+    # An offer that changes every tool builds four of them here.  One that does not end is not
+    # refused: it stays waiting, and is told so.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        offer: ${{ fromJSON(needs.sort.outputs.alone) }}
+    env:
+      CI: ''
+      LOFT_SUITE_DIR: loft-suite
+      # Two builds of the generator do not fit in the memory of one runner.
+      LOFT_LIL_BUILD_JOBS: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: queue
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sorted
+          path: sorted
+      - name: Merge it alone
+        env:
+          OFFER: ${{ matrix.offer.name }}
+        run: |
+          git clone -q https://github.com/loft-lang/loft-suite.git "$RUNNER_TEMP/suite"
+          python3 queue/scripts/offer_queue.py batch --out batch --suite "$RUNNER_TEMP/suite" --only "$OFFER"
+          mv sorted/programs.txt "$RUNNER_TEMP/" && rm -r sorted
+          python3 queue/scripts/offer_queue.py take batch
+          rm -rf "$RUNNER_TEMP/suite"
+      - name: Build loft
+        id: loft
+        continue-on-error: true
+        uses: ./queue/.github/actions/build-loft
+        with:
+          get: 'yes'
+      - name: Say that it does not build
+        if: steps.loft.outcome != 'success'
+        run: python3 queue/scripts/offer_queue.py run --out found/${{ matrix.offer.nr }}.json -- sh -c 'echo "loft does not build"; exit 1'
+      # Without a program that failed a tool did not build: then one program shows whose it is.
+      - name: The programs that failed
+        if: steps.loft.outcome == 'success'
+        run: |
+          [ -s "$RUNNER_TEMP/programs.txt" ] || echo tests/scripts/01-integers.loft > "$RUNNER_TEMP/programs.txt"
+          python3 queue/scripts/offer_queue.py run --out found/${{ matrix.offer.nr }}.json --programs "$RUNNER_TEMP/programs.txt" -- \
+            python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --budget 5400
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alone-${{ matrix.offer.nr }}
+          path: found
+          retention-days: 3
+
+  blame:
+    # @windows-exempt: reads what the Linux jobs found
+    name: who is refused
+    needs: [sort, alone]
+    if: ${{ !cancelled() && needs.sort.outputs.red == 'yes' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      again: ${{ steps.blame.outputs.again }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: sorted
+          path: batch
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: alone-*
+          merge-multiple: true
+          path: batch/alone
+      - id: blame
+        run: python3 scripts/offer_queue.py blame batch
+      - name: Merge the others without them
+        if: steps.blame.outputs.again == 'yes'
+        run: |
+          git clone -q https://github.com/loft-lang/loft-suite.git loft-suite
+          mapfile -t names < <(python3 -c 'import json; print("\n".join(json.load(open("batch/blame.json"))["rest"]))')
+          python3 scripts/offer_queue.py batch --out batch/again --only "${names[@]}"
+      - uses: actions/upload-artifact@v4
+        if: steps.blame.outputs.again == 'yes'
+        with:
+          name: again
+          path: batch/again
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blamed
+          path: batch
+          retention-days: 3
+
+  rest:
+    name: without them
+    needs: blame
+    if: ${{ !cancelled() && needs.blame.outputs.again == 'yes' }}
+    uses: ./.github/workflows/offer-batch.yml
+    with:
+      batch: again
+
+  answer:
+    # @windows-exempt: writes the answers
+    name: answer the offers
+    needs: [start, first, sort, alone, blame, rest]
+    # A batch that stopped half-way is answered too: what it did not reach stays waiting.
+    if: ${{ always() && needs.start.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: batch
+          path: batch
+      - uses: actions/download-artifact@v4
+        if: needs.sort.result == 'success'
+        with:
+          name: sorted
+          path: batch
+      - uses: actions/download-artifact@v4
+        if: needs.blame.result == 'success'
+        with:
+          name: blamed
+          path: batch
+      - uses: actions/download-artifact@v4
+        if: needs.blame.outputs.again == 'yes'
+        with:
+          pattern: again-found-*
+          merge-multiple: true
+          path: batch/rest
+      - name: Write the answers
+        run: >-
+          python3 scripts/offer_queue.py answer batch
+          --run-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"

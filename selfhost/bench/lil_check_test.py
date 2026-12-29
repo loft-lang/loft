@@ -24,31 +24,25 @@ class SlowPrograms(unittest.TestCase):
 
     def test_the_list_only_shrinks(self):
         """No program may join: one that is slow is a defect of the front end to cure."""
-        self.assertLessEqual(set(lil_check.SLOW_PROGRAMS),
-                             {"selfhost/tests/lifetime_report_test.loft", "selfhost/tests/op_names_test.loft",
-                              "selfhost/tests/load_test.loft"})
-        for n, why in lil_check.SLOW_PROGRAMS.items():
-            self.assertTrue(os.path.isfile(os.path.join(lil_check.ROOT, n)), f"{n}: gone, take it off the list")
-            with open(os.path.join(lil_check.ROOT, "tests", "selfhost.rs"), encoding="utf-8") as fh:
-                self.assertIn(f'"{os.path.basename(n)}"', fh.read(), f"{n}: Rust does not run it either")
-            self.assertRegex(why, r"\d+ s\b", f"{n}: names no measured time")
+        self.assertEqual(set(lil_check.SLOW_PROGRAMS), set())
 
     def test_what_is_left_out_is_said(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            kept = lil_check.leave_out_slow(["a.loft", *lil_check.SLOW_PROGRAMS])
-        self.assertEqual(kept, ["a.loft"])
-        for n in lil_check.SLOW_PROGRAMS:
-            self.assertIn(f"NOT CHECKED\t{n}\t", out.getvalue())
+        with mock.patch.dict(lil_check.SLOW_PROGRAMS, {"slow.loft": "400 s"}, clear=True):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                kept = lil_check.leave_out_slow(["a.loft", "slow.loft"])
+            self.assertEqual(kept, ["a.loft"])
+            self.assertIn("NOT CHECKED\tslow.loft\t", out.getvalue())
 
     def test_the_parts_of_a_changed_run_are_the_whole_of_it(self):
-        names = [f"tests/scripts/{i}-a.loft" for i in range(200)] + list(lil_check.SLOW_PROGRAMS)
-        with contextlib.redirect_stdout(io.StringIO()):
-            whole = lil_check.changed_part(names, None)
-            parts = [lil_check.changed_part(names, (k, 4)) for k in range(4)]
-        self.assertEqual(len(whole), 200)
-        self.assertTrue(all(parts))
-        self.assertEqual(sorted(n for p in parts for n in p), sorted(whole))
+        with mock.patch.dict(lil_check.SLOW_PROGRAMS, {"slow.loft": "400 s"}, clear=True):
+            names = [f"tests/scripts/{i}-a.loft" for i in range(200)] + ["slow.loft"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                whole = lil_check.changed_part(names, None)
+                parts = [lil_check.changed_part(names, (k, 4)) for k in range(4)]
+            self.assertEqual(len(whole), 200)
+            self.assertTrue(all(parts))
+            self.assertEqual(sorted(n for p in parts for n in p), sorted(whole))
 
     def test_no_shard_of_four_has_three_long_programs(self):
         names = lil_check.LONG_PROGRAMS + [f"tests/scripts/{i}-a.loft" for i in range(200)]

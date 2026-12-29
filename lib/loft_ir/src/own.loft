@@ -147,8 +147,7 @@ pub fn label_of(x: ir::Variable) -> text {
 
 // `Function::label(v)`: variable `v`'s label, empty out of range.
 pub fn var_label(f: ir::Function, v: integer) -> text {
-  x = f.variables[v];
-  if x == null { "" } else { label_of(x!) }
+  if f.variables[v] != null && f.variables[v]!.made { f.variables[v]!.name } else { "" }
 }
 
 // `@FR-B-Name` — `Attribute::label`: a parameter's name when the compiler made it (a
@@ -180,6 +179,35 @@ pub struct Ops {
   pub get_dbref: integer,
   pub null_text: integer,
   pub projections: vector<integer>,
+  // The answers kept from one question to the next (`share`): the function whose body may change
+  // meanwhile, and each function answered with its class.
+  pub shared: boolean,
+  pub changing: integer,
+  pub kept_d: vector<integer>,
+  pub kept_own: vector<Own>,
+}
+
+// From here until `unshare`, what a function returns is worked out once and kept: the caller
+// changes no body but `changing`'s own.  An answer that read `changing`, or that stands on a cycle
+// of calls (it depends on where the question entered the cycle), is worked out again each time.
+pub fn share(ops: Ops, changing: integer) {
+  ops.shared = true;
+  ops.changing = changing;
+  ops.kept_d.clear();
+  ops.kept_own.clear();
+}
+
+// `ops_of`, its answers shared over one function's whole scan.
+pub fn shared_ops(b: ir::Bundle, changing: integer) -> Ops {
+  ops = ops_of(b);
+  share(ops, changing);
+  ops
+}
+
+pub fn unshare(ops: Ops) {
+  ops.shared = false;
+  ops.kept_d.clear();
+  ops.kept_own.clear();
 }
 
 // The ops that answer a view into their argument's store: what one of them answers is BORROWED,
@@ -207,6 +235,10 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     get_dbref: def_nr(b, "OpGetDbRef"),
     null_text: def_nr(b, "OpConvTextFromNull"),
     projections: projection_ops(b),
+    shared: false,
+    changing: -1,
+    kept_d: [],
+    kept_own: [],
   }
 }
 
@@ -1264,6 +1296,46 @@ pub fn view_root_slots(b: ir::Bundle, arg: ir::Node, out: vector<integer>) -> bo
   view_roots(b, arg, out, false)
 }
 
+// The value `n` gives variable `v`, where it is `v`'s assignment.
+fn set_value(n: ir::Node, v: integer) -> ir::Node? {
+  match n {
+    NdSpan { pos: _, inner } => set_value(inner, v),
+    NdSet { var, inner } => if v >= 0 && var == v { inner } else { null },
+    _ => null
+  }
+}
+
+// The value `f()!` checks and answers, `{ w = f(); if absent(w) { … }; w }`, where its block hands
+// it on instead of owning it (`hand_over_discharged`, loft#3252): as an arm it is `f()`.  Null for
+// a block that answers a variable or a store it keeps, and for a record: only a keyed collection is
+// handed on, the temp of a record's `!` still owns it.
+pub fn discharged_value(n: ir::Node) -> ir::Node? {
+  match n {
+    NdSpan { pos: _, inner } => discharged_value(inner),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if block[0].name != "ncr" || len(ops) == 0 || !binds::is_keyed(block[0].result[0] ?? ir::TyVoid) {
+        return null;
+      }
+      tail = var_of(ops[len(ops) - 1]!) ?? -1;
+      held: vector<integer> = [];
+      depend(block[0].result[0] ?? ir::TyVoid, held);
+      if has(held, tail) {
+        return null;
+      }
+      // (An argument of the call lifted out of it stands before the assignment.)
+      for op in ops {
+        val = set_value(op, tail);
+        if val != null && !is_null_node(val!) {
+          return val;
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
 // `view_root_slots` for a CALL ARGUMENT, read after the
 // call: a join arm's owning call has put its value in its frame buffer by then, and an
 // argument's block or insert has run, so its last operator names its value.
@@ -1362,22 +1434,29 @@ fn visible_index(d: ir::Definition, callee_base: integer) -> integer {
   r
 }
 
+// The argument (its position) a call gives the callee's parameter `callee_base`; -1 where the
+// caller passes none a witness could name.
+fn lent_arg(b: ir::Bundle, callee_d: integer, callee_base: integer, caller_args: vector<ir::Node>) -> integer {
+  def = b.data.definitions[callee_d]!;
+  if callee_base == MAX || callee_base >= len(def.attributes) {
+    return -1;
+  }
+  at = def.attributes[callee_base]!;
+  if at.hidden && !is_synth_buffer(attr_label(at)) {
+    return -1;
+  }
+  i = visible_index(def, callee_base);
+  if i >= len(caller_args) { -1 } else { i }
+}
+
 // `Err(arg)` of `structural_arg_base`: the argument is a call only the oracle can root.
 const ARG_IS_CALL = -2;
 
 // A base, MAX for none, or ARG_IS_CALL for
 // the `Err(arg)` whose argument sits at `visible_index`.
 fn structural_arg_base(b: ir::Bundle, callee_d: integer, callee_base: integer, caller_args: vector<ir::Node>) -> integer {
-  def = b.data.definitions[callee_d]!;
-  if callee_base == MAX || callee_base >= len(def.attributes) {
-    return MAX;
-  }
-  at = def.attributes[callee_base]!;
-  if at.hidden && !is_synth_buffer(attr_label(at)) {
-    return MAX;
-  }
-  i = visible_index(def, callee_base);
-  if i >= len(caller_args) {
+  i = lent_arg(b, callee_d, callee_base, caller_args);
+  if i < 0 {
     return MAX;
   }
   roots: vector<integer> = [];
@@ -1467,11 +1546,27 @@ pub struct St {
   // `frames`: the function and the class its self call answers.
   pub frame_d: vector<integer>,
   pub frame_own: vector<Own>,
+  // Where the answers are shared: how often an answer depended on the question it was part of, the
+  // functions whose answer did, and the answers that did not, to be kept.
+  pub leans: integer,
+  pub leaning: vector<integer>,
+  pub fresh_d: vector<integer>,
+  pub fresh_own: vector<Own>,
 }
 
 // A classifier with nothing memoised.
 pub fn new_state(ops: Ops) -> St {
-  St { ops: ops, memo_d: [], memo_own: [], visiting: [], visiting_vars: [], frame_d: [], frame_own: [] }
+  St { ops: ops, memo_d: [], memo_own: [], visiting: [], visiting_vars: [], frame_d: [], frame_own: [], leans: 0, leaning: [], fresh_d: [], fresh_own: [] }
+}
+
+// The answers this classifier worked out go to the next one, where they are shared.
+fn keep_fresh(ops: Ops, st: St) {
+  if ops.shared {
+    for d in st.fresh_d {
+      ops.kept_d += [d];
+      ops.kept_own += [st.fresh_own[d#index]!];
+    }
+  }
 }
 
 fn memo_get(st: St, d: integer) -> Own? {
@@ -1522,15 +1617,14 @@ pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
         || (nm.starts_with("t_") && (nm.ends_with("_#drop") || nm.ends_with("_OpDropAll")))
         || nm == "n_set_store_lock"
     }
-    NdIf { cond: _, t, f } => ((bare(f) is NdNull) && is_release_statement(b, t)) || ((bare(t) is NdNull) && is_release_statement(b, f)),
+    NdIf { cond: _, t, f } => (bare_null(f) && is_release_statement(b, t)) || (bare_null(t) && is_release_statement(b, f)),
     NdInsert { items } => {
       any_rel = false;
       for it in items {
         if is_release_statement(b, it) {
           any_rel = true;
         } else {
-          u = bare(it);
-          if !((u is NdSet) || (u is NdLine)) {
+          if !bare_set(it) && !bare_line(it) {
             return false;
           }
         }
@@ -1674,10 +1768,43 @@ fn class_of(a: Answer) -> Own {
 
 // The class of what function `d_nr` returns, memoised.
 fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
+  if !st.ops.shared {
+    m = memo_get(st, d_nr);
+    if m != null {
+      return m;
+    }
+    return worked_out(b, st, d_nr);
+  }
+  for x in st.ops.kept_d {
+    if x == d_nr {
+      return st.ops.kept_own[x#index]!;
+    }
+  }
   m = memo_get(st, d_nr);
   if m != null {
+    if has(st.leaning, d_nr) {
+      st.leans += 1;
+    }
     return m;
   }
+  before = st.leans;
+  if d_nr == st.ops.changing {
+    st.leans += 1;
+  }
+  class = worked_out(b, st, d_nr);
+  if has(st.visiting, d_nr) {
+    return class;
+  }
+  if st.leans != before {
+    st.leaning += [d_nr];
+  } else {
+    st.fresh_d += [d_nr];
+    st.fresh_own += [class];
+  }
+  class
+}
+
+fn worked_out(b: ir::Bundle, st: St, d_nr: integer) -> Own {
   def = b.data.definitions[d_nr]!;
   if def.returned_ref {
     base = MAX;
@@ -1743,13 +1870,17 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
     if n > 0 && st.frame_d[n - 1] == d_nr {
       return st.frame_own[n - 1]!;
     }
+    st.leans += 1;
     return Borrowed { base: MAX };
   }
+  defs = new_defs();
+  collect_defs(b, def.code, st.ops, defs);
+  early = early_return_values(b, st, d_nr);
   so_far = not_yet();
   // The fixpoint: null until two rounds agree.
   fixed: Own? = null;
   for _ in 0..FIXPOINT_ROUNDS {
-    next = return_ownership_round(b, st, d_nr, so_far);
+    next = return_ownership_round(b, st, d_nr, so_far, defs, early);
     if next == so_far {
       fixed = next;
       break;
@@ -1757,7 +1888,7 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
     so_far = next;
   }
   class = if fixed == null {
-    return_ownership_round(b, st, d_nr, Borrowed { base: MAX })
+    return_ownership_round(b, st, d_nr, Borrowed { base: MAX }, defs, early)
   } else if fixed == not_yet() {
     Unknown
   } else {
@@ -1768,8 +1899,9 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
 }
 
 // One round of the fixpoint: the class of
-// the tail JOINED with every early `return`, each of which delivers as the tail does (`@FR-F-Ret`).
-fn return_ownership_round(b: ir::Bundle, st: St, d_nr: integer, so_far: Own) -> Own {
+// the tail JOINED with every early `return` (`early`), each of which delivers as the tail does
+// (`@FR-F-Ret`).
+fn return_ownership_round(b: ir::Bundle, st: St, d_nr: integer, so_far: Own, defs: Defs, early: vector<ir::Node>) -> Own {
   def = b.data.definitions[d_nr]!;
   if !has_body_tail(def.code) {
     return Unknown;
@@ -1777,12 +1909,9 @@ fn return_ownership_round(b: ir::Bundle, st: St, d_nr: integer, so_far: Own) -> 
   st.visiting += [d_nr];
   st.frame_d += [d_nr];
   st.frame_own += [so_far];
-  defs = new_defs();
-  collect_defs(b, def.code, st.ops, defs);
   outer_vars = st.visiting_vars;
   st.visiting_vars = [];
   class = classify_tail(b, st, def.code[0]!, def.variables, defs);
-  early = early_return_values(b, st, d_nr);
   for c in classify_sites(b, st, early, d_nr, defs) {
     class = join(class, c);
   }
@@ -1853,6 +1982,18 @@ fn classify_sites(b: ir::Bundle, st: St, sites: vector<ir::Node>, d_nr: integer,
   out
 }
 
+// What a block answers by its last operator that is neither a line mark nor a release.
+fn classify_last(b: ir::Bundle, st: St, ops: vector<ir::Node>, func: ir::Function, defs: Defs) -> Own {
+  i = len(ops) - 1;
+  while i >= 0 {
+    if !bare_line(ops[i]!) && !is_release_statement(b, ops[i]!) {
+      return classify(b, st, ops[i]!, func, defs);
+    }
+    i -= 1;
+  }
+  Owned
+}
+
 // The class of the value `node` gives.
 fn classify(b: ir::Bundle, st: St, node: ir::Node, func: ir::Function, defs: Defs) -> Own {
   match node {
@@ -1883,17 +2024,7 @@ fn classify(b: ir::Bundle, st: St, node: ir::Node, func: ir::Function, defs: Def
         r = classify(b, st, pc!, func, defs);
         return r;
       }
-      ops = block[0]!.operators;
-      i = len(ops) - 1;
-      while i >= 0 {
-        o = ops[i]!;
-        if !(bare(o) is NdLine) && !is_release_statement(b, o) {
-          r = classify(b, st, o, func, defs);
-          return r;
-        }
-        i -= 1;
-      }
-      Owned
+      classify_last(b, st, block[0]!.operators, func, defs)
     }
     NdInsert { items } => {
       if len(items) == 0 { Owned } else { classify(b, st, items[len(items) - 1], func, defs) }
@@ -2067,6 +2198,15 @@ fn call_ownership(b: ir::Bundle, st: St, callee_d: integer, caller_args: vector<
   callee_base = base_of(callee_own)!;
   if returns_one_of_several_args(b, callee_d) {
     return Join { base: MAX };
+  }
+  // An argument that holds no store lends none: the join's other side, what the callee makes, is
+  // then the whole of the answer.
+  if is_join(callee_own) {
+    i = lent_arg(b, callee_d, callee_base, caller_args);
+    roots: vector<integer> = [];
+    if i >= 0 && view_root_slots(b, caller_args[i]!, roots) && len(roots) == 0 {
+      return Owned;
+    }
   }
   base = caller_arg_base(b, st, callee_d, callee_base, caller_args, func, defs);
   if is_join(callee_own) { Join { base: base } } else { Borrowed { base: base } }
@@ -2249,7 +2389,7 @@ pub fn discharged_variable(n: ir::Node) -> integer? {
       if bl.name != "ncr" || len(bl.operators) != 2 {
         return null;
       }
-      test_ok = match bare(bl.operators[0]!) { NdIf { cond: _, t: _, f } => bare(f) is NdNull, _ => false };
+      test_ok = match bare(bl.operators[0]!) { NdIf { cond: _, t: _, f } => bare_null(f), _ => false };
       if !test_ok {
         return null;
       }
@@ -2257,6 +2397,19 @@ pub fn discharged_variable(n: ir::Node) -> integer? {
     },
     _ => null,
   }
+}
+
+// Which node lies under the span wrappers, read where it stands.
+fn bare_null(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => bare_null(inner), _ => n is NdNull }
+}
+
+fn bare_line(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => bare_line(inner), _ => n is NdLine }
+}
+
+fn bare_set(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => bare_set(inner), _ => n is NdSet }
 }
 
 // A node without its source-position wrappers (`Value::unspan`).
@@ -2285,7 +2438,15 @@ fn if_variant_subject(b: ir::Bundle, n: ir::Node) -> integer? {
 
 // The class of what function `d_nr` returns, from a fresh classifier.
 pub fn return_ownership_of(b: ir::Bundle, ops: Ops, d_nr: integer) -> Own {
-  return_ownership(b, new_state(ops), d_nr)
+  for x in ops.kept_d {
+    if x == d_nr {
+      return ops.kept_own[x#index]!;
+    }
+  }
+  st = new_state(ops);
+  class = return_ownership(b, st, d_nr);
+  keep_fresh(ops, st);
+  class
 }
 
 // `use_analysis::return_ownership` of definition `d_nr` as the bundle holds it now.
@@ -2458,8 +2619,11 @@ pub fn ownership_of(b: ir::Bundle, ops: Ops, d_nr: integer, value: ir::Node) -> 
 
 // `ownership_of`, over definitions already collected.
 pub fn ownership_of_with(b: ir::Bundle, ops: Ops, d_nr: integer, value: ir::Node, defs: Defs) -> Own {
-  def = b.data.definitions[d_nr]!;
-  classify(b, new_state(ops), value, def.variables, defs)
+  def = &b.data.definitions[d_nr]!;
+  st = new_state(ops);
+  class = classify(b, st, value, def.variables, defs);
+  keep_fresh(ops, st);
+  class
 }
 
 // The name a verdict shows for its base: `?` for `u16::MAX`, the base no variable is.
@@ -2874,7 +3038,7 @@ fn uaf_last_value_op(ops: vector<ir::Node>, fops: UafFreeOps) -> ir::Node? {
   #decreases i + 1
   while i >= 0 {
     op = ops[i]!;
-    if !uaf_is_free_op(op, fops) && !(bare(op) is NdLine) {
+    if !uaf_is_free_op(op, fops) && !bare_line(op) {
       return op;
     }
     i -= 1;
@@ -2885,7 +3049,7 @@ fn uaf_last_value_op(ops: vector<ir::Node>, fops: UafFreeOps) -> ir::Node? {
 fn uaf_collect_last_set(v: integer, node: ir::Node, found: vector<ir::Node>) {
   match node {
     NdSet { var: t, inner: rhs } => {
-      if t == v && !(bare(rhs) is NdNull) {
+      if t == v && !bare_null(rhs) {
         if len(found) == 0 {
           found += [rhs];
         } else {
@@ -3325,6 +3489,39 @@ pub fn answers_a_store(answer: ir::TypeT) -> boolean {
   }
 }
 
+// Flat CSR parent-to-variant (`def_type == 4`) index over `b.data.definitions`:
+// for `0 <= d < n`, `idx[d]..idx[d + 1]` names the slice in `idx` holding `d`'s variant definitions.
+pub fn variant_index(b: ir::Bundle) -> vector<integer> {
+  n = len(b.data.definitions);
+  counts: vector<integer> = [for _ in 0..n { 0 }];
+  total = 0;
+  for c in b.data.definitions {
+    if c.def_type == 4 && c.parent >= 0 && c.parent < n {
+      counts[c.parent] += 1;
+      total += 1;
+    }
+  }
+  base = n + 1;
+  idx: vector<integer> = [for _ in 0..base + total { 0 }];
+  acc = base;
+  for i in 0..n {
+    cnt = counts[i]!;
+    idx[i] = acc;
+    counts[i] = acc;
+    acc += cnt;
+  }
+  idx[n] = acc;
+  for c in b.data.definitions {
+    if c.def_type == 4 && c.parent >= 0 && c.parent < n {
+      p = c.parent;
+      at = counts[p]!;
+      idx[at] = c#index;
+      counts[p] = at + 1;
+    }
+  }
+  idx
+}
+
 // `type_reaches`: can a value of type `t` hold a record of definition `target`, at any depth?
 // A type this walk does not know answers yes.
 pub fn type_reaches(b: ir::Bundle, t: ir::TypeT, target: integer, seen: vector<integer>) -> boolean {
@@ -3338,20 +3535,35 @@ pub fn type_reaches(b: ir::Bundle, t: ir::TypeT, target: integer, seen: vector<i
     TyNull => false,
     TyVoid => false,
     TyNever => false,
-    TyEnum { n, is_ref, dep: _ } => is_ref && def_reaches(b, n, target, seen),
-    TyReference { n, dep: _ } => def_reaches(b, n, target, seen),
-    TySorted { n, keys: _, dep: _ } => def_reaches(b, n, target, seen),
-    TyIndex { n, keys: _, dep: _ } => def_reaches(b, n, target, seen),
-    TyRadix { n, names: _, dep: _ } => def_reaches(b, n, target, seen),
-    TyTrie { n, key: _, dep: _ } => def_reaches(b, n, target, seen),
-    TyHash { n, names: _, dep: _ } => def_reaches(b, n, target, seen),
-    TyVector { inner, dep: _ } => type_reaches(b, inner, target, seen),
-    TyOptional { inner } => type_reaches(b, inner, target, seen),
-    TyRefVar { inner } => type_reaches(b, inner, target, seen),
-    TyRewritten { inner } => type_reaches(b, inner, target, seen),
+    _ => type_reaches_indexed(b, variant_index(b), t, target, seen),
+  }
+}
+
+pub fn type_reaches_indexed(b: ir::Bundle, idx: vector<integer>, t: ir::TypeT, target: integer, seen: vector<integer>) -> boolean {
+  match t {
+    TyInteger { spec: _ } => false,
+    TyBoolean => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyText { dep: _ } => false,
+    TyNull => false,
+    TyVoid => false,
+    TyNever => false,
+    TyEnum { n, is_ref, dep: _ } => is_ref && def_reaches(b, idx, n, target, seen),
+    TyReference { n, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TySorted { n, keys: _, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TyIndex { n, keys: _, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TyRadix { n, names: _, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TyTrie { n, key: _, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TyHash { n, names: _, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TyVector { inner, dep: _ } => type_reaches_indexed(b, idx, inner, target, seen),
+    TyOptional { inner } => type_reaches_indexed(b, idx, inner, target, seen),
+    TyRefVar { inner } => type_reaches_indexed(b, idx, inner, target, seen),
+    TyRewritten { inner } => type_reaches_indexed(b, idx, inner, target, seen),
     TyTuple { elems } => {
       for e in elems {
-        if type_reaches(b, e, target, seen) {
+        if type_reaches_indexed(b, idx, e, target, seen) {
           return true;
         }
       }
@@ -3361,7 +3573,7 @@ pub fn type_reaches(b: ir::Bundle, t: ir::TypeT, target: integer, seen: vector<i
   }
 }
 
-fn def_reaches(b: ir::Bundle, d: integer, target: integer, seen: vector<integer>) -> boolean {
+fn def_reaches(b: ir::Bundle, idx: vector<integer>, d: integer, target: integer, seen: vector<integer>) -> boolean {
   if d == target || d < 0 || d >= len(b.data.definitions) {
     return true;
   }
@@ -3370,12 +3582,12 @@ fn def_reaches(b: ir::Bundle, d: integer, target: integer, seen: vector<integer>
   }
   seen += [d];
   for a in b.data.definitions[d]!.attributes {
-    if len(a.typedef) > 0 && type_reaches(b, a.typedef[0]!, target, seen) {
+    if len(a.typedef) > 0 && type_reaches_indexed(b, idx, a.typedef[0]!, target, seen) {
       return true;
     }
   }
-  for c in b.data.definitions {
-    if c.parent == d && c.def_type == 4 && def_reaches(b, c#index, target, seen) {
+  for k in idx[d]!..idx[d + 1]! {
+    if def_reaches(b, idx, idx[k]!, target, seen) {
       return true;
     }
   }

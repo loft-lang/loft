@@ -5,6 +5,7 @@
 // first walk (`manifest_judge` holds it against the list).
 use diagnostics;
 use el;
+use el_ask_registry;
 use el_def_package;
 use manifest_judge;
 use registry_list;
@@ -46,7 +47,8 @@ pub fn judge_own(e: el::El) {
   if len(open) == 0 {
     return;
   }
-  index = registry_list::index_packages(file("{el_def_package::home_dir()}/.loft/registry/index.json").content() ?? "");
+  raw = el_ask_registry::index_text(e.registry.kept, "{el_def_package::registry_dir()}/index.json");
+  index = registry_list::index_packages(raw);
   if index == null {
     return;
   }

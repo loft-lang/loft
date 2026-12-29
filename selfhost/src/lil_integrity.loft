@@ -457,8 +457,58 @@ pub fn signed_by(key: const vector<integer>, message: const vector<u8>, sig: con
   h = under_order(sha512(hashed));
   // S·B = R + h·A, asked as S·B - h·A = R.
   back = Point { x: minus(field(0), a!.x), y: a!.y, z: a!.z, t: minus(field(0), a!.t) };
-  base = Point { x: BASE_X, y: BASE_Y, z: field(1), t: times(BASE_X, BASE_Y) };
-  point_bytes(sum(multiple(base, s_bytes), multiple(back, h))) == r_bytes
+  point_bytes(sum(multiple(base_point(), s_bytes), multiple(back, h))) == r_bytes
+}
+
+// ---- Making a signature --------------------------------------------------------------------
+//
+// (The time this takes depends on the key: it is for the signer's own machine, not for a service that
+// others can time.)
+
+fn base_point() -> Point { Point { x: BASE_X, y: BASE_Y, z: field(1), t: times(BASE_X, BASE_Y) } }
+
+fn hash_of(parts: const vector<vector<integer>>, message: const vector<u8>) -> vector<integer> {
+  all: vector<u8> = [];
+  for p in parts { for b in p { all += [(b & 255) as u8]; } }
+  for b in message { all += [b]; }
+  sha512(all)
+}
+
+// The two halves of what the 32 secret bytes stand for: the number the key is, and what hides the other.
+fn halves(secret: const vector<integer>) -> vector<integer> {
+  h = hash_of([[for b in secret { b }]], []);
+  h[0] = h[0]! & 248;
+  h[31] = (h[31]! & 127) | 64;
+  h
+}
+
+pub fn public_key(secret: const vector<integer>) -> vector<integer> { point_bytes(multiple(base_point(), halves(secret)[0..32])) }
+
+// The 64 bytes `signed_by(public_key(secret), message, …)` holds for (RFC 8032, 5.1.6).
+pub fn signature(secret: const vector<integer>, message: const vector<u8>) -> vector<integer> {
+  h = halves(secret);
+  key = h[0..32];
+  once = under_order(hash_of([h[32..64]], message));
+  first = point_bytes(multiple(base_point(), once));
+  k = under_order(hash_of([first, public_key(secret)], message));
+  wide: vector<integer> = [for i in 0..64 { once[i] ?? 0 }];
+  for i in 0..32 { for j in 0..32 { wide[i + j] = wide[i + j]! + k[i]! * key[j]!; } }
+  over = 0;
+  for i in 0..64 {
+    v = wide[i]! + over;
+    wide[i] = v & 255;
+    over = v >> 8;
+  }
+  first + under_order(wide)
+}
+
+// What a prefixed signature (`<file>.sig2`) is made over.
+pub fn prefixed_message(purpose: text, document: const vector<u8>) -> vector<u8> {
+  out: vector<u8> = [];
+  for i in 0..size(purpose) { out += [(purpose.byte_at(i) & 255) as u8]; }
+  out += [0 as u8];
+  for b in document { out += [b]; }
+  out
 }
 
 // ---- Whom the package tool trusts, and a document's two signatures -------------------------
@@ -519,11 +569,7 @@ pub const FOR_ADVISORIES = "loft-registry-advisories-v1";
 // alone, counts only while `raw_accepted` holds, until every document carries the other.
 pub fn document_verdict(keys: const vector<vector<integer>>, purpose: text, document: const vector<u8>, raw: const vector<u8>, prefixed: const vector<u8>, raw_accepted: boolean) -> Verdict {
   if len(prefixed) > 0 {
-    message: vector<u8> = [];
-    for i in 0..size(purpose) { message += [(purpose.byte_at(i) & 255) as u8]; }
-    message += [0 as u8];
-    for b in document { message += [b]; }
-    return verdict(keys, message, prefixed);
+    return verdict(keys, prefixed_message(purpose, document), prefixed);
   }
   if !raw_accepted {
     return Malformed;

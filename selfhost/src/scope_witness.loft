@@ -625,8 +625,7 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
   reads = scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov);
   // `@FR-H-Move` — an owned-join `??` a bind took: its temps are reset behind the bind, so the
   // store is the local's alone — a mint.
-  jt = coalesce_subject_temp(value, f);
-  if jt >= 0 && scope_fn::is_join_moved(f, jt) {
+  if binds::binds_a_moved_join(f, value) {
     return if reads { SET_MINT_READING } else { SET_MINT };
   }
   if held_by_compiler_temp(b, value, f) {
@@ -772,7 +771,7 @@ fn owned(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean {
 fn call_mints(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean {
   fn_nr = binds::callee_of(b, scope_scan::defs(s, b), value);
   if fn_nr != null {
-    d = b.data.definitions[fn_nr!]!;
+    d = &b.data.definitions[fn_nr!]!;
     if d.returned_ref {
       return false;
     }
@@ -951,7 +950,9 @@ fn choice_delivering_temps(b: ir::Bundle, value: ir::Node, f: ir::Function, out:
   false
 }
 
-fn choice_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, calls: vector<integer>, out: vector<integer>) -> boolean {
+// The temps `n` delivers its store through, one per leaf, into `out`, and its leaves that are calls
+// into `calls`; false when a leaf is anything else.
+pub fn choice_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, calls: vector<integer>, out: vector<integer>) -> boolean {
   u = scope_fn::unspan(n);
   match u {
     NdIf { t, f: e } => { return choice_walk(b, t, f, calls, out) && choice_walk(b, e, f, calls, out); },

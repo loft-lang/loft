@@ -208,7 +208,7 @@ pub fn materialize_join_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb:
       if !vis_attr_deps.contains(rpa) {
         vis_attr_deps += [rpa];
       }
-      rpv = el_vars::var(vars, rpat!.name);
+      rpv = el_vars::var(vars, rpat!.name, el_vars::kind_of(rpat!.name_made));
       if rpv >= 0 && !vis_var_deps.contains(rpv) {
         vis_var_deps += [rpv];
       }

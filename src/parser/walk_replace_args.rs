@@ -18,8 +18,8 @@
 //! frame that hands both from one place.
 
 use super::walk_replace::{
-    ReplacedMap, collect_local_links, collect_local_view_aliases, find_walk_loop, is_walk_copy,
-    resolve_place_links, resolved_src_places, walk_lined_ir,
+    LinkPlaces, ReplacedMap, collect_link_places, collect_local_view_aliases, find_walk_loop,
+    link_places, resolved_src_places, walk_lined_ir,
 };
 use super::{DefType, Function, Level, Parser, Type, Value, diagnostic_format};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -40,60 +40,6 @@ fn param_slot(vars: &Function, root: u16) -> Option<usize> {
         return None;
     }
     vars.arguments().iter().position(|&a| a == root)
-}
-
-/// The places each local of `vars` may name: a LINK bound from a place names that place, and
-/// one bound in several statements names any of them.  A link is a `&` local, a local bound
-/// with `&` at a record or a collection, or the carrier of a place handed to a `&` parameter
-/// (`@FR-B-Ref-Alias`, `@FR-B-Ref-Lvalue`).  Any other bind is a copy (`@FR-B-Copy`) — the
-/// scope pass makes it at the replace (`@FR-B-Disturb`) — so it names nothing, whatever its
-/// type's dependencies say.
-fn local_binds(code: &Value, vars: &Function, parser: &Parser) -> HashMap<u16, Vec<ReplacePlace>> {
-    let mut out: HashMap<u16, Vec<ReplacePlace>> = HashMap::default();
-    code.walk(&mut |n| {
-        if let Value::Set(lhs, rhs) = n
-            && !vars.is_argument(*lhs)
-            && (matches!(vars.tp(*lhs).base(), Type::RefVar(_))
-                || vars.is_amp_link(*lhs)
-                || vars.is_amp_container_link(*lhs)
-                || vars.is_place_argument_link(*lhs))
-            && !matches!(rhs.unspan(), Value::Null)
-            && !is_walk_copy(rhs, vars)
-            && let Some(target) = parser.replace_place_of(rhs)
-            && target.root != *lhs
-        {
-            let list = out.entry(*lhs).or_default();
-            if !list.contains(&target) {
-                list.push(target);
-            }
-        }
-    });
-    out
-}
-
-/// Every place `place` may name once the caller's locals are resolved ([`local_binds`]):
-/// `a = &hs[i]` makes `a.r.items` the place `hs[_].r.items`.
-fn resolve_arg_places(
-    place: ReplacePlace,
-    binds: &HashMap<u16, Vec<ReplacePlace>>,
-) -> Vec<ReplacePlace> {
-    let mut done: Vec<ReplacePlace> = Vec::new();
-    let mut todo = vec![(place, 0usize)];
-    while let Some((cur, depth)) = todo.pop() {
-        match binds.get(&cur.root) {
-            Some(targets) if depth < 8 && done.len() + todo.len() < 32 => {
-                for t in targets {
-                    todo.push((t.with_suffix(&cur.steps), depth + 1));
-                }
-            }
-            _ => {
-                if !done.contains(&cur) {
-                    done.push(cur);
-                }
-            }
-        }
-    }
-    done
 }
 
 impl Parser {
@@ -152,13 +98,13 @@ impl Parser {
                 continue;
             }
             let vars = &def.variables;
-            let links = collect_local_links(&def.code, vars, self);
+            let links = collect_link_places(&def.code, vars, self);
             let view_aliases = collect_local_view_aliases(&def.code, vars, self);
             for walk in &wr.walks {
                 let mut writes: Vec<ReplacePlace> = walk
                     .direct_writes
                     .iter()
-                    .map(|w| resolve_place_links(w, &links))
+                    .flat_map(|w| link_places(w, &links))
                     .collect();
                 if let Some(loop_ir) = find_walk_loop(&def.code, &walk.rewrite) {
                     writes.extend(self.collect_call_replaced_places(
@@ -175,6 +121,7 @@ impl Parser {
                     let sharing = crate::data::store_sharing_params(&self.data, d_nr, sp.root);
                     for w in &writes {
                         if w.root == sp.root
+                            || w.binds_link
                             || param_slot(vars, w.root).is_none()
                             || !sharing.contains(&w.root)
                             // `@FR-F-ParamNoAssign` — rebinding a non-`&` parameter's name
@@ -204,14 +151,14 @@ impl Parser {
     /// a round reads the hazards the round before it added, each list from the length `read`
     /// holds; the ones ahead of it gave their callers all they have.
     fn inherit_walk_hazards(&self, hazards: &mut HashMap<u32, Vec<Hazard>>) {
-        let frames: Vec<(u32, HashMap<u16, Vec<ReplacePlace>>)> = (0..self.data.definitions())
+        let frames: Vec<(u32, LinkPlaces)> = (0..self.data.definitions())
             .filter(|&d| {
                 let def = self.data.def(d);
                 matches!(def.def_type, DefType::Function) && !matches!(def.code, Value::Null)
             })
             .map(|d| {
                 let def = self.data.def(d);
-                (d, local_binds(&def.code, &def.variables, self))
+                (d, collect_link_places(&def.code, &def.variables, self))
             })
             .collect();
         let mut known: HashSet<(u32, Hazard)> = hazards
@@ -221,8 +168,8 @@ impl Parser {
         let mut read: HashMap<u32, usize> = HashMap::default();
         loop {
             let mut gained: Vec<(u32, Hazard)> = Vec::new();
-            for (d_nr, binds) in &frames {
-                self.hazards_from_calls(*d_nr, binds, hazards, &read, &mut |hz| {
+            for (d_nr, links) in &frames {
+                self.hazards_from_calls(*d_nr, links, hazards, &read, &mut |hz| {
                     let own = (*d_nr, hz);
                     if !known.contains(&own) {
                         known.insert(own.clone());
@@ -245,7 +192,7 @@ impl Parser {
     fn hazards_from_calls(
         &self,
         d_nr: u32,
-        binds: &HashMap<u16, Vec<ReplacePlace>>,
+        links: &LinkPlaces,
         hazards: &HashMap<u32, Vec<Hazard>>,
         read: &HashMap<u32, usize>,
         take: &mut dyn FnMut(Hazard),
@@ -263,7 +210,7 @@ impl Parser {
             let from = read.get(callee).copied().unwrap_or(0);
             for (walked, repl) in list[from..]
                 .iter()
-                .flat_map(|hz| self.hazard_places(args, hz, binds))
+                .flat_map(|hz| self.hazard_places(args, hz, links))
             {
                 if walked.root != repl.root
                     && param_slot(vars, walked.root).is_some()
@@ -290,13 +237,13 @@ impl Parser {
         &self,
         args: &[Value],
         hz: &Hazard,
-        binds: &HashMap<u16, Vec<ReplacePlace>>,
+        links: &LinkPlaces,
     ) -> Vec<(ReplacePlace, ReplacePlace)> {
         let (p, ref t, q, ref s) = *hz;
         let place = |slot: u16, steps: &[PlaceStep]| {
             args.get(usize::from(slot))
                 .and_then(|a| self.replace_place_of(a))
-                .map(|ap| resolve_arg_places(ap.with_suffix(steps), binds))
+                .map(|ap| link_places(&ap.with_suffix(steps), links))
                 .unwrap_or_default()
         };
         let walked = place(p, t);
@@ -319,7 +266,7 @@ impl Parser {
         hazards: &HashMap<u32, Vec<Hazard>>,
     ) -> Vec<(u32, u32, Hazard)> {
         let def = self.data.def(d_nr);
-        let binds = local_binds(&def.code, &def.variables, self);
+        let links = collect_link_places(&def.code, &def.variables, self);
         let mut found = Vec::new();
         walk_lined_ir(&def.code, def.position.line, &mut |node, line| {
             let Value::Call(callee, args) = node else {
@@ -330,7 +277,7 @@ impl Parser {
             };
             for hz in list {
                 if self
-                    .hazard_places(args, hz, &binds)
+                    .hazard_places(args, hz, &links)
                     .iter()
                     .any(|(walked, repl)| repl.replaces(walked, &self.database))
                 {

@@ -173,7 +173,7 @@ pub fn setup(x: Cx, w: W, mode: integer, d: integer, off: integer, vtp: integer)
   if mode == PS_NONE {
     return;
   }
-  w.ps = PsBody { mode: mode, d: d, off: off, vtp: vtp, shape_x: [], shape_s: [], walk: 0, bypass: false, closures: [] };
+  w.ps = PsBody { mode: mode, d: d, off: off, vtp: vtp, shape_x: [], shape_s: [], indexed_walks: [], walk: 0, bypass: false, closures: [] };
   if mode == PS_SHAPE || mode == PS_WALK {
     p = producer(x, w);
     // The buffer is a local nothing binds; each call's shape and arguments.
@@ -445,8 +445,7 @@ fn consumer_stmt(x: Cx, w: W, v: ir::Node, ind: integer) -> boolean {
       if c.returns == R_NONE {
         return false;
       }
-      code = rep_value(x, w, p, c, inner);
-      ret(x, w, p, c, code, ind);
+      return_expr(x, w, p, c, inner, ind);
       true
     },
     NdBlock { block } => {
@@ -462,32 +461,63 @@ fn consumer_stmt(x: Cx, w: W, v: ir::Node, ind: integer) -> boolean {
       }
       for o in block[0].operators {
         if opt_decode_view::call_name(x.b, o) == "OpCopyRecord" {
-          code = rep_value(x, w, p, c, opt_decode_view::call_args(o)[0]!);
+          code = rep_value(x, w, p, c, opt_decode_view::call_args(o)[0]!, ind);
           ret(x, w, p, c, code, ind);
           return true;
         }
       }
       false
     },
-    NdIf { cond, t: _, f: _ } => {
-      tag = -1;
-      subject = opt_decode_structure_scan::tag_test(x.b, cond, tag);
-      if tag < 0 || !is_rep_expr(x, c, subject) {
-        return false;
-      }
-      // The value's shape, once for the test and the arm.
-      s = shape_of(x, w, p, c, subject, ind);
-      w.ps.shape_x += [subject];
-      w.ps.shape_s += [s];
-      w.ps.bypass = true;
-      cgen_fn::stmt(x, w, v, ind);
-      w.ps.bypass = false;
-      w.ps.shape_x.remove(len(w.ps.shape_x) - 1);
-      w.ps.shape_s.remove(len(w.ps.shape_s) - 1);
-      true
-    },
+    NdIf { cond, t, f } => consumer_if(x, w, v, cond, t, f, p, c, ind),
     _ => false,
   }
+}
+
+fn consumer_if(x: Cx, w: W, v: ir::Node, cond: ir::Node, then_v: ir::Node, else_v: ir::Node, p: Producer, c: Consumer, ind: integer) -> boolean {
+  tp = opt_decode_structure_scan::tag_test_with_prelude(x.b, cond);
+  if !tp.ok || !is_rep_expr(x, w, c, tp.subject) {
+    return false;
+  }
+  for item in tp.prelude {
+    cgen_fn::stmt(x, w, item, ind);
+    if w.why != "" {
+      return true;
+    }
+  }
+  // The value's shape, once for the test and the arm.
+  s = shape_of(x, w, p, c, tp.subject, ind);
+  w.ps.shape_x += [tp.subject];
+  w.ps.shape_s += [s];
+  if tp.alias >= 0 {
+    w.ps.shape_x += [ir::NdVar { n: tp.alias }];
+    w.ps.shape_s += [s];
+  }
+  if len(tp.prelude) == 0 {
+    w.ps.bypass = true;
+    cgen_fn::stmt(x, w, v, ind);
+    w.ps.bypass = false;
+  } else {
+    guard = as_cond(w, cgen_fn::expr(x, w, tp.tail, ind));
+    if w.why == "" {
+      line(w, ind, "if ({bare(guard)}) {{");
+      cgen_fn::stmt(x, w, then_v, ind + 1);
+      if w.why == "" && !(loop_shape::unspan(else_v) is NdNull) {
+        line(w, ind, "}} else {{");
+        cgen_fn::stmt(x, w, else_v, ind + 1);
+      }
+      if w.why == "" {
+        line(w, ind, "}}");
+        flush(w, ind);
+      }
+    }
+  }
+  if tp.alias >= 0 {
+    w.ps.shape_x.remove(len(w.ps.shape_x) - 1);
+    w.ps.shape_s.remove(len(w.ps.shape_s) - 1);
+  }
+  w.ps.shape_x.remove(len(w.ps.shape_x) - 1);
+  w.ps.shape_s.remove(len(w.ps.shape_s) - 1);
+  true
 }
 
 // `return code`: from the function, or — inside a walk's closure — into the site's answer,
@@ -511,34 +541,207 @@ fn ret(x: Cx, w: W, p: Producer, c: Consumer, code: text, ind: integer) {
   }
 }
 
-fn is_rep_expr(x: Cx, c: Consumer, e: ir::Node) -> boolean {
+fn return_expr(x: Cx, w: W, p: Producer, c: Consumer, r: ir::Node, ind: integer) {
+  match loop_shape::unspan(r) {
+    NdIf { cond, t, f } => {
+      tp = opt_decode_structure_scan::tag_test_with_prelude(x.b, cond);
+      if tp.ok && is_rep_expr(x, w, c, tp.subject) {
+        for item in tp.prelude {
+          cgen_fn::stmt(x, w, item, ind);
+          if w.why != "" {
+            return;
+          }
+        }
+        s = shape_of(x, w, p, c, tp.subject, ind);
+        w.ps.shape_x += [tp.subject];
+        w.ps.shape_s += [s];
+        if tp.alias >= 0 {
+          w.ps.shape_x += [ir::NdVar { n: tp.alias }];
+          w.ps.shape_s += [s];
+        }
+        guard = as_cond(w, cgen_fn::expr(x, w, tp.tail, ind));
+        if w.why != "" {
+          if tp.alias >= 0 {
+            w.ps.shape_x.remove(len(w.ps.shape_x) - 1);
+            w.ps.shape_s.remove(len(w.ps.shape_s) - 1);
+          }
+          w.ps.shape_x.remove(len(w.ps.shape_x) - 1);
+          w.ps.shape_s.remove(len(w.ps.shape_s) - 1);
+          return;
+        }
+        line(w, ind, "if ({bare(guard)}) {{");
+        return_expr(x, w, p, c, t, ind + 1);
+        if tp.alias >= 0 {
+          w.ps.shape_x.remove(len(w.ps.shape_x) - 1);
+          w.ps.shape_s.remove(len(w.ps.shape_s) - 1);
+        }
+        w.ps.shape_x.remove(len(w.ps.shape_x) - 1);
+        w.ps.shape_s.remove(len(w.ps.shape_s) - 1);
+        if w.why != "" {
+          return;
+        }
+        line(w, ind, "}} else {{");
+        return_expr(x, w, p, c, f, ind + 1);
+        line(w, ind, "}}");
+        return;
+      }
+      guard = as_cond(w, cgen_fn::expr(x, w, cond, ind));
+      if w.why != "" {
+        return;
+      }
+      line(w, ind, "if ({bare(guard)}) {{");
+      return_expr(x, w, p, c, t, ind + 1);
+      if w.why != "" {
+        return;
+      }
+      line(w, ind, "}} else {{");
+      return_expr(x, w, p, c, f, ind + 1);
+      line(w, ind, "}}");
+      return;
+    },
+    NdBlock { block } => {
+      if opt_decode_structure::unit_literal(x.b, r) < 0 {
+        ops = block[0].operators;
+        if len(ops) == 0 {
+          refuse(w, "decode structure: empty return block");
+          return;
+        }
+        for o in ops {
+          if o#index < len(ops) - 1 {
+            cgen_fn::stmt(x, w, o, ind);
+            if w.why != "" {
+              return;
+            }
+          }
+        }
+        return_expr(x, w, p, c, ops[len(ops) - 1]!, ind);
+        return;
+      }
+    },
+    NdCall { def_nr, args } => {
+      if twin(x, def_nr) {
+        code = twin_call(x, w, p, c, def_nr, args, ind);
+        if w.why == "" {
+          ret(x, w, p, c, code, ind);
+        }
+        return;
+      }
+    },
+    _ => {},
+  }
+  code = rep_value(x, w, p, c, r, ind);
+  if w.why == "" {
+    ret(x, w, p, c, code, ind);
+  }
+}
+
+fn is_rep_expr(x: Cx, w: W, c: Consumer, e: ir::Node) -> boolean {
+  for i in rev(0..len(w.ps.indexed_walks)) {
+    iw = w.ps.indexed_walks[i]!;
+    if opt_decode_structure_scan::indexed_elem(x.b, e, iw.vv, iw.at) {
+      return true;
+    }
+  }
   match loop_shape::unspan(e) {
     NdVar { n } => opt_decode_structure_scan::rep_of_var(c, n) != R_NONE,
-    NdCall { def_nr, args } => opt_decode_view::op_name(x.b, def_nr) == "OpGetField" && len(args) > 0 && (match loop_shape::unspan(args[0]!) { NdVar { n } => opt_decode_structure_scan::rep_of_var(c, n) != R_NONE, _ => false }),
+    NdCall { def_nr, args } => {
+      if twin(x, def_nr) {
+        gc = opt_decode_structure::consumer_of(x.ps, def_nr);
+        return gc != null && gc.returns == R_T;
+      }
+      if opt_decode_view::op_name(x.b, def_nr) != "OpGetField" || len(args) == 0 {
+        return false;
+      }
+      base = args[0]!;
+      match loop_shape::unspan(base) {
+        NdVar { n } => return opt_decode_structure_scan::rep_of_var(c, n) != R_NONE,
+        NdCall { def_nr: cd, args: _ } => if twin(x, cd) {
+          gc = opt_decode_structure::consumer_of(x.ps, cd);
+          if gc != null && gc.returns == R_D {
+            return true;
+          }
+        },
+        _ => {},
+      }
+      for i in rev(0..len(w.ps.indexed_walks)) {
+        iw = w.ps.indexed_walks[i]!;
+        if opt_decode_structure_scan::indexed_elem(x.b, base, iw.vv, iw.at) {
+          return true;
+        }
+      }
+      false
+    },
     _ => false,
   }
 }
 
-// A position-valued expression (`ps_rep_value`): a position local, a field of a decoded record
-// or of an element, a unit literal.
-fn rep_value(x: Cx, w: W, p: Producer, c: Consumer, e: ir::Node) -> text {
+// A position-valued expression (`ps_rep_value`): a position local, a consumer call, a field of a
+// decoded record or of an element, a unit literal, or `null` (`255`).
+fn rep_value(x: Cx, w: W, p: Producer, c: Consumer, e: ir::Node, ind: integer) -> text {
+  if opt_decode_structure::null_position(x.b, e) {
+    return unit_rep(p, 255);
+  }
   tag = opt_decode_structure::unit_literal(x.b, e);
   if tag >= 0 {
     return unit_rep(p, tag);
   }
+  for i in rev(0..len(w.ps.indexed_walks)) {
+    iw = w.ps.indexed_walks[i]!;
+    if opt_decode_structure_scan::indexed_elem(x.b, e, iw.vv, iw.at) {
+      el = opt_decode_structure::elem_of(p, iw.vtp);
+      if el != null && el.whole {
+        return iw.cname;
+      }
+    }
+  }
   match loop_shape::unspan(e) {
     NdVar { n } => w.names[n]!,
     NdCall { def_nr, args } => {
+      if twin(x, def_nr) {
+        return twin_call(x, w, p, c, def_nr, args, ind);
+      }
       if opt_decode_view::op_name(x.b, def_nr) != "OpGetField" {
         refuse(w, "decode structure: no position");
         return "";
       }
-      v = match loop_shape::unspan(args[0] ?? ir::NdNull) { NdVar { n } => n, _ => -1 };
+      off = opt_decode_view::int_of(args[1] ?? ir::NdNull) ?? 0;
+      base = args[0] ?? ir::NdNull;
+      match loop_shape::unspan(base) {
+        NdCall { def_nr: cd, args: cargs } => if twin(x, cd) {
+          gc = opt_decode_structure::consumer_of(x.ps, cd);
+          if gc != null && gc.returns == R_D {
+            d_code = twin_call(x, w, p, c, cd, cargs, ind);
+            dt = temp(w, rep_ctype(x, p, R_D));
+            line(w, ind, "{dt} = {d_code};");
+            return "{dt}.f0";
+          }
+        },
+        _ => {},
+      }
+      v = match loop_shape::unspan(base) { NdVar { n } => n, _ => -1 };
       if v < 0 {
+        for i in rev(0..len(w.ps.indexed_walks)) {
+          iw = w.ps.indexed_walks[i]!;
+          if opt_decode_structure_scan::indexed_elem(x.b, base, iw.vv, iw.at) {
+            el = opt_decode_structure::elem_of(p, iw.vtp);
+            if el == null || el.whole {
+              return iw.cname;
+            }
+            k = 0;
+            for o in elem_fields(x, el.etp) {
+              if o == off && k == 0 {
+                k = o#index;
+              }
+            }
+            return "{iw.cname}.f{k}";
+          }
+        }
+        if opt_decode_view::call_name(x.b, base) == "OpGetField" {
+          return rep_value(x, w, p, c, base, ind);
+        }
         refuse(w, "decode structure: a field of no position");
         return "";
       }
-      off = opt_decode_view::int_of(args[1] ?? ir::NdNull) ?? 0;
       r = opt_decode_structure_scan::rep_of_var(c, v);
       if r == R_D {
         return "{w.names[v]!}.f0";
@@ -573,7 +776,7 @@ fn shape_of(x: Cx, w: W, p: Producer, c: Consumer, e: ir::Node, ind: integer) ->
   st = shape_t(p);
   r = temp(w, rt);
   s = temp(w, st);
-  code = rep_value(x, w, p, c, e);
+  code = rep_value(x, w, p, c, e, ind);
   line(w, ind, "{r} = {code};");
   k = len(p.params);
   call = "{ps_name(x, p.d, "__ps")}(cx, {frame(x, w)}";
@@ -656,7 +859,7 @@ fn set(x: Cx, w: W, p: Producer, c: Consumer, v: integer, rhs: ir::Node, ind: in
     line(w, ind, "{xv} = ({held(rep_ctype(x, p, R_D))}) {{ {members.join(", ")} }};");
     return;
   }
-  code = rep_value(x, w, p, c, rhs);
+  code = rep_value(x, w, p, c, rhs, ind);
   line(w, ind, "{xv} = {code};");
 }
 
@@ -699,7 +902,7 @@ fn twin_call(x: Cx, w: W, p: Producer, c: Consumer, g: integer, args: vector<ir:
     if gc.retbuf == v {
       keep[i] = false;
     } else if opt_decode_structure_scan::rep_of_var(gc!, v) != R_NONE {
-      xs[i] = rep_value(x, w, p, c, a);
+      xs[i] = rep_value(x, w, p, c, a, ind);
     } else {
       e = cgen_fn::expr(x, w, a, ind);
       xs[i] = as_shape(w, e, shapes[i]!);
@@ -746,7 +949,7 @@ pub fn ps_operator(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer
       return E { code: "{w.names[xv]!}.f{1 + (if i < 0 { 0 } else { i })}", kind: if name == "OpGetInt" { K_INT } else { K_BOOL } };
     }
   }
-  if (name == "OpGetInt" || name == "OpGetBoolean") && n == 2 && is_rep_expr(x, c, args[0]!) {
+  if (name == "OpGetInt" || name == "OpGetBoolean") && n == 2 && is_rep_expr(x, w, c, args[0]!) {
     // The variant's number or boolean: the shape's first slot.
     s = shape_of(x, w, p, c, args[0]!, ind);
     done = true;
@@ -755,12 +958,18 @@ pub fn ps_operator(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer
     }
     return E { code: "((uint8_t) {s}.f1)", kind: K_BOOL };
   }
-  if name == "OpGetEnum" && n == 2 && is_rep_expr(x, c, args[0]!) {
+  if name == "OpGetEnum" && n == 2 && is_rep_expr(x, w, c, args[0]!) {
     s = shape_of(x, w, p, c, args[0]!, ind);
     done = true;
     return E { code: "{s}.f0", kind: K_ENUM };
   }
-  if name == "OpGetText" && n == 2 && is_rep_expr(x, c, args[0]!) {
+  if (name == "OpRefIsNull" || name == "OpConvBoolFromRef") && n == 1 && is_rep_expr(x, w, c, args[0]!) {
+    s = shape_of(x, w, p, c, args[0]!, ind);
+    done = true;
+    cmp = if name == "OpRefIsNull" { "==" } else { "!=" };
+    return E { code: "({s}.f0 {cmp} 255)", kind: K_COND };
+  }
+  if name == "OpGetText" && n == 2 && is_rep_expr(x, w, c, args[0]!) {
     done = true;
     return text_read(x, w, p, c, args[0]!, args[1]!, ind);
   }
@@ -796,7 +1005,7 @@ fn text_read(x: Cx, w: W, p: Producer, c: Consumer, e: ir::Node, off_n: ir::Node
   w.field_view = false;
   s = shape_of(x, w, p, c, e, ind);
   q = temp(w, rep_t(p));
-  code = rep_value(x, w, p, c, e);
+  code = rep_value(x, w, p, c, e, ind);
   line(w, ind, "{q} = {code};");
   fr = frame(x, w);
   t = temp(w, "text");
@@ -840,7 +1049,7 @@ fn walk_block(x: Cx, w: W, p: Producer, c: Consumer, ops: vector<ir::Node>, wk: 
   owner = "";
   for o in ops {
     if owner == "" && opt_decode_view::set_var(o) == wk.vec {
-      owner = rep_value(x, w, p, c, opt_decode_view::set_rhs(o));
+      owner = rep_value(x, w, p, c, opt_decode_view::set_rhs(o), ind);
     }
   }
   if owner == "" {
@@ -856,8 +1065,12 @@ fn walk_block(x: Cx, w: W, p: Producer, c: Consumer, ops: vector<ir::Node>, wk: 
   w.numbered = 0;
   saved_pending = w.pending;
   w.pending = [];
+  id = len(w.ps.closures);
+  elem = if wk.elem < 0 || wk.elem == 65535 { "loft_pe_{id}" } else { w.names[wk.elem]! };
   w.ps.walk += 1;
-  elem = w.names[wk.elem]!;
+  if wk.indexed_at >= 0 {
+    w.ps.indexed_walks += [PsIndexedWalk { vv: wk.vec, at: wk.indexed_at, vtp: wk.vtp, cname: elem }];
+  }
   for o in opt_decode_view::block_ops(lb) {
     if o#index < wk.body_from || (loop_shape::unspan(o) is NdLine) {
       continue;
@@ -868,6 +1081,9 @@ fn walk_block(x: Cx, w: W, p: Producer, c: Consumer, ops: vector<ir::Node>, wk: 
     }
   }
   flush(w, 1);
+  if wk.indexed_at >= 0 {
+    w.ps.indexed_walks.remove(len(w.ps.indexed_walks) - 1);
+  }
   w.ps.walk -= 1;
   body = w.lines.join("");
   w.lines = saved_lines;
@@ -912,7 +1128,7 @@ fn walk_block(x: Cx, w: W, p: Producer, c: Consumer, ops: vector<ir::Node>, wk: 
 fn closure_copies(x: Cx, w: W, body: text, elem: integer, temps_before: integer, decls_before: integer, names: vector<text>, decls: vector<text>) {
   f = x.b.data.definitions[w.index]!.variables;
   ranks = cgen_fn::c_ranks(x, w.index);
-  skip = var_name(f.variables[elem]!.name, elem, ranks[elem]!);
+  skip = if elem < 0 || elem == 65535 { "" } else { var_name(f.variables[elem]!.name, elem, ranks[elem]!) };
   ids = cgen_parallel::identifiers(body);
   for sh in w.shapes {
     v = sh#index;
@@ -976,7 +1192,11 @@ pub fn closure_functions(w: W, prologue: text) -> vector<text> {
       out_lines += "memcpy(loft_pv[{at}], &{nm}, sizeof {nm}); memset(&{nm}, 0, sizeof {nm}); ";
     }
     bodies += "    (void) loft_pv;\n    (void) loft_pr;\n";
-    bodies += "    {c.elem} = *(const {c.elem_c} *) loft_pe;\n";
+    if c.elem.starts_with("loft_pe_") {
+      bodies += "    const {c.elem_c} {c.elem} = *(const {c.elem_c} *) loft_pe;\n";
+    } else {
+      bodies += "    {c.elem} = *(const {c.elem_c} *) loft_pe;\n";
+    }
     inner = "{c.text}    {PSC_OUT}\n    {EPILOGUE_MARK}\n    return 0;\n";
     inner = inner.replace(PSC_OUT, out_lines);
     bodies += cgen_text::expand_epilogues_in(w, inner);

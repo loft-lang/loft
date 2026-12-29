@@ -939,7 +939,7 @@ fn text_set_roots(b: ir::Bundle, lp: ir::Block) -> vector<integer> {
     match n {
       NdCall { def_nr, args } => {
         name = def_name(b, def_nr);
-        if def_nr >= 0 && def_nr < len(b.data.definitions) && (name == "OpSetText" || name == "OpSetTextReplace") {
+        if def_nr >= 0 && def_nr < len(b.data.definitions) && (name == "OpSetText" || name == "OpSetTextReplace" || name == "OpSetTextAppend") {
           r = if len(args) > 0 { place_root(b, args[0]) } else { -1 };
           if r < 0 {
             known[0] = false;
@@ -1227,10 +1227,11 @@ fn apart_mint(b: ir::Bundle, vd: integer, lp: ir::Block) -> LoopHoist {
     return nothing();
   }
   fresh = apart_fresh(b, d, nodes, target);
+  variants = own::variant_index(b);
   allowed: vector<boolean> = [];
   for v in d.variables.variables {
     seen: vector<integer> = [];
-    allowed += [fresh[v#index]! || !own::type_reaches(b, v.type_def[0] ?? ir::TyVoid, elem, seen)];
+    allowed += [fresh[v#index]! || !own::type_reaches_indexed(b, variants, v.type_def[0] ?? ir::TyVoid, elem, seen)];
   }
   for op in lp.operators {
     if !mentions_ok(b, op, root, allowed) {

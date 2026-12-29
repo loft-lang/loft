@@ -169,16 +169,27 @@ fn cl_walk(b: ir::Bundle, sz: vector<integer>, n: ir::Node, num: integer, locals
 }
 
 // `dropped_reads`: the `Var` reads whose value is dropped — the tail of a statement block, of a
-// loop body, of a `Drop`.
-pub fn dropped_reads(body: ir::Node, sz: vector<integer>) -> vector<boolean> {
+// loop body, of a `Drop`.  A block's value is its last statement before its releases.
+pub fn dropped_reads(b: ir::Bundle, body: ir::Node, sz: vector<integer>) -> vector<boolean> {
   out: vector<boolean> = [for _ in sz { false }];
-  dr_walk(body, 0, true, sz, out);
+  dr_walk(b, body, 0, true, sz, out);
   out
 }
 
-fn dr_walk(n: ir::Node, num: integer, used: boolean, sz: vector<integer>, out: vector<boolean>) {
+// `value_position`: the statement of `ops` that yields its value; -1 none.
+fn value_position(b: ir::Bundle, ops: vector<ir::Node>) -> integer {
+  at = -1;
+  for op in ops {
+    if !(loop_shape::unspan(op) is NdLine) && !own::is_release_statement(b, op) {
+      at = op#index;
+    }
+  }
+  at
+}
+
+fn dr_walk(b: ir::Bundle, n: ir::Node, num: integer, used: boolean, sz: vector<integer>, out: vector<boolean>) {
   match n {
-    NdSpan { pos: _, inner } => dr_walk(inner, num, used, sz, out),
+    NdSpan { pos: _, inner } => dr_walk(b, inner, num, used, sz, out),
     NdVar { n: _ } => {
       if !used {
         out[num] = true;
@@ -187,50 +198,52 @@ fn dr_walk(n: ir::Node, num: integer, used: boolean, sz: vector<integer>, out: v
     NdBlock { block } => {
       bl = block[0]!;
       tail_used = used && !opt_vr_shape::result_void(bl);
+      at = value_position(b, bl.operators);
       c = num + 1;
       for op in bl.operators {
-        dr_walk(op, c, tail_used && op#index + 1 == len(bl.operators), sz, out);
+        dr_walk(b, op, c, tail_used && op#index == at, sz, out);
         c += sz[c]!;
       }
     },
     NdLoop { block } => {
       c = num + 1;
       for op in block[0]!.operators {
-        dr_walk(op, c, false, sz, out);
+        dr_walk(b, op, c, false, sz, out);
         c += sz[c]!;
       }
     },
     NdIf { cond, t, f } => {
       c0 = num + 1;
-      dr_walk(cond, c0, true, sz, out);
+      dr_walk(b, cond, c0, true, sz, out);
       c1 = c0 + sz[c0]!;
-      dr_walk(t, c1, used, sz, out);
+      dr_walk(b, t, c1, used, sz, out);
       c2 = c1 + sz[c1]!;
-      dr_walk(f, c2, used, sz, out);
+      dr_walk(b, f, c2, used, sz, out);
     },
     NdInsert { items } => {
+      at = value_position(b, items);
       c = num + 1;
       for op in items {
-        dr_walk(op, c, used && op#index + 1 == len(items), sz, out);
+        dr_walk(b, op, c, used && op#index == at, sz, out);
         c += sz[c]!;
       }
     },
-    NdDrop { inner } => dr_walk(inner, num + 1, false, sz, out),
-    NdCall { def_nr: _, args } => { c = num + 1; for k in args { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
-    NdCallRef { var: _, args } => { c = num + 1; for k in args { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
-    NdTuple { items } => { c = num + 1; for k in items { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
-    NdParallel { arms } => { c = num + 1; for k in arms { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
-    NdSet { var: _, inner } => dr_walk(inner, num + 1, true, sz, out),
-    NdReturn { inner } => dr_walk(inner, num + 1, true, sz, out),
-    NdYield { inner } => dr_walk(inner, num + 1, true, sz, out),
-    NdTuplePut { var: _, idx: _, inner } => dr_walk(inner, num + 1, true, sz, out),
+    NdDrop { inner } => dr_walk(b, inner, num + 1, false, sz, out),
+    NdCall { def_nr: _, args } => { c = num + 1; for k in args { dr_walk(b, k, c, true, sz, out); c += sz[c]!; } },
+    NdCallRef { var: _, args } => { c = num + 1; for k in args { dr_walk(b, k, c, true, sz, out); c += sz[c]!; } },
+    NdTuple { items } => { c = num + 1; for k in items { dr_walk(b, k, c, true, sz, out); c += sz[c]!; } },
+    NdParallel { arms } => { c = num + 1; for k in arms { dr_walk(b, k, c, true, sz, out); c += sz[c]!; } },
+    NdSet { var: _, inner } => dr_walk(b, inner, num + 1, true, sz, out),
+    NdReturn { inner } => dr_walk(b, inner, num + 1, true, sz, out),
+    NdYield { inner } => dr_walk(b, inner, num + 1, true, sz, out),
+    NdTuplePut { var: _, idx: _, inner } => dr_walk(b, inner, num + 1, true, sz, out),
     NdIter { create, next, init } => {
       c0 = num + 1;
-      dr_walk(create, c0, true, sz, out);
+      dr_walk(b, create, c0, true, sz, out);
       c1 = c0 + sz[c0]!;
-      dr_walk(next, c1, true, sz, out);
+      dr_walk(b, next, c1, true, sz, out);
       c2 = c1 + sz[c1]!;
-      dr_walk(init, c2, true, sz, out);
+      dr_walk(b, init, c2, true, sz, out);
     },
     _ => {},
   }
@@ -239,7 +252,7 @@ fn dr_walk(n: ir::Node, num: integer, used: boolean, sz: vector<integer>, out: v
 // `served_reads`: every read at a value position and every read whose value is dropped.
 pub fn served_reads(b: ir::Bundle, body: ir::Node, sz: vector<integer>, locals: vector<integer>, own: boolean) -> vector<boolean> {
   s = collect_leaves(b, body, sz, locals, own).reads;
-  d = dropped_reads(body, sz);
+  d = dropped_reads(b, body, sz);
   [for r in s { r || d[r#index]! }]
 }
 

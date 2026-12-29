@@ -2016,6 +2016,146 @@ fn an_ungated_stdlib_function_is_admitted_with_no_library_allowed() {
     );
 }
 
+/// `@FR-Cap-Safe`, `@FR-L-Upgrade-Routine` — a load of a store needs the grants of the defaults and
+/// `upgrade` routines it runs, however deep the type with the default lies in what is loaded.
+#[test]
+fn a_load_needs_the_grants_of_the_defaults_it_runs() {
+    const T: &str = "struct T { a: integer, at: integer = now() }\n";
+    const LOAD: &str = "store_load(r, \"w.store\")";
+    let clock = |v: &[CapViolation]| {
+        v.iter()
+            .any(|x| matches!(x, CapViolation::UngrantedCap { group, .. } if group == "time#read"))
+    };
+    let own = "fn stamp(n: integer) -> integer { n + now() }\n\
+               struct T { a: integer, at: integer = stamp($.a) }\n";
+    let routine = "struct T { a: integer }\nstruct Old { a: integer }\n\
+                   fn upgrade(from: Release, old: Old, item: T) { item.a = old.a + from.major + now(); }\n";
+    let variant = "enum T { A { a: integer, at: integer = now() }, B }\n";
+    for (types, shape, param, load) in [
+        (T, "ts: vector<T>", "r: R", LOAD),
+        (T, "t: T", "r: R", LOAD),
+        (T, "t: T?", "r: R", LOAD),
+        (T, "ts: hash<T[a]>", "r: R", LOAD),
+        (T, "ts: sorted<T[a]>", "r: R", LOAD),
+        (T, "ts: index<T[a]>", "r: R", LOAD),
+        (variant, "ts: vector<T>", "r: R", LOAD),
+        (
+            T,
+            "ts: vector<T>",
+            "r: &R",
+            "r.ts += []; store_load(r, \"w.store\")",
+        ),
+        (T, "ts: vector<T>", "q: Q", "store_load(q.r, \"w.store\")"),
+        // A part of the record the store holds: the load converts the whole record.
+        (T, "n: N, t: T", "r: N", LOAD),
+        (routine, "ts: vector<T>", "r: R", LOAD),
+        (own, "ts: vector<T>", "r: R", LOAD),
+    ] {
+        let src = format!(
+            "{types}struct N {{ k: integer }}\nstruct R {{ {shape} }}\nstruct Q {{ r: R }}\n\
+             fn reads({param}) -> boolean {{ {load} }}\n"
+        );
+        let refused = parse_admit(&["fn:reads"], &["fs#read"], &src).sandbox_admit();
+        if types == own || types == routine {
+            // A function of the program is refused by its name; designated, by what it calls.
+            assert!(
+                refused
+                    .iter()
+                    .any(|x| matches!(x, CapViolation::UntaggedSymbol { .. })),
+                "{src}: got {refused:?}"
+            );
+            continue;
+        }
+        assert!(clock(&refused), "{src}: got {refused:?}");
+        let v = parse_admit(&["fn:reads"], &["fs#read", "time#read"], &src).sandbox_admit();
+        assert!(v.is_empty(), "with the clock granted, {src}: got {v:?}");
+    }
+}
+
+/// `@FR-Cap-Safe`, `@FR-Cap-Deny` — a function of the program that is not designated is refused, also
+/// where the program has a list, a hash or a tuple of its own types, or makes an instance of a
+/// stdlib template; that instance itself is admitted (`@FR-G-Mono`).
+#[test]
+fn an_undesignated_function_is_refused_whatever_types_the_program_makes() {
+    for types in [
+        "",
+        "struct R { ws: vector<W> }\n",
+        "struct R { ws: hash<W[x]> }\n",
+        "struct R { ws: sorted<W[x]> }\n",
+        "fn pair(w: W) -> (W, integer) { (w, 1) }\n",
+        "fn all(ws: vector<W>) -> vector<integer> { [for w in ws { w.x }] }\n",
+        "fn all(ws: vector<W>) -> vector<integer> { ws.map(|w| { w.x }) }\n",
+        "interface Named { fn named(self: Self) -> integer }\nfn named(self: W) -> integer { self.x }\n\
+         fn of<T: Named>(t: T) -> integer { t.named() }\nfn use_of(w: W) -> integer { of(w) }\n",
+        "fn one<T>(ts: vector<T>) -> integer { len(ts) }\nfn use_one(ws: vector<W>) -> integer { one(ws) }\n",
+        "struct Old { x: integer }\nstruct R { ws: vector<W> }\n\
+         fn upgrade(from: Release, old: Old, item: W) { item.x = old.x + from.major; }\n\
+         fn host(r: R) -> boolean { store_load(r, \"w.store\") }\n",
+    ] {
+        let src = format!(
+            "struct W {{ x: integer, y: integer = $.x + 1 }}\n{types}\
+             fn stamp(n: integer) -> integer {{ n + now() }}\n\
+             fn reads() -> integer {{ stamp(1) }}\n\
+             fn maps() -> vector<integer> {{ [1, 2].map(|x| {{ x + 1 }}) }}\n"
+        );
+        let v = parse_admit(&["fn:reads", "fn:maps"], &[], &src);
+        let stamp = v.data.def_nr("n_stamp");
+        let v = v.sandbox_admit();
+        assert!(
+            matches!(&v[..], [CapViolation::UntaggedSymbol { symbol, .. }] if *symbol == stamp),
+            "{types}: got {v:?}"
+        );
+    }
+}
+
+/// `@FR-Cap-Safe`, `@FR-Cap-Deny` — the function a default is computed in is judged by what it
+/// reaches, also beside a list of a struct.
+#[test]
+fn a_function_the_compiler_wrote_is_judged_by_what_it_reaches() {
+    const LIST: &str = "struct Z { z: integer }\nstruct Zs { zs: vector<Z> }\n";
+    let field = |d: &str| {
+        format!(
+            "fn stamp(n: integer) -> integer {{ n + now() }}\n\
+             struct W {{ x: integer, at: integer = {d} }}\n\
+             fn reads() -> integer {{ w = W {{ x: 1 }}; w.at }}\n"
+        )
+    };
+    for list in ["", LIST] {
+        let admit = |src: &str| {
+            let p = parse_admit(&["fn:reads"], &[], &format!("{list}{src}"));
+            let v = p.sandbox_admit();
+            v.iter()
+                .map(|x| p.data.def(x.symbol()).name().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(admit(&field("len(\"{$.x}ab\")")), Vec::<String>::new());
+        assert_eq!(admit(&field("len(\"{now()}ab\")")), ["n_now"]);
+        assert_eq!(admit(&field("len(\"{stamp(1)}ab\")")), ["n_stamp"]);
+    }
+}
+
+/// `@FR-Cap-Safe` — a load whose defaults are constant or only compute needs `fs#read` alone, whatever
+/// the defaults of a type it does not hold need.
+#[test]
+fn a_load_of_defaults_that_compute_needs_the_file_alone() {
+    for field in [
+        "at: integer = 7",
+        "at: integer = $.a * 2",
+        "at: integer = len(\"{$.a}ab\")",
+        "at: integer = twice($.a)",
+    ] {
+        let src = format!(
+            "fn twice(n: integer) -> integer {{ n * 2 }}\nstruct Z {{ z: integer = now() }}\n\
+             struct T {{ a: integer, {field} }}\nstruct R {{ ts: vector<T> }}\nstruct Q {{ r: R }}\n\
+             fn reads(r: R) -> boolean {{ store_load(r, \"w.store\") }}\n\
+             fn part(q: Q) -> boolean {{ store_load(q.r, \"w.store\") }}\n"
+        );
+        let v =
+            parse_admit(&["fn:reads", "fn:part", "fn:twice"], &["fs#read"], &src).sandbox_admit();
+        assert!(v.is_empty(), "{field}: got {v:?}");
+    }
+}
+
 /// The reviewed list of UNGATED stdlib functions — each one is admitted in every sandbox, so
 /// each must compute only on its arguments.  A function added to `default/` without a gate
 /// fails here until it is either gated (it reaches the host: a file, the environment, the

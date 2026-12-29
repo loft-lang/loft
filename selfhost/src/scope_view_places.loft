@@ -573,13 +573,19 @@ pub fn loop_step_view_places(b: ir::Bundle, code: ir::Node, f: ir::Function) -> 
   out
 }
 
-fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
-  match scope_fn::unspan(n) {
+// The step reads of `n` itself, where it sets a loop's step view.
+fn step_set(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
+  match n {
+    NdSpan { inner } => step_set(b, inner, f, code, out),
     NdSet { var, inner } => if own::is_loop_step_view(f, var) {
       step_reads_in(b, f, code, inner, var, out);
     },
     _ => {}
   }
+}
+
+fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
+  step_set(b, n, f, code, out);
   match n {
     NdSpan { inner } => { step_sets_in(b, inner, f, code, out); },
     NdCall { args } => for kid in args { step_sets_in(b, kid, f, code, out); },
@@ -664,6 +670,27 @@ fn step_reads_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, st
   }
 }
 
+fn walk_copy_source(b: ir::Bundle, n: ir::Node, cp: integer) -> ir::Node {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => if len(args) >= 2 && scope_args::def_name(b, def_nr) == "OpReplaceKeyed" {
+      match scope_fn::unspan(args[1]!) {
+        NdVar { n: dst } => if dst == cp {
+          return args[0]!;
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    r = walk_copy_source(b, c, cp);
+    if !(r is NdNull) {
+      return r;
+    }
+  }
+  ir::NdNull
+}
+
 // `add_expr`: a sorted, hash, spatial or trie range reads its collection argument; the place is
 // `named_place_depth`'s (a bare variable is the whole of it, `OpWalkVec` peeled) one element
 // read deeper.
@@ -698,6 +725,16 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
       from_copy = match scope_fn::unspan(src) { NdVar { n: cv } => scope_fn::fn_label(f, cv).starts_with("__walk_cp_"), _ => false };
       if !(src is NdNull) && !from_copy {
         add_step_place(b, f, code, src, step, out);
+        return;
+      }
+    },
+    _ => {}
+  }
+  match inner {
+    NdVar { n: cp } => if scope_fn::fn_label(f, cp).starts_with("__walk_cp_") {
+      orig = walk_copy_source(b, code, cp);
+      if !(orig is NdNull) {
+        add_step_place(b, f, code, orig, step, out);
         return;
       }
     },

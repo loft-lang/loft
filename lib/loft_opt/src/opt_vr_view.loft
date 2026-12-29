@@ -19,37 +19,113 @@ use opt_vr_leaves;
 use opt_vr_disturb;
 use opt_vr_fresh;
 
-fn kids(n: ir::Node) -> vector<ir::Node> {
-  opt_vr_shape::kids(n)
+fn var_nr(n: ir::Node) -> integer {
+  match n {
+    NdSpan { pos: _, inner } => var_nr(inner),
+    NdVar { n: v } => v,
+    _ => -1,
+  }
+}
+
+fn int_eq(n: ir::Node, want: integer) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => int_eq(inner, want),
+    NdInt { n: o } => o == want,
+    _ => false,
+  }
 }
 
 fn is_v(a: ir::Node, v: integer) -> boolean {
-  opt_vr_shape::is_var(a) && opt_vr_shape::var_of(a) == v
+  v >= 0 && var_nr(a) == v
+}
+
+fn is_get_field_of(b: ir::Bundle, n: ir::Node, buffer: integer, off: integer) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => is_get_field_of(b, inner, buffer, off),
+    NdCall { def_nr: g, args: gargs } => opt_vr_shape::def_name(b, g) == "OpGetField" && len(gargs) >= 2 && is_v(gargs[0]!, buffer) && int_eq(gargs[1]!, off),
+    _ => false,
+  }
 }
 
 // `appends_into`: every `OpAppendVector(OpGetField(buffer, off, _), src, …)` under `n` (number
 // `num`) — the numbers of those append nodes.
 fn appends_into(b: ir::Bundle, n: ir::Node, num: integer, sz: vector<integer>, buffer: integer, off: integer, out: vector<integer>) {
-  u = loop_shape::unspan(n);
-  match u {
+  match n {
+    NdSpan { pos: _, inner } => appends_into(b, inner, num, sz, buffer, off, out),
     NdCall { def_nr, args } => {
-      if opt_vr_shape::def_name(b, def_nr) == "OpAppendVector" && len(args) >= 2 {
-        match loop_shape::unspan(args[0]!) {
-          NdCall { def_nr: g, args: gargs } => {
-            if opt_vr_shape::def_name(b, g) == "OpGetField" && len(gargs) >= 2 && is_v(gargs[0]!, buffer) && (match loop_shape::unspan(gargs[1]!) { NdInt { n: o } => o == off, _ => false }) {
-              out += [num];
-            }
-          },
-          _ => {},
-        }
+      if opt_vr_shape::def_name(b, def_nr) == "OpAppendVector" && len(args) >= 2 && is_get_field_of(b, args[0]!, buffer, off) {
+        out += [num];
+      }
+      c = num + 1;
+      for k in args {
+        appends_into(b, k, c, sz, buffer, off, out);
+        c += sz[c]!;
       }
     },
+    NdCallRef { var: _, args } => {
+      c = num + 1;
+      for k in args {
+        appends_into(b, k, c, sz, buffer, off, out);
+        c += sz[c]!;
+      }
+    },
+    NdBlock { block } => {
+      c = num + 1;
+      for k in block[0]!.operators {
+        appends_into(b, k, c, sz, buffer, off, out);
+        c += sz[c]!;
+      }
+    },
+    NdLoop { block } => {
+      c = num + 1;
+      for k in block[0]!.operators {
+        appends_into(b, k, c, sz, buffer, off, out);
+        c += sz[c]!;
+      }
+    },
+    NdInsert { items } => {
+      c = num + 1;
+      for k in items {
+        appends_into(b, k, c, sz, buffer, off, out);
+        c += sz[c]!;
+      }
+    },
+    NdTuple { items } => {
+      c = num + 1;
+      for k in items {
+        appends_into(b, k, c, sz, buffer, off, out);
+        c += sz[c]!;
+      }
+    },
+    NdParallel { arms } => {
+      c = num + 1;
+      for k in arms {
+        appends_into(b, k, c, sz, buffer, off, out);
+        c += sz[c]!;
+      }
+    },
+    NdSet { var: _, inner } => appends_into(b, inner, num + 1, sz, buffer, off, out),
+    NdReturn { inner } => appends_into(b, inner, num + 1, sz, buffer, off, out),
+    NdDrop { inner } => appends_into(b, inner, num + 1, sz, buffer, off, out),
+    NdYield { inner } => appends_into(b, inner, num + 1, sz, buffer, off, out),
+    NdTuplePut { var: _, idx: _, inner } => appends_into(b, inner, num + 1, sz, buffer, off, out),
+    NdIf { cond, t, f } => {
+      c = num + 1;
+      appends_into(b, cond, c, sz, buffer, off, out);
+      c += sz[c]!;
+      appends_into(b, t, c, sz, buffer, off, out);
+      c += sz[c]!;
+      appends_into(b, f, c, sz, buffer, off, out);
+    },
+    NdIter { create, next, init } => {
+      c = num + 1;
+      appends_into(b, create, c, sz, buffer, off, out);
+      c += sz[c]!;
+      appends_into(b, next, c, sz, buffer, off, out);
+      c += sz[c]!;
+      appends_into(b, init, c, sz, buffer, off, out);
+    },
     _ => {},
-  }
-  c = num + 1;
-  for k in kids(u) {
-    appends_into(b, k, c, sz, buffer, off, out);
-    c += sz[c]!;
   }
 }
 
@@ -77,41 +153,144 @@ fn accounted_witness(b: ir::Bundle, n: ir::Node, buffer: integer) -> boolean {
 }
 
 fn bu_walk(b: ir::Bundle, n: ir::Node, num: integer, sz: vector<integer>, buffer: integer, leaf: integer) -> boolean {
-  u = loop_shape::unspan(n);
+  match n {
+    NdSpan { pos: _, inner } => return bu_walk(b, inner, num, sz, buffer, leaf),
+    _ => {},
+  }
   if num == leaf {
     return true;
   }
-  if is_v(u, buffer) {
+  if is_v(n, buffer) {
     return false;
   }
-  if accounted_head(b, u, buffer) {
-    c = num + 1;
-    for k in kids(u) {
-      if k#index > 0 && !bu_walk(b, k, c, sz, buffer, leaf) {
-        return false;
-      }
-      c += sz[c]!;
+  if accounted_head(b, n, buffer) {
+    match n {
+      NdCall { def_nr: _, args } => {
+        c = num + 1;
+        for k in args {
+          if k#index > 0 && !bu_walk(b, k, c, sz, buffer, leaf) {
+            return false;
+          }
+          c += sz[c]!;
+        }
+      },
+      _ => {},
     }
     return true;
   }
-  if accounted_witness(b, u, buffer) {
-    c = num + 1;
-    for k in kids(u) {
-      if k#index != 1 && !bu_walk(b, k, c, sz, buffer, leaf) {
-        return false;
-      }
-      c += sz[c]!;
+  if accounted_witness(b, n, buffer) {
+    match n {
+      NdCall { def_nr: _, args } => {
+        c = num + 1;
+        for k in args {
+          if k#index != 1 && !bu_walk(b, k, c, sz, buffer, leaf) {
+            return false;
+          }
+          c += sz[c]!;
+        }
+      },
+      _ => {},
     }
     return true;
   }
-  c = num + 1;
-  for k in kids(u) {
-    if !bu_walk(b, k, c, sz, buffer, leaf) {
-      return false;
-    }
-    c += sz[c]!;
+  match n {
+    NdCall { def_nr: _, args } => {
+      c = num + 1;
+      for k in args {
+        if !bu_walk(b, k, c, sz, buffer, leaf) {
+          return false;
+        }
+        c += sz[c]!;
+      }
+      true
+    },
+    NdCallRef { var: _, args } => {
+      c = num + 1;
+      for k in args {
+        if !bu_walk(b, k, c, sz, buffer, leaf) {
+          return false;
+        }
+        c += sz[c]!;
+      }
+      true
+    },
+    NdBlock { block } => {
+      c = num + 1;
+      for k in block[0]!.operators {
+        if !bu_walk(b, k, c, sz, buffer, leaf) {
+          return false;
+        }
+        c += sz[c]!;
+      }
+      true
+    },
+    NdLoop { block } => {
+      c = num + 1;
+      for k in block[0]!.operators {
+        if !bu_walk(b, k, c, sz, buffer, leaf) {
+          return false;
+        }
+        c += sz[c]!;
+      }
+      true
+    },
+    NdInsert { items } => {
+      c = num + 1;
+      for k in items {
+        if !bu_walk(b, k, c, sz, buffer, leaf) {
+          return false;
+        }
+        c += sz[c]!;
+      }
+      true
+    },
+    NdTuple { items } => {
+      c = num + 1;
+      for k in items {
+        if !bu_walk(b, k, c, sz, buffer, leaf) {
+          return false;
+        }
+        c += sz[c]!;
+      }
+      true
+    },
+    NdParallel { arms } => {
+      c = num + 1;
+      for k in arms {
+        if !bu_walk(b, k, c, sz, buffer, leaf) {
+          return false;
+        }
+        c += sz[c]!;
+      }
+      true
+    },
+    NdSet { var: _, inner } => bu_walk(b, inner, num + 1, sz, buffer, leaf),
+    NdReturn { inner } => bu_walk(b, inner, num + 1, sz, buffer, leaf),
+    NdDrop { inner } => bu_walk(b, inner, num + 1, sz, buffer, leaf),
+    NdYield { inner } => bu_walk(b, inner, num + 1, sz, buffer, leaf),
+    NdTuplePut { var: _, idx: _, inner } => bu_walk(b, inner, num + 1, sz, buffer, leaf),
+    NdIf { cond, t, f } => {
+      c0 = num + 1;
+      c1 = c0 + sz[c0]!;
+      c2 = c1 + sz[c1]!;
+      bu_walk(b, cond, c0, sz, buffer, leaf) && bu_walk(b, t, c1, sz, buffer, leaf) && bu_walk(b, f, c2, sz, buffer, leaf)
+    },
+    NdIter { create, next, init } => {
+      c0 = num + 1;
+      c1 = c0 + sz[c0]!;
+      c2 = c1 + sz[c1]!;
+      bu_walk(b, create, c0, sz, buffer, leaf) && bu_walk(b, next, c1, sz, buffer, leaf) && bu_walk(b, init, c2, sz, buffer, leaf)
+    },
+    _ => true,
   }
-  true
+}
+
+fn yields_buffer(op: ir::Node, buffer: integer) -> boolean {
+  match op {
+    NdSpan { pos: _, inner } => yields_buffer(inner, buffer),
+    NdReturn { inner } => is_v(inner, buffer),
+    _ => is_v(op, buffer),
+  }
 }
 
 // `buffer_uses_accounted`: is every mention of `buffer` in exit block `bl` (number `num`) one
@@ -119,9 +298,7 @@ fn bu_walk(b: ir::Bundle, n: ir::Node, num: integer, sz: vector<integer>, buffer
 fn buffer_uses_accounted(b: ir::Bundle, bl: ir::Block, num: integer, sz: vector<integer>, buffer: integer, leaf: integer) -> boolean {
   c = num + 1;
   for op in bl.operators {
-    u = loop_shape::unspan(op);
-    yields = is_v(u, buffer) || (match u { NdReturn { inner } => is_v(inner, buffer), _ => false });
-    if !(yields && op#index + 1 == len(bl.operators)) && !bu_walk(b, op, c, sz, buffer, leaf) {
+    if !(yields_buffer(op, buffer) && op#index + 1 == len(bl.operators)) && !bu_walk(b, op, c, sz, buffer, leaf) {
       return false;
     }
     c += sz[c]!;
@@ -182,17 +359,17 @@ pub fn view_leaf_plan(b: ir::Bundle, ops: own::Ops, dmap: vector<opt_vr_disturb:
   body = b.data.definitions[d]!.code[0]!;
   sz = opt_vr_shape::sizes(body);
   exits: vector<integer> = [];
-  find_exits(b, loop_shape::unspan(body), 0, sz, leaves, record, exits);
+  find_exits(b, body, 0, sz, leaves, record, exits);
   exit_bufs: vector<integer> = [];
   for e in exits {
-    deps = own::depend_of(block_at(loop_shape::unspan(body), 0, sz, e).result[0] ?? ir::TyVoid);
+    deps = own::depend_of(block_at(body, 0, sz, e).result[0] ?? ir::TyVoid);
     if len(deps) > 0 && !exit_bufs.contains(deps[0]!) {
       exit_bufs += [deps[0]!];
     }
   }
   resolved: vector<boolean> = [for _ in views { false }];
   for e in exits {
-    bl = block_at(loop_shape::unspan(body), 0, sz, e);
+    bl = block_at(body, 0, sz, e);
     for off in views {
       src = leaf_source(b, ops, dmap, d, body, bl, e, sz, off, exit_bufs);
       if src.kind < 0 || (src.kind > 0 && src.root.v < 0) {
@@ -213,34 +390,144 @@ pub fn view_leaf_plan(b: ir::Bundle, ops: own::Ops, dmap: vector<opt_vr_disturb:
 
 fn find_exits(b: ir::Bundle, n: ir::Node, num: integer, sz: vector<integer>, leaves: opt_vr_leaves::Leaves, record: integer, exits: vector<integer>) {
   match n {
+    NdSpan { pos: _, inner } => find_exits(b, inner, num, sz, leaves, record, exits),
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "Object" && (leaves.objects[num] ?? false) && opt_vr_layout::plain_record_type(b, bl.result[0] ?? ir::TyVoid) == record {
         exits += [num];
       }
+      c = num + 1;
+      for k in block[0]!.operators {
+        find_exits(b, k, c, sz, leaves, record, exits);
+        c += sz[c]!;
+      }
+    },
+    NdLoop { block } => {
+      c = num + 1;
+      for k in block[0]!.operators {
+        find_exits(b, k, c, sz, leaves, record, exits);
+        c += sz[c]!;
+      }
+    },
+    NdCall { def_nr: _, args } => {
+      c = num + 1;
+      for k in args {
+        find_exits(b, k, c, sz, leaves, record, exits);
+        c += sz[c]!;
+      }
+    },
+    NdCallRef { var: _, args } => {
+      c = num + 1;
+      for k in args {
+        find_exits(b, k, c, sz, leaves, record, exits);
+        c += sz[c]!;
+      }
+    },
+    NdInsert { items } => {
+      c = num + 1;
+      for k in items {
+        find_exits(b, k, c, sz, leaves, record, exits);
+        c += sz[c]!;
+      }
+    },
+    NdTuple { items } => {
+      c = num + 1;
+      for k in items {
+        find_exits(b, k, c, sz, leaves, record, exits);
+        c += sz[c]!;
+      }
+    },
+    NdParallel { arms } => {
+      c = num + 1;
+      for k in arms {
+        find_exits(b, k, c, sz, leaves, record, exits);
+        c += sz[c]!;
+      }
+    },
+    NdSet { var: _, inner } => find_exits(b, inner, num + 1, sz, leaves, record, exits),
+    NdReturn { inner } => find_exits(b, inner, num + 1, sz, leaves, record, exits),
+    NdDrop { inner } => find_exits(b, inner, num + 1, sz, leaves, record, exits),
+    NdYield { inner } => find_exits(b, inner, num + 1, sz, leaves, record, exits),
+    NdTuplePut { var: _, idx: _, inner } => find_exits(b, inner, num + 1, sz, leaves, record, exits),
+    NdIf { cond, t, f } => {
+      c = num + 1;
+      find_exits(b, cond, c, sz, leaves, record, exits);
+      c += sz[c]!;
+      find_exits(b, t, c, sz, leaves, record, exits);
+      c += sz[c]!;
+      find_exits(b, f, c, sz, leaves, record, exits);
+    },
+    NdIter { create, next, init } => {
+      c = num + 1;
+      find_exits(b, create, c, sz, leaves, record, exits);
+      c += sz[c]!;
+      find_exits(b, next, c, sz, leaves, record, exits);
+      c += sz[c]!;
+      find_exits(b, init, c, sz, leaves, record, exits);
     },
     _ => {},
   }
-  c = num + 1;
-  for k in kids(n) {
-    find_exits(b, k, c, sz, leaves, record, exits);
-    c += sz[c]!;
-  }
 }
 
-// The block numbered `want` under `n` (number `num`).
-fn block_at(n: ir::Node, num: integer, sz: vector<integer>, want: integer) -> ir::Block {
-  if num == want {
-    return opt_vr_shape::block_of(n);
-  }
-  c = num + 1;
-  for k in kids(n) {
+fn block_at_list(items: vector<ir::Node>, first: integer, sz: vector<integer>, want: integer) -> ir::Block {
+  c = first;
+  for k in items {
     if want >= c && want < c + sz[c]! {
       return block_at(k, c, sz, want);
     }
     c += sz[c]!;
   }
   opt_vr_shape::block_of(ir::NdNull)
+}
+
+// The block numbered `want` under `n` (number `num`).
+fn block_at(n: ir::Node, num: integer, sz: vector<integer>, want: integer) -> ir::Block {
+  match n {
+    NdSpan { pos: _, inner } => return block_at(inner, num, sz, want),
+    _ => {},
+  }
+  if num == want {
+    return opt_vr_shape::block_of(n);
+  }
+  match n {
+    NdCall { def_nr: _, args } => block_at_list(args, num + 1, sz, want),
+    NdCallRef { var: _, args } => block_at_list(args, num + 1, sz, want),
+    NdBlock { block } => block_at_list(block[0]!.operators, num + 1, sz, want),
+    NdLoop { block } => block_at_list(block[0]!.operators, num + 1, sz, want),
+    NdInsert { items } => block_at_list(items, num + 1, sz, want),
+    NdTuple { items } => block_at_list(items, num + 1, sz, want),
+    NdParallel { arms } => block_at_list(arms, num + 1, sz, want),
+    NdSet { var: _, inner } => block_at(inner, num + 1, sz, want),
+    NdReturn { inner } => block_at(inner, num + 1, sz, want),
+    NdDrop { inner } => block_at(inner, num + 1, sz, want),
+    NdYield { inner } => block_at(inner, num + 1, sz, want),
+    NdTuplePut { var: _, idx: _, inner } => block_at(inner, num + 1, sz, want),
+    NdIf { cond, t, f } => {
+      c0 = num + 1;
+      if want >= c0 && want < c0 + sz[c0]! {
+        return block_at(cond, c0, sz, want);
+      }
+      c1 = c0 + sz[c0]!;
+      if want >= c1 && want < c1 + sz[c1]! {
+        return block_at(t, c1, sz, want);
+      }
+      c2 = c1 + sz[c1]!;
+      block_at(f, c2, sz, want)
+    },
+    NdIter { create, next, init } => {
+      c0 = num + 1;
+      if want >= c0 && want < c0 + sz[c0]! {
+        return block_at(create, c0, sz, want);
+      }
+      c1 = c0 + sz[c0]!;
+      if want >= c1 && want < c1 + sz[c1]! {
+        return block_at(next, c1, sz, want);
+      }
+      c2 = c1 + sz[c1]!;
+      block_at(init, c2, sz, want)
+    },
+    _ => opt_vr_shape::block_of(ir::NdNull),
+  }
 }
 
 fn has_view(views: vector<opt_vr_layout::VView>, d: integer) -> boolean {
@@ -425,18 +712,63 @@ pub fn view_sites_declined(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, 
   }
 }
 
-// The node numbered `want` under `n` (number `num`), unspanned.
-fn node_at(n: ir::Node, num: integer, sz: vector<integer>, want: integer) -> ir::Node {
-  u = loop_shape::unspan(n);
-  if num == want {
-    return u;
-  }
-  c = num + 1;
-  for k in kids(u) {
+fn node_at_list(items: vector<ir::Node>, first: integer, sz: vector<integer>, want: integer) -> ir::Node {
+  c = first;
+  for k in items {
     if want >= c && want < c + sz[c]! {
       return node_at(k, c, sz, want);
     }
     c += sz[c]!;
   }
   ir::NdNull
+}
+
+// The node numbered `want` under `n` (number `num`), unspanned.
+fn node_at(n: ir::Node, num: integer, sz: vector<integer>, want: integer) -> ir::Node {
+  match n {
+    NdSpan { pos: _, inner } => return node_at(inner, num, sz, want),
+    _ => {},
+  }
+  if num == want {
+    return n;
+  }
+  match n {
+    NdCall { def_nr: _, args } => node_at_list(args, num + 1, sz, want),
+    NdCallRef { var: _, args } => node_at_list(args, num + 1, sz, want),
+    NdBlock { block } => node_at_list(block[0]!.operators, num + 1, sz, want),
+    NdLoop { block } => node_at_list(block[0]!.operators, num + 1, sz, want),
+    NdInsert { items } => node_at_list(items, num + 1, sz, want),
+    NdTuple { items } => node_at_list(items, num + 1, sz, want),
+    NdParallel { arms } => node_at_list(arms, num + 1, sz, want),
+    NdSet { var: _, inner } => node_at(inner, num + 1, sz, want),
+    NdReturn { inner } => node_at(inner, num + 1, sz, want),
+    NdDrop { inner } => node_at(inner, num + 1, sz, want),
+    NdYield { inner } => node_at(inner, num + 1, sz, want),
+    NdTuplePut { var: _, idx: _, inner } => node_at(inner, num + 1, sz, want),
+    NdIf { cond, t, f } => {
+      c0 = num + 1;
+      if want >= c0 && want < c0 + sz[c0]! {
+        return node_at(cond, c0, sz, want);
+      }
+      c1 = c0 + sz[c0]!;
+      if want >= c1 && want < c1 + sz[c1]! {
+        return node_at(t, c1, sz, want);
+      }
+      c2 = c1 + sz[c1]!;
+      node_at(f, c2, sz, want)
+    },
+    NdIter { create, next, init } => {
+      c0 = num + 1;
+      if want >= c0 && want < c0 + sz[c0]! {
+        return node_at(create, c0, sz, want);
+      }
+      c1 = c0 + sz[c0]!;
+      if want >= c1 && want < c1 + sz[c1]! {
+        return node_at(next, c1, sz, want);
+      }
+      c2 = c1 + sz[c1]!;
+      node_at(init, c2, sz, want)
+    },
+    _ => ir::NdNull,
+  }
 }

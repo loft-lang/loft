@@ -668,6 +668,13 @@ pub const KEY_METHOD = 1;
 pub const KEY_FREE_OVERLOAD = 2;
 pub const KEY_INSTANCE = 3;
 
+// Whether `d` is only ever called by its name, never through a function value: what an overload is chosen in
+// while a program can be changed, and a changed body behind a function with the rooms its callers know.  Its
+// text rooms are not among those a call through a value provides.
+pub fn called_by_name(d: ir::Definition) -> boolean {
+  (d.synthetic == "dynamic_dispatcher" && d.name.contains("__sel_")) || (d.name.starts_with("n___reload_v") && d.name.ends_with("__body"))
+}
+
 // Its `kind` only: `t_`/`i_`/`f_`, a length in ASCII digits, that
 // many bytes of spelling, then `_`.
 pub fn split_key_kind(nm: text) -> integer {
@@ -1041,16 +1048,20 @@ pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
 }
 
 // `@FR-B-Copy`, `@FR-O-Complete` — a projection out of a CALL's answer, held in a temporary of the
-// frame's (`def(e, 0).list[0]`).  A local with this bind alone views the temporary; one that owns,
-// because another bind of it is a copy, takes a copy here too, or it and the temporary release one
-// store.  `LOFT_NO_CALL_PART_COPY=1` answers false.
+// frame's (`def(e, 0).list[0]`; `(if c { mk(1) } else { mk(2) }).r`, whose record is held).  A local
+// with this bind alone views the temporary; one that owns, because another bind of it is a copy,
+// takes a copy here too, or it and the temporary release one store.  `LOFT_NO_CALL_PART_COPY=1`
+// answers false.
 pub fn projects_from_call(b: ir::Bundle, value: ir::Node) -> boolean {
   root = projected_source(b, value, false);
   if root == null {
     return false;
   }
   match root! {
-    NdBlock { block } => block[0]!.name == "inline_container" && env_variable("LOFT_NO_CALL_PART_COPY") == null,
+    NdBlock { block } => {
+      nm = block[0]!.name;
+      (nm == "inline_container" || nm == "inline ref" || nm == "inline ref copy") && env_variable("LOFT_NO_CALL_PART_COPY") == null
+    },
     _ => false
   }
 }
@@ -1742,7 +1753,9 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
 // or null: the rebind joins on it.  Null for anything else — a second such variable, or an arm
 // that may be a view.
 pub fn choice_var_arm(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
-  if !(own::bare(value) is NdIf) {
+  // The temp of a `??` whose store the bind took holds nothing behind it (`@FR-H-Move`,
+  // loft#3291): no variable to copy from.
+  if !(own::bare(value) is NdIf) || binds_a_moved_join(f, value) {
     return null;
   }
   arms: vector<ir::Node> = [];
@@ -3145,38 +3158,51 @@ pub fn answers_a_view_to_copy(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::F
   own::is_borrowed(o) || own::is_join(o)
 }
 
-// `@FR-H-Move`: `value` is an owned-join `??` a bind
-// moved into its local — an "ncc" block one of whose `Set`s writes a temp marked `join_moved`.  Its
-// subject temp holds a store of its own and every default is a mint, so the join answers a fresh
-// store on every path.  Any other value answers no.
+// `@FR-H-Move`: did the bind of `value` take an owned-join `??` — an "ncc" block whose subject's
+// temp is marked `join_moved` — as the value or in an arm of it (loft#3291)?  A temp is marked only
+// where every arm hands the local a store of its own, so a value with one is fresh on every path.
+// Any other value answers no.
 pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
   match unspan_node(value) {
     NdBlock { block } => {
+      ops = block[0]!.operators;
       if block[0]!.name != "ncc" {
-        return false;
+        return a_statement_binds_a_moved_join(f, ops);
       }
-      t = coalesce_holder(block[0]!.operators);
+      t = coalesce_holder(ops);
       t >= 0 && in_range(f, t) && f.variables[t]!.join_moved
     },
+    NdIf { t: yes, f: no } => binds_a_moved_join(f, yes) || binds_a_moved_join(f, no),
+    NdInsert { items } => a_statement_binds_a_moved_join(f, items),
     _ => false
   }
 }
 
+// Any statement of a block, since releases may stand behind its value: a join inside a `Set` is
+// that bind's, and one no bind took carries no mark.
+fn a_statement_binds_a_moved_join(f: ir::Function, ops: vector<ir::Node>) -> boolean {
+  for op in ops {
+    if binds_a_moved_join(f, op) {
+      return true;
+    }
+  }
+  false
+}
+
 // The temporary an "ncc" block holds its subject in: what the present arm of its closing `if`
 // answers.  Read there and not off the statement that binds it, which is one `Set`, or a branch
-// with a `Set` in each arm once the bind is written out (loft#3177).  A block whose close names no
-// variable is read by its first `Set`; -1 with neither, and the caller then treats the block as
+// with a `Set` in each arm once the bind is written out (loft#3177).  The releases of what the
+// subject's arguments held may stand behind that `if`.  A block whose close names no variable is read by its first `Set`; -1 with neither, and the caller then treats the block as
 // one that holds nothing.
 pub fn coalesce_holder(ops: vector<ir::Node>) -> integer {
-  if len(ops) == 0 {
-    return -1;
-  }
-  match unspan_node(ops[len(ops) - 1]!) {
-    NdIf { t } => match unspan_node(t) {
-      NdVar { n } => return n,
+  for op in rev(ops) {
+    match unspan_node(op) {
+      NdIf { t } => match unspan_node(t) {
+        NdVar { n } => return n,
+        _ => {}
+      },
       _ => {}
-    },
-    _ => {}
+    }
   }
   for op in ops {
     match unspan_node(op) {
@@ -3382,6 +3408,51 @@ fn is_null_or_sentinel(b: ir::Bundle, n: ir::Node) -> boolean {
     NdNull => true,
     NdCall { def_nr: d, args: a } => len(a) == 0 && def(b, d).name == "OpNullRefSentinel",
     _ => false,
+  }
+}
+
+// `writes_slot_here` with `fresh`, for every slot at once: marks each slot this one node may write
+// in `out`; true where it may write any slot.
+pub fn note_fresh_writes(b: ir::Bundle, n: ir::Node, out: vector<boolean>) -> boolean {
+  at = -1;
+  match n {
+    NdSet { var: target, inner: val } => if !is_null_or_sentinel(b, val) { at = target; },
+    NdCallRef => return true,
+    NdIter { var: ix } => { at = ix; },
+    NdTupleGet { var: gx } => { at = gx; },
+    NdTuplePut { var: px } => { at = px; },
+    NdFnRef { var: fx } => { at = fx; },
+    NdFnRefDnr { n: dx } => { at = dx; },
+    NdCall { def_nr: d, args } => if len(args) > 0 && d >= 0 && d < len(b.data.definitions) {
+      callee = &b.data.definitions[d]!;
+      nm = callee.name;
+      if nm.starts_with("Op") {
+        if nm.starts_with("OpInit") || nm.starts_with("OpClear") || nm.starts_with("OpAppend") || nm.starts_with("OpCreate") || nm.starts_with("OpPut") {
+          at = slot_of(args[0]!);
+        }
+      } else {
+        for a in args {
+          k = a#index;
+          x = slot_of(a);
+          if x >= 0 && x < len(out) && (k >= len(callee.attributes) || (peel_base(callee.attributes[k]!.typedef[0] ?? ir::TyVoid) is TyRefVar)) {
+            out[x] = true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  if at >= 0 && at < len(out) {
+    out[at] = true;
+  }
+  false
+}
+
+fn slot_of(arg: ir::Node) -> integer {
+  match arg {
+    NdSpan { inner } => slot_of(inner),
+    NdVar { n } => n,
+    _ => -1
   }
 }
 

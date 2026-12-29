@@ -5,7 +5,9 @@
 //! Placing the releases around a block's VALUE: frees go before a tail that does not read what
 //! they free, into the arms of a branch, and copied text sources are released after the copy.
 
-use super::returns::{collect_return_sources, is_argument_text_view, is_value_return_type};
+use super::returns::{
+    answers_a_function, collect_return_sources, is_argument_text_view, is_value_return_type,
+};
 use super::{Scopes, call};
 use crate::data::{Block, Data, Type, Value, v_set};
 use crate::fxhash::FxHashSet as HashSet;
@@ -444,7 +446,7 @@ impl Scopes<'_> {
                     // bytes of uninitialised stack as the closure half.  The `if` spelling of
                     // the identical choice is correct precisely because it IS hoisted, which
                     // gives both arms a `fn`-typed destination to be padded against.
-                    let is_fnref_result = matches!(block.result.base(), Type::Function(..));
+                    let is_fnref_result = answers_a_function(&block.result);
                     let mut hoist_tmp: Option<u16> = None;
                     // The text of a `??` temp goes through the caller's buffer though nothing
                     // else is freed here: returned as it stands, nobody frees it (loft#3144).

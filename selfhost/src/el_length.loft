@@ -54,9 +54,11 @@ fn is_name(e: el::El, i: integer) -> boolean {
 }
 
 // The nodes directly under `i`, types left out.
-pub fn children(e: el::El, i: integer) -> vector<integer> {
+pub fn children(e: el::El, i: integer) -> vector<integer> { children_in(e.p, i) }
+
+pub fn children_in(p: syntax::Syntax, i: integer) -> vector<integer> {
   r: vector<integer> = [];
-  match e.p.nodes[i] {
+  match p.nodes[i] {
     SBlock { stmts } => { r += stmts; },
     SStmt { e: x, orelse } => { r += opt(x) + opt(orelse); },
     SFor { source, par, filter, body } => { r += [source] + opt(par) + opt(filter) + opt(body); },
@@ -87,7 +89,7 @@ pub fn children(e: el::El, i: integer) -> vector<integer> {
     SStructLit { fields, base } => { r += fields + opt(base); },
     SFieldInit { e: x } => { r += opt(x); },
     SVecLit { items } => { r += items; },
-    SRepeat { e: x } => { r += opt(x); },
+    SRepeat { e: x, n: count } => { r += opt(x) + [count]; },
     SComprehension { source, filter, body } => { r += [source] + opt(filter) + opt(body); },
     SLambda { body } => { r += opt(body); },
     SSizeof { e: x } => { r += opt(x); },
@@ -97,7 +99,7 @@ pub fn children(e: el::El, i: integer) -> vector<integer> {
     SMatch { subject, arms } => { r += [subject] + arms; },
     SArm { pats, guard, body } => { r += pats + opt(guard) + opt(body); },
     SString { parts } => { r += parts; },
-    SHole { e: x } => { r += opt(x); },
+    SHole { e: x, width } => { r += opt(x) + opt(width); },
     _ => {}
   }
   r
@@ -230,7 +232,7 @@ pub fn warn_char_slice_byte_bound(e: el::El, vars: el_vars::Vars, at: integer, g
   }
   for b in given[1..] {
     if holds_byte_offset(e, vars, b) {
-      el::diag_warn(e, "char-slice-byte-bound", at, "`char_slice` counts characters, but this bound is a byte offset (`find`, `rfind`, `size`, `#index` and `#after` answer one) — it lands too far on multi-byte text");
+      el::warn_past(e, "char-slice-byte-bound", at, "`char_slice` counts characters, but this bound is a byte offset (`find`, `rfind`, `size`, `#index` and `#after` answer one) — it lands too far on multi-byte text");
       return;
     }
   }

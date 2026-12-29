@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I60 — Scope & dependency/lifetime tracker: the lost-write diagnostics after the scope pass
+// @I60, @F126 — Scope & dependency/lifetime tracker: the lost-write diagnostics after the scope pass
+// (tests/frontend_counts.rs)
 //
 // @PLN91 — post-scope `lost-write` diagnostics (`src/use_analysis` + `src/effect_confined`):
 //   1. `warn_dead_stores` (`@FR-B-Copy`, `@FR-F-ParamValue`, loft#1840, loft#1864)
@@ -1757,7 +1758,35 @@ fn path_live_in(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, 
     NdSet { var: to } => if starts_with(scope_fn::fn_label(f, to), "__own_") { out } else { path_stmt(b, f, body, node, out, report, st, confined, apart, wm) },
     NdParallel => out || mentions_any(node, st.group),
     NdYield => out || mentions_any(node, st.group),
-    _ => path_stmt(b, f, body, node, out, report, st, confined, apart, wm)
+    _ => {
+      built = built_apart(b, node, st.group);
+      if built != null {
+        path_seq(b, f, body, built!, out, report, st, confined, apart, wm)
+      } else {
+        path_stmt(b, f, body, node, out, report, st, confined, apart, wm)
+      }
+    }
+  }
+}
+
+// `PathLive::built_apart`: the statements that build the value a write takes, where the copy is
+// named in them alone (`o.gs += [guard(q, f(i), i)]` makes its list apart and appends it whole).
+fn built_apart(b: ir::Bundle, node: ir::Node, group: vector<integer>) -> vector<ir::Node>? {
+  match node {
+    NdCall { def_nr, args } => {
+      if !starts_with(def_name(b, def_nr), "Op") {
+        return null;
+      }
+      named = [for a in args if mentions_any(a, group) { a }];
+      if len(named) != 1 {
+        return null;
+      }
+      match el_ir::unspan(named[0]!) {
+        NdBlock { block } => block[0]!.operators,
+        _ => null
+      }
+    },
+    _ => null
   }
 }
 

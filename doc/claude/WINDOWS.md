@@ -77,6 +77,13 @@ Every path a program observes uses Windows spelling on drive `L:` (`temp_dir()` 
 - unit tests in `src/file_access/emulated.rs` (`file_access::with_program_host`);
 - `tests/scripts/a-program-cannot-tell-which-platform-it-runs-on.loft` under `LOFT_POISON_HOST=windows`.
 
+## A compiled program tried without a Windows machine
+
+`loft --native-emit p.c p.loft`, then `zig cc -target x86_64-windows-gnu -w -o p.exe p.c` and `wine p.exe` runs
+one program's C against the Windows API on a Linux box: enough for what the runtime asks of the host (arguments,
+environment, paths, files).  It is a check while working, not a verdict: the runner's compiler and file system are
+the ones that count.
+
 ## See also
 
 - [WINDOWS_SESSION.md](WINDOWS_SESSION.md) — interactive Windows session checklist.

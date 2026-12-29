@@ -472,7 +472,7 @@ impl Parser {
         *code = v_block(block_ops, result_type.clone(), "vector_match");
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
-        self.own_joined_call_arms(code, &result_type);
+        self.own_joined_call_arms(code, &mut result_type);
         result_type
     }
 
@@ -2147,7 +2147,7 @@ impl Parser {
         *code = v_block(ops, result_type.clone(), "tuple_match");
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
-        self.own_joined_call_arms(code, &result_type);
+        self.own_joined_call_arms(code, &mut result_type);
         result_type
     }
 

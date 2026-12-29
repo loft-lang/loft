@@ -1,0 +1,259 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN106 — a program as an Android app (`lil_android.loft`; the Rust's `android.rs`).  What it guards of
+// the signing is written up in doc/security/2026-11-android-ship-debug-keystore.md.
+//
+// CHANNEL: the loft beside this program, run with `--native-android` over a stand-in NDK, SDK and JDK made
+// here.  Each of their tools writes its directory and its arguments to a log and makes the file it is asked
+// for; read are the log, what was staged for the package, the exit code and what is said.
+use process;
+
+fn shell() -> boolean {
+  c: process::Command = "bash --version";
+  c.run().ok
+}
+
+fn put(path: text, said: text) {
+  assert(mkdir_all(path.dir()).ok() && file(path).write(said).ok(), path);
+}
+
+fn script(path: text, said: text) {
+  put(path, "#!/bin/bash\necho \"== $(basename \"$0\") in $PWD\" >> \"$LOG\"\nprintf '%s\\n' \"$@\" >> \"$LOG\"\nlast=\"\"; out=\"\"\nfor a in \"$@\"; do case \"$last\" in -o|--out|-keystore) out=\"$a\";; esac; last=\"$a\"; done\n{said}\n");
+  c: process::Command = "chmod +x {process::path(path)}";
+  assert(c.run().ok, path);
+}
+
+const PROGRAM = "fn main() {{\n  println(file(\"data/b.txt\").content() ?? \"none\");\n}}\n";
+
+const KEYED = "[package]\nname = \"app\"\n\n[android]\nkeystore = \"keys/release.jks\"\nkey_alias = \"release\"\nks_pass = \"env:APP_KS_PASS\"\nkey_pass = \"file:keys/key.pass\"\n";
+
+fn project(name: text, manifest: text) -> text {
+  dir = "{temp_dir() ?? "."}/loft_android_test_{ticks()}_{name}";
+  put("{dir}/app/game.loft", PROGRAM);
+  put("{dir}/app/data/a.txt", "a");
+  put("{dir}/app/data/b.txt", "b");
+  put("{dir}/app/loft-assets.txt", "x");
+  put("{dir}/outside.txt", "o");
+  if manifest != "" { put("{dir}/app/loft.toml", manifest); }
+  put("{dir}/ndk/sources/android/native_app_glue/android_native_app_glue.c", "");
+  script("{dir}/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang", "echo built > \"$out\"");
+  for v in ["9.0.0", "34.0.0"] {
+    script("{dir}/sdk/build-tools/{v}/aapt2", "cp \"$7\" \"$LOG.xml\"; echo base > \"$out\"");
+    script("{dir}/sdk/build-tools/{v}/zipalign", "echo aligned > \"${{@: -1}}\"");
+    script("{dir}/sdk/build-tools/{v}/apksigner", "echo signed > \"$out\"");
+  }
+  put("{dir}/sdk/platforms/android-9/android.jar", "");
+  put("{dir}/sdk/platforms/android-34/android.jar", "");
+  // The staged tree, before it is taken away again: beside the package it is added to.
+  script("{dir}/jdk/bin/jar", "at=staging; for d in \"$PWD\" \"$PWD/staging\" \"$(dirname \"$4\")/staging\"; do [ -d \"$d/lib\" ] && at=\"$d\"; done; cp -r \"$at\" \"$LOG.staged\"");
+  script("{dir}/jdk/bin/keytool", "echo key > \"$out\"");
+  dir
+}
+
+fn build(dir: text, options: text) -> process::Run {
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && ANDROID_NDK_HOME=\"$1/ndk\" ANDROID_HOME=\"$1/sdk\" JAVA_HOME=\"$1/jdk\" LOG=\"$1/log\" exec \"$2\" --no-warnings {options} app/game.loft", "sh", dir, "{program_directory()}/loft"])}";
+  c.run(timeout: 280000)
+}
+
+fn away(dir: text) {
+  c: process::Command = "rm {process::flag("-rf")} {process::path(dir)}";
+  assert(c.run().ok, dir);
+}
+
+fn read(path: text) -> text { file(path).content() ?? "no file {path}" }
+
+fn has(whole: text, part: text) { assert(whole.contains(part), "`{part}` is not in: {whole}"); }
+
+fn lacks(whole: text, part: text) { assert(!whole.contains(part), "`{part}` is in: {whole}"); }
+
+// The arguments tool `name` was called with, its directory first; "" when it was not.
+fn call(dir: text, name: text) -> text {
+  for part in read("{dir}/log").split_text("== ") {
+    if part.starts_with("{name} in ") { return part[name.size() + 4..part.size()]; }
+  }
+  ""
+}
+
+fn test_a_debug_app() {
+  if !shell() { return; }
+  // The key of the manifest is not for a debug build.
+  dir = project("debug", KEYED);
+  r = build(dir, "--native-android app/My-Game.apk");
+  assert(r.ok, "{r.code}: {r.stdout}{r.stderr}{read("{dir}/log")}");
+  has(read("{dir}/app/My-Game.apk"), "signed");
+  has(call(dir, "aapt2"), "--min-sdk-version\n24\n--target-sdk-version\n34\n--version-code\n1\n--version-name\n1.0\n");
+  xml = read("{dir}/log.xml");
+  has(xml, "package=\"com.loft.my_game\"");
+  has(xml, "android:debuggable=\"true\"");
+  has(xml, "android:value=\"loft_android_app\"");
+  lacks(xml, "INTERNET");
+  has(read("{dir}/log.staged/lib/arm64-v8a/libloft_android_app.so"), "built");
+  // The file the program names and nothing else (@C164), and the list the entry unpacks by: a stamp and a path a line.
+  assert(read("{dir}/log.staged/assets/data/b.txt") == "b", dir);
+  assert(!exists("{dir}/log.staged/assets/data/a.txt"), dir);
+  list = read("{dir}/log.staged/assets/loft-assets.txt").split('\n');
+  assert(list[0]!.size() == 16 && list[1] == "data/b.txt" && list[2] == "", "{list}");
+  has(read("{dir}/app/.loft/android/My-Game-report.txt"), "data/b.txt");
+  key = call(dir, "keytool");
+  has(key, "-genkeypair\n");
+  has(key, "CN=Loft Debug,O=Loft,C=US");
+  sign = call(dir, "apksigner").split('\n');
+  assert(sign[1] == "sign" && sign[2] == "--ks" && sign[3]!.ends_with(".loft/android/loft-debug.keystore"), "{sign}");
+  assert(sign[4..8].join(" ") == "--ks-pass pass:android --key-pass pass:android", "{sign}");
+  // The next build signs with the same key.
+  put("{dir}/log", "");
+  _ = delete_staged(dir);
+  r2 = build(dir, "--native-android app/My-Game.apk");
+  assert(r2.ok, r2.stderr);
+  assert(call(dir, "keytool") == "", "a second key was made");
+  c = read("{dir}/log");
+  has(c, "-Dmain=loft_program_main\n");
+  has(c, "-Dpthread_create=loft_android_glue_thread\n");
+  has(c, "-DLOFT_ANDROID_STDOUT_COPY\n");
+  has(c, "-u\nANativeActivity_onCreate\n-landroid\n-llog\n-lm\n-ldl\n");
+  away(dir);
+}
+
+fn delete_staged(dir: text) -> boolean {
+  c: process::Command = "rm {process::flag("-rf")} {process::path("{dir}/log.staged")}";
+  c.run().ok
+}
+
+fn test_an_app_that_ships_signs_with_its_own_key() {
+  if !shell() { return; }
+  dir = project("release", KEYED);
+  // Looked for before anything is built.
+  r = build(dir, "--ship --native-android app/game.apk");
+  assert(r.code == 1, "{r.code}");
+  has(r.stderr, "keys/release.jks that `[android] keystore` in ");
+  has(r.stderr, " names is not there");
+  assert(!exists("{dir}/log"), "a tool ran");
+  put("{dir}/app/keys/release.jks", "ks");
+  r = build(dir, "--ship --native-android app/game.apk");
+  assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+  sign = call(dir, "apksigner").split('\n');
+  // In the directory of the manifest, which a `file:` password is from.
+  assert(sign[0]!.ends_with("/app"), "{sign}");
+  assert(sign[3]!.starts_with("/") && sign[3]!.ends_with("/app/keys/release.jks"), "{sign}");
+  assert(sign[4..12].join(" ") == "--ks-key-alias release --ks-pass env:APP_KS_PASS --key-pass file:keys/key.pass --min-sdk-version 24", "{sign}");
+  assert(sign[12] == "--out" && sign[13]!.starts_with("/") && sign[13]!.ends_with("/app/game.apk"), "{sign}");
+  assert(call(dir, "keytool") == "", "a debug key was made");
+  xml = read("{dir}/log.xml");
+  has(xml, "package=\"com.loft.game\"");
+  lacks(xml, "debuggable");
+  has(read("{dir}/log"), "-DLOFT_ANDROID_NO_STDOUT_COPY\n");
+  away(dir);
+}
+
+fn test_an_app_that_ships_without_a_key_is_left_unsigned() {
+  if !shell() { return; }
+  for manifest in ["", "[package]\nname = \"app\"\n"] {
+    dir = project("unsigned", manifest);
+    r = build(dir, "--ship --native-android app/game.apk");
+    assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+    assert(read("{dir}/app/game.apk") == "aligned\n", dir);
+    has(r.stderr, "/sdk/build-tools/34.0.0/apksigner sign --ks <release.jks> --ks-key-alias <alias> --ks-pass env:<VAR> --min-sdk-version 24 app/game.apk");
+    has(r.stderr, "  [android]\n");
+    assert(call(dir, "apksigner") == "" && call(dir, "keytool") == "", dir);
+    away(dir);
+  }
+}
+
+// Whoever has the manifest has the password in it, on a debug build too, and it is not repeated.
+fn test_a_password_in_the_manifest_is_refused() {
+  if !shell() { return; }
+  for w in ["ks_pass = \"pass:hunter2\"", "ks_pass = \"env:KS\"\nkey_pass = \"pass:hunter2\"", "ks_pass = \"open\"", "ks_pass = \"env:\""] {
+    dir = project("password", "[android]\nkeystore = \"r.jks\"\nkey_alias = \"r\"\n{w}\n");
+    put("{dir}/app/r.jks", "ks");
+    for ship in ["", "--ship "] {
+      r = build(dir, "{ship}--native-android app/game.apk");
+      assert(r.code == 1, "{w}: {r.code}");
+      has(r.stderr, "`env:NAME`, `file:PATH` or `stdin`");
+      lacks(r.stderr, "hunter2");
+    }
+    away(dir);
+  }
+  dir = project("half", "[android]\nkey_alias = \"r\"\n");
+  has(build(dir, "--native-android app/game.apk").stderr, "names no `keystore`; add `keystore = \"<file>.jks\"`");
+  put("{dir}/app/loft.toml", "[android]\nkeystore = \"r.jks\"\n");
+  has(build(dir, "--native-android app/game.apk").stderr, "names a keystore but no `key_alias`; add `key_alias = \"release\"`");
+  away(dir);
+}
+
+fn test_the_files_that_are_asked_for() {
+  if !shell() { return; }
+  dir = project("files", "");
+  r = build(dir, "--assets data --native-android app/game.apk");
+  assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+  has(read("{dir}/log.staged/assets/loft-assets.txt"), "\ndata/a.txt\ndata/b.txt\n");
+  has(build(dir, "--assets ../outside.txt --native-android app/game.apk").stderr, "cannot be packed");
+  has(build(dir, "--assets loft-assets.txt --native-android app/game.apk").stderr, "is the name the app's own file list takes");
+  assert(build(dir, "--assets missing --native-android app/game.apk").code == 1, dir);
+  away(dir);
+}
+
+fn test_the_library_alone_and_what_stops_a_build() {
+  if !shell() { return; }
+  dir = project("library", "");
+  r = build(dir, "--native-android app/libgame.so");
+  assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+  assert(read("{dir}/app/libgame.so") == "built\n", dir);
+  assert(call(dir, "aapt2") == "", "packed");
+  // Each thing that is missing is named.
+  _ = delete("{dir}/ndk/sources/android/native_app_glue/android_native_app_glue.c");
+  has(build(dir, "--native-android app/libgame.so").stderr, "an NDK r26 or later carries it");
+  c: process::Command = "rm {process::flag("-rf")} {process::path("{dir}/ndk/toolchains")}";
+  assert(c.run().ok, dir);
+  has(build(dir, "--native-android app/libgame.so").stderr, "NDK linker not found at '");
+  away("{dir}/ndk");
+  has(build(dir, "--native-android app/libgame.so").stderr, "which is not a directory.");
+  away(dir);
+}
+
+// A program that fetches asks the device for the network, and carries the TLS client's sources.
+fn test_an_app_that_fetches_asks_for_the_network() {
+  if !shell() { return; }
+  dir = project("network", "");
+  put("{dir}/app/game.loft", "struct Row {{ n: integer }}\nstruct Rows {{ r: vector<Row> }}\nfn main() {{\n  s = Rows {{}};\n  println(\"{{store_load_url_trusted(s, \"http://127.0.0.1:1/x\")}}\");\n}}\n");
+  r = build(dir, "--native-android app/game.apk");
+  assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+  has(read("{dir}/log.xml"), "<uses-permission android:name=\"android.permission.INTERNET\"/>");
+  away(dir);
+}
+
+// The files the last build packed, a space between: the list the entry unpacks by, without its stamp.
+fn packed(dir: text) -> text {
+  list = read("{dir}/log.staged/assets/loft-assets.txt").split('\n');
+  [for l in list[1..len(list)] if l != "" { l }].join(" ")
+}
+
+// An app carries the files its program names (@C164): never the manifest, which only the runtime's logger names,
+// nor the program's source, which a log line and an `assert` name, nor what the app is signed with.
+fn test_an_app_carries_only_what_its_program_names() {
+  if !shell() { return; }
+  dir = project("named", KEYED);
+  put("{dir}/app/keys/release.jks", "key");
+  put("{dir}/app/keys/key.pass", "word");
+  put("{dir}/app/menu.json", "[\"loft.toml\", \"game.loft\", \"keys/release.jks\", \"data/a.txt\"]");
+  forms = [
+    ("fn main() {{ log_info(\"up\"); assert(1 + 1 == 2, \"sum\"); assert_eq(2, 2, \"two\"); }}", ""),
+    ("fn main() {{ println(file(\"loft.toml\").content() ?? \"none\"); }}", "loft.toml"),
+    ("fn main() {{ log_info(\"up\"); println(file(\"game.loft\").content() ?? \"none\"); }}", "game.loft"),
+    ("fn main() {{ println(file(\"menu.json\").content() ?? \"none\"); }}", "data/a.txt menu.json"),
+    ("fn main() {{ println(\"{{file(\"keys/release.jks\").size}} {{file(\"keys/key.pass\").size}}\"); }}", ""),
+  ];
+  for f in forms {
+    put("{dir}/app/game.loft", "{f.0}\n");
+    _ = delete_staged(dir);
+    r = build(dir, "--native-android app/game.apk");
+    assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+    assert(packed(dir) == f.1, "`{packed(dir)}` is packed for {f.0}");
+  }
+  for asked in ["keys/release.jks", "keys/key.pass", "keys"] {
+    r = build(dir, "--assets {asked} --native-android app/game.apk");
+    assert(r.code == 1, "{asked}: {r.code}");
+    has(r.stderr, "cannot be packed: `[android]` in loft.toml names it to sign the app");
+  }
+  away(dir);
+}

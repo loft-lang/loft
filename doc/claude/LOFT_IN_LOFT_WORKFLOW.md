@@ -66,11 +66,12 @@ first word tells the kind:
 An assertion that fails in loft in loft and holds in Rust also reads as `fault`, although it is a
 wrong answer.  Read the message before you call it a crash.
 
-**Where a pass shows it.**  The job `loft-in-loft programs with the offered tools` checks the
-programs that changed since `integration-ready` and a fixed fortieth of the corpus: its `FAIL`
-lines are as above.  The report on the C is on the page of the checks that follow
-(`ready-checks.yml`).  The whole corpus runs in
-`loft-in-loft.yml`, on a pull request and on `main`, not in a pass.
+**Where a pass shows it.**  The job `loft-in-loft programs with the offered tools` checks
+a fixed fortieth of the corpus, enough to say that the offered tools work: its `FAIL` lines are as
+above.  The report on the C is on the page of the checks that follow
+(`ready-checks.yml`).  The whole corpus, the
+changed programs too, runs in `ready-round.yml` once `integration-ready` has moved, and in
+`loft-in-loft.yml` on a pull request and on `main`.
 
 **Where the known ones are listed.**
 
@@ -248,20 +249,24 @@ gh run download <run id> -R loft-lang/loft -n ship-compare -D /tmp/ship   # ship
 | `peak MB` | the largest single process: the steps run one after another |
 | a dash for the instructions | the machine does not count them; the ratio is then of the processor time, which moves some percent from run to run |
 | `not finished` | a step failed; the line under **Wrong** has the step and its message, and the run is red |
+| `another answer` | loft in loft answered otherwise, so its cost says nothing; its first error line stands under **Wrong**, and the run is red |
 | `not compared` | a tool this program needs was not built; the reason is under the tables |
 
 The second table has the steps, so a high ratio is looked for there first.  A program that only
 compiles (`c`) shows the compiler; one that runs long (`run`) shows `lil_vm`.
 
-The run keeps the tools it timed, function names included, so `perf` can name what is slow in one:
+The run keeps the tools it timed for 14 days, function names included, so `perf` can name what is
+slow in one.  To install the newest of them here:
 
 ```bash
-gh run download <run id> -R loft-lang/loft -p 'ship-tool-*' -D /tmp/ship-tools
-chmod +x /tmp/ship-tools/*/lil_vm/lil_vm    # beside it, about.json: its commit and inputs
+python3 scripts/lil_tools_fetch.py --ship          # --list: only say what GitHub keeps
+perf record target/ship-tools/lil_vm/lil_vm --pure closed prog.loft
+python3 scripts/ship_compare.py --loft target/release/loft --tools target/ship-tools
 ```
 
-They answer as the tools of the checks do, and are another build of them: never put one where a
-check looks for its own.
+Each line tells the commit a tool was built from and how many source files differ here.  They stand
+apart in `target/ship-tools`, where no check looks: the checks go on with their own tools, compiled
+file by file.
 
 Here it needs room for whole builds, which take many minutes and gigabytes each:
 
@@ -338,13 +343,38 @@ cost, in a pre-release of their own per month (`scripts/chain_times.py`).
 ## How do I hand over finished work
 
 ```bash
-scripts/integration.py check                       # what you changed since integration-ready
+scripts/integration.py check                       # the steps your files call for; --all: the programs too
 git push
 scripts/integration.py offer --note "one line on what it is"
-scripts/integration.py offers                      # what is offered, and what integration has
+scripts/integration.py offers                      # each offer: waiting, checked or refused with why
 ```
 
-`check` runs the steps your files call for, the suite rules whose cells changed and `lil_check.py
---changed`; it ends with `green on <commit>` or `red: <the steps>`.  `offer` takes only a commit that
-is pushed, with its suite commit, and whose last `check` was green.  Commit first: a check of
-uncommitted files is refused.
+`check` ends with `green on <commit>` or `red: <the steps>`.  `offer` takes only a commit that is
+pushed, with its suite commit, and whose last `check` was green.  Commit first: a check of uncommitted
+files is refused.  `check --all` runs here what the queue runs on GitHub: the changed programs through
+`lil_check.py`, and besides them the changed suite rules and the walk census.
+
+- **A worktree without a branch** offers with `offer --as NAME`; the commit is kept as `refs/keep/NAME`.
+- **A cloud session** may push its own branch alone.  `offer` then makes the offer the tip of that branch,
+  and `offers` lists it like any other.  A later commit on the branch takes the offer back: offer again.
+- **Suite cells of a cloud session** lie under `suite-cells/`.  The queue names them and does not test
+  them; somebody pushes them to loft-suite.
+
+### What the queue does
+
+`offer` starts it and nothing else does by hand.  It takes every waiting offer as one batch:
+
+| Step | What | When it goes wrong |
+|---|---|---|
+| collect | merges the offers on `integration`, oldest first, and their suite commits | an offer that conflicts is left out, stays `waiting` and is told the files; one that adds a program to `SLOW_PROGRAMS` or to a list of known failures is `refused` |
+| batch | builds loft and the tools that are not offered yet, then runs the changed programs and a fixed 1/40 of the corpus on both halves | what the time did not reach is named, and the batch stays `waiting` |
+| alone | after a red: the programs that failed, for each offer by itself and for `integration` | red alone: `refused`, with program and message; red on `integration` too: held against nobody |
+| without them | the others together | green: `checked`; where each passed alone and they failed together, the newest waits |
+
+- **Checked holds for that commit.**  A new offer of the same name is checked again.
+- **It gives way** to every run of a pull request and of `integration`: it ends as `cancelled` and
+  starts again after them.  Until `main` has the workflow, only the end of a pass and the next offer
+  start it again.
+- The answers are commits under `refs/offer-answers/<name>`; `offers --json` gives them to a script.
+- The batch is chosen and judged by `scripts/offer_queue.py`, whose tests play a whole queue on
+  stand-in repositories: `python3 scripts/offer_queue_test.py`.

@@ -1424,7 +1424,7 @@ pub fn value_locals_in(
     }
     let rb = own_retbuf(data, own);
     // Fixed for the body: the reads whose value is dropped.
-    let dropped = dropped_reads(body);
+    let dropped = dropped_reads(body, data);
     // Every local is eligible, including a `__lift_` temp bound from a call (`@FR-R-ValueLocal`):
     // its bind from an admitted callee takes plain assignment (the adopt-or-copy arm checks
     // `value_records.fns` first), so nothing reads `.store_nr` off it.  Nested call arguments

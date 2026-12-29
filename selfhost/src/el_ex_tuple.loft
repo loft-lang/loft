@@ -84,6 +84,9 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
   saved_expect = ex(ir::NdNull, vars.expect);
   items: vector<ir::Node> = [];
   tps: vector<ir::TypeT> = [];
+  copy_idxs: vector<integer> = [];
+  fn_idxs: vector<integer> = [];
+  text_idxs: vector<integer> = [];
   // each member as elaborated, before a copy wraps it: what `@FR-L-CapTuple` reads (null for
   // a member that is no closure — a call answering a plain value keeps nothing of its lambdas)
   raws: vector<ir::Node> = [];
@@ -112,7 +115,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     // A member's declared `fn(…)` type is the expected type a `|x|` member reads its parameter
     // types from (LOFT_LITERALS.md § Closures).
-    if n#index < len(want_elems) && el_types::base(want_elems[n#index]!) is TyFunction && e.p.nodes[n] is SLambda {
+    if n#index < len(want_elems) && el_types::base(want_elems[n#index]!) is TyFunction && (e.p.nodes[n] is SLambda || e.p.nodes[n] is SName) {
       vars.lambda_node = n;
       vars.lambda_hint = el_types::base(want_elems[n#index]!);
     }
@@ -207,14 +210,13 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     is_ptr_ref = (xb is TyReference && el_types::deps(xb).contains(el_types::MARKER)) || want_ptr;
     copyable_local = !is_ptr_ref && (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || (!(x.tp is TyOptional) && xb is TyVector) || (xb is TyTuple && len([for tm in (match xb { TyTuple { elems: te } => te, _ => [] }) if !is_scalar(el_types::base(tm)) { 1 }]) > 0));
     local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, NdBlock { block: tgb } => tgb[0].name == "tuple_tmp", _ => false };
-    comp_place = !(el_ir::unspan(x.code) is NdVar) && !field_member && !child_member && !local_tup_get && compound_answers_place(e, vars, x.code);
-    if !in_boxed_tail && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
-      c = tuple_member_copy(e, vars, x);
-      if c == null {
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-      }
-      items += [c!.code];
-      tps += [c!.tp];
+    rec_d = match xb { TyReference { n: rdn } => rdn, TyEnum { n: edn, is_ref: er } => if er { edn } else { -1 }, _ => -1 };
+    comp_copy_ok = !el_types::type_owns(e, x.tp, []) && (rec_d < 0 || !el_types::owns_droppable(e, rec_d, []) || leases_whole_type(e, x.tp));
+    comp_place = comp_copy_ok && !(el_ir::unspan(x.code) is NdVar) && !field_member && !child_member && !local_tup_get && compound_answers_place(e, vars, x.code);
+    if (!in_boxed_tail || (!(x.tp is TyOptional) && xb is TyVector)) && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
+      copy_idxs += [len(items)];
+      items += [x.code];
+      tps += [x.tp];
       continue;
     }
     if is_ptr_ref {
@@ -351,17 +353,16 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     if !e.first_pass && el_types::base(x.tp) is TyFunction {
-      wx = ex(el_ex_match::widen_bare_fn_ref(x.code, el_types::base(x.tp)), x.tp);
-      fl = tuple_member_fn_local(e, vars, wx);
-      items += [(fl ?? wx).code];
-      tps += [(fl ?? wx).tp];
+      fn_idxs += [len(items)];
+      items += [x.code];
+      tps += [x.tp];
       continue;
     }
     // Type::Text leg.
     if (x.tp is TyText || nullable_text) && !in_boxed_tail {
-      tc = text_member_owned_copy(e, vars, x);
-      items += [tc.code];
-      tps += [tc.tp];
+      text_idxs += [len(items)];
+      items += [x.code];
+      tps += [x.tp];
       continue;
     }
     items += [x.code];
@@ -369,11 +370,30 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
   }
   if !e.first_pass {
     refuse_shared_capture_in_tuple(e, vars, raws);
-    for t in tps {
-      held = hold_unowned_members(e, vars, ex(items[t#index]!, t), false);
+  }
+  for ti in 0..len(tps) {
+    if fn_idxs.contains(ti) {
+      wx = ex(el_ex_match::widen_bare_fn_ref(items[ti]!, el_types::base(tps[ti]!)), tps[ti]!);
+      fl = tuple_member_fn_local(e, vars, wx);
+      items[ti] = (fl ?? wx).code;
+      tps[ti] = (fl ?? wx).tp;
+    } else if copy_idxs.contains(ti) {
+      c = tuple_member_copy(e, vars, ex(items[ti]!, tps[ti]!));
+      if c == null {
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      items[ti] = c!.code;
+      tps[ti] = c!.tp;
+    } else if text_idxs.contains(ti) {
+      tc = text_member_owned_copy(e, vars, ex(items[ti]!, tps[ti]!));
+      items[ti] = tc.code;
+      tps[ti] = tc.tp;
+    }
+    if !e.first_pass {
+      held = hold_unowned_members(e, vars, ex(items[ti]!, tps[ti]!), false);
       if held != null {
-        items[t#index] = held!.code;
-        tps[t#index] = held!.tp;
+        items[ti] = held!.code;
+        tps[ti] = held!.tp;
       }
     }
   }
@@ -833,7 +853,7 @@ pub fn eval_tuple_member_rhs(e: el::El, vars: el_vars::Vars, op: text, mt: ir::T
   if op == "=" {
     vars.expect_node = rhs;
     vars.expect = mt;
-    if el_types::base(mt) is TyFunction && e.p.nodes[rhs] is SLambda {
+    if el_types::base(mt) is TyFunction && (e.p.nodes[rhs] is SLambda || e.p.nodes[rhs] is SName) {
       vars.lambda_node = rhs;
       vars.lambda_hint = el_types::base(mt);
     }
@@ -982,6 +1002,13 @@ pub fn note_late_call_join(e: el::El, vars: el_vars::Vars, op: text, v: integer,
   }
   e.late_call_joins += [el::LateCallJoin { ctx: e.context, v: v, callee: e.last_forward_call, line: el::pos_at(e, at).line }];
   e.last_forward_call = "";
+}
+
+// The `__tuple<…>` record that `answered` is, where it is the one that holds the tuple `t`; else -1.
+pub fn boxed_as(e: el::El, answered: ir::TypeT, t: ir::TypeT) -> integer {
+  elems = match el_types::base(t) { TyTuple { elems: te } => te, _ => { return -1; } };
+  d = match el_types::base(answered) { TyReference { n } => n, _ => -1 };
+  if d >= 0 && starts_with(el::def(e, d).name, "__tuple<") && el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]) == d { d } else { -1 }
 }
 
 pub fn read_stored_tuple_var(e: el::El, vars: el_vars::Vars, tmp: integer, td: integer, elems: vector<ir::TypeT>) -> ir::Node? {
@@ -1340,14 +1367,14 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     return null;
   }
   el_vars::in_use(vars, root, true);
-  if op == "+=" && mt is TyText && el_types::base(tx.tp) is TyText {
-    wt = el_vars::work_text(vars);
+  if op == "+=" && el_types::base(mt) is TyText {
+    wt = el_vars::work_text_of(vars, mt is TyOptional);
     wat = ir::NdVar { n: wt };
     ops = reads;
     ops += [
       el::cl(e, "OpClearText", [wat]),
-      el::cl(e, "OpAppendText", [wat, ir::NdTupleGet { var: w, idx: tix }]),
-      el::cl(e, "OpAppendText", [wat, tx.code]),
+      el::cl(e, "OpAppendText", [wat, ir::NdTupleGet { var: w, idx: tix }])
+    ] + el_ex_vector::text_append_ops(e, vars, wt, tx) + [
       ir::NdTuplePut { var: w, idx: tix, inner: wat },
       ir::NdTuplePut { var: root, idx: i0, inner: ir::NdVar { n: w } }
     ];
@@ -2808,7 +2835,7 @@ fn compound_answers_place(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolea
     if match a {
       NdVar { n: x } => x >= 0 && x < len(vars.vars) && !starts_with(el_vars::label(vars, x), "_"),
       NdTupleGet { var: b } => b >= 0 && b < len(vars.vars),
-      NdCall { def_nr: d } => projection_op(el::def(e, d).name) && !reads_built_store(e, vars, a),
+      NdCall { def_nr: d } => projection_op(el::def(e, d).name),
       _ => false
     } {
       return true;
@@ -3109,7 +3136,7 @@ pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple
   if tw == null {
     errs1 = len([for d1 in e.diags.entries if d1.level >= diagnostics::DG_ERROR { 1 }]);
     if op == "=" && !el_types::is_unknown(tx.tp) && errs1 == errs0 {
-      el::diag_error(e, el_ex_null::node_start(e, rhs), "expected {el_convert::source_type_name(e, p.tp)}, got {el_convert::source_type_name(e, tx.tp)} on assignment{el_convert::enum_number_cure(e, tx.tp, p.tp)}");
+      el::diag_error(e, el_ex_null::node_start(e, rhs), "expected {el_convert::source_type_name(e, p.tp)}, got {el_convert::source_type_name(e, tx.tp)} on assignment{el_convert::enum_number_cure(e, tx.tp, p.tp)}{el_convert::present_list_cure(e, tx.tp, p.tp)}");
     } else if op != "=" {
       el::refuse(e, "a tuple field given something other than a tuple of plain scalars and texts");
     }

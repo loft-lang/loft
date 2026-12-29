@@ -403,7 +403,13 @@ C page (`--native-c --html` with no `[[embed]]`) and the Android app (`--native-
 --native-android`) — packs the ones the program names, or the ones `--assets a,b` lists
 instead.  "Named" is `app_files::named_assets`: a path the program writes as a constant, a path
 written in a file already packed, or a directory and an extension the program writes as
-constants of their own (`"{dir}/levels/{name}.json"`).  Each file keeps its path relative to the
+constants of their own (`"{dir}/levels/{name}.json"`).  The constants are those the program and
+its libraries write (`app_files::program_texts`): a string of the runtime names no file, nor does
+the source name that a log line, an `assert` or a fault carries.  `loft.toml`, `loft.lock` and a
+loft source go in only where the program itself names them, never because a packed file does.  A
+file the `[android]` table signs with (its `keystore`, a `file:` password) is never packed, and
+`--assets` or an `[[embed]]` that names one is refused: what is packed can be read by everyone
+who has the app or the page.  Each file keeps its path relative to the
 program, so a relative path finds on the device what it found on the PC.  A path that would
 leave the program's directory is refused.  `app_files::carried_files` is the rule's one home;
 each target only stores what it returns, and writes a report of what went in and why.
@@ -417,7 +423,9 @@ three targets would be the next step, never one per target.  A `#cwd` program re
 against the working directory, which an app does not have; its files are not packed.  Decided
 2026-11-15.
 **Holds at:** `@C164` — `src/app_files.rs` (`carried_files`), `src/esp_app.rs`,
-`src/main.rs` (the page), `src/android.rs` (`app_assets`, and its test);
+`src/main.rs` (the page), `src/android.rs` (`app_assets`, and its tests), the loft half
+`selfhost/src/lil_app_files.loft` (`selfhost/tests/android_test.loft`, `esp_test.loft`),
+`tests/html_embed.rs` (the page);
 `tests/android/b3_text/` (an app that lists nothing and opens its font and image).
 ## C165 — A shim includes a declared dependency's header by the dependency's name
 

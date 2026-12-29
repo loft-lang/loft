@@ -992,8 +992,8 @@ fn closure_written_captures_in(b: ir::Bundle, n: ir::Node, cw_done: vector<boole
 // ones a captured link is a place in.  `c = o.i` holds a copy; kept as a view of `o`, the closure
 // would release `o`'s store for `c`, and so would the next closure over a place in `o`.  Not a value
 // that owns a droppable: it cannot be copied, and there the closure captures `o` itself
-// (`own::viewed_values`).  Nor a place in a parameter's value, which no closure of this frame
-// releases.
+// (`own::viewed_values`).  A place in a parameter's value is copied as well: the closure may outlive
+// the caller's record (loft#3016).
 pub fn kept_plain_captures(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   if env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") != null {
     return [];
@@ -1005,7 +1005,7 @@ pub fn kept_plain_captures(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ve
     }
   }
   links_reach_their_places(f, kept);
-  [for v in kept if v >= 0 && v < scope_fn::count(f) && !type_hooks::owns_droppable(b, scope_fn::tp(f, v)) && !views_a_parameter(f, v) { v }]
+  [for v in kept if v >= 0 && v < scope_fn::count(f) && !type_hooks::owns_droppable(b, scope_fn::tp(f, v)) { v }]
 }
 
 fn captured_view(f: ir::Function, v: integer) -> boolean {
@@ -1032,8 +1032,8 @@ fn joined_view_captures(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector
 
 // Is the place `value` answers in one of several stores?  A branch says so where it is the value,
 // the subject a `!` tests (held in a temp of its own), or what a projection reads out of
-// (`b.t?.v`).  A tuple's member behind such a temp counts as well: the tuple releases it whatever
-// captured it.
+// (`b.t?.v`).  A tuple's member counts as well (`k = t.0`): the tuple releases it whatever captured
+// it (loft#3074).
 fn names_a_join(b: ir::Bundle, value: ir::Node) -> boolean {
   tails: vector<ir::Node> = [];
   scope_fn::value_tails(value, tails);
@@ -1046,8 +1046,9 @@ fn names_a_join(b: ir::Bundle, value: ir::Node) -> boolean {
       if bound == null {
         return false;
       }
-      scope_fn::unspan(bound!) is NdTupleGet || names_a_join(b, bound!)
+      names_a_join(b, bound!)
     },
+    NdTupleGet => true,
     NdCall { def_nr, args } => {
       if len(args) == 0 || def_nr < 0 {
         return false;
@@ -1074,25 +1075,6 @@ fn last_bound(n: ir::Node, t: integer) -> ir::Node? {
     }
   }
   out
-}
-
-// Does what `v` borrows from lead to a parameter?
-fn views_a_parameter(f: ir::Function, v: integer) -> boolean {
-  seen = [v];
-  i = 0;
-  #ends "each variable enters seen once"
-  while i < len(seen) {
-    for d in own::tp_depend(f, seen[i]!) {
-      if d >= 0 && d < scope_fn::count(f) && !scope_fn::has(seen, d) {
-        if scope_fn::is_argument(f, d) {
-          return true;
-        }
-        seen += [d];
-      }
-    }
-    i += 1;
-  }
-  false
 }
 
 struct KeptBuilds {

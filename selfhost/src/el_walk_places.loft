@@ -37,6 +37,12 @@ pub struct LinkEntry {
   pub place: ReplacePlace
 }
 
+// The places the link `v` may name (`collect_link_places`).
+pub struct LinkPlaces {
+  pub v: integer,
+  pub places: vector<ReplacePlace>
+}
+
 pub struct FnRefPair {
   pub d_nr: integer,
   pub clos_var: integer
@@ -176,20 +182,19 @@ fn same_keyed_group_offsets(b: ir::Bundle, st: integer, wo: integer, ro: integer
   if st < 0 || st == 65535 || st >= len(b.types) {
     return false;
   }
-  dt = b.types[st]!;
-  for g in dt.field_groups {
-    if g.kind != 1 {
+  fs: vector<ir::DbField> = match b.types[st]!.parts[0] ?? ir::PtBase {
+    PtStruct { fields } => fields,
+    PtEnumValue { value: _, fields } => fields,
+    _ => return false,
+  };
+  for f in fs {
+    if f.position != wo {
       continue;
     }
-    has_w = false;
-    has_r = false;
-    for fi in g.field_indices {
-      pos = db_field_position(b, st, fi);
-      if pos == wo { has_w = true; }
-      if pos == ro { has_r = true; }
-    }
-    if has_w && has_r {
-      return true;
+    for oi in f.other_indexes {
+      if oi >= 0 && oi < len(fs) && fs[oi]!.position == ro {
+        return true;
+      }
     }
   }
   false
@@ -355,6 +360,22 @@ pub fn replace_place_of(e: el::El, f: ir::Function, node: ir::Node) -> ReplacePl
       }
       return no_place();
     },
+    // `@FR-B-Ref-Lvalue` — a field or an element handed to a `&` parameter is bound to a carrier
+    // in front of the call: the argument names the place the carrier links.
+    NdInsert { items } => {
+      if len(items) != 2 {
+        return no_place();
+      }
+      carrier = match el_ir::unspan(items[0]!) { NdSet { var } => var, _ => -1 };
+      links_it = match el_ir::unspan(items[1]!) {
+        NdCall { def_nr, args } => el::def(e, def_nr).name == "OpCreateStack" && len(args) > 0 && (match el_ir::unspan(args[0]!) { NdVar { n: cv } => cv == carrier && carrier >= 0, _ => false }),
+        _ => false
+      };
+      if !links_it {
+        return no_place();
+      }
+      return match el_ir::unspan(items[0]!) { NdSet { inner: place } => replace_place_of(e, f, place), _ => no_place() };
+    },
     NdVar { n: v } => return ReplacePlace { valid: true, root: v, steps: [] },
     NdIf => {
       match scope_fn::defaulted_local(e.b, inner) { NdVar { n: local } => return ReplacePlace { valid: true, root: local, steps: [] }, _ => return no_place() }
@@ -456,6 +477,109 @@ pub fn collect_local_links(e: el::El, f: ir::Function, code: ir::Node) -> vector
   [for le in raw if le.valid { le }]
 }
 
+// `is_place_link`: is `v` a local bound to a place without a copy — a `&` local, a local bound
+// with `&` at a record or a collection, the carrier of a place handed to a `&` parameter, or the
+// carrier of a written place with an unwrap in it (`b.ds[0]!.xs = …`) — `@FR-B-Ref-Alias`,
+// `@FR-B-Ref-Lvalue`?  Any other bind is a copy (`@FR-B-Copy`), made by the scope pass at the
+// replace (`@FR-B-Disturb`), so it names nothing, whatever its type's dependencies say.
+fn is_place_link(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) {
+    return false;
+  }
+  lv = &f.variables[v]!;
+  el_types::base(fn_var_tp(f, v)) is TyRefVar || lv.amp_link || lv.amp_container_link || lv.place_argument_link || own::var_label(f, v).starts_with("__place_")
+}
+
+// `collect_link_places`: the places each link of the body may name, every one it is bound to
+// anywhere, so a write through a link bound in two arms reaches both places.
+pub fn collect_link_places(e: el::El, f: ir::Function, code: ir::Node) -> vector<LinkPlaces> {
+  out: vector<LinkPlaces> = [];
+  link_places_in(e, f, code, out);
+  out
+}
+
+fn link_places_in(e: el::El, f: ir::Function, n: ir::Node, out: &vector<LinkPlaces>) {
+  match n { NdSpan { inner } => { link_places_in(e, f, inner, out); return; }, _ => {} }
+  match n {
+    NdSet { var: lhs, inner: rhs } => {
+      if is_place_link(f, lhs) && !fn_is_arg(f, lhs) && !(el_ir::unspan(rhs) is NdNull) {
+        walk_copy = match el_ir::unspan(rhs) { NdVar { n: wc } => own::var_label(f, wc).starts_with("__walk_cp_"), _ => false };
+        target = replace_place_of(e, f, rhs);
+        if target.valid && !walk_copy {
+          add_link_place(out, lhs, target);
+        }
+      }
+      link_places_in(e, f, rhs, out);
+    },
+    NdReturn { inner } => link_places_in(e, f, inner, out), NdDrop { inner } => link_places_in(e, f, inner, out),
+    NdYield { inner } => link_places_in(e, f, inner, out), NdTuplePut { inner } => link_places_in(e, f, inner, out),
+    NdIf { cond, t, f: fb } => { link_places_in(e, f, cond, out); link_places_in(e, f, t, out); link_places_in(e, f, fb, out); },
+    NdIter { create, next, init } => { link_places_in(e, f, create, out); link_places_in(e, f, next, out); link_places_in(e, f, init, out); },
+    NdCall { args } => { for c in args { link_places_in(e, f, c, out); } }, NdCallRef { args } => { for c in args { link_places_in(e, f, c, out); } },
+    NdInsert { items } => { for c in items { link_places_in(e, f, c, out); } }, NdTuple { items } => { for c in items { link_places_in(e, f, c, out); } }, NdParallel { arms } => { for c in arms { link_places_in(e, f, c, out); } },
+    NdBlock { block } => { for c in block[0]!.operators { link_places_in(e, f, c, out); } }, NdLoop { block } => { for c in block[0]!.operators { link_places_in(e, f, c, out); } },
+    _ => {}
+  }
+}
+
+fn add_link_place(out: &vector<LinkPlaces>, v: integer, target: ReplacePlace) {
+  for lp in out {
+    if lp.v == v {
+      for p in lp.places {
+        if places_equal(p, target) {
+          return;
+        }
+      }
+      out[lp#index]!.places += [target];
+      return;
+    }
+  }
+  out += [LinkPlaces { v: v, places: [target] }];
+}
+
+fn places_of_link(links: vector<LinkPlaces>, v: integer) -> vector<ReplacePlace> {
+  for lp in links {
+    if lp.v == v {
+      return lp.places;
+    }
+  }
+  []
+}
+
+// `link_places`: every place `place` may name once its links are followed: `a = &hs[i]` makes
+// `a.r.items` the place `hs[_].r.items`.  A link bound from itself (`l = &l.next`) is followed a
+// bounded number of times, and the written place of a bind stays the name (`binds_link`).
+pub fn link_places(place: ReplacePlace, links: vector<LinkPlaces>) -> vector<ReplacePlace> {
+  if !place.valid {
+    return [];
+  }
+  if place.binds_link {
+    return [place];
+  }
+  done: vector<ReplacePlace> = [];
+  todo: vector<ReplacePlace> = [place];
+  depths: vector<integer> = [0];
+  for _ in 0..1024 {
+    if len(todo) == 0 {
+      break;
+    }
+    cur = todo[-1]!;
+    depth = depths[-1]!;
+    todo = todo[..-1];
+    depths = depths[..-1];
+    targets = places_of_link(links, cur.root);
+    if len(targets) > 0 && depth < 8 && len(done) + len(todo) < 32 {
+      for t in targets {
+        todo += [with_suffix(t, cur.steps)];
+        depths += [depth + 1];
+      }
+    } else {
+      push_unique_place(done, cur);
+    }
+  }
+  done
+}
+
 // Is the copy rule on (`@FR-B-Copy`)?  A plain bind (`c = o.items[0]!`) is then no name of its
 // place: it holds what it was bound to whatever the place becomes, so a walk over `c.xs` is never
 // read again through `o.items`.
@@ -506,6 +630,9 @@ pub fn collect_definition_places(e: el::El, f: ir::Function, code: ir::Node) -> 
 pub fn resolve_place_links(place: ReplacePlace, links: vector<LinkEntry>) -> ReplacePlace {
   if !place.valid {
     return no_place();
+  }
+  if place.binds_link {
+    return place;
   }
   cur = place;
   for _ in 0..8 {

@@ -3,3 +3,4 @@ port	selfhost/src/sandbox_policy.loft
 port	selfhost/src/sandbox.loft
 port	selfhost/src/sandbox_total.loft
 port	selfhost/src/el_loop_walk.loft
+port	selfhost/src/upgrade_names.loft

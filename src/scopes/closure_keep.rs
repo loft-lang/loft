@@ -1073,6 +1073,7 @@ impl Scopes<'_> {
         // scope end, so releasing it here too would free it twice, captures included.
         let frame_records: Vec<u16> = (0..count)
             .filter(|&r| super::capture_builds::is_record_local(function, r))
+            .filter(|&r| !self.closure_keep.record_moved(r))
             .collect();
         if (0..count).any(|u| {
             u != v
@@ -1186,7 +1187,7 @@ pub(crate) struct ClosureKeep {
     pub(super) kept: HashMap<(u16, u16), u16>,
     /// The `___clos_N` locals whose build lies inside a loop: only such a site builds twice in
     /// one frame, so only its records can coexist and need a hand-over (`closure_keep_handover`).
-    loop_built: HashSet<u16>,
+    pub(super) loop_built: HashSet<u16>,
     /// The records each holder can name, read off its binds ([`records_held`]); a holder left
     /// out may name any.
     held: HashMap<u16, HashSet<u16>>,
@@ -1220,6 +1221,8 @@ impl ClosureKeep {
     /// The locals captured by a record a fn-ref can keep from one run of its build to the next
     /// (a gated frame): such records COEXIST, so each must borrow its capture and one owner
     /// slot carry the store (`owner_witness_locals`).
+    /// Only a build in a loop runs twice: records of builds outside one have a local each, and
+    /// which of them leaves is asked of the record (`capture_adoption::group_leaver_is_per_run`).
     pub(crate) fn kept_captures(&self) -> Vec<u16> {
         if !self.gated || self.one_name {
             return Vec::new();
@@ -1228,6 +1231,7 @@ impl ClosureKeep {
             .captures
             .iter()
             .filter(|(r, _, _)| self.kept_elsewhere(*r))
+            .filter(|(r, _, _)| self.loop_built.contains(r) || crate::keys::captor_leaver_off())
             .map(|(_, _, x)| *x)
             .collect();
         out.sort_unstable();
@@ -1353,6 +1357,10 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         given: super::called_closures::given_builds(data, function, code),
         ..ClosureKeep::default()
     };
+    // What the record captured stays with the frame, so no backing goes along.
+    for (record, _) in super::mixed_names::frame_builds(data, function, code) {
+        out.given.entry(record).or_default();
+    }
     // `LOFT_TRACE_CLOSURE_CLASS=1` names each build's class as the scope pass reads it, to set
     // beside `loft introspect --show-ownership`'s reading after it: the two must agree.
     if crate::env_once!(std::env::var_os("LOFT_TRACE_CLOSURE_CLASS").is_some()) {
@@ -1520,7 +1528,12 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
             }
         });
     }
-    if !loop_or_shared && out.records.len() < 2 && !plain_holder {
+    // `f = fn() { k }; if c { f = made(2) }`: one name for a closure of the frame's own and for one
+    // that a call answers.  The type of `f` says the frame owns what it holds, so `f` releases it on
+    // every path; the frame's record has to be `f`'s from the build on.  Taken only where the text
+    // proves that ([`binds_all_move`], [`builds_all_move`]): no store test is added for it.
+    let call_rebound = out.records.len() == 1 && call_rebinds_a_build(&out, data, function, code);
+    if !loop_or_shared && out.records.len() < 2 && !plain_holder && !call_rebound {
         // Nothing to keep; the classes still hold (@PLN239 P1c).
         return ClosureKeep {
             classes: std::mem::take(&mut out.classes),
@@ -1573,7 +1586,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         });
     out.gated = loop_or_shared || multi_bound || plain_rebound;
     out.plain_rebound = plain_rebound;
-    if !out.gated {
+    if !out.gated && !call_rebound {
         // Nothing to keep; the classes still hold (@PLN239 P1c).
         return ClosureKeep {
             classes: std::mem::take(&mut out.classes),
@@ -1640,10 +1653,20 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     out.held = records_held(&out, data, function, code);
     if !mirrored
         && binds_all_move(&out, data, function, code)
-        && let Some(backings) = builds_all_move(&out, data, function, code)
+        && let Some(backings) = builds_all_move(&out, data, function, code, !out.gated)
     {
         out.one_name = true;
         out.moved_backings = backings;
+    }
+    if !out.gated {
+        if !out.one_name {
+            return ClosureKeep {
+                classes: std::mem::take(&mut out.classes),
+                given: std::mem::take(&mut out.given),
+                ..ClosureKeep::default()
+            };
+        }
+        out.gated = true;
     }
     if crate::env_once!(std::env::var_os("LOFT_TRACE_CLOSURE_KEEP").is_some()) {
         eprintln!(
@@ -1665,6 +1688,34 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         );
     }
     out
+}
+
+/// `@FR-L-CapOwn`, `@FR-H-FreeTwice` — is a holder given both a closure built in the frame and one
+/// that a call answers for its caller?
+fn call_rebinds_a_build(
+    keep: &ClosureKeep,
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> bool {
+    let mut built: HashSet<u16> = HashSet::default();
+    let mut answered: HashSet<u16> = HashSet::default();
+    code.walk(&mut |n| {
+        if let Some((h, build)) = closure_build(n) {
+            if record_built(build, data).is_none_or(|r| !keep.given.contains_key(&r)) {
+                built.insert(h);
+            }
+        } else if let Value::Set(h, rhs) = n.unspan()
+            && keep.holders.contains(h)
+            && matches!(rhs.unspan(), Value::Call(..))
+            && Scopes::rhs_is_another_closure(rhs, *h, function, data)
+        {
+            answered.insert(*h);
+        }
+    });
+    answered
+        .iter()
+        .any(|h| built.contains(h) && super::mixed_names::releases_its_closure(function, *h))
 }
 
 /// @PLN239 P5 S5, `@FR-L-CapKeep` — does every bind `f = g` in the frame leave `g` unread, so that
@@ -1739,7 +1790,7 @@ fn binds_all_move(keep: &ClosureKeep, data: &Data, function: &Function, code: &V
 }
 
 /// The statement `f = fn() {…}` that builds a closure record: `f` and the build's block.
-fn closure_build(stmt: &Value) -> Option<(u16, &Block)> {
+pub(super) fn closure_build(stmt: &Value) -> Option<(u16, &Block)> {
     match stmt.unspan() {
         Value::Set(h, rhs) => match rhs.unspan() {
             Value::Block(b) if b.name == "fn_ref_with_closure" => Some((*h, b)),
@@ -1747,6 +1798,12 @@ fn closure_build(stmt: &Value) -> Option<(u16, &Block)> {
         },
         _ => None,
     }
+}
+
+/// The record local that the closure `build` makes is minted in.
+pub(super) fn record_built(build: &Block, data: &Data) -> Option<u16> {
+    let database = data.def_nr("OpDatabase");
+    build.operators.iter().find_map(|op| built_by(op, database))
 }
 
 /// The record local `op` mints a store for, where `op` is that statement of a build.
@@ -1776,6 +1833,7 @@ fn builds_all_move(
     data: &Data,
     function: &Function,
     code: &Value,
+    borrowed_params: bool,
 ) -> Option<HashMap<u16, Vec<u16>>> {
     if keep.records.is_empty() {
         return Some(HashMap::default());
@@ -1809,7 +1867,7 @@ fn builds_all_move(
     let mut moved: HashMap<u16, Vec<u16>> = HashMap::default();
     let mut captured: HashSet<u16> = HashSet::default();
     for (r, build) in builds {
-        for (x, backing) in build_moves(r, build, data, function, code, false)? {
+        for (x, backing) in build_moves(r, build, data, function, code, borrowed_params)? {
             if !captured.insert(x) {
                 return None;
             }

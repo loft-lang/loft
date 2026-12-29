@@ -1204,4 +1204,84 @@ mod tests {
         assert!(names("", &["missing"]).is_err());
         let _ = crate::file_access::remove_dir_all(&dir);
     }
+
+    /// An app carries the files its program names and no others (@C164): not the manifest, which
+    /// only the runtime names, not the source a log line or an `assert` names, and never a file
+    /// the `[android]` table signs with, which `--assets` may not name either.
+    #[test]
+    fn an_app_carries_only_what_its_program_names() {
+        let dir = std::env::temp_dir().join(format!("loft_android_named_{}", std::process::id()));
+        let _ = crate::file_access::remove_dir_all(&dir);
+        crate::file_access::create_dir_all(dir.join("keys")).expect("mkdir");
+        for (name, text) in [
+            (
+                "loft.toml",
+                "[package]\nname = \"app\"\n\n[android]\nkeystore = \"keys/release.jks\"\n\
+                 key_alias = \"r\"\nks_pass = \"file:keys/pass.txt\"\n",
+            ),
+            ("loft.lock", "# lock\n"),
+            ("keys/release.jks", "key"),
+            ("keys/pass.txt", "word"),
+            ("été.txt", "e"),
+            ("a.txt", "a"),
+            (
+                "menu.json",
+                "[\"a.txt\", \"loft.toml\", \"app.loft\", \"keys/release.jks\"]",
+            ),
+            ("app.loft", "fn main() {}"),
+        ] {
+            crate::file_access::write(dir.join(name), text).expect("write");
+        }
+        let program = dir.join("app.loft").to_string_lossy().into_owned();
+        let out = dir.join("out");
+        crate::file_access::create_dir_all(&out).expect("mkdir");
+        let carried = |c: &str, listed: &[&str]| {
+            let listed: Vec<String> = listed.iter().map(|s| (*s).to_string()).collect();
+            app_assets(&program, c, &listed, &out, "app.apk")
+                .map(|f| f.into_iter().map(|(r, _)| r).collect::<Vec<_>>())
+        };
+        for (src, want) in [
+            ("fn main() { println(\"hi\"); }", vec![]),
+            (
+                "fn main() { log_info(\"up\"); assert(1 + 1 == 2, \"sum\"); assert_eq(2, 2, \"two\"); }",
+                vec![],
+            ),
+            (
+                "fn main() { println(file(\"loft.toml\").content() ?? \"\"); }",
+                vec!["loft.toml"],
+            ),
+            (
+                "fn main() { println(file(\"loft.lock\").content() ?? \"\"); }",
+                vec!["loft.lock"],
+            ),
+            (
+                "fn main() { log_info(\"up\"); println(file(\"app.loft\").content() ?? \"\"); }",
+                vec!["app.loft"],
+            ),
+            (
+                "fn main() { println(file(\"menu.json\").content() ?? \"\"); }",
+                vec!["a.txt", "menu.json"],
+            ),
+            (
+                "fn main() { println(file(\"été.txt\").content() ?? \"\"); }",
+                vec!["été.txt"],
+            ),
+            (
+                "fn main() { println(\"{file(\"keys/release.jks\").size}{file(\"keys/pass.txt\").size}\"); }",
+                vec![],
+            ),
+        ] {
+            // The source a log line names is this program's own file, as in a build of it.
+            let c = emitted_c(src).replace("\"<app>\", 5", "\"app.loft\", 8");
+            let want: Vec<String> = want.into_iter().map(String::from).collect();
+            assert_eq!(carried(&c, &[]), Ok(want), "{src}");
+        }
+        for asked in ["keys/release.jks", "keys/pass.txt", "keys"] {
+            assert!(
+                carried("", &[asked]).is_err_and(|e| e.contains("names it to sign the app")),
+                "{asked}"
+            );
+        }
+        let _ = crate::file_access::remove_dir_all(&dir);
+    }
 }

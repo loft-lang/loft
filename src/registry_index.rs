@@ -1062,6 +1062,33 @@ fn packages_exporting(name: &str, declares: fn(&str, &str) -> bool) -> Vec<Strin
     hits
 }
 
+type CachedIndexEntry = (
+    std::path::PathBuf,
+    (u64, u64),
+    std::sync::Arc<RegistryIndex>,
+);
+
+static INDEX_CACHE: std::sync::Mutex<Option<CachedIndexEntry>> = std::sync::Mutex::new(None);
+static INDEX_DISK_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Total number of times `index.json` has been read from disk in this process (loft#3321).
+#[must_use]
+pub fn index_disk_reads() -> usize {
+    INDEX_DISK_READS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Share an already-parsed `RegistryIndex` for `path` so hint and manifest lookups in the
+/// same run do not read or parse `index.json` a second time (loft#3321).
+pub(crate) fn seed_cached_index(path: &std::path::Path, index: std::sync::Arc<RegistryIndex>) {
+    let Some(stamp) = index_stamp(path) else {
+        return;
+    };
+    let mut cache = INDEX_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *cache = Some((path.to_path_buf(), stamp, index));
+}
+
 /// The parsed registry index at `path`, read once per process per version of the file.
 ///
 /// Every unresolved function or type name asks [`packages_exporting`] which published package
@@ -1071,14 +1098,8 @@ fn packages_exporting(name: &str, declares: fn(&str, &str) -> bool) -> Vec<Strin
 /// index is kept against the file's [`index_stamp`] (length and modification time), so an index
 /// replaced while the process runs (`loft install`, a refresh) is read again.
 fn cached_index(path: &std::path::Path) -> Option<std::sync::Arc<RegistryIndex>> {
-    type Cached = (
-        std::path::PathBuf,
-        (u64, u64),
-        std::sync::Arc<RegistryIndex>,
-    );
-    static CACHE: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
     let stamp = index_stamp(path)?;
-    let mut cache = CACHE
+    let mut cache = INDEX_CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((p, s, index)) = cache.as_ref()
@@ -1088,6 +1109,7 @@ fn cached_index(path: &std::path::Path) -> Option<std::sync::Arc<RegistryIndex>>
         return Some(index.clone());
     }
     let content = file_access::read_to_string(path).ok()?;
+    INDEX_DISK_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let index = std::sync::Arc::new(parse_index(&content).ok()?);
     *cache = Some((path.to_path_buf(), stamp, index.clone()));
     Some(index)
@@ -1289,6 +1311,9 @@ pub fn read_signed_pair_settling(
 ) -> std::io::Result<SettledPair> {
     for attempt in 0..SETTLE_ATTEMPTS {
         let content = file_access::read(content_path)?;
+        if file_access::file_name(content_path).as_deref() == Some("index.json") {
+            INDEX_DISK_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let signature = read_signatures(sig_path);
         if accept(&content, &signature) {
             return Ok(SettledPair {
@@ -1702,11 +1727,7 @@ fn catalog_maps_at(sidecar: &std::path::Path, index: &std::path::Path) -> Sideca
     if let Some(maps) = read_trigger_sidecar_at(sidecar, index) {
         return maps;
     }
-    let (Some(stamp), Ok(content)) = (index_stamp(index), file_access::read_to_string(index))
-    else {
-        return SidecarMaps::default();
-    };
-    let Ok(parsed) = parse_index(&content) else {
+    let (Some(stamp), Some(parsed)) = (index_stamp(index), cached_index(index)) else {
         return SidecarMaps::default();
     };
     let maps = sidecar_maps(&parsed);
@@ -2026,19 +2047,24 @@ pub fn updated_stamp(content: &[u8]) -> String {
     rest.split('"').next().unwrap_or("").to_string()
 }
 
+#[must_use]
+pub fn rollback_refusal_stamp(what: &str, fetched: &[u8], old: &str) -> Option<String> {
+    let new = updated_stamp(fetched);
+    (!new.is_empty() && !old.is_empty() && new.as_str() < old).then(|| {
+        format!(
+            "the registry served a {what} older than the one already verified here \
+             (served {new}, cached {old}); it is refused and the cache is unchanged"
+        )
+    })
+}
+
 /// Why a freshly fetched, validly signed `what` (an index or a feed) is refused: it is older
 /// than the verified copy already cached.  A signature proves who wrote the bytes, not when,
 /// so an old signed copy served again would otherwise roll the cache back to a state with
 /// fewer yanks, fewer advisories and older hashes.  `None` when either has no stamp.
 #[must_use]
 pub fn rollback_refusal(what: &str, fetched: &[u8], cached: &[u8]) -> Option<String> {
-    let (new, old) = (updated_stamp(fetched), updated_stamp(cached));
-    (!new.is_empty() && !old.is_empty() && new < old).then(|| {
-        format!(
-            "the registry served a {what} older than the one already verified here \
-             (served {new}, cached {old}); it is refused and the cache is unchanged"
-        )
-    })
+    rollback_refusal_stamp(what, fetched, &updated_stamp(cached))
 }
 
 /// Download `url`, check it against `sha256` (the hash the signed index publishes) while it
