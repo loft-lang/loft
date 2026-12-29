@@ -1181,13 +1181,9 @@ pub fn emit_closed_image_from_std(std: ir::Bundle, spec: text, out_store: text, 
   if compiled == null {
     return rc;
   }
-  out_dir = parent_dir(out_store);
-  if out_dir != "" {
-    _ = mkdir_all(out_dir);
-  }
   if !load::save(compiled!, out_store) {
-    eprintln("loft: cannot write image {out_store}");
-    return 2;
+    eprintln("loft: cannot write the image to {out_store}");
+    return 1;
   }
   if placed.per_file {
     _ = per_file::save_placed(placed, per_file::sidecar_path(out_store));
@@ -1211,13 +1207,9 @@ pub fn emit_run_image_from_std(std: ir::Bundle, prog_path: text, out_store: text
     return 3;
   }
   bgen_image::install(b, img, nats, st);
-  out_dir = parent_dir(out_store);
-  if out_dir != "" {
-    _ = mkdir_all(out_dir);
-  }
   if !load::save_run(img, out_store) {
-    eprintln("loft: cannot write run image {out_store}");
-    return 2;
+    eprintln("loft: cannot write the image to {out_store}");
+    return 1;
   }
   0
 }

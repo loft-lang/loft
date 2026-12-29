@@ -4,9 +4,8 @@
 //
 // @PLN91 — scope-pass-port.md step 4: the block a
 // vector store is provably confined to, so a rescan registers — and frees — it at that block's
-// exit, and the null-init relocation that follows it.  The reporting halves (`rest_store_oracle`,
-// `store_lifetime_guard`) are diagnostics `check` runs only under a switch, not carried.  Part of
-// the scope and lifetime tracker (`@I60`).
+// exit, and the null-init relocation that follows it; under `LOFT_STORE_GUARD` a store that is freed
+// later than that is told of.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -502,6 +501,14 @@ pub struct Confined {
   pub vdb: integer,
   pub local: integer,
   pub block: integer
+}
+
+// `LOFT_STORE_GUARD`: a line for each store that the settled body still frees later than the block it is
+// confined to.
+pub fn tell_late(code: ir::Node, f: ir::Function, free_ref: integer, get_field: integer, name: text) {
+  for c in store_confinement(code, f, free_ref, get_field) {
+    eprintln("[store-guard] {name}: store {f.variables[c.vdb]!.name} (local '{f.variables[c.local]!.name}') confined to block scope {c.block} but stored at scope {f.variables[c.vdb]!.scope} — frees late");
+  }
 }
 
 // Per `__vdb` store, the non-loop block it is

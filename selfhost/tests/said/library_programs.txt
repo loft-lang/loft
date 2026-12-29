@@ -46,7 +46,7 @@ Error: `SHARED_C` is declared by more than one package here — write dupname_a:
 = dupname_ba_main.loft
 exit 3
 Error: `Chunk` is declared by more than one package here — write dupname_a::Chunk or dupname_b::Chunk to say which at dupname_ba_main.loft:7
-Error: Unknown field Chunk.ck_cells at dupname_ba_main.loft:7
+? Error: Unknown field Chunk.ck_cells at dupname_ba_main.loft:7
 Error: `shared` is declared by more than one package here — write dupname_a::shared or dupname_b::shared to say which at dupname_ba_main.loft:8
 Error: `SHARED_C` is declared by more than one package here — write dupname_a::SHARED_C or dupname_b::SHARED_C to say which at dupname_ba_main.loft:8
 

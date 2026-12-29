@@ -82,7 +82,8 @@ pub fn report_since(b: const ir::Bundle, mark: integer) -> text {
       out += " ... and {len(rows) - 5} more";
       break;
     }
-    out += "{if r#index > 0 { ", " } else { "" }}kt={r.known} {b.types[r.known]?.name ?? "?"}×{r.count}";
+    t = b.types[r.known];
+    out += "{if r#index > 0 { ", " } else { "" }}kt={r.known} {if t == null { "?" } else { t.name }}×{r.count}";
   }
   out
 }

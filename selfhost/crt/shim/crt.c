@@ -30,6 +30,14 @@
 #define LOFT_PROCESS 1
 /* A store's image loaded over a URL, whole (`store_load_url`) or by its pages. */
 #define LOFT_NET 1
+/* `https://` runs over the TLS client of the `net` component, opened at the first such URL
+ * (`loft_crt_tls`).  The names are this file's own: a program that links the client itself keeps its. */
+#define LOFT_HTTPS 1
+#define loft_tls_open loft_crt_tls_open
+#define loft_tls_read loft_crt_tls_read
+#define loft_tls_pending loft_crt_tls_pending
+#define loft_tls_write_all loft_crt_tls_write_all
+#define loft_tls_close loft_crt_tls_close
 /* `@FR-Path-Case`: a name is compared with its directory's entries through the full lowercase
  * mapping (`É.txt` beside `é.txt` is a case clash), as a C program that reaches the file library
  * is built.  `loft_text_lower` and its table come with the compiled bodies (`loft_bodies.c`,
@@ -101,6 +109,7 @@ static LOFT_COLD int loft_crt_poison_claim_ask(void) {
 }
 #define LOFT_POISON_CLAIM 1
 #define LOFT_POISON_CLAIM_ON (loft_crt_poison_claim_on < 0 ? loft_crt_poison_claim_ask() : loft_crt_poison_claim_on)
+#define LOFT_FAULT_ROAD "interpret"
 #define LOFT_STORE_REPORT 1
 #define LOFT_ASSERT_TRACE 1
 static int loft_crt_asserts_told = -1; /* `LOFT_TRACE_ASSERTS`: not asked yet */
@@ -1696,6 +1705,72 @@ const char *loft_crt_component_why(const char *name, int64_t nl) {
     int i = loft_crt_component_of(name, nl);
     return i < 0 ? "no package of the program names its component" : loft_crt_comps[i].why;
 }
+/* The TLS client of the `net` component: its library, and why there is none. */
+static char *loft_crt_tls_path = 0, *loft_crt_tls_why = 0;
+void loft_crt_tls(const char *path, int64_t pl, const char *why, int64_t wl) {
+    free(loft_crt_tls_path);
+    free(loft_crt_tls_why);
+    loft_crt_tls_path = loft_crt_copy(path, pl);
+    loft_crt_tls_why = loft_crt_copy(why, wl);
+}
+static struct {
+    struct loft_tls *(*open)(int, const char *, char *, size_t);
+    long (*read)(struct loft_tls *, void *, size_t);
+    int (*pending)(struct loft_tls *);
+    int (*write_all)(struct loft_tls *, const void *, size_t);
+    void (*close)(struct loft_tls *);
+} loft_crt_tls_of;
+static int loft_crt_tls_once = 0;
+#if defined(LOFT_DL)
+static void loft_crt_tls_take(const uint8_t *name, size_t len, const void *fn, void *all) {
+    (void) all;
+#define TAKE(it) if (len == sizeof("loft_tls_" #it) - 1 && memcmp(name, "loft_tls_" #it, len) == 0) memcpy(&loft_crt_tls_of.it, &fn, sizeof fn);
+    TAKE(open) TAKE(read) TAKE(pending) TAKE(write_all) TAKE(close)
+#undef TAKE
+}
+#endif
+static void loft_crt_tls_load(void) {
+#if defined(LOFT_DL)
+    if (!loft_crt_tls_path || !loft_crt_tls_path[0]) return;
+    /* Pages are read by several threads at once, each with a context of its own. */
+    loft_cx *cx = (loft_cx *) malloc(sizeof *cx);
+    if (!cx) return;
+    loft_cx_fresh(cx);
+    const char *said = "it is older than this loft";
+    void *h = loft_dl_open(cx, loft_crt_tls_path, LOFT_DL_LOCAL);
+    if (h) {
+        void (*reg)(void (*)(const uint8_t *, size_t, const void *, void *), void *);
+        void *r = loft_dl_sym(cx, h, "loft_register_tls_v1");
+        if (r) {
+            memcpy(&reg, &r, sizeof reg);
+            reg(loft_crt_tls_take, 0);
+        }
+    } else said = loft_dl_error(cx);
+    if (!loft_crt_tls_of.open) {
+        size_t n = strlen(loft_crt_tls_path) + strlen(said) + 3;
+        char *why = (char *) malloc(n);
+        if (why) {
+            snprintf(why, n, "%s: %s", loft_crt_tls_path, said);
+            free(loft_crt_tls_why);
+            loft_crt_tls_why = why;
+        }
+    }
+    free(cx);
+#endif
+}
+struct loft_tls *loft_crt_tls_open(int fd, const char *host, char *err, size_t cap) {
+    if (loft_once_begin(&loft_crt_tls_once)) {
+        loft_crt_tls_load();
+        loft_once_end(&loft_crt_tls_once);
+    }
+    if (loft_crt_tls_of.open) return loft_crt_tls_of.open(fd, host, err, cap);
+    snprintf(err, cap, "this loft has no TLS transport (%s)", loft_crt_tls_why ? loft_crt_tls_why : "no component was named");
+    return 0;
+}
+long loft_crt_tls_read(struct loft_tls *t, void *buf, size_t n) { return loft_crt_tls_of.read(t, buf, n); }
+int loft_crt_tls_pending(struct loft_tls *t) { return loft_crt_tls_of.pending(t); }
+int loft_crt_tls_write_all(struct loft_tls *t, const void *buf, size_t n) { return loft_crt_tls_of.write_all(t, buf, n); }
+void loft_crt_tls_close(struct loft_tls *t) { loft_crt_tls_of.close(t); }
 typedef void (*loft_crt_bridge)(void *, loft_ffi_store, const loft_ffi_value *, size_t, loft_ffi_value *);
 /* Null with the reason in the component's `why`. */
 static void *loft_crt_bridge_of(loft_cx *cx, int comp, const char *sym) {
@@ -4973,15 +5048,19 @@ static uint32_t loft_crt_size_of(loft_cx *cx, int64_t tp) {
  * function of the binding, and this one reads what the interpreter handed it ahead of the miss. */
 static struct {
     int64_t sc, content, coll, kind;
-    const char *refusal;
-    int64_t rlen;
+    char *refusal; /* a copy, 0 for none: the caller's text is gone when the miss reads it */
 } loft_crt_lazy_page;
 
 static int64_t loft_crt_lazy_page_fetch(loft_cx *cx, loft_ref coll, loft_str path, const loft_kv *key, int n) {
-    if (n != 1 || loft_crt_lazy_page.sc < 0 || loft_crt_lazy_page.sc >= loft_crt_nsidecars || !LOFT_CRT_TP_OK(loft_crt_lazy_page.coll)) return 0;
-    const char *why = loft_crt_lazy_page.rlen > 0 ? loft_crt_cstr(cx, loft_crt_lazy_page.refusal, loft_crt_lazy_page.rlen) : 0;
+    int spatial = loft_crt_lazy_page.kind == LOFT_PG_RADIX;
+    if ((spatial ? n < 1 : n != 1) || loft_crt_lazy_page.sc < 0 || loft_crt_lazy_page.sc >= loft_crt_nsidecars || !LOFT_CRT_TP_OK(loft_crt_lazy_page.coll)) return 0;
+    const char *why = loft_crt_lazy_page.refusal;
     const loft_tdesc *T = (const loft_tdesc *) loft_crt_types;
     int64_t content = loft_crt_lazy_page.content;
+    /* A point is the box of that point alone. */
+    if (spatial)
+        return loft_pg_load_box_kv(cx, T, coll, path, &loft_crt_sidecars[loft_crt_lazy_page.sc], why, (uint16_t) (content < 0 ? 0 : content),
+                                   T[loft_crt_lazy_page.coll].keys, T[loft_crt_lazy_page.coll].nk, key, n, key, n, -1, "spatial", 1);
     return loft_pg_load_keys(cx, T, coll, path, &loft_crt_sidecars[loft_crt_lazy_page.sc], why, (uint16_t) (content < 0 ? 0 : content),
                              T[loft_crt_lazy_page.coll].keys, T[loft_crt_lazy_page.coll].nk, (int) loft_crt_lazy_page.kind, key, 1);
 }
@@ -4989,8 +5068,8 @@ static int64_t loft_crt_lazy_page_fetch(loft_cx *cx, loft_ref coll, loft_str pat
 /* What the next miss on an image reads with: its sidecar, why it is refused, and the collection's type. */
 void loft_crt_lazy_page_with(int64_t sc, const char *refusal, int64_t rlen, int64_t content, int64_t coll, int64_t kind) {
     loft_crt_lazy_page.sc = sc;
-    loft_crt_lazy_page.refusal = refusal;
-    loft_crt_lazy_page.rlen = rlen;
+    free(loft_crt_lazy_page.refusal);
+    loft_crt_lazy_page.refusal = rlen > 0 ? (char *) loft_crt_cstr(&loft_main_cx, refusal, rlen) : 0;
     loft_crt_lazy_page.content = content;
     loft_crt_lazy_page.coll = coll;
     loft_crt_lazy_page.kind = kind;

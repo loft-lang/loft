@@ -751,9 +751,10 @@ static int loft_image_write(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, l
     }
     loft_store_t *d = &cx->stores[dst];
     LOFT_SET_KNOWN(*d, tp);
+    uint32_t laid = 0;
     if (loft_type_has_tree(cx, T, ntypes, tp, 0)) {
         uint32_t budget = 200000;
-        (void) loft_relayout_walk(cx, T, ntypes, tp, to, &budget);
+        laid = loft_relayout_walk(cx, T, ntypes, tp, to, &budget);
     }
     d = &cx->stores[dst];
     uint32_t live_end = loft_image_live_end(cx, d);
@@ -792,8 +793,14 @@ static int loft_image_write(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, l
                 if (!ok) (void) remove(stmp);
             }
         }
-        if (!ok) (void) remove(ptmp);
-        else ok = loft_rename(cx, ptmp, p) == 0 && loft_rename(cx, stmp, side) == 0;
+        int told = getenv("LOFT_LOADER_STATS") != 0;
+        if (!ok) {
+            (void) remove(ptmp);
+            if (told) fprintf(stderr, "store_persist_copy: not written \xe2\x80\x94 %s\n", p);
+        } else ok = loft_rename(cx, ptmp, p) == 0 && loft_rename(cx, stmp, side) == 0;
+        if (ok && told)
+            fprintf(stderr, "store_persist_copy: wrote %llu bytes, laid out %u tree(s) for paging\n",
+                    (unsigned long long) target * 8, (unsigned) laid);
         /* `@FR-S-Guard`: a guard is written by whoever wants one, not by a save: the one an
          * earlier writer left names another image now, and goes. */
         if (ok) {

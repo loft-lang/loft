@@ -150,7 +150,7 @@ fn dropped(d: text) {
   _ = gone.run();
 }
 
-// The program of `d` against a server at `bind`, asked for by the name `host`.
+// The program of `d`, with the shell's `names` beside it when there are any, against a server at `bind`, asked for by the name `host`.
 fn asked(d: text, backend: text, bind: text, host: text, tls: boolean, ranges: boolean, trusted: boolean) -> Case {
   certs = "{top()}/tests/fixtures/tls";
   script = `cd "$1" || exit 9; : > seen
@@ -159,7 +159,8 @@ k=0; while [ $k -lt 200 ] && [ ! -s seen ]; do sleep 0.05; k=$((k+1)); done
 p=$(head -1 seen); unset SSL_CERT_DIR SSL_CERT_FILE
 [ "$9" = trusted ] && export SSL_CERT_FILE="$8/ca.pem"
 [ "$6" = tls ] && scheme=https || scheme=http
-BASE="$scheme://$5:$p" WS=$((p < 40000 ? p + 9000 : p - 9000)) LOFT_TIMEOUT=120 "$2" "--$3" --no-warnings --lib "${{10}}" p.loft > out 2> err
+export BASE="$scheme://$5:$p"; [ -f names ] && . ./names
+WS=$((p < 40000 ? p + 9000 : p - 9000)) LOFT_TIMEOUT=120 "$2" "--$3" --no-warnings --lib "${{10}}" p.loft > out 2> err
 kill $s; echo ran`;
   words = [script, "sh", d, beside(), backend, bind, host, if tls { "tls" } else { "plain" }, if ranges { "ranges" } else { "whole" }, certs, if trusted { "trusted" } else { "not" }, "{top()}/lib"];
   c: process::Command = "bash {process::flag("-c")} {process::args(words)}";
@@ -269,6 +270,132 @@ fn test_a_paged_load_says_what_it_does_not_trust() {
     r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
     assert(r.out.contains("KEY hit=false") && r.err.contains("it cannot be opened as a paged source"), "{backend}: {r}");
     assert(r.out[r.out.find("LAZY") ?? 0..].contains("does not begin with the store signature"), "{backend}: {r}");
+  }
+  dropped(d);
+}
+
+// An image in `d` that `tests/scripts/<script>` writes, for others to read: `<d>/i.store`.
+fn image_of(script: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-https-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  _ = file("{d}/server.py").write(SERVER);
+  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/i.store", "LOFT_PERSIST_TEST_MODE=write"])} {process::path(beside())} --no-warnings --interpret {process::path("{top()}/tests/scripts/{script}")}";
+  r = c.run(timeout: 60000);
+  assert(r.stdout.contains("write ") && exists("{d}/i.store.dschema"), "{r.stdout}{r.stderr}");
+  d
+}
+
+// `tests/scripts/<script>` in `mode` over that image, which `at` names after the server or as a file, on each
+// road: each of `wants` is in what it prints.
+fn reads(d: text, script: text, mode: text, at: text, sum: text, wants: vector<text>) {
+  _ = file("{d}/p.loft").write(file("{top()}/tests/scripts/{script}").content() ?? "");
+  _ = file("{d}/names").write("export LOFT_PERSIST_TEST_PATH=\"{at}\" LOFT_PERSIST_TEST_URL=\"{at}\" LOFT_PERSIST_TEST_MODE={mode} LOFT_PERSIST_TEST_SHA={sum}\n");
+  for backend in BACKENDS {
+    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+    for want in wants { assert(r.out.contains(want), "{backend} {script} {mode} {at} {sum}: `{want}` in {r}"); }
+    assert(!at.starts_with("$BASE") || len(r.seen) > 0, "{backend} {script} {mode}: the server was asked");
+  }
+}
+
+fn sha_of(path: text) -> text {
+  c: process::Command = "python3 {process::flag("-c")} {process::args(["import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())", path])}";
+  sum = c.run().stdout.trim();
+  assert(size(sum) == 64, sum);
+  sum
+}
+
+// One key of an image, and the whole of it without a sum of it given.
+fn test_an_image_of_another_run_is_read_over_http() {
+  if !ready() { return; }
+  d = image_of("store_load_smoke.loft");
+  reads(d, "store_load_smoke.loft", "loadkey", "$BASE/i.store", "trusted", ["loadkey keys=13\n", "loadkey lookup h[13]=1300", "loadkey len=1", "loadkey verify=true"]);
+  reads(d, "store_load_smoke.loft", "loadurltrusted", "$BASE/i.store", "trusted", ["urltrusted keys=7,13,42", "urltrusted lookup h[13]=1300", "urltrusted verify=true"]);
+  dropped(d);
+}
+
+// Nothing of an image is taken when its sum is not the one asked for.
+fn test_an_image_with_another_sum_is_refused() {
+  if !ready() { return; }
+  d = image_of("store_load_smoke.loft");
+  sum = sha_of("{d}/i.store");
+  for at in ["file://{d}/i.store", "$BASE/i.store"] {
+    reads(d, "store_load_smoke.loft", "loadurl", at, sum, ["loadurl ok=true", "loadurl keys=7,13,42", "loadurl lookup h[13]=1300", "loadurl verify=true"]);
+    reads(d, "store_load_smoke.loft", "loadurl", at, "0000{sum[4..]}", ["loadurl ok=false", "loadurl lookup h[13]=null"]);
+  }
+  dropped(d);
+}
+
+// A program whose record has changed reads the image where every field can be made of it, and refuses it where one
+// cannot, or where it asks for one key: that one is read as it lies.
+fn test_a_changed_record_is_converted_or_refused_over_http() {
+  if !ready() { return; }
+  d = image_of("store_load_layout_gate.loft");
+  reads(d, "store_load_layout_gate.loft", "load", "$BASE/i.store", "trusted", ["gate ok=true"]);
+  reads(d, "store_load_layout_gate_changed.loft", "load", "$BASE/i.store", "trusted", ["changed ok=false", "changed len=0"]);
+  sum = sha_of("{d}/i.store");
+  for given in ["trusted", sum] {
+    for at in ["file://{d}/i.store", "$BASE/i.store"] {
+      reads(d, "store_load_layout_gate.loft", "url", at, given, ["gate url ok=true", "gate url len=2", "gate url name=forty-two"]);
+      reads(d, "store_load_layout_gate_changed.loft", "url", at, given, ["changed url ok=true", "changed url len=2", "changed url tile=42/forty-two/7"]);
+      reads(d, "store_load_layout_gate_refused.loft", "url", at, given, ["refused url ok=false", "refused url len=0"]);
+    }
+  }
+  dropped(d);
+}
+
+// A record that holds many others, each with a text on a page of its own.
+const HOLDS = `struct Row {{ name: text, n: integer }}
+struct Rec {{ id: integer, rows: vector<Row> }}
+fn main() {{
+  h: hash<Rec[id]> = [];
+  base = env_variable("BASE") ?? "";
+  if base == "" {{
+    for i in 0..3 {{
+      e = Rec {{ id: i, rows: [] }};
+      for k in 0..100 {{ e.rows += [Row {{ name: "{{i}}-{{k:700}}", n: k }}]; }}
+      h += [e];
+    }}
+    println("WROTE {{store_persist_copy(h, "i.store")}}");
+    return;
+  }}
+  got = store_load_keys(h, "{{base}}/i.store", [1]);
+  sum = 0;
+  for r in h[1]!.rows {{ sum += size(r.name) + r.n; }}
+  println("KEYS {{got}} sum={{sum}}");
+}}
+`;
+
+// Over a link a load costs what it waits, and pages that do not wait for one another are asked for together
+// (loft#3478): `depth` is how often it waited.  A page a time, each road waited as often as it asked.
+fn waits(r: Case, call: text, what: text, most: integer) {
+  at = r.err.find(call) ?? -1;
+  assert(at >= 0, "{what}: `{call}` in {r}");
+  line = r.err[at..].split('\n')[0] ?? "";
+  from = line.find(" depth=") ?? -1;
+  assert(from >= 0, "{what}: {line}");
+  depth = line[from + 7..].split(' ')[0]! as integer? ?? 0;
+  assert(depth > 0 && depth <= most, "{what}: {line}");
+}
+
+// @falsified-at: 47ce70281 — CHANNEL: the `depth` a load tells of itself.  WITNESS: 34 waits for 35 requests
+// interpreted, 46 for 46 compiled, 9 for 29 since.  HOLDS: what is loaded, which was right before too.
+fn test_pages_that_do_not_wait_for_one_another_are_asked_for_together() {
+  if !ready() { return; }
+  d = made(HOLDS, "WROTE true");
+  _ = file("{d}/names").write("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096\n");
+  for backend in BACKENDS {
+    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+    assert(r.out.contains("KEYS 1 sum=75150\n"), "{backend}: {r}");
+    waits(r, "store_load_keys:", backend, 6);
+  }
+  _ = file("{d}/p.loft").write(file("{top()}/tests/scripts/1064-load-keys-text.loft").content() ?? "");
+  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/pack", "P1064_MODE=write"])} {process::path(beside())} --no-warnings --interpret {process::path("{d}/p.loft")}";
+  assert(c.run(timeout: 60000).stdout.contains("seeded="), d);
+  _ = file("{d}/names").write("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096 LOFT_PERSIST_TEST_PATH=$BASE/pack P1064_MODE=batch\n");
+  for backend in BACKENDS {
+    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+    assert(r.out.contains("loaded=24 chars=1282 len=24 verify=true"), "{backend}: {r}");
+    waits(r, "store_load_keys_text:", backend, 14);
   }
   dropped(d);
 }

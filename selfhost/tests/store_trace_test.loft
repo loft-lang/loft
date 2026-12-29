@@ -162,5 +162,12 @@ fn test_a_store_given_back_twice_names_both_places() {
     first = told[at..].find(" freed `") ?? size(told);
     again = told[at..].find(", freed again `") ?? 0;
     assert(told.starts_with("1 8") && first < again && told[at..].contains("p.loft line "), "{how}: {told}");
+    // …and as data, for a tool that asks whether a run faulted (`LOFT_FAULT_LOG`).
+    log = "{temp_dir() ?? "."}/loft-fault-{now()}-{ticks()}.log";
+    _ = said(how, "LOFT_NO_FNREF_STAND_DOWN=1", "LOFT_FAULT_LOG={log}", p);
+    line = file(log).content() ?? "";
+    road = if how == "--native" { "c" } else { "interpret" };
+    assert(line.starts_with("{{\"kind\":\"re-free\",\"backend\":\"{road}\",\"store\":\""), "{how}: {line}");
+    _ = delete(log);
   }
 }

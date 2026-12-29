@@ -1118,6 +1118,15 @@ pub fn component(name: text, path: text, why: text) {
   c_component(name, name.size(), path, path.size(), why, why.size());
 }
 
+fn c_tls(path: text, pl: integer, why: text, wl: integer);
+#c "loft_crt_tls" "void(const char*, int64_t, const char*, int64_t)"
+
+// Where the running program's `https://` finds its TLS client: the library of the `net` component, or
+// "" and why there is none.  It is opened at the first such URL.
+pub fn tls(path: text, why: text) {
+  c_tls(path, path.size(), why, why.size());
+}
+
 fn c_component_call(stk: integer, top: integer, sym: text, symlen: integer, name: text, nl: integer, args: text, nargs: integer, answer: text, idx: integer, ok: vector<integer>) -> integer;
 #c "loft_crt_component_call" "int64_t(int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, int64_t*, int64_t)"
 

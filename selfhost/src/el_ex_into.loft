@@ -304,7 +304,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         if !e.first_pass {
           el::diag_error(e, lat, hic);
         }
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
       }
       if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
         if !e.first_pass {

@@ -340,9 +340,11 @@ fn constant_def(e: el::El, at: integer, name: text) -> integer {
 // `type Name (= Type)? (size(n))? ;`                               Parser::parse_typedef
 pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: integer?) {
   nt = el::name_tok(e, at, name);
-  d = el::def_nr(e, name);
+  // (A name of the standard library's is shadowed, and a stub a module this file imports left is adopted, as
+  // for a struct.)
+  d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
   if e.first_pass {
-    if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source == e.source {
+    if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::may_adopt(e, d) {
       e.b.data.definitions[d].def_type = el::DT_TYPE;
       e.b.data.definitions[d].position = el::pos_at(e, nt + 1);
       e.adopted += [d];

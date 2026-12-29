@@ -1977,6 +1977,12 @@ pub fn absolute_from(p: text, cwd: text, windows: boolean) -> text {
   "{root}/{join(parts, "/")}"
 }
 
+// The path `p` that a file in `dir` writes: from there, or from the root where it says so.
+pub fn from_dir(dir: text, p: text) -> text {
+  q = if on_windows() { p.replace("\\", "/") } else { p };
+  if q.starts_with("/") || drive(q, on_windows()) != "" { q } else { "{dir}/{p}" }
+}
+
 // The drive a path begins with (`C:`), "" for none.
 fn drive(p: text, windows: boolean) -> text {
   if windows && p.size() > 2 && p[1..3] == ":/" { p[..2] } else { "" }

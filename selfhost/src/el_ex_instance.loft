@@ -301,7 +301,9 @@ fn unnamed_vars(e: el::El, tmpl: ir::Definition, known: vector<integer>) -> vect
     if !a.hidden && !a.work_buffer { el_dispatch::collect_type_vars(e, a.typedef[0] ?? ir::TyVoid, named); }
   }
   // (A type an interface names beside its own follows from the variable: it is not asked for.)
-  [for v in named if !known.contains(v) && (len(tmpl.type_params) == 0 || tmpl.type_params.contains(v)) { el_dispatch::type_var_spelling(el::def(e, v).name) }]
+  spelled = [for v in named if !known.contains(v) && (len(tmpl.type_params) == 0 || tmpl.type_params.contains(v)) { el_dispatch::type_var_spelling(el::def(e, v).name) }];
+  // (Only a companion's name has a point: `Source.Item`.)
+  [for n in spelled if !n.contains(".") { n }]
 }
 
 // `@FR-G-Gen` — a call binds every variable of its generic: one that only a `null` stands at, or a lambda that

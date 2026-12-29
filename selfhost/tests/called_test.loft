@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what loft says when it is called on programs of several files, one call after the other: the cases of
+// `said/calls_*.txt`.  `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// A bare call of a function a library declares as a builder loads that library.
+// @falsified-at: 47ce70281 — by a replay on loft in loft, which looked for a dependency with an absolute `path`
+// below the package that names it.
+fn test_builders_load_their_library() { called::holds("calls_builders", 11); }

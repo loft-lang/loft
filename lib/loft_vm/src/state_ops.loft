@@ -173,7 +173,8 @@ pub fn lazy_page(self: state::State, rs: integer) {
           self.sidecar_ix += [crt::sidecar_add(sc0.tp, sc0.hash, sc0.walks, sc0.before, sc0.after, sc0.dump, self.oldest, self.bridge)];
         }
       }
-      crt::lazy_page_with(self.sidecar_ix[sc#index] ?? -1, sc.prefusal, sc.pcontent, sc.pcoll, sc.pkind);
+      // (The spatial kind is read by its box, which has its own refusal.)
+      crt::lazy_page_with(self.sidecar_ix[sc#index] ?? -1, if sc.pkind == 2 { sc.pboxrefusal } else { sc.prefusal }, sc.pcontent, sc.pcoll, sc.pkind);
       return;
     }
   }

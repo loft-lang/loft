@@ -8269,42 +8269,9 @@ impl Stores {
         let keys = self.keys(tp).to_vec();
 
         if kind == PagedKind::Hash {
-            // loft#782 — WARM the addresses already known, so round trips stop scaling with the
-            // key count.
-            //
-            // The reads only LOOK sequential. A bucket slot is arithmetic from the key's hash
-            // (the table's `claim`/`elms`/`seed` are the same for every key), and once the
-            // lookups return, every entry's address is known and the bodies are independent.
-            // Three batched fetches replace ~2N demand-paged ones.
-            //
-            // Measured on a 7.2 MB image with a scattered 40-key selection over a 15 ms/request
-            // link, which is the shape that makes depth visible — a selection covering most of
-            // the file has nothing to batch, because `prefetch_run` already coalesced it.
-            //
-            // It cannot make a load wrong or fetch more: warming only fills the page table with
-            // pages the walk would have fetched anyway, and a resident page is never re-fetched.
-            let addrs =
-                crate::paged_reader::hash_bucket_addrs(&mut reader, local.rec, local.pos, key_sets);
-            reader.warm(&addrs);
-
-            // The candidate entries, warmed BEFORE the lookups rather than after.
-            //
-            // This is the step that actually moves the clock, and leaving it out is why an
-            // earlier attempt measured nothing: `find_hash_entry` reads the entry record to
-            // COMPARE the key, so locating already pulls each entry's page — one serial round
-            // trip per key — and a warm placed after the lookups finds every page resident and
-            // does nothing. The bucket slots are warm now, so reading the candidate record
-            // numbers out of them is free, and those pages can go in one batch.
-            let cands: Vec<(u64, usize)> = addrs
-                .iter()
-                .filter_map(|&(off, _)| {
-                    let b = reader.resolve(off, 4);
-                    let rec = u32::from_ne_bytes([b[0], b[1], b[2], b[3]]);
-                    (rec != 0)
-                        .then(|| (u64::from(rec) * 8, crate::paged_reader::PAGE_SIZE.min(4096)))
-                })
-                .collect();
-            reader.warm(&cands);
+            // loft#782 — fetch the pages of all lookups ahead of them, so the round trips do not
+            // grow with the number of keys.
+            crate::paged_reader::warm_hash_keys(&mut reader, local.rec, local.pos, key_sets, &keys);
 
             // Pass 1 — locate. Independent per key, now against warm bucket pages.
             let found: Vec<(u32, u32)> = key_sets

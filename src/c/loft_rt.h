@@ -28,7 +28,11 @@
 #endif
 
 /* `LOFT_FAULT_LOG=<file>` — each store fault as one JSON line, the Rust runtime's
- * `fault_log` in the same format (`"backend":"c"`), beside the message printed anyway. */
+ * `fault_log` in the same format, beside the message printed anyway.  `backend` is `c` for a compiled
+ * program; the interpreter that has this runtime under it names itself. */
+#ifndef LOFT_FAULT_ROAD
+#define LOFT_FAULT_ROAD "c"
+#endif
 LOFT_STATE int loft_fs_loft_fault_file_once LOFT_INIT(0);
 LOFT_STATE FILE * loft_fs_loft_fault_file_f LOFT_INIT(NULL);
 static inline FILE *loft_fault_file(loft_cx *cx) {
@@ -59,7 +63,7 @@ static inline void loft_fault_str(loft_cx *cx, FILE *f, const char *s, size_t n)
 static inline void loft_fault_begin(loft_cx *cx, FILE *f, const char *kind) {
     fputs("{\"kind\":", f);
     loft_fault_str(cx, f, kind, strlen(kind));
-    fputs(",\"backend\":\"c\"", f);
+    fputs(",\"backend\":\"" LOFT_FAULT_ROAD "\"", f);
 }
 static inline void loft_fault_field(loft_cx *cx, FILE *f, const char *k, const char *v) {
     fputc(',', f);
@@ -2708,6 +2712,18 @@ static LOFT_COLD void loft_refree_fail(loft_cx *cx, uint32_t nr) {
     snprintf(m, sizeof m,
              "a store was freed twice: store #%u%s%s (a defect in the loft compiler; please report it)",
              (unsigned) nr, first, again);
+    FILE *told = loft_fault_file(cx);
+    if (told) {
+        char store[16];
+        snprintf(store, sizeof store, "%u", (unsigned) nr);
+        loft_fault_begin(cx, told, "re-free");
+        loft_fault_field(cx, told, "store", store);
+        if (*first) {
+            loft_fault_field(cx, told, "freed", first + sizeof " freed");
+            loft_fault_field(cx, told, "again", again + sizeof ", freed again");
+        }
+        loft_fault_end(cx, told);
+    }
     /* `@C66`, `@C80`: a production run never exits, an internal error included.  The fault is
      * logged and the run goes on; the caller then returns without freeing — the refusal
      * `@FR-H-FreeTwice` states — as the interpreter's `raise_runtime` does in production. */

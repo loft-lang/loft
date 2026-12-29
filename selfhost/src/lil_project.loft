@@ -7,6 +7,7 @@
 // Step 12): `cache`, `develop`, `build`, project `check`, and
 // `loft test --deps`.
 
+use el;
 use lil_c_driver;
 use lil_manifest;
 use lil_develop;
@@ -41,7 +42,7 @@ pub fn read_project_manifest(dir: text) -> ManifestInfo {
   for d in m.dependencies {
     path = lil_manifest::path_of(d.value);
     at = if path == "" { "../{d.name}" } else { path };
-    full = if here == "." || at.starts_with("/") { at } else { "{here}/{at}" };
+    full = if here == "." { at } else { el::from_dir(here, at) };
     if path != "" || is_dir(full) {
       info.dep_names += [d.name];
       info.dep_paths += [full];

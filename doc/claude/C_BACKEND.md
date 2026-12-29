@@ -594,9 +594,10 @@ loader that cannot serve its collection runs and answers 0, saying why on stderr
 interpreter does.  An `http(s)://` image is read the same way, a page per `Range` GET
 (`HttpRangeProvider`'s port: sized by a `bytes=0-0` probe, its signature read before anything
 else, a host that ignores `Range` read through to the page) and gated by its fetched sidecar;
-the Rust provider's concurrent batches are not ported, so each page is one round trip.
-`LOFT_LOADER_STATS=1` prints each loader's `bytes_fetched` and `requests`, as the interpreter's
-loaders do.
+pages that do not wait for one another are asked for side by side (`loft_pg_warm`: the buckets of
+the asked keys, their entries, the texts and vectors those hold), on a thread each, so a load of
+many keys costs a few round trips.  `LOFT_LOADER_STATS=1` prints each loader's figures, as the
+interpreter's loaders do.
 `tests/c_emit.rs` crosses every
 loader with every writer and reader, and
 `tests/scripts/2177-a-malformed-image-answers-every-paged-load.loft` mutates every record of

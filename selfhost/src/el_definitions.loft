@@ -157,6 +157,23 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
   elab_file(e, tree);
   el_walk::boundary(e);
   e.header_sweep = 0;
+  if !e.default { keep_imports(e); }
+}
+
+// What the program's `use` lines bind, kept with its definitions (`Data.imports`, `Data.use_names`): who reads
+// the program after the front end asks them what a library hands on, and by what name a library goes.
+fn keep_imports(e: el::El) {
+  imports: vector<ir::AppliedImport> = [];
+  for pi in e.applied_imports {
+    if pi.star {
+      imports += [ir::AppliedImport { lib_source: pi.lib_source, into_source: pi.for_source, name: "", bind: "", public: pi.public }];
+    }
+    for n in pi.names {
+      imports += [ir::AppliedImport { lib_source: pi.lib_source, into_source: pi.for_source, name: n.name, bind: n.bind, public: pi.public }];
+    }
+  }
+  e.b.data.imports = imports;
+  e.b.data.use_names = [for u in e.use_names { ir::UseName { name: u.name, source: u.source } }];
 }
 
 // The stub a return names, or -1 (`Parser::stub_returns`).

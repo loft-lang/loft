@@ -103,7 +103,7 @@ fn auto_use_qualified_refs(e: el::El) {
 // qualifier and its methods are reached, never its names.  False where there is none.
 pub fn reach_by_name(e: el::El, name: text) -> boolean {
   if !el::use_exists(e, name) {
-    road = library_road(e, name);
+    road = library_road(e, name, 0);
     if road.entry == "" || refused_by_its_floor(e, name, road.entry, -1) {
       return false;
     }
@@ -873,7 +873,7 @@ fn declared_path_dep_root(dir0: text, id: text) -> text {
   if rel == "" {
     return "";
   }
-  el::absolute("{root}/{rel}")
+  el::absolute(el::from_dir(root, rel))
 }
 
 fn lib_flag_overrides(e: el::El, id: text, used: text, cur_dir: text, use_end: integer) {
@@ -1195,7 +1195,7 @@ pub fn path_dep_entry(dir: text, id: text) -> text {
   if rel == "" {
     return "";
   }
-  pkg = "{dir}/{rel}";
+  pkg = el::from_dir(dir, rel);
   entry = toml_unquote(toml_raw("{pkg}/loft.toml", "[library]", 0, "entry"));
   file = if entry != "" { "{pkg}/{entry}" } else { "{pkg}/src/{id}.loft" };
   if exists(file) { file } else { "" }
@@ -1211,7 +1211,7 @@ fn shadowed(cand: text, id: text, root: text) -> boolean {
   }
   c = el::place(cand);
   rel = inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
-  if rel != "" && starts_with(c, "{el::place("{root}/{rel}")}/") {
+  if rel != "" && starts_with(c, "{el::place(el::from_dir(root, rel))}/") {
     return false;
   }
   starts_with(c, "{el::place(root)}/")

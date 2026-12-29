@@ -43,7 +43,7 @@ fn kind_of(line: text) -> text {
   ""
 }
 
-fn beside() -> text {
+pub fn beside() -> text {
   dir = program_directory();
   for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
   "{dir}/../../release/loft"
@@ -86,13 +86,13 @@ fn cases_of(name: text) -> vector<Case> {
 }
 
 // The folder with all that is in it: a program run there leaves its log and its build.
-fn clear_dir(d: text) {
+pub fn clear_dir(d: text) {
   for f in file(d).files() { if f.format == Format.Directory { clear_dir(f.path); } else { _ = delete(f.path); } }
   _ = delete(d);
 }
 
 // Is `got` the line `want`, at the one column or at the other?
-fn same_line(got: text, want: text) -> boolean {
+pub fn same_line(got: text, want: text) -> boolean {
   if got == want { return true; }
   bar = want.rfind("|") ?? -1;
   if bar < 0 { return false; }

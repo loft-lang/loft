@@ -118,6 +118,10 @@ pub fn load(b: ir::Bundle) -> text {
       lost = lost || row.shipped == "";
     }
   }
+  if lil_tls::bundle_uses_tls(b) {
+    net = path("net");
+    crt::tls(net, if net == "" { missing("net") } else { "" });
+  }
   if lost { refusal(b) } else { "" }
 }
 

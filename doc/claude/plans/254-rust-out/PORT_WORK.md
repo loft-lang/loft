@@ -675,7 +675,8 @@ interpreted program and a compiled one (`store_trace_test.loft`, `src/c/tests/to
 | What it finds | Switches | What becomes of them |
 |---|---|---|
 | A place of the interpreter's own stack read before it is written | `LOFT_VERIFY_STACK` (`_TRACE`), `LOFT_STACK_CENSUS` | Port first: the port's interpreter has the same byte stack, and no other check sees it |
-| A copy, or a store kept too long, that no message tells of | `LOFT_COPY_MANIFEST`, `LOFT_DROP_COPY_CENSUS`, `LOFT_STORE_GUARD` | Port: `ownership_drop_gate.rs`, `n3_parity.rs`, three workflows and the falsification receipts read them |
+| A store kept longer than anything reads it | `LOFT_STORE_GUARD` (`_INJECT`) | Made: `scope_last_use::reclaim_unfreed`, `scope_confinement::tell_late`; `store_guard_test.loft` |
+| A copy that no message tells of | `LOFT_COPY_MANIFEST`, `LOFT_DROP_COPY_CENSUS` | Port, as a walk of its own (the port's refusal does not see every copy): `ownership_drop_gate.rs`, `n3_parity.rs`, three workflows and the falsification receipts read them |
 | What two saved images differ in | `LOFT_STORE_LIVE_DIGEST` | Covered by the files themselves: under one `LOFT_HASH_SEED` an image has the same bytes interpreted and compiled, over a heap of other bytes too, so a test compares the two files |
 | A name Windows does not take | `LOFT_POISON_HOST` | Port with the tests of the rules for names (`windows_rules.rs`) |
 | Which way a library's functions run | `LOFT_TRACE_NATIVE_GATE` | With compiled libraries (Part 5, 3) |
@@ -683,6 +684,7 @@ interpreted program and a compiled one (`store_trace_test.loft`, `src/c/tests/to
 | Memory that was not laid down | `LOFT_ZERO_CLAIM`, `LOFT_PREFILL_VERIFY` | Covered by `LOFT_POISON_CLAIM` |
 | A table read by the wrong layout | `LOFT_KEY_LIST_VERIFY` | Leaves: the list it checks is not cached in the C runtime |
 | One store, watched | `LOFT_WATCH_STORE`, `LOFT_LOCK_BT`, `LOFT_STORE_TAG`, `LOFT_ALLOC_REPORT` | Leave, as [C_BACKEND_PARITY.md](../../C_BACKEND_PARITY.md) decided: `LOFT_STORES=timeline` and `LOFT_LEAK_SITES` answer it |
+| The way one store went, with the jumps to its free | `LOFT_LOG=store_life:<N>` | Port: `scripts/store_why.py` asks it, and the port answers with the whole debug log |
 | What a run copies | `LOFT_TRACE_COPY`, `LOFT_TRACE_CR`, `LOFT_TRACE_VADD` | Open: receipts name them, no test does |
 | The Rust's own code | `LOFT_REFREE_BACKTRACE`, `LOFT_TIMELINE_BT`, `LOFT_REF_LEAK_WARN`, `LOFT_LIB_ORDER`, `LOFT_STORE_PROFILE` (`_EACH`), `LOFT_ALIAS_GUARDS`, `LOFT_BUFFER_GUARDS`, `LOFT_LIVE_BUFFER_MISSES` | Leave: a stack of Rust calls, or the cost and the choices of a pass, which no test and no script reads |
 

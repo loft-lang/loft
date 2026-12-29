@@ -15,11 +15,24 @@
 
 /* `LOFT_LOADER_STATS=1`: what a load asked its source for, as the interpreter's loaders say it
  * (DATABASE.md § the working-set loaders) — `head` names the call and its answer, then the bytes
- * and requests the reader fetched (loft_paged.h) and the image's size. */
-static void loft_pg_stats(loft_cx *cx, const loft_pg *r, const char *head) {
+ * and requests the reader fetched (loft_paged.h) and the image's size.  A load by keys (`keyed`) also
+ * says how often it waited, and the bytes fetched once or more; one of many keys (2), its reads. */
+static void loft_pg_stats(loft_cx *cx, const loft_pg *r, const char *head, int keyed) {
     if (!getenv("LOFT_LOADER_STATS")) return;
-    fprintf(stderr, "%s bytes_fetched=%llu requests=%llu file=%llu\n", head, (unsigned long long) r->fetched,
-            (unsigned long long) r->requests, (unsigned long long) r->size);
+    fprintf(stderr, "%s bytes_fetched=%llu requests=%llu", head, (unsigned long long) r->fetched, (unsigned long long) r->requests);
+    if (keyed) fprintf(stderr, " depth=%llu distinct=%llu", (unsigned long long) r->depth, (unsigned long long) r->distinct);
+    fprintf(stderr, " file=%llu", (unsigned long long) r->size);
+    if (keyed > 1 && r->reads) {
+        const char *sep = "";
+        fputs(" reads=[", stderr);
+        for (int k = 0; k < 32; k++) {
+            if (r->reads[k][0] == 0) continue;
+            fprintf(stderr, "%s(%d, %llu, %llu)", sep, k, (unsigned long long) r->reads[k][0], (unsigned long long) r->reads[k][1]);
+            sep = ", ";
+        }
+        fputs("]", stderr);
+    }
+    fputc('\n', stderr);
 }
 
 /* Stores::refuse_paged: a refusal, which reads as 0 like an absent key, said on stderr. */
@@ -130,44 +143,99 @@ static void loft_pg_entry_at(loft_cx *cx, loft_pg *r, uint32_t claim, uint32_t s
     }
 }
 
+/* A hash of the image, as its table says it is laid out. */
+typedef struct {
+    uint32_t claim, sb, stride, elms, places;
+    int narrow, inl, dense;
+    uint64_t seed;
+} loft_pg_table;
+
+/* The table at `(root_rec, root_pos)`; 0 when the image does not hold one whole. */
+static int loft_pg_hash_table(loft_cx *cx, loft_pg *r, uint32_t root_rec, uint32_t root_pos, loft_pg_table *h) {
+    uint32_t claim = h->claim = loft_pg_u32(cx, r, root_rec, root_pos), room = loft_pg_record_extent(cx, r, claim);
+    if (room < LOFT_H_RESERVED) return 0;
+    uint32_t flags = loft_pg_u32(cx, r, claim, LOFT_H_STRIDE_FLD);
+    /* `(S-Inline)`: a narrow inline table's bucket is 4 bytes, a tag byte above the entry number. */
+    h->narrow = (flags & LOFT_H_NARROW) != 0;
+    h->sb = (flags & LOFT_H_TAGGED) && !h->narrow ? 8 : LOFT_H_SLOT_BYTES;
+    h->stride = flags & LOFT_H_STRIDE_MASK;
+    h->inl = (flags & LOFT_H_INLINE) != 0;
+    h->dense = (flags & LOFT_H_DENSE) != 0;
+    h->elms = h->inl ? 1u << ((flags >> LOFT_H_COUNT_SHIFT) & 31) : loft_h_slots_in(cx, room - LOFT_H_RESERVED, h->sb);
+    h->places = h->dense ? loft_h_inline_capacity(cx, h->elms) : h->elms;
+    /* An inline table's count comes from its flags: its buckets and entries must fit the record.
+     * A dense one keeps entry number `slot` (`(S-Inline)`); one written before, at its bucket. */
+    if (h->inl && LOFT_H_BUCKET0 + (uint64_t) h->elms * h->sb + (uint64_t) h->places * h->stride > (uint64_t) room * 8) return 0;
+    h->seed = (uint64_t) loft_pg_i64(cx, r, claim, LOFT_H_SEED_FLD);
+    return 1;
+}
+
+/* Where the entry that bucket `index` names as `slot` lies: its record, 0 for none. */
+static uint32_t loft_pg_hash_place(loft_cx *cx, loft_pg *r, const loft_pg_table *h, uint32_t index, uint32_t slot, uint32_t *pos) {
+    uint32_t rec = 0;
+    *pos = 0;
+    if (!h->inl) {
+        loft_pg_entry_at(cx, r, h->claim, slot, h->stride, &rec, pos);
+    } else if (slot != LOFT_H_TOMB && !(h->dense && slot > h->places)) {
+        rec = h->claim;
+        *pos = h->dense ? loft_h_inline_pos(cx, loft_h_ent0(cx, h->elms, h->sb), slot, h->stride)
+                        : loft_h_ent0(cx, h->elms, h->sb) + index * h->stride;
+    }
+    return rec;
+}
+
 /* paged_reader::find_hash_entry: hash::find over the image (`@FR-S-Digest`, `@FR-S-Probe`) — the
  * entry's record and byte position, 0 when the key is absent. */
 static uint32_t loft_pg_hash_find(loft_cx *cx, loft_pg *r, uint32_t root_rec, uint32_t root_pos, const loft_kv *kv, int n,
                                   const loft_key *keys, uint32_t *pos_out) {
-    uint32_t claim = loft_pg_u32(cx, r, root_rec, root_pos), rec, pos;
-    uint32_t room = loft_pg_record_extent(cx, r, claim);
-    if (room < LOFT_H_RESERVED) return 0;
-    uint32_t flags = loft_pg_u32(cx, r, claim, LOFT_H_STRIDE_FLD);
-    /* `(S-Inline)`: a narrow inline table's bucket is 4 bytes, a tag byte above the entry number. */
-    int narrow = (flags & LOFT_H_NARROW) != 0;
-    uint32_t sb = (flags & LOFT_H_TAGGED) && !narrow ? 8 : LOFT_H_SLOT_BYTES, stride = flags & LOFT_H_STRIDE_MASK;
-    int inl = (flags & LOFT_H_INLINE) != 0, dense = (flags & LOFT_H_DENSE) != 0;
-    uint32_t elms = inl ? 1u << ((flags >> LOFT_H_COUNT_SHIFT) & 31) : loft_h_slots_in(cx, room - LOFT_H_RESERVED, sb);
-    uint32_t places = dense ? loft_h_inline_capacity(cx, elms) : elms;
-    /* An inline table's count comes from its flags: its buckets and entries must fit the record.
-     * A dense one keeps entry number `slot` (`(S-Inline)`); one written before, at its bucket. */
-    if (inl && LOFT_H_BUCKET0 + (uint64_t) elms * sb + (uint64_t) places * stride > (uint64_t) room * 8) return 0;
-    uint64_t seed = (uint64_t) loft_pg_i64(cx, r, claim, LOFT_H_SEED_FLD);
-    uint32_t index = loft_h_home(cx, loft_kv_digest(cx, kv, n, seed), elms);
-    uint32_t slot = loft_h_bucket_seq(loft_pg_u32(cx, r, claim, LOFT_H_BUCKET0 + index * sb), narrow);
-    for (uint32_t i = 0; i < elms; i++) {
+    loft_pg_table h;
+    uint32_t rec, pos;
+    if (!loft_pg_hash_table(cx, r, root_rec, root_pos, &h)) return 0;
+    uint32_t index = loft_h_home(cx, loft_kv_digest(cx, kv, n, h.seed), h.elms);
+    uint32_t slot = loft_h_bucket_seq(loft_pg_u32(cx, r, h.claim, LOFT_H_BUCKET0 + index * h.sb), h.narrow);
+    for (uint32_t i = 0; i < h.elms; i++) {
         if (slot == 0) return 0;
-        if (!inl) {
-            loft_pg_entry_at(cx, r, claim, slot, stride, &rec, &pos);
-        } else if (slot == LOFT_H_TOMB || (dense && slot > places)) {
-            rec = pos = 0;
-        } else {
-            rec = claim;
-            pos = dense ? loft_h_inline_pos(cx, loft_h_ent0(cx, elms, sb), slot, stride) : loft_h_ent0(cx, elms, sb) + index * stride;
-        }
+        rec = loft_pg_hash_place(cx, r, &h, index, slot, &pos);
         if (rec != 0 && loft_pg_key_cmp(cx, r, kv, n, rec, pos, keys) == 0) {
             *pos_out = pos;
             return rec;
         }
-        index = (index + 1) % elms;
-        slot = loft_h_bucket_seq(loft_pg_u32(cx, r, claim, LOFT_H_BUCKET0 + index * sb), narrow);
+        index = (index + 1) % h.elms;
+        slot = loft_h_bucket_seq(loft_pg_u32(cx, r, h.claim, LOFT_H_BUCKET0 + index * h.sb), h.narrow);
     }
     return 0;
+}
+
+/* What the lookups of `n` keys in a hash will read, fetched ahead of them (`loft_pg_warm`): the bucket
+ * of each, which its digest gives; then the entry each bucket names; then the text a key is compared by. */
+static void loft_pg_warm_keys(loft_cx *cx, loft_pg *r, uint32_t root_rec, uint32_t root_pos, const loft_kv *kv, int64_t n,
+                              const loft_key *keys, int nk) {
+    loft_pg_table h;
+    if (!r->url || n < 2 || !loft_pg_hash_table(cx, r, root_rec, root_pos, &h) || h.elms == 0) return;
+    loft_pg_spans s = { 0, 0, 0 };
+    for (int64_t i = 0; i < n; i++) {
+        uint32_t index = loft_h_home(cx, loft_kv_digest(cx, &kv[i], 1, h.seed), h.elms);
+        loft_pg_span_add(cx, &s, (uint64_t) h.claim * 8 + LOFT_H_BUCKET0 + (uint64_t) index * h.sb, h.sb);
+    }
+    loft_pg_warm(cx, r, &s);
+    size_t buckets = s.n;
+    for (size_t i = 0; i < buckets; i++) {
+        uint32_t index = (uint32_t) ((s.p[i].off - (uint64_t) h.claim * 8 - LOFT_H_BUCKET0) / h.sb), pos;
+        uint32_t slot = loft_h_bucket_seq(loft_pg_u32(cx, r, h.claim, LOFT_H_BUCKET0 + index * h.sb), h.narrow);
+        uint32_t rec = slot == 0 ? 0 : loft_pg_hash_place(cx, r, &h, index, slot, &pos);
+        s.p[i] = (loft_pg_span) { rec ? (uint64_t) rec * 8 + pos : 0, rec ? (h.stride < 8 ? 8 : h.stride) : 0 };
+    }
+    loft_pg_warm(cx, r, &s);
+    if (nk > 0 && keys[0].type == 6) {
+        for (size_t i = 0; i < buckets; i++) {
+            if (s.p[i].len == 0) continue;
+            uint32_t text;
+            loft_pg_read(cx, r, s.p[i].off + keys[0].pos, &text, 4);
+            s.p[i] = (loft_pg_span) { (uint64_t) text * 8, text ? 8 : 0 };
+        }
+        loft_pg_warm(cx, r, &s);
+    }
+    free(s.p);
 }
 
 /* paged_reader::trie_find_rec: the record whose text key is `key`, by one descent; 0 for none. */
@@ -202,9 +270,8 @@ static uint32_t loft_pg_trie_find(loft_cx *cx, loft_pg *r, uint32_t root_rec, ui
  * 0, an absent field, for a source the image does not hold whole or whose length runs past it,
  * and for a `text` whose bytes are not UTF-8 (`@FR-S-Sound`, as the whole-image walk refuses it). */
 static uint32_t loft_pg_copy_flat(loft_cx *cx, loft_pg *r, uint16_t store_nr, uint32_t src, uint32_t esize, int text) {
-    uint32_t ssz = loft_pg_record_extent(cx, r, src), len, want;
+    uint32_t len, ssz = loft_pg_head(cx, r, src, &len), want;
     if (ssz == 0) return 0;
-    len = loft_pg_u32(cx, r, src, 4);
     if (esize > 0 && 8 + (uint64_t) len * esize > (uint64_t) ssz * 8) return 0;
     /* PagedReader::take: each record has one holder (`@FR-S-Sound`), so an entry's copies
      * together take no more than the image holds. */
@@ -288,12 +355,38 @@ static void loft_pg_relocate(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint1
     }
 }
 
+/* Stores::collect_sub_records: where in the image each string and vector lies that a struct of type `tp`
+ * points at, its bytes already copied to byte `fb` of `rec`: what `loft_pg_relocate` reads next. */
+static void loft_pg_heads(loft_cx *cx, const loft_tdesc *T, uint16_t store_nr, uint32_t rec, uint32_t fb, uint16_t tp, loft_pg_spans *out) {
+    const loft_tdesc *d = &T[tp];
+    if (d->kind != LOFT_T_STRUCT) return;
+    for (uint32_t i = 0; i < d->n; i++) {
+        const loft_tdesc *ft = &T[d->fields[i].type];
+        uint32_t at = fb + d->fields[i].pos;
+        if (ft->kind == LOFT_T_STRUCT) {
+            loft_pg_heads(cx, T, store_nr, rec, at, d->fields[i].type, out);
+        } else if (ft->kind == LOFT_T_ENUM) {
+            int e = (int) *(uint8_t *) loft_at(cx, &cx->stores[store_nr], rec, at) - 1;
+            if (e >= 0 && e < (int) ft->n && ft->variants[e] != 0xFFFF) loft_pg_heads(cx, T, store_nr, rec, at, ft->variants[e], out);
+        } else if (ft->kind == LOFT_T_TEXT || ft->kind == LOFT_T_VECTOR) {
+            uint32_t sub = loft_u32(cx, &cx->stores[store_nr], rec, at);
+            if (sub != 0 && sub != 0xFFFFFFFFu) loft_pg_span_add(cx, out, (uint64_t) sub * 8, 8);
+        }
+    }
+}
+
 /* Stores::copy_vector_of_struct: the elements' bytes flat, then each element's pointers. */
 static uint32_t loft_pg_copy_vector(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint16_t store_nr, uint32_t src, uint16_t elem) {
     uint32_t esize = T[elem].size;
     uint32_t nrec = loft_pg_copy_flat(cx, r, store_nr, src, esize, 0);
     uint32_t length = loft_pg_u32(cx, r, src, 4);
     if (esize == 0 || nrec == 0) return nrec;
+    if (r->url) {
+        loft_pg_spans heads = { 0, 0, 0 };
+        for (uint32_t i = 0; i < length; i++) loft_pg_heads(cx, T, store_nr, nrec, 8 + i * esize, elem, &heads);
+        loft_pg_warm(cx, r, &heads);
+        free(heads.p);
+    }
     for (uint32_t i = 0; i < length; i++) loft_pg_relocate(cx, r, T, store_nr, nrec, 8 + i * esize, elem);
     return nrec;
 }
@@ -421,6 +514,7 @@ static loft_word loft_pg_load_keys_as(loft_cx *cx, const loft_tdesc *T, loft_ref
     int64_t loaded = 0;
     if (!loft_pg_begin(cx, &r, local, path, sc, refusal)) return 0;
     loft_u32s at = loft_u32s_new(cx, (size_t) n * 2);
+    if (kind == LOFT_PG_HASH) loft_pg_warm_keys(cx, &r, local.rec, local.pos, kv, n, keys, nk);
     for (int64_t i = 0; i < n; i++) {
         uint32_t pos;
         loft_u32s_push(cx, &at, loft_pg_locate_one(cx, &r, local, keys, kind, &kv[i], &pos));
@@ -437,7 +531,7 @@ static loft_word loft_pg_load_keys_as(loft_cx *cx, const loft_tdesc *T, loft_ref
                      kv[0].s.p, loaded ? "true" : "false");
         else
             snprintf(head, sizeof head, "%s: asked=%lld loaded=%lld", label, (long long) n, (long long) loaded);
-        loft_pg_stats(cx, &r, head);
+        loft_pg_stats(cx, &r, head, strcmp(label, "store_load_key_text") == 0 && n == 1 ? 1 : 2);
     }
     loft_pg_close(cx, &r);
     return loaded;
@@ -502,7 +596,7 @@ static int64_t loft_pg_load_prefix(loft_cx *cx, const loft_tdesc *T, loft_ref lo
     char head[256];
     snprintf(head, sizeof head, "store_load_prefix: \"%.*s\" limit=%lld loaded=%lld", (int) (pre.len > 128 ? 128 : pre.len), pre.p,
              (long long) limit, (long long) loaded);
-    loft_pg_stats(cx, &r, head);
+    loft_pg_stats(cx, &r, head, 0);
     loft_pg_close(cx, &r);
     return loaded;
 }
@@ -551,7 +645,7 @@ static int64_t loft_pg_load_box_kv(loft_cx *cx, const loft_tdesc *T, loft_ref lo
         at += snprintf(head + at, sizeof head - at, "]..[");
         for (loft_word a = 0; a < nt && at < 450; a++) at += snprintf(head + at, sizeof head - at, "%s%lld", a ? ", " : "", (long long) t[a].i);
         snprintf(head + at, sizeof head - at, "] limit=%lld loaded=%lld", (long long) limit, (long long) loaded);
-        loft_pg_stats(cx, &r, head);
+        loft_pg_stats(cx, &r, head, 0);
     }
     loft_pg_close(cx, &r);
     return loaded;
