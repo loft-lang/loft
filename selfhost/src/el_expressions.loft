@@ -365,12 +365,12 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
     if mt is TyTuple {
       sub_e = match mt { TyTuple { elems: bse } => bse, _ => [] };
       sub_vt = if !((member_tps[m#index] ?? ir::TyVoid) is TyVoid) { member_tps[m#index]! } else { full };
-      tfs = el_ex_object::tuple_field_set(e, vars, sub_e, ir::NdVar { n: w }, field_position(e, td, def.attributes[m#index]!.name), raw_m, sub_vt, "boxed_nested_tuple");
+      tfs = el_ex_object::tuple_field_set(e, vars, sub_e, ir::NdVar { n: w }, field_position(e, td, def.attributes[m#index]!.name), raw_m, sub_vt, "tuple_field_set");
       if tfs == null {
         return null;
       }
       if !e.first_pass {
-        ops += match tfs! { NdBlock { block: tfb } => tfb[0].operators, _ => [tfs!] };
+        ops += [tfs!];
       }
       continue;
     }

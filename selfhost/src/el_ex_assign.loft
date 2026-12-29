@@ -2099,7 +2099,17 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // that record — what a void call through it writes its by-value captures back from.)
   fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm, made: fsmade } => if fsm == "" { el_vars::var(vars, fsn, el_vars::node_kind(fsmade)) } else { -1 }, _ => -1 };
   if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
-    el_fn_sources::note_assign_closure(e, vars, op, fsv, rhs);
+    // (Where the bind split the name off an ended binding, the note is of the variable the statement
+    // began with: the new one is known to hold no one lambda, and asks the number it holds.)
+    if e.first_pass && fb_known >= 0 && fsv != fb_known {
+      if el_types::base(el_vars::tp(vars, fb_known)) is TyFunction {
+        el_fn_sources::note_assign_closure(e, vars, op, fb_known, rhs);
+      } else {
+        vars.closure_made = false;
+      }
+    } else {
+      el_fn_sources::note_assign_closure(e, vars, op, fsv, rhs);
+    }
     if op == "=" {
       r.code = el_given_closure::bind_closure(e, vars, fsv, r.code);
     }

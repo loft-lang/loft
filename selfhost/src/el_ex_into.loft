@@ -3602,7 +3602,10 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
-        return [el_ir::v_block([el::cl(e, "OpCopyRecord", [default_call(e, vars, hd, pre_c, ir::TyReference { n: btd, dep: [] }), el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])], ir::TyVoid, "tuple_field_set")];
+        // (The function's own store goes with the copy, but for a tuple whose member has a hook.)
+        tcall = default_call(e, vars, hd, pre_c, ir::TyReference { n: btd, dep: [] });
+        tgive = if el_ex_link::gives_away_its_store(e, tcall, vars: vars) && !el_types::type_owns(e, ir::TyReference { n: btd, dep: [] }, []) { 32768 } else { 0 };
+        return [el_ir::v_block([el::cl(e, "OpCopyRecord", [tcall, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt + tgive }])], ir::TyVoid, "tuple_field_set")];
       }
       // (A nullable one, `hint: Ty? = TyInt { n: 4 }`, is written as the dense one is, and so is a
       // child, `next: H? = H { n: 2, next: null }`.)
