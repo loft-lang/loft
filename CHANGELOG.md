@@ -945,6 +945,13 @@ a struct with no list prints as it did (loft#3203).
 a call; written out they went to both, and now they always do.  Fill one of the two:
 `Shop { by: rows(), all: rows() }` has every record twice in `all` (loft#3203).
 
+**A lambda given to a generic may answer another variant.**  With `enum S { Empty, Hold { sum: integer } }`,
+`v.reduce(Hold { sum: 0 }, |acc, e| { if e > 3 { Empty } else { Hold { sum: e } } })` answered a `Hold` of zeros where
+the lambda gave `Empty`; other spellings of it were refused.  Everything the call hands on is now an `S`.  Where the
+`Empty` arm never ran such a program was right, and may need a change: a function that takes a `Hold` alone, given
+beside such a lambda or handed the answer, is refused (let it take an `S`), and `acc.sum` warns until the lambda tests
+`acc is Hold` (loft#3433).
+
 ### New
 
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that

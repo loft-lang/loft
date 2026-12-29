@@ -15,6 +15,7 @@ use scope_fn;
 use fold;
 use el_vars;
 use el_types;
+use el_variant_answers;
 use binds;
 use el_schema;
 use el_default;
@@ -1690,7 +1691,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
             }
           }
         }
-        el_ex_generic::hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
+        el_ex_generic::hint_lambda(e, vars, hd, len(list), ae!, sofar: types, given: args);
         if ((hd >= 0 && starts_with(el::def(e, hd).name, "t_6vector_")) || vars.lambda_node < 0 || ((name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") && !el_dispatch::program_declares_fn(e, name))) && source < 0 && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
@@ -1706,7 +1707,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         }
         e.last_forward_call = "";
         e.unhinted_set = if !e.first_pass && hd < 0 && source < 0 { el_dispatch::unhinted_set_names(e, name, recv: if len(types) > 0 { types[0] } else { null }) } else { "" };
+        e.last_lambda = -1;
         x = argument_view(e, vars, el_ex_generic::hinted_argument(e, vars, ae!, eh, d: hd, i: len(list), sofar: types));
+        el_variant_answers::note_given(e, ae!, x.tp);
         e.unhinted_set = "";
         e.pending_reduce_fwd_init = prev_rfi;
         if e.first_pass && source < 0 && name == "reduce" && len(list) == 1 && el_types::is_unknown(x.tp) {
@@ -2514,7 +2517,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         if el_trace::on() {
           el_trace::state(e, vars, "arg", aat, ae!);
         }
-        el_ex_generic::hint_lambda(e, vars, hint_nr, len(list), ae!, sofar: types);
+        el_ex_generic::hint_lambda(e, vars, hint_nr, len(list), ae!, sofar: types, given: args, first: 1);
         if ((hint_nr >= 0 && starts_with(el::def(e, hint_nr).name, "t_6vector_")) || (vars.lambda_node < 0 && hint_nr < 0 && el::written_nr(e, "n_{name}") < 0) || ((name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") && !el_dispatch::program_declares_fn(e, name))) && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
@@ -2526,7 +2529,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         }
         e.last_forward_call = "";
         e.unhinted_set = if !e.first_pass && hint_nr < 0 { el_dispatch::unhinted_set_names(e, name, recv: x.tp) } else { "" };
+        e.last_lambda = -1;
         y = el_ex_generic::hinted_argument(e, vars, ae!, eh, d: hint_nr, i: len(list), sofar: types);
+        el_variant_answers::note_given(e, ae!, y.tp);
         e.unhinted_set = "";
         e.pending_reduce_fwd_init = prev_mrfi;
         if e.first_pass && name == "reduce" && len(list) == 1 && el_types::is_unknown(y.tp) {

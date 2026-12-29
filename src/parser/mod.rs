@@ -1446,6 +1446,8 @@ pub struct Parser {
     /// closure (`717-closure-struct-return.loft`).  Only a return nothing declared can have
     /// missed the earlier slot.
     adopted_ret_defs: std::collections::HashSet<u32>,
+    /// What the functions that calls are given answer ([`variant_answers`]).
+    variant_answers: variant_answers::VariantAnswers,
     /// Tuple LOCALS that are the source of a `&` link — bound by `b = &a` / `c: &(…) = a`, or
     /// passed to a `&(…)` parameter — and carry a heap element, keyed `(function, name)`.
     /// Such a local is built as a `__tuple<…>` RECORD so the link can name it (tuples.md
@@ -2714,6 +2716,7 @@ mod suggest;
 mod text_return;
 mod tuple_return;
 mod type_intrinsics;
+mod variant_answers;
 mod variant_types;
 mod vector_return;
 pub(super) mod vectors;
@@ -3028,6 +3031,7 @@ impl Parser {
             written_call: false,
             infer_ret_defs: std::collections::HashSet::new(),
             adopted_ret_defs: std::collections::HashSet::new(),
+            variant_answers: variant_answers::VariantAnswers::default(),
             ref_linked_tuple_locals: std::collections::HashSet::new(),
             pending_arg_pres: Vec::new(),
             pending_arg_posts: Vec::new(),

@@ -1956,6 +1956,7 @@ impl Parser {
                 self.expression(&mut v)
             };
             self.ret_site_reads(ret_at, ret_mark);
+            self.note_lambda_answer(&t);
             self.check_returned("return");
             if r_type == Type::Void {
                 diagnostic!(

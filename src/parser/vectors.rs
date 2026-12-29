@@ -2983,6 +2983,7 @@ that variable, field or element by its own name"
                     }
                 }
             } else {
+                self.widen_lambda_parameter(a_nr as u16, &a.typedef, arguments.len());
                 self.change_var_type(a_nr as u16, &a.typedef);
                 if a.constant {
                     self.vars.set_value_const(a_nr as u16);
@@ -3149,6 +3150,7 @@ that variable, field or element by its own name"
         self.relay_nested_captures(&captured);
         self.note_captured_vars(&captured);
 
+        self.settle_lambda_answer(d_nr);
         self.data.def_used(d_nr);
 
         // See the twin in `parse_lambda`: only this lambda's own emit may answer.
