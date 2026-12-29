@@ -456,7 +456,7 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
   if set < 0 && e.first_pass && el::def_nr(e, name) >= 0 && el::def(e, el::def_nr(e, name)).def_type == el::DT_DYNAMIC {
     lib_set = el::def_nr(e, name);
     full_chk = full_spelling(e, types);
-    if full_chk != "" {
+    if full_chk != "" || len(types) == 0 {
       for la in el::def(e, lib_set).attributes {
         if la.name == full_chk {
           prev_d = match la.typedef[0] ?? ir::TyVoid { TyRoutine { n: r_nr } => r_nr, _ => lib_set };
@@ -498,7 +498,8 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
     return key;
   }
   full = full_spelling(e, types);
-  if full == "" {
+  // (No parameter at all is spelled with nothing.)
+  if full == "" && len(types) > 0 {
     el::refuse(e, "an overload set member with a parameter of a type no key spells here");
     return "";
   }
@@ -510,7 +511,7 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
     // The same spelling twice: the redefinition the caller refuses.
     return key;
   }
-  if own_full == "" {
+  if own_full == "" && len(visible_params(e, incumbent)) > 0 {
     el::refuse(e, "an overload set member with a parameter of a type no key spells here");
     return "";
   }
@@ -892,7 +893,7 @@ fn admit_overload_set(e: el::El, name: text, incumbent: integer, pos: ir::Positi
   inc = el::def(e, incumbent);
   if !inc.name.starts_with("t_") {
     full = full_spelling(e, visible_params(e, incumbent));
-    if full == "" {
+    if full == "" && len(visible_params(e, incumbent)) > 0 {
       return;
     }
     el::rename_def(e, incumbent, member_key(full, name));
@@ -1402,9 +1403,6 @@ struct Ranked {
 // is read as nullable too, so a nullable argument anywhere reaches the `τ?` member.  A `null`
 // literal stays `Null`: an overload set ranks it, as it fits a `τ?` member as it is (loft#2081).
 pub fn routed(types: vector<ir::TypeT>) -> vector<ir::TypeT> {
-  if len(types) == 0 {
-    return [ir::TyUnknown { n: 0 }];
-  }
   any_nullable = false;
   for t in types {
     if t is TyOptional {
@@ -3116,14 +3114,14 @@ pub fn program_definition_applies(e: el::El, source: integer, name: text, types:
     return false;
   }
   def = el::def(e, d);
-  (def.def_type == el::DT_FUNCTION || def.def_type == el::DT_GENERIC) && def.source != el::STD_SOURCE && definition_ranks(e, d, if len(types) == 0 { [] } else { r }) != null
+  (def.def_type == el::DT_FUNCTION || def.def_type == el::DT_GENERIC) && def.source != el::STD_SOURCE && definition_ranks(e, d, r) != null
 }
 
 // The name's ladder (`select_fn`), where the overload set cannot decide:
 // the one candidate of the routed first argument (a `null` first asks for the free function), or -1.
 pub fn ladder(e: el::El, name: text, types: vector<ir::TypeT>) -> integer {
   r = routed(types);
-  t0 = if r[0]! is TyNull { ir::TyUnknown { n: 0 } } else { r[0]! };
+  t0 = if len(r) == 0 || (r[0]! is TyNull) { ir::TyUnknown { n: 0 } } else { r[0]! };
   cs = candidates(e, name, t0);
   if len(cs) == 1 { cs[0]! } else { -1 }
 }

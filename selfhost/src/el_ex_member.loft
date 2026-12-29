@@ -383,6 +383,14 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       return ex(field_get(e, d, tfa, x.code) ?? ir::NdNull, el::def(e, d).attributes[tfa]!.typedef[0] ?? ir::TyVoid);
     }
     kind = if d >= 0 { "`{el::def(e, d).name}`, {el::def_type_name(el::def(e, d).def_type)}" } else { type_kind(x.tp) };
+    held = el_types::base(rt);
+    if !call && (held is TyInteger || held is TyFloat || held is TySingle || held is TyBoolean || held is TyCharacter || held is TyText || held is TyVector) {
+      if !e.first_pass {
+        told = member_is_no_field(e, held, name);
+        el::diag_error(e, -1, if told == "" { "Unknown field {el_convert::source_type_name(e, held)}.{name}" } else { told });
+      }
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
     refuse_known(e, x.tp, "a field of something other than a plain struct: {kind}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -394,15 +402,9 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if a < 0 {
-    // `Parser::field`'s last rungs: "Unknown field", with the struct's field two edits from the
-    // name (`suggest_field_name`).  The rungs before them that this port does not take — a free
-    // function of the name, a library's method of it — keep the refusal.
-    other = call;
-    for od in e.b.data.definitions {
-      if od.name == "n_{name}" || (od.name.starts_with("t_") && od.name.ends_with("_{name}")) {
-        other = true;
-      }
-    }
+    // `Parser::field`'s last rungs: a function of the name, then "Unknown field", with the struct's
+    // field two edits from the name (`suggest_field_name`).
+    told = if call || e.first_pass { "" } else { member_is_no_field(e, el_types::base(rt), name) };
     if starts_with(def.name, "__tuple<") {
       // `tuple_member_not_a_literal` (`@FR-T-Proj`): a record-backed tuple's member is a literal
       // index and nothing else — reported once: a member the syntax walk already named on this
@@ -415,8 +417,10 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
           e.diags.entries = [for ke in e.diags.entries if ke#index < n0 { ke }];
         }
       }
-    } else if other {
+    } else if call {
       el::refuse(e, "a field the struct does not declare: `{name}` of `{def.name}`");
+    } else if told != "" {
+      el::diag_error(e, -1, told);
     } else if !e.first_pass && el_types::type_var(e, ir::TyReference { n: d, dep: [] }) >= 0 {
       el::diag_error(e, -1, "generic type {def.name.split('#')[0]!}: field access requires a concrete type");
     } else if !e.first_pass {
@@ -430,6 +434,10 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
         el::diag_error(e, -1, "Unknown field {def.name}.{name}");
       }
     }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if !call && (el_types::base(def.attributes[a]!.typedef[0] ?? ir::TyVoid) is TyRoutine) {
+    if !e.first_pass { el::diag_error(e, -1, "Expect call of method {def.name}.{name}"); }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // The member an assignment writes: its struct, as the read found it (`validate_write`'s
@@ -3239,7 +3247,7 @@ fn set_named_arg_hint(e: el::El, set_nr: integer, pos_base: integer, args: vecto
   chosen
 }
 
-// The faults a call's argument list has on its own, whatever it calls (`@FR-F-Named`): a positional
+// The faults a call's argument list has on its own, whatever it calls (`@FR-F-Arity`): a positional
 // argument behind a named one, and a name given twice.
 fn misplaced_args(e: el::El, args: vector<integer>) {
   if e.first_pass { return; }
@@ -3380,8 +3388,16 @@ pub fn reorder_named_args(e: el::El, d: integer, pos_base: integer, args: vector
   prefix + sorted
 }
 
-// `Parser::foreign_member_cure`: the loft spelling of a member another language gives a vector
-// or a text (`v.push(x)` is `v += [x]`, `s.length` is `len(s)`), or "".
+// What a name read as a field of a `t` is instead: its method, or a function that takes a `t` first;
+// "" for a name nothing declares.
+fn member_is_no_field(e: el::El, t: ir::TypeT, name: text) -> text {
+  shown = el_convert::source_type_name(e, t);
+  m = find_fn(e, name, t);
+  if m >= 0 && starts_with(el::def(e, m).name, "t_") { return "Expect call of method {shown}.{name}"; }
+  hint = free_function_hint(e, t, name);
+  if hint == "" { "" } else { "Unknown field {shown}.{name}{hint}" }
+}
+
 // The advice for `v.sum_of()` where `sum_of` is a free function that takes such a receiver first; "" for none.
 fn free_function_hint(e: el::El, recv: ir::TypeT, name: text) -> text {
   d = el::def_nr(e, "n_{name}");
@@ -3392,6 +3408,8 @@ fn free_function_hint(e: el::El, recv: ir::TypeT, name: text) -> text {
   " — did you mean the free function `{name}(…)` ? ({said}; see LOFT_DATA.md § Methods and function calls)"
 }
 
+// `Parser::foreign_member_cure`: the loft spelling of a member another language gives a vector
+// or a text (`v.push(x)` is `v += [x]`, `s.length` is `len(s)`), or "".
 pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
   b = el_types::peel_link(t);
   vector = b is TyVector;

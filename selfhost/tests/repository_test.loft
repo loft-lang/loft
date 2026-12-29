@@ -1,0 +1,359 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — what files of the repository say of one another, where nothing else would tell that one moved: the
+// machines a release is made for, the codes of the diagnostics and their index, and rules the C runtime keeps that
+// no C compiler knows.
+//
+// CHANNEL: the lines named in each message.  Each scan is also held against a line it must find.
+// @ARGS: --no-warnings
+
+fn top() -> text { "{source_dir()}/../.." }
+
+fn read(name: text) -> text {
+  s = file("{top()}/{name}").content() ?? "";
+  assert(s != "", "{name} was read");
+  s
+}
+
+fn last_of(s: text, cut: character) -> text {
+  parts = s.split(cut);
+  parts[parts.len() - 1] ?? ""
+}
+
+fn trimmed(line: text) -> text { line.trim() }
+
+fn word_part(c: character?) -> boolean { c != null && (c!.is_alphanumeric() || c == '_') }
+
+// The files of `dir` whose name ends with `end`, by name.
+fn named(dir: text, end: text) -> vector<text> {
+  out: vector<text> = [];
+  for f in file("{top()}/{dir}").files() {
+    at = f.path.replace("\\", "/");
+    if at.ends_with(end) && last_of(at, '/') != end { out += [last_of(at, '/')]; }
+  }
+  sort(out);
+  assert(out.len() > 0, "{dir} holds files ending with {end}");
+  out
+}
+
+struct Built { target: text, os: text }
+
+// The machine and the runner of each row of a workflow's table, whichever of the two a row names first.
+fn rows(yaml: text) -> vector<Built> {
+  out: vector<Built> = [];
+  target = "";
+  os = "";
+  for line in yaml.split('\n') {
+    t = trimmed(line);
+    if t.starts_with("- ") {
+      target = "";
+      os = "";
+      t = trimmed(t[2..]);
+    }
+    if t.starts_with("target:") { target = trimmed(t[7..]); }
+    if t.starts_with("os:") { os = trimmed(t[3..]); }
+    if target != "" && os != "" {
+      out += [Built { target: target, os: os }];
+      target = "";
+      os = "";
+    }
+  }
+  out
+}
+
+fn processor(os: text) -> text {
+  if os == "macos-13" || os.starts_with("ubuntu") || os.starts_with("windows") { return "x86_64"; }
+  if os == "macos-14" || os == "macos-15" || os == "macos-latest" { return "aarch64"; }
+  assert(false, "runner `{os}`: add its processor to `processor`");
+  ""
+}
+
+// A machine a release is made for can be installed on, is known to `self-update`, and is built a second time from
+// the source, on the same kind of machine: a rebuild on another processor is a different build.
+fn test_a_release_is_installed_and_rebuilt_for_every_machine_it_is_made_for() {
+  released = rows(read(".github/workflows/release.yml"));
+  rebuilt = rows(read(".github/workflows/repro-build.yml"));
+  installer = read("scripts/install.sh");
+  assert(released.len() >= 3, "{released}");
+  for r in released {
+    again = [for x in rebuilt if x.target == r.target { x.os }];
+    assert(again.len() == 1, "`{r.target}` is published, and rebuilt {again.len()} times");
+    assert(processor(again[0]!) == processor(r.os), "`{r.target}` is built on {r.os} and rebuilt on {again[0]!}");
+    assert(r.target.starts_with(processor(r.os)), "`{r.target}` is built on {r.os}");
+    // The installer sends a Windows user to the page of the release.
+    if !r.target.contains("windows") {
+      dash = r.target.find("-") ?? 0;
+      assert(installer.contains(r.target[..dash]) && installer.contains(r.target[dash..]), "install.sh cannot name `{r.target}`");
+    }
+  }
+  for machine in ["-apple-darwin", "-unknown-linux-gnu", "-pc-windows-msvc"] {
+    if installer.contains(machine) {
+      assert(any(released, |r| { r.target.ends_with(machine) }), "install.sh names a `{machine}` nobody publishes");
+    }
+  }
+}
+
+// `a-word-with-dashes`, as the code of a diagnostic is.
+fn is_code(s: text) -> boolean {
+  if s.len() < 5 || !s.contains("-") || s.starts_with("-") || s.ends_with("-") { return false; }
+  for c in s {
+    if c != '-' && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') { return false; }
+  }
+  true
+}
+
+// The codes `s` hands to one of the functions that report: the first text on the line of the call or on one of
+// the four after it that is written as a code.
+fn codes_of(s: text, found: hash<Code[name]>, at: text) {
+  lines = s.split('\n');
+  for i in 0..lines.len() {
+    line = trimmed(lines[i]!);
+    if line.starts_with("//") || !(line.contains("diag_") || line.contains("_coded(") || line.contains("warn_at(")) { continue; }
+    if line.contains("fn ") && line.contains("code: text") { continue; }
+    told = false;
+    for k in i..(i + 5) {
+      if told || k >= lines.len() { break; }
+      parts = lines[k]!.split('"');
+      for p in parts {
+        if !told && p#index % 2 == 1 && is_code(p) {
+          if found[p] == null { found += [Code { name: p, at: "{at}:{k + 1}" }]; }
+          told = true;
+        }
+      }
+      if lines[k]!.contains(");") { break; }
+    }
+  }
+}
+struct Code { name: text, at: text }
+
+// The codes that have a row in the index: `| `code` | warning | …`.
+fn indexed(index: text) -> hash<Code[name]> {
+  out: hash<Code[name]> = [];
+  for line in index.split('\n') {
+    if line.starts_with("| `") {
+      parts = line.split('`');
+      if parts.len() > 1 && is_code(parts[1]!) { out += [Code { name: parts[1]!, at: line }]; }
+    }
+  }
+  out
+}
+
+fn test_every_code_a_diagnostic_carries_is_in_the_index() {
+  found: hash<Code[name]> = [];
+  codes_of("  diag_warn(e,\n    \"made-up-code\", at, \"x-y\");\n", found, "sample");
+  assert(found.len() == 1 && found["made-up-code"] != null, "the scan reads a call: {found}");
+  found = [];
+  for dir in ["selfhost/src", "lib/loft_syntax/src", "lib/loft_ir/src"] {
+    for f in named(dir, ".loft") { codes_of(read("{dir}/{f}"), found, "{dir}/{f}"); }
+  }
+  index = indexed(read("doc/claude/DIAGNOSTICS.md"));
+  assert(found.len() > 40 && index.len() > 40, "{found.len()} codes told and {index.len()} in the index");
+  without = [for c in found if index[c.name] == null { "{c.name} ({c.at})" }];
+  assert(without.len() == 0, "no row in doc/claude/DIAGNOSTICS.md: {without}");
+}
+
+// What `line` hands to a macro named `LOFT_PUB_…` holds a call of its own.
+fn publishes_a_call(line: text) -> boolean {
+  from = line.find("LOFT_PUB_") ?? return false;
+  given = line[from..];
+  open = given.find("(") ?? return false;
+  depth = 1;
+  before = ' ';
+  for c in given[open + 1..] {
+    if c == '(' {
+      if word_part(before) { return true; }
+      depth += 1;
+    }
+    if c == ')' { depth -= 1; }
+    if depth == 0 { return false; }
+    before = c;
+  }
+  false
+}
+
+// `(C-Publish)`, loft#3212 — the lock of what threads share is held while the value handed over is worked out,
+// where the C compiler has no atomics: a call there may want that lock, and the thread waits for itself.
+fn test_the_c_works_out_a_published_value_before_the_lock() {
+  assert(publishes_a_call("LOFT_PUB_SET(a, b(c));") && !publishes_a_call("LOFT_PUB_SET(a, (long) c); f(d);"), "the scan reads a call");
+  bad: vector<text> = [];
+  for f in named("src/c", ".h") {
+    for line in read("src/c/{f}").split('\n') {
+      t = trimmed(line);
+      if !(t.starts_with("/*") || t.starts_with("*") || t.starts_with("//") || t.starts_with("#define")) && publishes_a_call(t) {
+        bad += ["{f}:{line#index + 1}: {t}"];
+      }
+    }
+  }
+  assert(bad.len() == 0, "take the value first, then publish it: {bad}");
+}
+
+// `x.known` or `x->known`, the type a store's root has, as its bytes say it.
+fn reaches_a_type(line: text) -> boolean {
+  rest = line;
+  #decreases rest.len()
+  while true {
+    at = rest.find("known") ?? return false;
+    after = rest[at + 5..];
+    if (rest[..at].ends_with(".") || rest[..at].ends_with("->")) && !word_part(after[0]) { return true; }
+    rest = after;
+  }
+  false
+}
+
+// @PLN206 — the runtime reads and writes that type through `LOFT_KNOWN` and `LOFT_SET_KNOWN`, which a library's
+// unit translates to the numbers of the program it is in; one that means the bytes says `LOFT_RAW_KNOWN`.
+fn test_the_c_reaches_a_stores_type_through_its_translation() {
+  assert(reaches_a_type("s->known = tp;") && reaches_a_type("if (a.known_to || a.known) x();"), "the scan reads one");
+  assert(!reaches_a_type("known = s->known_to;"), "another name");
+  bad: vector<text> = [];
+  for f in named("src/c", ".h") {
+    for line in read("src/c/{f}").split('\n') {
+      t = trimmed(line);
+      own = t.starts_with("#define LOFT_KNOWN") || t.starts_with("#define LOFT_SET_KNOWN");
+      if !(own || t.starts_with("/*") || t.starts_with("*") || t.contains("LOFT_RAW_KNOWN")) && reaches_a_type(t) {
+        bad += ["{f}:{line#index + 1}: {t}"];
+      }
+    }
+  }
+  assert(bad.len() == 0, "LOFT_KNOWN / LOFT_SET_KNOWN, or say LOFT_RAW_KNOWN: {bad}");
+}
+
+// `(R-TableHandle)` — a handle keeps what a table's header says, so the header has one writer: it gives the store
+// a new generation, and the handles read again.
+fn test_the_header_of_a_table_has_one_writer() {
+  bad: vector<text> = [];
+  writes = 0;
+  for f in named("src/c", ".h") {
+    inside = "";
+    for line in read("src/c/{f}").split('\n') {
+      if (line.starts_with("static ") || line.starts_with("LOFT_")) && line.contains("(") {
+        head = trimmed(line[..line.find("(") ?? 0]);
+        inside = last_of(head, ' ');
+      }
+      at = line.find("loft_set_u32(") ?? continue;
+      given = line[at..].split(',');
+      writes += 1;
+      if given.len() > 3 {
+        field = trimmed(given[3]!);
+        if field.starts_with("LOFT_H_STRIDE_FLD") || field.starts_with("LOFT_H_SEED_FLD") || field.starts_with("LOFT_AR_DIR_FLD") {
+          if !inside.ends_with("loft_h_set_header") { bad += ["{f}:{line#index + 1}: {trimmed(line)} in {inside}"]; }
+        }
+      }
+    }
+  }
+  assert(writes > 50, "the scan reads {writes} writes");
+  assert(bad.len() == 0, "write it with loft_h_set_header: {bad}");
+}
+
+// The switches the writer of C sets in the text of a unit.
+fn set_in_text() -> hash<Code[name]> {
+  out: hash<Code[name]> = [];
+  for dir in ["selfhost/src", "lib/loft_cgen/src"] {
+    for f in named(dir, ".loft") {
+      parts = split_text(read("{dir}/{f}"), "#define ");
+      for p in parts {
+        if p#index > 0 {
+          name = "";
+          for c in p {
+            if !word_part(c) { break; }
+            name += "{c}";
+          }
+          if name.starts_with("LOFT_") && out[name] == null { out += [Code { name: name, at: f }]; }
+        }
+      }
+    }
+  }
+  out
+}
+
+// @PLN249 — the units of one program are written apart and joined, so a field of the context that is there under
+// a switch one unit sets for itself moves every field after it in that unit alone.  The depth of the calls and a
+// hosted library are set alike in every unit of a program.
+fn test_no_field_of_the_context_hangs_on_a_switch_of_one_unit() {
+  switches = set_in_text();
+  assert(switches["LOFT_FFI"] != null, "the scan reads the writer's switches: {switches.len()}");
+  header = read("src/c/loft_cx.h");
+  from = header.find("\nstruct loft_cx {{\n") ?? -1;
+  assert(from > 0, "struct loft_cx");
+  body = header[from..];
+  body = body[..body.find("\n}};\n") ?? 0];
+  bad: vector<text> = [];
+  tests = 0;
+  for line in body.split('\n') {
+    if line.starts_with("#if") || line.starts_with("#elif") {
+      tests += 1;
+      word = "";
+      for c in "{line} " {
+        if word_part(c) { word += "{c}"; } else {
+          if switches[word] != null && word != "LOFT_MAX_CALL_DEPTH" && word != "LOFT_HOSTED" { bad += ["{word}: {line}"]; }
+          word = "";
+        }
+      }
+    }
+  }
+  assert(tests > 3, "the scan reads the context's own tests");
+  assert(bad.len() == 0, "fields of the context under a switch of one unit: {bad}");
+}
+
+// A function at the start of a line: whether it takes something, whether it is there to be refused, and how many
+// lines of it assert.  Its body ends at the next line that is `}` alone.
+struct Made { name: text, line: integer, takes: boolean, refused: boolean, asserts: integer }
+
+fn functions(lines: const vector<text>) -> vector<Made> {
+  out: vector<Made> = [];
+  refused = false;
+  open = false;
+  for i in 0..lines.len() {
+    line = lines[i]!;
+    code = !trimmed(line).starts_with("//");
+    if line.starts_with("fn ") {
+      paren = line.find("(") ?? line.len();
+      out += [Made { name: trimmed(line[3..paren]), line: i + 1, takes: !line[paren..].starts_with("()"), refused: refused, asserts: 0 }];
+      refused = false;
+      open = true;
+    }
+    if open && code && line.contains("assert(") { out[out.len() - 1].asserts += 1; }
+    if open {
+      brace = line.find("{{") ?? -1;
+      if line == "}}" || (line.starts_with("fn ") && brace >= 0 && line[brace..].contains("}}")) { open = false; }
+    } else if !code {
+      if line.contains("@EXPECT_ERROR:") { refused = true; }
+    } else if trimmed(line) != "" { refused = false; }
+  }
+  out
+}
+
+// What a file claims and never checks: with a `main` the runner runs that alone, so what `main` does not call
+// asserts nothing, and nothing runs at all in a file whose `main` is refused.
+fn unchecked(name: text, s: text) -> vector<text> {
+  out: vector<text> = [];
+  lines = s.split('\n');
+  all = functions(lines);
+  if !any(all, |f| { f.name == "main" }) { return out; }
+  refusal = any(lines, |l| { trimmed(l).starts_with("//") && l.contains("@EXPECT_ERROR:") });
+  for f in all {
+    if f.asserts == 0 || f.refused { continue; }
+    if refusal {
+      out += ["{name}:{f.line} {f.name}: {f.asserts} in a file that is refused"];
+    } else if f.name != "main" && !f.takes {
+      called = false;
+      for l in lines {
+        if l#index + 1 != f.line && l.contains("{f.name}(") && !trimmed(l).starts_with("//") { called = true; }
+      }
+      if !called { out += ["{name}:{f.line} {f.name}: {f.asserts}, and `main` does not call it"]; }
+    }
+  }
+  out
+}
+
+fn test_what_a_test_program_asserts_is_run() {
+  helper = "fn a() {{\n  assert(true, \"x\");\n}}\nfn main() {{ }}\n";
+  assert(unchecked("s", helper).len() == 1 && unchecked("s", helper.replace("{{ }}", "{{ a(); }}")).len() == 0, "the scan sees who is called");
+  assert(unchecked("s", "// @EXPECT_ERROR: x\nstruct S {{ a: integer }}\n{helper.replace("{{ }}", "{{ a(); }}")}").len() == 1, "and a file that is refused");
+  bad: vector<text> = [];
+  for dir in ["tests/scripts", "tests/docs"] {
+    for f in named(dir, ".loft") { bad += unchecked("{dir}/{f}", read("{dir}/{f}")); }
+  }
+  assert(bad.len() == 0, "drop the `main`, so that each function is run, or call them from it: {bad}");
+}

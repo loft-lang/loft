@@ -3203,7 +3203,14 @@ impl Parser {
         } else {
             self.data.source_nr(source, name)
         };
-        if d_nr == u32::MAX && source == u16::MAX && self.lexer.peek_token("{") {
+        // (A qualified value, `Colour.Green`, names its type as a construction does.)
+        let names_a_type = self.lexer.peek_token("{")
+            || (name.starts_with(char::is_uppercase)
+                && (self.lexer.peek_token(".") || self.lexer.peek_token("::"))
+                && !self
+                    .vars
+                    .name_exists(crate::variables::VarName::written(name)));
+        if d_nr == u32::MAX && source == u16::MAX && names_a_type {
             d_nr = self.importer_type(name);
         }
         // @PLN22 Phase 1 — a qualified `Enum::Variant` resolves WITHIN the

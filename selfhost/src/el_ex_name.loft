@@ -1525,6 +1525,10 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         el::diag_error(e, e.at, "unknown variant {el::def(e, qen).name}::{member}{if near != "" { " — did you mean '{near}'?" } else { "" }}");
         return ex(ir::NdNull, el::def(e, qen).returned[0] ?? ir::TyNever);
       }
+      if !e.first_pass && (qen < 0 || el::def(e, qen).def_type == el::DT_UNKNOWN) {
+        el::diag_error(e, e.at, "Unknown variable '{name}'");
+        return ex(ir::NdNull, ir::TyNever);
+      }
       if !e.first_pass { el::refuse(e, "a qualified name"); }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

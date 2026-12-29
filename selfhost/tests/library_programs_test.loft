@@ -108,3 +108,30 @@ fn test_a_library_runs_its_own_tests() {
     }
   }
 }
+
+// Programs over two or more libraries (`tests/multilib`): a type two of them declare, a type a module names
+// that only its entry file declares, the order of `use`, and a value of a library that ends with its scope.
+// Each holds its own assertions, so what is left to say is the exit code and the line it prints.
+// @falsified-at: 73fd3a8f4 — loft in loft refused `fwd801_body` with `Unknown variable 'F801Colour'`.
+fn test_a_program_over_several_libraries_runs() {
+  if !exists("/bin/sh") { return; }
+  here = "{programs()}/..";
+  wrong = "";
+  for (name, said) in [
+    ("drop_scope_hook", "drop scope hook ok"),
+    ("fwd3458_enum_in_an_expression", ""),
+    ("fwd797_layout", ""),
+    ("fwd801_body", ""),
+    ("mfdep_use_order", ""),
+    ("p379_lib_namespace", "ok: hex_world::Chunk and moros_map::Chunk are distinct"),
+    ("quote3463_hides_no_library", ""),
+    ("r675_cross_lib_return", "")
+  ] {
+    for how in ["--interpret", "--native"] {
+      c: process::Command = "{process::path(beside())} {process::flag("--no-warnings")} {process::flag(how)} {process::flag("--lib")} {process::path("{here}/fixtures/libs")} {process::path("{here}/multilib/{name}.loft")}";
+      r = c.run(timeout: 120000);
+      if r.code != 0 || r.stdout.trim() != said { wrong += "{name} {how}: exit {r.code}\n{r.stdout}{r.stderr}\n"; }
+    }
+  }
+  assert(wrong == "", wrong);
+}

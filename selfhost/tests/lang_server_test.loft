@@ -452,13 +452,16 @@ fn test_a_new_name_for_what_is_local() {
   one = "fn a() {{\n  x = 1\n  x = x + 1\n}}\nfn b() {{\n  x = 9\n}}\n";
   two = "struct Q {{ w: integer }}\nfn f(w: integer, q: Q) -> integer {{\n  return w + q.w\n}}\n";
   three = "struct P {{ x: integer }}\nfn h(p: P) {{\n  x = 5;\n  print(\"{{p.x}} {{x}}\");\n}}\n";
-  t = talk(["one.loft|{one}", "two.loft|{two}", "three.loft|{three}"]);
+  four = "fn g() {{\n  total = 0;\n  for i in 0..3 {{\n    total = total + i;\n  }}\n}}\nfn k(i: integer) {{ println(\"{{i}}\"); }}\n";
+  t = talk(["one.loft|{one}", "two.loft|{two}", "three.loft|{three}", "four.loft|{four}"]);
   opens(t, "{t.at}/one.loft", one);
   own = asks_at(t, "rename", "{t.at}/one.loft", 1, 2, ",\"newName\":\"total\"");
   opens(t, "{t.at}/two.loft", two);
   handed = asks_at(t, "rename", "{t.at}/two.loft", 2, 9, ",\"newName\":\"width\"");
   opens(t, "{t.at}/three.loft", three);
   beside = asks_at(t, "rename", "{t.at}/three.loft", 2, 2, ",\"newName\":\"y\"");
+  opens(t, "{t.at}/four.loft", four);
+  counted = asks_at(t, "rename", "{t.at}/four.loft", 3, 20, ",\"newName\":\"step\"");
   h = heard(t);
   got = edits(result(h, own));
   got.sort();
@@ -468,6 +471,9 @@ fn test_a_new_name_for_what_is_local() {
   assert(got == ["two.loft 1:5 width", "two.loft 2:9 width"], "{got}");
   got = edits(result(h, beside));
   assert(len(got) == 2 && got.contains("three.loft 2:2 y"), "{got}");
+  got = edits(result(h, counted));
+  got.sort();
+  assert(got == ["four.loft 2:6 step", "four.loft 3:20 step"], "{got}");
 }
 
 // ── The text itself ──

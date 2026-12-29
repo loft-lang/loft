@@ -1845,3 +1845,134 @@ parallel_rebase.rs	adopt_worker_excess_no_excess_returns_empty_map	leaves: The c
 parallel_rebase.rs	adopt_worker_excess_single_excess_store	leaves: The copying of a worker's stores in the Rust interpreter, by maps of its own; the rows a worker answers are held by loft-suite/rules/concurrency (C-Adopt, C-Det) on both backends.
 parallel_rebase.rs	adopt_worker_excess_multi_store	leaves: The copying of a worker's stores in the Rust interpreter, by maps of its own; the rows a worker answers are held by loft-suite/rules/concurrency (C-Adopt, C-Det) on both backends.
 parallel_rebase.rs	walk_record_visited_breaks_cycle	leaves: The copying of a worker's stores in the Rust interpreter, by maps of its own; the rows a worker answers are held by loft-suite/rules/concurrency (C-Adopt, C-Det) on both backends.
+btree.rs	small_domains_validated_after_every_operation	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	growing_to_thousands_with_splits_and_merges	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	a_hundred_thousand_records	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	sequential_inserts_both_ways	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	hand_computed_integer_index	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	a_walk_by_record_survives_changes_around_it	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+data_structures.rs	record	closed: tests/scripts/pln114-layout-widths.loft
+data_structures.rs	p54u_leaf_mismatch_reports_field_position	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+data_structures.rs	hash_growth_frees_the_table_it_replaces	closed: src/c/tests/tables.c::a_hash_that_grew_gives_back_the_table_it_left
+own_format_alignment.rs	db_baseline_unquoted_keys_bare_enum	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_text_escapes	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_float_whole_number	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_struct_type_tag	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_unknown_enum_degrades_to_null	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_qualified_enum	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	show_loft_round_trips_struct	leaves: `show_loft` has one reader, the prompt of the Rust, which writes a value back as source; the port keeps the session itself (selfhost/tests/repl_test.loft)
+doc_hygiene.rs	installer_and_self_update_agree_on_the_published_triples	closed: selfhost/tests/repository_test.loft::test_a_release_is_installed_and_rebuilt_for_every_machine_it_is_made_for
+doc_hygiene.rs	repro_matrix_covers_every_published_triple	closed: selfhost/tests/repository_test.loft::test_a_release_is_installed_and_rebuilt_for_every_machine_it_is_made_for
+doc_hygiene.rs	ir_schema_gen_matches_its_loft_source	leaves: `src/ir_schema_gen.rs` is generated for the Rust; the port reads `selfhost/src/ir.loft` itself
+doc_hygiene.rs	every_ignore_reason_says_how_it_runs	leaves: it reads the `#[ignore]` lines of Rust tests
+e1_code_set.rs	source_declared_codes_match_the_pinned_set	closed: selfhost/tests/repository_test.loft::test_every_code_a_diagnostic_carries_is_in_the_index
+e1_code_set.rs	every_pinned_code_is_documented	closed: selfhost/tests/repository_test.loft::test_every_code_a_diagnostic_carries_is_in_the_index
+hosted_unit.rs	the_c_runtime_reaches_a_stores_type_only_through_its_translation	closed: selfhost/tests/repository_test.loft::test_the_c_reaches_a_stores_type_through_its_translation
+hosted_unit.rs	a_published_value_is_worked_out_before_the_lock	closed: selfhost/tests/repository_test.loft::test_the_c_works_out_a_published_value_before_the_lock
+hosted_unit.rs	the_lock_byte_names_the_same_kinds_in_the_interpreter_and_the_c	leaves: it holds two spellings of one byte together, and the Rust one goes
+table_handle.rs	only_the_header_writer_writes_a_table_header	closed: selfhost/tests/repository_test.loft::test_the_header_of_a_table_has_one_writer
+per_file_build.rs	no_field_of_the_context_hangs_on_a_switch_a_unit_sets_in_its_text	closed: selfhost/tests/repository_test.loft::test_no_field_of_the_context_hangs_on_a_switch_of_one_unit
+wrap.rs	a_refusal_file_carries_no_runtime_assertions	closed: selfhost/tests/repository_test.loft::test_what_a_test_program_asserts_is_run
+wrap.rs	every_assertion_is_reachable_from_the_entry_point	closed: selfhost/tests/repository_test.loft::test_what_a_test_program_asserts_is_run
+wrap.rs	field_iteration	closed: tests/scripts/45-field-iter.loft
+wrap.rs	nested_match	closed: tests/scripts/44-nested-match.loft
+wrap.rs	aggregates	closed: tests/scripts/43-aggregates.loft
+wrap.rs	file_result	closed: tests/scripts/42-file-result.loft
+wrap.rs	generics	closed: tests/scripts/48-generics.loft
+wrap.rs	init_fields	closed: tests/scripts/49-init-fields.loft
+wrap.rs	caveats	closed: tests/scripts/46-caveats.loft
+wrap.rs	dir	closed: tests/docs/*.loft (each file is run)
+wrap.rs	p369_silent_runtime_fault_fails_harness	closed: selfhost/tests/test_report_test.loft
+heap_free_discipline.rs	lifo_order_is_not_a_fault	closed: src/c/tests/store.c::an_older_store_is_freed_before_a_newer_one
+store_exhaustion.rs	slot_exhaustion_is_loud	closed: src/c/tests/store.c::a_full_table_of_stores_stops_the_run
+store_exhaustion.rs	exhaustion_without_reuse_names_the_mode	closed: src/c/tests/strict.c::a_table_the_check_filled_says_so
+store_content_eq.rs	eq_content_scalars_and_text	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
+store_content_eq.rs	eq_content_nested_struct_and_vectors	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
+store_content_eq.rs	eq_content_keyed_collections_compare_by_content_not_insertion	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
+store_content_eq.rs	eq_content_enum_compares_variant_then_fields	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
+leak.rs	dclo2_stored_short_lambda_map_no_crash	closed: tests/scripts/a-short-lambda-stored-first-is-refused-where-its-type-is-asked.loft
+parser_statement.rs	trailing_operator_needs_more	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
+parser_statement.rs	unterminated_string_needs_more	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
+parser_statement.rs	line_comment_does_not_confuse_brackets	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
+parser_statement.rs	what_holds_no_code_keeps_no_statement_open	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
+resolution_index.rs	s4_loop_binder_takes_the_precise_path	closed: selfhost/tests/lang_server_test.loft::test_a_new_name_for_what_is_local
+crash_report_naming.rs	the_report_names_the_opcode_and_states_a_missing_source_span	closed: selfhost/tests/crash_report_test.loft
+pln14_matrix.rs	cross_binding_is_a_copy_not_an_alias	closed: tests/scripts/95-alias-copy.loft
+pln14_matrix.rs	materialize_of_null_is_null	leaves: how the prompt of the Rust keeps a value between two inputs; the port keeps the session (selfhost/tests/repl_test.loft)
+pln14_matrix.rs	a_nested_struct_builds_in_its_hosts_store	leaves: how the prompt of the Rust keeps a value between two inputs; the port keeps the session (selfhost/tests/repl_test.loft)
+pln14_matrix.rs	calibration_guard_catches_an_unreadable_root	leaves: how the prompt of the Rust keeps a value between two inputs; the port keeps the session (selfhost/tests/repl_test.loft)
+layout_alignment.rs	the_layouts_are_the_hand_computed_ones	closed: tests/scripts/pln114-layout-widths.loft and a-store-is-laid-out-as-the-golden-says.loft
+layout_alignment.rs	every_field_and_every_stride_is_aligned	closed: tests/scripts/pln114-layout-widths.loft and a-store-is-laid-out-as-the-golden-says.loft
+layout_alignment.rs	the_storage_view_of_a_tuple_is_its_record_layout	leaves: the Rust keeps a second computation of a tuple beside its record; the port has the record alone
+pln114_layout_oracle.rs	tuple_layout_oracle	closed: loft-suite rules/layout/L-Tuple/a-stored-tuple-is-a-record-packed-like-a-struct-keeping-its-written-positions.loft
+issues/references.rs	pln114_alignment_tables_agree	leaves: it holds two tables of the Rust together
+expressions.rs	tuple_element_offsets	leaves: the places of a tuple on the stack of the Rust interpreter
+expressions.rs	tuple_owned_elements	leaves: the places of a tuple on the stack of the Rust interpreter
+layout_descriptor.rs	descriptor_render_reproduces_layout_dump	closed: tests/scripts/a-store-is-laid-out-as-the-golden-says.loft
+layout_descriptor.rs	the_corpus_dump_reads_back_into_its_description	closed: tests/scripts/a-store-is-laid-out-as-the-golden-says.loft
+layout_descriptor.rs	a_moved_field_is_seen_by_the_comparison	closed: tests/scripts/a-store-is-laid-out-as-the-golden-says.loft
+issues/fields_and_lambdas.rs	op_layout_rs_up_to_date	leaves: it holds a generated Rust file to its generator
+issues/fields_and_lambdas.rs	regen_fill_rs	leaves: it holds a generated Rust file to its generator
+issues/fields_and_lambdas.rs	native_rs_functions_up_to_date	leaves: it holds a generated Rust file to its generator
+issues/runtime_basics.rs	every_operator_is_numbered_in_its_priority_band	leaves: the numbering of the opcodes of the Rust interpreter; the port numbers in the order of `default/`
+ir_schema_roundtrip.rs	stdlib_values_round_trip	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
+ir_schema_roundtrip.rs	stdlib_load_compares_equal_to_fresh	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
+ir_schema_roundtrip.rs	every_number_a_header_holds_says_what_it_numbers	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
+stdlib_target_availability.rs	stdlib_rust_templates_resolve_on_wasm	leaves: the `#rust` templates of the standard library, which only the Rust writer reads
+native_loader.rs	every_declaration_of_a_rust_native_part_is_refused	leaves: a library with a Rust part, which nothing reads any more
+native_abi_contract.rs	native_declarations_and_exports_agree	leaves: the exports of Rust crates of the fixtures
+native.rs	pool_tests_declare_their_lanes_to_nextest	leaves: the settings of the Rust test runner
+par_contexts.rs	no_state_is_a_thread_local	closed: scripts/source_rules.py (thread storage)
+threading.rs	purity_annotations_parsed_from_stdlib	leaves: a field of the Rust parser, read back
+plan25_e2_layout.rs	nullable_some_carries_a_dense_row_payload	leaves: a switch of the Rust for a layout that was tried (`LOFT_E2_SYNTH`)
+json_corpus.rs	corpus_matches_golden	closed: tests/scripts/what-json-parse-reads-is-the-value-and-its-kind.loft (the six in loft's own form: a-value-is-read-in-the-form-loft-writes-it.loft)
+parse_str.rs	parse_str_survives_a_use_clause	leaves: a door of the Rust parser that only its tests use
+doc_hygiene.rs	no_tracked_file_carries_conflict_markers	closed: selfhost/tests/documents_test.loft::test_no_file_holds_what_a_merge_left_or_a_byte_grep_stops_at
+doc_hygiene.rs	no_source_file_is_invisible_to_grep	closed: selfhost/tests/documents_test.loft::test_no_file_holds_what_a_merge_left_or_a_byte_grep_stops_at
+doc_hygiene.rs	every_doc_page_asserts_something	closed: selfhost/tests/documents_test.loft::test_a_page_that_is_run_asserts_something
+doc_hygiene.rs	lib_fixtures_have_loft_toml	closed: selfhost/tests/documents_test.loft::test_a_fixture_library_is_whole
+doc_hygiene.rs	mock_registry_fixtures_are_valid	closed: selfhost/tests/documents_test.loft::test_a_fixture_library_is_whole
+doc_hygiene.rs	readme_brick_buster_line_count_is_current	closed: selfhost/tests/documents_test.loft::test_the_readme_counts_the_lines_of_the_game
+doc_hygiene.rs	brick_buster_pack_step_matches_its_manifest	closed: selfhost/tests/documents_test.loft::test_the_game_is_packed_the_same_way_by_both_that_pack_it
+doc_hygiene.rs	a_consumer_checkout_keeps_no_token	closed: selfhost/tests/documents_test.loft::test_a_checkout_of_other_code_keeps_no_token
+doc_hygiene.rs	linux_bundle_image_is_one_image	closed: selfhost/tests/documents_test.loft::test_the_linux_release_is_built_in_one_image
+doc_hygiene.rs	inconsistencies_resolved_inc_not_also_listed_as_open	closed: selfhost/tests/documents_test.loft::test_a_settled_inconsistency_is_in_one_table
+doc_hygiene.rs	inconsistencies_status_blocks_listed_as_resolved	closed: selfhost/tests/documents_test.loft::test_a_settled_inconsistency_is_in_one_table
+doc_hygiene.rs	problems_quickref_matches_longform_status	closed: selfhost/tests/documents_test.loft::test_the_index_of_open_faults_holds_those_that_are_open
+doc_hygiene.rs	problems_open_index_matches_quickref	closed: selfhost/tests/documents_test.loft::test_the_index_of_open_faults_holds_those_that_are_open
+doc_hygiene.rs	problems_fast_index_stays_clean	closed: selfhost/tests/documents_test.loft::test_the_index_of_open_faults_holds_those_that_are_open
+doc_hygiene.rs	quality_open_table_has_no_crossed_out_rows	closed: selfhost/tests/documents_test.loft::test_a_struck_entry_says_when_it_was_done
+doc_hygiene.rs	quality_struck_tier2_items_have_landing_date	closed: selfhost/tests/documents_test.loft::test_a_struck_entry_says_when_it_was_done
+doc_hygiene.rs	caveats_longform_done_matches_verification_log	closed: selfhost/tests/documents_test.loft::test_a_struck_entry_says_when_it_was_done
+doc_hygiene.rs	planning_and_problems_link_to_design_decisions	closed: selfhost/tests/documents_test.loft::test_the_register_of_what_is_declined_is_named_where_one_adds
+doc_hygiene.rs	a_called_workflow_asks_for_no_more_than_its_caller_grants	closed: selfhost/tests/documents_test.loft::test_a_called_workflow_asks_for_no_more_than_it_is_given
+doc_hygiene.rs	every_rule_citation_resolves	closed: selfhost/tests/scripts_test.loft::test_every_citation_names_a_rule_that_is_there
+doc_hygiene.rs	register_entries_name_their_tracking_issue	closed: selfhost/tests/scripts_test.loft::test_every_citation_names_a_rule_that_is_there
+doc_hygiene.rs	every_markdown_link_resolves	closed: selfhost/tests/scripts_test.loft::test_every_link_between_documents_resolves
+doc_hygiene.rs	the_link_check_answers_its_known_cases	closed: selfhost/tests/scripts_test.loft::test_every_link_between_documents_resolves
+doc_hygiene.rs	every_lexeme_has_an_operand_slot_or_a_reason	closed: selfhost/tests/scripts_test.loft::test_every_form_of_expression_has_its_slot
+doc_hygiene.rs	the_falsify_scorer_reads_its_channels_on_this_platform	closed: selfhost/tests/scripts_test.loft::test_the_judge_of_a_guard_reads_each_channel
+doc_hygiene.rs	the_outlier_report_reproduces_the_hand_count	closed: selfhost/tests/scripts_test.loft::test_the_report_of_outliers_counts_as_a_hand_did
+doc_hygiene.rs	every_new_guard_records_its_control	closed: selfhost/tests/scripts_test.loft::test_every_guard_says_what_turned_it_red
+sweep_ignored.rs	the_ignored_sweep_removes_only_what_its_rules_allow	closed: selfhost/tests/scripts_test.loft::test_a_sweep_removes_what_its_rules_allow
+sweep_ignored.rs	the_target_sweep_removes_superseded_and_idle_units_safely	closed: selfhost/tests/scripts_test.loft::test_a_sweep_removes_what_its_rules_allow
+user_docs.rs	every_program_a_user_reads_runs_clean	closed: selfhost/tests/scripts_test.loft::test_every_program_a_user_reads_runs_clean
+doc_hygiene.rs	ci_target_runs_no_default_features_clippy	leaves: it holds the gates of `cargo`, which go with the Rust
+doc_hygiene.rs	the_release_binary_crate_is_one_codegen_unit	leaves: it holds the gates of `cargo`, which go with the Rust
+doc_hygiene.rs	ignored_tests_baseline_is_current	leaves: it reads the tests written in Rust: their `#[ignore]`
+doc_hygiene.rs	no_orphan_test_attributes_in_tests_issues_rs	leaves: it reads the tests written in Rust: their attributes
+doc_hygiene.rs	p122_long_running_struct_loop_is_cfg_attr_ignored_in_debug_only	leaves: it reads the tests written in Rust: one attribute of one test
+doc_hygiene.rs	every_server_test_owns_its_port_base	leaves: it reads the tests written in Rust: the ports they hand out
+doc_hygiene.rs	every_test_binary_matches_a_subject	leaves: it reads the tests written in Rust: which of them a change asks for
+doc_hygiene.rs	every_subject_claims_the_paths_it_names	leaves: it reads the tests written in Rust: which of them a change asks for
+doc_hygiene.rs	both_corpus_halves_pick_entry_points_through_one_predicate	leaves: it reads the tests written in Rust: that two of them choose alike; the port has one runner
+doc_hygiene.rs	p54_json_natives_registered_for_every_declaration	leaves: the table of the natives of the Rust interpreter
+doc_hygiene.rs	file_operations_gate_on_host_fs_not_the_wasm_feature	leaves: a `cfg` of the Rust
+doc_hygiene.rs	o_proxy_frees_consult_the_override	leaves: it reads the sites of the Rust that free; the port decides in lib/loft_ir/src/own.loft and its cells hold the answers
+doc_hygiene.rs	vector_shift_sites_notify_active_walks	leaves: it reads the sites of the Rust that shift a vector
+doc_hygiene.rs	quality_unspan_table_matches_the_audit	leaves: the audit counts sites in the Rust
+doc_hygiene.rs	quality_optional_table_matches_the_audit	leaves: the audit counts sites in the Rust
+doc_hygiene.rs	quality_spellings_table_matches_the_audit	leaves: the audit counts sites in the Rust
+doc_hygiene.rs	json_stdlib_has_no_stale_stub_language	leaves: phrases of a step that was taken in one sweep, looked for in the comments of `src/native.rs`
+extraction_hygiene.rs	forbidden_library_deps_absent_from_main_cargo	leaves: the crates in Cargo.toml
+extraction_hygiene.rs	library_modules_keep_their_layers	leaves: the layers of the Rust crate

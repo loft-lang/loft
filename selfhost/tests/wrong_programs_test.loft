@@ -9,7 +9,7 @@
 // @ARGS: --lib lib/process/src
 use process;
 
-struct Wrong { program: text, say: text }
+struct Wrong { program: text, say: vector<text> }
 
 // The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program.
 fn beside() -> text {
@@ -21,13 +21,13 @@ fn beside() -> text {
 }
 
 // A program is one line, `$` for each new line of it; a line that starts with `= ` is its answer, one
-// that starts with `## ` says something about the file.
+// that starts with `~ ` another that is as good, one that starts with `## ` says something about the file.
 fn cases() -> vector<Wrong> {
   all: vector<Wrong> = [];
   program = "";
   for l in file("said/wrong_programs.txt").content()!.replace("\r", "").split('\n') {
     if l == "" || l.starts_with("## ") { continue; }
-    if l.starts_with("= ") { all += [Wrong { program: program.replace("$", "\n"), say: l[2..] }]; } else { program = l; }
+    if l.starts_with("= ") { all += [Wrong { program: program.replace("$", "\n"), say: [l[2..]] }]; } else if l.starts_with("~ ") { all[len(all) - 1].say += [l[2..]]; } else { program = l; }
   }
   all
 }
@@ -45,8 +45,8 @@ fn test_every_wrong_program_is_told_its_mistake() {
     run: process::Command = "{process::path(beside())} --check --no-warnings {process::path(p)}";
     r = run.run(timeout: 60000);
     out = "{r.stdout}{r.stderr}";
-    at = out.find(c.say);
-    if r.code == 0 || at == null || !out.contains("p{c#index}.loft:") { wrong += ["{c.program}\n  wants: {c.say}\n  has ({r.code}): {out[0..400]}"]; }
+    told_it = any(c.say, |s| { out.contains(s) });
+    if r.code == 0 || !told_it || !out.contains("p{c#index}.loft:") { wrong += ["{c.program}\n  wants: {c.say[0]}\n  has ({r.code}): {out[0..400]}"]; }
   }
   gone: process::Command = "rm -rf {process::path(d)}";
   _ = gone.run();

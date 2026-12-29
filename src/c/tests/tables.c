@@ -260,6 +260,36 @@ static void a_new_inline_table_holds_no_byte_it_did_not_write(void) {
     loft_free_ref(cx, r);
 }
 
+/* A hash that grew claims what one that never grew does: the table it left behind goes back (@PLN135).  With
+ * entries in records of their own that is the holder, the table and a record per entry; with entries in the
+ * table, the holder and the table. */
+static uint32_t claims_after(int inline_table, int64_t n) {
+    static const loft_key key[] = { { 1, 0, 0 } };
+    loft_ref c = host(2);
+    loft_store_t *s = store_of(c);
+    if (inline_table) loft_set_u32(cx, s, c.rec, c.pos, loft_h_inline_create(cx, s, 16, 8, c.rec));
+    for (int64_t i = 0; i < n; i++) {
+        loft_ref e = { c.store_nr, loft_st_claim(cx, s, 2), 8, 0 };
+        loft_zero_fill(cx, s, e.rec);
+        memcpy(loft_at(cx, s, e.rec, 8), &i, 8);
+        if (inline_table) loft_set_u32(cx, s, e.rec, 4, LOFT_H_STAGE_MARK);
+        loft_h_add(cx, c, e, key, 1);
+    }
+    for (int64_t i = 0; i < n; i++) {
+        loft_kv kv = loft_kv_int(cx, i);
+        CHECK(loft_h_find(cx, c, key, &kv, 1).rec != 0, "key %d of %d is lost", (int) i, (int) n);
+    }
+    uint32_t live = s->claims.live;
+    loft_free_ref(cx, c);
+    return live;
+}
+static void a_hash_that_grew_gives_back_the_table_it_left(void) {
+    SAME(claims_after(0, 6), 2 + 6);
+    SAME(claims_after(0, 2000), 2 + 2000);
+    SAME(claims_after(1, 6), 2);
+    SAME(claims_after(1, 2000), 2);
+}
+
 /* ---- the radix tree ---- */
 
 static const loft_key axis[] = { { 1, 0, 0 } }, plane[] = { { 1, 0, 0 }, { 1, 8, 0 } }, word[] = { { 6, 0, 0 } };
@@ -490,6 +520,7 @@ int main(void) {
     RUN(a_freed_slot_is_reused_and_cleared);
     RUN(appending_a_chunk_never_moves_an_existing_slot);
     RUN(a_new_inline_table_holds_no_byte_it_did_not_write);
+    RUN(a_hash_that_grew_gives_back_the_table_it_left);
     RUN(a_thousand_inserts_keep_the_tree_well_formed);
     RUN(inserting_a_held_record_again_changes_nothing);
     RUN(a_removed_node_is_the_next_one_made);

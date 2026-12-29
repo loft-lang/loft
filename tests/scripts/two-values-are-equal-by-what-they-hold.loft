@@ -1,0 +1,111 @@
+// `(Op-Eq)` — two values are equal by what they hold: each field of a record, of every type; each element of a
+// vector in its order, one in another record too; the variant of an enum and then its fields; and a keyed
+// collection by its records, whatever the order they were put in.
+//
+// @falsified-by: with `c: 3` for `c: 2` in the second of `keyed`, all four collections differ.
+//   CHANNEL: the assertions, on both backends.
+struct Plain { i: integer, u: u8, f: float, g: single, b: boolean, c: character, t: text }
+fn plain() -> Plain { Plain { i: 1, u: 2, f: 1.5, g: 0.25f, b: true, c: 'k', t: "x" } }
+
+struct Elm { n: text, c: integer }
+struct Nest { inner: Elm, xs: vector<integer>, es: vector<Elm> }
+fn nest() -> Nest { Nest { inner: Elm { n: "a", c: 1 }, xs: [1, 2, 3], es: [Elm { n: "p", c: 1 }, Elm { n: "q", c: 2 }] } }
+
+struct ByHash { h: hash<Elm[n]> }
+struct BySorted { h: sorted<Elm[n]> }
+struct ByIndex { h: index<Elm[n]> }
+struct ByTrie { h: trie<Elm[n]> }
+
+enum Shape { Circle { r: integer }, Square { r: integer }, Dot }
+struct Holder { shape: Shape }
+enum Colour { Red, Green, Blue }
+struct Painted { n: integer, c: Colour, d: Colour? }
+
+fn every_field_of_a_record_counts() {
+  a = plain();
+  assert(a == plain() && !(a != plain()), "two made alike");
+  b = plain(); b.i = 9; assert(a != b && b != a, "a number");
+  b = plain(); b.u = 9; assert(a != b && b != a, "a byte");
+  b = plain(); b.f = 1.25; assert(a != b && b != a, "a float");
+  b = plain(); b.g = 0.5f; assert(a != b && b != a, "a single");
+  b = plain(); b.b = false; assert(a != b && b != a, "a boolean");
+  b = plain(); b.c = 'l'; assert(a != b && b != a, "a character");
+  b = plain(); b.t = "xy"; assert(a != b && b != a, "a text");
+}
+
+fn a_part_and_a_list_count_whole() {
+  a = nest();
+  assert(a == nest(), "two made alike");
+  b = nest(); b.inner.c = 9; assert(a != b && b != a, "a field of a part");
+  b = nest(); b.xs[2] = 4; assert(a != b && b != a, "an element");
+  b = nest(); b.xs = [1, 2]; assert(a != b && b != a, "a shorter list");
+  b = nest(); b.xs = [1, 2, 3, 4]; assert(a != b && b != a, "a longer list");
+  b = nest(); b.es[1].c = 9; assert(a != b && b != a, "a field of the last element");
+  b = nest(); b.xs = [3, 2, 1]; assert(a != b && b != a, "the order of a list");
+  b = nest(); b.xs = []; b.es = [];
+  c = nest(); c.xs = []; c.es = [];
+  assert(b == c && a != b, "lists that hold nothing");
+}
+
+fn a_variant_counts_and_then_its_fields() {
+  a = Holder { shape: Circle { r: 1 } };
+  assert(a == Holder { shape: Circle { r: 1 } }, "two made alike");
+  assert(a != Holder { shape: Circle { r: 2 } }, "a field of the variant");
+  assert(a != Holder { shape: Square { r: 1 } }, "another variant with the same field");
+  assert(a != Holder { shape: Dot }, "a variant without a field");
+  assert(Holder { shape: Dot } == Holder { shape: Dot }, "two without a field");
+  p = Painted { n: 1, c: Green, d: Blue };
+  assert(p == Painted { n: 1, c: Green, d: Blue }, "variants of an enum without fields");
+  assert(p != Painted { n: 1, c: Red, d: Blue } && p != Painted { n: 1, c: Green, d: null }, "another one, and none");
+}
+
+fn keyed_collections_are_equal_whatever_the_order_they_were_filled_in() {
+  a = ByHash { h: [Elm { n: "p", c: 1 }, Elm { n: "q", c: 2 }] };
+  assert(a == ByHash { h: [Elm { n: "q", c: 2 }, Elm { n: "p", c: 1 }] }, "a hash");
+  assert(a != ByHash { h: [Elm { n: "p", c: 1 }, Elm { n: "q", c: 3 }] }, "a hash, a field");
+  assert(a != ByHash { h: [Elm { n: "p", c: 1 }, Elm { n: "r", c: 2 }] }, "a hash, a key");
+  assert(a != ByHash { h: [Elm { n: "p", c: 1 }] }, "a hash, one record less");
+  b = BySorted { h: [Elm { n: "p", c: 1 }, Elm { n: "q", c: 2 }] };
+  assert(b == BySorted { h: [Elm { n: "q", c: 2 }, Elm { n: "p", c: 1 }] }, "a sorted");
+  assert(b != BySorted { h: [Elm { n: "p", c: 1 }, Elm { n: "q", c: 3 }] }, "a sorted, a field");
+  c = ByIndex { h: [Elm { n: "p", c: 1 }, Elm { n: "q", c: 2 }] };
+  assert(c == ByIndex { h: [Elm { n: "q", c: 2 }, Elm { n: "p", c: 1 }] }, "an index");
+  assert(c != ByIndex { h: [Elm { n: "p", c: 1 }, Elm { n: "r", c: 2 }] }, "an index, a key");
+  d = ByTrie { h: [Elm { n: "p", c: 1 }, Elm { n: "q", c: 2 }] };
+  assert(d == ByTrie { h: [Elm { n: "q", c: 2 }, Elm { n: "p", c: 1 }] }, "a trie");
+  assert(d != ByTrie { h: [Elm { n: "p", c: 1 }] }, "a trie, one record less");
+}
+
+// A hash that grew, and lost records on the way, holds its records in other places than one filled at once.
+fn a_hash_with_a_past_equals_one_without() {
+  a = ByHash { h: [] };
+  for i in 0..200 { a.h += [Elm { n: "k{i}", c: i }]; }
+  for i in 0..200 { if i % 4 != 0 { a.h["k{i}"] = null; } }
+  b = ByHash { h: [] };
+  for i in rev(0..50) { b.h += [Elm { n: "k{i * 4}", c: i * 4 }]; }
+  assert(a == b && b == a, "{a.h.len()} records and {b.h.len()}");
+}
+
+// Every width a number is stored in, and the absent value of each.
+struct Narrow { a: i32, b: u32, c: i16, d: u16, e: i8, f: integer limit(-5, 70000), g: i32?, h: u32?, i: u16?, j: u8? }
+fn narrow() -> Narrow { Narrow { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10 } }
+struct Around { n: Narrow, pair: (integer, text), other: Narrow? }
+
+fn a_number_counts_at_every_width() {
+  a = narrow();
+  assert(a == narrow(), "two made alike");
+  b = narrow(); b.a = 99; assert(a != b && b != a, "i32");
+  b = narrow(); b.b = 99; assert(a != b && b != a, "u32");
+  b = narrow(); b.c = 99; assert(a != b && b != a, "i16");
+  b = narrow(); b.d = 99; assert(a != b && b != a, "u16");
+  b = narrow(); b.e = 99; assert(a != b && b != a, "i8");
+  b = narrow(); b.f = 99; assert(a != b && b != a, "limit");
+  b = narrow(); b.g = null; b.h = null; b.i = null; b.j = null;
+  c = narrow(); c.g = null; c.h = null; c.i = null; c.j = null;
+  assert(b == c && a != b && b != a, "absent numbers");
+  c.h = 8; assert(b != c && c != b, "an absent number and a present one");
+  x = Around { n: narrow(), pair: (1, "a"), other: narrow() };
+  assert(x == Around { n: narrow(), pair: (1, "a"), other: narrow() }, "around, alike");
+  assert(x != Around { n: narrow(), pair: (1, "b"), other: narrow() }, "around, a pair");
+  assert(x != Around { n: narrow(), pair: (1, "a"), other: null }, "around, an absent part");
+}

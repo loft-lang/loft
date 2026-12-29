@@ -214,7 +214,7 @@ pub fn missing(p: syntax::Syntax) -> Missing {
       if t is KwFn || t is KwStruct || t is KwEnum || t is KwType || t is KwInterface { defined = true; }
     }
     if found.at < 0 && items > 0 && depth == items && (before is LBrace || before is Semi) { found = interface_item(p, k); }
-    if found.at < 0 && fields > 0 && depth == fields && (before is LBrace || before is Comma) && t is Ident && tok(p, k + 1) is Ident && (tok(p, k + 2) is Comma || tok(p, k + 2) is RBrace) {
+    if found.at < 0 && fields > 0 && depth == fields && (before is LBrace || before is Comma) && t is Ident && tok(p, k + 1) is Ident && (tok(p, k + 2) is Comma || tok(p, k + 2) is RBrace || (name_at(p, k) == "capability" && tok(p, k + 2) is Colon)) {
       found = Missing { at: k + 1, say: "Expect token :" };
     }
     if found.at < 0 && t is Hash { found = note(p, k); }

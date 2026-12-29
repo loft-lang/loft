@@ -106,10 +106,12 @@ fn test_a_character_a_backtick_text_and_a_comment_are_passed_whole() {
     same(items("SEP = {word}\n;\nfn main() {{ }}\n"), "SEP = {word}\n;|fn main() {{ }}");
     no_script("fn is(c: character) -> boolean {{\n c == {word}\n}}\nfn main() {{ }}\n");
   }
-  for open in ["x = \"a", "x = `a", "x = 1 /* a", "x = (", "x = 1 +", "f(1,"] {
+  for open in ["x = \"a", "x = `a", "x = 1 /* a", "x = (", "x = 1 +", "f(1,", "a *", "x.", "1 <", "[1,", "\"a\\\"b",
+      "fn f() {{ // }}", "x = '(' +"] {
     assert(script::statement_incomplete(open), "{open} goes on");
   }
-  for whole in ["x = \"a {{ b\"", "it's", "x = '\"'", "\"a\" // +"] {
+  for whole in ["x = \"a {{ b\"", "it's", "x = '\"'", "\"a\" // +", "\"a\\\"b\"", "x = 1 // a note", "c = '('",
+      "x = `a ( b`", "x = 1 /* a ( */", "x = \"got: {{shout(\"a\\\"b\")}}\""] {
     assert(!script::statement_incomplete(whole), "{whole} is whole");
   }
 }

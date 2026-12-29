@@ -475,7 +475,13 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
         if name == "trie" && !keyed {
           el::error_past(e, el::past_node(e, tp_idx!), "trie<T[k]> needs its text key field, e.g. trie<Word[w]>");
         } else {
-          el::diag_error(e, at, "a keyed collection needs at least one key field");
+          held = e.p.nodes[args[0]!]!;
+          kind = if held is STyTuple { "(...)" } else if held is STyFn { "fn(...)" } else { "" };
+          if kind != "" {
+            el::diag_error(e, at, "{name}<{kind}> not supported — {if held is STyTuple { "tuple" } else { "fn-ref" }} element types only allowed on vector / iterator");
+          } else {
+            el::diag_error(e, at, "a keyed collection needs at least one key field — `[]` names none, so every record would share one key; name the field to key on, as in `hash<Row[id]>`, or hold the records in a `vector<…>`");
+          }
         }
       }
     }
@@ -2134,7 +2140,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         }
         check_syn_type(e, atp);
         if seen_types.contains(aname) {
-          el::diag_error(e, at, "type '{aname}' conflicts with a type of the same name");
+          el::diag_error(e, at, "type '{aname}' conflicts with a type of the same name{declared_at(e, aname)}");
         } else {
           seen_types += [aname];
         }
@@ -2147,9 +2153,6 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
       }
       SFn { at, is_op, name: fnm, tvars, params, ret, body } => {
         check_syn_type(e, ret);
-        if !is_op && (fnm == "OpEq" || fnm == "OpNe") {
-          el::diag_warn(e, "op-eq-ordinary", at, "`fn {fnm}` is an ordinary function and is not called by `==` or `!=`");
-        }
         // `@FR-G-NoRefParam`: a function answering an `iterator` takes no `&` parameter; the first is refused.
         if is_iterator_syn_type(e.p, ret) {
           for pi in params {
@@ -3612,6 +3615,14 @@ pub fn report_const_callback_argument(e: el::El, vars: el_vars::Vars, builtin: t
     el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to `{builtin}`'s callback, whose parameter {nr + 1} is not `const`: their value is read-only, and a plain parameter names the caller's value — declare that parameter `const` if the callback only reads it, or pass a copy of the collection");
     diagnostics::fix_last(e.diags, "declare parameter {nr + 1} of the callback passed to `{builtin}` `const`", "the callback only reads that parameter", "const parameters · @F18");
   }
+}
+
+// Where the type `name` was declared first, for a message that ends in it; "" where nothing holds it.
+fn declared_at(e: el::El, name: text) -> text {
+  d = el::def_nr(e, name);
+  if d < 0 { return ""; }
+  pos = el::def(e, d).position;
+  " already defined at {pos.file}:{pos.line}:{pos.pos}"
 }
 
 // An operator's key reads as its form (`@FR-Op-Name`): `plus`, never `#plus`.

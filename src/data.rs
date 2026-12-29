@@ -13452,9 +13452,6 @@ impl Data {
     /// `null` as no receiver itself.
     #[must_use]
     pub fn routed_types(&self, types: &[Type]) -> Vec<Type> {
-        if types.is_empty() {
-            return vec![Type::Unknown(0)];
-        }
         let types = self.held_types(types);
         if types.iter().any(|t| matches!(t, Type::Optional(_))) {
             types
@@ -13495,8 +13492,11 @@ impl Data {
     #[must_use]
     pub fn select(&self, source: u16, fn_name: &str, types: &[Type]) -> u32 {
         let mut routed = self.routed_types(types);
-        // A `null` literal first has no receiver: the ladder asks for the free `n_<name>`.
-        if routed[0] == Type::Null {
+        // No argument, or a `null` literal first, has no receiver: the ladder asks for the free
+        // `n_<name>`.
+        if routed.is_empty() {
+            routed.push(Type::Unknown(0));
+        } else if routed[0] == Type::Null {
             routed[0] = Type::Unknown(0);
         }
         match self.candidates(source, fn_name, &routed[0]).as_slice() {

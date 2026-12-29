@@ -2216,22 +2216,18 @@ impl Function {
     /// inner loop's own count var was left with no init and no stack slot, which
     /// aborted the compiler ("Incorrect var q#count[65535]") on both backends.
     ///
-    /// A `loop_var` that names no enclosing loop keeps the current-loop
-    /// behaviour — a `#count` on something that is not an enclosing iteration
-    /// variable is already diagnosed elsewhere, and this is not the place to
-    /// change what it compiles to.
-    pub fn loop_count_of(&mut self, loop_var: u16, count_var: u16) {
+    /// `false` where `loop_var` is the variable of no enclosing loop: it has no passes to count
+    /// (loft#3461), and the caller refuses the word.
+    pub fn loop_count_of(&mut self, loop_var: u16, count_var: u16) -> bool {
         let mut c = self.current_loop;
         while c != u16::MAX {
             if self.loops[c as usize].variable == loop_var {
                 self.loops[c as usize].counter = count_var;
-                return;
+                return true;
             }
             c = self.loops[c as usize].inside;
         }
-        if self.current_loop != u16::MAX {
-            self.loops[self.current_loop as usize].counter = count_var;
-        }
+        false
     }
 
     pub fn loop_counter(&mut self) -> u16 {

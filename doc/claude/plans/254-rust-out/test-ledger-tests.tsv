@@ -27,7 +27,7 @@ answer_guards.rs	a_callee_whose_result_local_is_renamed_onto_its_buffer_takes_th
 answer_guards.rs	a_read_of_a_call_over_a_live_buffer_frees_nothing	output	—	—	0	—	open
 answer_guards.rs	a_local_stored_back_moves_its_store_into_the_callee	output	@FR-R-Rebind	—	4	tests/fixtures/rebind-view-across-call.loft	open
 answer_guards.rs	a_field_stored_back_in_a_non_null_host_keeps_no_store_test	output	@FR-H-FreeNull @FR-O-LazyBuffer	—	1	tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft	open
-answer_guards.rs	an_eagerly_minted_vector_buffer_keeps_its_guard	output	@FR-H-FreeNull @FR-O-LazyBuffer @FR-O-Owner	—	10	tests/scripts/586-h6-list-dir-survives-file-read.loft	open
+answer_guards.rs	an_eagerly_minted_vector_buffer_keeps_its_guard	output	@FR-H-FreeNull @FR-O-LazyBuffer @FR-O-Owner	—	10	tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft	open
 answer_guards.rs	a_droppable_vector_rebind_asks_no_store_identity	output	@FR-L-CapOwn @FR-O-Owner	—	15	tests/scripts/586-h6-list-dir-survives-file-read.loft	open
 answer_guards.rs	a_fn_ref_stored_back_asks_no_store_identity	output	@FR-L-CapOwn @FR-R-HostStore	—	8	tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft	open
 answer_guards.rs	a_recursion_answering_its_own_results_asks_no_store_kind	output	@FR-O-Move @FR-R-CtorLiteral @FR-R-HostStore @FR-R-LoopRecord	—	26	tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft	open
@@ -84,7 +84,7 @@ arc_e_program_cache.rs	a_warm_run_renders_the_same_diagnostics_including_their_f
 arc_e_program_cache.rs	a_warm_run_says_which_views_were_copied_out	language	—	—	0	—	open
 arc_e_program_cache.rs	introspect_parses_fresh_under_a_warm_program_cache	output	@FR-O-Witness	—	1	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	open
 arc_e_program_cache.rs	a_warm_run_keeps_the_owner_witness	language	@FR-H-FreeTwice @FR-L-CapOwn @FR-O-Witness	—	8	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	open
-arc_e_program_cache.rs	a_warm_run_places_a_displaced_closure_records_cascade_once	language	@FR-H-FreeTwice @FR-L-CapOwn	—	7	tests/fixtures/3177_default_over_a_branch.loft	open
+arc_e_program_cache.rs	a_warm_run_places_a_displaced_closure_records_cascade_once	language	@FR-H-FreeTwice @FR-L-CapOwn	—	7	tests/scripts/505-collection-capture.loft	open
 arc_e_program_cache.rs	a_linked_narrow_local_reads_the_same_warm	language	—	—	0	—	open
 arc_e_program_cache.rs	a_store_text_instance_reads_the_same_warm	language	—	—	0	—	open
 arc_e_program_cache.rs	an_edited_stdlib_function_is_never_served_from_a_cache	language	—	—	0	—	open
@@ -125,15 +125,15 @@ branch_join.rs	branch_join_cells_strict_stores_interpret	language	—	—	0	—	
 branch_join.rs	branch_join_cells_leak_clean_native	wrapper	—	—	0	—	closed: tests/scripts/978-branch-join-carries-both-arms-borrows.loft (@ARMED: default / LOFT_POISON=1 / LOFT_STRICT_STORES=1; the runner checks for leaks on both halves)
 branch_join.rs	branch_join_cells_leak_clean_interpret	wrapper	—	—	0	—	closed: tests/scripts/978-branch-join-carries-both-arms-borrows.loft (@ARMED: default / LOFT_POISON=1 / LOFT_STRICT_STORES=1; the runner checks for leaks on both halves)
 branch_join.rs	harness_can_fail	output	@FR-H-ClearRelease	—	6	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
-branch_join.rs	a_vector_local_is_backed_by_its_own_element_type	output	@FR-B-Copy @FR-H-ClearRelease @FR-H-ShortRef @FR-O-Witness	—	51	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	open
+branch_join.rs	a_vector_local_is_backed_by_its_own_element_type	output	@FR-B-Copy @FR-H-ClearRelease @FR-H-ShortRef @FR-O-Witness	—	51	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
 branch_join.rs	a_witnessed_local_keeps_every_base_it_views	output	@FR-B-Copy @FR-B-Scope @FR-H-ShortRef @FR-O-Witness	—	47	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	open
 branch_join.rs	a_name_bound_in_two_sibling_blocks_to_two_bases_is_two_bindings	output	@FR-B-Scope	—	2	tests/scripts/915-loop-variable-per-loop.loft	open
-btree.rs	small_domains_validated_after_every_operation	leaves	—	—	0	—	open
-btree.rs	growing_to_thousands_with_splits_and_merges	leaves	—	—	0	—	open
-btree.rs	a_hundred_thousand_records	leaves	—	—	0	—	open
-btree.rs	sequential_inserts_both_ways	leaves	—	—	0	—	open
-btree.rs	hand_computed_integer_index	leaves	—	—	0	—	open
-btree.rs	a_walk_by_record_survives_changes_around_it	leaves	—	—	0	—	open
+btree.rs	small_domains_validated_after_every_operation	leaves	—	—	0	—	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	growing_to_thousands_with_splits_and_merges	leaves	—	—	0	—	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	a_hundred_thousand_records	leaves	—	—	0	—	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	sequential_inserts_both_ways	leaves	—	—	0	—	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	hand_computed_integer_index	leaves	—	—	0	—	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	a_walk_by_record_survives_changes_around_it	leaves	—	—	0	—	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
 btree_probe.rs	fill_and_find_against_btreemap	leaves	—	—	0	—	leaves: A measurement of the Rust tree against a Rust map, started by hand.
 btree_probe.rs	a_walk_against_btreemap	leaves	—	—	0	—	leaves: A measurement of the Rust tree against a Rust map, started by hand.
 buffer_is_place.rs	an_admitted_call_is_handed_the_destination_as_its_buffer	output	@FR-O-Buffer	—	13	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
@@ -184,9 +184,9 @@ c_emit.rs	a_returned_vector_builds_in_the_callers_buffer	output	@FR-F-Render @FR
 c_emit.rs	a_float_prints_its_shortest_form_with_or_without_printf	output	@FR-F-Render @FR-R-TypedKeyed	—	11	tests/scripts/a-compound-keyed-insert-writes-the-entry-its-key-names.loft	open
 c_emit.rs	a_typed_hash_lookup_compares_the_key_on_a_tag_collision	output	@FR-R-TypedKeyed @FR-R-ValueRecord	—	16	tests/scripts/a-compound-keyed-insert-writes-the-entry-its-key-names.loft	open
 c_emit.rs	a_record_result_travels_as_a_struct_in_the_c	output	@FR-N-Road @FR-R-Inline @FR-R-ValueRecord	—	14	tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft	open
-c_emit.rs	a_record_returned_from_a_discharged_view_travels_as_a_struct	output	@FR-N-Road @FR-R-SplitTable	—	5	tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft	open
+c_emit.rs	a_record_returned_from_a_discharged_view_travels_as_a_struct	output	@FR-N-Road @FR-R-SplitTable	—	5	tests/scripts/158-split-table.loft	open
 c_emit.rs	a_split_read_by_index_keeps_its_pieces_as_a_table	output	@FR-R-Alias @FR-R-Base @FR-R-Header @FR-R-Inputs @FR-R-SplitTable	—	19	tests/scripts/a-parameters-vector-holds-its-header-where-the-buffer-is-apart.loft	open
-c_emit.rs	a_loop_holds_its_callees_headers_and_rederives_a_base_under_growth	output	@FR-R-Alias @FR-R-AppendTwin @FR-R-Base @FR-R-CompleteWrite @FR-R-Header @FR-R-Inputs @FR-R-Push @FR-R-PushFill	—	30	tests/scripts/a-loop-whose-one-growth-is-its-push-writes-through-the-record.loft	open
+c_emit.rs	a_loop_holds_its_callees_headers_and_rederives_a_base_under_growth	output	@FR-R-Alias @FR-R-AppendTwin @FR-R-Base @FR-R-CompleteWrite @FR-R-Header @FR-R-Inputs @FR-R-Push @FR-R-PushFill	—	30	tests/scripts/a-parameters-vector-holds-its-header-where-the-buffer-is-apart.loft	open
 c_emit.rs	a_counted_push_loop_pushes_through_a_window	output	@FR-Perf-Weight @FR-R-CompleteWrite @FR-R-PushFill	—	8	tests/scripts/a-fresh-copy-into-a-minted-slot-needs-no-prefill.loft	open
 c_emit.rs	the_text_append_slow_path_is_not_compiled_cold	host	@FR-Perf-Weight	—	0	—	open
 c_emit.rs	the_sum_kernel_sums_in_blocks_with_integer_rules	output	—	—	0	—	open
@@ -256,9 +256,9 @@ c_emit.rs	a_unit_that_starts_no_thread_keeps_no_thread_locals	output	@FR-R-NoThr
 c_emit.rs	a_return_inside_a_loop_frees_the_texts_a_later_statement_declares	language	@FR-R-CTail	—	1	tests/c_tail/exits.loft	open
 c_emit.rs	the_written_c_compiles_without_a_lint_warning	output	@FR-R-NullSelect	—	1	tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft	open
 c_emit.rs	an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path	output	@FR-R-NullSelect @FR-R-Version	—	5	tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft	open
-c_emit.rs	a_leaf_over_narrow_elements_gets_its_fast_twin	output	@FR-R-Fill @FR-R-Version	—	6	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft	open
-c_emit.rs	a_u32_element_write_is_a_held_store_and_a_run_of_them_is_one_fill	output	@FR-R-Base @FR-R-BufferReturn @FR-R-Fill	—	11	tests/scripts/a-counter-below-a-length-local-is-read-in-range.loft	open
-c_emit.rs	a_text_call_result_is_read_from_its_work_buffer	output	@FR-R-BufferReturn @FR-R-Cold	—	3	tests/scripts/a-checked-element-read-answers-from-one-header-read.loft	open
+c_emit.rs	a_leaf_over_narrow_elements_gets_its_fast_twin	output	@FR-R-Fill @FR-R-Version	—	6	tests/scripts/a-leaf-early-exit-is-decided-toward-its-access.loft	open
+c_emit.rs	a_u32_element_write_is_a_held_store_and_a_run_of_them_is_one_fill	output	@FR-R-Base @FR-R-BufferReturn @FR-R-Fill	—	11	tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	open
+c_emit.rs	a_text_call_result_is_read_from_its_work_buffer	output	@FR-R-BufferReturn @FR-R-Cold	—	3	tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	open
 c_emit.rs	an_early_exit_that_builds_a_text_is_a_cold_helper	output	@FR-R-Cold	—	2	tests/scripts/a-checked-element-read-answers-from-one-header-read.loft	open
 c_emit.rs	a_binding_with_other_pointer_types_than_the_header_is_named	output	—	—	0	—	open
 c_emit.rs	a_split_build_compiles_only_the_units_a_change_reaches	output	—	—	0	—	open
@@ -270,7 +270,7 @@ c_emit.rs	a_shipped_build_is_one_unit_whatever_the_split_switch_says	output	@FR-
 c_emit.rs	a_parted_function_releases_through_its_table	output	@FR-R-CSplit @FR-R-CTable	—	1	tests/scripts/174-slice-copy.loft	open
 c_emit.rs	a_part_reaches_the_closure_release_and_the_context_a_macro_names	output	@FR-R-CSplit @FR-R-Destination	—	1	tests/scripts/174-slice-copy.loft	open
 c_emit.rs	destination_admits_early_exit_guard_loops_and_release_probe_omits_call_depth_cap	output	@FR-R-BufferReturn @FR-R-Destination @FR-R-WorkPark	—	1	tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	open
-c_emit.rs	a_local_bound_to_a_work_buffer_parks_it_at_its_release	output	@FR-R-Base @FR-R-BufferReturn @FR-R-WorkPark	—	9	tests/scripts/a-counter-below-a-length-local-is-read-in-range.loft	open
+c_emit.rs	a_local_bound_to_a_work_buffer_parks_it_at_its_release	output	@FR-R-Base @FR-R-BufferReturn @FR-R-WorkPark	—	9	tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	open
 c_emit.rs	a_counter_write_inside_its_vector_takes_no_index_test	output	@FR-R-Base @FR-R-InlineLeaf	—	10	tests/scripts/a-counter-below-a-length-local-is-read-in-range.loft	open
 c_emit.rs	the_native_live_tier_inlines_a_lambda_literal_into_its_function	output	@FR-I-Item @FR-R-InlineLeaf	—	2	tests/scripts/an-appending-leaf-is-inlined-into-its-callers-loop.loft	open
 c_emit.rs	a_generic_loop_at_text_takes_no_step_copy	output	@FR-I-Item	—	0	—	open
@@ -432,7 +432,7 @@ copy_lease.rs	an_enum_or_lambda_return_leases_like_a_record	language	—	—	0	�
 copy_lease.rs	a_copy_that_cannot_lease_stays_refused	language	@FR-H-Elide	—	2	tests/scripts/link-obs-oracle.loft	open
 copy_lease.rs	an_elided_copy_reads_its_own_value_when_the_callers_store_is_written	language	@FR-H-Elide	—	2	tests/scripts/link-obs-oracle.loft	open
 copy_lease.rs	an_elided_copy_skips_its_hook_and_its_drop_together	language	@FR-B-Scope	—	2	tests/scripts/915-loop-variable-per-loop.loft	open
-copy_lease.rs	a_copy_under_a_branch_or_a_loop_leases_per_path_and_drops_at_its_block	language	@FR-B-Scope @FR-H-Move	—	4	tests/scripts/915-loop-variable-per-loop.loft	open
+copy_lease.rs	a_copy_under_a_branch_or_a_loop_leases_per_path_and_drops_at_its_block	language	@FR-B-Scope @FR-H-Move	—	4	tests/scripts/1511-a-call-result-in-a-tuple-member-releases-once.loft	open
 copy_lease.rs	an_owned_collection_placed_in_a_field_releases_once	language	@FR-H-Move	—	2	tests/scripts/1511-a-call-result-in-a-tuple-member-releases-once.loft	open
 copy_view.rs	a_read_only_copy_of_an_undisturbed_record_is_a_view_and_nothing_else_is	output	—	—	0	—	open
 copy_view.rs	the_switch_keeps_every_copy	output	—	—	0	—	open
@@ -457,7 +457,7 @@ counter_split.rs	every_stretch_answers_as_the_whole_loop	output	—	—	0	—	op
 counter_split.rs	the_verify_build_proves_the_untested_stretch	output	—	—	0	—	open
 crash_report_file.rs	crash_diagnostic_survives_a_discarded_stderr	leaves	—	—	0	—	open
 crash_report_file.rs	?	leaves	—	#717	0	—	open
-crash_report_naming.rs	the_report_names_the_opcode_and_states_a_missing_source_span	leaves	—	—	0	—	open
+crash_report_naming.rs	the_report_names_the_opcode_and_states_a_missing_source_span	leaves	—	—	0	—	closed: selfhost/tests/crash_report_test.loft
 crt_bodies.rs	each_compiled_predicate_answers_what_its_loft_body_answers	output	—	—	0	—	open
 crt_bodies.rs	the_compiled_predicates_agree_with_the_interpreter_over_unicode	output	—	—	0	—	open
 crt_bodies.rs	no_body_answers_when_switched_off_or_left_out	output	—	—	0	—	open
@@ -495,8 +495,8 @@ data_import.rs	rewrite_replaces_plain_unknown_returned	leaves	—	—	0	—	leav
 data_import.rs	rewrite_replaces_vector_of_unknown	leaves	—	—	0	—	leaves: How the Rust `Data` fills a name of a module that is still being read; what a program sees of it is held by selfhost/tests/library_programs_test.loft (p173_cycle_main.loft, fwdpriv_ab_main.loft).
 data_import.rs	rewrite_leaves_unrelated_alone	leaves	—	—	0	—	leaves: How the Rust `Data` fills a name of a module that is still being read; what a program sees of it is held by selfhost/tests/library_programs_test.loft (p173_cycle_main.loft, fwdpriv_ab_main.loft).
 data_import.rs	rewrite_replaces_tuple_element	leaves	—	—	0	—	leaves: How the Rust `Data` fills a name of a module that is still being read; what a program sees of it is held by selfhost/tests/library_programs_test.loft (p173_cycle_main.loft, fwdpriv_ab_main.loft).
-data_structures.rs	record	leaves	@FR-L-Align	#366	2	tests/scripts/pln114-layout-widths.loft	open
-data_structures.rs	p54u_leaf_mismatch_reports_field_position	leaves	—	—	0	—	open
+data_structures.rs	record	leaves	@FR-L-Align	#366	2	tests/scripts/pln114-layout-widths.loft	closed: tests/scripts/pln114-layout-widths.loft
+data_structures.rs	p54u_leaf_mismatch_reports_field_position	leaves	—	—	0	—	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
 data_structures.rs	vector	leaves	—	—	0	—	closed: loft-suite/rules/collections/Col-Remove/each-of-the-four-spellings-deletes-one-element.loft; src/c/tests/tables.c
 data_structures.rs	vector_record	leaves	—	—	0	—	closed: loft-suite/rules/collections/Col-Remove/each-of-the-four-spellings-deletes-one-element.loft; src/c/tests/tables.c
 data_structures.rs	sorted_vector	leaves	—	—	0	—	closed: loft-suite/rules/collections/Col-Insert/1572-an-ordered-collection-displaces-a-repeated-key.loft; Col-Order/a-collection-iterates-in-the-order-its-kind-defines.loft
@@ -512,7 +512,7 @@ data_structures.rs	index	leaves	—	—	0	—	closed: loft-suite/rules/collectio
 data_structures.rs	index_deletions	leaves	—	—	0	—	closed: loft-suite/rules/collections/Col-Remove/a-keyed-collection-holds-what-was-added-and-not-removed.loft; Col-Index/1910-an-index-holds-every-record-past-tree-depth-thirty.loft
 data_structures.rs	index_find	leaves	—	—	0	—	closed: loft-suite/rules/collections/Col-Remove/a-keyed-collection-holds-what-was-added-and-not-removed.loft; Col-Index/1910-an-index-holds-every-record-past-tree-depth-thirty.loft
 data_structures.rs	hash_load_factor_threshold	leaves	—	—	0	—	closed: loft-suite/rules/collections/Col-Tag/a-hash-grown-through-its-rebuilds-keeps-every-entry-where-its-readers-see-it.loft
-data_structures.rs	hash_growth_frees_the_table_it_replaces	leaves	—	—	0	—	open
+data_structures.rs	hash_growth_frees_the_table_it_replaces	leaves	—	—	0	—	closed: src/c/tests/tables.c::a_hash_that_grew_gives_back_the_table_it_left
 data_structures.rs	a_released_iteration_scratch_is_not_acted_on_twice	leaves	—	—	0	—	closed: loft-suite/rules/collections/Col-Inline/a-removing-walk-sees-every-entry-once-whatever-the-hash-layout.loft
 data_structures.rs	a_hash_holds_arena_entries_and_borrowed_records_at_once	leaves	—	—	0	—	closed: loft-suite/rules/collections/Col-Group/1226-a-group-member-never-frees-a-record-its-sibling-holds.loft; tests/scripts/a-store-holds-every-hash-layout-side-by-side.loft
 data_structures.rs	only_text_among_the_base_types_owns_heap	leaves	—	—	0	—	leaves: Which base type the Rust table calls an owner of heap; no value differs either way.
@@ -546,8 +546,8 @@ dead_code_lint.rs	a_copy_written_by_a_call_and_dropped_is_a_lost_write_interpret
 dead_code_lint.rs	a_copy_written_by_a_call_and_dropped_is_a_lost_write_native_c	wrapper	—	—	0	—	open
 dead_code_lint.rs	a_forgotten_amp_in_a_walk_warns_interpret	wrapper	—	—	0	—	open
 dead_code_lint.rs	a_forgotten_amp_in_a_walk_warns_native_c	wrapper	—	—	0	—	open
-dead_code_lint.rs	a_write_through_a_null_bound_local_is_not_a_lost_write	language	@FR-F-ParamHeap @FR-F-ParamValue	—	8	tests/scripts/947-feature-worked-examples.loft	open
-dead_code_lint.rs	a_written_value_struct_parameter_nothing_reads_is_a_lost_write	language	@FR-F-ParamHeap @FR-F-ParamValue	—	8	tests/scripts/947-feature-worked-examples.loft	open
+dead_code_lint.rs	a_write_through_a_null_bound_local_is_not_a_lost_write	language	@FR-F-ParamHeap @FR-F-ParamValue	—	8	tests/scripts/100-enhancements.loft	open
+dead_code_lint.rs	a_written_value_struct_parameter_nothing_reads_is_a_lost_write	language	@FR-F-ParamHeap @FR-F-ParamValue	—	8	tests/scripts/100-enhancements.loft	open
 debugger.rs	breakpoint_on_body_line_captures_argument	language	—	—	0	—	closed: selfhost/tests/debug_test.loft (falsification owed)
 debugger.rs	breakpoint_fires_without_arithmetic	language	—	—	0	—	closed: selfhost/tests/debug_test.loft (falsification owed)
 debugger.rs	breakable_lines_cover_non_arithmetic_lines	language	—	—	0	—	closed: selfhost/tests/debug_test.loft (falsification owed)
@@ -588,7 +588,7 @@ debugger.rs	rx0_reverse_execution_absent_and_snapshot_size	language	—	—	0	�
 debugger.rs	rx1_checkpoint_restores_heap_and_registers	language	—	—	0	—	closed: selfhost/tests/debug_wire_test.loft (falsification owed)
 debugger.rs	rx2_step_back_reverses_a_step	language	—	—	0	—	closed: selfhost/tests/debug_wire_test.loft (falsification owed)
 debugger.rs	rx3_ring_is_bounded_to_the_depth	language	@FR-Col-Lookup	—	7	tests/scripts/12-collections.loft	closed: selfhost/tests/debug_wire_test.loft (falsification owed)
-debugger.rs	a_nullable_local_renders_its_value_not_its_type	language	@FR-Col-Lookup @FR-L-Null	—	10	tests/scripts/1416-a-value-enum-element-may-be-absent.loft	closed: selfhost/tests/debug_test.loft (falsification owed)
+debugger.rs	a_nullable_local_renders_its_value_not_its_type	language	@FR-Col-Lookup @FR-L-Null	—	10	tests/scripts/12-collections.loft	closed: selfhost/tests/debug_test.loft (falsification owed)
 debugger.rs	a_null_enum_and_an_absent_keyed_local_read_as_null	language	@FR-L-Null	—	3	tests/scripts/1416-a-value-enum-element-may-be-absent.loft	closed: selfhost/tests/debug_test.loft (falsification owed)
 debugger.rs	a_null_local_seeds_with_its_type	language	—	—	0	—	closed: selfhost/tests/debug_test.loft (falsification owed)
 debugger.rs	proof_program_forward_and_back_matches_whole_memory_copies	language	—	—	0	—	open
@@ -661,87 +661,87 @@ doc_command.rs	out_flag_redirects_the_output	host	—	—	0	—	open
 doc_commands.rs	every_documented_command_runs_and_prints_what_the_page_shows	wrapper	—	—	0	—	host: each `$ ` transcript in tests/docs/*.loft prose (30 in 34-running, 35-testing, 36-debugging, 37-projects) exits 0 and prints every shown output line; at least one transcript exists
 doc_hygiene.rs	every_guard_says_how_to_score_it_again	host	—	—	0	—	open
 doc_hygiene.rs	every_script_test_is_named_by_this_repository	wrapper	—	#1465	0	—	open
-doc_hygiene.rs	the_falsify_scorer_reads_its_channels_on_this_platform	script	—	#1465	0	—	open
-doc_hygiene.rs	no_tracked_file_carries_conflict_markers	script	—	—	0	—	open
+doc_hygiene.rs	the_falsify_scorer_reads_its_channels_on_this_platform	script	—	#1465	0	—	closed: selfhost/tests/scripts_test.loft::test_the_judge_of_a_guard_reads_each_channel
+doc_hygiene.rs	no_tracked_file_carries_conflict_markers	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_no_file_holds_what_a_merge_left_or_a_byte_grep_stops_at
 doc_hygiene.rs	no_loft_source_file_passes_the_ceiling	wrapper	—	—	0	—	open
-doc_hygiene.rs	every_new_guard_records_its_control	script	—	—	0	—	open
-doc_hygiene.rs	ignored_tests_baseline_is_current	script	—	—	0	—	open
+doc_hygiene.rs	every_new_guard_records_its_control	script	—	—	0	—	closed: selfhost/tests/scripts_test.loft::test_every_guard_says_what_turned_it_red
+doc_hygiene.rs	ignored_tests_baseline_is_current	script	—	—	0	—	leaves: it reads the tests written in Rust: their `#[ignore]`
 doc_hygiene.rs	?	script	—	—	0	—	open
 doc_hygiene.rs	?	script	—	—	0	—	open
-doc_hygiene.rs	no_orphan_test_attributes_in_tests_issues_rs	script	—	—	0	—	open
+doc_hygiene.rs	no_orphan_test_attributes_in_tests_issues_rs	script	—	—	0	—	leaves: it reads the tests written in Rust: their attributes
 doc_hygiene.rs	?	script	—	—	0	—	open
 doc_hygiene.rs	?	script	—	—	0	—	open
 doc_hygiene.rs	read_doc	script	—	—	0	—	open
-doc_hygiene.rs	ci_target_runs_no_default_features_clippy	script	—	—	0	—	open
+doc_hygiene.rs	ci_target_runs_no_default_features_clippy	script	—	—	0	—	leaves: it holds the gates of `cargo`, which go with the Rust
 doc_hygiene.rs	ci_target_verdict_covers_every_phase_not_just_the_tests	script	—	—	0	—	open
-doc_hygiene.rs	p122_long_running_struct_loop_is_cfg_attr_ignored_in_debug_only	script	—	—	0	—	open
+doc_hygiene.rs	p122_long_running_struct_loop_is_cfg_attr_ignored_in_debug_only	script	—	—	0	—	leaves: it reads the tests written in Rust: one attribute of one test
 doc_hygiene.rs	?	script	—	—	0	—	open
 doc_hygiene.rs	quality_const_store_mmap_matches_const_store_md	script	—	—	0	—	open
-doc_hygiene.rs	p54_json_natives_registered_for_every_declaration	script	—	—	0	—	open
-doc_hygiene.rs	json_stdlib_has_no_stale_stub_language	script	—	—	0	—	open
-doc_hygiene.rs	file_operations_gate_on_host_fs_not_the_wasm_feature	script	—	—	0	—	open
-doc_hygiene.rs	planning_and_problems_link_to_design_decisions	script	—	—	0	—	open
+doc_hygiene.rs	p54_json_natives_registered_for_every_declaration	script	—	—	0	—	leaves: the table of the natives of the Rust interpreter
+doc_hygiene.rs	json_stdlib_has_no_stale_stub_language	script	—	—	0	—	leaves: phrases of a step that was taken in one sweep, looked for in the comments of `src/native.rs`
+doc_hygiene.rs	file_operations_gate_on_host_fs_not_the_wasm_feature	script	—	—	0	—	leaves: a `cfg` of the Rust
+doc_hygiene.rs	planning_and_problems_link_to_design_decisions	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_the_register_of_what_is_declined_is_named_where_one_adds
 doc_hygiene.rs	ship_target_chains_all_required_gates	script	—	—	0	—	open
-doc_hygiene.rs	quality_open_table_has_no_crossed_out_rows	script	—	—	0	—	open
-doc_hygiene.rs	quality_struck_tier2_items_have_landing_date	script	—	—	0	—	open
-doc_hygiene.rs	inconsistencies_resolved_inc_not_also_listed_as_open	script	—	—	0	—	open
-doc_hygiene.rs	inconsistencies_status_blocks_listed_as_resolved	script	—	—	0	—	open
-doc_hygiene.rs	problems_quickref_matches_longform_status	script	—	—	0	—	open
-doc_hygiene.rs	problems_open_index_matches_quickref	script	—	—	0	—	open
-doc_hygiene.rs	problems_fast_index_stays_clean	script	—	—	0	—	open
-doc_hygiene.rs	caveats_longform_done_matches_verification_log	script	—	—	0	—	open
+doc_hygiene.rs	quality_open_table_has_no_crossed_out_rows	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_a_struck_entry_says_when_it_was_done
+doc_hygiene.rs	quality_struck_tier2_items_have_landing_date	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_a_struck_entry_says_when_it_was_done
+doc_hygiene.rs	inconsistencies_resolved_inc_not_also_listed_as_open	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_a_settled_inconsistency_is_in_one_table
+doc_hygiene.rs	inconsistencies_status_blocks_listed_as_resolved	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_a_settled_inconsistency_is_in_one_table
+doc_hygiene.rs	problems_quickref_matches_longform_status	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_the_index_of_open_faults_holds_those_that_are_open
+doc_hygiene.rs	problems_open_index_matches_quickref	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_the_index_of_open_faults_holds_those_that_are_open
+doc_hygiene.rs	problems_fast_index_stays_clean	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_the_index_of_open_faults_holds_those_that_are_open
+doc_hygiene.rs	caveats_longform_done_matches_verification_log	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_a_struck_entry_says_when_it_was_done
 doc_hygiene.rs	doc_examples_js_is_up_to_date	wrapper	—	—	0	—	open
 doc_hygiene.rs	doc_gallery_examples_js_is_up_to_date	wrapper	—	—	0	—	open
-doc_hygiene.rs	lib_fixtures_have_loft_toml	script	—	—	0	—	open
-doc_hygiene.rs	mock_registry_fixtures_are_valid	script	—	—	0	—	open
-doc_hygiene.rs	readme_brick_buster_line_count_is_current	script	—	—	0	—	open
-doc_hygiene.rs	brick_buster_pack_step_matches_its_manifest	script	—	—	0	—	open
-doc_hygiene.rs	installer_and_self_update_agree_on_the_published_triples	leaves	—	—	0	—	open
+doc_hygiene.rs	lib_fixtures_have_loft_toml	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_a_fixture_library_is_whole
+doc_hygiene.rs	mock_registry_fixtures_are_valid	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_a_fixture_library_is_whole
+doc_hygiene.rs	readme_brick_buster_line_count_is_current	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_the_readme_counts_the_lines_of_the_game
+doc_hygiene.rs	brick_buster_pack_step_matches_its_manifest	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_the_game_is_packed_the_same_way_by_both_that_pack_it
+doc_hygiene.rs	installer_and_self_update_agree_on_the_published_triples	leaves	—	—	0	—	closed: selfhost/tests/repository_test.loft::test_a_release_is_installed_and_rebuilt_for_every_machine_it_is_made_for
 doc_hygiene.rs	the_release_records_the_build_id_the_verifier_replays	script	—	—	0	—	open
 doc_hygiene.rs	the_release_records_the_c_toolchain_the_verifier_compares	script	—	—	0	—	open
-doc_hygiene.rs	the_release_binary_crate_is_one_codegen_unit	script	—	—	0	—	open
+doc_hygiene.rs	the_release_binary_crate_is_one_codegen_unit	script	—	—	0	—	leaves: it holds the gates of `cargo`, which go with the Rust
 doc_hygiene.rs	the_release_bundle_mark_reaches_the_binary	script	—	—	0	—	open
 doc_hygiene.rs	repro_flags_make_a_windows_link_deterministic	script	—	—	0	—	open
-doc_hygiene.rs	repro_matrix_covers_every_published_triple	leaves	—	—	0	—	open
+doc_hygiene.rs	repro_matrix_covers_every_published_triple	leaves	—	—	0	—	closed: selfhost/tests/repository_test.loft::test_a_release_is_installed_and_rebuilt_for_every_machine_it_is_made_for
 doc_hygiene.rs	build_deps_are_package_names	host	—	—	0	—	open
-doc_hygiene.rs	a_consumer_checkout_keeps_no_token	script	—	—	0	—	open
-doc_hygiene.rs	linux_bundle_image_is_one_image	script	—	—	0	—	open
-doc_hygiene.rs	no_source_file_is_invisible_to_grep	script	—	—	0	—	open
-doc_hygiene.rs	every_rule_citation_resolves	script	—	—	0	—	open
+doc_hygiene.rs	a_consumer_checkout_keeps_no_token	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_a_checkout_of_other_code_keeps_no_token
+doc_hygiene.rs	linux_bundle_image_is_one_image	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_the_linux_release_is_built_in_one_image
+doc_hygiene.rs	no_source_file_is_invisible_to_grep	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_no_file_holds_what_a_merge_left_or_a_byte_grep_stops_at
+doc_hygiene.rs	every_rule_citation_resolves	script	—	—	0	—	closed: selfhost/tests/scripts_test.loft::test_every_citation_names_a_rule_that_is_there
 doc_hygiene.rs	every_test_program_names_its_rule	host	—	—	0	—	open
-doc_hygiene.rs	every_lexeme_has_an_operand_slot_or_a_reason	script	—	—	0	—	open
-doc_hygiene.rs	register_entries_name_their_tracking_issue	script	—	—	0	—	open
+doc_hygiene.rs	every_lexeme_has_an_operand_slot_or_a_reason	script	—	—	0	—	closed: selfhost/tests/scripts_test.loft::test_every_form_of_expression_has_its_slot
+doc_hygiene.rs	register_entries_name_their_tracking_issue	script	—	—	0	—	closed: selfhost/tests/scripts_test.loft::test_every_citation_names_a_rule_that_is_there
 doc_hygiene.rs	diagnostics_spell_types_as_the_author_wrote_them	script	—	—	0	—	open
-doc_hygiene.rs	ir_schema_gen_matches_its_loft_source	leaves	@FR-O-Proxy	—	3	tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft	open
-doc_hygiene.rs	o_proxy_frees_consult_the_override	script	@FR-O-Proxy	—	3	tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft	open
-doc_hygiene.rs	every_doc_page_asserts_something	script	—	—	0	—	open
-doc_hygiene.rs	quality_unspan_table_matches_the_audit	script	—	—	0	—	open
-doc_hygiene.rs	quality_spellings_table_matches_the_audit	script	—	—	0	—	open
-doc_hygiene.rs	quality_optional_table_matches_the_audit	script	—	—	0	—	open
+doc_hygiene.rs	ir_schema_gen_matches_its_loft_source	leaves	@FR-O-Proxy	—	3	tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft	leaves: `src/ir_schema_gen.rs` is generated for the Rust; the port reads `selfhost/src/ir.loft` itself
+doc_hygiene.rs	o_proxy_frees_consult_the_override	script	@FR-O-Proxy	—	3	tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft	leaves: it reads the sites of the Rust that free; the port decides in lib/loft_ir/src/own.loft and its cells hold the answers
+doc_hygiene.rs	every_doc_page_asserts_something	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_a_page_that_is_run_asserts_something
+doc_hygiene.rs	quality_unspan_table_matches_the_audit	script	—	—	0	—	leaves: the audit counts sites in the Rust
+doc_hygiene.rs	quality_spellings_table_matches_the_audit	script	—	—	0	—	leaves: the audit counts sites in the Rust
+doc_hygiene.rs	quality_optional_table_matches_the_audit	script	—	—	0	—	leaves: the audit counts sites in the Rust
 doc_hygiene.rs	no_topic_renders_its_own_directives_as_prose	script	—	—	0	—	open
 doc_hygiene.rs	every_public_stdlib_function_is_published	script	—	—	0	—	open
 doc_hygiene.rs	every_published_stdlib_entry_carries_its_documentation	script	—	#635	0	—	open
 doc_hygiene.rs	no_stdlib_section_shows_the_reader_a_tracker_tag_or_a_private_name	script	—	#635	0	—	open
-doc_hygiene.rs	both_corpus_halves_pick_entry_points_through_one_predicate	script	—	#1341	0	—	open
+doc_hygiene.rs	both_corpus_halves_pick_entry_points_through_one_predicate	script	—	#1341	0	—	leaves: it reads the tests written in Rust: that two of them choose alike; the port has one runner
 doc_hygiene.rs	no_worked_example_citation_is_rendered_as_prose	script	—	#1341	0	—	open
 doc_hygiene.rs	the_source_browsers_still_show_the_citations_in_their_source	script	—	#1348	0	—	open
 doc_hygiene.rs	no_internal_tracker_tag_reaches_the_reference_prose	script	—	#1342 #1348	0	—	open
 doc_hygiene.rs	the_tag_guard_still_sees_a_leak_in_prose	script	—	#259	0	—	open
-doc_hygiene.rs	every_ignore_reason_says_how_it_runs	leaves	—	—	0	—	open
-doc_hygiene.rs	every_subject_claims_the_paths_it_names	script	—	—	0	—	open
+doc_hygiene.rs	every_ignore_reason_says_how_it_runs	leaves	—	—	0	—	leaves: it reads the `#[ignore]` lines of Rust tests
+doc_hygiene.rs	every_subject_claims_the_paths_it_names	script	—	—	0	—	leaves: it reads the tests written in Rust: which of them a change asks for
 doc_hygiene.rs	changed_selects_subjects_by_path	wrapper	—	—	0	—	open
-doc_hygiene.rs	every_test_binary_matches_a_subject	script	—	—	0	—	open
+doc_hygiene.rs	every_test_binary_matches_a_subject	script	—	—	0	—	leaves: it reads the tests written in Rust: which of them a change asks for
 doc_hygiene.rs	nightly_gate_classes_drive_every_list_that_reads_them	script	—	—	0	—	open
-doc_hygiene.rs	the_link_check_answers_its_known_cases	script	—	—	0	—	open
-doc_hygiene.rs	every_markdown_link_resolves	script	—	—	0	—	open
+doc_hygiene.rs	the_link_check_answers_its_known_cases	script	—	—	0	—	closed: selfhost/tests/scripts_test.loft::test_every_link_between_documents_resolves
+doc_hygiene.rs	every_markdown_link_resolves	script	—	—	0	—	closed: selfhost/tests/scripts_test.loft::test_every_link_between_documents_resolves
 doc_hygiene.rs	the_generated_pages_match_their_sources	host	—	#318	0	—	open
 doc_hygiene.rs	no_diagnostic_message_carries_a_tracker_tag	script	—	#318	0	—	open
 doc_hygiene.rs	the_diagnostic_tag_test_sees_each_spelling	script	—	#318	0	—	open
-doc_hygiene.rs	the_outlier_report_reproduces_the_hand_count	script	—	—	0	—	open
-doc_hygiene.rs	a_called_workflow_asks_for_no_more_than_its_caller_grants	script	—	—	0	—	open
-doc_hygiene.rs	every_server_test_owns_its_port_base	script	—	—	0	—	open
+doc_hygiene.rs	the_outlier_report_reproduces_the_hand_count	script	—	—	0	—	closed: selfhost/tests/scripts_test.loft::test_the_report_of_outliers_counts_as_a_hand_did
+doc_hygiene.rs	a_called_workflow_asks_for_no_more_than_its_caller_grants	script	—	—	0	—	closed: selfhost/tests/documents_test.loft::test_a_called_workflow_asks_for_no_more_than_it_is_given
+doc_hygiene.rs	every_server_test_owns_its_port_base	script	—	—	0	—	leaves: it reads the tests written in Rust: the ports they hand out
 doc_hygiene.rs	consumer_review_census_matches_labels_and_gate	output	@FR-I-Position	—	0	—	open
-doc_hygiene.rs	vector_shift_sites_notify_active_walks	script	@FR-B-Copy @FR-H-ClearRelease @FR-I-Position	—	50	tests/scripts/174-foreign-file.loft	open
+doc_hygiene.rs	vector_shift_sites_notify_active_walks	script	@FR-B-Copy @FR-H-ClearRelease @FR-I-Position	—	50	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	leaves: it reads the sites of the Rust that shift a vector
 doc_hygiene.rs	every_rust_file_is_accounted_for_in_the_port_citations	wrapper	@FR-B-Copy @FR-H-ClearRelease	—	50	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
 doc_hygiene.rs	loft_in_loft_fails_tsv_only_shrinks	script	—	—	0	—	open
 doc_hygiene.rs	loft_in_loft_attic_fails_tsv_only_shrinks	script	—	—	0	—	open
@@ -822,8 +822,8 @@ e1_code_set.rs	loft_fix_reaches_a_warning_level_fix	language	—	—	0	—	open
 e1_code_set.rs	every_pinned_code_offers_a_fix	wrapper	—	—	0	—	open
 e1_code_set.rs	every_offered_door_resolves_to_a_catalogue_entry	wrapper	—	—	0	—	open
 e1_code_set.rs	every_e1_code_renders_its_slug	wrapper	—	—	0	—	open
-e1_code_set.rs	source_declared_codes_match_the_pinned_set	leaves	—	—	0	—	open
-e1_code_set.rs	every_pinned_code_is_documented	leaves	@FR-B-RefType-Return	—	4	tests/scripts/2708-place-return-chain-and-link-reshape.loft	open
+e1_code_set.rs	source_declared_codes_match_the_pinned_set	leaves	—	—	0	—	closed: selfhost/tests/repository_test.loft::test_every_code_a_diagnostic_carries_is_in_the_index
+e1_code_set.rs	every_pinned_code_is_documented	leaves	@FR-B-RefType-Return	—	4	tests/scripts/2708-place-return-chain-and-link-reshape.loft	closed: selfhost/tests/repository_test.loft::test_every_code_a_diagnostic_carries_is_in_the_index
 e1_code_set.rs	lost_write_offers_place_return_fix_on_value_accessor	language	@FR-B-RefType-Return	—	4	tests/scripts/2708-place-return-chain-and-link-reshape.loft	open
 early_text_return.rs	an_early_text_return_orphans_no_buffer	wrapper	—	—	0	—	closed: tests/scripts/1338-an-early-text-return-is-delivered-through-the-caller-buffer.loft (@ARMED: LOFT_TEXT_TIMELINE=fail, runner text-buffer leak guard)
 early_text_return.rs	both_backends_answer_the_same_and_leave_the_callers_text_alone	wrapper	—	—	0	—	closed: tests/scripts/1338-an-early-text-return-is-delivered-through-the-caller-buffer.loft (@ARMED: default / LOFT_TEXT_TIMELINE=fail; falsified: d5 caller &text overwrite fails on both backends)
@@ -959,8 +959,8 @@ expressions.rs	call_with_null	language	—	—	0	—	open
 expressions.rs	call_text_null	language	—	—	0	—	open
 expressions.rs	call_int_null	language	—	—	0	—	open
 expressions.rs	if_typing	language	—	—	0	—	open
-expressions.rs	tuple_element_offsets	leaves	—	—	0	—	open
-expressions.rs	tuple_owned_elements	leaves	—	—	0	—	open
+expressions.rs	tuple_element_offsets	leaves	—	—	0	—	leaves: the places of a tuple on the stack of the Rust interpreter
+expressions.rs	tuple_owned_elements	leaves	—	—	0	—	leaves: the places of a tuple on the stack of the Rust interpreter
 expressions.rs	coroutine_status_construct	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
 expressions.rs	coroutine_status_ordering	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
 expressions.rs	stack_trace_returns_frames	language	—	—	0	—	open
@@ -1094,10 +1094,10 @@ extract.rs	e6_refuses_control_flow_that_escapes_the_slice	language	—	—	0	—
 extract.rs	e6_method_extraction_threads_self_and_preserves_behaviour	language	—	—	0	—	closed: selfhost/tests/lang_server_test.loft (falsification owed)
 extract.rs	e1_refuses_a_selection_inside_a_nested_block	host	—	—	0	—	closed: selfhost/tests/lang_server_test.loft (falsification owed)
 extraction_hygiene.rs	forbidden_library_symbols_absent_from_src	script	—	—	0	—	open
-extraction_hygiene.rs	forbidden_library_deps_absent_from_main_cargo	script	—	—	0	—	open
+extraction_hygiene.rs	forbidden_library_deps_absent_from_main_cargo	script	—	—	0	—	leaves: the crates in Cargo.toml
 extraction_hygiene.rs	manifest_native_functions_cover_drained_libraries	script	—	—	0	—	open
 extraction_hygiene.rs	native_libraries_follow_clean_binding_pattern	script	—	—	0	—	open
-extraction_hygiene.rs	library_modules_keep_their_layers	script	—	—	0	—	open
+extraction_hygiene.rs	library_modules_keep_their_layers	script	—	—	0	—	leaves: the layers of the Rust crate
 fast_table.rs	a_stack_instrument_still_sees_the_checked_accessor	output	—	—	0	—	leaves: Two tables of Rust functions, one operator each.
 fast_table.rs	the_direct_path_answers_what_the_checked_path_answers	output	—	—	0	—	leaves: Two tables of Rust functions, one operator each.
 fast_table.rs	the_two_tables_hold_the_same_operators	leaves	—	—	0	—	leaves: Two tables of Rust functions, one operator each.
@@ -1202,7 +1202,7 @@ heap_free_discipline.rs	freeing_null_is_a_no_op	leaves	@FR-H-FreeNull @FR-H-Free
 heap_free_discipline.rs	freeing_twice_is_refused	leaves	@FR-H-FreeTwice	—	1	tests/fixtures/3177_default_over_a_branch.loft	closed: src/c/tests/store.c::a_store_freed_twice_stops_the_run
 heap_free_discipline.rs	a_freed_slot_is_reused_which_is_why_a_double_free_bites	leaves	—	—	0	—	closed: src/c/tests/store.c::freed_sentinel_is_free
 heap_free_discipline.rs	the_double_free_census_counts_a_re_free	leaves	—	—	0	—	closed: src/c/tests/store.c::a_store_freed_twice_stops_the_run
-heap_free_discipline.rs	lifo_order_is_not_a_fault	leaves	—	—	0	—	open
+heap_free_discipline.rs	lifo_order_is_not_a_fault	leaves	—	—	0	—	closed: src/c/tests/store.c::an_older_store_is_freed_before_a_newer_one
 heap_free_discipline.rs	freeing_the_stack_store_is_refused	leaves	@FR-H-FreeStack	—	0	—	leaves: The Rust interpreter keeps its stack in a store; loft in loft does not.
 heap_nstore.rs	every_position_that_warns_for_a_scalar_warns_for_a_record	wrapper	—	—	0	—	open
 heap_nstore.rs	the_opt_out_silences_every_position	wrapper	—	—	0	—	open
@@ -1281,17 +1281,17 @@ hosted_coverage.rs	the_coverage_check_holds_its_baseline_both_ways	host	—	—	
 hosted_unit.rs	a_hosted_c_library_works_on_the_interpreters_stores	host	—	—	0	—	open
 hosted_unit.rs	the_hosted_verify_passes_a_sound_unit_and_names_a_planted_write	host	@FR-H-TextReplace	—	2	tests/scripts/a-text-keyed-write-releases-the-key-text-it-replaces.loft	open
 hosted_unit.rs	a_hosted_unit_built_by_one_program_runs_in_another	host	—	—	0	—	open
-hosted_unit.rs	the_c_runtime_reaches_a_stores_type_only_through_its_translation	leaves	@FR-C-Publish	—	0	—	open
-hosted_unit.rs	a_published_value_is_worked_out_before_the_lock	leaves	@FR-C-Publish	—	0	—	open
+hosted_unit.rs	the_c_runtime_reaches_a_stores_type_only_through_its_translation	leaves	@FR-C-Publish	—	0	—	closed: selfhost/tests/repository_test.loft::test_the_c_reaches_a_stores_type_through_its_translation
+hosted_unit.rs	a_published_value_is_worked_out_before_the_lock	leaves	@FR-C-Publish	—	0	—	closed: selfhost/tests/repository_test.loft::test_the_c_works_out_a_published_value_before_the_lock
 hosted_unit.rs	a_hosted_unit_shares_its_shim_with_the_interpreter	output	—	—	0	—	open
 hosted_unit.rs	the_verify_twin_answers_where_an_interpreted_caller_reads	host	—	—	0	—	open
 hosted_unit.rs	a_call_back_into_the_interpreter_keeps_its_callers_frames	host	—	—	0	—	open
 hosted_unit.rs	a_library_built_once_is_adopted_with_no_c_compiler	output	—	—	0	—	open
 hosted_unit.rs	a_hosted_unit_is_the_same_text_wherever_it_is_built	host	—	—	0	—	open
 hosted_unit.rs	a_library_function_named_like_a_stdlib_native_builds_as_a_hosted_unit	host	—	—	0	—	open
-hosted_unit.rs	the_lock_byte_names_the_same_kinds_in_the_interpreter_and_the_c	leaves	@FR-G-Iface	—	0	—	open
+hosted_unit.rs	the_lock_byte_names_the_same_kinds_in_the_interpreter_and_the_c	leaves	@FR-G-Iface	—	0	—	leaves: it holds two spellings of one byte together, and the Rust one goes
 hosted_unit.rs	a_library_declaring_interfaces_and_generics_builds_and_verifies_its_hosted_unit	host	@FR-G-Iface @FR-H-FreeAll	—	3	tests/scripts/688-abandoned-return-candidate-leak.loft	open
-hosted_unit.rs	a_json_lookup_that_misses_in_a_hosted_unit_leaves_no_store_at_exit	host	@FR-H-FreeAll @FR-L-Escape	—	8	tests/scripts/682-closure-capture-borrow.loft	open
+hosted_unit.rs	a_json_lookup_that_misses_in_a_hosted_unit_leaves_no_store_at_exit	host	@FR-H-FreeAll @FR-L-Escape	—	8	tests/scripts/688-abandoned-return-candidate-leak.loft	open
 hosted_unit.rs	a_unit_never_reads_a_struct_the_program_lays_out	host	@FR-L-Escape	—	5	tests/scripts/682-closure-capture-borrow.loft	open
 html_asyncify.rs	html_asyncify_program_resumes_to_completion	host	—	#450	0	—	open
 html_asyncify.rs	the_c_page_resumes_to_completion	host	—	—	0	—	open
@@ -1311,7 +1311,7 @@ html_fonts.rs	a_declared_font_reaches_the_emitted_page_on_the_c	host	—	—	0	�
 html_fonts.rs	a_drifting_family_is_refused_before_the_build	host	—	—	0	—	open
 html_fonts.rs	a_drifting_family_is_refused_before_the_build_on_the_c	host	—	—	0	—	open
 html_gl_imports.rs	the_c_page_imports_the_vector_argument_host_import	host	—	#423	0	—	open
-html_page_store.rs	a_browser_page_reads_a_store_out_of_its_own_filesystem	host	@FR-L-Sound @FR-S-Gate	—	5	tests/scripts/golden-images-whole.loft	open
+html_page_store.rs	a_browser_page_reads_a_store_out_of_its_own_filesystem	host	@FR-L-Sound @FR-S-Gate	—	5	tests/scripts/store_load_layout_gate_changed.loft	open
 html_page_store.rs	a_browser_page_converts_a_store_written_under_an_older_layout	host	@FR-L-Sound	—	1	tests/scripts/store_load_layout_gate_changed.loft	open
 html_render.rs	brick_buster_browser_renders_without_console_errors	host	—	—	0	—	host: doc/brick-buster.html (a prebuilt `--html` page) in headless chrome via tools/html_render_check.mjs: no console error, canvas has >= 20 colours, no `sprite pack` fallback text
 html_render.rs	html_canvas_is_allocated_at_the_display_resolution	host	—	—	0	—	host: the same page at device scale factor 2: canvas.width == round(cssWidth * devicePixelRatio), same for height
@@ -1424,13 +1424,13 @@ introspect.rs	an_empty_stubs_arguments_have_their_slots	output	—	—	0	—	ope
 introspect_dispatch.rs	a_static_dispatched_call_lowers_to_a_direct_call	output	—	—	0	—	open
 invariant_arith.rs	a_by_reference_argument_escapes_the_non_sentinel_proof	language	—	—	0	—	open
 ir_schema_roundtrip.rs	stdlib_types_round_trip	output	—	—	0	—	open
-ir_schema_roundtrip.rs	stdlib_values_round_trip	leaves	—	—	0	—	open
+ir_schema_roundtrip.rs	stdlib_values_round_trip	leaves	—	—	0	—	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
 ir_schema_roundtrip.rs	stdlib_attributes_round_trip	output	—	—	0	—	open
 ir_schema_roundtrip.rs	stdlib_definitions_round_trip	output	—	—	0	—	open
 ir_schema_roundtrip.rs	stdlib_whole_data_round_trip	output	—	—	0	—	open
-ir_schema_roundtrip.rs	stdlib_load_compares_equal_to_fresh	leaves	—	—	0	—	open
+ir_schema_roundtrip.rs	stdlib_load_compares_equal_to_fresh	leaves	—	—	0	—	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
 ir_schema_roundtrip.rs	a_const_parameter_survives_both_codecs	language	—	—	0	—	open
-ir_schema_roundtrip.rs	every_number_a_header_holds_says_what_it_numbers	leaves	@FR-R-WorkBuffer	—	3	tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft	open
+ir_schema_roundtrip.rs	every_number_a_header_holds_says_what_it_numbers	leaves	@FR-R-WorkBuffer	—	3	tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
 ir_schema_roundtrip.rs	a_program_checked_against_placed_headers_declares_what_it_parses	output	@FR-R-WorkBuffer	—	3	tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft	open
 ir_schema_roundtrip.rs	a_placed_callee_answers_its_callers_as_its_body_does	output	—	—	0	—	open
 ir_schema_roundtrip.rs	a_used_files_header_reads_back_as_its_declarations	output	—	—	0	—	open
@@ -1461,7 +1461,7 @@ join_arm_order.rs	every_arm_order_and_spelling_lowers_its_caller_alike	output	�
 join_read.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output	—	—	0	—	open
 join_witness.rs	every_arm_of_a_joined_local_is_a_witnessed_buffer	output	—	—	0	—	open
 join_witness.rs	the_switch_pairs_nothing	output	—	—	0	—	open
-json_corpus.rs	corpus_matches_golden	leaves	—	—	0	—	open
+json_corpus.rs	corpus_matches_golden	leaves	—	—	0	—	closed: tests/scripts/what-json-parse-reads-is-the-value-and-its-kind.loft (the six in loft's own form: a-value-is-read-in-the-form-loft-writes-it.loft)
 json_corpus.rs	harness_is_not_vacuous	leaves	—	—	0	—	leaves: Asks whether the Rust test beside it can fail.
 json_corpus_nesting.rs	a_document_nested_too_deep_is_refused_not_a_crash	wrapper	—	—	0	—	open
 json_ref_read.rs	a_pointer_names_a_live_record_of_the_references_type	wrapper	—	—	0	—	open
@@ -1482,18 +1482,18 @@ keyed_same_name.rs	a_par_worker_answers_its_own_keyed_struct_of_a_shared_name	la
 keyed_text_borrow.rs	a_keyed_element_text_returned_through_a_borrow_leaves_no_buffer_text_borrow	wrapper	—	—	0	—	open
 keyed_text_borrow.rs	a_keyed_element_text_answers_the_same_on_both_backends_text_borrow	wrapper	—	—	0	—	open
 keyless_sorted_subscript.rs	a_subscript_on_a_keyless_sorted_is_refused_without_an_ice	host	—	—	0	—	open
-later_call_return_buffer.rs	a_later_declared_call_gets_a_buffer_of_its_own	output	@FR-H-FreeTwice @FR-O-Buffer	—	14	tests/fixtures/3177_default_over_a_branch.loft	open
-later_call_return_buffer.rs	a_loop_exit_ahead_of_an_adopting_literal_rebind_frees_once	language	@FR-H-FreeTwice @FR-O-Buffer	—	14	tests/fixtures/3177_default_over_a_branch.loft	open
-layout_alignment.rs	every_field_and_every_stride_is_aligned	leaves	@FR-L-Tuple	—	1	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	open
-layout_alignment.rs	the_storage_view_of_a_tuple_is_its_record_layout	leaves	@FR-L-Tuple	—	1	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	open
-layout_alignment.rs	the_layouts_are_the_hand_computed_ones	leaves	@FR-L-Tuple	—	1	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	open
-layout_descriptor.rs	descriptor_render_reproduces_layout_dump	leaves	—	—	0	—	open
+later_call_return_buffer.rs	a_later_declared_call_gets_a_buffer_of_its_own	output	@FR-H-FreeTwice @FR-O-Buffer	—	14	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
+later_call_return_buffer.rs	a_loop_exit_ahead_of_an_adopting_literal_rebind_frees_once	language	@FR-H-FreeTwice @FR-O-Buffer	—	14	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
+layout_alignment.rs	every_field_and_every_stride_is_aligned	leaves	@FR-L-Tuple	—	1	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	closed: tests/scripts/pln114-layout-widths.loft and a-store-is-laid-out-as-the-golden-says.loft
+layout_alignment.rs	the_storage_view_of_a_tuple_is_its_record_layout	leaves	@FR-L-Tuple	—	1	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	leaves: the Rust keeps a second computation of a tuple beside its record; the port has the record alone
+layout_alignment.rs	the_layouts_are_the_hand_computed_ones	leaves	@FR-L-Tuple	—	1	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	closed: tests/scripts/pln114-layout-widths.loft and a-store-is-laid-out-as-the-golden-says.loft
+layout_descriptor.rs	descriptor_render_reproduces_layout_dump	leaves	—	—	0	—	closed: tests/scripts/a-store-is-laid-out-as-the-golden-says.loft
 layout_descriptor.rs	keyed_collections_emit_iterated_nodes	language	—	—	0	—	open
 layout_descriptor.rs	read_via_descriptor_matches_read_data_and_truth	leaves	—	—	0	—	open
 layout_descriptor.rs	keyed_collection_read_is_refused_not_panicked	leaves	—	—	0	—	open
 layout_descriptor.rs	descriptor_to_json_is_well_formed_and_faithful	leaves	—	—	0	—	open
-layout_descriptor.rs	the_corpus_dump_reads_back_into_its_description	leaves	—	—	0	—	open
-layout_descriptor.rs	a_moved_field_is_seen_by_the_comparison	leaves	—	—	0	—	open
+layout_descriptor.rs	the_corpus_dump_reads_back_into_its_description	leaves	—	—	0	—	closed: tests/scripts/a-store-is-laid-out-as-the-golden-says.loft
+layout_descriptor.rs	a_moved_field_is_seen_by_the_comparison	leaves	—	—	0	—	closed: tests/scripts/a-store-is-laid-out-as-the-golden-says.loft
 layout_descriptor.rs	swapped_same_named_variants_have_different_identities	language	—	—	0	—	open
 layout_golden.rs	layout_golden	leaves	—	#477	0	—	closed: tests/scripts/a-store-is-laid-out-as-the-golden-says.loft (both halves)
 layout_golden.rs	layout_contract_pin_is_consistent	leaves	—	—	0	—	leaves: Two constants of the Rust sources against each other (a contract that is not frozen yet).
@@ -1565,7 +1565,7 @@ leak.rs	p150_early_return_struct_orphans_caller_pre_alloc	language	—	—	0	—
 leak.rs	p291_vector_append_fn_call_result_no_leak	language	—	—	0	—	open
 leak.rs	p291_vector_append_with_inner_vector_no_leak	language	—	—	0	—	open
 leak.rs	p290_iter_struct_hash_field_no_panic	language	—	—	0	—	open
-leak.rs	dclo2_stored_short_lambda_map_no_crash	leaves	—	—	0	—	open
+leak.rs	dclo2_stored_short_lambda_map_no_crash	leaves	—	—	0	—	closed: tests/scripts/a-short-lambda-stored-first-is-refused-where-its-type-is-asked.loft
 leak.rs	p290_sret_struct_with_hash_field_deep_copy_no_crash	language	—	—	0	—	open
 leak.rs	p150_moros_map_serial_leak	leaves	—	—	0	—	closed: selfhost/tests/library_programs_test.loft::test_a_library_runs_its_own_tests (moros_map)
 leak.rs	brick_buster_yield_resume	leaves	—	—	0	—	closed: tests/scripts/85-yield-resume.loft (the runner reports a store that is left)
@@ -1990,7 +1990,7 @@ native.rs	native_features	wrapper	—	—	0	—	open
 native.rs	native_limits_at_full_size	language	—	—	0	—	open
 native.rs	?	leaves	—	—	0	—	open
 native.rs	native_script_chunks_cover_the_corpus	host	—	—	0	—	open
-native.rs	pool_tests_declare_their_lanes_to_nextest	leaves	—	—	0	—	open
+native.rs	pool_tests_declare_their_lanes_to_nextest	leaves	—	—	0	—	leaves: the settings of the Rust test runner
 native.rs	native_c_binding_calls_libc	language	—	—	0	—	open
 native.rs	interpreted_and_native_c_bindings_agree	language	—	—	0	—	open
 native.rs	c_binding_matrix_against_a_declared_library	host	—	—	0	—	open
@@ -2034,14 +2034,14 @@ native.rs	a_shipped_c_library_travels_with_the_program	host	—	—	0	—	open
 native.rs	a_fn_level_expect_fail_keeps_its_siblings_in_the_native_suite	wrapper	—	—	0	—	open
 native.rs	a_c_shim_links_into_the_wasm_target	host	—	—	0	—	open
 native.rs	two_c_shims_link_into_the_wasm_target	host	—	—	0	—	open
-native_abi_contract.rs	native_declarations_and_exports_agree	leaves	—	—	0	—	open
+native_abi_contract.rs	native_declarations_and_exports_agree	leaves	—	—	0	—	leaves: the exports of Rust crates of the fixtures
 native_abi_contract.rs	the_check_detects_a_deliberate_mismatch	language	—	—	0	—	open
 native_cache_publish.rs	concurrent_cold_cache_runs_all_succeed	wrapper	—	—	0	—	open
 native_cache_publish.rs	harness_can_fail	host	—	—	0	—	open
 native_ext.rs	native_integer_function	language	—	—	0	—	open
 native_ext.rs	native_symbol_name_differs_from_fn_name	language	—	—	0	—	open
 native_loader.rs	a_package_s_own_native_library_is_refused_on_every_backend	host	—	—	0	—	open
-native_loader.rs	every_declaration_of_a_rust_native_part_is_refused	leaves	—	—	0	—	open
+native_loader.rs	every_declaration_of_a_rust_native_part_is_refused	leaves	—	—	0	—	leaves: a library with a Rust part, which nothing reads any more
 native_loader.rs	a_sibling_compile_does_not_take_over_this_program_s_stub_set	language	—	—	0	—	open
 native_no_silent_stub.rs	no_generated_function_is_both_called_and_empty	output	—	—	0	—	open
 native_no_silent_stub.rs	yield_frame_still_runs_on_both_backends	language	—	—	0	—	open
@@ -2138,13 +2138,13 @@ omitted_field_lint.rs	an_omitted_optional_enum_field_is_not_advised	language	—
 omitted_field_lint.rs	an_enum_without_a_default_is_refused_without_the_advice	language	—	—	0	—	open
 omitted_field_lint.rs	an_omitted_scalar_field_is_still_advised	language	—	—	0	—	open
 one_of_several_args.rs	the_interpreter_copies_without_a_witness	output	—	—	0	—	open
-own_format_alignment.rs	db_baseline_unquoted_keys_bare_enum	leaves	—	—	0	—	open
-own_format_alignment.rs	db_text_escapes	leaves	—	—	0	—	open
-own_format_alignment.rs	db_float_whole_number	leaves	—	—	0	—	open
-own_format_alignment.rs	db_struct_type_tag	leaves	@FR-D-Enum	—	0	—	open
-own_format_alignment.rs	db_unknown_enum_degrades_to_null	leaves	@FR-D-Enum	—	0	—	open
-own_format_alignment.rs	db_qualified_enum	leaves	—	—	0	—	open
-own_format_alignment.rs	show_loft_round_trips_struct	leaves	—	—	0	—	open
+own_format_alignment.rs	db_baseline_unquoted_keys_bare_enum	leaves	—	—	0	—	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_text_escapes	leaves	—	—	0	—	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_float_whole_number	leaves	—	—	0	—	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_struct_type_tag	leaves	@FR-D-Enum	—	0	—	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_unknown_enum_degrades_to_null	leaves	@FR-D-Enum	—	0	—	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_qualified_enum	leaves	—	—	0	—	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	show_loft_round_trips_struct	leaves	—	—	0	—	leaves: `show_loft` has one reader, the prompt of the Rust, which writes a value back as source; the port keeps the session itself (selfhost/tests/repl_test.loft)
 own_format_alignment.rs	lang_struct_type_tag	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/own_format_alignment.txt)
 own_format_alignment.rs	lang_qualified_enum	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/own_format_alignment.txt)
 own_format_alignment.rs	lang_text_escapes	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/own_format_alignment.txt)
@@ -2244,10 +2244,10 @@ panic_halts_both_backends.rs	a_write_to_a_user_locked_store_is_a_loft_fault_on_b
 panic_halts_both_backends.rs	assert_still_halts_on_both_backends	language	@FR-F-Bound	—	0	—	open
 panic_halts_both_backends.rs	a_bound_leaves_a_shipped_build_as_the_unmarked_loop	output	@FR-E-Assert @FR-F-Bound	—	4	tests/scripts/a-decoded-text-is-read-where-it-lies.loft	open
 panic_halts_both_backends.rs	a_shipped_build_carries_no_assertion	output	@FR-E-Assert	—	4	tests/scripts/a-decoded-text-is-read-where-it-lies.loft	open
-panic_halts_both_backends.rs	a_shipped_build_keeps_the_effect_of_an_assertion	output	@FR-E-Assert @FR-F-Mark	—	6	tests/scripts/a-decoded-text-is-read-where-it-lies.loft	open
+panic_halts_both_backends.rs	a_shipped_build_keeps_the_effect_of_an_assertion	output	@FR-E-Assert @FR-F-Mark	—	6	tests/reference/deviation-markers.loft	open
 panic_halts_both_backends.rs	a_shipped_build_pays_nothing_for_a_loop_marker	output	@FR-F-Mark	—	2	tests/reference/deviation-markers.loft	open
 panic_halts_both_backends.rs	log_family_writes_on_both_backends	language	—	—	0	—	open
-panic_halts_both_backends.rs	production_mode_logs_and_continues_on_both_backends	language	@FR-F-Decreases @FR-H-FreeTwice @FR-N-Guard @FR-N-Present	—	2	tests/fixtures/3177_default_over_a_branch.loft	open
+panic_halts_both_backends.rs	production_mode_logs_and_continues_on_both_backends	language	@FR-F-Decreases @FR-H-FreeTwice @FR-N-Guard @FR-N-Present	—	2	tests/scripts/25-nullable-read-consumption.loft	open
 panic_halts_both_backends.rs	a_store_freed_twice_stops_development_and_is_logged_in_production_on_both_backends	language	@FR-H-FreeTwice	—	1	tests/fixtures/3177_default_over_a_branch.loft	open
 panic_halts_both_backends.rs	a_check_that_fails_in_a_worker_makes_a_production_run_exit_1_on_both_backends	wrapper	—	—	0	—	open
 panic_halts_both_backends.rs	a_check_that_fails_in_a_worker_stops_the_program_on_both_backends	wrapper	—	—	0	—	open
@@ -2257,7 +2257,7 @@ panic_halts_both_backends.rs	a_fault_releases_what_the_abandoned_call_made_on_bo
 par_contexts.rs	loops_at_once_answer_the_sequential_values_on_the_interpreter	wrapper	—	—	0	—	open
 par_contexts.rs	loops_at_once_answer_the_sequential_values_on_the_c	output	—	—	0	—	open
 par_contexts.rs	loops_at_once_race_on_nothing_under_thread_sanitizer	output	@FR-C-Own @FR-C-Publish	—	0	—	open
-par_contexts.rs	no_state_is_a_thread_local	leaves	@FR-C-Own @FR-C-Publish	—	0	—	open
+par_contexts.rs	no_state_is_a_thread_local	leaves	@FR-C-Own @FR-C-Publish	—	0	—	closed: scripts/source_rules.py (thread storage)
 par_discard.rs	an_empty_par_body_runs_its_workers_on_the_interpreter	language	—	—	0	—	open
 par_discard.rs	an_empty_par_body_runs_its_workers_on_native	language	—	—	0	—	open
 par_element_borrow.rs	par_element_cells_interpret_under_poison	wrapper	—	—	0	—	open
@@ -2346,7 +2346,7 @@ parse_errors.rs	a_method_one_variant_has_says_nothing_until_called_through_the_e
 parse_errors.rs	a_call_through_the_enum_missing_a_variant_is_refused	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	nullable_receiver_implements_its_variant	language	@FR-F-Recv	—	2	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	a_compound_operator_no_overload_takes_is_refused	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
-parse_errors.rs	an_operator_no_overload_takes_is_refused	language	@FR-F-Recv @FR-Op-Back	—	4	tests/scripts/512-first-grade-format.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
+parse_errors.rs	an_operator_no_overload_takes_is_refused	language	@FR-F-Recv @FR-Op-Back	—	4	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	an_operator_at_an_arity_its_type_lacks_is_refused	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	a_prefix_operator_refusal_names_the_token_written	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	a_method_call_over_an_uncovered_pair_is_refused_once_like_the_call	language	@FR-F-Recv	—	2	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
@@ -2590,8 +2590,8 @@ parse_errors.rs	b_ref_reshape_callee_growth_in_a_loop_is_error	language	@FR-Col-
 parse_errors.rs	b_ref_reshape_callee_keyed_growth_is_error	language	@FR-Col-Lookup	—	7	tests/scripts/12-collections.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	b_ref_reshape_rekey_through_amp_link_on_a_hash_is_error	language	@FR-Col-Lookup	—	7	tests/scripts/12-collections.loft	open
 parse_errors.rs	b_ref_reshape_rekey_through_amp_link_on_an_index_is_error	language	—	—	0	—	open
-parse_errors.rs	b_ref_reshape_rekey_a_coordinate_axis_through_amp_link_is_error	language	@FR-Col-Lookup @FR-N-Domain	—	10	tests/scripts/02-floats.loft	open
-parse_errors.rs	b_ref_reshape_rekey_through_amp_link_on_a_nullable_receiver_is_error	language	@FR-Col-Lookup @FR-N-Domain	—	10	tests/scripts/02-floats.loft	open
+parse_errors.rs	b_ref_reshape_rekey_a_coordinate_axis_through_amp_link_is_error	language	@FR-Col-Lookup @FR-N-Domain	—	10	tests/scripts/12-collections.loft	open
+parse_errors.rs	b_ref_reshape_rekey_through_amp_link_on_a_nullable_receiver_is_error	language	@FR-Col-Lookup @FR-N-Domain	—	10	tests/scripts/12-collections.loft	open
 parse_errors.rs	b_ref_reshape_keyed_removal_under_amp_link_is_error	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	b_ref_reshape_rekey_through_amp_link_is_error	language	—	—	0	—	open
 parse_errors.rs	b_ref_reshape_container_reassign_under_amp_link_is_error	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
@@ -2749,17 +2749,17 @@ parse_errors.rs	a_nested_enum_match_null_arm_does_not_widen_an_outer_match	langu
 parse_errors.rs	b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused	language	@FR-B-Ref-Reshape @FR-B-RefType-Return	—	6	tests/scripts/2708-place-return-chain-and-link-reshape.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused	language	@FR-B-Disturb @FR-B-Ref-Reshape @FR-B-RefType-Return	—	10	tests/scripts/2708-place-return-chain-and-link-reshape.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	b_ref_reshape_call_site_place_return_arguments_are_refused	language	@FR-B-Ref-Reshape @FR-B-RefType-Return @FR-Const-Value	—	8	tests/scripts/2708-place-return-chain-and-link-reshape.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
-parse_errors.rs	const_collection_place_return_assign_and_append_are_refused	language	@FR-B-RefType-Return @FR-Const-Value	—	6	tests/scripts/40-const-fields.loft	open
+parse_errors.rs	const_collection_place_return_assign_and_append_are_refused	language	@FR-B-RefType-Return @FR-Const-Value	—	6	tests/scripts/2708-place-return-chain-and-link-reshape.loft	open
 parse_errors.rs	c174_macro_and_derive_syntax_are_not_part_of_loft	language	@FR-H-Write-Else	—	1	tests/reference/store-else.loft	open
 parse_errors.rs	c213_a_loop_takes_no_else_arm	language	@FR-C-Var @FR-H-Write-Else	—	2	tests/scripts/25-sorted-enum-variant-range.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
-parse_errors.rs	a_link_to_a_field_at_different_offsets_names_the_offsets	language	@FR-C-Var @FR-H-Drop	—	7	tests/scripts/25-sorted-enum-variant-range.loft	open
+parse_errors.rs	a_link_to_a_field_at_different_offsets_names_the_offsets	language	@FR-C-Var @FR-H-Drop	—	7	tests/fixtures/3177_default_over_a_branch_hooks.loft	open
 parse_errors.rs	a_droppable_write_is_never_a_dead_assignment	language	@FR-H-Drop	—	6	tests/fixtures/3177_default_over_a_branch_hooks.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
-parse_str.rs	parse_str_survives_a_use_clause	leaves	—	—	0	—	open
+parse_str.rs	parse_str_survives_a_use_clause	leaves	—	—	0	—	leaves: a door of the Rust parser that only its tests use
 parser_statement.rs	complete_statements_are_complete	language	—	—	0	—	open
 parser_statement.rs	open_constructs_need_more	language	—	—	0	—	open
-parser_statement.rs	trailing_operator_needs_more	leaves	—	—	0	—	open
-parser_statement.rs	unterminated_string_needs_more	leaves	—	—	0	—	open
-parser_statement.rs	line_comment_does_not_confuse_brackets	leaves	—	—	0	—	open
+parser_statement.rs	trailing_operator_needs_more	leaves	—	—	0	—	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
+parser_statement.rs	unterminated_string_needs_more	leaves	—	—	0	—	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
+parser_statement.rs	line_comment_does_not_confuse_brackets	leaves	—	—	0	—	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
 parser_statement.rs	top_level_struct_registers	language	—	—	0	—	open
 parser_statement.rs	top_level_fn_registers	language	—	—	0	—	open
 parser_statement.rs	incomplete_def_needs_more	language	—	—	0	—	open
@@ -2768,7 +2768,7 @@ parser_statement.rs	later_statement_sees_earlier_def	language	—	—	0	—	open
 parser_statement.rs	bare_expression_wraps_into_runnable_fn	host	—	—	0	—	open
 parser_statement.rs	call_expression_after_def	language	—	—	0	—	open
 parser_statement.rs	bad_expression_rolls_back	host	—	—	0	—	open
-parser_statement.rs	what_holds_no_code_keeps_no_statement_open	leaves	—	—	0	—	open
+parser_statement.rs	what_holds_no_code_keeps_no_statement_open	leaves	—	—	0	—	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
 path_dependency_resolution.rs	a_declared_path_dep_resolves_with_the_lib_flag	host	—	—	0	—	open
 path_dependency_resolution.rs	a_declared_path_dep_resolves_with_no_flag_at_all	host	—	—	0	—	open
 path_dependency_resolution.rs	the_lib_flag_alone_keeps_working	host	—	—	0	—	open
@@ -2791,9 +2791,9 @@ per_file_build.rs	a_library_that_does_not_parse_answers_alone_as_in_a_whole_buil
 per_file_build.rs	a_unit_names_a_vectors_wrapper_alike_whichever_type_of_a_name_comes_first	output	@FR-F-Order @FR-O-Borrow-Final	—	0	—	open
 per_file_build.rs	a_lone_member_types_a_call_of_an_unread_partner_by_its_declaration	output	@FR-F-Order @FR-O-Borrow-Final	—	0	—	open
 per_file_build.rs	a_lone_member_clears_a_borrow_at_a_call_of_a_partner_read_later	output	@FR-O-Borrow-Final @FR-R-HostStore @FR-R-Inline	—	2	tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft	open
-per_file_build.rs	a_lone_member_sees_through_a_body_moved_into_its_store_twin	output	@FR-R-HostStore @FR-R-Inline @FR-R-Transient	—	8	tests/scripts/a-returned-vector-read-and-dropped-is-built-outside-the-store.loft	open
+per_file_build.rs	a_lone_member_sees_through_a_body_moved_into_its_store_twin	output	@FR-R-HostStore @FR-R-Inline @FR-R-Transient	—	8	tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft	open
 per_file_build.rs	no_unit_calls_a_frame_result_twin_of_another_files_function	output	@FR-F-Order @FR-O-Borrow-Final @FR-R-Transient	—	6	tests/scripts/a-returned-vector-read-and-dropped-is-built-outside-the-store.loft	open
-per_file_build.rs	a_lone_member_reads_the_borrows_the_sweep_gave_its_partners_return	output	@FR-F-Order @FR-O-Borrow-Final @FR-O-Oracle @FR-R-TailSelf	—	5	tests/error_messages/cases/26_runtime_recursion_overflow.loft	open
+per_file_build.rs	a_lone_member_reads_the_borrows_the_sweep_gave_its_partners_return	output	@FR-F-Order @FR-O-Borrow-Final @FR-O-Oracle @FR-R-TailSelf	—	5	tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft	open
 per_file_build.rs	a_lone_member_reads_the_class_of_a_partners_answer_its_tail_jump_reshaped	output	@FR-O-Oracle @FR-R-ElemFirst @FR-R-TailSelf	—	8	tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft	open
 per_file_build.rs	a_lone_member_builds_a_placed_functions_vector_in_the_element_it_goes_to	output	@FR-F-Order @FR-H-LongRef @FR-R-ElemFirst	—	3	tests/scripts/164-element-place.loft	open
 per_file_build.rs	a_closure_named_like_another_files_links_nothing_and_is_numbered_by_its_file	output	@FR-B-Ref-Reshape @FR-F-Order @FR-H-LongRef	—	3	tests/scripts/2708-place-return-chain-and-link-reshape.loft	open
@@ -2814,7 +2814,7 @@ per_file_build.rs	a_default_takes_the_parameters_it_names_however_the_cycle_is_e
 per_file_build.rs	a_pub_function_read_ahead_publishes_what_its_body_makes	output	@FR-F-Surface	—	16	tests/scripts/a-library-function-is-a-value-under-its-qualified-name.loft	open
 per_file_build.rs	a_placed_file_that_loads_a_store_links_its_drain_and_sidecar	output	@FR-F-Order	—	0	—	open
 per_file_build.rs	a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone	output	@FR-F-Order @FR-R-WorkBuffer	—	3	tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft	open
-per_file_build.rs	a_call_through_a_function_value_writes_no_buffer_the_program_widens	output	@FR-R-HostStore @FR-R-WorkBuffer	—	5	tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft	open
+per_file_build.rs	a_call_through_a_function_value_writes_no_buffer_the_program_widens	output	@FR-R-HostStore @FR-R-WorkBuffer	—	5	tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft	open
 per_file_build.rs	a_placed_callee_answers_what_the_host_store_rewrite_reads	output	@FR-F-Order @FR-R-HostStore	—	2	tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft	open
 per_file_build.rs	a_caller_reads_its_callee_after_the_callee_is_scoped	output	@FR-E-Left @FR-F-Order	—	2	tests/scripts/an-operand-is-copied-only-when-a-later-operand-can-write-it.loft	open
 per_file_build.rs	a_placed_callee_answers_which_vectors_it_writes	output	@FR-B-Copy @FR-B-View @FR-E-Left	—	53	tests/scripts/3103-a-part-of-a-choice-is-a-view-of-the-arm-that-ran.loft	open
@@ -2838,9 +2838,9 @@ per_file_build.rs	a_placed_c_twin_takes_a_float_where_a_file_built_alone_calls_i
 per_file_build.rs	a_placed_library_links_its_body_types_operators_and_native_bindings	output	@FR-Op-Hook @FR-Op-Name	—	0	—	open
 per_file_build.rs	a_library_built_apart_binds_its_optional_c_library_lazily	output	—	—	0	—	open
 per_file_build.rs	a_dependency_reached_by_another_path_is_built_apart_after_an_edit	output	—	—	0	—	open
-per_file_build.rs	no_field_of_the_context_hangs_on_a_switch_a_unit_sets_in_its_text	leaves	—	—	0	—	open
+per_file_build.rs	no_field_of_the_context_hangs_on_a_switch_a_unit_sets_in_its_text	leaves	—	—	0	—	closed: selfhost/tests/repository_test.loft::test_no_field_of_the_context_hangs_on_a_switch_of_one_unit
 per_file_build.rs	builds_of_one_program_at_once_each_answer	output	@FR-L-Narrow	—	6	tests/scripts/1009-width-type-bounds.loft	open
-per_file_build.rs	a_placed_library_links_a_narrow_vector_its_body_makes	output	@FR-F-Recv @FR-L-Narrow	—	8	tests/scripts/1009-width-type-bounds.loft	open
+per_file_build.rs	a_placed_library_links_a_narrow_vector_its_body_makes	output	@FR-F-Recv @FR-L-Narrow	—	8	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	open
 per_file_build.rs	a_placed_librarys_generic_methods_are_members_of_their_receivers	output	@FR-F-Recv	—	2	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	open
 per_file_build.rs	a_plain_check_prepares_no_per_file_build	output	@FR-R-BufferReturn	—	1	tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	open
 per_file_build.rs	a_work_twin_stays_linked_when_another_file_is_edited	output	@FR-R-BufferReturn	—	1	tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	open
@@ -2871,7 +2871,7 @@ per_file_build.rs	a_constants_temporaries_leave_its_users_alone	output	@FR-H-Con
 per_file_build.rs	a_package_files_job_keeps_its_header	output	@FR-Op-Conv	—	0	—	open
 per_file_build.rs	a_placed_package_file_keeps_its_qualifier_and_its_conversion	output	@FR-Op-Conv	—	0	—	open
 per_file_build.rs	a_placed_library_that_loads_over_a_url_links	output	@FR-F-Package	—	1	tests/scripts/2501-a-bare-variant-against-a-field-of-a-record-a-module-cycle-declares.loft	open
-per_file_build.rs	a_package_files_unpublished_function_links_from_its_unit_built_alone	language	@FR-F-Package @FR-L-Escape	—	6	tests/scripts/2501-a-bare-variant-against-a-field-of-a-record-a-module-cycle-declares.loft	open
+per_file_build.rs	a_package_files_unpublished_function_links_from_its_unit_built_alone	language	@FR-F-Package @FR-L-Escape	—	6	tests/scripts/682-closure-capture-borrow.loft	open
 per_file_build.rs	a_closure_another_file_puts_in_a_types_fn_field_builds_whole	language	@FR-F-Package @FR-L-Escape	—	6	tests/scripts/2501-a-bare-variant-against-a-field-of-a-record-a-module-cycle-declares.loft	open
 per_file_build.rs	a_placed_library_files_warnings_are_said_by_every_build	output	@FR-F-Order @FR-F-Package	#940	1	tests/scripts/2501-a-bare-variant-against-a-field-of-a-record-a-module-cycle-declares.loft	open
 per_file_build.rs	a_header_a_job_wrote_for_a_file_it_parsed_is_placed_by_the_jobs_after_it	output	@FR-F-Order	—	0	—	open
@@ -2963,19 +2963,19 @@ plan25_e2_json.rs	null_leading_then_present	language	—	—	0	—	open
 plan25_e2_json.rs	all_null_elements	language	—	—	0	—	open
 plan25_e2_json.rs	all_present_no_null	language	—	—	0	—	open
 plan25_e2_layout.rs	test	language	—	—	0	—	open
-plan25_e2_layout.rs	nullable_some_carries_a_dense_row_payload	leaves	—	—	0	—	open
+plan25_e2_layout.rs	nullable_some_carries_a_dense_row_payload	leaves	—	—	0	—	leaves: a switch of the Rust for a layout that was tried (`LOFT_E2_SYNTH`)
 plan25_nullable_enum.rs	synthesises_a_two_variant_enum	language	—	—	0	—	open
 plan25_nullable_enum.rs	null_variant_is_unit_some_carries_the_struct_payload	language	—	—	0	—	open
 plan25_nullable_enum.rs	payload_field_types_match_the_struct	language	—	—	0	—	open
 plan25_nullable_enum.rs	is_idempotent_and_marked_synthetic	language	—	—	0	—	open
-pln114_layout_oracle.rs	tuple_layout_oracle	leaves	—	—	0	—	open
+pln114_layout_oracle.rs	tuple_layout_oracle	leaves	—	—	0	—	closed: loft-suite rules/layout/L-Tuple/a-stored-tuple-is-a-record-packed-like-a-struct-keeping-its-written-positions.loft
 pln14_matrix.rs	heap_values_survive_snapshot_round_trip	language	—	—	0	—	open
 pln14_matrix.rs	materialize_gives_each_value_its_own_home	language	—	—	0	—	open
-pln14_matrix.rs	materialize_of_null_is_null	leaves	—	—	0	—	open
-pln14_matrix.rs	cross_binding_is_a_copy_not_an_alias	leaves	—	—	0	—	open
+pln14_matrix.rs	materialize_of_null_is_null	leaves	—	—	0	—	leaves: how the prompt of the Rust keeps a value between two inputs; the port keeps the session (selfhost/tests/repl_test.loft)
+pln14_matrix.rs	cross_binding_is_a_copy_not_an_alias	leaves	—	—	0	—	closed: tests/scripts/95-alias-copy.loft
 pln14_matrix.rs	faulting_bind_records_a_fault_not_a_value	language	@FR-R-InPlaceLiteral	—	1	tests/scripts/164-in-place-literal.loft	open
-pln14_matrix.rs	a_nested_struct_builds_in_its_hosts_store	leaves	@FR-R-InPlaceLiteral	—	1	tests/scripts/164-in-place-literal.loft	open
-pln14_matrix.rs	calibration_guard_catches_an_unreadable_root	leaves	—	—	0	—	open
+pln14_matrix.rs	a_nested_struct_builds_in_its_hosts_store	leaves	@FR-R-InPlaceLiteral	—	1	tests/scripts/164-in-place-literal.loft	leaves: how the prompt of the Rust keeps a value between two inputs; the port keeps the session (selfhost/tests/repl_test.loft)
+pln14_matrix.rs	calibration_guard_catches_an_unreadable_root	leaves	—	—	0	—	leaves: how the prompt of the Rust keeps a value between two inputs; the port keeps the session (selfhost/tests/repl_test.loft)
 pln14_matrix.rs	a_materialized_value_is_self_contained_in_one_store	language	—	—	0	—	open
 pln14_matrix.rs	a_session_store_survives_re_adoption_at_a_different_slot	language	—	—	0	—	open
 pln14_matrix.rs	env_shadow_agrees_with_a_fresh_evaluation	language	—	—	0	—	open
@@ -3327,7 +3327,7 @@ resolution_index.rs	tail_lambda_parameter_declaration_is_recorded_and_precise	la
 resolution_index.rs	s4_assignment_local_refs_exclude_field_access	language	—	—	0	—	open
 resolution_index.rs	s4_parameter_takes_the_precise_path	language	—	—	0	—	open
 resolution_index.rs	s4_parameter_refs_exclude_a_same_named_field	language	—	—	0	—	open
-resolution_index.rs	s4_loop_binder_takes_the_precise_path	leaves	—	—	0	—	open
+resolution_index.rs	s4_loop_binder_takes_the_precise_path	leaves	—	—	0	—	closed: selfhost/tests/lang_server_test.loft::test_a_new_name_for_what_is_local
 retbuf_adopt.rs	the_switch_restores_the_delivery_copies	output	—	—	0	—	open
 retbuf_reuse.rs	the_buffer_reuse_gate_is_what_keeps_an_escaping_result_alive	wrapper	—	—	0	—	open
 retbuf_reuse.rs	the_buffer_reuse_gate_is_what_keeps_a_reassigned_result_alive	wrapper	—	—	0	—	open
@@ -3492,7 +3492,7 @@ sandbox_cli.rs	a_shared_call_variant_takes_its_path_designation	wrapper	—	—	
 sandbox_cli.rs	a_shared_call_variant_takes_its_fn_designation	wrapper	—	—	0	—	open
 sandbox_cli.rs	a_shared_call_variant_takes_its_designation_on_native	wrapper	@FR-Cap-Safe @FR-G-Mono	—	12	tests/scripts/845-generic-format.loft	open
 sandbox_cli.rs	a_sandboxed_def_reaches_an_ungated_stdlib_generic	language	@FR-Cap-Call @FR-Cap-Safe @FR-G-Mono	—	12	tests/scripts/845-generic-format.loft	open
-sandbox_cli.rs	a_gated_generic_instance_is_held_to_its_gate	language	@FR-Cap-Call @FR-Cap-Deny @FR-G-Mono @FR-H-Drop	—	18	tests/fixtures/3177_default_over_a_branch_hooks.loft	open
+sandbox_cli.rs	a_gated_generic_instance_is_held_to_its_gate	language	@FR-Cap-Call @FR-Cap-Deny @FR-G-Mono @FR-H-Drop	—	18	tests/scripts/845-generic-format.loft	open
 sandbox_cli.rs	a_release_is_judged_by_the_hook_it_runs	language	@FR-Cap-Deny @FR-H-Drop	—	6	tests/fixtures/3177_default_over_a_branch_hooks.loft	open
 sandbox_cli.rs	a_policy_line_guards_or_refuses_the_program	host	@FR-Cap-Deny	—	0	—	open
 sandbox_cli.rs	a_program_is_judged_by_the_policy_of_its_package	output	@FR-Cap-Deny	—	0	—	open
@@ -3608,20 +3608,20 @@ stdlib_namespace.rs	a_program_defines_every_private_stdlib_name	language	—	—
 stdlib_skew.rs	the_untouched_copy_runs_the_program	wrapper	—	—	0	—	open
 stdlib_skew.rs	an_operator_declared_mid_table_is_refused_by_slot_and_name	wrapper	—	—	0	—	open
 stdlib_skew.rs	an_operator_past_the_table_names_make_fill	wrapper	—	—	0	—	open
-stdlib_target_availability.rs	stdlib_rust_templates_resolve_on_wasm	leaves	—	—	0	—	open
+stdlib_target_availability.rs	stdlib_rust_templates_resolve_on_wasm	leaves	—	—	0	—	leaves: the `#rust` templates of the standard library, which only the Rust writer reads
 stdlib_unit.rs	the_standard_library_runs_as_its_c_unit_and_answers_as_interpreted	wrapper	—	—	0	—	open
 steer_warning.rs	steer_fires_on_interpret	wrapper	—	—	0	—	open
 steer_warning.rs	steer_fires_on_native	wrapper	—	—	0	—	open
 steer_warning.rs	loft_no_steer_silences_the_steer	wrapper	—	—	0	—	open
 store_content_eq.rs	the_census_names_no_comparison_by_identity	output	—	—	0	—	open
-store_content_eq.rs	eq_content_scalars_and_text	leaves	—	—	0	—	open
-store_content_eq.rs	eq_content_nested_struct_and_vectors	leaves	—	—	0	—	open
-store_content_eq.rs	eq_content_keyed_collections_compare_by_content_not_insertion	leaves	—	—	0	—	open
-store_content_eq.rs	eq_content_enum_compares_variant_then_fields	leaves	—	—	0	—	open
+store_content_eq.rs	eq_content_scalars_and_text	leaves	—	—	0	—	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
+store_content_eq.rs	eq_content_nested_struct_and_vectors	leaves	—	—	0	—	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
+store_content_eq.rs	eq_content_keyed_collections_compare_by_content_not_insertion	leaves	—	—	0	—	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
+store_content_eq.rs	eq_content_enum_compares_variant_then_fields	leaves	—	—	0	—	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
 store_diff.rs	the_store_differential_reports_its_plant_and_passes_agreeing_stores	output	—	—	0	—	open
 store_diff.rs	the_store_differential_pairs_each_store_with_its_twin	wrapper	—	—	0	—	open
-store_exhaustion.rs	slot_exhaustion_is_loud	leaves	—	—	0	—	open
-store_exhaustion.rs	exhaustion_without_reuse_names_the_mode	leaves	—	—	0	—	open
+store_exhaustion.rs	slot_exhaustion_is_loud	leaves	—	—	0	—	closed: src/c/tests/store.c::a_full_table_of_stores_stops_the_run
+store_exhaustion.rs	exhaustion_without_reuse_names_the_mode	leaves	—	—	0	—	closed: src/c/tests/strict.c::a_table_the_check_filled_says_so
 store_exhaustion.rs	exhaustion_in_a_par_worker_names_the_loop	leaves	—	—	0	—	open
 store_facts.rs	a_scoped_image_tells_what_each_store_does_in_the_sources_terms	wrapper	@FR-B-Copy @FR-B-View @FR-I-Item	—	51	tests/scripts/3103-a-part-of-a-choice-is-a-view-of-the-arm-that-ran.loft	open
 store_facts.rs	an_image_before_the_scope_pass_carries_no_facts	wrapper	—	—	0	—	open
@@ -3629,7 +3629,7 @@ store_facts.rs	a_walk_holds_the_collection_it_walks	wrapper	@FR-I-Replace	—	1	
 store_image_guard.rs	the_guard_says_whether_a_store_is_the_one_that_was_written	wrapper	—	—	0	—	open
 store_image_sound.rs	a_number_inside_an_image_that_does_not_hold_refuses_the_load	language	@FR-S-Index @FR-S-Sound	—	10	tests/scripts/golden-images-whole.loft	open
 store_image_sound.rs	a_tree_or_a_reference_that_does_not_hold_refuses_the_load	language	@FR-S-Index @FR-S-Sound @FR-S-Tree	—	11	tests/scripts/golden-images-whole.loft	open
-store_image_sound.rs	a_spatial_or_trie_tree_that_does_not_hold_refuses_the_load	language	@FR-S-Sound @FR-S-Tree	—	11	tests/scripts/store_load_prefix.loft	open
+store_image_sound.rs	a_spatial_or_trie_tree_that_does_not_hold_refuses_the_load	language	@FR-S-Sound @FR-S-Tree	—	11	tests/scripts/golden-images-paged.loft	open
 store_image_sound.rs	a_hoisted_loop_reads_no_further_than_the_record_holds	language	@FR-S-Sound	—	9	tests/scripts/store_load_prefix.loft	open
 store_image_sound.rs	a_proven_index_and_an_element_walk_read_no_further_than_the_record_holds	language	@FR-S-Sound	—	9	tests/scripts/store_load_prefix.loft	open
 store_image_sound.rs	a_hash_table_whose_layout_does_not_hold_refuses_the_load	language	@FR-S-Sound	—	9	tests/scripts/store_load_prefix.loft	open
@@ -3746,7 +3746,7 @@ store_persist_loft.rs	a_trie_survives_the_rebuild_and_comes_out_in_key_order	wra
 store_persist_loft.rs	store_load_keys_text_batches_what_the_loop_repeats	wrapper	—	—	0	—	open
 store_persist_loft.rs	store_load_keys_text_serves_a_trie	wrapper	@FR-Col-Bucket	—	1	tests/scripts/a-hash-table-has-a-power-of-two-bucket-count.loft	open
 store_persist_loft.rs	a_hash_written_under_either_bucket_sizing_reads_under_both	wrapper	@FR-Col-Bucket @FR-Col-Layouts	—	3	tests/scripts/a-store-holds-every-hash-layout-side-by-side.loft	open
-store_persist_loft.rs	every_hash_layout_lives_beside_the_others_in_one_store	output	@FR-Col-Layouts @FR-E-NullArg	—	12	tests/golden/key-order-before/read.loft	open
+store_persist_loft.rs	every_hash_layout_lives_beside_the_others_in_one_store	output	@FR-Col-Layouts @FR-E-NullArg	—	12	tests/scripts/a-store-holds-every-hash-layout-side-by-side.loft	open
 store_persist_loft.rs	an_image_in_the_old_key_order_is_converted	output	@FR-E-NullArg	—	10	tests/golden/key-order-before/read.loft	open
 store_persist_loft.rs	a_missing_image_is_refused_as_missing_not_as_bare	language	@FR-L-Sound	—	1	tests/scripts/store_load_layout_gate_changed.loft	open
 store_persist_loft.rs	an_untyped_reference_writes_a_linked_record_and_loads_a_url	language	@FR-L-Sound	—	1	tests/scripts/store_load_layout_gate_changed.loft	open
@@ -3809,7 +3809,7 @@ store_upgrade.rs	cell_a_reference_to_another_type_is_refused	language	—	—	0	
 store_upgrade.rs	an_enum_method_name_is_not_a_bare_variant	language	—	—	0	—	open
 store_upgrade.rs	a_spatial_and_a_trie_field_render	language	—	—	0	—	open
 store_upgrade.rs	dollar_defaults_construct_on_both_backends	language	@FR-Col-Group	—	6	tests/fixtures/sqldb/children_live.loft	open
-store_upgrade.rs	cell_expression_defaults_fill_an_upgrade	language	@FR-Col-Group @FR-F-Default-Field	—	12	tests/fixtures/sqldb/children_live.loft	open
+store_upgrade.rs	cell_expression_defaults_fill_an_upgrade	language	@FR-Col-Group @FR-F-Default-Field	—	12	tests/scripts/157-a-struct-return-builds-into-the-callers-buffer.loft	open
 store_upgrade.rs	cell_a_variants_computed_default_fills_an_upgrade	language	@FR-F-Default-Field	—	6	tests/scripts/157-a-struct-return-builds-into-the-callers-buffer.loft	open
 store_upgrade.rs	cell_rename_in_two_upgrades	language	—	—	0	—	open
 store_upgrade.rs	cell_expression_defaults_fill_hash_entries	language	—	—	0	—	open
@@ -3836,8 +3836,8 @@ store_upgrade.rs	cell_an_added_narrow_field_holds_its_default	language	@FR-D-Sca
 store_upgrade.rs	a_routine_that_drops_a_stored_null_is_warned_about	language	@FR-L-Upgrade-Null	—	0	—	open
 store_upgrade.rs	cell_a_routine_in_a_separate_upgrade_module	language	—	—	0	—	open
 store_upgrade.rs	cell_a_store_below_the_oldest_release_is_refused	language	@FR-L-Release @FR-S-Format	—	3	tests/scripts/golden-images-whole.loft	open
-store_upgrade.rs	cell_an_older_token_image_meets_the_release_floor	output	@FR-L-Release @FR-S-Format @FR-S-Inline	—	4	tests/scripts/golden-images-paged.loft	open
-store_upgrade.rs	cell_an_older_inline_hash_upgrades	output	@FR-S-Format @FR-S-Inline	—	4	tests/scripts/golden-images-paged.loft	open
+store_upgrade.rs	cell_an_older_token_image_meets_the_release_floor	output	@FR-L-Release @FR-S-Format @FR-S-Inline	—	4	tests/scripts/golden-images-whole.loft	open
+store_upgrade.rs	cell_an_older_inline_hash_upgrades	output	@FR-S-Format @FR-S-Inline	—	4	tests/scripts/golden-images-whole.loft	open
 store_upgrade.rs	cell_a_store_without_a_recorded_release_passes_the_floor	language	—	—	0	—	open
 store_upgrade.rs	version_orders_releases_by_number	language	—	—	0	—	open
 store_upgrade.rs	cell_a_conversion_refused_part_way_leaves_nothing_owed	language	—	—	0	—	open
@@ -3854,8 +3854,8 @@ store_upgrade.rs	an_added_or_removed_child_field_upgrades	language	@FR-L-OutOfLi
 store_upgrade.rs	cell_a_struct_wider_than_its_layout_has_types	language	—	—	0	—	open
 store_upgrade.rs	cell_a_repeated_group_fact_replaces_the_first	host	—	—	0	—	open
 store_upgrade.rs	cell_a_store_written_beside_another_same_named_type_reads_without_it	language	—	—	0	—	open
-store_upgrade.rs	cell_a_qualified_type_whose_field_changed_is_still_refused	language	@FR-L-Null-Text @FR-S-Format	—	5	tests/scripts/157-lazy-split.loft	open
-store_upgrade.rs	cell_an_image_holding_the_nul_record_reads_null	output	@FR-L-Null-Text @FR-M-Unit @FR-S-Format @FR-S-Sound	—	14	tests/scripts/157-lazy-split.loft	open
+store_upgrade.rs	cell_a_qualified_type_whose_field_changed_is_still_refused	language	@FR-L-Null-Text @FR-S-Format	—	5	tests/scripts/golden-images-whole.loft	open
+store_upgrade.rs	cell_an_image_holding_the_nul_record_reads_null	output	@FR-L-Null-Text @FR-M-Unit @FR-S-Format @FR-S-Sound	—	14	tests/scripts/golden-images-whole.loft	open
 store_upgrade.rs	a_variant_without_fields_and_with_a_method_is_carried	output	@FR-M-Unit @FR-S-Sound	—	9	tests/scripts/store_load_prefix.loft	open
 store_upgrade.rs	the_baseline_of_a_program_with_a_generic_reads_back	language	@FR-D-Function @FR-S-Sound	—	9	tests/scripts/store_load_prefix.loft	open
 store_upgrade.rs	cell_a_function_is_found_by_its_name_in_another_program	language	@FR-D-Function	—	0	—	open
@@ -3896,12 +3896,12 @@ suggestions.rs	a_genuinely_broken_rewrite_is_still_refused	language	—	—	0	�
 suggestions.rs	a_did_you_mean_is_applied_and_the_program_runs	language	—	—	0	—	open
 suggestions.rs	a_did_you_mean_that_does_not_fit_is_refused	language	—	—	0	—	open
 swap_rebind.rs	the_cells_answer_the_same_and_free_every_store	output	—	—	0	—	open
-sweep_ignored.rs	the_ignored_sweep_removes_only_what_its_rules_allow	script	—	—	0	—	open
-sweep_ignored.rs	the_target_sweep_removes_superseded_and_idle_units_safely	script	—	—	0	—	open
+sweep_ignored.rs	the_ignored_sweep_removes_only_what_its_rules_allow	script	—	—	0	—	closed: selfhost/tests/scripts_test.loft::test_a_sweep_removes_what_its_rules_allow
+sweep_ignored.rs	the_target_sweep_removes_superseded_and_idle_units_safely	script	—	—	0	—	closed: selfhost/tests/scripts_test.loft::test_a_sweep_removes_what_its_rules_allow
 sweep_scratch.rs	the_scratch_sweep_keeps_a_live_process_and_fresh_work	script	—	—	0	—	open
 sweep_scratch.rs	the_scratch_sweep_stops_at_its_callers_bound	script	—	—	0	—	open
 sweep_scratch.rs	the_scratch_sweep_keeps_a_process_its_list_is_too_old_for	script	—	—	0	—	open
-table_handle.rs	only_the_header_writer_writes_a_table_header	leaves	@FR-R-TableHandle	—	1	tests/scripts/159-table-handle.loft	open
+table_handle.rs	only_the_header_writer_writes_a_table_header	leaves	@FR-R-TableHandle	—	1	tests/scripts/159-table-handle.loft	closed: selfhost/tests/repository_test.loft::test_the_header_of_a_table_has_one_writer
 table_handle.rs	every_store_content_replacement_gives_a_new_table_generation	output	—	—	0	—	open
 table_handle.rs	the_keyed_operations_on_one_place_share_one_handle	output	—	—	0	—	open
 table_handle.rs	the_switch_restores_the_plain_calls	output	—	—	0	—	open
@@ -3964,7 +3964,7 @@ threading.rs	parallel_text_return_type	language	—	—	0	—	open
 threading.rs	store_non_lifo_free_reclaims_slot	language	—	—	0	—	open
 threading.rs	parallel_stack_trace_non_empty	language	—	—	0	—	open
 threading.rs	parallel_stack_trace_resolves_worker_name	language	—	—	0	—	open
-threading.rs	purity_annotations_parsed_from_stdlib	leaves	—	—	0	—	open
+threading.rs	purity_annotations_parsed_from_stdlib	leaves	—	—	0	—	leaves: a field of the Rust parser, read back
 threading.rs	par_warning_fires_for_direct_parent_write_worker	language	—	—	0	—	open
 threading.rs	par_result_random_access_emits_materialise_error	language	—	—	0	—	open
 threading.rs	par_result_unused_emits_unused_error	language	—	—	0	—	open
@@ -4072,7 +4072,7 @@ use_analysis.rs	tier1_flips_existing_local_src_cell	output	—	—	0	—	open
 use_analysis.rs	tier1_runtime_correct_both_backends	language	—	#290 #462	2	tests/leak_cases/clean/p462_adopt_rereturn_vector.loft	open
 use_analysis.rs	ownership_classifies_the_over_free_shapes	output	—	—	0	—	open
 use_analysis.rs	ownership_surfaces_free_sites	output	—	#290	1	tests/scripts/981-split-ownership-return.loft	open
-use_analysis.rs	ownership_resolves_the_borrow_base	output	—	#290 #306	7	tests/scripts/981-split-ownership-return.loft	open
+use_analysis.rs	ownership_resolves_the_borrow_base	output	—	#290 #306	7	tests/fixtures/libs/gridmesh/src/gridmesh.loft	open
 use_analysis.rs	ownership_pins_match_return_resisting_cases	output	—	—	0	—	open
 use_analysis.rs	ownership_counts_an_in_place_fill_as_an_owned_alternative	output	—	—	0	—	open
 use_analysis.rs	join_own_fixes_local_source_both_backends	language	—	—	0	—	open
@@ -4097,9 +4097,9 @@ use_analysis.rs	move_elide_corpus_hardening_shapes_stay_correct	host	—	—	0	�
 use_analysis.rs	report_copies_is_user_facing_and_prints_once	host	—	—	0	—	open
 use_analysis.rs	warn_copies_is_default_on_advice	wrapper	—	—	0	—	open
 use_analysis.rs	a_dependency_copy_is_reported_against_the_dependency_file	host	@FR-R-MoveLast	—	1	tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft	open
-use_analysis.rs	the_literal_host_admits_and_declines_where_the_cells_say	output	@FR-O-Borrow @FR-R-MoveLast	—	9	tests/scripts/974-accessor-returned-record-borrows-its-container.loft	open
+use_analysis.rs	the_literal_host_admits_and_declines_where_the_cells_say	output	@FR-O-Borrow @FR-R-MoveLast	—	9	tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft	open
 use_analysis.rs	a_borrowed_field_copy_is_one_view_bound_where_the_copy_was	output	@FR-O-Borrow	—	8	tests/scripts/974-accessor-returned-record-borrows-its-container.loft	open
-user_docs.rs	every_program_a_user_reads_runs_clean	script	—	—	0	—	open
+user_docs.rs	every_program_a_user_reads_runs_clean	script	—	—	0	—	closed: selfhost/tests/scripts_test.loft::test_every_program_a_user_reads_runs_clean
 value_record_args.rs	a_record_argument_is_read_after_the_arguments_that_write_it	language	—	—	0	—	closed: tests/scripts/a-record-argument-is-read-after-the-arguments-that-write-it.loft (+ .stdout, @ARMED: default / --ship)
 value_struct_alloc.rs	value_struct_vector_allocs_are_flat_in_n	language	—	—	0	—	open
 value_struct_alloc.rs	value_struct_vector_matches_reference_struct	language	—	—	0	—	open
@@ -4192,7 +4192,7 @@ work_buffer.rs	a_result_only_read_is_promoted_and_any_other_use_keeps_its_mint	o
 work_buffer.rs	the_result_switch_keeps_every_mint	output	—	—	0	—	open
 work_buffer.rs	a_reader_handed_no_buffer_answers_the_same_and_leaks_nothing	output	—	—	0	—	open
 wrap.rs	?	host	—	—	0	—	open
-wrap.rs	dir	leaves	—	—	0	—	open
+wrap.rs	dir	leaves	—	—	0	—	closed: tests/docs/*.loft (each file is run)
 wrap.rs	comparisons	output	—	—	0	—	open
 wrap.rs	learn_loft_samples	host	—	—	0	—	open
 wrap.rs	reference	output	—	—	0	—	open
@@ -4200,12 +4200,12 @@ wrap.rs	limits_at_full_size	leaves	—	—	0	—	closed: tests/limits_full (each
 wrap.rs	?	leaves	—	—	0	—	open
 wrap.rs	loft_suite_chunks_cover_the_corpus	host	—	—	0	—	open
 wrap.rs	loft_suite_whole_corpus	leaves	—	—	0	—	leaves: The corpus in one process of the Rust test, to find a fault between two files; the runner runs a directory in one process.
-wrap.rs	a_refusal_file_carries_no_runtime_assertions	leaves	—	—	0	—	open
-wrap.rs	every_assertion_is_reachable_from_the_entry_point	leaves	—	—	0	—	open
+wrap.rs	a_refusal_file_carries_no_runtime_assertions	leaves	—	—	0	—	closed: selfhost/tests/repository_test.loft::test_what_a_test_program_asserts_is_run
+wrap.rs	every_assertion_is_reachable_from_the_entry_point	leaves	—	—	0	—	closed: selfhost/tests/repository_test.loft::test_what_a_test_program_asserts_is_run
 wrap.rs	ignored_scripts	language	—	#322	0	—	open
 wrap.rs	library_suite	language	—	—	0	—	open
 wrap.rs	?	leaves	—	—	0	—	open
-wrap.rs	binary	leaves	@FR-B-Copy @FR-B-Disturb @FR-B-Ref-Reshape @FR-B-Ref-Write @FR-B-RefType-Return @FR-B-View @FR-Col-Insert-Absent @FR-E-Asgn-Compound @FR-F-ParamRef @FR-F-Recv @FR-G-Mono @FR-G-Sat @FR-L-Tuple @FR-N-Join @FR-N-Opt @FR-T-Record	—	83	tests/scripts/2707-collection-place-return-assign-and-append.loft	closed: tests/scripts/20-binary.loft (both halves)
+wrap.rs	binary	leaves	@FR-B-Copy @FR-B-Disturb @FR-B-Ref-Reshape @FR-B-Ref-Write @FR-B-RefType-Return @FR-B-View @FR-Col-Insert-Absent @FR-E-Asgn-Compound @FR-F-ParamRef @FR-F-Recv @FR-G-Mono @FR-G-Sat @FR-L-Tuple @FR-N-Join @FR-N-Opt @FR-T-Record	—	83	tests/scripts/2708-place-return-chain-and-link-reshape.loft	closed: tests/scripts/20-binary.loft (both halves)
 wrap.rs	p89_stacktrace_schema_fields_exist	host	—	—	0	—	open
 wrap.rs	last	leaves	—	—	0	—	closed: tests/docs/16-parser.loft
 wrap.rs	sigsegv_repro_79_alone	leaves	—	—	0	—	closed: tests/scripts/79-null-early-exit.loft (both halves)
@@ -4216,14 +4216,14 @@ wrap.rs	file_debug	leaves	—	—	0	—	leaves: A trace of one run written to a 
 wrap.rs	parser_debug	leaves	—	—	0	—	leaves: A trace of one run written to a file, started by hand; `LOFT_LOG` gives it for any program.
 wrap.rs	main_argv	language	—	—	0	—	open
 wrap.rs	size_text	leaves	—	—	0	—	closed: tests/scripts/41-size-text.loft (both halves)
-wrap.rs	field_iteration	leaves	—	—	0	—	open
-wrap.rs	nested_match	leaves	—	—	0	—	open
-wrap.rs	aggregates	leaves	—	—	0	—	open
-wrap.rs	file_result	leaves	—	—	0	—	open
-wrap.rs	generics	leaves	—	—	0	—	open
-wrap.rs	init_fields	leaves	—	—	0	—	open
-wrap.rs	caveats	leaves	@FR-F-Test	#306 #367 #369	7	tests/scripts/1010-test-runner-discovery.loft	open
-wrap.rs	p369_silent_runtime_fault_fails_harness	leaves	—	#369	0	—	open
+wrap.rs	field_iteration	leaves	—	—	0	—	closed: tests/scripts/45-field-iter.loft
+wrap.rs	nested_match	leaves	—	—	0	—	closed: tests/scripts/44-nested-match.loft
+wrap.rs	aggregates	leaves	—	—	0	—	closed: tests/scripts/43-aggregates.loft
+wrap.rs	file_result	leaves	—	—	0	—	closed: tests/scripts/42-file-result.loft
+wrap.rs	generics	leaves	—	—	0	—	closed: tests/scripts/48-generics.loft
+wrap.rs	init_fields	leaves	—	—	0	—	closed: tests/scripts/49-init-fields.loft
+wrap.rs	caveats	leaves	@FR-F-Test	#306 #367 #369	7	tests/fixtures/libs/gridmesh/src/gridmesh.loft	closed: tests/scripts/46-caveats.loft
+wrap.rs	p369_silent_runtime_fault_fails_harness	leaves	—	#369	0	—	closed: selfhost/tests/test_report_test.loft
 wrap.rs	test_result_states_its_backend_scope	language	—	#631	0	—	open
 wrap.rs	loft_test_runs_admission_and_states_its_scope	host	—	#631	0	—	open
 common/corpus.rs	args_lib_dirs	leaves	—	—	0	—	leaves: A helper of the Rust tests.
@@ -4233,7 +4233,7 @@ common/ws_frame.rs	a_length_over_the_cap_is_refused_before_it_is_allocated	leave
 issues/enhancements.rs	enhancement_bitwise_not	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	enhancement_bitwise_not_clear_bit	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	enhancement_ref_vector_loop_mutation_detected	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
-issues/enhancements.rs	enhancement_ref_vector_readonly_loop_still_flags	language	@FR-B-Ref-Source @FR-B-Ref-Write	—	7	tests/scripts/2707-collection-place-return-assign-and-append.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
+issues/enhancements.rs	enhancement_ref_vector_readonly_loop_still_flags	language	@FR-B-Ref-Source @FR-B-Ref-Write	—	7	tests/scripts/158-text-borrow.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	a_link_only_read_leaves_the_amp_parameter_unmodified	language	@FR-B-Ref-Source @FR-B-Ref-Write @FR-T-Record	—	9	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	a_narrow_tuple_member_link_writes_the_member	language	@FR-E-Uncomp-NN @FR-T-Record	—	4	tests/scripts/1009-width-type-bounds.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	a_narrow_step_that_ends_a_body_is_advised	language	@FR-E-Uncomp-NN @FR-L-CapOwn	—	8	tests/scripts/1009-width-type-bounds.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
@@ -4397,9 +4397,9 @@ issues/fields_and_lambdas.rs	p1_3_reduce_short_lambda	language	—	—	0	—	clo
 issues/fields_and_lambdas.rs	a8_replace_into_var	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_fields_and_lambdas.txt)
 issues/fields_and_lambdas.rs	a8_to_lowercase_in_format	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_fields_and_lambdas.txt)
 issues/fields_and_lambdas.rs	fill_rs_up_to_date	leaves	—	—	0	—	leaves: The Rust interpreter's generated operator table against its generator.
-issues/fields_and_lambdas.rs	op_layout_rs_up_to_date	leaves	—	—	0	—	open
-issues/fields_and_lambdas.rs	regen_fill_rs	leaves	—	—	0	—	open
-issues/fields_and_lambdas.rs	native_rs_functions_up_to_date	leaves	—	—	0	—	open
+issues/fields_and_lambdas.rs	op_layout_rs_up_to_date	leaves	—	—	0	—	leaves: it holds a generated Rust file to its generator
+issues/fields_and_lambdas.rs	regen_fill_rs	leaves	—	—	0	—	leaves: it holds a generated Rust file to its generator
+issues/fields_and_lambdas.rs	native_rs_functions_up_to_date	leaves	—	—	0	—	leaves: it holds a generated Rust file to its generator
 issues/fields_and_lambdas.rs	s9_char_plus_char	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_fields_and_lambdas.txt)
 issues/fields_and_lambdas.rs	s9_text_index_plus_text_index	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_fields_and_lambdas.txt)
 issues/fields_and_lambdas.rs	s10_short_lambda_type_annotation_rejected	language	—	—	0	—	open
@@ -5006,7 +5006,7 @@ issues/references.rs	pln102_comparison_is_non_associative	language	—	—	0	—
 issues/references.rs	pln102_boolean_integer_comparison_rejected	language	—	—	0	—	open
 issues/references.rs	pln114_tuple_stride_matches_record	language	@FR-L-Tuple	—	1	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_references.txt)
 issues/references.rs	pln114_mixed_width_tuple_round_trip	language	—	—	0	—	closed: selfhost/tests/said_issues_test.loft (said/issues_references.txt)
-issues/references.rs	pln114_alignment_tables_agree	leaves	—	—	0	—	open
+issues/references.rs	pln114_alignment_tables_agree	leaves	—	—	0	—	leaves: it holds two tables of the Rust together
 issues/runtime_basics.rs	production_mode_no_error_had_fatal_false	language	—	—	0	—	open
 issues/runtime_basics.rs	production_mode_panic_sets_had_fatal	language	—	#403	0	—	open
 issues/runtime_basics.rs	issue_403_narrow_vector_for_loop_terminates	language	—	#403 #437	2	tests/oracle/02-vector-return-ownership.loft	open
@@ -5052,7 +5052,7 @@ issues/runtime_basics.rs	n5_null_dbref_clear_vector_guard	language	—	—	0	—
 issues/runtime_basics.rs	n4_format_struct_enum_variant_shows_fields	language	—	—	0	—	closed: selfhost/tests/said_issues_test.loft (said/issues_runtime_basics.txt)
 issues/runtime_basics.rs	n9a_generated_fill_has_ops_import	leaves	—	—	0	—	leaves: The Rust interpreter's generated operator table against its generator.
 issues/runtime_basics.rs	n9_generated_fill_matches_src	leaves	@FR-R-OpPriority	—	0	—	leaves: The Rust interpreter's generated operator table against its generator.
-issues/runtime_basics.rs	every_operator_is_numbered_in_its_priority_band	leaves	@FR-R-OpPriority	—	0	—	open
+issues/runtime_basics.rs	every_operator_is_numbered_in_its_priority_band	leaves	@FR-R-OpPriority	—	0	—	leaves: the numbering of the opcodes of the Rust interpreter; the port numbers in the order of `default/`
 issues/runtime_basics.rs	n8_codegen_runtime_vector_ops_exist	language	—	—	0	—	closed: selfhost/tests/said_issues_test.loft (said/issues_runtime_basics.txt)
 issues/runtime_basics.rs	n10_char_cast_in_generated_code	language	—	—	0	—	closed: selfhost/tests/said_issues_test.loft (said/issues_runtime_basics.txt)
 issues/runtime_basics.rs	n2_sorted_field_content_type_registered_first	language	—	—	0	—	closed: selfhost/tests/said_issues_test.loft (said/issues_runtime_basics.txt)
@@ -5075,7 +5075,7 @@ issues/sweep_findings.rs	a_field_after_a_capturing_fn_field_is_written_by_name	l
 issues/sweep_findings.rs	issue_1867_a_returned_struct_keeps_its_closure_capture	language	@FR-L-CapOwn @FR-L-Escape @FR-L-FieldCall	—	10	tests/scripts/682-closure-capture-borrow.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
 issues/sweep_findings.rs	issue_1867_a_closure_written_into_an_argument_struct_keeps_its_capture	language	@FR-L-Escape	—	5	tests/scripts/682-closure-capture-borrow.loft	open
 issues/sweep_findings.rs	issue_318_vector_of_closure_carrying_struct_rejected	language	—	#313	1	tests/scripts/132-vector-elemset-inline-literal-uaf.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
-issues/sweep_findings.rs	issue_318_local_closure_struct_passed_down_still_works	language	—	#313 #323	2	tests/scripts/132-vector-elemset-inline-literal-uaf.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
+issues/sweep_findings.rs	issue_318_local_closure_struct_passed_down_still_works	language	—	#313 #323	2	tests/scripts/682-closure-capture-borrow.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
 issues/sweep_findings.rs	issue_323_factory_closure_reference_capture_survives_reuse	language	@FR-B-Copy @FR-O-Witness	—	45	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
 issues/sweep_findings.rs	issue_2848_a_witnessed_captured_local_is_released_through_its_witness	language	@FR-B-Copy @FR-Disp-Dynamic @FR-Disp-Return @FR-O-Witness	—	45	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
 issues/sweep_findings.rs	issue_2849_a_dispatcher_over_omitted_defaults_returns_its_own_buffer	language	@FR-Disp-Dynamic @FR-Disp-Return @FR-I-Cursor	—	1	tests/comparisons/iterators.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)

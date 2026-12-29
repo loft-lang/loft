@@ -1340,16 +1340,17 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
   }
   if el_types::base(x.tp) is TyTuple && el_types::base(pt) is TyTuple {
     tc = el_convert::convert_store(e, vars, x.code, x.tp, el_types::base(pt));
-    if tc == null {
-      el::refuse(e, "a parameter default its parameter's type does not take");
-    }
+    if tc == null { default_does_not_fit(e, init, pt, x.tp); }
     return tc;
   }
   c = el_convert::convert_store(e, vars, x.code, x.tp, pt);
-  if c == null {
-    el::refuse(e, "a parameter default its parameter's type does not take");
-  }
+  if c == null { default_does_not_fit(e, init, pt, x.tp); }
   c
+}
+
+// `@FR-F-Default` — a parameter's default is a value of the parameter's type.
+fn default_does_not_fit(e: el::El, init: integer, wants: ir::TypeT, has: ir::TypeT) {
+  el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_convert::source_type_name(e, wants)}, got {el_convert::source_type_name(e, has)} on default value");
 }
 
 // A value of literals and calls alone: no block, no branch, no local beyond `param_count`.

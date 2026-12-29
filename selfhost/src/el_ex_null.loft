@@ -1279,8 +1279,13 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     if !e.first_pass { el::error_past(e, past, lock_removed(var)); }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  if el_vars::var(vars, var) >= 0 && arg == null && tp == null && attr == "after" {
+    if !e.first_pass { el::error_past(e, past, "`{var}#after` is only available on the variable of a loop over a text"); }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   if el_vars::var(vars, var) >= 0 && arg == null && tp == null && attr != "read" {
-    if !e.first_pass {
+    // (`#index`, `#count` and `#first` on a variable of no loop are told by the walk over the syntax.)
+    if !e.first_pass && attr != "index" && attr != "count" && attr != "first" {
       el::error_past(e, past, "Unknown loop attribute '{var}#{attr}'; use #index, #count, #first, #last, #after, #remove, or #break");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

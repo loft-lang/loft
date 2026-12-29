@@ -1,0 +1,97 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — the scripts of the repository that hold a rule of their own: each is run, and those that know their own
+// cases are asked for those too.
+//
+// CHANNEL: how the script ends and what it says.
+// @ARGS: --lib lib/process/src --no-warnings
+// Needs Python; the shell scripts end at their first line on Windows.
+use crt;
+use process;
+
+fn top() -> text { "{source_dir()}/../.." }
+
+// `tool script words` from the root of the repository, by a shell, for a command takes no directory; the shell cuts
+// the words apart.
+fn told(tool: text, script: text, words: text) -> process::Run {
+  line = "cd \"$1\" && exec \"$2\" \"$3\" $WORDS";
+  c: process::Command = "env PYTHONUTF8=1 WORDS={words} sh -c {line} sh {process::path(top())} {tool} {script}";
+  c.run(timeout: 600000)
+}
+
+fn holds(tool: text, script: text, words: text) {
+  r = told(tool, script, words);
+  assert(r.code == 0, "`{tool} {script} {words}` ends with {r.code}:\n{r.stdout}{r.stderr}");
+}
+
+fn test_every_citation_names_a_rule_that_is_there() {
+  if crt::windows() { return; }
+  holds("python3", "scripts/rule_tags.py", "check");
+  holds("python3", "scripts/rule_tags.py", "selftest");
+}
+
+fn test_every_link_between_documents_resolves() {
+  if crt::windows() { return; }
+  holds("python3", "tools/indexer/fix_broken_links.py", "--self-test");
+  r = told("python3", "tools/indexer/fix_broken_links.py", "");
+  assert(r.code == 0 && !r.stdout.contains("  fix "), "`make doc-fix` writes each `fix`; a `flag` wants a person:\n{r.stdout}{r.stderr}");
+}
+
+fn test_every_form_of_expression_has_its_slot() {
+  if crt::windows() { return; }
+  holds("python3", "scripts/slot_matrix.py", "check");
+  holds("python3", "scripts/slot_matrix.py", "selftest");
+}
+
+fn test_a_sweep_removes_what_its_rules_allow() {
+  if crt::windows() { return; }
+  for r in [told("bash", "scripts/sweep_ignored.sh", "--self-test"), told("python3", "scripts/sweep_target.py", "--self-test")] {
+    assert(r.code == 0 && r.stdout.contains("self-test ok"), "{r.code}: {r.stdout}{r.stderr}");
+  }
+}
+
+fn test_the_judge_of_a_guard_reads_each_channel() {
+  if crt::windows() { return; }
+  holds("bash", "scripts/falsify.sh", "--self-test");
+}
+
+fn test_the_report_of_outliers_counts_as_a_hand_did() {
+  if crt::windows() { return; }
+  r = told("python3", "bench/portal/outliers.py", "tests/fixtures/portal/2026-10-02-arm64-darwin.tsv --routines tests/fixtures/portal/2026-10-02-routines.tsv");
+  assert(r.code == 0 && r.stdout.contains("182 routines, 85 over the bar: 62 systemic, 23 outliers"), "{r.stdout}{r.stderr}");
+  systemic: vector<text> = [];
+  for line in r.stdout.split('\n') {
+    if line.ends_with("SYSTEMIC") { systemic += [[for w in line.split(' ') if w != "" { w }][1]!]; }
+  }
+  assert(systemic == ["alloc-temp", "vector-build", "record-field", "float-kernel", "record-build", "keyed", "call"], "{systemic}");
+  assert(r.stdout.contains("21.99×  text2d/draw_quads  (vector-read)"), r.stdout);
+}
+
+fn test_every_guard_says_what_turned_it_red() {
+  baseline: vector<text> = [];
+  for l in (file("{top()}/tests/falsified.baseline").content() ?? "").split('\n') {
+    if l.trim() != "" && !l.starts_with("#") { baseline += [l.trim()]; }
+  }
+  bad: vector<text> = [];
+  seen = 0;
+  for f in file("{top()}/tests/scripts").files() {
+    parts = f.path.replace("\\", "/").split('/');
+    name = parts[parts.len() - 1] ?? "";
+    if !name.ends_with(".loft") || name == ".loft" { continue; }
+    seen += 1;
+    s = f.content() ?? "";
+    says = s.contains("@falsified-at:") || s.contains("@falsified-by:");
+    if says == baseline.contains(name) { bad += [name]; }
+  }
+  assert(seen > 500, "{seen} scripts");
+  assert(bad.len() == 0, "neither a `@falsified-at:` line nor a line of tests/falsified.baseline, or both: {bad}");
+}
+
+// The programs of the pages a user reads, with the loft beside this program.
+fn test_every_program_a_user_reads_runs_clean() {
+  if crt::windows() { return; }
+  dir = program_directory();
+  own = if exists("{dir}/loft") { "{dir}/loft" } else { "{dir}/../../release/loft" };
+  holds("python3", "scripts/user_docs_check.py", "--loft {own} --root . --strict-baseline");
+}

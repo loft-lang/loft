@@ -5,6 +5,7 @@
 // a struct, a struct that may be absent, and an enum's variant.  Each record has one of its own: a write into
 // the one leaves the next as it was.
 //
+// @falsified-by: loft in loft before c02b48778, which refused each default here; the Rust takes them all.
 // CHANNEL: the assertions, on both backends.
 // WITNESS: loft in loft refused each of these with "a field default of this kind".
 // HOLDS: every default is built for the record at hand.

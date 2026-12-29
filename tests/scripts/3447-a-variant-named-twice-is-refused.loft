@@ -1,0 +1,11 @@
+// `@FR-L-Enum` — a variant's name stands for one variant of its enum: the second of a name is refused at its
+// place (loft#3447).
+//
+// @falsified-at: b026b4078 — the Rust compiler stopped with an index out of bounds, and loft in loft accepted it.
+//   CHANNEL: the expectation channel, on both backends.
+// @EXPECT_ERROR: Duplicate variant `A` in enum `Plain`
+// @EXPECT_ERROR: Duplicate variant `Round` in enum `Shape`
+enum Plain { A, B, A }
+enum Shape { Round { r: integer }, Flat, Round { x: integer, y: integer } }
+
+fn main() { println("{Plain::B}"); }

@@ -25,54 +25,6 @@ struct EqState {
   pairs: vector<Pair>,
 }
 
-// Does the type graph under `tp` hold a kind this port does not walk yet (an array, or a keyed
-// collection other than a hash)?  The lowering refuses such an equality by name.
-pub fn holds_unwalked(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -> boolean {
-  if tp <= 6 || seen.contains(tp) {
-    return false;
-  }
-  seen += [tp];
-  t = ts[tp];
-  if t == null {
-    return true;
-  }
-  match t.parts[0]! {
-    PtStruct { fields } => fields_unwalked(ts, fields, seen),
-    PtEnumValue { value: _, fields } => fields_unwalked(ts, fields, seen),
-    PtEnum { values } => {
-      for v in values {
-        if holds_unwalked(ts, v.nr, seen) {
-          return true;
-        }
-      }
-      false
-    }
-    PtVector { content } => holds_unwalked(ts, content, seen),
-    PtHash { content, fields: _ } => holds_unwalked(ts, content, seen),
-    PtChildRec { content } => holds_unwalked(ts, content, seen),
-    PtArray { content: _ } => true,
-    PtSorted { content: _, keys: _ } => true,
-    PtOrdered { content: _, keys: _ } => true,
-    PtIndex { content: _, keys: _ } => true,
-    PtRadix { content: _, fields: _ } => true,
-    PtTrie { content: _, key: _ } => true,
-    _ => false,
-  }
-}
-
-fn fields_unwalked(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<integer>) -> boolean {
-  for f in fields {
-    if f.target != 65535 {
-      if holds_unwalked(ts, f.target, seen) {
-        return true;
-      }
-    } else if holds_unwalked(ts, f.content, seen) {
-      return true;
-    }
-  }
-  false
-}
-
 // Two integers equal as stored values: two nulls are one value.
 fn same(x: integer?, y: integer?) -> boolean {
   if x == null || y == null {
@@ -248,10 +200,12 @@ fn walk(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer, st: EqSta
       if va != vb {
         return false;
       }
-      if va < 1 || va > len(values) {
+      // A variant without fields has no type of its own: its tag is the whole of it.
+      variant = if va < 1 || va > len(values) { null } else { ts[values[va - 1]!.nr] };
+      if variant == null {
         return true;
       }
-      match ts[values[va - 1]!.nr]!.parts[0]! {
+      match variant!.parts[0]! {
         PtEnumValue { value: _, fields } => fields_eq(ts, x, y, fields, st),
         _ => true,
       }
@@ -260,6 +214,7 @@ fn walk(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer, st: EqSta
     PtShort { start, nullable: _ } => same(word(3, x, start), word(3, y, start)),
     PtShortRaw { start, nullable: _ } => same(word(4, x, start), word(4, y, start)),
     PtInt { start: _, nullable: _ } => same(word(0, x, 0), word(0, y, 0)),
+    PtIntRaw { start: _, nullable: _ } => same(word(0, x, 0), word(0, y, 0)),
     PtDbRef => followed(x) == followed(y),
     PtChildRec { content } => {
       ca = word(8, x, 0) ?? 0;
@@ -293,6 +248,8 @@ fn walk(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer, st: EqSta
     PtIndex { content, keys: _ } => keyed(ts, x, y, 1, tp, content, st),
     PtSorted { content, keys: _ } => keyed(ts, x, y, 2, ts[content]!.size, content, st),
     PtOrdered { content, keys: _ } => keyed(ts, x, y, 3, 0, content, st),
+    // A vector of records another collection keys holds their places, as an ordered one does.
+    PtArray { content } => keyed(ts, x, y, 3, 0, content, st),
     // A spatial and a trie: their elements compared pairwise, in key order on both sides.
     PtRadix { content, fields: _ } => radix(ts, x, y, content, st),
     PtTrie { content, key: _ } => radix(ts, x, y, content, st),
@@ -314,7 +271,8 @@ fn walk(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer, st: EqSta
       }
       true
     }
-    _ => false,
+    // Numbers 0 to 6 went to `base` above.  Each kind is named, so a new one is not "different" by default.
+    PtBase => base(x, y, tp),
   }
 }
 

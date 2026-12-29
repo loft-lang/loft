@@ -1,0 +1,8 @@
+// `@FR-N-Decl` — a constant is its value: one without is refused at the place the value is missing (loft#3448).
+//
+// @falsified-at: b026b4078 — the Rust compiled it, and it read as nothing.
+//   CHANNEL: the expectation channel, on both backends.
+// @EXPECT_ERROR: Expected a value after `=`
+const NOTHING = ;
+
+fn main() { println("{NOTHING}"); }

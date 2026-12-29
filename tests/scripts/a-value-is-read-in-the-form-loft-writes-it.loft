@@ -1,0 +1,43 @@
+// `(N-Parse)` — `T.parse` reads what loft writes of a value: names without quotes, an enum by the
+// bare name of its variant or by its enum's name before it, a record with the name of its type before it, a text
+// with its escapes.  What does not fit is told with the place and the path of its field, and the field keeps the
+// value it has without one.
+//
+// @falsified-by: with `Hourly` for `Weekly` below, no error is told.
+//   CHANNEL: the assertions, on both backends.
+enum Category { Daily, Hourly }
+struct Data { n: integer, t: text, c: Category, amount: float }
+struct Loose { n: integer, c: Category? }
+
+fn whole(s: text) -> Data {
+  d = Data.parse(s);
+  assert(d#errors.len() == 0, "{s}: {d#errors}");
+  d
+}
+
+fn names_stand_without_quotes_and_a_variant_bare() {
+  d = whole("{{n: 42, t: \"hi\", c: Hourly, amount: 1.5}}");
+  assert(d == Data { n: 42, t: "hi", c: Hourly, amount: 1.5 }, "{d}");
+  assert(d == whole("{{\"n\": 42, \"t\": \"hi\", \"c\": \"Hourly\", \"amount\": 1.5}}"), "as JSON");
+}
+
+fn a_type_and_an_enum_may_be_named() {
+  d = whole("Data{{n: 42, t: \"hi\", c: Hourly}}");
+  assert(d == Data { n: 42, t: "hi", c: Hourly }, "{d}");
+  assert(whole("{{c: Category.Daily}}").c == Daily, "the first variant");
+  assert(whole("{{c: Category.Hourly}}").c == Hourly, "the second variant");
+}
+
+fn a_text_keeps_its_escapes_and_a_float_its_kind() {
+  d = whole("{{t: \"a\\\"b\\nc\\\\d\", amount: 3.0}}");
+  assert(d.t == "a\"b\nc\\d" && d.amount == 3.0, "{d}");
+}
+
+fn what_does_not_fit_is_told_at_its_field() {
+  d = Data.parse("{{c: Weekly}}");
+  assert("{d#errors}" == "[\"line 1:2 path:c\"]" && d.c == Daily, "{d#errors} {d}");
+  l = Loose.parse("{{c: Weekly}}");
+  assert("{l#errors}" == "[\"line 1:2 path:c\"]" && l.c == null, "{l#errors} {l}");
+  e = Data.parse("{{\n  t: \"x\",\n  n: \"string\"}}");
+  assert("{e#errors}" == "[\"line 3:3 path:n\"]" && e.t == "x" && e.n == 0, "{e#errors} {e}");
+}

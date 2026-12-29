@@ -719,7 +719,7 @@ pub fn yield_slot(t: ir::TypeT) -> integer {
   }
 }
 
-// `@FR-S-Destructure` — a `for` whose pattern of `names` names does not fit its element type.
+// `@FR-I-For` — a `for` whose pattern of `names` names does not fit its element type.
 fn no_such_pattern(e: el::El, elem: ir::TypeT, names: integer) {
   if e.first_pass || el_types::is_unknown(elem) { return; }
   held = match el_types::base(elem) { TyTuple { elems } => len(elems), _ => 0 };
