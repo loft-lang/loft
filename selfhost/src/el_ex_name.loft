@@ -28,6 +28,7 @@ use own;
 use binds;
 use el_ex_place;
 use el_group;
+use el_link_records;
 use scope_pure;
 use el_ex_object;
 use el_ex_member;
@@ -1541,6 +1542,11 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // A local the lambda being read captures: on the second pass its field of the closure record,
   // read through the `__closure` parameter (`capture_context`).
   if v < 0 {
+    rc = if made { el_link_records::record_capture(e, name) } else { null };
+    if rc != null {
+      el_vars::in_use(vars, e.closure_var, true);
+      return ex(el_link_records::slot_read(e, rc!), el_link_records::record_type(e, rc!));
+    }
     for c in e.captures {
       if c.name == name {
         if e.closure_var < 0 || e.closure_rec < 0 {
@@ -1566,6 +1572,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: name }], ctp_dep, "tvcapture"), ctp_dep);
         }
         cr = closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
+        cr.code = el_link_records::captured_place(e, c, cr.code);
         // `@FR-N-Store`: a shared record's field is its handle, which says nothing of absence;
         // the capture is as nullable as the variable it names.
         if !(cr.tp is TyOptional) && c.tp is TyOptional && el_ex_closure::record_type(e, c.tp) {

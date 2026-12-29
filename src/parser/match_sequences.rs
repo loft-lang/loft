@@ -1632,7 +1632,7 @@ impl Parser {
         first_names: usize,
         first_bindings: &mut Vec<Value>,
         bad_pattern: &mut bool,
-        rows: &mut Vec<Vec<Cover>>,
+        rows: &mut Vec<Cover>,
     ) -> Vec<(Vec<Value>, Vec<Value>)> {
         let mut bad = false;
         let alternatives = self.parse_pattern_alternatives(
@@ -1789,7 +1789,7 @@ impl Parser {
         // tuple, as `_` does: the arm read now can never be selected.
         let mut after_total = false;
         // `@FR-M-Total` — what each unguarded pattern takes, a column for each element.
-        let mut rows: Vec<Vec<Cover>> = Vec::new();
+        let mut rows: Vec<Cover> = Vec::new();
         let mut result_type = Type::Void;
         let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
@@ -1834,7 +1834,7 @@ impl Parser {
             let mut root_open = false;
             let mut root_named = false;
             // `_`, a name, or what the tuple pattern below reads as.
-            let mut arm_rows = vec![vec![Cover::every(); elem_types.len()]];
+            let mut arm_rows = vec![Cover::Every];
             if let Some(id) = self.lexer.has_identifier() {
                 root_named = true;
                 if id == "_" {
@@ -1961,7 +1961,7 @@ impl Parser {
             }
             if bad_pattern {
                 // Refused by name already: what it takes is not known, so nothing is said of it.
-                rows.push(vec![Cover::every(); elem_types.len()]);
+                rows.push(Cover::Every);
             } else if guard_opt.is_none() {
                 rows.append(&mut arm_rows);
             }
@@ -2112,10 +2112,10 @@ impl Parser {
         let hole = if has_wildcard || after_total {
             None
         } else {
-            self.tuple_hole(&rows, &elem_types)
+            self.subject_hole(rows, subject_type.base())
         };
         if let Some(value) = &hole {
-            self.advise_hole(match_pos, value, &result_type);
+            self.refuse_hole(match_pos, subject_type, value, &result_type);
         }
         // The tuple and vector chains never widened for a `null` arm, scalars included.
         if (has_null_arm || hole.is_some())

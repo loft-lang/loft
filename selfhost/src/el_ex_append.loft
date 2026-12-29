@@ -25,6 +25,7 @@ use own;
 use el_expressions;
 use el_ex_assign;
 use el_group;
+use el_link_records;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
@@ -1587,7 +1588,7 @@ pub fn local_collection_append(e: el::El, vars: el_vars::Vars, v: integer, vt: i
       return ex(ir::NdNull, ir::TyVoid);
     }
     ops0: vector<ir::Node> = [];
-    if (vt is TyOptional) && !vars.vars[v].argument && !vars.amp_keyed.contains(v) {
+    if (vt is TyOptional) && !vars.vars[v].argument && el_link_records::mints_store(vars, v) {
       ops0 += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kkt0 }]), ir::NdNull)];
     }
     ops0 += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: v }, ir::NdInt { n: kkt0 }, ir::NdInt { n: 65535 }]))] + kcopy! + [el::cl(e, "OpFinishRecord", [ir::NdVar { n: v }, ir::NdVar { n: elm }, ir::NdInt { n: kkt0 }, ir::NdInt { n: 65535 }])];
@@ -1631,7 +1632,7 @@ pub fn local_collection_append(e: el::El, vars: el_vars::Vars, v: integer, vt: i
     }
     kkt = el_schema::keyed_type(e, el_types::without_deps(dest));
     ops: vector<ir::Node> = [];
-    if (vt is TyOptional) && !vars.vars[v].argument && !vars.amp_keyed.contains(v) {
+    if (vt is TyOptional) && !vars.vars[v].argument && el_link_records::mints_store(vars, v) {
       ops += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kkt }]), ir::NdNull)];
     }
     ops += [el::cl(e, "OpFillKeyed", [ir::NdVar { n: v }, x.code, ir::NdInt { n: kkt }, ir::NdInt { n: kkt }, ir::NdInt { n: 65535 }])];
@@ -1800,6 +1801,9 @@ fn holder_root_var(e: el::El, n: ir::Node) -> integer {
 
 // Is the record `n` a field, at any depth, of a record the closure captured (`o.b` of `o`)?
 fn in_captured_record(e: el::El, n: ir::Node) -> boolean {
+  if el_link_records::captured_record(e, n) != null {
+    return true;
+  }
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) == 3 && (el_ex_closure::capture_record_at(e, args[0]!) >= 0 || in_captured_record(e, args[0]!)),
     _ => false
@@ -1902,7 +1906,8 @@ pub fn keyed_subscript_write(e: el::El, vars: el_vars::Vars, gs: ir::Node, x_in:
     x = ex(staged!, x.tp);
   }
   kset = el::cl(e, "OpSetKeyed", [ir::NdVar { n: coll_v }, x.code] + args[1..]);
-  if !e.first_pass && (el_vars::tp(vars, coll_v) is TyOptional) {
+  // (A link owns no store: the write goes to the place it names.)
+  if !e.first_pass && (el_vars::tp(vars, coll_v) is TyOptional) && el_link_records::mints_store(vars, coll_v) {
     kguard = el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: coll_v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: coll_v }, args[1]!]), ir::NdNull);
     return ex(ir::NdInsert { items: [kguard, kset] }, ir::TyVoid);
   }

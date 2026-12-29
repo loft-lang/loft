@@ -52,6 +52,7 @@ use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_vector;
 use el_ex_substitute;
+use el_link_records;
 use el_ex_slot;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
@@ -2696,11 +2697,22 @@ pub fn holder_type(e: el::El, vars: el_vars::Vars, base: ir::Node) -> integer {
       kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
       if kt == el::NO_TYPE { -1 } else { kt }
     },
+    // A value tested as it is read (`v[0]!`, `r.q!`) or held in a tuple: its type says it.
+    NdBlock { block: _ } => record_type(e, el_ex_place::place_type(e, vars, base)),
+    NdTupleGet { var: _, idx: _ } => record_type(e, el_ex_place::place_type(e, vars, base)),
     NdCall { def_nr, args } => {
       hnm = el::def(e, def_nr).name;
+      // A call that answers a record, or a link to one.
+      if !starts_with(hnm, "Op") {
+        return record_type(e, el::def(e, def_nr).returned[0] ?? ir::TyVoid);
+      }
       if hnm == "OpVectorRef" || hnm == "OpVectorRefNullable" || hnm == "OpGetVector" || hnm == "OpGetVectorNullable" {
         helem = vector_element_type(e, vars, args[0] ?? ir::NdNull);
         return if helem < 0 { -1 } else { el_schema::key_owner(e, helem) };
+      }
+      // A record a lambda captured, read from its slot.
+      if hnm == "OpGetDbRef" && e.closure_var >= 0 && el_ir::unspan(args[0] ?? ir::NdNull) == ir::NdVar { n: e.closure_var } {
+        return record_type(e, el_ex_place::place_type(e, vars, base));
       }
       if hnm != "OpGetField" {
         return -1;
@@ -2712,6 +2724,14 @@ pub fn holder_type(e: el::El, vars: el_vars::Vars, base: ir::Node) -> integer {
     },
     _ => -1
   }
+}
+
+// `Parser::record_type`: the schema type of the record a value of type `tp` is, -1 for any other.
+fn record_type(e: el::El, tp: ir::TypeT) -> integer {
+  b = el_types::base(el_types::peel_link(tp));
+  d = match b { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
+  if kt == el::NO_TYPE { -1 } else { kt }
 }
 
 // `Parser::vector_element_type`: the schema type of the ELEMENT of a vector expression — a

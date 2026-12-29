@@ -1,52 +1,56 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! Which values the arms of a `match` over a tuple, a plain struct or a variant's fields leave out
-//! (`@FR-M-Total`).
-//! Each unguarded pattern is a row, each position (an element, a field) a column; a position over
-//! an enum or a boolean has a finite domain, so arms that together name all of it leave nothing
-//! out: `(A, _)` and `(B, _)` cover an `(E, integer)`.
+//! Which values the arms of a `match` leave out (`@FR-M-Total`).
+//! Each unguarded pattern is a row, each position (an element, a field, one deeper too) a column; a
+//! position over an enum or a boolean has a finite domain, so arms that together name all of it
+//! leave nothing out: `(A, _)` and `(B, _)` cover an `(E, integer)`.
 //! A part of the match subject split out of `control.rs`; the others are listed there (`@F29`).
 
 use super::{DefType, Level, Parser, Type, diagnostic_format};
+use crate::data::Deps;
 use crate::diagnostics::{Fix, FixKind};
 use crate::lexer::Position;
 
-/// What one sub-pattern takes at its position: every value, or the named ones whole.  Neither says
-/// that it takes some values and which is not known here (a literal, a range, a variant whose own
-/// fields are tested), which covers nothing.
-#[derive(Clone, Default)]
-pub(super) struct Cover {
-    every: bool,
-    names: Vec<String>,
+/// What one sub-pattern takes at its position.
+#[derive(Clone)]
+pub(super) enum Cover {
+    /// Every value.
+    Every,
+    /// Some values, and which is not known here (a literal, a range): it covers nothing.
+    Part,
+    /// The value the position's domain has under this name, with what its fields take.
+    Named(String, StructRow),
+    /// A tuple, with what each element takes.
+    Tuple(Vec<Cover>),
+    /// What any of these takes (`A | B`).
+    Any(Vec<Cover>),
 }
 
 impl Cover {
-    pub(super) fn every() -> Self {
-        Cover {
-            every: true,
-            names: Vec::new(),
-        }
-    }
-
     fn named(name: &str) -> Self {
-        Cover {
-            every: false,
-            names: vec![name.to_string()],
-        }
+        Cover::Named(name.to_string(), Vec::new())
     }
 
-    fn takes(&self, name: &str) -> bool {
-        self.every || self.names.iter().any(|n| n == name)
+    /// The patterns an alternation lists, each a row of its own.
+    fn alternatives(self) -> Vec<Cover> {
+        match self {
+            Cover::Any(of) => of.into_iter().flat_map(Cover::alternatives).collect(),
+            one => vec![one],
+        }
     }
 }
 
-/// The fields a plain struct's pattern names, with what each takes.
+/// The fields a record's pattern names, with what each takes.
 pub(super) type StructRow = Vec<(String, Cover)>;
+
+/// One row of the walk: what a pattern takes at each position still to look at.
+type CoverRow = Vec<Cover>;
 
 impl Parser {
     /// The names that together are every value of `tp`; empty where a pattern cannot list them.  A
-    /// nullable position adds `null`; `_` is then any value that is present.
+    /// nullable position adds `null`; `_` is any value that is present, of a type with no names of
+    /// its own.
     fn cover_domain(&self, tp: &Type) -> Vec<String> {
         let nullable = tp.link_nullable();
         let mut names: Vec<String> = Vec::new();
@@ -59,11 +63,15 @@ impl Parser {
             );
         } else if matches!(tp.peel_link(), Type::Boolean) {
             names = vec!["true".to_string(), "false".to_string()];
-        } else if nullable
-            || matches!(tp.peel_link(), Type::Enum(nr, _, _)
+        } else if matches!(tp.peel_link(), Type::Enum(nr, _, _)
                 if self.nullable_payload_struct(*nr).is_some())
         {
             return vec!["_".to_string(), "null".to_string()];
+        } else if nullable
+            || matches!(tp.peel_link(), Type::Tuple(_))
+            || self.cover_record(tp, "_") != u32::MAX
+        {
+            names.push("_".to_string());
         }
         if nullable {
             names.push("null".to_string());
@@ -71,16 +79,43 @@ impl Parser {
         names
     }
 
+    /// The record whose fields a pattern over the value `name` of `tp` names, `u32::MAX` where there
+    /// is none.
+    fn cover_record(&self, tp: &Type, name: &str) -> u32 {
+        if let Some((e_nr, _)) = self.pattern_variant_enum(tp) {
+            return self.data.variant_of(e_nr, name);
+        }
+        match tp.peel_link() {
+            Type::Reference(d_nr, _) => *d_nr,
+            Type::Enum(nr, _, _) => self.nullable_payload_struct(*nr).unwrap_or(u32::MAX),
+            _ => u32::MAX,
+        }
+    }
+
+    /// What the pattern of an arm over the scalar `tp` takes, the cursor at its start and put back.
+    pub(super) fn peek_scalar_cover(&mut self, tp: &Type) -> Cover {
+        let at = self.lexer.link();
+        let cover = self.read_cover(tp);
+        self.lexer.revert(at);
+        cover
+    }
+
     /// The row of the tuple pattern at the cursor, which stands just past its `(`.  Looks ahead and
     /// puts the cursor back: the pattern itself is read by the one that builds its tests.
-    pub(super) fn peek_tuple_row(&mut self, elems: &[Type]) -> Vec<Cover> {
+    pub(super) fn peek_tuple_row(&mut self, elems: &[Type]) -> Cover {
         let at = self.lexer.link();
+        let row = self.read_tuple_row(elems);
+        self.lexer.revert(at);
+        Cover::Tuple(row)
+    }
+
+    /// What the pattern at the cursor, just past its `(`, takes at each element.
+    fn read_tuple_row(&mut self, elems: &[Type]) -> CoverRow {
         let mut row = Vec::with_capacity(elems.len());
         for tp in elems {
             row.push(self.read_cover(tp));
             self.lexer.has_token(",");
         }
-        self.lexer.revert(at);
         row
     }
 
@@ -100,19 +135,10 @@ impl Parser {
         }
         while let Some(name) = self.lexer.has_identifier() {
             let cover = if self.lexer.has_token(":") {
-                let attr = if d_nr == u32::MAX {
-                    usize::MAX
-                } else {
-                    self.data.attr(d_nr, &name)
-                };
-                let tp = if attr == usize::MAX {
-                    Type::Void
-                } else {
-                    self.data.attr_type(d_nr, attr)
-                };
+                let tp = self.cover_field(d_nr, &name);
                 self.read_cover(&tp)
             } else {
-                Cover::every()
+                Cover::Every
             };
             row.push((name, cover));
             if !self.lexer.has_token(",") {
@@ -125,36 +151,29 @@ impl Parser {
 
     /// What the sub-pattern at the cursor takes at a position of type `tp`, read past its end.
     fn read_cover(&mut self, tp: &Type) -> Cover {
-        let mut cover = self.read_one_cover(tp);
+        let mut covers = vec![self.read_one_cover(tp)];
         while self.lexer.has_token("|") {
-            let more = self.read_one_cover(tp);
-            cover.every |= more.every;
-            cover.names.extend(more.names);
+            covers.push(self.read_one_cover(tp));
         }
         // Anything else before the pattern's end (a range's second bound, a call) is a test.
         if [",", ")", "}", "=>"]
             .iter()
             .any(|t| self.lexer.peek_token(t))
         {
-            return cover;
+            return if covers.len() == 1 {
+                covers.remove(0)
+            } else {
+                Cover::Any(covers)
+            };
         }
         self.lexer.recover_to(&[",", ")", "}", "=>"]);
-        Cover::default()
+        Cover::Part
     }
 
     fn read_one_cover(&mut self, tp: &Type) -> Cover {
         if self.lexer.has_token("(") {
             let cover = if let Type::Tuple(elems) = tp.peel_link() {
-                // Every element is read before the answer: the cursor has to reach the `)`.
-                let mut every = true;
-                for elem in elems.clone() {
-                    every &= self.read_cover(&elem).every;
-                    self.lexer.has_token(",");
-                }
-                Cover {
-                    every,
-                    names: Vec::new(),
-                }
+                Cover::Tuple(self.read_tuple_row(&elems.clone()))
             } else {
                 self.read_cover(tp)
             };
@@ -171,9 +190,9 @@ impl Parser {
             }
             self.skip_rest_of_slice();
             return if every && !matches!(tp, Type::Optional(_)) {
-                Cover::every()
+                Cover::Every
             } else {
-                Cover::default()
+                Cover::Part
             };
         }
         for value in ["true", "false", "null"] {
@@ -184,135 +203,204 @@ impl Parser {
         let constant = self.peek_constant_pattern(tp);
         let Some(mut name) = self.lexer.has_identifier() else {
             self.lexer.recover_to(&["|", ",", ")", "}", "=>"]);
-            return Cover::default();
+            return Cover::Part;
         };
         if name == "_" {
-            return Cover::every();
+            return Cover::Every;
         }
         if self.lexer.has_token("::") {
             name = self.lexer.has_identifier().unwrap_or(name);
         } else if constant {
-            return Cover::default();
+            return Cover::Part;
         } else if Self::is_binding_name(&name) {
             return if self.lexer.has_token(":") || self.lexer.has_token("@") {
                 self.read_cover(tp)
             } else {
-                Cover::every()
+                Cover::Every
             };
         }
         let names = self.cover_domain(tp);
-        let record = match self.pattern_variant_enum(tp) {
-            Some((e_nr, _)) => self.data.variant_of(e_nr, &name),
-            None => match tp.peel_link() {
-                Type::Reference(d_nr, _) => *d_nr,
-                Type::Enum(nr, _, _) => self.nullable_payload_struct(*nr).unwrap_or(u32::MAX),
-                _ => u32::MAX,
-            },
-        };
-        let total = self
-            .read_field_covers(record)
-            .iter()
-            .all(|(_, field)| field.every);
-        if !total {
-            Cover::default()
-        } else if names.contains(&name) {
-            Cover::named(&name)
+        let known = names.contains(&name);
+        let fields = self.read_field_covers(self.cover_record(tp, if known { &name } else { "_" }));
+        if known {
+            Cover::Named(name, fields)
         } else if names.iter().any(|n| n == "_") {
-            // What is left is the position's own struct: its pattern takes every value present.
-            Cover::named("_")
-        } else if names.is_empty() {
-            Cover::every()
+            // What is left is the position's own struct: its pattern takes the values present.
+            Cover::Named("_".to_string(), fields)
         } else {
-            Cover::default()
+            Cover::Part
         }
     }
 
     /// `@FR-M-Total` — a value no row is sure to take, a name for each column (`_` where any value
     /// will do), or `None` when the rows take every value.
-    fn left_out(&self, rows: &[&[Cover]], types: &[Type]) -> Option<Vec<String>> {
+    fn left_out(&self, rows: Vec<CoverRow>, types: &[Type]) -> Option<Vec<String>> {
         if rows.is_empty() {
             return Some(vec!["_".to_string(); types.len()]);
         }
         let (tp, rest) = types.split_first()?;
+        let rows: Vec<CoverRow> = rows
+            .into_iter()
+            .flat_map(|mut row| {
+                let first = row.remove(0);
+                let alternatives = first.alternatives().into_iter();
+                alternatives.map(move |one| [vec![one], row.clone()].concat())
+            })
+            .collect();
         let names = self.cover_domain(tp);
-        let of = |name: &str| -> Vec<&[Cover]> {
-            rows.iter()
-                .filter(|r| r[0].takes(name))
-                .map(|r| &r[1..])
-                .collect()
-        };
-        // `_` as a name asks for the rows that take every value: no row names it in a domain
-        // that has none.
-        if names.is_empty() || rows.iter().all(|r| r[0].every) {
-            let mut value = self.left_out(&of("_"), rest)?;
+        // No name lists the values, or no row asks for one: the rows that take every value are left.
+        if names.is_empty() || rows.iter().all(|r| matches!(r[0], Cover::Every)) {
+            let every = rows
+                .into_iter()
+                .filter(|r| matches!(r[0], Cover::Every))
+                .map(|r| r[1..].to_vec())
+                .collect();
+            let mut value = self.left_out(every, rest)?;
             value.insert(0, "_".to_string());
             return Some(value);
         }
-        names.iter().find_map(|name| {
-            let mut value = self.left_out(&of(name), rest)?;
-            value.insert(0, name.clone());
-            Some(value)
-        })
+        names
+            .iter()
+            .find_map(|name| self.left_out_of(name, tp, self.cover_record(tp, name), &rows, rest))
     }
 
-    /// The value the unguarded patterns of a tuple match leave out, as the source spells it.
-    pub(super) fn tuple_hole(&self, rows: &[Vec<Cover>], types: &[Type]) -> Option<String> {
-        if types.iter().any(|t| t.base().is_unknown()) {
+    /// The value left out whose first column is the value `name` of `tp`: its elements or the fields
+    /// of its `record` the rows name stand in the place of that column.
+    fn left_out_of(
+        &self,
+        name: &str,
+        tp: &Type,
+        record: u32,
+        rows: &[CoverRow],
+        rest: &[Type],
+    ) -> Option<Vec<String>> {
+        let elems = match tp.peel_link() {
+            Type::Tuple(elems) if name == "_" => elems.as_slice(),
+            _ => &[],
+        };
+        let mut fields: Vec<&str> = Vec::new();
+        for row in rows {
+            if let Cover::Named(of, named) = &row[0]
+                && of == name
+            {
+                for (field, _) in named {
+                    if !fields.contains(&field.as_str()) {
+                        fields.push(field);
+                    }
+                }
+            }
+        }
+        let mut types: Vec<Type> = elems.to_vec();
+        types.extend(fields.iter().map(|f| self.cover_field(record, f)));
+        let width = types.len();
+        types.extend_from_slice(rest);
+        let taking = rows
+            .iter()
+            .filter_map(|row| {
+                let mut taken = match &row[0] {
+                    Cover::Every => vec![Cover::Every; width],
+                    Cover::Tuple(covers) if width == covers.len() && name == "_" => covers.clone(),
+                    Cover::Named(of, named) if of == name => fields
+                        .iter()
+                        .map(|f| {
+                            let last = named.iter().rev().find(|(field, _)| field == f);
+                            last.map_or(Cover::Every, |(_, cover)| cover.clone())
+                        })
+                        .collect(),
+                    _ => return None,
+                };
+                taken.extend_from_slice(&row[1..]);
+                Some(taken)
+            })
+            .collect();
+        let mut value = self.left_out(taking, &types)?;
+        let after = value.split_off(width);
+        let shown = if !elems.is_empty() {
+            format!("({})", value.join(", "))
+        } else if fields.is_empty() {
+            name.to_string()
+        } else {
+            let of: Vec<String> = fields
+                .iter()
+                .zip(&value)
+                .map(|(f, v)| format!("{f}: {v}"))
+                .collect();
+            format!("{} {{ {} }}", self.data.def(record).name(), of.join(", "))
+        };
+        Some([vec![shown], after].concat())
+    }
+
+    /// The type of the field `name` of the record `d_nr`, void where there is none.
+    fn cover_field(&self, d_nr: u32, name: &str) -> Type {
+        if d_nr == u32::MAX {
+            return Type::Void;
+        }
+        match self.data.attr(d_nr, name) {
+            usize::MAX => Type::Void,
+            attr => self.data.attr_type(d_nr, attr),
+        }
+    }
+
+    /// The value of `tp` the unguarded patterns of a match leave out, as the source spells it.
+    pub(super) fn subject_hole(&self, rows: Vec<Cover>, tp: &Type) -> Option<String> {
+        if let Type::Tuple(elems) = tp.peel_link()
+            && elems.iter().any(|t| t.base().is_unknown())
+        {
             return None; // the first pass has not read the declaration yet
         }
-        let rows: Vec<&[Cover]> = rows.iter().map(Vec::as_slice).collect();
-        let value = self.left_out(&rows, types)?;
-        Some(format!("({})", value.join(", ")))
+        let rows = rows.into_iter().map(|cover| vec![cover]).collect();
+        self.left_out(rows, std::slice::from_ref(tp))?.pop()
     }
 
     /// The value the unguarded patterns over a plain struct, or over one variant, leave out, naming
     /// the fields the patterns name.
     pub(super) fn struct_hole(&self, rows: &[StructRow], d_nr: u32) -> Option<String> {
-        let mut fields: Vec<&str> = Vec::new();
-        for (name, _) in rows.iter().flatten() {
-            if !fields.contains(&name.as_str()) {
-                fields.push(name);
-            }
-        }
-        let types: Vec<Type> = fields
-            .iter()
-            .map(|f| match self.data.attr(d_nr, f) {
-                usize::MAX => Type::Void,
-                attr => self.data.attr_type(d_nr, attr),
-            })
-            .collect();
-        if types.iter().any(|t| t.base().is_unknown()) {
+        let mut fields = rows.iter().flatten();
+        if fields.any(|(f, _)| self.cover_field(d_nr, f).base().is_unknown()) {
             return None;
         }
-        let full: Vec<Vec<Cover>> = rows
+        let name = self.data.def(d_nr).name().to_string();
+        let rows: Vec<CoverRow> = rows
             .iter()
-            .map(|row| {
-                fields
-                    .iter()
-                    .map(|f| {
-                        row.iter()
-                            .rev()
-                            .find(|(name, _)| name == f)
-                            .map_or_else(Cover::every, |(_, c)| c.clone())
-                    })
-                    .collect()
-            })
+            .map(|row| vec![Cover::Named("_".to_string(), row.clone())])
             .collect();
-        let rows: Vec<&[Cover]> = full.iter().map(Vec::as_slice).collect();
-        let value = self.left_out(&rows, &types)?;
-        let name = self.data.def(d_nr).name();
-        if fields.is_empty() {
-            return Some(name.to_string());
+        if rows.is_empty() {
+            return Some(name);
         }
-        let shown: Vec<String> = fields
-            .iter()
-            .zip(&value)
-            .map(|(f, v)| format!("{f}: {v}"))
-            .collect();
-        Some(format!("{name} {{ {} }}", shown.join(", ")))
+        let tp = Type::Reference(d_nr, Deps::none());
+        let shown = self.left_out_of("_", &tp, d_nr, &rows, &[])?.pop()?;
+        Some(if shown == "_" { name } else { shown })
     }
 
-    /// Say at the `match` which value its arms leave out, as the scalar hole is said.
+    /// `@FR-M-Total` — a value no arm is sure to take is refused, with what to write for it.
+    pub(super) fn refuse_hole(
+        &mut self,
+        match_pos: &Position,
+        subject: &Type,
+        value: &str,
+        result: &Type,
+    ) {
+        if self.first_pass {
+            return;
+        }
+        let catch_all = if matches!(result.base(), Type::Void | Type::Null | Type::Never) {
+            "`_ => {}` where nothing is done for it"
+        } else {
+            "`_ => null` where the answer may be absent"
+        };
+        let missing = if value == "_" {
+            "any value the arms do not name; add a `_ =>` arm".to_string()
+        } else {
+            format!("{value}; add an arm for it")
+        };
+        let msg = format!(
+            "match on {} is not exhaustive — missing: {missing}, or {catch_all}",
+            subject.source_name(&self.data)
+        );
+        self.lexer.pos_diagnostic(Level::Error, match_pos, &msg);
+    }
+
+    /// Say at a `match` over a plain struct which value its arms leave out.
     pub(super) fn advise_hole(&mut self, match_pos: &Position, value: &str, result: &Type) {
         if self.first_pass || !crate::keys::scalar_hole_lint_enabled() {
             return;

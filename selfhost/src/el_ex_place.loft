@@ -65,6 +65,7 @@ use el_place_node;
 use el_ex_text_return;
 use el_ex_format;
 use el_ex_substitute;
+use el_link_records;
 use el_ex_place_write;
 use opt_vr_disturb;
 use scope_capture_keep;
@@ -458,7 +459,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         held_at = el_ir::unspan(mga[0] ?? ir::NdNull);
         unwrapped = match held_at { NdBlock { block: mgb } => mgb[0].name == "ncr", _ => false };
         if el::def(e, mgd).name == "OpGetField" && len(mga) == 3 && unwrapped {
-          mpl = el_vars::create_unique(vars, "_place", el_types::base(place_type(e, vars, held_at)));
+          mpl = el_vars::create_unique(vars, "_place", held_place_type(e, vars, held_at));
           vars.compiler_named += [mpl];
           vars.field_places += [mpl];
           vars.place_setup = [el_ir::v_set(mpl, mga[0]!)];
@@ -508,7 +509,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
             // A place whose effect is not an index — a `!` unwrap (`u!.v = [9]`), a call's
             // record — keeps the binding: the holder is bound ONCE in a `__place_N` and every op
             // that rebuilds the collection addresses the field through it (Rust's F2 hoist).
-            pl = el_vars::create_unique(vars, "_place", el_types::base(place_type(e, vars, lfa[0]!)));
+            pl = el_vars::create_unique(vars, "_place", held_place_type(e, vars, lfa[0]!));
             vars.compiler_named += [pl];
             vars.field_places += [pl];
             vars.place_setup = [el_ir::v_set(pl, lfa[0]!)];
@@ -2083,6 +2084,14 @@ fn rhs_effect_free(e: el::El, n: integer) -> boolean {
   true
 }
 
+// The type of the variable that holds the record place `at` for one statement.  It borrows the root of
+// the place (`@FR-B-View`): with no borrow the bind would copy the record and the write land in the copy.
+fn held_place_type(e: el::El, vars: el_vars::Vars, at: ir::Node) -> ir::TypeT {
+  tp = el_types::base(place_type(e, vars, at));
+  root = place_root(e, at);
+  if len(el_types::deps(tp)) == 0 && root >= 0 { el_types::with_deps(tp, [root]) } else { tp }
+}
+
 // `Parser::parse_assign_op`'s record arm (loft#1819): the composed value
 // copied into the place, through a `__place_N` where the place's addressing has an effect.
 fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, pb: ir::TypeT, x: Ex, literal_rhs: boolean) -> Ex {
@@ -3262,6 +3271,12 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
         kd = el_types::keyed_elem(el_types::base(place_type(e, vars, args[0])));
         return if kd >= 0 { ir::TyReference { n: kd, dep: [] } } else { ir::TyVoid };
       }
+      if nm == "OpGetDbRef" {
+        crt = el_link_records::captured_record(e, n);
+        if crt != null {
+          return crt!;
+        }
+      }
       if (nm == "OpGetField" && len(args) == 3) || (nm == "OpGetDbRef" && len(args) == 2) {
         rd = holder_record_def(e, place_type(e, vars, args[0]));
         pos = match el_ir::unspan(args[1]) { NdInt { n: k } => k, _ => -1 };
@@ -3582,7 +3597,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       return ex(ir::NdNull, ir::TyVoid);
     }
     el_vars::drop_use(vars, v);
-    if opt_keyed_local && !vars.amp_keyed.contains(v) && !e.first_pass {
+    if opt_keyed_local && el_link_records::mints_store(vars, v) && !e.first_pass {
       kdb = el_schema::keyed_type(e, el_types::without_deps(el_types::base(vt)));
       return ex(ir::NdInsert { items: [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kdb }]), ir::NdNull)] + ops! }, ir::TyVoid);
     }
@@ -4110,7 +4125,7 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
     if !el_types::is_unknown(x.tp) {
       el_vars::set_type(vars, v, x.tp);
     }
-    el_ex_vector::link_origin(e, vars, v, x.code);
+    x = ex(el_ex_vector::link_origin(e, vars, v, x.code, x.tp), x.tp);
     if !e.first_pass {
       el_vars::set_amp_container_link(vars, v);
     }
