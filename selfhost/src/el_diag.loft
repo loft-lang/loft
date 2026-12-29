@@ -3445,7 +3445,7 @@ fn const_to_plain(e: el::El, what: text, vis_idx: integer, param_part: text, cal
 
 // The library functions that write the list they are called on, and nothing else of the caller's.
 pub fn writes_its_list(name: text) -> boolean {
-  name == "clear" || name == "insert" || name == "remove" || name == "reverse" || name == "sort"
+  name == "clear" || name == "insert" || name == "remove" || name == "reverse" || name == "sort" || name == "sort_by"
 }
 
 // `Parser::note_list_write`: a library function that writes the vector it is called on, lowered in

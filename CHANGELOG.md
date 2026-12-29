@@ -55,8 +55,8 @@ came in as `const` changed the caller's list without a word; they are refused no
 copy, `c = v; c.sort();`, or take the list without `const` (loft#3432).
 
 **A function under a `[sandbox]` policy does not sort, reverse or splice a list it was given.**  `sort`,
-`reverse`, `insert`, `remove` and `clear` on a parameter, on a field of one or through a link to one are refused
-at load, as `v += [9]` is.  Work on a copy, `c = v; c.sort();`, or let the policy grant `update` on the field that
+`sort_by`, `reverse`, `insert`, `remove` and `clear` on a parameter, on a field of one or through a link to one
+are refused at load, as `v += [9]` is.  Work on a copy, `c = v; c.sort();`, or let the policy grant `update` on the field that
 holds the list; an `append` right does not open them.
 
 **A variable, a list, a field and an answer are of the enum, never of one variant.**  `x: Dot = …`,
