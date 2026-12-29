@@ -246,7 +246,10 @@ A tuple written whole through a `&(…)` link and a member read as a `boolean` w
 (loft#3161, loft#3162), and are cured in both.  What the port still refuses and the Rust takes: a `!`
 on a tuple, and a record asked as a `boolean` in a field, a `??` or a `return`.
 
-Nothing is left here but the check below.
+Left: a designated function that reads a text into a type with a calculated default needs the
+capability which that default needs, however deep the type holds the field.  The Rust test is
+`a_read_that_computes_a_default_needs_what_the_default_needs`; the port owes a cell under
+`rules/capabilities/Cap-Deny` that shows the refusal, and the refusal if the cell finds none.
 
 **Done when** each is refused with the Rust's words and is a cell that needs no Rust.
 
@@ -373,6 +376,8 @@ The kept image of the standard library is named by the content of its sources an
 hole is code to it; the Rust leaves the hole as it is and changes a string inside one.
 
 `loft develop` and `loft cache status|prune` are ported (`selfhost/tests/develop_test.loft`, `cache_gc_test.loft`).
+Left: the directories that keep the per-file state of programs in a directory their user cannot write in
+are held to the time and size limits of the caches, as `program_dirs_are_held_to_the_caches_limits` tests in Rust.
 
 **Done when** each row has a test that needs no Rust and goes red on the fault.
 
