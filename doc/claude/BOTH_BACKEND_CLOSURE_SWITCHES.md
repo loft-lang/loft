@@ -270,3 +270,8 @@ releases what it answered.  Guards:
 pass's view of a closure pointing at the record that pass released (`closure_keep_pass_end`, `src/scopes/closure_keep.rs`).
 A closure kept from an earlier pass and replaced after the loop is then held against that released record.  Guard:
 `L-CapOwn/3371c-a-closure-kept-from-an-earlier-pass-may-be-replaced-after-the-loop.loft`.
+
+**`LOFT_NO_NULL_ARM_RELEASE=1`** (`@FR-O-Complete`, the scope pass, BOTH backends) writes the `null` arm of a branch in a
+loop into the branch's temporary without releasing what an earlier pass left there (`release_ahead_of_null_arms`,
+`src/scopes/arm_lift.rs`): `h = H { f: if i == 1 { null } else { mk(i) } }` leaks a record.  Guard:
+`O-Complete/3415b-a-null-arm-in-a-loop-releases-what-the-last-pass-made.loft`.
