@@ -1191,6 +1191,23 @@ fn tests_a_parameter(e: el::El, n: integer, params: vector<text>) -> boolean {
   }
 }
 
+// The place among `params` of the first parameter that the `??` or `?` at `n` tests.
+fn tested_parameter(e: el::El, n: integer, params: vector<text>) -> integer {
+  match e.p.nodes[n] {
+    SName { name } => {
+      for p in params {
+        if p == name {
+          return p#index;
+        }
+      }
+      -1
+    },
+    SBin { l } => tested_parameter(e, l, params),
+    SPostfix { e: pe } => if pe == null { -1 } else { tested_parameter(e, pe!, params) },
+    _ => -1
+  }
+}
+
 // Is the default at `init` a `??` or a `?` over parameters alone, which each call replays?
 pub fn coalesces_parameters(e: el::El, init: integer, params: vector<text>) -> boolean {
   holds = match e.p.nodes[init] { SBin { op: bo } => bo == "??", SPostfix { op: po } => po == "?", _ => false };
@@ -1256,6 +1273,12 @@ pub fn read_in_place_lambdas(e: el::El, n: integer, earlier: vector<el_definitio
   }
 }
 
+// Does the type written at `tn` name a list or a keyed collection?
+fn answers_list(e: el::El, tn: integer) -> boolean {
+  t = el_types::parse_type(e, tn);
+  t != null && (el_types::base(t!) is TyVector || el_ex_base::keyed_kind(el_types::base(t!)))
+}
+
 // `default_value_fn`: the default at syntax node `init` as the body of a function `name` that
 // answers the type at `tn` — a definition of its own, parsed as any function's body is (its tail
 // delivered through its hidden buffer).  Answers the call that stands for the default: every
@@ -1266,11 +1289,15 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
   at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, SComprehension { at: ya } => ya, _ => leftmost_token(e, init) };
   // (The default is no statement of a block in Rust, so it carries no line marker: the
   // synthetic statement stands at token 0, which gives none.)
-  // (A block stands inside that body, its names in a scope of their own.)
-  e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
-  stmt = len(e.p.nodes) - 1;
-  e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
-  body = len(e.p.nodes) - 1;
+  // (A block stands inside that body, its names in a scope of their own.  One that answers a list is
+  // the body itself: the delivery of a list from a block inside a made body is not carried.)
+  body = init;
+  if !(e.p.nodes[init] is SBlock) || !answers_list(e, tn) {
+    e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
+    stmt = len(e.p.nodes) - 1;
+    e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
+    body = len(e.p.nodes) - 1;
+  }
   ctx = e.context;
   // `@FR-G-Gen` — over a type variable of the header it stands in, it is a generic function.
   tvs = e.type_vars;
@@ -1606,13 +1633,16 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
   // `default_replayable_in_place`: arithmetic and calls over literals are replayed at each call
   // site as they stand — a plain scalar's expression that names no variable and builds nothing.
   replayed = (el_convert::plain_scalar(el_types::base(x.tp)) || el_types::base(x.tp) is TyTuple) && !(x.tp is TyOptional) && flat_expression(el_ir::unspan(x.code), base_vars);
-  tested = coalesces_parameters(e, init, [for pa in arguments { pa.name }]) && flat_expression(el_ir::unspan(x.code), base_vars);
+  names = [for pa in arguments { pa.name }];
+  tested = coalesces_parameters(e, init, names) && (e.first_pass || flat_expression(el_ir::unspan(x.code), base_vars));
   if !(constant || replayed || tested) || len(vars.vars) > base_vars {
     el::refuse(e, "a parameter default other than a constant");
     return null;
   }
   if e.first_pass {
-    return x.code;
+    // (A `??` is not built on this pass, and an empty value would say the parameter has no default:
+    // the parameter it tests stands for it.)
+    return if tested { ir::NdVar { n: tested_parameter(e, init, names) } } else { x.code };
   }
   // A text default is the text itself (`convert` of text to text is no conversion).
   if el_types::base(x.tp) is TyText && el_types::base(el_types::peel_link(pt)) is TyText {
