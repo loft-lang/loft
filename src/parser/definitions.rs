@@ -731,7 +731,12 @@ impl Parser {
         let mut todo = HashMap::new();
         let mut members: Vec<(u32, String)> = Vec::new();
         for (d_nr, d) in self.data.definitions.iter().enumerate() {
-            if d.def_type != DefType::Function || d.attributes.is_empty() {
+            // `@FR-F-Recv` — a function the program named: a lambda that takes a variant
+            // implements no method.
+            if d.def_type != DefType::Function
+                || d.attributes.is_empty()
+                || d.is_compiler_written_fn()
+            {
                 continue;
             }
             // @FR-F-Recv — the receiver's base type names the variant, so both `self: V` and

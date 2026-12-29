@@ -718,7 +718,8 @@ pub fn enum_fn(e: el::El) {
   members: vector<ir::NameNr> = [];
   todo: vector<ir::NameNr> = [];
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 {
+    // `@FR-F-Recv` — a function the program named: a lambda that takes a variant implements no method.
+    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 || compiler_written(ir::def_label(d)) {
       continue;
     }
     recv = receiver_def_nr(e, d#index);
@@ -913,6 +914,11 @@ fn type_spelling(e: el::El, t: ir::TypeT) -> text {
   }
   base = el::def(e, tn).name;
   if ut is TyOptional { "{base}?" } else { base }
+}
+
+// `Definition::is_compiler_written_fn`: the body of a lambda, of a default value or of a parallel arm.
+fn compiler_written(label: text) -> boolean {
+  label.starts_with("n___lambda_") || label.starts_with("n___dflt_") || label.starts_with("n___arm_")
 }
 
 // The definition a first parameter of reference type names.
