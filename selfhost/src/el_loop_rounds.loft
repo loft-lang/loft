@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The check a loop's marker makes each round: what `#bound` and `#decreases` lower to, before the
+// @I58 — Parser (two-pass recursive descent to IR), its loft twin, part: the check a loop's marker makes each round: what `#bound` and `#decreases` lower to, before the
 // loop and where its body starts.  `el_ex_assign` reads the marker and asks for them.
 use el;
 use ir;
