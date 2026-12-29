@@ -1343,6 +1343,20 @@ impl Run<'_> {
         Some((s, Val::null()))
     }
 
+    /// A tuple's null init is its members': a later pass of a loop finds none of what the pass
+    /// before left in them.
+    fn empty_members(&mut self, st: &mut State, arm: crate::bind_lowering::FirstArm, x: u16) {
+        if !matches!(arm, crate::bind_lowering::FirstArm::TupleNull) {
+            return;
+        }
+        let held: Vec<u16> = super::member_keys(x)
+            .filter(|k| st.vars.contains_key(k))
+            .collect();
+        for k in held {
+            self.bind(st, k, &Val::null());
+        }
+    }
+
     /// [`Self::assign`] once a tuple local's members are settled.
     fn assign_bound(
         &mut self,
@@ -1465,16 +1479,7 @@ impl Run<'_> {
                 FirstArm::CallAdopt | FirstArm::Plain => value,
             };
             self.bind(&mut s, x, &bound);
-            // A tuple's null init is its members': a later pass of a loop finds none of what
-            // the pass before left in them.
-            if matches!(arm, FirstArm::TupleNull) {
-                for k in super::member_keys(x)
-                    .filter(|k| s.vars.contains_key(k))
-                    .collect::<Vec<_>>()
-                {
-                    self.bind(&mut s, k, &Val::null());
-                }
-            }
+            self.empty_members(&mut s, arm, x);
             return Some((s, Val::null()));
         }
         self.reassign(node, x, val, st)
