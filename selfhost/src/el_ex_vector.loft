@@ -2353,6 +2353,9 @@ pub fn constant(i: ir::Node) -> boolean {
 // coerces null to false, @C73), the result a boolean on both passes.  An operand of another type
 // is refused by name.
 pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: integer) -> Ex {
+  was_cap_ok = vars.capture_ok;
+  alias_mark = len(vars.is_aliases);
+  vars.capture_ok = false;
   a = el_ex_assign::expression(e, vars, l);
   if a.tp is TyVoid {
     el_ex_binary::no_left_value(e, l, if is_or { "||" } else { "&&" });
@@ -2361,8 +2364,17 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
   // `@FR-N-Guard`: the right operand runs where the left one decided it — `a && b` where `a`
   // holds, `a || b` where it fails — and reads with what that side proves.
   facts = el_ex_proof::assume_condition(e, vars, a.code, !is_or);
+  vars.capture_ok = was_cap_ok;
   b = el_ex_assign::expression(e, vars, r);
+  vars.capture_ok = false;
   forget_facts(vars, facts);
+  if !was_cap_ok && len(vars.is_aliases) > alias_mark {
+    for lai in rev(alias_mark..len(vars.is_aliases)) {
+      lal = vars.is_aliases[lai]!;
+      el_vars::restore_name(vars, lal.name, lal.nr);
+    }
+    vars.is_aliases = vars.is_aliases[0..alias_mark];
+  }
   // `@FR-E-Truthy`: an operand of another type is its truth — absence alone is false, every
   // other value true (`@FR-E-Truthy-1`) (a vector
   // by `OpNot(OpVectorIsNull)`, even a non-optional one; a record by its reference; a text by

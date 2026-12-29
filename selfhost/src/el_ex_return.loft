@@ -628,13 +628,18 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       if (e.first_pass && el_ex_deliver::syntax_literal_arms(e, x!) && !starts_with(el::def(e, e.context).name, "n___lambda")) || literals_wait(e, vars, v.code) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-      arm_ret_p1 = e.first_pass && (e.p.nodes[x!] is SIf || e.p.nodes[x!] is SMatch) && el_ex_deliver::syntax_deliverable_arms(e, vars, x!);
-      arm_ret_p2 = !e.first_pass && match el_ir::unspan(v.code) {
+      ncr_ret_p1 = e.first_pass && !(result is TyOptional) && match e.p.nodes[x!] { SPostfix { op: rpop } => rpop == "!", _ => false };
+      ncr_ret_p2 = !e.first_pass && !(result is TyOptional) && match el_ir::unspan(v.code) {
+        NdBlock { block: rnb } => rnb[0].name == "ncr" && el_ex_deliver::deliverable_arms(e, vars, v.code),
+        _ => false
+      };
+      arm_ret_p1 = (e.first_pass && (e.p.nodes[x!] is SIf || e.p.nodes[x!] is SMatch) && el_ex_deliver::syntax_deliverable_arms(e, vars, x!)) || ncr_ret_p1;
+      arm_ret_p2 = (!e.first_pass && match el_ir::unspan(v.code) {
         NdIf => el_ex_deliver::deliverable_arms(e, vars, v.code),
         NdBlock { block: rmb } => (rmb[0].name == "scalar_match" || rmb[0].name == "match") && el_ex_deliver::deliverable_arms(e, vars, v.code),
         NdInsert { items: rmi } => len(rmi) > 0 && el_ex_deliver::deliverable_arms(e, vars, rmi[-1]!),
         _ => false
-      };
+      }) || ncr_ret_p2;
       if arm_ret_p1 || arm_ret_p2 {
         if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
           sps_opt = el_ex_deliver::syntax_param_leaves(e, vars, x!);

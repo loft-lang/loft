@@ -1647,7 +1647,7 @@ fn void_ahead(p: Syntax) -> integer? {
 fn if_no_else(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [_v: if_no_else_ahead, KwIf, c: head_expr, t: block, _n: no_else] => add(p, SIf { at: at, cond: c, then: t, other: null }),
+    [_v: if_no_else_ahead, KwIf, c: head_expr, t: cond_body, _n: no_else] => add(p, SIf { at: at, cond: c, then: t, other: null }),
     _ => null
   }
 }
@@ -1850,11 +1850,32 @@ fn head_expr(p: Syntax) -> integer? {
   r
 }
 
+// A body after `if`/`while` condition: an ordinary block, or a comma-separated `{ a, b }`
+// field-capture list that took the body's place after `is Variant` (loft#3381, loft#1828).
+fn cond_body(p: Syntax) -> integer? {
+  if len(p.nodes) > 0 && (p.nodes[-1] is SIs) {
+    at = p.pos;
+    mc = match p {
+      [LBrace, c0: is_cap_item, Comma, (cs: is_cap_item)+(Comma), (_t: trailing_comma)?, RBrace] => {
+        end_tok = p.pos - 1;
+        items = [c0] + cs;
+        stmts = [for it in items { add(p, SStmt { at: at, e: it, semi: false, orelse: null }) }];
+        add(p, SBlock { at: at, stmts: stmts, end: end_tok })
+      },
+      _ => null
+    };
+    if mc != null {
+      return mc;
+    }
+  }
+  block(p)
+}
+
 // If <- 'if' Expr Block ('else' (If / Block))?
 fn if_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [KwIf, c: head_expr, t: block, (o: else_part)?] => add(p, SIf { at: at, cond: c, then: t, other: o }),
+    [KwIf, c: head_expr, t: cond_body, (o: else_part)?] => add(p, SIf { at: at, cond: c, then: t, other: o }),
     _ => null
   }
 }
@@ -1871,7 +1892,7 @@ fn else_part(p: Syntax) -> integer? {
 fn while_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [KwWhile, c: head_expr, b: block] => add(p, SWhile { at: at, cond: c, body: b }),
+    [KwWhile, c: head_expr, b: cond_body] => add(p, SWhile { at: at, cond: c, body: b }),
     _ => null
   }
 }
@@ -2170,10 +2191,13 @@ fn is_not_mark(p: Syntax) -> integer? {
   }
 }
 
-// A capture list after an `is` variant is one only where a body's `{` or a next arm's `|`
-// follows it: braces before an `else` are the BODY (`if a.k is KA { b } else { c }`, loft#2544).
+// A capture list after an `is` variant is one where a body's `{`, a next arm's `|`, or a boolean
+// combinator (`&&`, `||`, `and`, `or`, refused by `is_expr`) follows it; braces before an `else`
+// are parsed as the body and checked against the resolved variant (`if a.k is KA { b } else { c }`,
+// loft#2544, loft#3381).
 fn is_cap_next(p: Syntax) -> integer? {
-  if p.src[p.pos] is LBrace || p.src[p.pos] is Pipe { p.pos } else { null }
+  tk = p.src[p.pos];
+  if tk is LBrace || tk is Pipe || tk is AndAnd || tk is KwAnd || tk is OrOr || tk is KwOr { p.pos } else { null }
 }
 
 fn is_cap_item(p: Syntax) -> integer? {
