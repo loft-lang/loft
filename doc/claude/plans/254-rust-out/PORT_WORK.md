@@ -35,7 +35,6 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
-| first | Push the two suite cells of loft#3380 and loft#3381: your merge pins `loft-suite` at a commit that is not on GitHub.  Push it to `refs/keep/porter-3380` there | the cures are merged, their cells are not: no run tests them |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
