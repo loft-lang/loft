@@ -425,6 +425,7 @@ impl Run<'_> {
                 };
                 if let Value::Call(d, args) = bound {
                     self.closures_put(&mut st, *d, args, Some(*x));
+                    self.closures_deep(&mut st, *d, args, *x);
                 }
                 let carried_from: Vec<u16> = match bound {
                     Value::Var(src) => vec![*src],
@@ -688,6 +689,8 @@ impl Run<'_> {
                 if !self.fn_record.contains_key(g) {
                     self.use_var(&s, *g, "a closure call");
                 }
+                // …and one that keeps another closure behind its own (`closures_deep`) calls it.
+                self.use_points(&s, *g);
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
                     let held: Vec<SKey> = Self::stores_of(&Self::held_by_called(&s, *g, w));

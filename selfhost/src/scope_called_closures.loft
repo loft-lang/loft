@@ -123,7 +123,7 @@ fn edit_one(b: ir::Bundle, code: ir::Node, f: ir::Function, cx: Cx) -> vector<ir
     handed = len([for o in mine if o.arg >= 0 { 1 }]);
     if elsewhere > 0 || value_reads(code, v) != handed
       || !scope_closure_keep::unread_after_generator(code, f, v)
-      || !scope_closure_keep::builds_given(b, v, f, code).ok {
+      || !scope_closure_keep::builds_given(b, v, f, code, false).ok {
       continue;
     }
     return [edit(code, s.node, Edit { kind: ADOPT, local: v, from: -1, arg: -1, adopt: cx.adopt, answer: ir::TyVoid })];
@@ -496,7 +496,7 @@ pub fn given_builds(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<sc
   takers(code, adopt, taken);
   out: vector<scope_scan::VarList> = [];
   for v in taken {
-    g = scope_closure_keep::builds_given(b, v, f, code);
+    g = scope_closure_keep::builds_given(b, v, f, code, false);
     if g.ok {
       out += g.records;
     }

@@ -650,12 +650,26 @@ fn last_of(n: ir::Node, of: Build) -> ir::Node {
 // The factory whose closure local `v` holds wherever it is read, -1 for none: every value it is given
 // is an answer of that one function, and no link to it is made.
 pub fn factory_of(b: ir::Bundle, from: integer, f: ir::Function, body: ir::Node, v: integer) -> integer {
+  factory_through(b, from, f, body, v, [])
+}
+
+// `factory_of`, with the names of `asked` being answered already.
+fn factory_through(b: ir::Bundle, from: integer, f: ir::Function, body: ir::Node, v: integer, asked: vector<integer>) -> integer {
   if v < 0 || v >= scope_fn::count(f) || scope_fn::is_argument(f, v) || !is_fn(scope_fn::tp(f, v)) || linked(b, body, v) {
     return -1;
   }
   g = -1;
   for x in given_to(body, v) {
-    d = match x { NdCall { def_nr } => def_nr, _ => -1 };
+    d = match x {
+      NdCall { def_nr } => def_nr,
+      // `g = f`: the closure is the one `f` holds.
+      NdVar { n: w } => if w == v || scope_fn::has(asked, w) { -1 } else {
+        on_way = [for y in asked { y }];
+        on_way += [v];
+        factory_through(b, from, f, body, w, on_way)
+      },
+      _ => -1
+    };
     if d < from || (g >= 0 && d != g) {
       return -1;
     }
