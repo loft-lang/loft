@@ -6610,18 +6610,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     && (self.is_amp_vector_local(vec)
                         || matches!(self.vars.tp(vec).base(), Type::RefVar(_)))
                     && res.iter().any(|p| self.value_may_read_vector_place(vec, p)))
-                || self.literal_part_may_write_destination(
-                    vec,
-                    val,
-                    is_field,
-                    &res.iter().collect::<Vec<_>>(),
-                )
-                || self.unstaged_part_gives_holder(
-                    val,
-                    is_field,
-                    &in_t,
-                    &res.iter().collect::<Vec<_>>(),
-                )
+                // (Staged, every such call runs before the first element is made.)
+                || (!self.stage_before_elements
+                    && (self.literal_part_may_write_destination(
+                        vec,
+                        val,
+                        is_field,
+                        &res.iter().collect::<Vec<_>>(),
+                    ) || self.unstaged_part_gives_holder(
+                        val,
+                        is_field,
+                        &in_t,
+                        &res.iter().collect::<Vec<_>>(),
+                    )))
                 || (named_elsewhere && !self.stage_before_elements))
         {
             self.stage_before_elements = false;
