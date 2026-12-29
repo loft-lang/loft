@@ -7783,6 +7783,9 @@ impl FnWriter<'_> {
         if r.is_ok() && !first && arm == "element-copy" {
             self.copy_beside_decision(var, x, line);
         }
+        if r.is_ok() && !first && arm == "join" {
+            self.release_beside_decision(var, x, line);
+        }
         if r.is_ok() && !first && !released {
             self.copy_leaves_its_store(var, x, arm, line);
         }
@@ -7825,6 +7828,22 @@ impl FnWriter<'_> {
                 data.def(d).name(),
                 self.vars.name(var),
                 rb.arm.trace_name(),
+            ));
+        }
+    }
+
+    /// `@FR-H-FreeTwice` — under the same checker, a rebind whose displaced store this writer
+    /// releases where `bind_lowering` releases none is a finding: the store has another owner,
+    /// and only the C program frees it under that owner.
+    fn release_beside_decision(&self, var: u16, x: &Value, line: u32) {
+        if std::env::var("LOFT_OWN_ORACLE").is_ok_and(|m| m == "check-records")
+            && matches!(x.unspan(), Value::CallRef(_, _))
+            && self.rebinds_a_place(var, x)
+        {
+            self.cx.bind_finding(format!(
+                "RED {}: store-refree {} (v{var}) rebound at line {line} releases a store the bytecode leaves to its owner (@FR-H-FreeTwice)",
+                self.cx.data.def(self.d).name(),
+                self.vars.name(var),
             ));
         }
     }
@@ -7944,7 +7963,7 @@ impl FnWriter<'_> {
         let name = self.var(var);
         self.join_arg_bare = false;
         if self.join_stmt(var, x, first, &name, ind)?
-            || self.opaque_callref_stmt(var, x, &name, ind)?
+            || self.opaque_callref_stmt(var, x, first, &name, ind)?
         {
             self.set_arm(if self.join_arg_bare {
                 "join-arg-bare"
@@ -8335,15 +8354,29 @@ impl FnWriter<'_> {
         }
     }
 
+    /// Does `bind_lowering` bind this rebind of a local plainly, with nothing displaced to
+    /// release?  A parameter and a witnessed local answer no: their own rules say what is kept.
+    fn rebinds_a_place(&self, var: u16, x: &Value) -> bool {
+        if self.params[var as usize] || self.vars.owner_witness(var).is_some() {
+            return false;
+        }
+        let rb = crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, var, x);
+        matches!(rb.arm, crate::bind_lowering::ReArm::Plain)
+            && rb.free == crate::bind_lowering::DisplacedFree::None
+    }
+
     /// `v = f(…)` through a function value whose target nothing here resolves
     /// (`use_analysis::opaque_callref_bind`, `@FR-O-Unknown`): the body a function value names
     /// answers a store the caller owns on every exit (`@FR-O-Opaque`), so `v` adopts it and
     /// releases the store it displaces (`State::bind_fn_ref_result`).  False when the bind is
-    /// not one.
+    /// not one, and for a rebind `bind_lowering` binds plainly with nothing to release: a
+    /// temporary that holds the PLACE a `-> &T` function answered (`@FR-B-RefType-Return`) owns
+    /// neither that store nor the one it named on the pass before.
     fn opaque_callref_stmt(
         &mut self,
         var: u16,
         x: &Value,
+        first: bool,
         name: &str,
         ind: usize,
     ) -> Result<bool, String> {
@@ -8352,6 +8385,9 @@ impl FnWriter<'_> {
             || crate::use_analysis::opaque_callref_bind(data, self.d, self.vars.tp(var), x.unspan())
                 .is_none()
         {
+            return Ok(false);
+        }
+        if !first && !crate::keys::c_place_call_frees() && self.rebinds_a_place(var, x) {
             return Ok(false);
         }
         let witnessed = self.vars.owner_witness(var).is_some();

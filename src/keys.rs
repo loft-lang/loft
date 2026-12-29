@@ -5139,6 +5139,15 @@ pub fn keyed_view_displaced_free() -> bool {
     *ON.get_or_init(|| env_set("LOFT_KEYED_VIEW_DISPLACED_FREE"))
 }
 
+/// `LOFT_C_PLACE_CALL_FREES=1` — the C writer releases what a rebind through a function value
+/// displaces again where `bind_lowering::re_bind` answers no displaced free (a temporary that
+/// holds the PLACE a `-> &T` function answered).
+#[must_use]
+pub fn c_place_call_frees() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_C_PLACE_CALL_FREES"))
+}
+
 /// `LOFT_C_OWN_DISPLACED_FREE=1` — the C writer frees a reassignment's displaced store by its
 /// own test again where `bind_lowering::re_bind` answers no displaced free.
 #[must_use]
