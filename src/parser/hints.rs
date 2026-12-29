@@ -266,7 +266,8 @@ impl Parser {
 
     /// The library functions that write the list they are called on, and nothing else of the
     /// caller's.
-    const WRITES_ITS_LIST: [&'static str; 5] = ["clear", "insert", "remove", "reverse", "sort"];
+    const WRITES_ITS_LIST: [&'static str; 6] =
+        ["clear", "insert", "remove", "reverse", "sort", "sort_by"];
 
     /// `d_nr` is called with `list` as its first argument: judge the write where it is one of
     /// the library's that make one (`@FR-Cap-Write`).  A generic one is an instance registered

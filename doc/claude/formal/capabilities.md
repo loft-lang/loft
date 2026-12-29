@@ -120,8 +120,8 @@ was made.  `x#remove` in a loop writes the collection the loop walks; no right n
 script removes from its own data alone.  A copy of a parameter (`c = v`), a by-value tuple and what
 a function builds for its answer are the script's own.
 
-`sort`, `reverse`, `insert`, `remove` and `clear` write the list they are called on.  Where the script
-may write `v += [9]` it may call them, and on a list it was given it may not, except under the `update`
+`sort`, `sort_by`, `reverse`, `insert`, `remove` and `clear` write the list they are called on.  Where
+the script may write `v += [9]` it may call them, and on a list it was given it may not, except under the `update`
 right of the field that holds the list: they change what is there, so an `append` right does not open
 them.  A copy is the script's own: `c = v; c.sort();`.
 

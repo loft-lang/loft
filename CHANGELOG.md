@@ -55,8 +55,8 @@ came in as `const` changed the caller's list without a word; they are refused no
 copy, `c = v; c.sort();`, or take the list without `const` (loft#3432).
 
 **A function under a `[sandbox]` policy does not sort, reverse or splice a list it was given.**  `sort`,
-`reverse`, `insert`, `remove` and `clear` on a parameter, on a field of one or through a link to one are refused
-at load, as `v += [9]` is.  Work on a copy, `c = v; c.sort();`, or let the policy grant `update` on the field that
+`sort_by`, `reverse`, `insert`, `remove` and `clear` on a parameter, on a field of one or through a link to one
+are refused at load, as `v += [9]` is.  Work on a copy, `c = v; c.sort();`, or let the policy grant `update` on the field that
 holds the list; an `append` right does not open them.
 
 **A variable, a list, a field and an answer are of the enum, never of one variant.**  `x: Dot = …`,
@@ -1145,6 +1145,19 @@ record of `m` twice, in a plain function and in a generic one, for a record, a l
 `v.es[0] = e`, `v.es.remove(0)`, `v.es.insert(0, e)` and `v.es = [e]` changed the list and not the
 index.  Where another variant kept a list at the same place and a number behind it, the write changed that
 number, or the program crashed (loft#3405).
+
+**A list that may be absent is copied into a tuple.**  `t = (1, p.ys)` with `ys: vector<T>?` held the
+list of `p` itself, and so did a tuple bound out of a record (`t = h.p`): an append to one side showed
+in the other, with nothing said.  Each has its own list now, as with a dense list, and an absent list
+stays absent (loft#3407).  `t = (1, mk().ys)` released the record of the call twice (loft#3263).
+
+**A nullable list returned out of a local record keeps its own values.**  A function answering
+`vector<T>?` that ended early in `return r.ys;`, with `r` a record of its own and `ys: vector<T>?`,
+handed out a view into the record it had just released; the next record the caller made could take
+its place, and the list then showed that record's values, with nothing said.  The same held for
+`return mk().ys;`, for a member of a list's element, and through a link.  Read through a loop over an
+argument, the answer was the argument's own list, and a `+=` on it changed both.  It is a copy now
+(loft#3262).
 
 **Two packages with an enum and a method of the same names each answer their own values.**  With
 `use shapes_a::*; use shapes_b::*;`, each with a `Shape` and an `area` per variant, `b.area(5)` on a value of
