@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// (S-Sound) A stored reference, one that may be absent as much as one that may not, names a value
+// of its own type; a store holding one is saved, and read back it names the same value.
+//
+// @falsified-by: the port's interpreter of 2026-12-28, whose table of types left out what a stored
+//   reference names: `store_persist_copy` answered false for each store below that holds one.
+//   CHANNEL: assert.  HOLDS: compiled, and with no reference set, it answered true there.
+// @FR-S-Sound, @FR-S-Image.  Axes this file MOVES: the collection that holds the value (vector,
+// hash, sorted), the reference (`τ`, `τ?`, set, absent), and a chain of references in the values.
+
+struct R { id: integer, name: text, next: reference<R>? }
+struct InVector { rows: vector<R>, first: reference<R>? }
+struct InHash { rows: hash<R[id]>, first: reference<R>? }
+struct InSorted { rows: sorted<R[id]>, first: reference<R>? }
+
+fn at(name: text) -> text { "{temp_dir() ?? "."}/loft_suite_reference_{name}_{ticks()}.store" }
+
+fn main() {
+  h = InHash { };
+  h.rows += [R { id: 1, name: "a" }, R { id: 2, name: "b" }];
+  p = at("hash");
+  assert(store_persist_copy(h, p), "none set");
+  h.first = h.rows[2];
+  h.rows[2]!.next = h.rows[1];
+  assert(store_persist_copy(h, p), "a hash's element, and one that names another");
+  back = InHash { };
+  assert(store_load(back, p), "read back");
+  assert(back.first!.name == "b" && back.first!.next!.name == "a" && back.first!.next!.next == null, "the same values: {back}");
+  assert(delete(p) == FileResult.Ok, "the file");
+
+  s = InSorted { };
+  s.rows += [R { id: 1, name: "a" }];
+  s.first = s.rows[1];
+  p = at("sorted");
+  assert(store_persist_copy(s, p), "the element of a sorted list");
+  _ = delete(p);
+
+  v = InVector { };
+  v.rows += [R { id: 1, name: "a" }];
+  v.first = v.rows[0];
+  p = at("vector");
+  assert(store_persist_copy(v, p), "the element of a vector");
+  _ = delete(p);
+  println("a stored reference that may be absent is saved: every cell holds");
+}

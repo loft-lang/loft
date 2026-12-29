@@ -25,6 +25,8 @@
 //
 // @FR-H-SwapKeyed: `v = mk_hash(n)` takes the call's store, whose released slot is freed once.
 // @FR-O-Owner: the lifted temp and the local never both own it, so no record return lands on it.
+// @ARMED: default
+// @ARMED: LOFT_POISON=1
 
 struct I890Cell { q: integer, r: integer }
 struct I890Txt { tq: text, tr: integer }

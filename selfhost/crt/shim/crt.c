@@ -168,6 +168,9 @@ static loft_ptype *loft_crt_ptypes = 0;
 #include "loft_upgrade.h"
 #include "loft_engine.h"
 #include "loft_log.h"
+/* A collection bound to a source, with the drivers left to the interpreter (`loft_crt_lazy_miss`). */
+#define LOFT_LAZY 1
+#include "loft_lazy.h"
 /* The components loft ships, behind the loft-ffi ABI (`loft_crt_component_call`). */
 #include "loft_ffi.h"
 #include "loft_ffi_host.h"
@@ -181,14 +184,28 @@ static int loft_crt_test_armed = 0;
 static int loft_crt_test_faulted = 0;
 static uint32_t loft_crt_store_limit = 0xFFFFu;
 static int loft_crt_argv_owned = 0;
+/* A program's own lazy driver is running: a fault ends the driver and is told with its kind, as the
+ * compiled lookup tells it (`loft_lazy_contain`). */
+static int loft_crt_in_driver = 0;
+
+static LOFT_COLD void loft_crt_caught(loft_cx *cx) {
+    cx->in_test = 0;
+    if (cx->lazy_jmp && cx->lazy_fault.len) {
+        cx->fail_msg.len = 0;
+        loft_push(cx, &cx->fail_msg, cx->lazy_fault.p, cx->lazy_fault.len);
+        cx->lazy_fault.len = 0;
+    }
+    cx->lazy_jmp = 0;
+    loft_crt_test_faulted = 1;
+}
 
 #define LOFT_CRT_TRY_VOID(cx) \
     if (loft_crt_test_armed) { \
         if (loft_crt_test_faulted) return; \
         (cx)->in_test = 1; \
+        if (loft_crt_in_driver) (cx)->lazy_jmp = &(cx)->test_jmp; \
         if (setjmp((cx)->test_jmp) != 0) { \
-            (cx)->in_test = 0; \
-            loft_crt_test_faulted = 1; \
+            loft_crt_caught(cx); \
             return; \
         } \
     }
@@ -196,13 +213,13 @@ static int loft_crt_argv_owned = 0;
     if (loft_crt_test_armed) { \
         if (loft_crt_test_faulted) return (fallback); \
         (cx)->in_test = 1; \
+        if (loft_crt_in_driver) (cx)->lazy_jmp = &(cx)->test_jmp; \
         if (setjmp((cx)->test_jmp) != 0) { \
-            (cx)->in_test = 0; \
-            loft_crt_test_faulted = 1; \
+            loft_crt_caught(cx); \
             return (fallback); \
         } \
     }
-#define LOFT_CRT_END(cx) do { if (loft_crt_test_armed) (cx)->in_test = 0; } while (0)
+#define LOFT_CRT_END(cx) do { if (loft_crt_test_armed) { (cx)->in_test = 0; (cx)->lazy_jmp = 0; } } while (0)
 
 void loft_crt_test_arm(int64_t on) {
     loft_crt_test_armed = on ? 1 : 0;
@@ -2822,7 +2839,8 @@ int64_t loft_crt_ref_part(int64_t store, int64_t rec, int64_t pos, int64_t which
  * image's schema, copied into the runtime's own descriptor structs.  Marshalling only: each
  * number lands where `copy_table` would have written it, and no value is computed here.
  *   row:  tp, kind, size, elem, n_fields, owns_heap, linked, n_variants, n_keys, enum_top, file,
- *         then per field: pos, type, view, hidden, group,
+ *         then per field: pos, type, view, hidden, group, and the type a stored reference
+ *         names (0xFFFF for a field that is none),
  *         then each variant's type (a struct enum's, 0xFFFF for a unit variant),
  *         then per key part: type, pos, start (a keyed collection's, `DbType.keys`)
  * A struct enum's `n` is its variant count, as `copy_table` writes it.
@@ -2860,7 +2878,7 @@ int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
     while (at + 11 <= n) {
         int64_t tp = rows[at], nf = rows[at + 4], nv = rows[at + 7], nk = rows[at + 8];
         if (tp < 0 || tp >= ntypes || nf < 0 || nv < 0 || nk < 0 || nk > 255 || rows[at + 9] < 0
-            || rows[at + 9] > 254 || at + 11 + nf * 5 + nv + nk * 3 > n)
+            || rows[at + 9] > 254 || at + 11 + nf * 6 + nv + nk * 3 > n)
             return -1;
         loft_tdesc *d = &loft_crt_types[tp];
         d->kind = (uint8_t) rows[at + 1];
@@ -2875,19 +2893,20 @@ int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
             loft_fld *f = (loft_fld *) calloc((size_t) nf, sizeof(loft_fld));
             if (!f) return -1;
             for (int64_t i = 0; i < nf; i++) {
-                const int64_t *r = &rows[at + 11 + i * 5];
+                const int64_t *r = &rows[at + 11 + i * 6];
                 f[i].pos = (uint16_t) r[0];
                 f[i].type = (uint16_t) r[1];
                 f[i].view = (uint8_t) r[2];
                 f[i].hidden = (uint8_t) r[3];
                 f[i].group = (uint16_t) r[4];
+                f[i].target = (uint16_t) r[5];
             }
             d->fields = f;
         }
         if (nv > 0) {
             uint16_t *v = (uint16_t *) calloc((size_t) nv, sizeof(uint16_t));
             if (!v) return -1;
-            for (int64_t i = 0; i < nv; i++) v[i] = (uint16_t) rows[at + 11 + nf * 5 + i];
+            for (int64_t i = 0; i < nv; i++) v[i] = (uint16_t) rows[at + 11 + nf * 6 + i];
             d->variants = v;
             d->n = (uint16_t) nv;
         }
@@ -2895,7 +2914,7 @@ int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
             loft_key *k = (loft_key *) calloc((size_t) nk, sizeof(loft_key));
             if (!k) return -1;
             for (int64_t i = 0; i < nk; i++) {
-                const int64_t *r = &rows[at + 11 + nf * 5 + nv + i * 3];
+                const int64_t *r = &rows[at + 11 + nf * 6 + nv + i * 3];
                 k[i].type = (int8_t) r[0];
                 k[i].pos = (uint16_t) r[1];
                 k[i].start = (int32_t) r[2];
@@ -2903,7 +2922,7 @@ int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
             d->keys = k;
             d->nk = (uint8_t) nk;
         }
-        at += 11 + nf * 5 + nv + nk * 3;
+        at += 11 + nf * 6 + nv + nk * 3;
         loaded++;
     }
     /* The walk every image load makes (`@FR-S-Sound`) reads the program's table. */
@@ -3319,47 +3338,6 @@ int64_t loft_crt_pg_load_key(int64_t s, int64_t r, int64_t p, const char *path, 
                                   &loft_crt_sidecars[sc], why, (uint16_t) (content < 0 ? 0 : content),
                                   loft_crt_types[coll].keys, loft_crt_types[coll].nk, (int) kind, &kv, 1);
     return n > 0 ? 1 : 0;
-}
-
-static char loft_crt_lazy_why[512];
-
-int64_t loft_crt_pg_lazy_key(int64_t s, int64_t r, int64_t p, const char *path, int64_t plen, int64_t sc,
-                             const char *refusal, int64_t rlen, int64_t content, int64_t coll, int64_t kind,
-                             int64_t key, const char *tkey, int64_t tlen, int64_t is_text) {
-    loft_cx *cx = &loft_main_cx;
-    loft_crt_lazy_why[0] = 0;
-    if (sc < 0 || sc >= loft_crt_nsidecars || !LOFT_CRT_TP_OK(coll)) return 0;
-    free(cx->pg_refusal);
-    cx->pg_refusal = 0;
-    const char *why = rlen > 0 ? loft_crt_cstr(cx, refusal, rlen) : 0;
-    loft_str spath = loft_crt_str(cx, path, plen);
-    loft_kv kv = is_text ? loft_kv_text(cx, loft_crt_str(cx, tkey, tlen)) : loft_kv_int(cx, key);
-    int64_t n = loft_pg_load_keys(cx, (const loft_tdesc *) loft_crt_types, loft_crt_ref(cx, s, r, p), spath,
-                                  &loft_crt_sidecars[sc], why, (uint16_t) (content < 0 ? 0 : content),
-                                  loft_crt_types[coll].keys, loft_crt_types[coll].nk, (int) kind, &kv, 1);
-    if (n > 0) return 1;
-    char *cpath = loft_cpath(cx, spath, 0);
-    loft_pg probe;
-    char open_why[384];
-    open_why[0] = 0;
-    int reached = loft_pg_open(cx, &probe, cpath, open_why, sizeof open_why);
-    loft_pg_close(cx, &probe);
-    free(cpath);
-    if (!reached) {
-        snprintf(loft_crt_lazy_why, sizeof loft_crt_lazy_why, "%s", open_why);
-        return -1;
-    }
-    if (cx->pg_refusal) {
-        snprintf(loft_crt_lazy_why, sizeof loft_crt_lazy_why, "%s", cx->pg_refusal);
-        return -1;
-    }
-    return 0;
-}
-
-int64_t loft_crt_pg_lazy_err(char *out, int64_t cap) {
-    int64_t n = (int64_t) strlen(loft_crt_lazy_why);
-    if (n <= cap && n > 0) memcpy(out, loft_crt_lazy_why, (size_t) n);
-    return n;
 }
 
 /* `store_load_keys(r, path, keys)` (`loft_pg_load_key_list`): every key of the vector `(ls, lr, lp)`
@@ -4442,6 +4420,8 @@ void loft_crt_enter_source_dir(const char *dir, int64_t dir_len, int64_t program
         if (ml) {
             loft_heap_limit = loft_heap_parse_limit(cx, ml, &ok);
             if (!ok) loft_heap_limit = 0;
+        } else {
+            loft_heap_read_limit(cx);
         }
     }
 #if defined(LOFT_POSIX)
@@ -4871,6 +4851,201 @@ int64_t loft_crt_store_memory(char *out, int64_t cap) {
  * the loaded table's. */
 static uint32_t loft_crt_size_of(loft_cx *cx, int64_t tp) {
     return loft_crt_keyed(cx, tp) ? loft_crt_types[tp].size : 0;
+}
+
+/* The paged load of one key for a bound collection: the runtime's own miss asks for it through a
+ * function of the binding, and this one reads what the interpreter handed it ahead of the miss. */
+static struct {
+    int64_t sc, content, coll, kind;
+    const char *refusal;
+    int64_t rlen;
+} loft_crt_lazy_page;
+
+static int64_t loft_crt_lazy_page_fetch(loft_cx *cx, loft_ref coll, loft_str path, const loft_kv *key, int n) {
+    if (n != 1 || loft_crt_lazy_page.sc < 0 || loft_crt_lazy_page.sc >= loft_crt_nsidecars || !LOFT_CRT_TP_OK(loft_crt_lazy_page.coll)) return 0;
+    const char *why = loft_crt_lazy_page.rlen > 0 ? loft_crt_cstr(cx, loft_crt_lazy_page.refusal, loft_crt_lazy_page.rlen) : 0;
+    const loft_tdesc *T = (const loft_tdesc *) loft_crt_types;
+    int64_t content = loft_crt_lazy_page.content;
+    return loft_pg_load_keys(cx, T, coll, path, &loft_crt_sidecars[loft_crt_lazy_page.sc], why, (uint16_t) (content < 0 ? 0 : content),
+                             T[loft_crt_lazy_page.coll].keys, T[loft_crt_lazy_page.coll].nk, (int) loft_crt_lazy_page.kind, key, 1);
+}
+
+/* What the next miss on an image reads with: its sidecar, why it is refused, and the collection's type. */
+void loft_crt_lazy_page_with(int64_t sc, const char *refusal, int64_t rlen, int64_t content, int64_t coll, int64_t kind) {
+    loft_crt_lazy_page.sc = sc;
+    loft_crt_lazy_page.refusal = refusal;
+    loft_crt_lazy_page.rlen = rlen;
+    loft_crt_lazy_page.content = content;
+    loft_crt_lazy_page.coll = coll;
+    loft_crt_lazy_page.kind = kind;
+}
+
+/* The plan a binding's lookups are asked by, with the texts it names in one block of its own.  A
+ * binding is kept as long as its program, and so is its plan. */
+typedef struct { loft_sql_plan plan; int64_t tp; } loft_crt_lazy_plan;
+
+static loft_crt_lazy_plan *loft_crt_lazy_next;
+
+/* The plan for the next bind: `texts` holds the select, the filter, the range (empty for none), and
+ * then per column its name and its field's type name, each ended by a newline; `fields` a pair per
+ * column, its place in the record and its field's type. */
+void loft_crt_lazy_plan_is(int64_t tp, int64_t nparams, int64_t range_nparams, int64_t kind, const char *texts, int64_t tlen,
+                           const int64_t *fields, int64_t nfields) {
+    loft_crt_lazy_next = 0;
+    if (!LOFT_CRT_TP_OK(tp) || nfields < 2) return;
+    int ncols = (int) (nfields / 2);
+    char *own = (char *) malloc((size_t) tlen + 1);
+    loft_crt_lazy_plan *made = (loft_crt_lazy_plan *) calloc(1, sizeof *made);
+    loft_sql_col *cols = (loft_sql_col *) calloc((size_t) ncols, sizeof *cols);
+    if (!own || !made || !cols) { fputs("loft: out of memory\n", stderr); abort(); }
+    memcpy(own, texts, (size_t) tlen);
+    own[tlen] = 0;
+    const char *parts[3] = { "", "", "" };
+    char *at = own;
+    for (int k = 0; k < 3 + 2 * ncols; k++) {
+        char *end = strchr(at, '\n');
+        if (!end) break;
+        *end = 0;
+        if (k < 3) parts[k] = at;
+        else if ((k - 3) % 2 == 0) cols[(k - 3) / 2].column = at;
+        else cols[(k - 3) / 2].type_name = at;
+        at = end + 1;
+    }
+    for (int c = 0; c < ncols; c++) {
+        cols[c].pos = (uint32_t) fields[2 * c];
+        cols[c].content = (int) fields[2 * c + 1];
+    }
+    /* `loft_sq_schema` names the table as the query does. */
+    char *from = strstr(own, " FROM "), *table = 0;
+    if (from) {
+        size_t n = strcspn(from + 6, " ");
+        table = (char *) malloc(n + 1);
+        if (!table) { fputs("loft: out of memory\n", stderr); abort(); }
+        memcpy(table, from + 6, n);
+        table[n] = 0;
+    }
+    made->tp = tp;
+    made->plan.select = parts[0];
+    made->plan.table = table ? table : "";
+    made->plan.filter = parts[1][0] ? parts[1] : 0;
+    made->plan.range = parts[2][0] ? parts[2] : 0;
+    made->plan.cols = cols;
+    made->plan.ncols = ncols;
+    made->plan.nparams = (int) nparams;
+    made->plan.range_nparams = (int) range_nparams;
+    made->plan.kind = (int) kind;
+    loft_crt_lazy_next = made;
+}
+
+/* The type table may have moved since the bind (a program that was extended): the plan reads today's. */
+static void loft_crt_lazy_fresh(loft_cx *cx, loft_lazy_bind *b) {
+    loft_crt_lazy_plan *m = b ? (loft_crt_lazy_plan *) (uintptr_t) b->sql : 0;
+    if (!m || !LOFT_CRT_TP_OK(m->tp)) return;
+    const loft_tdesc *t = &loft_crt_types[m->tp];
+    m->plan.types = (const loft_tdesc *) loft_crt_types;
+    m->plan.elem = t->elem;
+    m->plan.size = loft_crt_size_of(cx, t->elem);
+    m->plan.keys = t->keys;
+    m->plan.nk = t->nk;
+}
+
+/* `store_bind_lazy(coll, source)`: 1 when it was bound.  `why` says that an image cannot serve the
+ * collection, "" when one can; the plan told last is this binding's. */
+int64_t loft_crt_lazy_bind(int64_t s, int64_t r, int64_t p, const char *source, int64_t slen, const char *element, int64_t elen,
+                           const char *why, int64_t wlen) {
+    loft_cx *cx = &loft_main_cx;
+    loft_crt_lazy_plan *made = loft_crt_lazy_next;
+    loft_crt_lazy_next = 0;
+    loft_ref coll = loft_crt_ref(cx, s, r, p);
+    char *el = loft_log_dup(cx, element, (size_t) elen);
+    if (made) made->plan.element = el;
+    return loft_lazy_bind_coll(cx, coll, loft_crt_str(cx, source, slen), loft_crt_lazy_page_fetch, el,
+                               wlen > 0 ? loft_crt_cstr(cx, why, wlen) : 0, made ? &made->plan : 0);
+}
+
+int64_t loft_crt_lazy_bound(int64_t s, int64_t r, int64_t p) {
+    loft_cx *cx = &loft_main_cx;
+    return loft_lazy_bound(cx, loft_crt_ref(cx, s, r, p));
+}
+
+/* The source `coll` is bound to, into `out`; its length. */
+int64_t loft_crt_lazy_source(int64_t s, int64_t r, int64_t p, char *out, int64_t cap) {
+    loft_cx *cx = &loft_main_cx;
+    loft_lazy_bind *b = loft_lazy_binding(cx, loft_crt_ref(cx, s, r, p));
+    int64_t n = b ? (int64_t) b->source.len : 0;
+    if (n > 0 && n <= cap) memcpy(out, b->source.p, (size_t) n);
+    return n;
+}
+
+/* A lookup on the bound `coll` missed the top `n` key parts: 1 when it is to be asked again, 0 when
+ * the source has no such record or could not say, 2 when the program's own driver is to be run, which
+ * wins over what is done here.  `driver`: the program has one for this element; `why` that its drivers
+ * are refused. */
+int64_t loft_crt_lazy_miss(int64_t s, int64_t r, int64_t p, int64_t n, int64_t driver, const char *why, int64_t wlen) {
+    loft_cx *cx = &loft_main_cx;
+    loft_ref coll = loft_crt_ref(cx, s, r, p);
+    loft_lazy_bind *b = loft_lazy_binding(cx, coll);
+    loft_kv kv[8];
+    char *owned[8];
+    int ok = n >= 0 && n <= 8 && n <= loft_crt_nkv;
+    loft_crt_key_take(cx, kv, owned, n, ok);
+    int64_t again = 0;
+    if (b && ok) {
+        loft_crt_lazy_fresh(cx, b);
+        int db = loft_lazy_database(cx, loft_view(cx, &b->source));
+        if (db && (driver || wlen > 0)) {
+            if (!loft_lazy_changed(cx, b)) {
+                if (wlen > 0) loft_lazy_refuse(cx, coll, loft_crt_str(cx, why, wlen));
+                else again = 2;
+            }
+        } else again = loft_lazy_miss(cx, coll, kv, (int) n);
+    }
+    loft_crt_key_free(owned, n, ok);
+    return again;
+}
+
+/* Whether a driver runs now; answers whether one did. */
+int64_t loft_crt_lazy_driver(int64_t on) {
+    int was = loft_crt_in_driver;
+    loft_crt_in_driver = on != 0;
+    return was;
+}
+
+void loft_crt_lazy_fail(int64_t s, int64_t r, int64_t p, const char *why, int64_t wlen) {
+    loft_cx *cx = &loft_main_cx;
+    loft_lazy_refuse(cx, loft_crt_ref(cx, s, r, p), loft_crt_str(cx, why, wlen));
+}
+
+/* The first reason a fetch for `coll` failed, into `out`; its length. */
+int64_t loft_crt_lazy_error(int64_t s, int64_t r, int64_t p, char *out, int64_t cap) {
+    loft_cx *cx = &loft_main_cx;
+    loft_str e = loft_lazy_error(cx, loft_crt_ref(cx, s, r, p));
+    if (e.len > 0 && (int64_t) e.len <= cap) memcpy(out, e.p, e.len);
+    return (int64_t) e.len;
+}
+
+int64_t loft_crt_lazy_faults(int64_t s, int64_t r, int64_t p) {
+    loft_cx *cx = &loft_main_cx;
+    return loft_lazy_faults(cx, loft_crt_ref(cx, s, r, p));
+}
+
+int64_t loft_crt_lazy_clear(int64_t s, int64_t r, int64_t p) {
+    loft_cx *cx = &loft_main_cx;
+    return loft_lazy_clear(cx, loft_crt_ref(cx, s, r, p));
+}
+
+int64_t loft_crt_lazy_query(int64_t s, int64_t r, int64_t p, const char *cond, int64_t clen) {
+    loft_cx *cx = &loft_main_cx;
+    loft_ref coll = loft_crt_ref(cx, s, r, p);
+    loft_crt_lazy_fresh(cx, loft_lazy_binding(cx, coll));
+    return loft_lazy_query(cx, coll, loft_crt_str(cx, cond, clen));
+}
+
+int64_t loft_crt_lazy_range(int64_t s, int64_t r, int64_t p, int64_t lo, int64_t hi) {
+    loft_cx *cx = &loft_main_cx;
+    loft_ref coll = loft_crt_ref(cx, s, r, p);
+    loft_crt_lazy_fresh(cx, loft_lazy_binding(cx, coll));
+    return loft_lazy_range(cx, coll, lo, hi);
 }
 
 /* OpNewRecord: a sorted stages an element of `size` bytes past its end; an ordered or an index
@@ -5689,9 +5864,34 @@ int64_t loft_crt_process_run(int64_t stk, int64_t argv_at, int64_t in_at,
     return code;
 }
 
+/* `LOFT_MEMORY_LIMIT` bounds the program that is run, not the compiler that runs it: it is set
+ * aside before this program's own `main` reads it, and put back when the command starts
+ * (`loft_crt_settle_pwd`), for the program and for every program this one starts. */
+static char *loft_crt_program_limit = 0;
+static void loft_crt_setenv(const char *name, const char *v) {
+#if defined(_WIN32)
+    _putenv_s(name, v ? v : "");
+#else
+    if (v) setenv(name, v, 1);
+    else unsetenv(name);
+#endif
+}
+__attribute__((constructor)) static void loft_crt_limit_aside(void) {
+    const char *v = getenv("LOFT_MEMORY_LIMIT");
+    size_t n = v ? strlen(v) + 1 : 0;
+    if (!n || !(loft_crt_program_limit = malloc(n))) return;
+    memcpy(loft_crt_program_limit, v, n);
+    loft_crt_setenv("LOFT_MEMORY_LIMIT", 0);
+}
+
 /* `PWD` is the shell's word for the directory it was in, links as it spelled them; what another program
  * started elsewhere inherits it stale.  It names the directory this process is in from here on. */
 void loft_crt_settle_pwd(void) {
+    if (loft_crt_program_limit) {
+        loft_crt_setenv("LOFT_MEMORY_LIMIT", loft_crt_program_limit);
+        free(loft_crt_program_limit);
+        loft_crt_program_limit = 0;
+    }
 #if defined(LOFT_POSIX)
     const char *pwd = getenv("PWD");
     struct stat a, b;

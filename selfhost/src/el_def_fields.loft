@@ -575,6 +575,17 @@ fn field_type_node(e: el::El, mods: vector<integer>) -> integer? {
       }
     }
   }
+  // (A collection's `not null` is told as deprecated and has no effect; it is written after the type,
+  // so it stands on the type itself, `v: vector<text> not null`.)
+  if ty != null {
+    match e.p.nodes[ty!] {
+      STy { at, name, member, args, elem_null, keys, deps, limit, inline_size, not_null, assoc, nullable, keyed } => if not_null && len(args) > 0 {
+        e.p.nodes += [STy { at: at, name: name, member: member, args: args, elem_null: elem_null, keys: keys, deps: deps, limit: limit, inline_size: inline_size, not_null: false, assoc: assoc, nullable: nullable, keyed: keyed }];
+        ty = len(e.p.nodes) - 1;
+      },
+      _ => {}
+    }
+  }
   ty
 }
 

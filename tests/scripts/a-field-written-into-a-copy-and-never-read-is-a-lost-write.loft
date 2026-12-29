@@ -18,6 +18,7 @@
 //   `lost-write` reports there, 6 here (ap_v cl_v fc_v ne_v tx_v vs_m), on both backends;
 //   `tests/dead_code_lint.rs` asserts the exact set.  CHANNEL: the warnings.  ARMED: nothing.
 //   HOLDS: exit 0 and every assertion on both trees and both backends.
+// @ARMED: LOFT_DENY_WARNINGS=1
 
 value struct VP { x: integer, y: integer }
 struct P { x: integer, y: integer }

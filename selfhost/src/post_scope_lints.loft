@@ -20,6 +20,7 @@ use el_types;
 use el_definitions;
 use el_standard;
 use binds;
+use type_hooks;
 use diagnostics;
 use scope_nested_refs;
 use scope_kept_closure;
@@ -241,75 +242,6 @@ fn def_has_copy(b: ir::Bundle, n: integer) -> boolean {
   def_exists_named(b, "t_{tlen}{tnm}_#copy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll")
 }
 
-fn def_has_drop(b: ir::Bundle, n: integer) -> boolean {
-  if n < 0 || n >= len(b.data.definitions) {
-    return false;
-  }
-  tnm = b.data.definitions[n]!.name;
-  tlen = len(tnm);
-  def_exists_named(b, "t_{tlen}{tnm}_#drop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll")
-}
-
-fn type_refuses_copy_in(b: ir::Bundle, tp: ir::TypeT, seen: &vector<integer>) -> boolean {
-  bt = el_types::base(tp);
-  match bt {
-    TyIterator => { return true; }
-    TyTuple { elems } => {
-      for el_tp in elems {
-        if type_refuses_copy_in(b, el_tp, seen) {
-          return true;
-        }
-      }
-      return false;
-    }
-    TyVector { inner } => {
-      return type_refuses_copy_in(b, inner, seen);
-    }
-    TyHash { n } | TySorted { n } | TyIndex { n } | TyRadix { n } | TyTrie { n } => {
-      return type_refuses_copy_in(b, ir::TyReference { n: n, dep: [] }, seen);
-    }
-    TyReference { n, dep } => {
-      if dep.contains(el_types::MARKER) || n < 0 || n >= len(b.data.definitions) || seen.contains(n) {
-        return false;
-      }
-      seen += [n];
-      if def_has_copy(b, n) {
-        return false;
-      }
-      if def_has_drop(b, n) {
-        return true;
-      }
-      for attr in b.data.definitions[n]!.attributes {
-        if len(attr.typedef) > 0 && type_refuses_copy_in(b, attr.typedef[0]!, seen) {
-          return true;
-        }
-      }
-      return false;
-    }
-    TyEnum { n, is_ref } => {
-      if !is_ref || n < 0 || n >= len(b.data.definitions) || seen.contains(n) {
-        return false;
-      }
-      seen += [n];
-      if def_has_copy(b, n) {
-        return false;
-      }
-      if def_has_drop(b, n) {
-        return true;
-      }
-      for vd in b.data.definitions {
-        if vd.def_type == el::DT_ENUM_VALUE && vd.parent == n {
-          if type_refuses_copy_in(b, ir::TyReference { n: vd#index, dep: [] }, seen) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
-    _ => { return false; }
-  }
-}
-
 // True when `tp` owns a droppable resource (declares `OpDrop`/`OpDropAll`, directly or deeply,
 // or holds a generator, whose handle owns its frame without any hook, `@FR-G-Hold`) and does NOT
 // lease copies via `OpCopy`/`OpCopyAll` (`@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).
@@ -317,8 +249,8 @@ pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
   if el_types::base(tp) is TyIterator {
     return false;
   }
-  seen: vector<integer> = [];
-  type_refuses_copy_in(b, tp, seen)
+  // (A type that leases its own copy still refuses one that holds a member which cannot.)
+  type_hooks::copy_reach(b, tp).refused
 }
 
 fn type_spends_on_move(b: ir::Bundle, tp: ir::TypeT) -> boolean {

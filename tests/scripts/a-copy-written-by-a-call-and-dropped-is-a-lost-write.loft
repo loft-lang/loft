@@ -27,6 +27,15 @@
 //   `tests/dead_code_lint.rs` asserts the exact set.
 //   CHANNEL: the warnings.  ARMED: nothing.
 //   HOLDS: exit 0 and every assertion on both trees and both backends.
+// @ARMED: LOFT_DENY_WARNINGS=1
+// @EXPECT_WARNING: 'cw_call' holds a COPY, and nothing reads it after this write
+// @EXPECT_WARNING: 'cw_hand' holds a COPY, and nothing reads it after this write
+// @EXPECT_WARNING: 'cw_meth' holds a COPY, and nothing reads it after this write
+// @EXPECT_WARNING: 'cw_loop' holds a COPY, and nothing reads it after this write
+// @EXPECT_WARNING: 'fl_loop' holds a COPY, and nothing reads it after this write
+// @EXPECT_WARNING: 'cw_kept' holds a COPY, and nothing reads it after this write
+// @EXPECT_WARNING: 'kp_loop' holds a COPY, and nothing reads it after this write
+// @EXPECT_WARNING: 'kz_loop' holds a COPY, and nothing reads it after this write
 
 struct Bag { n: integer, items: vector<integer> }
 struct G { a: integer, b: integer }

@@ -1552,6 +1552,15 @@ fn collect_dir_loft(dir: text, out: &vector<text>) {
   }
 }
 
+// A test that wants more than 2 GiB of store is a fault, and more often a length gone wrong than a
+// leak: the run stops at the growth that crosses it, on both halves.  `LOFT_MEMORY_LIMIT` says
+// another bound, 0 none; a program that is run, not tested, has none of itself.
+pub fn cap_test_memory() {
+  if env_variable("LOFT_MEMORY_LIMIT") == null {
+    crt::set_env("LOFT_MEMORY_LIMIT", "2147483648");
+  }
+}
+
 pub fn collect_test_specs(inputs: vector<text>) -> vector<text> {
   eff = if len(inputs) == 0 { ["."] } else { inputs };
   out: vector<text> = [];
@@ -1630,6 +1639,7 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
 }
 
 pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean, cli_mode: boolean) -> integer {
+  cap_test_memory();
   specs = collect_test_specs(inputs);
   if len(specs) == 0 {
     eprintln("loft: no test files found");

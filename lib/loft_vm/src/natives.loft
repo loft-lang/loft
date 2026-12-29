@@ -120,6 +120,8 @@ N_FILE_MAP = 225;
 N_GET_STORE_LOCK = 226;
 pub N_STORE_RECLAIM = 227;
 pub N_STORE_BIND_LAZY = 228;
+pub N_STORE_LAZY_QUERY = 235;
+pub N_STORE_LAZY_RANGE = 236;
 
 #long "inherited"
 pub fn native_handler(name: text) -> integer {
@@ -228,6 +230,8 @@ pub fn native_handler(name: text) -> integer {
     "n_store_lazy_clear" => N_STORE_LAZY_CLEAR,
     "n_store_lazy_fail" => N_STORE_LAZY_FAIL,
     "n_store_bind_lazy" => N_STORE_BIND_LAZY,
+    "n_store_lazy_query" => N_STORE_LAZY_QUERY,
+    "n_store_lazy_range" => N_STORE_LAZY_RANGE,
     "n_store_reclaim" => N_STORE_RECLAIM,
     "n_process_run" => N_PROCESS_RUN,
     "n_list_dir" => N_LIST_DIR,
@@ -389,17 +393,24 @@ pub fn push_keys(parts: const vector<integer>, plan: integer, stk: integer, n: i
     } else if code == KP_TEXT {
       // The view in its slot, not a copy: the slot holds it until the operator pops it.
       crt::key_view(stk, at);
-    } else if code == KP_BOOLEAN {
-      crt::key_int(crt::get_w(crt::W_BOOLEAN, stk, 1, 8 + at, 0, 0));
-    } else if code == KP_CHARACTER {
-      crt::key_int(crt::get_w(crt::W_CHARACTER, stk, 1, 8 + at, 0, 0));
-    } else if code == KP_ENUM {
-      crt::key_int(crt::get_w(crt::W_ENUM, stk, 1, 8 + at, 0, 0));
     } else {
-      crt::key_int(get(stk, at));
+      crt::key_int(int_part(stk, at, code));
     }
   }
   top - at
+}
+
+// The number that a key part of kind `code` holds in its slot at `at`.
+pub fn int_part(stk: integer, at: integer, code: integer) -> integer? {
+  if code == KP_BOOLEAN {
+    crt::get_w(crt::W_BOOLEAN, stk, 1, 8 + at, 0, 0)
+  } else if code == KP_CHARACTER {
+    crt::get_w(crt::W_CHARACTER, stk, 1, 8 + at, 0, 0)
+  } else if code == KP_ENUM {
+    crt::get_w(crt::W_ENUM, stk, 1, 8 + at, 0, 0)
+  } else {
+    get(stk, at)
+  }
 }
 
 // How a key part of content type `code` (`types::key_contents`) lies in its stack slot.
@@ -579,7 +590,7 @@ pub fn light(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: v
 // keyed entries, which read the record target's facts it derives once; `stack_trace`, which
 // reads the frame list; a program's own `#c` binding, which the image describes.
 pub fn is_state_native(nh: integer) -> boolean {
-  nh == N_KEYED_ENTRY_INTS || nh == N_KEYED_ENTRY_TEXT || nh == N_STACK_TRACE || nh == N_C_CALL || nh == N_SET_BRIDGE_DEST || nh == N_REFLECT_TYPE || nh == N_TYPE_NAMED || nh == N_REFLECT_FIELD || nh == N_REFLECT_FIELD_PATH || nh == N_ENV_VARIABLES || nh == N_STORE_LAZY_ERROR_DEST || nh == N_STORE_LAZY_FAULTS || nh == N_STORE_LAZY_CLEAR || nh == N_STORE_LAZY_FAIL || nh == N_STORE_BIND_LAZY
+  nh == N_KEYED_ENTRY_INTS || nh == N_KEYED_ENTRY_TEXT || nh == N_STACK_TRACE || nh == N_C_CALL || nh == N_SET_BRIDGE_DEST || nh == N_REFLECT_TYPE || nh == N_TYPE_NAMED || nh == N_REFLECT_FIELD || nh == N_REFLECT_FIELD_PATH || nh == N_ENV_VARIABLES || nh == N_STORE_LAZY_ERROR_DEST || nh == N_STORE_LAZY_FAULTS || nh == N_STORE_LAZY_CLEAR || nh == N_STORE_LAZY_FAIL || nh == N_STORE_BIND_LAZY || nh == N_STORE_LAZY_QUERY || nh == N_STORE_LAZY_RANGE
 }
 
 // Whether `light` carries native handler `nh`.

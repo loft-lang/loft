@@ -19,6 +19,8 @@ use el_ex_copy;
 use el_ex_deliver;
 use el_ex_if;
 use el_expressions;
+use el_ex_place;
+use opt_lease;
 
 // `materialize_view_return` per arm of a `vector_match` tail: an arm that answers a variable it
 // bound (a slice binding, a view of the subject's element) is copied into a fresh `__retbuf`,
@@ -481,4 +483,88 @@ pub fn cursor_tail_copied(e: el::El, vars: el_vars::Vars, code: ir::Node, result
   owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [el_ex_return::return_buffer(e, vars)]);
   bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
   ir::NdBlock { block: [bl] }
+}
+
+// `@FR-H-Copy-Lease` at a `return`: a parameter, a part of one, a local that views one or a tuple's
+// member handed out by a function is a COPY (`@FR-H-Move`), and where its type declares an
+// `operator copy` that copy takes a lease.  So each such leaf of the answer is built as a fresh
+// value, the way a literal is, and every road below delivers it as one.  A leaf the function owns
+// moves out and stays as it is.  Null where the answer has no such leaf.
+pub fn leases_copied(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -> Ex? {
+  td = heap_def(el_types::base(result));
+  here = el::def(e, e.context);
+  if td < 0 || here.def_type == el::DT_GENERIC || here.returned_ref || !el_ex_copy::record_result(result) && el_types::struct_enum_def(result) < 0 || !opt_lease::leases_whole(e.b, td) {
+    return null;
+  }
+  lent: vector<integer> = [];
+  n = lease_leaves(e, vars, v.code, td, result, lent);
+  if len(lent) == 0 {
+    return null;
+  }
+  tp = el_types::with_deps(v.tp, [for d in el_types::deps(v.tp) if !lent.contains(d) { d }]);
+  ex(n, tp)
+}
+
+// `n` with each leaf that hands out a lent value copied; the variables those are read from are
+// added to `lent`.
+fn lease_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, td: integer, result: ir::TypeT, lent: vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lease_leaves(e, vars, inner, td, result, lent) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: lease_leaves(e, vars, t, td, result, lent), f: lease_leaves(e, vars, f, td, result, lent) },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) == 0 || bl.name == "Object" || bl.name == "EnumUnitLit" {
+        return n;
+      }
+      had = len(lent);
+      bl.operators[-1] = lease_leaves(e, vars, bl.operators[-1]!, td, result, lent);
+      if len(lent) > had && len(bl.result) > 0 {
+        bl.result = [el_types::with_deps(bl.result[0]!, [for d in el_types::deps(bl.result[0]!) if !lent.contains(d) { d }])];
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    NdVar { n: x } => {
+      if x < 0 || x >= len(vars.vars) || x == e.closure_var || heap_def(el_types::base(el_vars::tp(vars, x))) != td {
+        return n;
+      }
+      own = vars.vars[x].argument && !hidden_param(e, vars, x);
+      if !own && (vars.vars[x].argument || starts_with(el_vars::label(vars, x), "__") || !el_ex_copy::views_an_argument(vars, x)) {
+        return n;
+      }
+      lent += [x] + el_types::deps(el_vars::tp(vars, x));
+      fresh_copy(e, vars, n, td, result)
+    },
+    NdCall { def_nr, args: _ } => {
+      root = place_root(e, n);
+      nm = el::def(e, def_nr).name;
+      if nm != "OpGetField" && nm != "OpGetVector" || root < 0 || root == e.closure_var || !vars.vars[root].argument || hidden_param(e, vars, root) {
+        return n;
+      }
+      // (One that may be absent is read twice, to be tested and to be copied: not where reading it
+      // does something.)
+      if (result is TyOptional) && el_ex_place::addressing_has_effects(e, n) {
+        return n;
+      }
+      lent += [root];
+      fresh_copy(e, vars, n, td, result)
+    },
+    _ => n
+  }
+}
+
+// A fresh value holding a copy of the record `n` names, or the null where it names none.
+fn fresh_copy(e: el::El, vars: el_vars::Vars, n: ir::Node, td: integer, result: ir::TypeT) -> ir::Node {
+  if e.first_pass {
+    return ir::NdNull;
+  }
+  base = el_types::without_deps(el_types::base(result));
+  w = el_vars::work_ref_p2(vars, base);
+  kt = ir::NdInt { n: el::def(e, td).known_type };
+  at = ir::NdVar { n: w };
+  copy = el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [at, kt]), el::cl(e, "OpCopyRecord", [n, at, kt]), at], el_types::with_deps(base, [w]), "Object");
+  absent = match n { NdVar { n: x } => el_ex_copy::record_may_be_absent(e, vars, x, []), _ => result is TyOptional };
+  if absent {
+    return el_ir::v_if(el::cl(e, "OpRefIsNull", [n]), el::cl(e, "OpNullRefSentinel", []), copy);
+  }
+  copy
 }

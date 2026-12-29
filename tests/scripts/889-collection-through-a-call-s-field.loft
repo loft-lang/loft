@@ -29,6 +29,8 @@
 // @FR-B-View-Depth: `mk_bag(n).b_vec[0]` is a view, through the field, of the call's result.
 // @FR-O-Borrow: the view names the bag as its source, so it is not read after the bag is freed.
 // @FR-O-Move: returning that view delivers an owned copy (7, and 15 in an expression).
+// @ARMED: default
+// @ARMED: LOFT_POISON=1
 
 struct I889Cell { q: integer, r: integer }
 struct I889Txt { tq: text, tr: integer }

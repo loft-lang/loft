@@ -107,6 +107,11 @@ pub fn number_function(x: Cx, vd: integer) {
   x.b.data.definitions[vd].code = [number(x.b.data.definitions[vd]!.code[0]!, counter)];
 }
 
+// `v` with each statement in it carrying its DC ID, from 1 on.
+pub fn numbered(v: ir::Node) -> ir::Node {
+  number(v, [0])
+}
+
 fn dc_span(id: integer, inner: ir::Node) -> ir::Node {
   ir::NdSpan { pos: ir::Position { file: "", line: 0, pos: opt_lease::DC_BASE - id + 1 }, inner: inner }
 }

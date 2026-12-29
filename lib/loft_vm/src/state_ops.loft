@@ -8,6 +8,7 @@
 use state;
 use crt;
 use types;
+use lazy_facts;
 use natives;
 
 // A reference out of the three integers a `crt` routine answers.
@@ -136,7 +137,7 @@ pub fn light_call(self: state::State, h: integer, idx: integer) {
     self.reflect_field_path_native();
     return;
   }
-  if h == natives::N_STORE_LAZY_ERROR_DEST || h == natives::N_STORE_LAZY_FAULTS || h == natives::N_STORE_LAZY_CLEAR || h == natives::N_STORE_LAZY_FAIL || h == natives::N_STORE_BIND_LAZY {
+  if h == natives::N_STORE_LAZY_ERROR_DEST || h == natives::N_STORE_LAZY_FAULTS || h == natives::N_STORE_LAZY_CLEAR || h == natives::N_STORE_LAZY_FAIL || h == natives::N_STORE_BIND_LAZY || h == natives::N_STORE_LAZY_QUERY || h == natives::N_STORE_LAZY_RANGE {
     self.lazy_fault_native(h);
     return;
   }
@@ -160,141 +161,87 @@ pub fn light_call(self: state::State, h: integer, idx: integer) {
   }
 }
 
-// The number of the type the schema calls `name`, -1 for none.
-fn find_lazy_slot(self: state::State, s: integer, r: integer, p: integer) -> integer {
-  for i in 0..len(self.lazy_s) {
-    if self.lazy_s[i]! == s && self.lazy_r[i]! == r && self.lazy_p[i]! == p {
-      return i;
-    }
-  }
-  -1
-}
-
-fn find_lazy_bind(self: state::State, s: integer, r: integer, p: integer) -> integer {
-  for i in 0..len(self.bind_s) {
-    if self.bind_s[i]! == s && self.bind_r[i]! == r && self.bind_p[i]! == p {
-      return i;
-    }
-  }
-  -1
-}
-
-fn record_lazy_fault(self: state::State, s: integer, r: integer, p: integer, why: text) {
-  if r == 0 || s == state::NULL_STORE {
-    return;
-  }
-  ix = self.find_lazy_slot(s, r, p);
-  if ix >= 0 {
-    self.lazy_n[ix] = self.lazy_n[ix]! + 1;
-    if self.lazy_why[ix]! == "" {
-      self.lazy_why[ix] = why;
-    }
-  } else {
-    self.lazy_s += [s];
-    self.lazy_r += [r];
-    self.lazy_p += [p];
-    self.lazy_n += [1];
-    self.lazy_why += [why];
-  }
-}
-
-pub fn try_lazy_fetch(self: state::State, rs: integer, rr: integer, rp: integer, ikey: integer, tkey: text?, is_text: boolean) -> boolean {
-  bix = self.find_lazy_bind(rs, rr, rp);
-  if bix < 0 {
-    return false;
-  }
+// What a miss on an image reads with, told ahead of it (`crt::lazy_miss`): the sidecar of the type
+// that the collection's store was made as.
+pub fn lazy_page(self: state::State, rs: integer) {
   self.load_table();
-  lkk = crt::store_known(rs);
-  lki = -1;
-  for i in 0..len(self.sidecars) {
-    if (self.sidecars[i]?.tp ?? -1) == lkk {
-      lki = i;
+  known = crt::store_known(rs);
+  for sc in self.sidecars {
+    if sc.tp == known {
+      if len(self.sidecar_ix) == 0 {
+        for sc0 in self.sidecars {
+          self.sidecar_ix += [crt::sidecar_add(sc0.tp, sc0.hash, sc0.walks, sc0.before, sc0.after, sc0.dump, self.oldest, self.bridge)];
+        }
+      }
+      crt::lazy_page_with(self.sidecar_ix[sc#index] ?? -1, sc.prefusal, sc.pcontent, sc.pcoll, sc.pkind);
+      return;
     }
   }
-  if lki < 0 {
-    return false;
-  }
-  if len(self.sidecar_ix) == 0 {
-    for sc0 in self.sidecars {
-      self.sidecar_ix += [crt::sidecar_add(sc0.tp, sc0.hash, sc0.walks, sc0.before, sc0.after, sc0.dump, self.oldest, self.bridge)];
-    }
-  }
-  sc = self.sidecars[lki]!;
-  rc = crt::pg_lazy_key(rs, rr, rp, self.bind_src[bix]!, self.sidecar_ix[lki] ?? -1, sc.prefusal, sc.pcontent, sc.pcoll, sc.pkind, ikey, tkey, is_text);
-  if rc < 0 {
-    self.record_lazy_fault(rs, rr, rp, crt::pg_lazy_err());
-    return false;
-  }
-  rc > 0
+  crt::lazy_page_with(-1, "", 0, -1, 0);
 }
 
+// `store_bind_lazy(coll, source)`: the query that a database is asked by comes from the collection's own
+// type; why an image cannot serve it, from the type of its store.
+fn bind_lazily(self: state::State, coll: state::DbRef, source: text) -> boolean {
+  self.load_table();
+  root = crt::store_known(coll.store_nr);
+  whole = lazy_facts::collection_in(self.types, root);
+  own = lazy_facts::collection_at(self.types, root, coll.pos - 8);
+  if own >= 0 {
+    plan = lazy_facts::plan_of(self.types, own);
+    if plan.text != "" {
+      fields = types::record_fields(self.types, types::content_of(self.types, own) ?? -1);
+      texts = "{plan.text}\n{plan.filter}\n{plan.range}\n";
+      places: vector<integer> = [];
+      for c in plan.columns {
+        f = fields[c.field]!;
+        texts += "{c.column}\n{self.types[f.content]!.name}\n";
+        places += [f.position, f.content];
+      }
+      crt::lazy_plan_is(own, plan.params, plan.range_params, lazy_facts::runtime_kind(self.types, own), texts, places);
+    }
+  }
+  element = if own >= 0 { self.types[types::content_of(self.types, own) ?? -1]?.name ?? "" } else { "" };
+  why = if root == 65535 || lazy_facts::pages(self.types, whole) { "" } else { lazy_facts::unservable(self.types[root]!.name) };
+  bound = crt::lazy_bind(coll.store_nr, coll.rec, coll.pos, source, element, why);
+  self.lazy_on = self.lazy_on || bound;
+  bound
+}
+
+// The natives of a bound collection, over the runtime that a compiled program has.
 pub fn lazy_fault_native(self: state::State, h: integer) {
   if h == natives::N_STORE_BIND_LAZY {
     src = self.get_stack_str() ?? "";
     coll = self.get_stack_dbref();
-    if src == "" || coll.rec == 0 || coll.store_nr == state::NULL_STORE {
-      self.put_stack_bool(false);
-      return;
-    }
-    bix = self.find_lazy_bind(coll.store_nr, coll.rec, coll.pos);
-    if bix >= 0 {
-      self.bind_src[bix] = src;
-    } else {
-      self.bind_s += [coll.store_nr];
-      self.bind_r += [coll.rec];
-      self.bind_p += [coll.pos];
-      self.bind_src += [src];
-    }
-    self.put_stack_bool(true);
-    return;
-  }
-  if h == natives::N_STORE_LAZY_ERROR_DEST {
+    held = coll.rec != 0 && coll.store_nr != state::NULL_STORE;
+    self.put_stack_bool(held && self.bind_lazily(coll, src));
+  } else if h == natives::N_STORE_LAZY_ERROR_DEST {
     dest = self.get_stack_dbref();
     coll = self.get_stack_dbref();
-    ix = self.find_lazy_slot(coll.store_nr, coll.rec, coll.pos);
-    msg = if ix >= 0 { self.lazy_why[ix]! } else { "" };
-    crt::ref_text_append(dest.store_nr, dest.rec, dest.pos, msg);
-    return;
-  }
-  if h == natives::N_STORE_LAZY_FAULTS {
+    crt::ref_text_append(dest.store_nr, dest.rec, dest.pos, crt::lazy_error(coll.store_nr, coll.rec, coll.pos));
+  } else if h == natives::N_STORE_LAZY_FAULTS {
     coll = self.get_stack_dbref();
-    ix = self.find_lazy_slot(coll.store_nr, coll.rec, coll.pos);
-    self.put_stack_i64(if ix >= 0 { self.lazy_n[ix]! } else { 0 });
-    return;
-  }
-  if h == natives::N_STORE_LAZY_CLEAR {
+    self.put_stack_i64(crt::lazy_faults(coll.store_nr, coll.rec, coll.pos));
+  } else if h == natives::N_STORE_LAZY_CLEAR {
     coll = self.get_stack_dbref();
-    ix = self.find_lazy_slot(coll.store_nr, coll.rec, coll.pos);
-    if ix >= 0 {
-      self.lazy_s.remove(ix);
-      self.lazy_r.remove(ix);
-      self.lazy_p.remove(ix);
-      self.lazy_n.remove(ix);
-      self.lazy_why.remove(ix);
-    }
-    self.put_stack_bool(ix >= 0);
-    return;
-  }
-  if h == natives::N_STORE_LAZY_FAIL {
+    self.put_stack_bool(crt::lazy_clear(coll.store_nr, coll.rec, coll.pos));
+  } else if h == natives::N_STORE_LAZY_QUERY {
+    cond = self.get_stack_str() ?? "";
+    coll = self.get_stack_dbref();
+    self.load_table();
+    self.put_stack_i64(crt::lazy_query(coll.store_nr, coll.rec, coll.pos, cond));
+  } else if h == natives::N_STORE_LAZY_RANGE {
+    hi = self.get_stack_i64();
+    lo = self.get_stack_i64();
+    coll = self.get_stack_dbref();
+    self.load_table();
+    self.put_stack_i64(crt::lazy_range(coll.store_nr, coll.rec, coll.pos, lo ?? 0, hi ?? 0));
+  } else if h == natives::N_STORE_LAZY_FAIL {
     why = self.get_stack_str() ?? "";
     coll = self.get_stack_dbref();
-    if coll.rec == 0 || coll.store_nr == state::NULL_STORE {
-      return;
+    if coll.rec != 0 && coll.store_nr != state::NULL_STORE {
+      crt::lazy_fail(coll.store_nr, coll.rec, coll.pos, why);
     }
-    ix = self.find_lazy_slot(coll.store_nr, coll.rec, coll.pos);
-    if ix >= 0 {
-      self.lazy_n[ix] = self.lazy_n[ix]! + 1;
-      if self.lazy_why[ix]! == "" {
-        self.lazy_why[ix] = why;
-      }
-    } else {
-      self.lazy_s += [coll.store_nr];
-      self.lazy_r += [coll.rec];
-      self.lazy_p += [coll.pos];
-      self.lazy_n += [1];
-      self.lazy_why += [why];
-    }
-    return;
   }
 }
 

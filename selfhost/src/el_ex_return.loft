@@ -272,7 +272,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // A struct enum is a record as well: a variant is built into the buffer as a struct is.
     if el_types::base(result) is TyReference || (el_types::struct_enum_def(result) >= 0 && !(result is TyOptional)) || (el_types::struct_enum_def(result) >= 0 && !(v.tp is TyNull)) {
-      return keep_position(v.code, record_return(e, vars, v, result));
+      leased = el_materialize::leases_copied(e, vars, v, result) ?? v;
+      return keep_position(v.code, record_return(e, vars, leased, result));
     }
     // `return null` from a vector or struct-enum function answers the reference null sentinel
     // and delivers nothing into the buffer.

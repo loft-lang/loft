@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// (H-Copy-Lease) at a function's answer: a parameter, a part of one, or a local that views one is
+// handed out as a COPY, so its `operator copy` runs once — and a value the function owns moves out
+// and runs none.  Every structure that was made is released once.
+//
+// @falsified-by: the port of 2026-12-28, whose answer was a view of the caller's value: the hook
+//   ran for `bound` and `bound_arm` alone, and one resource was released twice.
+//   CHANNEL: assert — the copy's hook adds 100 to its id, and `Log` counts copies and releases.
+// @FR-H-Copy-Lease, @FR-F-Ret, @FR-H-DropOnce.  Axes this file MOVES: what is answered (parameter,
+// field, element, view, struct enum), where (tail, `return`, an arm of a join, a lambda), and
+// whether it may be absent.
+
+struct Log { made: integer, copies: integer, drops: integer }
+struct H { id: integer, log: reference<Log> }
+operator copy(self: H) { self.id += 100; self.log.copies += 1; }
+operator drop(self: H) { self.log.drops += 1; }
+struct W { h: H, n: integer }
+enum K { P { h: H }, Q { t: text } }
+
+fn mk(log: Log, i: integer) -> H { log.made += 1; H { id: i, log: &log } }
+
+fn tail(p: H) -> H { p }
+fn early(p: H) -> H { return p; }
+fn viewed(p: H) -> H { x = p; x }
+fn bound(p: H) -> H { x = p; return x; }
+fn arm(p: H, o: H, b: boolean) -> H { if b { p } else { o } }
+fn bound_arm(p: H, log: Log) -> H { if p.id > 0 { x = p; x } else { mk(log, 9) } }
+fn fresh_arm(p: H, log: Log) -> H { if p.id > 0 { p } else { mk(log, 9) } }
+fn after(p: H, log: Log) -> H { if p.id > 5 { return mk(log, 8); } p }
+fn matched(p: H, log: Log) -> H { match p.id { 1 => p, _ => mk(log, 7) } }
+fn member(w: W) -> H { w.h }
+fn early_member(w: W) -> H { return w.h; }
+fn element(v: vector<H>, i: integer) -> H? { v[i] }
+fn maybe(p: H?) -> H? { p }
+fn or_none(p: H) -> H? { if p.id > 100 { null } else { p } }
+fn variant(k: K) -> K { k }
+
+// `n` copies more than before, and the id a copy of `id` has.
+fn copied(log: Log, got: integer, id: integer, n: integer, what: text) {
+  assert(got == id && log.copies == n, "{what}: id {got}, not {id}; {log.copies} copies, not {n}");
+  log.copies = 0;
+}
+
+fn all(log: Log) {
+  a = mk(log, 1);
+  z = mk(log, 0);
+  s = mk(log, 20);
+  w = W { h: mk(log, 2), n: 1 };
+  v = [mk(log, 3), mk(log, 4)];
+  copied(log, tail(a).id, 101, 1, "tail");
+  copied(log, early(a).id, 101, 1, "early");
+  copied(log, viewed(a).id, 101, 1, "viewed");
+  copied(log, bound(a).id, 101, 1, "bound");
+  copied(log, arm(a, s, true).id, 101, 1, "arm");
+  copied(log, arm(a, s, false).id, 120, 1, "the other arm");
+  copied(log, bound_arm(a, log).id, 101, 1, "bound arm");
+  copied(log, bound_arm(z, log).id, 9, 0, "fresh beside a bound arm");
+  copied(log, fresh_arm(a, log).id, 101, 1, "an arm beside a fresh one");
+  copied(log, fresh_arm(z, log).id, 9, 0, "fresh arm");
+  copied(log, after(a, log).id, 101, 1, "after");
+  copied(log, after(s, log).id, 8, 0, "fresh return before the tail");
+  copied(log, matched(a, log).id, 101, 1, "matched");
+  copied(log, matched(s, log).id, 7, 0, "the match's fresh arm");
+  copied(log, member(w).id, 102, 1, "member");
+  copied(log, early_member(w).id, 102, 1, "early member");
+  copied(log, element(v, 1)!.id, 104, 1, "element");
+  assert(element(v, 9) == null, "no such element");
+  copied(log, maybe(a)!.id, 101, 1, "maybe");
+  assert(maybe(null) == null, "no value handed in");
+  copied(log, or_none(a)!.id, 101, 1, "or none");
+  assert(or_none(mk(log, 200)) == null, "none");
+  copied(log, 0, 0, 0, "an absent answer copies nothing");
+  k = K::P { h: mk(log, 5) };
+  got = match variant(k) { P { h } => h.id, Q { t: _ } => 0 };
+  copied(log, got, 105, 1, "variant");
+  f = fn(h: H) -> H { h };
+  copied(log, f(a).id, 101, 1, "lambda");
+  for i in 0..3 {
+    b = tail(a);
+    assert(b.id == 101, "pass {i}: {b.id}");
+  }
+  copied(log, 0, 0, 3, "each pass its own");
+  copied(log, a.id + w.h.id + v[1]!.id, 7, 0, "the source is not written");
+}
+
+fn main() {
+  log = Log { made: 0, copies: 0, drops: 0 };
+  all(log);
+  assert(log.drops == log.made + 20, "{log.made} made and 20 copied, {log.drops} released");
+  println("a lent value handed out takes a lease: every cell holds");
+}

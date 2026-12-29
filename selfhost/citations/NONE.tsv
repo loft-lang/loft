@@ -74,7 +74,6 @@ src/database/reverse.rs	runtime
 src/database/search.rs	runtime
 src/database/snapshot.rs	runtime
 src/database/spans.rs	runtime
-src/database/sql_query.rs	runtime
 src/database/sql_source.rs	runtime
 src/database/upgrade.rs	runtime
 src/debug_token.rs	host

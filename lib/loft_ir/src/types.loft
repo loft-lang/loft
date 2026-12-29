@@ -638,7 +638,7 @@ pub fn render(r: Row) -> text {
 }
 
 // The rows `crt::load_types` takes: per type `tp, kind, size, elem, n_fields, owns_heap,
-// linked, n_variants, n_keys, enum_top, file`, then five numbers per field, the variants, and three numbers per
+// linked, n_variants, n_keys, enum_top, file`, then six numbers per field, the variants, and three numbers per
 // key part.  A struct enum's copy
 // and release find its payload through the variants, so a row without them copies the bytes of
 // a variant and not the claims it owns.
@@ -647,7 +647,7 @@ pub fn flat(rows: vector<Row>) -> vector<integer> {
   for r in rows {
     out += [r.tp, r.kind, r.size, r.elem, len(r.fields), if r.owns_heap { 1 } else { 0 }, if r.linked { 1 } else { 0 }, len(r.variants), len(r.keys), r.enum_top, r.file];
     for f in r.fields {
-      out += [f.pos, f.tp, f.view, f.hidden, f.group];
+      out += [f.pos, f.tp, f.view, f.hidden, f.group, f.target];
     }
     out += r.variants;
     for k in r.keys {

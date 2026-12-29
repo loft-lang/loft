@@ -600,8 +600,12 @@ fn is_synth_buffer_label(lbl: text) -> boolean {
   starts_with(lbl, "__vdb") || starts_with(lbl, "__ref") || starts_with(lbl, "__kvb") || starts_with(lbl, "__lift") || starts_with(lbl, "__work")
 }
 
+// `v = p` from a record parameter copies it, and `v`'s type keeps nothing of it; a projection's local
+// (`m = w.f`), a `&` link and a local with an owner witness lean on the parameter, so their write reaches it.
 fn copies_a_parameter(f: ir::Function, v: integer, base: integer) -> boolean {
-  base >= 0 && base < scope_fn::count(f) && scope_fn::is_argument(f, base) && !(scope_fn::base(scope_fn::tp(f, base)) is TyRefVar) && v != base && (scope_fn::base(scope_fn::tp(f, v)) is TyVector || scope_fn::is_keyed(scope_fn::tp(f, v)))
+  t = scope_fn::base(scope_fn::tp(f, v));
+  record = (t is TyReference) || (match t { TyEnum { is_ref } => is_ref, _ => false });
+  base >= 0 && base < scope_fn::count(f) && scope_fn::is_argument(f, base) && !scope_fn::is_argument(f, v) && record && len(scope_fn::deps(f, v)) == 0 && scope_fn::owner_witness(f, v) < 0
 }
 
 fn local_owns_copy(b: ir::Bundle, d_nr: integer, f: ir::Function, mat: vector<integer>, v: integer) -> boolean {

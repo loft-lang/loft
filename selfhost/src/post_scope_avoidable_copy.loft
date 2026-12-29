@@ -12,6 +12,8 @@ use el_ir;
 use el_ex_base;
 use scope_fn;
 use opt_length;
+use opt_lease;
+use cgen_deferred;
 use diagnostics;
 
 const COPY_MOVED = 32768;
@@ -305,6 +307,25 @@ fn count_var_reads(node: ir::Node, target: integer) -> integer {
   }
 }
 
+// The reads of `target` in `node`, its releases left out: those the compiler wrote.
+fn count_uses(w: SurvivalWalk, node: ir::Node, target: integer) -> integer {
+  n = scope_fn::unspan(node);
+  match n {
+    NdVar { n: v } => if v == target { 1 } else { 0 },
+    NdDrop => 0,
+    NdCall { def_nr } => if scope_fn::has(w.frees, def_nr) || scope_fn::has(w.drops, def_nr) { 0 } else { sum_uses(w, n, target) },
+    _ => sum_uses(w, n, target)
+  }
+}
+
+fn sum_uses(w: SurvivalWalk, n: ir::Node, target: integer) -> integer {
+  sum = 0;
+  for c in scope_fn::children(n) {
+    sum += count_uses(w, c, target);
+  }
+  sum
+}
+
 fn first_read_line(node: ir::Node, target: integer, cur_line: integer) -> integer {
   match node {
     NdSpan { pos, inner } => first_read_line(inner, target, if pos.line > 0 { pos.line } else { cur_line }),
@@ -369,17 +390,15 @@ struct StmtSpan {
   ops: vector<ir::Node>,
   copy_i: integer,
   use_j: integer,
-  in_loop: boolean,
   found: boolean
 }
 
-fn find_copy_stmts(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: integer, src: integer, in_loop: boolean, out: &StmtSpan) {
+fn find_copy_stmts(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: integer, src: integer, out: &StmtSpan) {
   n = scope_fn::unspan(node);
   ops: vector<ir::Node> = [];
-  here_loop = in_loop;
   match n {
     NdBlock { block } => if !is_expr_lowering_block(block[0]!.name) { ops = block[0]!.operators; },
-    NdLoop { block } => if !is_expr_lowering_block(block[0]!.name) { ops = block[0]!.operators; here_loop = true; },
+    NdLoop { block } => if !is_expr_lowering_block(block[0]!.name) { ops = block[0]!.operators; },
     _ => {}
   }
   if len(ops) > 0 {
@@ -392,11 +411,10 @@ fn find_copy_stmts(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: inte
     }
     if ci >= 0 {
       for k in ci + 1..len(ops) {
-        if count_var_reads(ops[k]!, src) > 0 {
+        if count_uses(w, ops[k]!, src) > 0 {
           out.ops = ops;
           out.copy_i = ci;
           out.use_j = k;
-          out.in_loop = here_loop;
           out.found = true;
           break;
         }
@@ -404,7 +422,7 @@ fn find_copy_stmts(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: inte
     }
   }
   for c in scope_fn::children(n) {
-    find_copy_stmts(b, w, c, end_pos, src, here_loop, out);
+    find_copy_stmts(b, w, c, end_pos, src, out);
   }
 }
 
@@ -516,54 +534,6 @@ fn written_closure(b: ir::Bundle, def: ir::Definition, ops: vector<ir::Node>) ->
   out
 }
 
-fn sets_var_before_read(node: ir::Node, target: integer) -> integer {
-  // 1 = sets target before reading it, -1 = reads target first, 0 = neither
-  n = scope_fn::unspan(node);
-  match n {
-    NdSet { var: v, inner } => {
-      r = sets_var_before_read(inner, target);
-      if r != 0 { return r; }
-      if v == target { return 1; }
-      0
-    }
-    NdVar { n: v } => if v == target { -1 } else { 0 },
-    NdBlock { block } => {
-      for op in block[0]!.operators {
-        r = sets_var_before_read(op, target);
-        if r != 0 { return r; }
-      }
-      0
-    }
-    _ => {
-      for c in scope_fn::children(n) {
-        r = sets_var_before_read(c, target);
-        if r < 0 { return -1; }
-      }
-      0
-    }
-  }
-}
-
-fn loop_redefines_before_read(node: ir::Node, target: integer) -> boolean {
-  n = scope_fn::unspan(node);
-  match n {
-    NdLoop { block } => {
-      for op in block[0]!.operators {
-        r = sets_var_before_read(op, target);
-        if r == 1 { return true; }
-        if r == -1 { break; }
-      }
-    }
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    if loop_redefines_before_read(c, target) {
-      return true;
-    }
-  }
-  false
-}
-
 pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
   op_append = scope_fn::def_nr(b, "OpAppendVector");
   op_copy_record = scope_fn::def_nr(b, "OpCopyRecord");
@@ -596,6 +566,10 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
     ensure_var(w, scope_fn::count(def.variables));
     walk_survival(b, w, body);
 
+    if len(w.cands) == 0 {
+      continue;
+    }
+    body = cgen_deferred::numbered(body);
     f = def.variables;
     seen_sites: vector<text> = [];
     for cand in w.cands {
@@ -612,36 +586,17 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
       if (w.mut_max_pos[src] ?? -1) > cand.end_pos {
         continue;
       }
-      sp = StmtSpan { ops: [], copy_i: -1, use_j: -1, in_loop: false, found: false };
-      find_copy_stmts(b, w, body, cand.end_pos, src, false, sp);
+      sp = StmtSpan { ops: [], copy_i: -1, use_j: -1, found: false };
+      find_copy_stmts(b, w, body, cand.end_pos, src, sp);
       if !sp.found {
         continue;
       }
-      if count_var_reads(sp.ops[sp.copy_i]!, src) != 1 {
+      if count_uses(w, sp.ops[sp.copy_i]!, src) != 1 {
         continue;
       }
-      // `use_j` must be the last read of `src` in this statement list and in the body after it.
-      later_in_list = false;
-      for k in sp.use_j + 1..len(sp.ops) {
-        if count_var_reads(sp.ops[k]!, src) > 0 {
-          later_in_list = true;
-          break;
-        }
-      }
-      if later_in_list {
-        continue;
-      }
-      // Total reads of `src` in `body` minus reads up through `use_j` in `sp.ops` (or inside a
-      // loop that redefines `src` at the top of each turn).
-      reads_in_span = 0;
-      for k in 0..sp.use_j + 1 {
-        reads_in_span += count_var_reads(sp.ops[k]!, src);
-      }
-      total_reads = count_var_reads(body, src);
-      if total_reads > reads_in_span {
-        continue;
-      }
-      if sp.in_loop && !loop_redefines_before_read(body, src) {
+      // The statement at `use_j` must be the source's last use, on every path (loft#2342): a read in
+      // an arm beside it, or one after the source is set again, is no later use.
+      if opt_lease::read_after_in(b, f, body, opt_lease::dc_id(sp.ops[sp.use_j]!), src, false) != 0 {
         continue;
       }
 

@@ -31,4 +31,5 @@ use lib_ids;
 use c_signature;
 use per_file;
 use held;
+use lazy_facts;
 use borrow_reach;

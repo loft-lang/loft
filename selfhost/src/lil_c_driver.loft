@@ -591,6 +591,7 @@ const LEFT_ASKED = "LOFT_NATIVE_LEAK_CHECK";
 // In-process `loft test --native` / `--tests --native` runner.
 #long "inherited"
 pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text, tier: integer, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, timeout_secs: integer) -> integer {
+  lil_test_run::cap_test_memory();
   specs = lil_test_run::collect_test_specs(inputs);
   if len(specs) == 0 {
     eprintln("loft: no test files found");

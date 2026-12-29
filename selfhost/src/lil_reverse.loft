@@ -41,15 +41,6 @@ pub struct VmMoment {
   pub ov_hits: vector<integer>,
   pub ov_target_kind: integer,
   pub ov_target_off: integer,
-  pub lazy_s: vector<integer>,
-  pub lazy_r: vector<integer>,
-  pub lazy_p: vector<integer>,
-  pub lazy_n: vector<integer>,
-  pub lazy_why: vector<text>,
-  pub bind_s: vector<integer>,
-  pub bind_r: vector<integer>,
-  pub bind_p: vector<integer>,
-  pub bind_src: vector<text>,
   pub pjobs: vector<natives::ParJob>,
   pub pbufs: vector<natives::ParBuf>,
   pub running: boolean,
@@ -101,15 +92,6 @@ pub fn begin_moment(s: state::State, ctx: fill_run::StepCtx, running: boolean, d
     ov_hits: [for x in s.ov_hits { x }],
     ov_target_kind: s.ov_target_kind,
     ov_target_off: s.ov_target_off,
-    lazy_s: [for x in s.lazy_s { x }],
-    lazy_r: [for x in s.lazy_r { x }],
-    lazy_p: [for x in s.lazy_p { x }],
-    lazy_n: [for x in s.lazy_n { x }],
-    lazy_why: [for x in s.lazy_why { x }],
-    bind_s: [for x in s.bind_s { x }],
-    bind_r: [for x in s.bind_r { x }],
-    bind_p: [for x in s.bind_p { x }],
-    bind_src: [for x in s.bind_src { x }],
     pjobs: [for j in ctx.pjobs { j }],
     pbufs: [for b in ctx.pbufs { b }],
     running: running,
@@ -195,15 +177,6 @@ pub fn restore_last(moments: &vector<VmMoment>, s: state::State, ctx: fill_run::
   s.ov_hits = vm.ov_hits;
   s.ov_target_kind = vm.ov_target_kind;
   s.ov_target_off = vm.ov_target_off;
-  s.lazy_s = vm.lazy_s;
-  s.lazy_r = vm.lazy_r;
-  s.lazy_p = vm.lazy_p;
-  s.lazy_n = vm.lazy_n;
-  s.lazy_why = vm.lazy_why;
-  s.bind_s = vm.bind_s;
-  s.bind_r = vm.bind_r;
-  s.bind_p = vm.bind_p;
-  s.bind_src = vm.bind_src;
   ctx.pjobs = vm.pjobs;
   ctx.pbufs = vm.pbufs;
   running = vm.running;

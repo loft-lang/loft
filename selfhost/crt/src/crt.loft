@@ -747,10 +747,32 @@ fn c_log_on(sev: integer, f: text, flen: integer) -> integer;
 #c "loft_crt_log_on" "int64_t(int64_t, const char*, int64_t)"
 fn c_pg_load_key(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, key: integer, tkey: text, tlen: integer, is_text: integer) -> integer;
 #c "loft_crt_pg_load_key" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
-fn c_pg_lazy_key(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, key: integer, tkey: text, tlen: integer, is_text: integer) -> integer;
-#c "loft_crt_pg_lazy_key" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
-fn c_pg_lazy_err(out: vector<u8>) -> integer;
-#c "loft_crt_pg_lazy_err" "int64_t(char*, int64_t)"
+fn c_lazy_page_with(sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer);
+#c "loft_crt_lazy_page_with" "void(int64_t, const char*, int64_t, int64_t, int64_t, int64_t)"
+fn c_lazy_plan_is(tp: integer, nparams: integer, range_nparams: integer, kind: integer, texts: text, tlen: integer, fields: vector<integer>);
+#c "loft_crt_lazy_plan_is" "void(int64_t, int64_t, int64_t, int64_t, const char*, int64_t, const int64_t*, int64_t)"
+fn c_lazy_bind(s: integer, r: integer, p: integer, source: text, slen: integer, element: text, elen: integer, why: text, wlen: integer) -> integer;
+#c "loft_crt_lazy_bind" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
+fn c_lazy_bound(s: integer, r: integer, p: integer) -> integer;
+#c "loft_crt_lazy_bound" "int64_t(int64_t, int64_t, int64_t)"
+fn c_lazy_source(s: integer, r: integer, p: integer, out: vector<u8>) -> integer;
+#c "loft_crt_lazy_source" "int64_t(int64_t, int64_t, int64_t, char*, int64_t)"
+fn c_lazy_miss(s: integer, r: integer, p: integer, n: integer, driver: integer, why: text, wlen: integer) -> integer;
+#c "loft_crt_lazy_miss" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t)"
+fn c_lazy_driver(on: integer) -> integer;
+#c "loft_crt_lazy_driver" "int64_t(int64_t)"
+fn c_lazy_fail(s: integer, r: integer, p: integer, why: text, wlen: integer);
+#c "loft_crt_lazy_fail" "void(int64_t, int64_t, int64_t, const char*, int64_t)"
+fn c_lazy_error(s: integer, r: integer, p: integer, out: vector<u8>) -> integer;
+#c "loft_crt_lazy_error" "int64_t(int64_t, int64_t, int64_t, char*, int64_t)"
+fn c_lazy_faults(s: integer, r: integer, p: integer) -> integer;
+#c "loft_crt_lazy_faults" "int64_t(int64_t, int64_t, int64_t)"
+fn c_lazy_clear(s: integer, r: integer, p: integer) -> integer;
+#c "loft_crt_lazy_clear" "int64_t(int64_t, int64_t, int64_t)"
+fn c_lazy_query(s: integer, r: integer, p: integer, cond: text, clen: integer) -> integer;
+#c "loft_crt_lazy_query" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t)"
+fn c_lazy_range(s: integer, r: integer, p: integer, lo: integer, hi: integer) -> integer;
+#c "loft_crt_lazy_range" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_pg_load_keys(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, ls: integer, lr: integer, lp: integer, is_text: integer) -> integer;
 #c "loft_crt_pg_load_keys" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_pg_load_prefix(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, pre: text, prelen: integer, limit: integer) -> integer;
@@ -1474,19 +1496,58 @@ pub fn pg_load_key(s: integer, r: integer, p: integer, path: text, sc: integer, 
   c_pg_load_key(s, r, p, path, path.size(), sc, refusal, refusal.size(), content, coll, kind, key, tkey ?? "", bytes_of(tkey), if is_text { 1 } else { 0 }) != 0
 }
 
-pub fn pg_lazy_key(s: integer, r: integer, p: integer, path: text, sc: integer, refusal: text, content: integer, coll: integer, kind: integer, key: integer, tkey: text?, is_text: boolean) -> integer {
-  c_pg_lazy_key(s, r, p, path, path.size(), sc, refusal, refusal.size(), content, coll, kind, key, tkey ?? "", bytes_of(tkey), if is_text { 1 } else { 0 })
+// A collection bound to a source (`store_bind_lazy`).  What an image is read with is told ahead of the
+// miss, and the plan of a query ahead of the bind.
+pub fn lazy_page_with(sc: integer, refusal: text, content: integer, coll: integer, kind: integer) {
+  c_lazy_page_with(sc, refusal, refusal.size(), content, coll, kind);
 }
 
-pub fn pg_lazy_err() -> text {
+pub fn lazy_plan_is(tp: integer, nparams: integer, range_nparams: integer, kind: integer, texts: text, fields: vector<integer>) {
+  c_lazy_plan_is(tp, nparams, range_nparams, kind, texts, texts.size(), fields);
+}
+
+pub fn lazy_bind(s: integer, r: integer, p: integer, source: text, element: text, why: text) -> boolean {
+  c_lazy_bind(s, r, p, source, source.size(), element, element.size(), why, why.size()) != 0
+}
+
+pub fn lazy_bound(s: integer, r: integer, p: integer) -> boolean { c_lazy_bound(s, r, p) != 0 }
+
+pub fn lazy_source(s: integer, r: integer, p: integer) -> text {
   buf = room(256);
-  n = c_pg_lazy_err(buf);
+  n = c_lazy_source(s, r, p, buf);
   if n > len(buf) {
     buf = room(n);
-    n = c_pg_lazy_err(buf);
+    n = c_lazy_source(s, r, p, buf);
   }
   text_from_byte_range(buf, 0, n)
 }
+
+// The top `n` key parts were not found: 0 no more to do, 1 look again, 2 run the program's driver.
+pub fn lazy_miss(s: integer, r: integer, p: integer, n: integer, driver: boolean, refused: text) -> integer {
+  c_lazy_miss(s, r, p, n, if driver { 1 } else { 0 }, refused, refused.size())
+}
+
+pub fn lazy_driver(on: boolean) -> boolean { c_lazy_driver(if on { 1 } else { 0 }) != 0 }
+
+pub fn lazy_fail(s: integer, r: integer, p: integer, why: text) { c_lazy_fail(s, r, p, why, why.size()); }
+
+pub fn lazy_error(s: integer, r: integer, p: integer) -> text {
+  buf = room(256);
+  n = c_lazy_error(s, r, p, buf);
+  if n > len(buf) {
+    buf = room(n);
+    n = c_lazy_error(s, r, p, buf);
+  }
+  text_from_byte_range(buf, 0, n)
+}
+
+pub fn lazy_faults(s: integer, r: integer, p: integer) -> integer { c_lazy_faults(s, r, p) }
+
+pub fn lazy_clear(s: integer, r: integer, p: integer) -> boolean { c_lazy_clear(s, r, p) != 0 }
+
+pub fn lazy_query(s: integer, r: integer, p: integer, cond: text) -> integer { c_lazy_query(s, r, p, cond, cond.size()) }
+
+pub fn lazy_range(s: integer, r: integer, p: integer, lo: integer, hi: integer) -> integer { c_lazy_range(s, r, p, lo, hi) }
 
 // `store_load_keys(r, path, keys)`: every key of the vector read; how many records were.
 pub fn pg_load_keys(s: integer, r: integer, p: integer, path: text, sc: integer, refusal: text, content: integer, coll: integer, kind: integer, ls: integer, lr: integer, lp: integer, is_text: boolean) -> integer {

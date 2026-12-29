@@ -1,0 +1,107 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I70 — Database subsystem: the query a bound collection is asked by, derived from its layout.
+use loft_ir;
+use ir;
+use lazy_facts;
+
+fn field(name: text, content: integer, position: integer) -> ir::DbField {
+  ir::DbField { name: name, content: content, position: position, target: 65535 }
+}
+
+fn row(name: text, part: ir::DbParts) -> ir::DbType {
+  ir::DbType { name: name, parts: [part], keys: [], field_groups: [] }
+}
+
+// The first types as every store has them, then a `Person { id, name, "born" }`, one with a vector, and
+// the collections over them.
+fn table() -> vector<ir::DbType> {
+  person = [field("id", 0, 8), field("name", 5, 16), field("#link", 0, 24), field("a\"b", 3, 32)];
+  ts = [for n in ["integer", "long", "single", "float", "boolean", "text", "character"] { row(n, ir::PtBase) }];
+  ts += [row("Person", ir::PtStruct { fields: person })];
+  ts += [row("vector<integer>", ir::PtVector { content: 0 })];
+  ts += [row("Bag", ir::PtStruct { fields: [field("id", 0, 8), field("all", 8, 16)] })];
+  ts += [row("hash<Person[id]>", ir::PtHash { content: 7, fields: [0] })];
+  ts += [row("index<Person[id,-name]>", ir::PtIndex { content: 7, keys: [ir::KeyField { nr: 0, asc: true }, ir::KeyField { nr: 1, asc: false }] })];
+  ts += [row("trie<Person[name]>", ir::PtTrie { content: 7, key: 1 })];
+  ts += [row("spatial<Person[id]>", ir::PtRadix { content: 7, fields: [0] })];
+  ts += [row("hash<Bag[id]>", ir::PtHash { content: 9, fields: [0] })];
+  ts += [row("World", ir::PtStruct { fields: [field("n", 0, 0), field("people", 10, 8)] })];
+  ts += [row("Two", ir::PtStruct { fields: [field("a", 10, 0), field("b", 12, 4)] })];
+  ts
+}
+
+COLUMNS = "\"id\", \"name\", \"a\"\"b\"";
+
+fn test_a_hash_asks_for_equality_and_has_no_range() {
+  p = lazy_facts::plan_of(table(), 10);
+  assert(p.text == "SELECT {COLUMNS} FROM \"person\" WHERE \"id\" = ?", p.text);
+  assert(p.filter == "SELECT {COLUMNS} FROM \"person\" WHERE ", p.filter);
+  assert(p.params == 1 && p.range == "", "{p}");
+  // The field the compiler added is no column, and the last one keeps its number in the record.
+  assert(len(p.columns) == 3 && p.columns[2]!.field == 3, "{p.columns}");
+}
+
+fn test_an_ordered_collection_bounds_its_last_key() {
+  p = lazy_facts::plan_of(table(), 11);
+  assert(p.text.ends_with(" WHERE \"id\" = ? AND \"name\" = ?"), p.text);
+  assert(p.range.ends_with(" WHERE \"id\" = ? AND \"name\" BETWEEN ? AND ? ORDER BY \"name\" DESC"), p.range);
+  assert(p.params == 2 && p.range_params == 3, "{p.params} {p.range_params}");
+  t = lazy_facts::plan_of(table(), 12);
+  assert(t.range.ends_with(" WHERE \"name\" BETWEEN ? AND ? ORDER BY \"name\" ASC"), t.range);
+}
+
+fn test_what_no_query_means_has_none() {
+  assert(lazy_facts::plan_of(table(), 13).text == "", "a spatial");
+  p = lazy_facts::plan_of(table(), 14);
+  assert(p.text == "" && len(p.columns) == 0, "a field that is no column: {p}");
+  assert(lazy_facts::plan_of(table(), 7).text == "", "a record");
+}
+
+fn test_the_collection_that_is_bound() {
+  ts = table();
+  assert(lazy_facts::collection_in(ts, 15) == 10, "the one of a record");
+  assert(lazy_facts::collection_in(ts, 16) == -1, "one of two is not known");
+  assert(lazy_facts::collection_at(ts, 16, 4) == 12, "the place says which");
+  assert(lazy_facts::pages(ts, 13) && !lazy_facts::pages(ts, 11), "an image is paged for a spatial, not for an index");
+}
+
+fn a_type(n: ir::TypeT) -> ir::Attribute { ir::Attribute { name: "a", typedef: [n] } }
+
+fn driver(name: text, first: ir::TypeT, returned: ir::TypeT) -> ir::Definition {
+  int = ir::TyInteger { spec: ir::IntegerSpec { min: 0, max: 9 } };
+  d = ir::Definition { name: name, def_type: 1, source: 1, returned: [returned] };
+  d.attributes = [a_type(first), a_type(ir::TyText { dep: [] }), a_type(int), a_type(ir::TyText { dep: [] })];
+  d
+}
+
+// A program that binds a collection and has the drivers `ds`.
+fn program(ds: vector<ir::Definition>) -> ir::Bundle {
+  b = ir::empty_bundle();
+  b.data.definitions = [
+    ir::Definition { name: "n_store_bind_lazy", def_type: 1 },
+    ir::Definition { name: "Person", def_type: 3 },
+    ir::Definition { name: "n_main", def_type: 1, source: 1, code: [ir::NdCall { def_nr: 0, args: [] }] }
+  ];
+  b.data.definitions += ds;
+  lazy_facts::fill(b);
+  b
+}
+
+fn test_the_drivers_of_a_program() {
+  people = ir::TyHash { n: 1, names: [], dep: [] };
+  int = ir::TyInteger { spec: ir::IntegerSpec { min: 0, max: 9 } };
+  one = program([driver("n_lazy_fetch", people, int)]);
+  assert(one.lazy_refusal == "" && len(one.lazy_drivers) == 1 && one.lazy_drivers[0]!.element == "Person" && one.lazy_drivers[0]!.d == 3, "{one.lazy_drivers}");
+  two = program([driver("n_lazy_fetch", people, int), driver("n_lazy_fetch_more", people, int)]);
+  assert(two.lazy_refusal == "`lazy_fetch` and `lazy_fetch_more` are both lazy drivers for Person; one collection type has one driver", two.lazy_refusal);
+  assert(len(two.lazy_drivers) == 0, "a refused set has none");
+  bad = program([driver("n_lazy_fetch", int, int)]);
+  assert(bad.lazy_refusal.starts_with("`lazy_fetch`'s first parameter must be the keyed COLLECTION it fills"), bad.lazy_refusal);
+  void = program([driver("n_lazy_fetch", people, ir::TyVoid)]);
+  assert(void.lazy_refusal.starts_with("`lazy_fetch` must answer an integer"), void.lazy_refusal);
+  // A helper with the name and another first parameter is none, and a program that binds nothing has no drivers.
+  other = program([driver("n_lazy_fetch_url", int, int)]);
+  assert(other.lazy_refusal == "" && len(other.lazy_drivers) == 0, other.lazy_refusal);
+}

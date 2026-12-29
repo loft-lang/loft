@@ -61,6 +61,7 @@ const CRT_RUNTIME_HEADERS: &[(&str, &str)] = &[
     ("loft_keyed.h", include_str!("c/loft_keyed.h")),
     ("loft_keys.h", include_str!("c/loft_keys.h")),
     ("loft_lex.h", include_str!("c/loft_lex.h")),
+    ("loft_lazy.h", include_str!("c/loft_lazy.h")),
     ("loft_log.h", include_str!("c/loft_log.h")),
     ("loft_os.h", include_str!("c/loft_os.h")),
     ("loft_paged.h", include_str!("c/loft_paged.h")),

@@ -177,7 +177,10 @@ fn scalar_var(f: ir::Function, w: integer) -> boolean {
 
 // `Frame::readers_of`: `var` and every variable that views it, directly or through another view.
 pub fn readers_of(b: ir::Bundle, def: ir::Definition, var: integer) -> vector<boolean> {
-  f = def.variables;
+  readers_in(b, def.variables, def.code[0] ?? ir::NdNull, var)
+}
+
+fn readers_in(b: ir::Bundle, f: ir::Function, code: ir::Node, var: integer) -> vector<boolean> {
   count = len(f.variables);
   out: vector<boolean> = [for _ in 0..count { false }];
   if var < 0 || var >= count {
@@ -186,11 +189,11 @@ pub fn readers_of(b: ir::Bundle, def: ir::Definition, var: integer) -> vector<bo
   out[var] = true;
   set_w: vector<integer> = [];
   set_v: vector<vector<LeafOf>> = [];
-  opt_walk(def.code[0] ?? ir::NdNull, fn(n: ir::Node) {
+  opt_walk(code, fn(n: ir::Node) {
     match n {
       NdSet { var: w, inner } => {
         set_w += [w];
-        set_v += [leaves(b, def.variables, inner)];
+        set_v += [leaves(b, f, inner)];
       },
       _ => {},
     }
@@ -514,10 +517,15 @@ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
 // ID is `site`: -1 unreached, 0 not read again, 1 read on some path.  The C's deferred copy
 // reads it (@FR-R-DeferredCopy): it moves only the views read after a copy point.
 pub fn read_after(b: ir::Bundle, def: ir::Definition, site: integer, var: integer, itself: boolean) -> integer {
-  count = len(def.variables.variables);
-  uses: vector<boolean> = if itself { [for i in 0..count { i == var }] } else { readers_of(b, def, var) };
-  p = Pass { b: b, f: def.variables, var: var, uses: uses, target: site, exits: [], headers: [], found: 0 };
-  _ = before(p, def.code[0] ?? ir::NdNull, false);
+  read_after_in(b, def.variables, def.code[0] ?? ir::NdNull, site, var, itself)
+}
+
+// `read_after` of a body `code` that is not the definition's own: a copy with its statements numbered.
+pub fn read_after_in(b: ir::Bundle, f: ir::Function, code: ir::Node, site: integer, var: integer, itself: boolean) -> integer {
+  count = len(f.variables);
+  uses: vector<boolean> = if itself { [for i in 0..count { i == var }] } else { readers_in(b, f, code, var) };
+  p = Pass { b: b, f: f, var: var, uses: uses, target: site, exits: [], headers: [], found: 0 };
+  _ = before(p, code, false);
   if p.found == 0 { -1 } else if p.found == 1 { 0 } else { 1 }
 }
 

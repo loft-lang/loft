@@ -337,7 +337,6 @@ fn run_one_special_file(
       }
       script += "\n";
     } else {
-      script += " 'test'";
       if native_mode {
         script += " '--native'";
       }
@@ -355,7 +354,8 @@ fn run_one_special_file(
       if cli_project != "" {
         script += " '--project' {sh_quote(lil_test_run::canonical_path(cli_project))}";
       }
-      script += " {sh_quote(sp)}\n";
+      // (`--tests` takes the path as it is; `loft test` looks for it under `tests/`.)
+      script += " '--tests' {sh_quote(sp)}\n";
     }
 
     run_res = run_sh_script("{job_tmp}/run.sh", script, timeout_secs);
@@ -521,6 +521,7 @@ pub fn run_cli_tests(
   deny_warnings: boolean,
   timeout_secs: integer
 ) -> integer {
+  lil_test_run::cap_test_memory();
   specs = lil_test_run::collect_test_specs(inputs);
   if len(specs) == 0 {
     eprintln("loft: no test files found");

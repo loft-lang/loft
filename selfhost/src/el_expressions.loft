@@ -582,6 +582,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (What the body itself answers, before any delivery: a short lambda with no declared
   // result takes it, loft#945.)
   vars.tail_tp = [b.tp];
+  b = el_materialize::leases_copied(e, vars, b, result) ?? b;
   // `block_result`'s conversion of a `null` tail to the declared result: the type's own null
   // (`Parser::null_value`) — the sentinel of a record or a vector, a scalar's or a text's
   // `OpConv…FromNull` (a text then delivered through its hidden buffer, `el_tret`).
