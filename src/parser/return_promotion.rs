@@ -336,6 +336,10 @@ impl Parser {
             let views_another = self.vars.tp(r.local).depend().iter().any(|d| *d != r.local);
             if views_another
                 || binds_from_coalesce(&self.data.def(ctx).code, r.local)
+                || self.var_bound_to_unnamed_part(
+                    std::slice::from_ref(&self.data.def(ctx).code),
+                    r.local,
+                )
                 || self.nullable_record_views_a_temp(
                     std::slice::from_ref(&self.data.def(ctx).code),
                     r.local,

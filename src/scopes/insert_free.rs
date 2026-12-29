@@ -292,6 +292,34 @@ pub(super) fn is_scope_exit_cleanup(op: &Value, data: &Data) -> bool {
     }
 }
 
+/// `@FR-B-View`, `@FR-H-FreeTwice` — does `value` read a local that views the store of `owner`,
+/// itself or through another view (the element `_ncr_1` of `t`, whose backing is `__vdb_1`)?  A
+/// value that leaves the block is answered `false`: nothing after it runs.
+/// `LOFT_NO_VIEWED_TAIL_RELEASE=1` answers `false`.
+fn reads_a_view_of(value: &Value, owner: u16, function: &Function) -> bool {
+    if expr_ends_in_return(value)
+        || crate::env_once!(std::env::var_os("LOFT_NO_VIEWED_TAIL_RELEASE").is_some())
+    {
+        return false;
+    }
+    let mut seen = HashSet::default();
+    let mut todo = Vec::new();
+    value.walk(&mut |v| {
+        if let Value::Var(x) = v {
+            todo.push(*x);
+        }
+    });
+    while let Some(x) = todo.pop() {
+        if x == owner {
+            return true;
+        }
+        if x < function.count() && seen.insert(x) {
+            todo.extend(function.tp(x).depend());
+        }
+    }
+    false
+}
+
 impl Scopes<'_> {
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn insert_free(
@@ -581,10 +609,13 @@ impl Scopes<'_> {
                         // `free_vars`'s non-block leg places them (`ls.insert(0, expr)`):
                         // a trailing scope-exit cleanup is not the block's value
                         // (`is_scope_exit_cleanup`).  A free the tail does not read keeps its
-                        // place in front.
+                        // place in front.  A read of a local that views the freed one reads it
+                        // too: `{ t = [mk(5)]; t[0]! }` copies out of the element.
                         let (after, before): (Vec<Value>, Vec<Value>) =
                             ret_frees.into_iter().partition(|f| {
-                                scope_free_op_var(f, data).is_some_and(|fv| o.reads_var(fv))
+                                scope_free_op_var(f, data).is_some_and(|fv| {
+                                    o.reads_var(fv) || reads_a_view_of(o, fv, function)
+                                })
                             });
                         ls.extend(before);
                         ls.push(o.clone());

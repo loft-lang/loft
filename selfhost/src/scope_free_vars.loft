@@ -1826,6 +1826,30 @@ fn push_text_arms(b: ir::Bundle, n: ir::Node, av: integer) -> ir::Node {
   }
 }
 
+// port: reads_a_view_of
+// `@FR-B-View`, `@FR-H-FreeTwice` — does `value` read a local that views the store of `owner`,
+// itself or through another view?  A value that leaves the block is answered `false`.
+// `LOFT_NO_VIEWED_TAIL_RELEASE=1` answers `false`.
+fn reads_a_view_of(value: ir::Node, owner: integer, f: ir::Function) -> boolean {
+  if expr_ends_in_return(value) || env_variable("LOFT_NO_VIEWED_TAIL_RELEASE") != null {
+    return false;
+  }
+  todo: vector<integer> = [for v in 0..len(f.variables) if scope_fn::reads_var(value, v) { v }];
+  at = 0;
+  while at < len(todo) {
+    if todo[at]! == owner {
+      return true;
+    }
+    for d in scope_fn::deps(f, todo[at]!) {
+      if d >= 0 && d < len(f.variables) && !todo.contains(d) {
+        todo += [d];
+      }
+    }
+    at += 1;
+  }
+  false
+}
+
 // The frees placed around a block's value.  The block's
 // result is its last op that is not a scope-exit free, and a heap-record, vector or fn-ref result
 // is hoisted to a `__ret` temp so an arm that allocates runs before the frees (@PLN35 sub-class
@@ -1959,7 +1983,7 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
       after: vector<ir::Node> = [];
       for fr in ret_frees {
         fv = scope_scan::scope_free_op_var(s, fr);
-        if fv >= 0 && scope_fn::reads_var(o, fv) {
+        if fv >= 0 && (scope_fn::reads_var(o, fv) || reads_a_view_of(o, fv, f)) {
           after += [fr];
         } else {
           before += [fr];

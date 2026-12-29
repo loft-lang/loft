@@ -1045,6 +1045,13 @@ impl Scopes<'_> {
                         if let Some(hook) = self.witness_hook(function, data, v, w) {
                             ops.push(hook);
                         }
+                        // The store to build in is the one the local owns.  A local that views a
+                        // part of an unnamed value on this path (`ft = ey(k).e.tp` in the arm
+                        // beside, a pass earlier) would be built in that value's store
+                        // (`@FR-B-View`).  `LOFT_NO_OWNED_REBUILD=1` builds in what it holds.
+                        if !crate::env_once!(std::env::var_os("LOFT_NO_OWNED_REBUILD").is_some()) {
+                            ops.push(witness_points_at(v, w, data));
+                        }
                         ops.push(v_set(
                             w,
                             Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
