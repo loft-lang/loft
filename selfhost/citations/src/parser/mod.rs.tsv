@@ -12,6 +12,7 @@ port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_head_cells.loft
 port	selfhost/src/el_loop_walk.loft
+port	selfhost/src/el_loop_rounds.loft
 port	selfhost/src/scope_buffers.loft
 port	selfhost/src/scope_capture_adoption.loft
 port	selfhost/src/scope_use_analysis.loft
@@ -27,10 +28,8 @@ port	selfhost/src/lil_auto_install.loft
 port	selfhost/src/el_ex_record_answers.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
-registered	@FR-F-Bound	the port reads, type-checks and builds the #bound check in el_ex_assign (loop_marker, bound_check)	selfhost/src/el_ex_assign.loft
 registered	@C202	the port has no shipped tier, so a marker is always checked
 registered	@FR-E-Assert	the port fails a marker's check with the same `n_assert` call	selfhost/src/el_ex_assign.loft
-registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
 registered	loft#1040	A deferred `par` is kept and expanded in the port's par module (`expand_deferred_par`), which carries the issue.	selfhost/src/el_par.loft
 registered	loft#1382	The port's arm join reports a mismatch only where the `if` is a value, beside the issue.	selfhost/src/el_ex_if.loft
 registered	@PLN219	A field link handed to a callee declared later keeps its field in the port's call by name (`call_expression_inner`), which cites the plan.	selfhost/src/el_ex_member.loft
@@ -84,7 +83,6 @@ registered	loft#1862	A keyed rebind asking the closure records built over a loca
 registered	@FR-L-CapRebind	A keyed rebind asking the closure records built over a local is the port's `rebound_capture_slots`.	selfhost/src/scope_capture_builds.loft
 registered	@FR-H-RefHome	A local collection a stored reference names is emptied in place when reassigned in the port's assignment.	selfhost/src/el_ex_assign.loft
 registered	@FR-H-Removed	A local collection a stored reference names is emptied in place when reassigned in the port's assignment, so the reference reads null.	selfhost/src/el_ex_assign.loft
-registered	loft#1828	The port's syntax parser has no recovery: a field-capture list with no body after it fails the parse once, so there is no second `{` demand to stand down.
 registered	loft#1816	The target of the `=` being lowered is taken back from its uses in the port's place module, beside the issue.	selfhost/src/el_ex_place.loft
 registered	loft#931	The implicit-narrowing warning stands down for an explicit cast in the port's conversion, beside the issue.	selfhost/src/el_convert.loft
 registered	@PLN116	The postfix `x?` default is the port's null module, which cites the plan.	selfhost/src/el_ex_null.loft

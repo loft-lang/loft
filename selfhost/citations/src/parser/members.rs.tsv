@@ -1,5 +1,6 @@
 uncarried	0
 port	selfhost/src/el_ex_into.loft
+port	selfhost/src/el_ex_slot.loft
 port	selfhost/src/el_ex_link.loft
 port	selfhost/src/el_ex_object.loft
 registered	loft#1869	A closure record's fn-ref capture reads its `<name>__clos` half in the port's `el_ex_closure`.	selfhost/src/el_ex_closure.loft

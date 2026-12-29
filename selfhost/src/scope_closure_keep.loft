@@ -27,6 +27,7 @@ use ir_pass_tree;
 use scope_called_closures;
 use scope_phase;
 use scope_mixed_names;
+use scope_capture_takeover;
 
 // A build, a flow or an argument build of the confinement walk: the record (or fn-ref) `a`,
 // the holder `g`, the callee and argument, the loop (-1 outside every loop).
@@ -2592,8 +2593,51 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
       if pr.at == at { out += pr.ops; }
     }
   }
+  // The second reset of these names: see `made_over_dead`.
+  for t in made_over_dead(b, dead, bl) {
+    out += [scope_fn::v_set(t, ir::NdNull)];
+  }
   out += kl.post;
   out
+}
+
+// The names of `dead` that the pass `bl` gives a closure a call made over the closure of another of
+// them, by number: `b` of `b = wrap(f)`.
+//
+// `b` is released ahead of `f` (`@FR-H-Drop`).  Where a name from outside the loop keeps `b`'s
+// closure, that one is not released, and it takes `f`'s over (`@FR-L-CapOwn`): the release of `f`
+// reads so through the name `b`, which therefore names its closure until all of them had their turn.
+// The pass resets it twice, and `scope_capture_takeover` moves the first reset to where `b`'s closure
+// is freed.  `LOFT_NO_WRAPPER_NAMED_TO_END=1` resets it once.
+fn made_over_dead(b: ir::Bundle, dead: vector<integer>, bl: ir::Block) -> vector<integer> {
+  out: vector<integer> = [];
+  if len(dead) < 2 || env_variable("LOFT_NO_WRAPPER_NAMED_TO_END") != null {
+    return out;
+  }
+  for op in bl.operators {
+    wrappers_in(b, op, -1, dead, out);
+  }
+  sort(out);
+  out
+}
+
+// Collects them from `n`, which stands in the value given to the dead name `by` (-1: to none).
+fn wrappers_in(b: ir::Bundle, n: ir::Node, by: integer, dead: vector<integer>, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  to = by;
+  match u {
+    NdSet { var } => if scope_fn::has(dead, var) { to = var; },
+    NdCall { def_nr, args } => if by >= 0 && (scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyFunction) {
+      for p in scope_capture_takeover::captured_params(b, def_nr) {
+        f = if p < len(args) { var_of(args[p]!) } else { -1 };
+        if f >= 0 && f != by && scope_fn::has(dead, f) { scope_scan::set_add(out, by); }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    wrappers_in(b, c, to, dead, out);
+  }
 }
 
 // What ends with a loop's pass, and where its fn-ref stands among the frame's locals.

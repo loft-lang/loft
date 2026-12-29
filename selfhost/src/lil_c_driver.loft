@@ -12,6 +12,7 @@ use file_name;
 use ir;
 use per_file;
 use c_args;
+use c_refusal;
 use cgen;
 use cgen_clibs;
 use cgen_bodies;
@@ -298,6 +299,9 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   timeout_ms = if timeout_secs > 0 { timeout_secs * 1000 } else { 300000 };
   mark = split_unit_mark();
   run_res = process::Run { ok: false, code: 1, stdout: "", stderr: "", timed_out: false };
+  // The unit the compiler refused, and whether what it said of it is already on the screen.
+  refused_unit = "";
+  told = false;
 
   if c_src.starts_with(mark) {
     split_flags: vector<text> = [for f in flags if !f.starts_with("-flto") { f }];
@@ -413,8 +417,10 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
           done_u += 1;
           progressed = true;
           if cd != 0 {
-            // Re-run the failing unit once synchronously to capture its exact compiler diagnostic on stderr.
+            // What a started compiler says goes to the screen, and is not here to read: it is asked once more.
             run_res = todo_cmd[k]!.run(timeout: timeout_ms);
+            refused_unit = file("{todo_uo[k]![..size(todo_uo[k]!) - 2]}.c").content() ?? "";
+            told = !run_res.ok;
             failed = true;
             break;
           }
@@ -467,6 +473,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       flags + incs + [c_path] + shims + link_libs + ["-o", tmp_exe]
     };
     run_res = make_cmd(cc, cargs).run(timeout: timeout_ms);
+    refused_unit = c_src;
   }
 
   lil_shim::clear(inc);
@@ -474,7 +481,9 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   if !run_res.ok || !exists(tmp_exe) {
     _ = delete(tmp_exe);
     code = if run_res.timed_out { 124 } else { 1 };
-    return BuiltBinary { ok: false, exe_path: "", stderr: run_res.stderr, exit_code: code };
+    clash = c_refusal::binding_clash(refused_unit, run_res.stderr);
+    said = if clash != "" { clash } else if told { "" } else { run_res.stderr };
+    return BuiltBinary { ok: false, exe_path: "", stderr: said, exit_code: code };
   }
   _ = crt::chmod_exec(tmp_exe);
   if lint_asked() != "" { eprint(run_res.stderr); }
@@ -588,7 +597,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
     return 2;
   }
-  tmp_base = "{temp_dir() ?? "/tmp"}/loft-lil-native-tests-{ticks()}";
+  tmp_base = "{file_name::scratch_dir()}/loft-lil-native-tests-{ticks()}";
   _ = mkdir_all(tmp_base);
   bases: vector<lil_test_run::TestBaseSlot> = [];
   total_pass = 0;

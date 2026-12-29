@@ -2406,7 +2406,14 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
                 } else { binds::unspan_node(free_arm) },
                 _ => binds::unspan_node(free_arm)
               };
-              match free_u {
+              // The free may stand with the reset of its name behind it.
+              freed = match free_u {
+                NdBlock { block: rr } => if rr[0]!.name == "release and reset" && len(rr[0]!.operators) > 0 {
+                  binds::unspan_node(rr[0]!.operators[0]!)
+                } else { free_u },
+                _ => free_u
+              };
+              match freed {
                 NdCall { args } => if len(args) > 0 {
                   match binds::unspan_node(args[0]!) {
                     NdVar { n: o } => {

@@ -25,6 +25,7 @@ use cgen_value;
 use cgen_gen;
 use narrow;
 use loop_shape;
+use cgen_scalar;
 
 fn stored_value(x: Cx, at: text, tp: ir::TypeT) -> text {
   bt = binds::base(tp);
@@ -304,8 +305,8 @@ pub fn par_native(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer)
 // `par_queue(input, esz, _, threads, func, extras…, count)`.
 #long "inherited"
 fn queue(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
-  esz = cgen_fn::literal(w, args[1], "element size") ?? return none();
-  d = cgen_fn::literal(w, args[4], "worker") ?? return none();
+  esz = cgen_scalar::literal(w, args[1], "element size") ?? return none();
+  d = cgen_scalar::literal(w, args[4], "worker") ?? return none();
   if d < 0 || d >= len(x.b.data.definitions) {
     refuse(w, "a worker out of range");
     return none();
@@ -530,7 +531,7 @@ fn fold(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
       },
     }
   }
-  d = cgen_fn::literal(w, args[2], "fold") ?? return none();
+  d = cgen_scalar::literal(w, args[2], "fold") ?? return none();
   def = x.b.data.definitions[d]!;
   ret = if len(def.returned) == 0 { "" } else { cgen_types::ctype(def.returned[0]!) ?? "" };
   if len(def.attributes) != 2 || ret != "int" {

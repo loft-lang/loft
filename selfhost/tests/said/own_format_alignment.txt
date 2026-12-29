@@ -1,0 +1,54 @@
+=== lang_float_whole_number
+fn run() -> float { a = 3.0; a + 0.5 }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 3.5,
+        "Test failed {test_value} != 3.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== lang_qualified_enum
+enum Color { Red, Green }
+fn run() -> boolean { c = Color.Red; c == Color.Red }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== lang_struct_type_tag
+struct Point { x: integer, y: integer }
+fn run() -> integer { a = Point{x: 1, y: 2}; a.x + a.y }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== lang_text_escapes
+fn run() -> text { a = "a\"b\nc\\d"; a }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "a\"b\nc\\d",
+        "Test failed {test_value} != \"a\"b\nc\\d\""
+    );
+}
+
+fn main() { test(); }
+--- run 0

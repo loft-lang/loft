@@ -139,7 +139,7 @@ pub fn fitted_function(e: el::El, d: integer, named: integer) -> integer {
   e.type_vars = no_tvs;
   e.closure_rec = -1;
   e.closure_var = -1;
-  e.line = 1073741824;
+  e.line = el::PAST_EVERY_LINE;
   // The pass that declares it, then the one that reads its body.
   e.first_pass = true;
   key = el_definitions::parse_function(e, e.at, name, [], null, body, short_names: names, hint: hint, made: true);

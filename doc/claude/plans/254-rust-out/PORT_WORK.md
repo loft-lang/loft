@@ -36,7 +36,6 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
-| 10 | loft#3380 and loft#3381, one set: the port refuses a function that answers a list proved present with `!`, and takes `{ p }` after `is Leaf` for a branch | the port judges a program otherwise than Rust does |
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
 the ledger of the tests inside `src/` ([Part 13, 12](#12-the-ledger-says-what-is-there-today)).  Parts 0, 2, 4 and 9 are done but for what they name.
@@ -407,6 +406,7 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 |---|---|---|
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
 | 9 | Under `--native` a test that leaves a store behind is neither told nor, with `LOFT_LEAK_CHECK=1`, failed: the driver does not ask the compiled test and does not read what it writes on stderr.  The interpreter runner does both (`lil_test_leaks`) | read |
+| 10 | 116 programs of `selfhost/tests/said/owed.txt`: ten the port accepts and the Rust refuses, five it cannot build, 24 warnings too many, and other words for the rest.  `cloud-no-rust` works on them | measured |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim

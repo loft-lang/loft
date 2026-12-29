@@ -259,6 +259,9 @@ named while the script read `tests/*.rs`.
 | script — runs a script or reads the tree | 85 | The ledger of scripts (R6) |
 | leaves — a Rust type or function | 268 | Nothing to make |
 
+Closed are 1,593 of them.  1,353 stand in one test, `selfhost/tests/said_test.loft`: it runs the programs of the
+Rust tests that name their diagnostics, and holds each answer to the letter, on either loft.
+
 So 3,150 of the 5,093 tests want a `.loft` equivalent; 461 of the language tests have a `.loft`
 test naming their rule or issue.
 

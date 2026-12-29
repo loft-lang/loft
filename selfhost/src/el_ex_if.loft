@@ -184,9 +184,10 @@ fn link_arm_as(e: el::El, vars: el_vars::Vars, arm: Ex, other: ir::TypeT) -> Ex 
 // An `if` as an expression.  The arms are read against `expected`, handed in and set as the
 // arms' expectation only after the condition is read, so a call in the condition cannot take
 // it away (loft#2409).
-// loft#1828, loft#989: `{ r }` after `is Variant` on a field-carrying variant without a body `{ … }`
-// is a field-capture list that stood where the body belongs; report once and recover as `TyNever`.
-fn capture_list_took_body(e: el::El, cond: integer, then: integer) -> boolean {
+// loft#3381, loft#1828, loft#989: `{ r }` or `{ v, p }` after `is Variant` on a field-carrying
+// variant without a body `{ … }` is a field-capture list that stood where the body belongs;
+// report once and recover as `TyNever`.
+pub fn capture_list_took_body(e: el::El, last_vd: integer, cond: integer, then: integer) -> boolean {
   is_neg = false;
   ivn = "";
   ien = "";
@@ -209,41 +210,54 @@ fn capture_list_took_body(e: el::El, cond: integer, then: integer) -> boolean {
     },
     _ => { return false; }
   }
-  cap_nm = match e.p.nodes[then] {
-    SBlock { stmts } => if len(stmts) == 1 {
-      match e.p.nodes[stmts[0]!] {
-        SStmt { e: se, semi } => if !semi && se != null {
-          match e.p.nodes[se!] {
-            SName { name, member } => if member == "" { name } else { "" },
-            _ => ""
-          }
-        } else { "" },
-        _ => ""
+  cap_nms: vector<text> = [];
+  match e.p.nodes[then] {
+    SBlock { stmts } => {
+      if len(stmts) == 0 {
+        return false;
       }
-    } else { "" },
-    _ => ""
-  };
-  if cap_nm == "" || ivn == "" {
+      for st_i in stmts {
+        nm_i = match e.p.nodes[st_i] {
+          SStmt { e: se, semi } => if !semi && se != null {
+            match e.p.nodes[se!] {
+              SName { name, member } => if member == "" { name } else { "" },
+              _ => ""
+            }
+          } else { "" },
+          _ => ""
+        };
+        if nm_i == "" {
+          return false;
+        }
+        ci0 = nm_i.find(":");
+        cap_nms += [if ci0 != null { nm_i[0..ci0!] } else { nm_i }];
+      }
+    },
+    _ => { return false; }
+  }
+  if len(cap_nms) == 0 || ivn == "" {
     return false;
   }
-  ivd = -1;
-  if ien != "" {
-    clean_en = if ends_with(ien, ".") { ien[..size(ien) - 1] } else { ien };
-    ed = el::def_nr(e, clean_en);
-    if ed >= 0 {
-      ivd = el::variant_of(e, ed, ivn);
-    }
-  } else {
-    d0 = el::def_nr(e, ivn);
-    if d0 >= 0 && el::def(e, d0).def_type == el::DT_ENUM_VALUE {
-      ivd = d0;
+  ivd = last_vd;
+  if ivd < 0 {
+    if ien != "" {
+      clean_en = if ends_with(ien, ".") { ien[..size(ien) - 1] } else { ien };
+      ed = el::def_nr(e, clean_en);
+      if ed >= 0 {
+        ivd = el::variant_of(e, ed, ivn);
+      }
     } else {
-      for ed0 in e.b.data.definitions {
-        if ed0.def_type == el::DT_ENUM {
-          v0 = el::variant_of(e, ed0#index, ivn);
-          if v0 >= 0 {
-            ivd = v0;
-            break;
+      d0 = el::def_nr(e, ivn);
+      if d0 >= 0 && el::def(e, d0).def_type == el::DT_ENUM_VALUE {
+        ivd = d0;
+      } else {
+        for ed0 in e.b.data.definitions {
+          if ed0.def_type == el::DT_ENUM {
+            v0 = el::variant_of(e, ed0#index, ivn);
+            if v0 >= 0 {
+              ivd = v0;
+              break;
+            }
           }
         }
       }
@@ -252,14 +266,17 @@ fn capture_list_took_body(e: el::El, cond: integer, then: integer) -> boolean {
   if ivd < 0 || el::def(e, ivd).def_type != el::DT_ENUM_VALUE || len(el::def(e, ivd).attributes) <= 1 {
     return false;
   }
-  if !e.first_pass {
+  if e.first_pass || el::def(e, ivd).parent > e.context {
     is_kw = if is_neg { "is not" } else { "is" };
     vdisp = el::def(e, ivd).name;
     err_tok = el::past_node(e, then);
-    if attr_nr(el::def(e, ivd), cap_nm) > 0 {
-      el::diag_error(e, err_tok, "`{{ {cap_nm} }}` after `{is_kw} {vdisp}` is the field-capture list, not the body — a block has to follow it. Write `{is_kw} {vdisp} {{ {cap_nm} }} {{ … }}`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression");
+    captured = cap_nms.join(", ");
+    not_fields: vector<text> = [for cn in cap_nms if attr_nr(el::def(e, ivd), cn) <= 0 { cn }];
+    if len(not_fields) == 0 {
+      el::diag_error(e, err_tok, "`{{ {captured} }}` after `{is_kw} {vdisp}` is the field-capture list, not the body — a block has to follow it. Write `{is_kw} {vdisp} {{ {captured} }} {{ … }}`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression");
     } else {
-      el::diag_error(e, err_tok, "`{{ {cap_nm} }}` after `{is_kw} {vdisp}` reads as a field-capture list, and `{vdisp}` has no field `{cap_nm}` — to make the braces the then-branch, put the test in parentheses: `if (… {is_kw} {vdisp}) {{ {cap_nm} }}`");
+      missing = not_fields.join(", ");
+      el::diag_error(e, err_tok, "`{{ {captured} }}` after `{is_kw} {vdisp}` reads as a field-capture list, and `{vdisp}` has no field `{missing}` — to make the braces the then-branch, put the test in parentheses: `if (… {is_kw} {vdisp}) {{ {captured} }} else {{ … }}`");
     }
   }
   true
@@ -280,12 +297,15 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
 #long "inherited"
 fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, other: integer?, expected: ir::TypeT, chain_expected: ir::TypeT) -> Ex {
   vars.capture_ok = true;
+  vars.last_is_vd = -1;
   // (`fit_in_condition`: a `!local` here may take an armed fit temp; the body's may not — the
   // fused-fit window closes with the condition, @PLN152 step 5.)
   vars.fit_cond = len(vars.fit_read) > 0;
   cond_prev_eh = vars.enum_hint;
   vars.enum_hint = -1;
   c = el_ex_assign::expression(e, vars, cond);
+  is_vd = vars.last_is_vd;
+  vars.last_is_vd = -1;
   vars.enum_hint = cond_prev_eh;
   vars.fit_cond = false;
   vars.capture_ok = false;
@@ -346,7 +366,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   }
   arm_expect(e, vars, then, expected);
   writes = el_vars::set_writes_aside(vars);
-  t = if capture_list_took_body(e, cond, then) {
+  t = if capture_list_took_body(e, is_vd, cond, then) {
     ex(el_ir::v_block([], ir::TyNever, "empty block"), ir::TyNever)
   } else {
     el_ex_assign::parse_block(e, vars, then, "if", chain_expected)

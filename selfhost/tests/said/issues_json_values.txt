@@ -1,0 +1,1568 @@
+=== errors_accessor_empty_on_success
+struct Score { value: integer }
+fn test() {
+    s = Score.parse(`{{"value": 42}}`);
+    err = s#errors;
+    assert(len(err) == 0, "expected no error, got: '{err}'");
+    assert(s.value == 42);
+}
+
+fn main() { test(); }
+--- run 0
+=== errors_accessor_nested_path
+struct Inner { x: integer? }
+struct Outer { name: text, data: Inner }
+fn test() {
+    bad = Outer.parse(`{{"name": "ok", "data": "not_an_object"}}`);
+    assert(bad.name == "ok", "outer name should survive: got {bad.name}");
+    assert(bad.data.x == null, "nested x should be null on mismatched shape");
+}
+
+fn main() { test(); }
+--- run 0
+=== errors_accessor_path_on_failure
+struct Score { value: integer? }
+fn test() {
+    bad = Score.parse(`not_json`);
+    err = bad#errors;
+    assert(bad.value == null, "value should be null on bad parse");
+    assert(len(err) > 0, "expected #errors entries for bad input");
+}
+
+fn main() { test(); }
+--- run 0
+=== json_quoted_field_names_in_cast
+struct Item { name: text, value: integer }
+fn test() {
+    jt = `{{"name": "hello", "value": 42}}` as Item;
+    assert(jt.name == "hello", "name={jt.name}");
+    assert(jt.value == 42, "value={jt.value}");
+}
+
+fn main() { test(); }
+--- run 0
+=== json_vector_of_structs_cast
+struct Item { name: text, value: integer }
+fn test() {
+    items = `[ {{"name": "a", "value": 1}}, {{"name": "b", "value": 2}} ]` as vector<Item>;
+    assert(len(items) == 2, "len={len(items)}");
+    assert(items[0].name == "a");
+    assert(items[1].value == 2);
+}
+
+fn main() { test(); }
+--- run 0
+=== l6_constraint_auto_message
+struct Pos {
+    x: integer assert($.x >= 0)
+}
+fn test() {
+    p = Pos { x: 5 };
+    p.x = -1;
+}
+
+fn main() { test(); }
+--- run 1
+error: assertion failed: field constraint failed on Pos.x
+  --> l6_constraint_auto_message.loft:6:1
+  |
+6 |     p.x = -1;
+  | ^
+  in fn test() ← called from
+        fn main()
+=== l6_constraint_valid_construction
+struct Score {
+    value: integer assert($.value >= 0, "value must be >= 0"),
+    max: integer assert($.max >= $.value, "max must be >= value")
+}
+fn test() {
+    s = Score { value: 5, max: 10 };
+    assert(s.value == 5);
+    assert(s.max == 10);
+    s.value = 8;
+    assert(s.value == 8);
+}
+
+fn main() { test(); }
+--- run 0
+=== l6_constraint_violation_on_assign
+struct Score {
+    value: integer assert($.value >= 0, "value must be >= 0")
+}
+fn test() {
+    s = Score { value: 5 };
+    s.value = -1;
+}
+
+fn main() { test(); }
+--- run 1
+error: assertion failed: value must be >= 0
+  --> l6_constraint_violation_on_assign.loft:6:1
+  |
+6 |     s.value = -1;
+  | ^
+  in fn test() ← called from
+        fn main()
+=== l6_cross_field_constraint_violation
+struct Range {
+    lo: integer assert($.lo <= $.hi, "lo must be <= hi"),
+    hi: integer
+}
+fn test() {
+    r = Range { lo: 20, hi: 10 };
+}
+
+fn main() { test(); }
+--- run 1
+Warning[never-read]: Variable r is never read at l6_cross_field_constraint_violation.loft:6:8
+error: assertion failed: lo must be <= hi
+  --> l6_cross_field_constraint_violation.loft:6:1
+  |
+6 |     r = Range { lo: 20, hi: 10 };
+  | ^
+  in fn test() ← called from
+        fn main()
+=== l6_json_quoted_field_names
+struct Point { x: integer, y: integer }
+fn test() {
+    p = Point { "x": 3, "y": 4 };
+    assert(p.x == 3, "x={p.x}");
+    assert(p.y == 4, "y={p.y}");
+}
+
+fn main() { test(); }
+--- run 0
+=== l6_validate_vector_of_structs
+struct Item {
+    name: text,
+    qty: integer assert($.qty > 0, "qty must be > 0 for '{$.name}'")
+}
+fn test() {
+    items = [
+        Item { name: "apple", qty: 3 },
+        Item { name: "banana", qty: 5 }
+    ];
+    total = 0;
+    for it in items {
+        total += it.qty;
+    }
+    assert(total == 8, "total={total}");
+}
+
+fn main() { test(); }
+--- run 0
+=== l6_vector_literal_as_json_array
+fn test() {
+    v = [12, 34, 56];
+    assert(len(v) == 3, "len={len(v)}");
+    assert(v[0] == 12);
+    assert(v[1] == 34);
+    assert(v[2] == 56);
+}
+
+fn main() { test(); }
+--- run 0
+=== o7_format_string_with_capacity
+struct S { name: text, count: integer }
+
+pub fn test() {
+    test_value = {s = S { name: "Alice", count: 3 }; "hello {s.name}, count {s.count}"};
+    assert(
+        test_value == "hello Alice, count 3",
+        "Test failed {test_value} != \"hello Alice, count 3\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== o7_format_string_with_capacity.2
+struct S2 { v: integer }
+
+pub fn test() {
+    test_value = {s = S2 { v: 7 }; "{s.v}"};
+    assert(
+        test_value == "7",
+        "Test failed {test_value} != \"7\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b1_unit_variant_match_from_binding
+pub enum Palette { Null, Shade { v: integer } }
+fn run() -> integer {
+    p = Shade { v: 7 };
+    match p {
+        Null => -1,
+        Shade { v } => v
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b2_qualified_unit_variant_mixed_enum
+pub enum Sig { Off, Idle, On { level: integer } }
+fn run() -> text {
+    s = Sig.Idle;
+    match s {
+        Off => "off",
+        Idle => "idle",
+        On { level } => "on"
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "idle",
+        "Test failed {test_value} != \"idle\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b2_unit_variant_literal_construction
+pub enum Sig { Off, Idle, On { level: integer } }
+fn run() -> text {
+    s = Sig.Idle;
+    match s {
+        Off => "off",
+        Idle => "idle",
+        On { level } => "on"
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "idle",
+        "Test failed {test_value} != \"idle\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b3_float_not_null_direct_return
+pub enum JV { A { v: float } }
+fn mk() -> JV { A { v: 42.5 } }
+fn run() -> float {
+    x = mk();
+    match x {
+        A { v } => v
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42.5,
+        "Test failed {test_value} != 42.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b3_float_via_intermediate
+pub enum JV { A { v: float } }
+fn mk() -> JV {
+    n = A { v: 42.5 };
+    n
+}
+fn run() -> float {
+    x = mk();
+    match x {
+        A { v } => v
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42.5,
+        "Test failed {test_value} != 42.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b3_int_via_intermediate
+pub enum JV { A { v: integer } }
+fn mk() -> JV {
+    n = A { v: 42 };
+    n
+}
+fn run() -> integer {
+    x = mk();
+    match x {
+        A { v } => v
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b3_single_variant_return
+pub enum JV { A { v: integer } }
+fn mk() -> JV { A { v: 42 } }
+fn run() -> integer {
+    x = mk();
+    match x {
+        A { v } => v
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b4_mixed_variant_direct_return
+pub enum JV { JA { v: boolean }, JB { v: integer }, JC { v: text } }
+fn mk() -> JV { JB { v: 42 } }
+fn run() -> integer {
+    x = mk();
+    match x {
+        JA { v } => if v { 1 } else { 0 },
+        JB { v } => v,
+        JC { v } => v.len()
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b5_for_loop_over_enum_variant_vector
+pub enum Tree { Leaf { v: integer }, Node { kids: vector<Tree> } }
+fn run() -> integer {
+    root = Node { kids: [Leaf { v: 3 }, Leaf { v: 4 }, Leaf { v: 5 }] };
+    sum = 0;
+    match root {
+        Leaf { v } => sum += v,
+        Node { kids } => {
+            for k in kids {
+                match k {
+                    Leaf { v } => sum += v,
+                    Node { kids } => sum += kids.len()
+                }
+            }
+        }
+    }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 12,
+        "Test failed {test_value} != 12"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b5_not_taken_arm_with_vector_binding_ok
+struct Item { v: integer }
+pub enum Wrap { Empty, Full { items: vector<Item> } }
+fn run() -> integer {
+    w = Wrap.Empty;
+    match w {
+        Empty => 42,
+        Full { items } => items.len()
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b5_recursive_struct_enum
+pub enum Tree { Leaf { v: integer }, Node { kids: vector<Tree> } }
+fn count(t: const Tree) -> integer {
+    match t {
+        Leaf { v } => v,
+        Node { kids } => {
+            c = 0;
+            for k in kids { c += count(k); }
+            c
+        }
+    }
+}
+fn run() -> integer {
+    root = Node { kids: [Leaf { v: 3 }, Leaf { v: 4 }] };
+    count(root)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b5_recursive_struct_enum_construction
+pub enum Tree { Leaf { v: integer }, Node { kids: vector<Tree> } }
+fn run() -> integer {
+    root = Node { kids: [Leaf { v: 3 }, Leaf { v: 4 }] };
+    match root {
+        Leaf { v } => v,
+        Node { kids } => kids.len()
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_b6_match_arm_text_unify_plain_struct
+struct Pair { a: text, b: integer }
+fn extract(p: const Pair) -> text {
+    match p.b {
+        0 => p.a,
+        _ => "other"
+    }
+}
+fn run() -> text {
+    extract(Pair { a: "hello", b: 0 })
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "hello",
+        "Test failed {test_value} != \"hello\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_chained_access_on_nested_object
+fn run_pca() -> text {
+    v_pca = json_parse(`{{"users":[{{"name":"Alice"}}]}}`);
+    v_pca.field("users").item(0).field("name").as_text()
+}
+
+pub fn test() {
+    test_value = {run_pca()};
+    assert(
+        test_value == "Alice",
+        "Test failed {test_value} != \"Alice\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_extractor_as_text
+fn run() -> text {
+    v = json_parse("\"abc\"");
+    out = "";
+    out += v.as_text();
+    out
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "abc",
+        "Test failed {test_value} != \"abc\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_extractor_as_text_wrong_kind_returns_null
+fn run() -> text {
+    v = json_parse("42");
+    t = v.as_text();
+    if t == null { "is-null" } else { "not-null" }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "is-null",
+        "Test failed {test_value} != \"is-null\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_malformed_returns_jnull
+fn run() -> boolean {
+    v = json_parse("xyz");
+    match v {
+        JNull => true,
+        _ => false
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_match_guard_on_struct_enum
+pub enum Sig { Off, On { level: integer } }
+fn describe(s: const Sig) -> text {
+    match s {
+        Off => "off",
+        On { level } if level > 50 => "hi",
+        On { level } => "lo"
+    }
+}
+fn run() -> text {
+    r = "";
+    r += describe(On { level: 80 });
+    r += ",";
+    r += describe(On { level: 10 });
+    r
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "hi,lo",
+        "Test failed {test_value} != \"hi,lo\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_missing_chain_returns_jnull
+fn run() -> boolean {
+    v = json_parse("42");
+    result = v.field("missing").item(5).field("b");
+    match result {
+        JNull => true,
+        _ => false
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_nested_struct_enum
+pub enum Inner { Leaf { v: integer } }
+pub enum Outer { Wrap { inner: Inner }, Plain }
+fn run() -> integer {
+    o = Wrap { inner: Leaf { v: 42 } };
+    match o {
+        Plain => -1,
+        Wrap { inner } => {
+            match inner {
+                Leaf { v } => v
+            }
+        }
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_or_pattern_mixed_struct_enum
+pub enum Sig { Off, Idle, On { level: integer } }
+fn classify(s: const Sig) -> text {
+    match s {
+        Off | Idle => "inactive",
+        On { level } => "active"
+    }
+}
+fn run() -> text {
+    classify(On { level: 80 })
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "active",
+        "Test failed {test_value} != \"active\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_array_item_access
+fn run() -> integer {
+    v = json_parse("[10, 20, 30]");
+    v.item(1).as_long()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 20,
+        "Test failed {test_value} != 20"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_object_field_access
+fn run() -> text {
+    v = json_parse("{{\"name\":\"Alice\",\"age\":30}}");
+    v.field("name").as_text()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "Alice",
+        "Test failed {test_value} != \"Alice\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_primitive_null
+fn run() -> boolean {
+    v = json_parse("null");
+    match v {
+        JNull => true,
+        _ => false
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_plain_enum_bare_variant_works
+pub enum Sig { Off, Idle, On }
+fn run() -> text {
+    s = Sig.Idle;
+    match s {
+        Off => "off",
+        Idle => "idle",
+        On => "on"
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "idle",
+        "Test failed {test_value} != \"idle\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_plain_enum_match_inside_for
+pub enum Item { One, Two }
+fn run() -> text {
+    v: vector<Item> = [One, Two];
+    r = "";
+    for x in v {
+        match x {
+            One => { r += "1"; },
+            Two => { r += "2"; }
+        }
+    }
+    r
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "12",
+        "Test failed {test_value} != \"12\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_enum_as_parameter_ok
+pub enum JV { A { v: integer }, B { x: integer } }
+fn show(j: const JV) -> integer {
+    match j {
+        A { v } => v,
+        B { x } => x
+    }
+}
+fn run() -> integer {
+    n = A { v: 42 };
+    show(n)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_enum_as_struct_field
+pub enum Inner { A { v: integer }, B { v: text } }
+pub struct Holder { inner: Inner, count: integer }
+fn run() -> text {
+    h = Holder { inner: A { v: 7 }, count: 1 };
+    match h.inner {
+        A { v } => "A-{v}-{h.count}",
+        B { v } => "B-{v}-{h.count}"
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "A-7-1",
+        "Test failed {test_value} != \"A-7-1\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_enum_explicit_return_of_local
+pub enum JV { A { v: integer } }
+fn mk() -> JV {
+    n = A { v: 42 };
+    return n;
+}
+fn run() -> integer {
+    x = mk();
+    match x {
+        A { v } => v
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_enum_extractors_spec
+pub enum Jv { Jstr { v: text }, Jnum { v: float } }
+pub fn jv_as_text(self: Jv) -> text {
+    jvat_out = "";
+    match self {
+        Jstr { v } => { jvat_out = v; },
+        _ => {}
+    }
+    jvat_out
+}
+fn make_jstr() -> Jv { Jstr { v: "hello" } }
+fn run() -> text {
+    jvs_t = make_jstr();
+    jvs_t.jv_as_text()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "hello",
+        "Test failed {test_value} != \"hello\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_enum_in_hash_value
+pub enum Val { IntV { v: integer }, StrV { v: text } }
+pub struct Entry { name: text, value: Val }
+pub struct Holder { h: hash<Entry[name]> }
+fn run() -> text {
+    m = Holder { h: [Entry { name: "a", value: IntV { v: 7 } }] };
+    e = m.h["a"];
+    if e == null { return "miss"; }
+    match e.value {
+        IntV { v } => "int-{v}",
+        StrV { v } => "str-{v}"
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "int-7",
+        "Test failed {test_value} != \"int-7\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_enum_literal_then_match_same_scope
+pub enum JV { A { v: integer }, B { x: integer } }
+fn run() -> integer {
+    n = A { v: 7 };
+    match n {
+        A { v } => v,
+        B { x } => x
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_enum_match_inside_for
+pub enum Item { Empty, Filled { qty: integer } }
+fn run() -> integer {
+    v = [Filled { qty: 3 }, Filled { qty: 7 }];
+    sum = 0;
+    for x in v {
+        match x {
+            Empty => {},
+            Filled { qty } => { sum += qty; }
+        }
+    }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 10,
+        "Test failed {test_value} != 10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_enum_match_via_index_works
+pub enum Item { Empty, Filled { qty: integer } }
+fn run() -> integer {
+    v = [Filled { qty: 3 }, Filled { qty: 7 }];
+    x = v[0];
+    match x {
+        Empty => 0,
+        Filled { qty } => qty
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_enum_multi_call_flow
+pub enum V { A { v: integer }, B { v: text } }
+fn double_a(x: const V) -> V {
+    match x {
+        A { v } => A { v: v * 2 },
+        B { v } => B { v: v }
+    }
+}
+fn describe(x: const V) -> text {
+    match x {
+        A { v } => "a-{v}",
+        B { v } => "b-{v}"
+    }
+}
+fn run() -> text {
+    a = A { v: 5 };
+    d = double_a(a);
+    describe(d)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "a-10",
+        "Test failed {test_value} != \"a-10\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_enum_reassign_explicit_return
+pub enum JV { A { v: integer } }
+fn mk() -> JV {
+    n = A { v: 1 };
+    n = A { v: 42 };
+    return n;
+}
+fn run() -> integer {
+    x = mk();
+    match x {
+        A { v } => v
+    }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+Warning[dead-assignment]: Dead assignment — 'n' is overwritten before being read at p54_struct_enum_reassign_explicit_return.loft:3:20
+=== p54_struct_enum_vector_accumulate
+pub enum Op { Add { v: integer }, Sub { v: integer } }
+fn run() -> integer {
+    ops = [Add { v: 5 }, Sub { v: 3 }, Add { v: 2 }];
+    sum = 0;
+    for op in ops {
+        match op {
+            Add { v } => { sum += v; },
+            Sub { v } => { sum -= v; }
+        }
+    }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_accepts_jsonvalue
+struct User { name: text, age: integer }
+fn run() -> text {
+    v = json_parse("{{\"name\":\"Bob\",\"age\":25}}");
+    u = User.parse(v);
+    u.name
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "Bob",
+        "Test failed {test_value} != \"Bob\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_accepts_jsonvalue_integer_field
+struct User { name: text, age: integer }
+fn run_age() -> integer {
+    v = json_parse("{{\"name\":\"Bob\",\"age\":25}}");
+    u = User.parse(v);
+    u.age
+}
+
+pub fn test() {
+    test_value = {run_age()};
+    assert(
+        test_value == 25,
+        "Test failed {test_value} != 25"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_accepts_nested_struct_field
+struct Inner { x_coord: integer }
+struct Outer { label: text, data: Inner }
+fn run_nested() -> integer {
+    v = json_parse("{{\"label\":\"ok\",\"data\":{{\"x_coord\":99}}}}");
+    o = Outer.parse(v);
+    o.data.x_coord
+}
+
+pub fn test() {
+    test_value = {run_nested()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_accepts_vector_long_field_len
+struct Data { items: vector<integer> }
+fn run() -> integer {
+    v = json_parse("{{\"items\":[10,20,30]}}");
+    d = Data.parse(v);
+    len(d.items)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_captures_jsonvalue_field_verbatim
+struct WithPayload { name: text, info: JsonValue }
+fn run_payload_kind() -> text {
+    v = json_parse("{{\"name\":\"demo\",\"info\":[1,2,3]}}");
+    p = WithPayload.parse(v);
+    p.info.kind()
+}
+
+pub fn test() {
+    test_value = {run_payload_kind()};
+    assert(
+        test_value == "JArray",
+        "Test failed {test_value} != \"JArray\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_nested_populates_outer_text_too
+struct Inner { x_coord: integer }
+struct Outer { label: text, data: Inner }
+fn run_label() -> text {
+    v = json_parse("{{\"label\":\"ok\",\"data\":{{\"x_coord\":99}}}}");
+    o = Outer.parse(v);
+    o.label
+}
+
+pub fn test() {
+    test_value = {run_label()};
+    assert(
+        test_value == "ok",
+        "Test failed {test_value} != \"ok\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_boolean_field
+struct D { bs: vector<boolean> }
+fn run_bool() -> boolean {
+    v = json_parse("{{\"bs\":[true,false,true]}}");
+    d = D.parse(v);
+    d.bs[1]
+}
+
+pub fn test() {
+    test_value = {run_bool()};
+    assert(
+        test_value == false,
+        "Test failed {test_value} != false"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_float_field
+struct D { fs: vector<float> }
+fn run_float() -> float {
+    v = json_parse("{{\"fs\":[1.5,2.5]}}");
+    d = D.parse(v);
+    d.fs[0]
+}
+
+pub fn test() {
+    test_value = {run_float()};
+    assert(
+        test_value == 1.5,
+        "Test failed {test_value} != 1.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_integer_field
+struct D { ns: vector<integer> }
+fn run_int() -> integer {
+    v = json_parse("{{\"ns\":[100,200,300]}}");
+    d = D.parse(v);
+    total = 0;
+    for x in d.ns { total += x; }
+    total
+}
+
+pub fn test() {
+    test_value = {run_int()};
+    assert(
+        test_value == 600,
+        "Test failed {test_value} != 600"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_long_empty_array
+struct Data { items: vector<integer> }
+fn run_empty() -> integer {
+    v = json_parse("{{\"items\":[]}}");
+    d = Data.parse(v);
+    len(d.items)
+}
+
+pub fn test() {
+    test_value = {run_empty()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_long_first_element
+struct Data { items: vector<integer> }
+fn run_first() -> integer {
+    v = json_parse("{{\"items\":[10,20,30]}}");
+    d = Data.parse(v);
+    d.items[0]
+}
+
+pub fn test() {
+    test_value = {run_first()};
+    assert(
+        test_value == 10,
+        "Test failed {test_value} != 10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_long_iterates_correctly
+struct Data { items: vector<integer> }
+fn run_sum() -> integer {
+    v = json_parse("{{\"items\":[10,20,30]}}");
+    d = Data.parse(v);
+    total = 0;
+    for x in d.items { total += x; }
+    total
+}
+
+pub fn test() {
+    test_value = {run_sum()};
+    assert(
+        test_value == 60,
+        "Test failed {test_value} != 60"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_of_struct_count
+struct User { name: text, age: integer }
+struct Inbox { users: vector<User> }
+fn run() -> integer {
+    v = json_parse("{{\"users\":[{{\"name\":\"Alice\",\"age\":30}},{{\"name\":\"Bob\",\"age\":25}}]}}");
+    inbox = Inbox.parse(v);
+    len(inbox.users)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_of_struct_empty_array
+struct User { name: text, age: integer }
+struct Inbox { users: vector<User> }
+fn run() -> integer {
+    v = json_parse("{{\"users\":[]}}");
+    inbox = Inbox.parse(v);
+    len(inbox.users)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_of_struct_first_text_field
+struct User { name: text, age: integer }
+struct Inbox { users: vector<User> }
+fn run() -> text {
+    v = json_parse("{{\"users\":[{{\"name\":\"Alice\",\"age\":30}},{{\"name\":\"Bob\",\"age\":25}}]}}");
+    inbox = Inbox.parse(v);
+    inbox.users[0].name
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "Alice",
+        "Test failed {test_value} != \"Alice\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_of_struct_iterates
+struct Score { val: integer }
+struct Bag { scores: vector<Score> }
+fn run() -> integer {
+    v = json_parse("{{\"scores\":[{{\"val\":10}},{{\"val\":20}},{{\"val\":30}}]}}");
+    b = Bag.parse(v);
+    total = 0;
+    for s in b.scores { total += s.val; }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 60,
+        "Test failed {test_value} != 60"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_of_struct_missing_field_is_null
+struct User { name: text, age: integer }
+struct Inbox { users: vector<User> }
+fn run() -> integer {
+    v = json_parse("{{\"users\":[{{\"name\":\"Alice\"}}]}}");
+    inbox = Inbox.parse(v);
+    inbox.users[0].age
+}
+
+pub fn test() {
+    _ = run();
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_of_struct_second_integer_field
+struct User { name: text, age: integer }
+struct Inbox { users: vector<User> }
+fn run() -> integer {
+    v = json_parse("{{\"users\":[{{\"name\":\"Alice\",\"age\":30}},{{\"name\":\"Bob\",\"age\":25}}]}}");
+    inbox = Inbox.parse(v);
+    inbox.users[1].age
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 25,
+        "Test failed {test_value} != 25"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_struct_parse_vector_text_field
+struct D { ts: vector<text> }
+fn run_text() -> text {
+    v = json_parse("{{\"ts\":[\"hello\",\"world\"]}}");
+    d = D.parse(v);
+    d.ts[0]
+}
+
+pub fn test() {
+    test_value = {run_text()};
+    assert(
+        test_value == "hello",
+        "Test failed {test_value} != \"hello\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_tagged_struct_extractors_work_today
+struct Tagged { kind: integer, text_val: text, num_val: float }
+pub fn as_text(self: const Tagged) -> text {
+    at_out = "";
+    match self.kind {
+        1 => { at_out = self.text_val; },
+        _ => {}
+    }
+    at_out
+}
+pub fn as_number(self: const Tagged) -> float {
+    match self.kind {
+        2 => self.num_val,
+        _ => 0.0
+    }
+}
+fn run() -> text {
+    r = "";
+    t = Tagged { kind: 1, text_val: "hello", num_val: 0.0 };
+    r += t.as_text();
+    r += "|";
+    n = Tagged { kind: 2, text_val: "", num_val: 3.14 };
+    nt = n.as_text();
+    r += "miss[{nt}]";
+    r
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "hello|miss[]",
+        "Test failed {test_value} != \"hello|miss[]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q1_schema_side_boolean_field_receiving_string
+struct Flag { active: boolean }
+fn run() -> boolean {
+    v = json_parse("{{\"active\":\"yes\"}}");
+    f = Flag.parse(v);
+    if f == f {}
+    err = json_errors();
+    err.contains("Flag.active") && err.contains("expected JBool") && err.contains("got JString")
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q1_schema_side_clean_parse_no_diagnostic
+struct User { name: text, age: integer }
+fn run() -> integer {
+    v = json_parse("{{\"name\":\"Alice\",\"age\":30}}");
+    u = User.parse(v);
+    if u == u {}
+    json_errors().len()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q1_schema_side_missing_field_silent
+struct User { name: text, age: integer }
+fn run() -> integer {
+    v = json_parse("{{\"name\":\"Alice\"}}");
+    u = User.parse(v);
+    if u == u {}
+    json_errors().len()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q1_schema_side_text_field_receiving_number
+struct User { name: text }
+fn run() -> boolean {
+    v = json_parse("{{\"name\":42}}");
+    u = User.parse(v);
+    if u == u {}
+    err = json_errors();
+    err.contains("User.name") && err.contains("expected JString") && err.contains("got JInteger")
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q1_schema_side_type_mismatch_pushes_diagnostic
+struct User { name: text, age: integer }
+fn run() -> boolean {
+    v = json_parse("{{\"name\":\"Alice\",\"age\":\"thirty\"}}");
+    u = User.parse(v);
+    if u == u {}
+    err = json_errors();
+    err.contains("User.age") && err.contains("expected JNumber") && err.contains("got JString")
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q1_schema_side_vector_element_type_mismatch_pushes_diagnostic
+struct User { name: text, age: integer }
+struct Inbox { users: vector<User> }
+fn run() -> boolean {
+    v = json_parse("{{\"users\":[{{\"name\":\"Alice\",\"age\":30}},{{\"name\":\"Bob\",\"age\":\"twenty\"}}]}}");
+    inbox = Inbox.parse(v);
+    if inbox == inbox {}
+    err = json_errors();
+    err.contains("User.age") && err.contains("expected JNumber") && err.contains("got JString")
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== type_parse_from_variable
+struct Point { x: integer, y: integer }
+fn test() {
+    input = `{{"x": 10, "y": 20}}`;
+    p = Point.parse(input);
+    assert(p.x == 10);
+    assert(p.y == 20);
+}
+
+fn main() { test(); }
+--- run 0
+=== type_parse_json
+struct Score { value: integer, name: text }
+fn test() {
+    s = Score.parse(`{{"value": 42, "name": "test"}}`);
+    assert(s.value == 42, "value={s.value}");
+    assert(s.name == "test", "name={s.name}");
+}
+
+fn main() { test(); }
+--- run 0
+=== type_parse_loft_native
+struct Score { value: integer, name: text }
+fn test() {
+    s = Score.parse(`{{"value": 7, "name": "hello"}}`);
+    assert(s.value == 7);
+    assert(s.name == "hello");
+}
+
+fn main() { test(); }
+--- run 0
+=== type_parse_with_constraint_valid
+struct Score {
+    value: integer assert($.value >= 0, "value must be >= 0")
+}
+fn test() {
+    s = Score.parse(`{{"value": 5}}`);
+    assert(s.value == 5);
+}
+
+fn main() { test(); }
+--- run 0
+=== type_parse_with_constraint_violation
+struct Score {
+    value: integer assert($.value >= 0, "value must be >= 0")
+}
+fn test() {
+    s = Score { "value": -1 };
+}
+
+fn main() { test(); }
+--- run 1
+Warning[never-read]: Variable s is never read at type_parse_with_constraint_violation.loft:5:8
+error: assertion failed: value must be >= 0
+  --> type_parse_with_constraint_violation.loft:5:1
+  |
+5 |     s = Score { "value": -1 };
+  | ^
+  in fn test() ← called from
+        fn main()

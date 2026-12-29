@@ -51,6 +51,7 @@ use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_vector;
 use el_ex_substitute;
+use el_ex_slot;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -213,7 +214,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       tat = ir::NdVar { n: elm };
       steps: vector<ir::Node> = [];
       if el_ex_into::literal_of(e, it, pay) {
-        nb = el_ex_into::nullable_some_literal(e, vars, tsyn, it);
+        nb = el_ex_slot::nullable_some_literal(e, vars, tsyn, it);
         if nb == null {
           return null;
         }
@@ -226,7 +227,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
           steps = [];
         } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
           if !e.first_pass {
-            steps = el_ex_into::nullable_slot_write(e, vars, tsyn, tat, tx.code, fresh: true);
+            steps = el_ex_slot::nullable_slot_write(e, vars, tsyn, tat, tx.code, fresh: true);
           }
         } else {
           if !el_types::is_unknown(tx.tp) {
@@ -779,6 +780,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   waiting = "";
   bound_by: vector<text> = [];
   conflicted = false;
+  e.lit_clashed = false;
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
@@ -798,6 +800,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
               bound_by += [fname];
             } else {
               conflicted = true;
+              e.lit_clashed = true;
             }
           } else {
             waiting = fname;
@@ -1086,7 +1089,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
         // At the literal's name, as Rust reports it.
         el::diag_error(e, lit_at, unbound_literal_note(e, d));
       }
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
     } else if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
       if !e.first_pass {
         shown_nm = if member != "" { "{name}::{member}" } else { name };
@@ -1098,6 +1101,8 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
         }
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    } else if e.lit_clashed && !e.first_pass {
+      return ex(ir::NdNull, ir::TyNever);
     } else {
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });
@@ -1851,7 +1856,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, m) {
       nsyn = el_types::struct_enum_def(ta_tp);
       nslot = el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, nsyn).known_type }]);
-      ops += el_ex_into::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!, fresh: true);
+      ops += el_ex_slot::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!, fresh: true);
       continue;
     }
     is_ptr_mt = mt is TyReference && (el_types::is_pointer(mt) || el_types::is_pointer(ta_tp));
@@ -2281,7 +2286,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         // (A tagged `S?` member: the payload viewed through its tag, `read_through_tag`.)
         if !e.first_pass {
           btk = ir::NdInt { n: el::def(e, el_types::struct_enum_def(bt)).known_type };
-          btr = el_ex_into::read_through_tag(e, vars, ex(el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, btk]), bt));
+          btr = el_ex_slot::read_through_tag(e, vars, ex(el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, btk]), bt));
           if btr == null {
             return ex(ir::NdNull, ir::TyVoid);
           }

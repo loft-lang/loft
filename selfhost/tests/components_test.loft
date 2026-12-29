@@ -83,3 +83,25 @@ fn test_a_program_that_calls_a_missing_component_does_not_start() {
   all: process::Command = "rm -rf {process::path(d)}";
   _ = all.run();
 }
+
+// A system library the component needs and the machine has not is named, with what to do; one spelled for
+// another system is not asked for, and one after it still is.
+fn test_a_system_library_a_component_needs_is_asked_for_first() {
+  if !exists("/bin/sh") { return; }
+  d = "{temp_dir() ?? "."}/loft-component-{now()}-{ticks()}";
+  made(d);
+  u: process::Command = "uname -s";
+  mac = u.run().stdout.trim() == "Darwin";
+  own = if mac { "libloftnowhere.dylib" } else { "libloftnowhere.so.1" };
+  other = if mac { "libloftelse.so.1" } else { "libloftelse.dylib" };
+  for libs in ["{own}", "{other}, {own}", "{other}"] {
+    _ = file("{d}/lib/asks/loft.toml").write("[package]\nname = \"asks\"\nversion = \"0.1.0\"\n\n[native]\ncomponent = \"net\"\nruntime-libs = \"{libs}\"\n");
+    s = said(command("--interpret", d, "ask", "{d}/none", 1));
+    assert(s.code != 0, "{libs}: {s.code} {s.out}");
+    asked = s.out.contains("needs the system library") && s.out.contains(own) && s.out.contains("install it with your OS package manager");
+    assert(asked == libs.contains(own), "{libs}: {s.out}");
+    assert(!s.out.contains(other), "{libs}: {s.out}");
+  }
+  all: process::Command = "rm -rf {process::path(d)}";
+  _ = all.run();
+}

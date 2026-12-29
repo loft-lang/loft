@@ -8475,14 +8475,21 @@ static unsigned __stdcall loft_timeout_watch(void *arg) {
 
 /* A rename that replaces the file `to` names, as Rust's `fs::rename` — and so the interpreter —
  * does on every host.  POSIX `rename` does; the Windows CRT's refuses an existing target, so
- * there it is `MoveFileExW` with MOVEFILE_REPLACE_EXISTING, its failure told in `errno`.  The
+ * there it is `MoveFileExW` with MOVEFILE_REPLACE_EXISTING, its failure told in `errno`.  That call
+ * refuses a target some handle holds open; `loft_rename_open` replaces it, as Rust's does.  The
  * paths go over in their wide form, as every path does (`loft_wpath`). */
 #if defined(_WIN32)
 #include <wchar.h>
 __declspec(dllimport) int __stdcall MoveFileExW(const wchar_t *from, const wchar_t *to, unsigned long flags);
 __declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t *name, unsigned long len, wchar_t *buf, wchar_t **file);
 __declspec(dllimport) unsigned long __stdcall GetLastError(void);
+struct _SECURITY_ATTRIBUTES;
+__declspec(dllimport) void *__stdcall CreateFileW(const wchar_t *name, unsigned long access, unsigned long share,
+                                                  struct _SECURITY_ATTRIBUTES *security, unsigned long disposition,
+                                                  unsigned long flags, void *templ);
+__declspec(dllimport) int __stdcall CloseHandle(void *handle);
 struct HINSTANCE__;
+__declspec(dllimport) struct HINSTANCE__ *__stdcall GetModuleHandleW(const wchar_t *name);
 __declspec(dllimport) wchar_t *__stdcall GetCommandLineW(void);
 __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(struct HINSTANCE__ *module, wchar_t *name, unsigned long len);
 __declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableW(const wchar_t *name, wchar_t *buf, unsigned long len);
@@ -8657,10 +8664,40 @@ static void loft_win_program(char *buf, size_t len) {
     if (strlen(s) < len) strcpy(buf, s);
     free(s);
 }
+/* `from` renamed over a target that is open: the handles on the old file keep it, and the name is the
+ * new one's (FILE_RENAME_FLAG_POSIX_SEMANTICS).  1 when it is done; an older Windows or a file system
+ * without it answers 0. */
+static int loft_rename_open(const wchar_t *from, const wchar_t *to) {
+    /* FILE_RENAME_INFO, its name behind it. */
+    struct loft_rename_info { unsigned long flags; void *root; unsigned long len; wchar_t name[1]; } *info;
+    /* Asked by name: a declaration of it needs an `enum` that only the system's header has. */
+    int (__stdcall *set)(void *, int, void *, unsigned long) = (int (__stdcall *)(void *, int, void *, unsigned long))
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetFileInformationByHandle");
+    unsigned long full = GetFullPathNameW(to, 0, 0, 0);
+    if (!set || full == 0) return 0;
+    size_t size = sizeof *info + (size_t) full * sizeof(wchar_t);
+    info = (struct loft_rename_info *) calloc(1, size);
+    if (!info) return 0;
+    unsigned long len = GetFullPathNameW(to, full, info->name, 0);
+    int ok = 0;
+    if (len > 0 && len < full) {
+        info->flags = 3ul; /* FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS */
+        info->len = len * (unsigned long) sizeof(wchar_t);
+        /* DELETE, shared with every use, a directory or a link itself too. */
+        void *h = CreateFileW(from, 0x00010000ul, 7ul, 0, 3ul, 0x02200000ul, 0);
+        if (h != (void *) (intptr_t) -1) {
+            ok = set(h, 22 /* FileRenameInfoEx */, info, (unsigned long) size);
+            CloseHandle(h);
+        }
+    }
+    free(info);
+    return ok;
+}
 static int loft_rename(loft_cx *cx, const char *from, const char *to) {
     wchar_t *wf = loft_wpath(from), *wt = loft_wpath(to);
     int ok = MoveFileExW(wf, wt, 1ul /* MOVEFILE_REPLACE_EXISTING */);
     unsigned long e = ok ? 0 : GetLastError();
+    if (e == 5 /* ERROR_ACCESS_DENIED */) ok = loft_rename_open(wf, wt);
     free(wf);
     free(wt);
     if (ok) return 0;
@@ -8900,6 +8937,18 @@ static void loft_seed_keys(loft_cx *cx) {
 }
 
 #if !defined(LOFT_SHIM_UNIT)
+/* A test program's first argument names the test to run, and is no argument of the program: it is taken
+ * out, so that `arguments()` answers what follows it (loft#2905).  Null when none is given. */
+LOFT_STATE int loft_argv_named LOFT_INIT(0);
+static const char *loft_test_named(int *argc, char ***argv) {
+    if (*argc < 2) return 0;
+    const char *name = (*argv)[1];
+    (*argv)[1] = (*argv)[0];
+    ++*argv;
+    --*argc;
+    loft_argv_named = 1;
+    return name;
+}
 static void loft_start(loft_cx *cx, int argc, char **argv) {
 #if defined(_WIN32)
     /* The bytes a program writes are the bytes the other backends write: no `\r\n` for `\n`. */
@@ -8910,6 +8959,8 @@ static void loft_start(loft_cx *cx, int argc, char **argv) {
     loft_argv = argv;
 #if defined(_WIN32)
     if (argv) loft_argv = loft_win_args(&loft_argc);
+    /* Read from the command line, they hold the test's name again. */
+    if (argv && loft_argv_named) loft_test_named(&loft_argc, &loft_argv);
 #endif
     loft_start_us = loft_now_us(cx);
     loft_clock_fakes(cx);

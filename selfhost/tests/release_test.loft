@@ -249,6 +249,16 @@ fn test_an_index_this_loft_does_not_read() {
   // One wrong entry costs that package alone.
   bad = json_parse("{{\"schema_version\":1,\"packages\":{{\"a\":{{\"versions\":{{\"1.0.0\":{{\"url\":\"u\"}}}}}}}}}}");
   same(lil_release::package_of(bad, "a")!.problem, "package `a` version `1.0.0`: missing `sha256`");
+  // It is offered to nobody, and is named; an index with no such package names none.
+  whole = "\"b\":{{\"versions\":{{\"1.0.0\":{{\"url\":\"u\",\"sha256\":\"s\",\"size\":1,\"loft\":\"\",\"published\":\"p\"}}}}}}";
+  lost: vector<text> = [];
+  left = lil_release::readable(json_parse("{{\"schema_version\":1,\"packages\":{{\"a\":{{\"versions\":{{\"1.0.0\":{{\"url\":\"u\"}}}}}},{whole}}}}}"), lost);
+  same(lost.join("|"), "package `a` version `1.0.0`: missing `sha256`");
+  same(left.field("packages").keys().join(","), "b");
+  same(lil_release::index_problem(left), "");
+  clean: vector<text> = [];
+  all = lil_release::readable(json_parse("{{\"schema_version\":1,\"packages\":{{{whole}}}}}"), clean);
+  assert(len(clean) == 0 && all.field("packages").has_field("b"), "nothing is skipped");
 }
 
 #test

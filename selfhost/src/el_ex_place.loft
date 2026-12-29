@@ -66,6 +66,7 @@ use el_ex_substitute;
 use el_ex_place_write;
 use opt_vr_disturb;
 use scope_capture_keep;
+use el_ex_slot;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
@@ -912,7 +913,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     // (Built as the holder's `Some` and copied in: no place hint, so Rust's trace reports no
     // `literal_into_place` for it.)
     if !peeled_bang && el_ex_into::literal_of(e, rhs, pay_sd) {
-      nb = el_ex_into::nullable_some_literal(e, vars, syn, rhs);
+      nb = el_ex_slot::nullable_some_literal(e, vars, syn, rhs);
       if nb == null || e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -922,11 +923,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       gl = group_elem_begin(e, vars, place, p.tp);
       gplace = if gl == null { place } else { ir::NdVar { n: gl!.found } };
       if el_schema::payload_has_home(e, pay_sd) {
-        rx_h = el_ex_into::read_through_tag(e, vars, ex(nb!, ir::TyEnum { n: syn, is_ref: true, dep: [] }));
+        rx_h = el_ex_slot::read_through_tag(e, vars, ex(nb!, ir::TyEnum { n: syn, is_ref: true, dep: [] }));
         if rx_h == null {
           return ex(ir::NdNull, ir::TyVoid);
         }
-        hw = el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, gplace, rx_h!.code), ir::TyVoid, "nullable_elem_convert");
+        hw = el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, gplace, rx_h!.code), ir::TyVoid, "nullable_elem_convert");
         return ex(if gl == null { hw } else { group_elem_end(e, gl!, [hw], true) }, ir::TyVoid);
       }
       kt_n = el::def(e, syn).known_type;
@@ -944,17 +945,17 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       // (A null leaves the group's keyed siblings and joins none: unlinked, not relinked.)
       gn = group_elem_begin(e, vars, place, p.tp);
       if gn != null {
-        return ex(group_elem_end(e, gn!, [el_ex_into::nullable_set_null(e, vars, syn, ir::NdVar { n: gn!.found })], false), ir::TyVoid);
+        return ex(group_elem_end(e, gn!, [el_ex_slot::nullable_set_null(e, vars, syn, ir::NdVar { n: gn!.found })], false), ir::TyVoid);
       }
-      return ex(el_ex_into::nullable_set_null(e, vars, syn, place), ir::TyVoid);
+      return ex(el_ex_slot::nullable_set_null(e, vars, syn, place), ir::TyVoid);
     }
     place = el_ir::unspan(record_place_turn(e, vars, place, x));
     if struct_ref(e, el_types::peel_link(x.tp)) == pay_sd {
       gx = group_elem_begin(e, vars, place, p.tp);
       if gx != null {
-        return ex(group_elem_end(e, gx!, [el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: gx!.found }, x.code), ir::TyVoid, "nullable_elem_convert")], true), ir::TyVoid);
+        return ex(group_elem_end(e, gx!, [el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, ir::NdVar { n: gx!.found }, x.code), ir::TyVoid, "nullable_elem_convert")], true), ir::TyVoid);
       }
-      return ex(el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
+      return ex(el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
     }
     if el_types::struct_enum_def(el_types::base(x.tp)) == syn {
       if e.first_pass {
@@ -1192,7 +1193,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // A DENSE record place is no slot of `S?`: a tagged value stored there is the pointer, as a
   // local's is (`@FR-L-Null-Which`), and the store below reports it (`@FR-N-Store`, @C163).
   if op == "=" {
-    x = el_ex_into::dense_read(e, vars, x, el_types::base(pt));
+    x = el_ex_slot::dense_read(e, vars, x, el_types::base(pt));
   }
   // `@FR-Col-Insert` (`@FR-B-Ref-Read`) — collection `+=` routes in `el_ex_append`.
   if op == "+=" {
@@ -1203,7 +1204,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   }
   // `place! op= e` (`@FR-E-Asgn-Discharge`) at a tagged slot: the record in it is the place.
   if op != "=" && vars.present_place == target_in && el_ex_base::is_nullable_wrapper(e, pt) {
-    held = el_ex_into::read_through_tag(e, vars, ex(el_ir::unspan(p.code), el_types::base(pt)));
+    held = el_ex_slot::read_through_tag(e, vars, ex(el_ir::unspan(p.code), el_types::base(pt)));
     if held != null {
       p.code = held!.code;
       pt = el_types::base(held!.tp);
@@ -1574,7 +1575,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
           pcure = el_convert::null_cure(e, vars, x.code, "the assignment target", el_convert::source_type_name(e, pin), false);
           _ = el_convert::nstore_unwrap_report(e, pin, el_types::base(pt), "the assignment target", e.at, past: vars.past, cure_for: pcure);
         },
-        TyNull => { _ = el_convert::nstore_null_report(e, el_types::base(pt), "the assignment target", e.at); },
+        // (A `reference<T>` field names a record or none: taking the name away is no lost value.)
+        TyNull => if !el_types::is_pointer(pt) { _ = el_convert::nstore_null_report(e, el_types::base(pt), "the assignment target", e.at); },
         _ => {}
       }
     }
@@ -4583,7 +4585,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // A declared local copies a whole record or vector local as an inferred one does.
   if is_nullable_wrapper(e, x.tp) && !el_ex_bind::is_link(e, rhs!) {
     dkept_deps = el_types::deps(x.tp);
-    drx = el_ex_into::read_through_tag(e, vars, x);
+    drx = el_ex_slot::read_through_tag(e, vars, x);
     if drx == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -4639,6 +4641,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   given_b = el_types::base(x.tp);
   if !e.first_pass && scalar_to && (el_convert::plain_enum(given_b) || (el_convert::plain_scalar(given_b) && !el_types::is_same(given_b, el_types::base(declared!)))) && !el_types::is_equal(e, el_types::without_deps(given_b), el_types::without_deps(el_types::base(declared!))) {
     dcl = el_convert::source_type_name(e, declared!);
+    if el_convert::foreign_variant(e, declared!, x.tp, e.at) { return ex(ir::NdNull, ir::TyVoid); }
     el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {dcl} to {el_convert::source_type_name(e, x.tp)}; it is declared `{dcl}` — cast the value with `as {dcl}`");
     return ex(ir::NdNull, ir::TyVoid);
   }

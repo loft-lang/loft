@@ -22,6 +22,7 @@ use opt_fill;
 use el_ir;
 use loop_shape;
 use own;
+use cgen_scalar;
 
 // The window held for the vector at `path`, -1 for none.
 pub fn window_at(w: W, path: text) -> integer {
@@ -203,8 +204,8 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
       refuse(w, "OpPreAllocVector without its count and size");
       return none();
     }
-    n = cgen_fn::literal(w, args[1], "count") ?? return none();
-    size = cgen_fn::literal(w, args[2], "element size") ?? return none();
+    n = cgen_scalar::literal(w, args[1], "count") ?? return none();
+    size = cgen_scalar::literal(w, args[2], "element size") ?? return none();
     wn = w.windows[at].name;
     call = "loft_win_prealloc(cx, &{wn}, {w.windows[at].pv}, {n}, {size})";
     has_flag = false;
@@ -239,7 +240,7 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
       PtVector { content } => content,
       _ => -1,
     };
-    ptp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    ptp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     msite = "{cgen_names::original_name(x.b.data.definitions[w.index]!)}:{mw}";
     made = temp(w, "ref");
     line(w, ind, "{made} = (LOFT_PROVED(loft_win_same(cx, {mw}, {mv}, {msize}), {c_string(msite)}), loft_win_slot(cx, &{mw}, {mv}, {msize}));");
@@ -282,7 +283,7 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
   } else if name == "OpPushEnum" {
     bits = as_enum(w, val);
   } else {
-    min = cgen_fn::literal(w, args[1], "byte minimum") ?? return none();
+    min = cgen_scalar::literal(w, args[1], "byte minimum") ?? return none();
     bits = "loft_byte_raw(cx, {min}, {as_int(w, val)})";
   }
   site = "{cgen_names::original_name(x.b.data.definitions[w.index]!)}:{win}";

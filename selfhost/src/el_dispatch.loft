@@ -1826,22 +1826,7 @@ pub fn check_satisfaction(e: el::El, d: integer, b: el_ex_generic::Binding, at: 
       }
     }
   }
-  if first_concrete >= 0 {
-    for ph in ab.vars {
-      atp = ab.types[ph#index] ?? ir::TyVoid;
-      ac = el_ex_substitute::type_def_nr(e, atp);
-      if ac < 0 || el_types::is_type_var_placeholder(e, ac) {
-        continue;
-      }
-      companion_name = if el_types::base(atp) is TyTuple { source_type_name(e, atp) } else { shown_def_name(e, ac) };
-      checked_assoc: vector<text> = [];
-      for aif in el::expand_interface_bounds(e, el::def(e, ph).bounds) {
-        for why in satisfaction_failures(e, aif, ac, atp, ab, checked_assoc) {
-          messages += ["'{shown_def_name(e, first_concrete)}' binds '{el::def(e, ph).name}' to '{companion_name}', which does not satisfy the declared bound '{el::def(e, aif).name}': {why}"];
-        }
-      }
-    }
-  }
+  messages += companion_failures(e, ab, first_concrete);
   for m in messages {
     el::diag_error(e, at, m);
   }
@@ -2184,15 +2169,39 @@ fn conflicting_bound_defaults(e: el::El, bounds: vector<integer>, concrete: inte
   out
 }
 
+// Each associated type a binding gives (`Source.Rows`) is asked the bound its interface declares.
+fn companion_failures(e: el::El, ab: el_ex_generic::Binding, first_concrete: integer) -> vector<text> {
+  messages: vector<text> = [];
+  if first_concrete >= 0 {
+    for ph in ab.vars {
+      atp = ab.types[ph#index] ?? ir::TyVoid;
+      ac = el_ex_substitute::type_def_nr(e, atp);
+      if ac < 0 || el_types::is_type_var_placeholder(e, ac) {
+        continue;
+      }
+      companion_name = if el_types::base(atp) is TyTuple { source_type_name(e, atp) } else { shown_def_name(e, ac) };
+      checked_assoc: vector<text> = [];
+      for aif in el::expand_interface_bounds(e, el::def(e, ph).bounds) {
+        for why in satisfaction_failures(e, aif, ac, atp, ab, checked_assoc) {
+          messages += ["'{shown_def_name(e, first_concrete)}' binds '{el::def(e, ph).name}' to '{companion_name}', which does not satisfy the declared bound '{el::def(e, aif).name}': {why}"];
+        }
+      }
+    }
+  }
+  messages
+}
+
 pub fn check_template_bounds(e: el::El, d: integer, b: el_ex_generic::Binding, at: integer) -> boolean {
   emitted = false;
   ab = associated_bindings(e, d, b);
+  first_concrete = -1;
   for v in b.vars {
     bt = b.types[v#index] ?? ir::TyVoid;
     concrete = el_ex_substitute::type_def_nr(e, bt);
     if concrete < 0 {
       continue;
     }
+    if first_concrete < 0 { first_concrete = concrete; }
     // (`@FR-G-Check`: the caller's own variable is judged as the type it is — by the bounds its
     // header gives it, then by the methods it has.)
     declared = if el_types::is_type_var_placeholder(e, concrete) { var_bounds(e, d, concrete, false) } else { [] };
@@ -2213,6 +2222,10 @@ pub fn check_template_bounds(e: el::El, d: integer, b: el_ex_generic::Binding, a
         emitted = true;
       }
     }
+  }
+  for why in companion_failures(e, ab, first_concrete) {
+    el::diag_error(e, at, why);
+    emitted = true;
   }
   emitted
 }

@@ -48,6 +48,7 @@ use el_keyed_assign;
 use el_ex_link;
 use el_ex_assign_link;
 use el_ex_loop;
+use el_loop_rounds;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_for;
@@ -70,6 +71,7 @@ use el_loop_walk;
 use el_ex_copy;
 use el_ex_deliver;
 use el_expressions;
+use el_ex_slot;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -314,14 +316,14 @@ fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
         shipped = el::is_shipped(e);
         if name == "bound" {
           if shipped {
-            vars.bound_before = [loop_mark_shipped(e, loop_at, bx.code)];
+            vars.bound_before = [el_loop_rounds::loop_mark_shipped(e, loop_at, bx.code)];
           } else {
-            bound_check(e, vars, loop_at, bx.code, body!);
+            el_loop_rounds::bound_check(e, vars, loop_at, bx.code, body!);
           }
         } else if shipped {
-          vars.rounds += [el_vars::LoopRound { body: body!, code: loop_mark_shipped(e, loop_at, bx.code) }];
+          vars.rounds += [el_vars::LoopRound { body: body!, code: el_loop_rounds::loop_mark_shipped(e, loop_at, bx.code) }];
         } else {
-          decreases_check(e, vars, loop_at, bx.code, body!);
+          el_loop_rounds::decreases_check(e, vars, loop_at, bx.code, body!);
         }
       }
     } else {
@@ -351,73 +353,8 @@ pub fn std_def(e: el::El, d: integer) -> boolean {
   d >= 0 && ir::is_stdlib_source(el::def(e, d).position.file)
 }
 
-// `@FR-F-Bound` — `#bound e` is checked (`Parser::loop_bound_check`): `e` is read once, before the
-// loop, into a counter's limit, and every round adds one where the body starts; past the limit
-// the round fails as `assert(false, …)` does at the loop's line.  The self-host has no shipped
-// tier, so it always checks.
-fn bound_check(e: el::El, vars: el_vars::Vars, at: integer, bound: ir::Node, body: integer) {
-  limit = el_vars::create_unique(vars, "bound", ir::TyInteger { spec: i32_spec() });
-  rounds = el_vars::create_unique(vars, "rounds", ir::TyInteger { spec: i32_spec() });
-  vars.bound_before = [el_ir::v_set(limit, bound), el_ir::v_set(rounds, ir::NdInt { n: 0 })];
-  fail = mark_fail(e, at, "this loop ran past its `#bound`");
-  step = el::cl(e, "OpAddInt", [ir::NdVar { n: rounds }, ir::NdInt { n: 1 }]);
-  past = el::cl(e, "OpLtInt", [ir::NdVar { n: limit }, ir::NdVar { n: rounds }]);
-  vars.rounds += [el_vars::LoopRound { body: body, code: el_ir::v_block([el_ir::v_set(rounds, step), el_ir::v_if(past, fail, ir::NdNull)], ir::TyVoid, "round") }];
-}
-
-// `Parser::loop_mark_fail` — a loop marker's failed check: `assert(false, …)` at the loop's line.
-fn mark_fail(e: el::El, at: integer, message: text) -> ir::Node {
-  pos = el::pos_at(e, at);
-  el::cl(e, "n___loop_check", [ir::NdBoolean { b: false }, ir::NdText { s: message }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }])
-}
-
-// `Parser::loop_mark_shipped` — a loop marker's expression in a shipped build: the assertion of
-// `0 <= e`, which the shipped build's assertion strip removes when `e` has no effect and reduces
-// to `e`'s evaluation when it has one.
-fn loop_mark_shipped(e: el::El, at: integer, expr: ir::Node) -> ir::Node {
-  pos = el::pos_at(e, at);
-  test = el::cl(e, "OpLeInt", [ir::NdInt { n: 0 }, expr]);
-  el::cl(e, "n___loop_check", [test, ir::NdText { s: "a loop marker" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }])
-}
-
-// `@FR-F-Decreases` (@C203), `Parser::loop_decreases_check` — `#decreases e` is checked: each round, where
-// the body starts, `e` is read; below 0, or not below its value where the round before started,
-// the round fails as `assert(false, …)` does at the loop's line.  The self-host has no shipped
-// tier, so it always checks.
-fn decreases_check(e: el::El, vars: el_vars::Vars, at: integer, measure: ir::Node, body: integer) {
-  tp = ir::TyInteger { spec: i32_spec() };
-  before_round = el_vars::create_unique(vars, "measure", tp);
-  now = el_vars::create_unique(vars, "measured", tp);
-  started = el_vars::create_unique(vars, "measuring", ir::TyBoolean);
-  vars.bound_before = [el_ir::v_set(before_round, ir::NdInt { n: 0 }), el_ir::v_set(started, ir::NdBoolean { b: false })];
-  below = mark_fail(e, at, "this loop's `#decreases` measure is below zero");
-  stayed = mark_fail(e, at, "this loop's `#decreases` measure did not fall");
-  negative = el::cl(e, "OpLtInt", [ir::NdVar { n: now }, ir::NdInt { n: 0 }]);
-  not_less = el::cl(e, "OpLeInt", [ir::NdVar { n: before_round }, ir::NdVar { n: now }]);
-  checks = [
-    el_ir::v_set(now, measure),
-    el_ir::v_if(negative, below, ir::NdNull),
-    el_ir::v_if(ir::NdVar { n: started }, el_ir::v_if(not_less, stayed, ir::NdNull), ir::NdNull),
-    el_ir::v_set(before_round, ir::NdVar { n: now }),
-    el_ir::v_set(started, ir::NdBoolean { b: true })
-  ];
-  vars.rounds += [el_vars::LoopRound { body: body, code: el_ir::v_block(checks, ir::TyVoid, "round") }];
-}
-
-// The round check waiting for the body `n`, taken; null when no `#bound` loop has that body.
-fn take_round(vars: el_vars::Vars, n: integer) -> ir::Node? {
-  for i in 0..len(vars.rounds) {
-    if vars.rounds[i].body == n {
-      code = vars.rounds[i].code;
-      vars.rounds = vars.rounds[..i] + vars.rounds[i + 1..];
-      return code;
-    }
-  }
-  null
-}
-
 pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, result: ir::TypeT) -> Ex {
-  round = take_round(vars, n);
+  round = el_loop_rounds::take_round(vars, n);
   el_vars::open_block(vars);
   // A loop's variable belongs to the loop's BODY: the `for` header binds it, this block is where.
   if (context == "for" || context == "parallel for") && el_vars::current_loop(vars) >= 0 {
@@ -921,14 +858,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `convert`'s tagged arm (`@FR-L-Null-Tag`, `@FR-L-Null-Which`): a `__nullable<S>` tail of a
   // non-slot return (`-> S?`, `-> S`, `-> &S`) is read through its tag, absence the reference null sentinel.
   if context == "return from block" && len(l) > 0 && is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(t)) {
-    rx = el_ex_into::read_through_tag(e, vars, ex(l[-1] ?? ir::NdNull, t));
+    rx = el_ex_slot::read_through_tag(e, vars, ex(l[-1] ?? ir::NdNull, t));
     if rx == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     l = l[..-1] + [rx!.code];
     t = rx!.tp;
   } else if context == "return from block" && len(l) > 0 && (t is TyOptional) && !(result is TyOptional) && !is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(t)) == el_types::struct_enum_def(result) {
-    esnode = el_ex_into::enum_slot_read(e, l[-1] ?? ir::NdNull, t, vars);
+    esnode = el_ex_slot::enum_slot_read(e, l[-1] ?? ir::NdNull, t, vars);
     l = l[..-1] + [esnode];
   }
   converted = false;
@@ -1782,6 +1719,35 @@ fn value_is_foreign(e: el::El, vars: el_vars::Vars, n: ir::Node, scope: vector<i
   }
 }
 
+// Does a `return` inside `n` hand out foreign data?
+fn returns_foreign(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  hit = match n { NdReturn { inner } => value_is_foreign(e, vars, inner, [], []), _ => false };
+  if hit {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if returns_foreign(e, vars, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-Const-Foreign` — a function whose result is foreign data says so: `-> const T`.  Declared
+// `-> T` it would hand the caller read-only data as a writable value.  Asked of the body's last
+// value and of every `return`.
+pub fn refuse_unmarked_foreign_return(e: el::El, vars: el_vars::Vars, code: ir::Node, at: integer) {
+  d = el::def(e, e.context);
+  if e.first_pass || d.returned_const || d.returned_ref {
+    return;
+  }
+  tail = match el_ir::unspan(code) { NdBlock => value_is_foreign(e, vars, code, [], []), _ => false };
+  if tail || returns_foreign(e, vars, code) {
+    tp = el_diag::diag_type_name(e, d.returned[0] ?? ir::TyVoid);
+    el::diag_error(e, at, "'{el_diag::diag_fn_short_name(d.name)}' returns read-only data the program does not own (a mapped file or a library's buffer) as a writable `{tp}` — declare it `-> const {tp}`, or return a copy");
+  }
+}
+
 // `binds_foreign_value`: does the statement bind `target` to foreign data — a value that is no
 // other local's (a whole-local bind copies), or a slice view of a foreign-bound local?  A slice
 // view of a foreign local is foreign itself, as `@PLN174` lets a view stand in for the copy.  A
@@ -2121,10 +2087,18 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // value-const, so every write through it is refused.
   if op == "=" && fb_known != -2 {
     fv = match e.p.nodes[target] { SName { name: fvn, member: _, made: fvmade } => el_vars::var(vars, fvn, el_vars::node_kind(fvmade)), _ => -1 };
-    if fv >= 0 && first_bind && binds_foreign_value(e, vars, r.code, fv) {
-      el_vars::set_value_const(vars, fv, "bind_foreign_value");
-      if !vars.foreign_bound.contains(fv) {
-        vars.foreign_bound += [fv];
+    if fv >= 0 && (first_bind || !e.first_pass) && binds_foreign_value(e, vars, r.code, fv) {
+      // (On the first pass a declared local is not yet marked defined: only the statement that
+      // made the local binds it first.)
+      if fresh {
+        el_vars::set_value_const(vars, fv, "bind_foreign_value");
+        if !vars.foreign_bound.contains(fv) {
+          vars.foreign_bound += [fv];
+        }
+      } else if !e.first_pass && !vars.vars[fv]!.value_const {
+        // A later binding of foreign data would hand it out as writable.
+        fnm = el_vars::written_name_of(vars, fv);
+        el::diag_error(e, at, "'{fnm}' is writable, and this value is read-only data the program does not own (a mapped file or a library's buffer) — bind it to a name of its own (`m = file_map(p)`), and copy that where a writable value is needed (`{fnm} = m`)");
       }
     }
   }
@@ -3915,7 +3889,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // element) bound to one is read through its tag here, on both passes; a `&` keeps the slot.
   if op == "=" && is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
     kept_deps = el_types::deps(x.tp);
-    rx = el_ex_into::read_through_tag(e, vars, x);
+    rx = el_ex_slot::read_through_tag(e, vars, x);
     if rx == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3924,7 +3898,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // A capture a guard proved present links the record the slot holds, as `&u!` does: pass 1 met it
   // as a variable, whose type is the record's.
   if op == "=" && amp_rhs && v >= 0 && is_nullable_wrapper(e, x.tp) {
-    hx = el_ex_into::dense_read(e, vars, x, el_types::without_deps(el_vars::tp(vars, v)));
+    hx = el_ex_slot::dense_read(e, vars, x, el_types::without_deps(el_vars::tp(vars, v)));
     x = ex(hx.code, if hx.tp is TyOptional { el_types::base(hx.tp) } else { hx.tp });
   }
   if op == "=" && !amp_rhs && v >= 0 && amp_live && el_ex_assign_link::refuse_other_variant(e, el_types::base(el_vars::tp(vars, v)), x.tp) {
@@ -3933,7 +3907,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (…and a struct enum's `E?` field slot bound to a local is the pointer too,
   // `read_through_enum_slot`.)
   if op == "=" && !is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
-    snode = el_ex_into::enum_slot_read(e, x.code, x.tp, vars);
+    snode = el_ex_slot::enum_slot_read(e, x.code, x.tp, vars);
     stp = match el_ir::unspan(snode) {
       NdBlock { block: esb } => if esb[0].name == "enum_slot_read_named" && len(el_types::deps(esb[0].result[0] ?? ir::TyVoid)) > 0 { el_types::with_deps(x.tp, el_types::deps(esb[0].result[0]!)) } else { x.tp },
       _ => x.tp

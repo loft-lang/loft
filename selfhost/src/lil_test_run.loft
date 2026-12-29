@@ -15,6 +15,7 @@
 // `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
 
 use lil_exit;
+use file_name;
 use lex;
 use syntax;
 use el;
@@ -1124,7 +1125,7 @@ pub fn compile_for_cli(
 ) -> ir::Bundle? {
   raw_src = file(prog_path).content();
   if raw_src == null {
-    eprintln("loft: no such file: {prog_path}");
+    eprintln("loft: {file_name::absent(prog_path)}");
     exit_out = 2;
     return null;
   }
@@ -1198,7 +1199,7 @@ pub fn emit_run_image_from_std(std: ir::Bundle, prog_path: text, out_store: text
 pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vector<text>, cli_project: text, user_args: vector<text>, no_warn: boolean, deny_warn: boolean) -> integer {
   raw_src = file(prog_path).content();
   if raw_src == null {
-    eprintln("loft: no such file: {prog_path}");
+    eprintln("loft: {file_name::absent(prog_path)}");
     return 2;
   }
   run_source_from_std(std, prog_path, raw_src ?? "", "", cli_libs, cli_project, user_args, no_warn, deny_warn)
@@ -1369,7 +1370,7 @@ pub fn run_pure_introspect_from_std(
 ) -> integer {
   raw_src = file(prog_path).content();
   if raw_src == null {
-    eprintln("loft: no such file: {prog_path}");
+    eprintln("loft: {file_name::absent(prog_path)}");
     return 2;
   }
   src = raw_src ?? "";
@@ -1417,7 +1418,7 @@ pub fn run_pure_introspect(std_path: text, prog_path: text, cli_libs: vector<tex
 pub fn run_pure_dump_from_std(std: ir::Bundle, prog_path: text, cli_libs: vector<text>, cli_project: text, no_warn: boolean, deny_warn: boolean) -> integer {
   raw_src = file(prog_path).content();
   if raw_src == null {
-    eprintln("loft: no such file: {prog_path}");
+    eprintln("loft: {file_name::absent(prog_path)}");
     return 2;
   }
   src = raw_src ?? "";

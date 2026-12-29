@@ -39,6 +39,7 @@ use binds;
 use opt_non_sentinel;
 use types;
 use cgen_w::*;
+use cgen_scalar;
 
 // A program write as its `_at` setter (`set_at`): `f(args…, file, line)`.
 fn set_at(w: W, f: text, args: vector<text>) -> E {
@@ -194,7 +195,7 @@ fn ref_ops_0(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       refuse(w, "{name} of no variable");
       return none();
     }
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     if tp < 0 || tp > 65535 {
       refuse(w, "a type number out of range");
       return none();
@@ -227,7 +228,7 @@ fn ref_ops_0(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return cgen_fn::expr(x, w, args[0], ind);
   }
   if name == "OpGetInt" && count == 2 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_get_int(cx, {as_ref(w, r)}, {fld})", kind: K_INT };
   }
@@ -252,7 +253,7 @@ fn ref_ops_1(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   done = true;
   count = len(args);
   if (name == "OpSetInt" || name == "OpSetInt4" || name == "OpSetInt4Raw") && count == 3 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [args[0], args[2]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
     val = cgen_fn::arg(x, w, pair, 1, ind);
@@ -263,18 +264,18 @@ fn ref_ops_1(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return set_at(w, f, [as_ref(w, r), "{fld}", as_int(w, val)]);
   }
   if (name == "OpGetField" && (count == 2 || count == 3)) {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_field(cx, {as_ref(w, r)}, {fld})", kind: K_REF };
   }
   if (name == "OpGetDbRef" || name == "OpGetRef") && count == 2 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     h = if name == "OpGetRef" { "ref" } else { "dbref" };
     return E { code: "loft_get_{h}(cx, {as_ref(w, r)}, {fld})", kind: K_REF };
   }
   if name == "OpSetDbRef" && count == 3 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [args[0], args[2]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
     val = cgen_fn::arg(x, w, pair, 1, ind);
@@ -299,7 +300,7 @@ fn ref_ops_1(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   // `@FR-H-DropOnce` — the bracket of the outermost release of a droppable `tp`: the
   // runtime's `loft_drop_enter` / `loft_drop_leave` (`drop_bracket`).
   if (name == "OpDropEnter" || name == "OpDropLeave") && count == 2 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     f = if name == "OpDropEnter" { "loft_drop_enter" } else { "loft_drop_leave" };
     return E { code: "{f}(cx, {as_ref(w, r)}, {cgen::type_number(x, tp)})", kind: K_VOID };
@@ -314,12 +315,12 @@ fn ref_ops_1(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "LOFT_DISTINCT_STORE({as_ref(w, a)}, {as_ref(w, b)})", kind: K_COND };
   }
   if name == "OpGetEnum" && count == 2 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_get_enum(cx, {as_ref(w, r)}, {fld})", kind: K_ENUM };
   }
   if name == "OpSetEnum" && count == 3 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [args[0], args[2]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
     val = cgen_fn::arg(x, w, pair, 1, ind);
@@ -336,7 +337,7 @@ fn ref_ops_2(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   done = true;
   count = len(args);
   if name == "OpGetText" && count == 2 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     view = w.field_view;
     w.field_view = false;
     r = cgen_fn::expr(x, w, args[0], ind);
@@ -355,7 +356,7 @@ fn ref_ops_2(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return held_value(w, t, "text");
   }
   if (name == "OpSetText" || name == "OpSetTextReplace") && count == 3 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [args[0], args[2]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
     val = cgen_fn::arg(x, w, pair, 1, ind);
@@ -363,7 +364,7 @@ fn ref_ops_2(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return set_at(w, f, [as_ref(w, r), "{fld}", as_view(w, val)]);
   }
   if name == "OpSetTextAppend" && count == 4 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     release = match args[3] { NdBoolean { b } => b, _ => false };
     pair = [args[0], args[2]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
@@ -371,7 +372,7 @@ fn ref_ops_2(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return set_at(w, "loft_append_text_at", [as_ref(w, r), "{fld}", as_view(w, val), "{release}"]);
   }
   if (name == "OpGetFloat" || name == "OpGetSingle") && count == 2 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     if name == "OpGetFloat" {
       return E { code: "loft_get_float(cx, {as_ref(w, r)}, {fld})", kind: K_FLOAT };
@@ -379,7 +380,7 @@ fn ref_ops_2(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_get_single(cx, {as_ref(w, r)}, {fld})", kind: K_SINGLE };
   }
   if (name == "OpSetFloat" || name == "OpSetSingle") && count == 3 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [args[0], args[2]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
     val = cgen_fn::arg(x, w, pair, 1, ind);
@@ -407,15 +408,15 @@ fn ref_ops_2(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "{f}(cx, {as_ref(w, v)}, {as_int(w, val)})", kind: K_VOID };
   }
   if (name == "OpGetByte" || name == "OpGetByteNullable" || name == "OpGetShort" || name == "OpGetShortRaw" || name == "OpGetShortFull") && count == 3 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
-    min = cgen_fn::literal(w, args[2], "minimum") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
+    min = cgen_scalar::literal(w, args[2], "minimum") ?? return none();
     f = if name == "OpGetByte" { "loft_get_byte" } else if name == "OpGetByteNullable" { "loft_get_byte_nullable" } else if name == "OpGetShort" { "loft_get_short" } else { "loft_get_short_raw" };
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "{f}(cx, {as_ref(w, r)}, {fld}, {c_long(min)})", kind: K_INT };
   }
   if (name == "OpSetByte" || name == "OpSetByteNullable" || name == "OpSetShort" || name == "OpSetShortRaw") && count == 4 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
-    min = cgen_fn::literal(w, args[2], "minimum") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
+    min = cgen_scalar::literal(w, args[2], "minimum") ?? return none();
     f = if name == "OpSetByte" { "loft_set_byte_v_at" } else if name == "OpSetByteNullable" { "loft_set_byte_nullable_at" } else if name == "OpSetShort" { "loft_set_short_at" } else { "loft_set_short_raw_at" };
     pair = [args[0], args[3]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
@@ -423,13 +424,13 @@ fn ref_ops_2(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return set_at(w, f, [as_ref(w, r), "{fld}", c_long(min), as_int(w, val)]);
   }
   if (name == "OpGetInt4" || name == "OpGetInt4Raw" || name == "OpGetInt4Full") && count == 2 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     f = if name == "OpGetInt4" { "loft_get_int4" } else if name == "OpGetInt4Raw" { "loft_get_int4_raw" } else { "loft_get_int4_full" };
     return E { code: "{f}(cx, {as_ref(w, r)}, {fld})", kind: K_INT };
   }
   if name == "OpSizeVector" && count == 2 {
-    stride = cgen_fn::literal(w, args[1], "stride") ?? return none();
+    stride = cgen_scalar::literal(w, args[1], "stride") ?? return none();
     v = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "(loft_vec_len(cx, {as_ref(w, v)}) * {stride})", kind: K_INT };
   }
@@ -454,13 +455,13 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_vec_len(cx, {as_ref(w, v)})", kind: K_INT };
   }
   if name == "OpPreAllocVector" && count == 3 {
-    n = cgen_fn::literal(w, args[1], "count") ?? return none();
-    size = cgen_fn::literal(w, args[2], "element size") ?? return none();
+    n = cgen_scalar::literal(w, args[1], "count") ?? return none();
+    size = cgen_scalar::literal(w, args[2], "element size") ?? return none();
     v = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_vec_prealloc(cx, {as_ref(w, v)}, {n}, {size})", kind: K_VOID };
   }
   if (name == "OpGetVector" || name == "OpGetVectorNullable") && count == 3 {
-    size = cgen_fn::literal(w, args[1], "element size") ?? return none();
+    size = cgen_scalar::literal(w, args[1], "element size") ?? return none();
     pair = [args[0], args[2]];
     v = cgen_fn::arg(x, w, pair, 0, ind);
     idx = cgen_fn::arg(x, w, pair, 1, ind);
@@ -474,7 +475,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     if w.why != "" {
       return none();
     }
-    ptp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    ptp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     elem = w.elem;
     if elem < 0 || elem >= len(x.b.types) {
       refuse(w, "an element type out of range");
@@ -571,7 +572,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_vec_clear_release(cx, loft_types, loft_ntypes, {as_ref(w, v)})", kind: K_VOID };
   }
   if name == "OpCopyRecord" && count == 3 {
-    raw = cgen_fn::literal(w, args[2], "type") ?? return none();
+    raw = cgen_scalar::literal(w, args[2], "type") ?? return none();
     if raw < 0 || raw > 65535 {
       refuse(w, "a type number out of range");
       return none();
@@ -610,8 +611,8 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   // `OpEvacuate(holder, fld, home, tp)` (`Stores::evacuate`, `@FR-H-RefHome`): the copy is
   // placed in the holder's store as `OpPlaceRecord` places one.
   if name == "OpEvacuate" && count == 4 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
-    tp = cgen_fn::literal(w, args[3], "type") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
+    tp = cgen_scalar::literal(w, args[3], "type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "a type out of range");
       return none();
@@ -638,7 +639,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   // `OpMoveRecord` (`@FR-R-MoveLast`) and `OpMoveField`: a record moved into the field `dst`
   // names.
   if (name == "OpMoveRecord" || name == "OpMoveField") && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     pair = [args[0], args[1]];
     src = cgen_fn::arg(x, w, pair, 0, ind);
     dst = cgen_fn::arg(x, w, pair, 1, ind);
@@ -649,7 +650,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   // A slice value appended to a place reaches here as `OpSliceVector` already
   // (`@FR-R-SliceInto`).
   if (name == "OpPrependVector" || name == "OpAppendVector") && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "element type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "element type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "an element type out of range");
       return none();
@@ -676,8 +677,8 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       return none();
     }
     dest = text_dest(w, args[0]);
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
-    fmt = cgen_fn::literal(w, args[3], "format") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
+    fmt = cgen_scalar::literal(w, args[3], "format") ?? return none();
     if show_refusal(x.b, tp, []) != "" {
       refuse(w, show_refusal(x.b, tp, []));
       return none();
@@ -696,7 +697,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   done = true;
   count = len(args);
   if name == "OpReplaceVector" && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "element type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "element type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "an element type out of range");
       return none();
@@ -712,7 +713,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_vec_replace(cx, loft_types, loft_ntypes, {cgen::type_number(x, tp)}, {into}, {from})", kind: K_VOID };
   }
   if (name == "OpAdoptVector" || name == "OpMoveVector") && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "element type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "element type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "an element type out of range");
       return none();
@@ -730,7 +731,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "{f}(cx, loft_types, {cgen::type_number(x, tp)}, {into}, {from})", kind: K_VOID };
   }
   if (name == "OpSliceVector" || name == "OpSliceView") && count == 5 {
-    tp = cgen_fn::literal(w, args[4], "element type") ?? return none();
+    tp = cgen_scalar::literal(w, args[4], "element type") ?? return none();
     scalar = (tp <= 6 && tp != 5) || (tp >= 0 && tp < len(x.b.types) && (match x.b.types[tp].parts[0] {
       PtByte { start: _, nullable: _ } => true,
       PtShort { start: _, nullable: _ } => true,
@@ -754,7 +755,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "{f}(cx, {into}, {from}, {lo}, {hi}, {x.b.types[tp].size})", kind: K_VOID };
   }
   if name == "OpAppendCopy" && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "vector type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "vector type") ?? return none();
     ctp = if tp >= 0 && tp < len(x.b.types) { content_of(x.b, tp) } else { 65535 };
     if ctp >= len(x.b.types) {
       refuse(w, "a vector type out of range");
@@ -771,7 +772,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_vec_append_copy(cx, loft_types, {cgen::type_number(x, ctp)}, {into}, {times})", kind: K_VOID };
   }
   if name == "OpKeepVectorRange" && count == 4 {
-    tp = cgen_fn::literal(w, args[1], "element type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "element type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "an element type out of range");
       return none();
@@ -792,7 +793,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: keep, kind: K_VOID };
   }
   if name == "OpRemoveVector" && count == 3 {
-    tp = cgen_fn::literal(w, args[1], "element type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "element type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "an element type out of range");
       return none();
@@ -813,7 +814,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_vec_remove(cx, {vec_c}, {x.b.types[tp].size}, {at_c})", kind: K_COND };
   }
   if name == "OpFreeRecordIn" && count == 2 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     cgen_tables::copy_type(x, tp);
     return E { code: "loft_free_record_in(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, r)})", kind: K_VOID };
@@ -827,7 +828,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     if in_place {
       return placed;
     }
-    raw = cgen_fn::literal(w, args[2], "type") ?? return none();
+    raw = cgen_scalar::literal(w, args[2], "type") ?? return none();
     tp = raw & 32767;
     kind = keyed_kind(x.b, tp);
     if kind == "" {
@@ -867,8 +868,8 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   // `OpLinkRecord(data, rec, ptp, fld)` (`group_operator`, `@FR-Col-Group`): a record the
   // vector member holds handed to the other members after an element write.
   if name == "OpLinkRecord" && count == 4 {
-    ptp = cgen_fn::literal(w, args[2], "type") ?? return none();
-    fld = cgen_fn::literal(w, args[3], "field") ?? return none();
+    ptp = cgen_scalar::literal(w, args[2], "type") ?? return none();
+    fld = cgen_scalar::literal(w, args[3], "field") ?? return none();
     if ptp < 0 || ptp >= len(x.b.types) {
       refuse(w, "a type number out of range");
       return none();
@@ -898,9 +899,9 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   }
   // `OpIndexGroup(primary, view, tp, ptp, fld)`: a whole vector indexed into one view member.
   if name == "OpIndexGroup" && count == 5 {
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
-    ptp = cgen_fn::literal(w, args[3], "type") ?? return none();
-    fld = cgen_fn::literal(w, args[4], "field") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
+    ptp = cgen_scalar::literal(w, args[3], "type") ?? return none();
+    fld = cgen_scalar::literal(w, args[4], "field") ?? return none();
     if ptp < 0 || ptp >= len(x.b.types) {
       refuse(w, "a type number out of range");
       return none();
@@ -912,7 +913,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     members = group_siblings(x, ptp, fld);
     // The view is told by its place: two vectors of one group have one type.
     at = match args[1] {
-      NdCall { args: va } => if len(va) > 1 { cgen_fn::literal(w, va[1], "field") ?? return none() } else { -1 },
+      NdCall { args: va } => if len(va) > 1 { cgen_scalar::literal(w, va[1], "field") ?? return none() } else { -1 },
       _ => -1,
     };
     vpos = -1;
@@ -945,7 +946,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   // filed into the keyed collection at the parent's field as a deep copy under its own key; in
   // a member of a linked group the copy enters every member.
   if name == "OpFillKeyed" && count == 5 {
-    raw = cgen_fn::literal(w, args[2], "type") ?? return none();
+    raw = cgen_scalar::literal(w, args[2], "type") ?? return none();
     tp = raw & 32767;
     kind = keyed_kind(x.b, tp);
     if kind == "" {
@@ -980,7 +981,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     kname = cgen_tables::keys_name(x, tp);
     kc = if kind == "hash" { "LOFT_KEYED_HASH" } else if kind == "sorted" { "LOFT_KEYED_SORTED" } else if kind == "index" { "LOFT_KEYED_INDEX" } else if kind == "ordered" { "LOFT_KEYED_ORDERED" } else if kind == "spatial" { "LOFT_KEYED_SPATIAL" } else { "LOFT_KEYED_TRIE" };
     flinked = if x.b.types[elem]!.linked { 1 } else { 0 };
-    keyed_src = if (cgen_fn::literal(w, args[3], "type") ?? 0) & 32768 != 0 { 1 } else { 0 };
+    keyed_src = if (cgen_scalar::literal(w, args[3], "type") ?? 0) & 32768 != 0 { 1 } else { 0 };
     return E { code: "loft_fill_keyed(cx, loft_types, {cgen::type_number(x, elem)}, {place}, {src}, {kc}, {kname}, {len(x.b.types[tp]!.keys)}, {flinked}, {if raw & 32768 != 0 { 1 } else { 0 }}, {group}, {keyed_src})", kind: K_VOID };
   }
   // `OpRemove(state, data, on, tp)` (`e#remove` in a walk, `walk_remove`): the element the
@@ -991,8 +992,8 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       refuse(w, "a removal in a walk of no state variable");
       return none();
     }
-    on = cgen_fn::literal(w, args[2], "walk kind") ?? return none();
-    tp = cgen_fn::literal(w, args[3], "type") ?? return none();
+    on = cgen_scalar::literal(w, args[2], "walk kind") ?? return none();
+    tp = cgen_scalar::literal(w, args[3], "type") ?? return none();
     reverse = if on & 64 != 0 { 1 } else { 0 };
     kind = on & 63;
     // @PLN217, `@FR-W-Count` — the runtime writes the walk's state through its address, so the
@@ -1028,7 +1029,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   }
   // `==` on two records by content, through the type's comparison.
   if (name == "OpEqContent" || name == "OpNeContent") && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     why = cgen_eq::eq_type(x, tp);
     if why != "" {
       refuse(w, why);
@@ -1042,7 +1043,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   }
   // A plain enum's value as its name, and back (`OpCastTextFromEnum`, `Stores::to_enum`).
   if name == "OpCastTextFromEnum" && count == 2 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     names = cgen_tables::enum_name(x, tp);
     v = cgen_fn::expr(x, w, args[0], ind);
     t = temp(w, "enum");
@@ -1052,14 +1053,14 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "({t} == 0 || {t} >= sizeof {names} / sizeof *{names} ? loft_null_text(cx) : loft_lit(cx, {names}[{t}], strlen({names}[{t}])))", kind: K_VIEW };
   }
   if name == "OpCastEnumFromText" && count == 2 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     names = cgen_tables::enum_name(x, tp);
     v = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_enum_of_text(cx, {names}, sizeof {names} / sizeof *{names}, {as_view(w, v)})", kind: K_ENUM };
   }
   // `Stores::record_from_text`: a new store holding the type the text describes.
   if name == "OpCastVectorFromText" && count == 3 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     if tp < 0 || tp > 65535 {
       refuse(w, "a type out of range");
       return none();
@@ -1068,7 +1069,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     if w.why != "" {
       return none();
     }
-    checked = cgen_fn::literal(w, args[2], "checked") ?? return none();
+    checked = cgen_scalar::literal(w, args[2], "checked") ?? return none();
     v = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_record_from_text(cx, loft_ptypes, {as_view(w, v)}, {cgen::parse_number(x, tp)}, {checked})", kind: K_REF };
   }
@@ -1078,7 +1079,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_store_buf_only(cx, {as_ref(w, v)})", kind: K_REF };
   }
   if name == "OpReleaseRecIfDistinct" && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     cgen_tables::copy_type(x, tp);
     pair = [args[0], args[1]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
@@ -1088,7 +1089,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   // The out-of-line field operators (`@PLN219`): the move, the in-place child, the demote and the
   // slot tag.
   if name == "OpMoveChildRec" && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     cgen_tables::copy_type(x, tp);
     pair = [args[0], args[1]];
     f = cgen_fn::arg(x, w, pair, 0, ind);
@@ -1096,7 +1097,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_move_child_rec(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, f)}, {as_ref(w, src)})", kind: K_VOID };
   }
   if name == "OpChildRecInPlace" && count == 2 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     cgen_tables::name_types(x);
     cgen_tables::describe_type(x, tp);
     image = cgen_tables::default_name(x, tp);
@@ -1106,8 +1107,8 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: t, kind: K_REF };
   }
   if name == "OpDemoteRec" && count == 3 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     cgen_tables::copy_type(x, tp);
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_demote_rec(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, r)}, {fld})", kind: K_VOID };
@@ -1127,7 +1128,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   // default image.  `@FR-H-RootExtent`: a record that is no element of the host store's root
   // vector is noted, so a clear does not reset the store under it.
   if name == "OpPlaceRecord" && count == 2 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "a type out of range");
       return none();
@@ -1149,7 +1150,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_place_record(cx, {as_ref(w, host)}, {cgen::type_number(x, tp)}, {size}, {image}, {n}, {if foreign { 1 } else { 0 }})", kind: K_REF };
   }
   if name == "OpConstRef" && count == 1 {
-    d = cgen_fn::literal(w, args[0], "constant") ?? return none();
+    d = cgen_scalar::literal(w, args[0], "constant") ?? return none();
     if d < 0 || d >= len(x.b.data.definitions) {
       refuse(w, "a constant out of range");
       return none();
@@ -1230,7 +1231,7 @@ fn ref_ops_5(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   // `deliver(tag, value)` (`Stores::deliver_loopback`): the value's bytes through its layout,
   // by the walker the unit writes for its type.
   if name == "OpDeliver" && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     tname = if tp >= 0 && tp < len(x.b.types) { x.b.types[tp]!.name } else { "#{tp}" };
     f = cgen_tables::deliver_type(x, tp);
     page = cgen_deliver::deliver_page(x, tp);
@@ -1248,17 +1249,17 @@ fn ref_ops_5(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     if name == "OpRelease" {
       return E { code: "loft_release(cx, {as_int(w, a)}, {as_ref(w, b)})", kind: K_VOID };
     }
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     page = cgen_deliver::deliver_page(x, tp);
     return E { code: "loft_expose(cx, {as_int(w, a)}, {as_ref(w, b)}, {cgen::type_number(x, tp)}, {page[0]!}, {page[1]!})", kind: K_VOID };
   }
   if name == "OpReverseVector" && count == 2 {
-    size = cgen_fn::literal(w, args[1], "element size") ?? return none();
+    size = cgen_scalar::literal(w, args[1], "element size") ?? return none();
     vec_c = as_ref(w, cgen_fn::expr(x, w, args[0], ind));
     return E { code: "loft_vec_reverse(cx, {vec_c}, {size})", kind: K_VOID };
   }
   if name == "OpSortVector" && count == 2 {
-    tp = cgen_fn::literal(w, args[1], "element type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "element type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "an element type out of range");
       return none();
@@ -1268,7 +1269,7 @@ fn ref_ops_5(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_vec_sort(cx, {vec_c}, {x.b.types[tp].size}, {if tp == 2 || tp == 3 { 1 } else { 0 }}, {if tp == 5 { 1 } else { 0 }}, {unsigned})", kind: K_VOID };
   }
   if name == "OpCursorStageVecRemove" && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "element type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "element type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "an element type out of range");
       return none();
@@ -1319,12 +1320,12 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "(~{as_int(w, v)})", kind: K_INT };
   }
   if name == "OpSizeStruct" && count == 2 {
-    sz = cgen_fn::literal(w, args[1], "size") ?? return none();
+    sz = cgen_scalar::literal(w, args[1], "size") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "((void) {as_ref(w, r)}, INT64_C({sz}))", kind: K_INT };
   }
   if name == "OpSizeScalar" && count == 2 {
-    sz = cgen_fn::literal(w, args[1], "size") ?? return none();
+    sz = cgen_scalar::literal(w, args[1], "size") ?? return none();
     v = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "((void) ({v.code}), INT64_C({sz}))", kind: K_INT };
   }
@@ -1333,15 +1334,15 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_hash_table_bytes(cx, {as_ref(w, r)})", kind: K_INT };
   }
   if name == "OpReserveVector" && count == 3 {
-    size = cgen_fn::literal(w, args[2], "element size") ?? return none();
+    size = cgen_scalar::literal(w, args[2], "element size") ?? return none();
     pair = [args[0], args[1]];
     vec_c = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     count_c = as_int(w, cgen_fn::arg(x, w, pair, 1, ind));
     return E { code: "loft_vec_reserve(cx, {vec_c}, {count_c}, {size})", kind: K_VOID };
   }
   if name == "OpInsertVector" && count == 4 {
-    size = cgen_fn::literal(w, args[1], "element size") ?? return none();
-    tp = cgen_fn::literal(w, args[3], "element type") ?? return none();
+    size = cgen_scalar::literal(w, args[1], "element size") ?? return none();
+    tp = cgen_scalar::literal(w, args[3], "element type") ?? return none();
     // `u16::MAX` names no type — a value-record element, filled by the insert's own writes —
     // whose default is empty: size 0, not linked.
     if tp < 0 || (tp >= len(x.b.types) && tp != 65535) {
@@ -1364,7 +1365,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: t, kind: K_REF };
   }
   if name == "OpKeepRange" && count == 4 {
-    tp = cgen_fn::literal(w, args[3], "element type") ?? return none();
+    tp = cgen_scalar::literal(w, args[3], "element type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "an element type out of range");
       return none();
@@ -1403,7 +1404,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_store_buf(cx, {as_ref(w, r)})", kind: K_REF };
   }
   if name == "OpChildRec" && count == 2 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "a type out of range");
       return none();
@@ -1417,7 +1418,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   }
   // `@FR-B-OutOfLine`: a write into an out-of-line field.
   if name == "OpSetChildRec" && count == 3 {
-    raw = cgen_fn::literal(w, args[2], "type") ?? return none();
+    raw = cgen_scalar::literal(w, args[2], "type") ?? return none();
     pair = [args[0], args[1]];
     into = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     from = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
@@ -1425,7 +1426,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_set_child_rec(cx, loft_types, {cgen::type_number(x, raw & 16383)}, {into}, {from}, {if raw & 32768 != 0 { 1 } else { 0 }})", kind: K_VOID };
   }
   if name == "OpAdoptChildRec" && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     pair = [args[0], args[1]];
     into = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     from = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
@@ -1449,7 +1450,7 @@ fn ref_ops_7(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return read_file(x, w, args, ind);
   }
   if name == "OpClearKeyed" && count == 2 {
-    raw = cgen_fn::literal(w, args[1], "type") ?? return none();
+    raw = cgen_scalar::literal(w, args[1], "type") ?? return none();
     dest_c = as_ref(w, cgen_fn::expr(x, w, args[0], ind));
     if raw & 32768 != 0 {
       // A view member releases its own storage; the member that holds the records frees them.
@@ -1505,8 +1506,8 @@ fn ref_ops_7(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   if name == "OpStep" && count == 4 {
     state = loop_shape::var_of(args[0]);
     if state >= 0 {
-      on = cgen_fn::literal(w, args[2], "walk kind") ?? return none();
-      walk_arg = cgen_fn::literal(w, args[3], "walk argument") ?? return none();
+      on = cgen_scalar::literal(w, args[2], "walk kind") ?? return none();
+      walk_arg = cgen_scalar::literal(w, args[3], "walk argument") ?? return none();
       coll_c = as_ref(w, cgen_fn::expr(x, w, args[1], ind));
       reverse = if on & 64 != 0 { 1 } else { 0 };
       kind = on & 63;
@@ -1536,7 +1537,7 @@ fn ref_ops_7(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return step_key(x, w, args, name == "OpWalkLast", ind);
   }
   if name == "OpCursorStageKeyedRemove" && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     kind = keyed_kind(x.b, tp);
     if kind == "" {
       refuse(w, "a keyed operation on another kind of type");
@@ -1558,7 +1559,7 @@ fn ref_ops_7(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_free_scratch(cx, {as_ref(w, r)})", kind: K_VOID };
   }
   if name == "OpReplaceKeyed" && count >= 3 {
-    raw = cgen_fn::literal(w, args[2], "type") ?? return none();
+    raw = cgen_scalar::literal(w, args[2], "type") ?? return none();
     tp = raw & 32767;
     if keyed_kind(x.b, tp) == "" {
       refuse(w, "a keyed operation on another kind of type");
@@ -1594,7 +1595,7 @@ fn ref_ops_8(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   done = true;
   count = len(args);
   if name == "OpReserveHash" && count == 3 {
-    tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     if keyed_kind(x.b, tp) == "" {
       refuse(w, "a keyed operation on another kind of type");
       return none();
@@ -1607,7 +1608,7 @@ fn ref_ops_8(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_hash_reserve(cx, loft_types, {cgen::type_number(x, tp)}, {coll_c}, {count_c})", kind: K_VOID };
   }
   if name == "OpHashRemove" && count == 3 {
-    raw = cgen_fn::literal(w, args[2], "type") ?? return none();
+    raw = cgen_scalar::literal(w, args[2], "type") ?? return none();
     view = if raw & 32768 != 0 { 1 } else { 0 };
     tp = raw & 32767;
     kind = keyed_kind(x.b, tp);
@@ -1679,19 +1680,19 @@ fn ref_ops_8(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return get_record(x, w, args, ind);
   }
   if name == "OpGetBoolean" && count == 2 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_get_bool(cx, {as_ref(w, r)}, {fld})", kind: K_BOOL };
   }
   if name == "OpSetBoolean" && count == 3 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [args[0], args[2]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
     val = cgen_fn::arg(x, w, pair, 1, ind);
     return set_at(w, "loft_set_byte_at", [as_ref(w, r), "{fld}", as_bool(w, val)]);
   }
   if name == "OpPushByte" && count == 3 {
-    min = cgen_fn::literal(w, args[1], "byte minimum") ?? return none();
+    min = cgen_scalar::literal(w, args[1], "byte minimum") ?? return none();
     pair = [args[0], args[2]];
     v = cgen_fn::arg(x, w, pair, 0, ind);
     val = cgen_fn::arg(x, w, pair, 1, ind);
@@ -1711,7 +1712,7 @@ fn ref_ops_8(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "{if name == "OpNeRef" { "!" } else { "" }}loft_ref_eq(cx, {as_ref(w, a)}, {as_ref(w, b)})", kind: K_COND };
   }
   if name == "OpClear" && count == 2 {
-    raw = cgen_fn::literal(w, args[1], "type") ?? return none();
+    raw = cgen_scalar::literal(w, args[1], "type") ?? return none();
     tp = raw & 32767;
     root = as_ref(w, cgen_fn::expr(x, w, args[0], ind));
     cgen_tables::copy_type(x, tp);
@@ -1736,12 +1737,12 @@ fn ref_ops_9(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   done = true;
   count = len(args);
   if name == "OpGetCharacter" && count == 2 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_get_char(cx, {as_ref(w, r)}, {fld})", kind: K_CHAR };
   }
   if name == "OpSetCharacter" && count == 3 {
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [args[0], args[2]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
     c = cgen_fn::arg(x, w, pair, 1, ind);
@@ -1926,7 +1927,7 @@ fn write_file(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
     refuse(w, "a file write of a value that is not a variable");
     return none();
   }
-  tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+  tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
   file = cgen_fn::expr(x, w, args[0], ind);
   fr = temp(w, "ref");
   line(w, ind, "{fr} = {as_ref(w, file)};");
@@ -2028,7 +2029,7 @@ fn read_file(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
     refuse(w, "a file read into a value that is not a variable");
     return none();
   }
-  tp = cgen_fn::literal(w, args[3], "type") ?? return none();
+  tp = cgen_scalar::literal(w, args[3], "type") ?? return none();
   // `@FR-R-TypedRead`: a typed read of a file the loop holds goes through its cursor.
   if cgen_file::held_read(x, w, args, ind) {
     return E { code: "(void) 0", kind: K_VOID };
@@ -2104,7 +2105,7 @@ fn read_file(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
 pub fn keyed_native(x: Cx, w: W, route: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   if (route == "n_hash_sorted" || route == "n_hash_unsorted") && len(args) == 2 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
       refuse(w, "a type number out of range");
       return none();
@@ -2287,19 +2288,19 @@ fn iterate(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
       return none();
     },
   };
-  on = cgen_fn::literal(w, args[1], "walk kind") ?? return none();
-  walk_arg = cgen_fn::literal(w, args[2], "walk argument") ?? return none();
+  on = cgen_scalar::literal(w, args[1], "walk kind") ?? return none();
+  walk_arg = cgen_scalar::literal(w, args[2], "walk argument") ?? return none();
   if len(args) < 5 {
     refuse(w, "a walk without its bounds");
     return none();
   }
-  nfrom = cgen_fn::literal(w, args[4], "bound count") ?? return none();
+  nfrom = cgen_scalar::literal(w, args[4], "bound count") ?? return none();
   till_at = 5 + nfrom;
   if nfrom < 0 || till_at >= len(args) {
     refuse(w, "a walk without its upper bound");
     return none();
   }
-  ntill = cgen_fn::literal(w, args[till_at]!, "bound count") ?? return none();
+  ntill = cgen_scalar::literal(w, args[till_at]!, "bound count") ?? return none();
   if ntill < 0 || till_at + 1 + ntill > len(args) {
     refuse(w, "a walk without its upper bound");
     return none();
@@ -2368,8 +2369,8 @@ fn step_key(x: Cx, w: W, args: vector<ir::Node>, last_only: boolean, ind: intege
       return none();
     },
   };
-  on = cgen_fn::literal(w, args[2], "walk kind") ?? return none();
-  walk_arg = cgen_fn::literal(w, args[3], "walk argument") ?? return none();
+  on = cgen_scalar::literal(w, args[2], "walk kind") ?? return none();
+  walk_arg = cgen_scalar::literal(w, args[3], "walk argument") ?? return none();
   if (w.shapes[state] ?? "") == "int32" {
     refuse(w, "a walk whose state is held in 32 bits");
     return none();
@@ -2378,13 +2379,13 @@ fn step_key(x: Cx, w: W, args: vector<ir::Node>, last_only: boolean, ind: intege
     refuse(w, "a resumed walk without its kept key");
     return none();
   }
-  nat = cgen_fn::literal(w, args[5], "key count") ?? return none();
+  nat = cgen_scalar::literal(w, args[5], "key count") ?? return none();
   end_at = 6 + nat;
   if nat < 0 || end_at >= len(args) {
     refuse(w, "a resumed walk without its end bound");
     return none();
   }
-  nend = cgen_fn::literal(w, args[end_at]!, "bound count") ?? return none();
+  nend = cgen_scalar::literal(w, args[end_at]!, "bound count") ?? return none();
   if nend < 0 || end_at + 1 + nend > len(args) {
     refuse(w, "a resumed walk without its end bound");
     return none();
@@ -2452,7 +2453,7 @@ fn step_key(x: Cx, w: W, args: vector<ir::Node>, last_only: boolean, ind: intege
 // `get_record`: the record a keyed collection holds under the given key values.  In a unit
 // that binds a lazy store a miss fetches the key and looks again (`@PLN129`).
 fn get_record(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
-  tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+  tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
   kind = keyed_kind(x.b, tp);
   if kind == "" {
     refuse(w, "a keyed operation on another kind of type");
@@ -2709,8 +2710,8 @@ pub fn mint_complete(b: ir::Bundle, w: W, tp: integer) -> boolean {
 // A keyed collection and a linked group are not carried.
 fn vector_place(x: Cx, w: W, data: ir::Node, ptp_node: ir::Node, fld_node: ir::Node, ind: integer) -> text {
   // The top bit is `OpFillKeyed`'s keyed-source flag, never part of a type number.
-  ptp = (cgen_fn::literal(w, ptp_node, "type") ?? return "") & 32767;
-  fld = cgen_fn::literal(w, fld_node, "field") ?? return "";
+  ptp = (cgen_scalar::literal(w, ptp_node, "type") ?? return "") & 32767;
+  fld = cgen_scalar::literal(w, fld_node, "field") ?? return "";
   if ptp < 0 || ptp >= len(x.b.types) {
     refuse(w, "a type out of range");
     return "";
