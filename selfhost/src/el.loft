@@ -62,6 +62,9 @@ pub struct Capture {
   // A `&` parameter's pointee, bound here or relayed from one (`@FR-L-CapRef`): `tp` holds the
   // pointee, so the link is kept beside it.
   pub linked: boolean = false,
+  // A `const` name whose value the closure shares (loft#1540), bound here or relayed from one:
+  // the record's field is read-only.
+  pub constant: boolean = false,
   // `@FR-N-Guard`: proven present where the lambda is written, which holds for the capture.
   pub present: boolean = false,
   // `@FR-B-Scope`: the captured variable's own name (`q#300091`).
@@ -534,6 +537,19 @@ pub struct ClosureArgSite {
   pub callee: integer,
   pub arg: integer,
   pub pos: ir::Position,
+}
+
+// A call of a library function that writes the list it is called on (`Parser::judge_list_write`),
+// for the admission of a sandboxed function: the list is the variable `root`, or the member `field`
+// of the record `holder` it holds, or a part further in; one no variable names lies in `held`.
+pub struct ListWrite {
+  pub d: integer,
+  pub callee: text,
+  pub root: text,
+  pub whole: boolean,
+  pub holder: text,
+  pub field: text,
+  pub held: vector<text>,
 }
 
 pub struct SubruleCallSite {
@@ -1053,6 +1069,7 @@ pub struct El {
   pub late_null_lines: vector<VarNullLine> = [],
   pub union_slot_frames: vector<SlotFrame> = [],
   pub closure_args: vector<ClosureArgSite> = [],
+  pub list_writes: vector<ListWrite> = [],
   pub subrule_calls: vector<SubruleCallSite> = [],
   pub referenced_members: vector<RefMember> = [],
   pub slot_link_field: vector<integer> = [],

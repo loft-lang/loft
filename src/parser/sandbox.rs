@@ -250,6 +250,12 @@ impl Parser {
             .sandbox_raw_writes()
             .into_iter()
             .map(|v| crate::sandbox::describe_raw_write_violation(&self.data, &v));
+        let list_writes =
+            crate::sandbox::list_write_violations(&self.designations(), &self.sandbox_list_writes)
+                .into_iter()
+                .map(|(def, callee, at)| {
+                    crate::sandbox::describe_list_write_violation(&self.data, def, &callee, &at)
+                });
         let field_reads = crate::sandbox::field_read_violations(
             &self.sandbox,
             &self.designations(),
@@ -308,6 +314,7 @@ impl Parser {
             .chain(caps)
             .chain(totality)
             .chain(raw_writes)
+            .chain(list_writes)
             .chain(field_reads)
             .chain(field_updates)
             .chain(field_appends)
