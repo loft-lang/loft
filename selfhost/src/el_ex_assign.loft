@@ -609,7 +609,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               cast = el_convert::dn4_cast(e, vars, tk.taken!, ir::TyInteger { spec: wide_spec() }, to);
               l = l[..fit_at] + [el_ir::v_set(vars.fit_var, cast), tk.node] + l[fit_at + 1..];
             }
-          } else if len(fit_bounds) == 3 {
+          } else if len(fit_bounds) == 3 && env_variable("LOFT_NO_NARROW_FALLBACK") == null {
             el::diag_past(e, diagnostics::DG_ADVICE, "narrow-fallback", fit_stmt_at, "a step past `{fit_bounds[0]!}..{fit_bounds[1]!}` takes this type's default, `{fit_bounds[2]!}` — nothing here says which values the step may produce");
           }
           vars.fit_read = [];
@@ -673,10 +673,10 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               fit_next = s#index + 1;
               fit_stmt_at = el::past_node(e, se ?? 0);
               fit_bounds = cfb;
-            } else if len(cfb) == 3 {
+            } else if len(cfb) == 3 && env_variable("LOFT_NO_NARROW_FALLBACK") == null {
               el::diag_past(e, diagnostics::DG_ADVICE, "narrow-fallback", el::past_node(e, se ?? 0), "a step past `{cfb[0]!}..{cfb[1]!}` takes this type's default, `{cfb[2]!}` — nothing here says which values the step may produce");
             }
-          } else if len(cfb) == 3 {
+          } else if len(cfb) == 3 && env_variable("LOFT_NO_NARROW_FALLBACK") == null {
             el::diag_past(e, diagnostics::DG_ADVICE, "narrow-fallback", el::past_node(e, se ?? 0), "a step past `{cfb[0]!}..{cfb[1]!}` takes this type's default, `{cfb[2]!}` — nothing here says which values the step may produce");
           }
         }

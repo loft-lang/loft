@@ -67,6 +67,9 @@ def _find_tools():
     w32 = env.get("LOFT_WIDTH") == "32"
     if not std or not os.path.isfile(std):
         std_name = "std-w32.store" if w32 else "std.store"
+        std_tag = os.path.basename(os.path.dirname(runner)) if runner else ""
+        if std_tag:
+            std_name = f"{std_tag}-{std_name}"
         std = os.path.join(ROOT, "target", "selfhost-tools", std_name)
         os.makedirs(os.path.dirname(std), exist_ok=True)
         if not os.path.isfile(std):
@@ -1107,9 +1110,16 @@ def main(argv=None):
     if not _check_no_backslash_paths([prog, cli_project, *cli_libs]):
         return 2
     lflags = [a for lb in cli_libs for a in ("--lib", lb)] + (["--project", cli_project] if cli_project else [])
+    require_native = env.get("LOFT_REQUIRE_NATIVE", "").lower() in ("1", "true")
     if not native_prog:
         p = subprocess.run([runner, "--pure", *lflags, std, prog, *prog_args], env=env, timeout=timeout)
         return p.returncode
+    if env.get("LOFT_FORCE_NATIVE_BUILD_FAIL") is not None:
+        if require_native:
+            print("loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (LOFT_FORCE_NATIVE_BUILD_FAIL); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.", file=sys.stderr)
+            return 2
+        print("loft: native compilation failed (LOFT_FORCE_NATIVE_BUILD_FAIL)", file=sys.stderr)
+        return 1
     run_env = dict(env)
     if ship_build:
         run_env["LOFT_SHIP"] = "1"
@@ -1130,6 +1140,9 @@ def main(argv=None):
             return p_c.returncode or 3
         rc_cc, bin_path, err_cc, _ = scratch.compile_emitted_c(ROOT, c_path, lil_check.RUNTIME_DIR, run_env, timeout)
         if rc_cc != 0 or not bin_path:
+            if require_native:
+                print(f"loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable ({(err_cc or 'no C compiler').strip()}); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.", file=sys.stderr)
+                return 2
             sys.stderr.write(err_cc)
             return rc_cc or 1
         p_x = subprocess.run([bin_path, *prog_args], env=env, timeout=timeout)

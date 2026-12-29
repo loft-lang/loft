@@ -625,7 +625,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     }
   }
   non_place_recv = match place { NdCall { def_nr: cpd2 } => !el::def(e, cpd2).returned_ref && el::def(e, cpd2).name != "OpGetField" && el::def(e, cpd2).name != "OpGetVector" && el::def(e, cpd2).name != "OpVectorRef", _ => false };
-  if partial && !starts_with(el::def(e, ed).name, "__nullable<") && env_variable("LOFT_NO_VARIANT_FIELD_WARNING") == null {
+  if partial && !starts_with(el::def(e, ed).name, "__nullable<") && env_variable("LOFT_NO_VARIANT_FIELD") == null && env_variable("LOFT_NO_VARIANT_FIELD_WARNING") == null {
     warn_unchecked_variant_field(e, vars, ed, name, owning, total, raw_place, !non_place_recv);
   }
   if non_place_recv {

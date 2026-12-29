@@ -1,0 +1,523 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-Escape`, `@FR-R-Rebind`, `@FR-R-ValueRecord` — the two API-design advices
+// (`api-copies-collection`, `api-redoes-per-field`): a `pub` function whose contract forces
+// per-call work no rewrite can share across the calls a consumer makes.  `advice`, never a gate;
+// `LOFT_NO_API_ADVICE` opts out of both (`DIAGNOSTICS.md`).
+
+use ir;
+use el;
+use el_ir;
+use el_types;
+use el_convert;
+use scope_fn;
+use post_scope_dead_stores;
+use diagnostics;
+
+struct ApiParam {
+  slot: integer,
+  name: text,
+}
+
+fn api_shown_name(raw: text) -> text {
+  if raw.starts_with("n_") {
+    return raw[2..raw.size()];
+  }
+  if raw.starts_with("t_") {
+    i = 2;
+    n = 0;
+    #decreases raw.size() - i
+    while i < raw.size() {
+      b = raw.byte_at(i);
+      if b < 48 || b > 57 {
+        break;
+      }
+      n = n * 10 + (b - 48);
+      i += 1;
+    }
+    if i > 2 && n > 0 && i + n < raw.size() && raw.byte_at(i + n) == 95 {
+      ty = raw[i..i + n];
+      cc = ty.find("::") ?? -1;
+      if cc >= 0 {
+        ty = ty[cc + 2..ty.size()];
+      }
+      rest = raw[i + n + 1..raw.size()];
+      return "{ty}.{rest}";
+    }
+  }
+  raw
+}
+
+fn record_fields_own_heap(b: ir::Bundle, d: integer, seen: &vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) || seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  def = b.data.definitions[d]!;
+  for a in def.attributes {
+    if a.constant {
+      continue;
+    }
+    ft = el_types::base(a.typedef[0] ?? ir::TyVoid);
+    if (ft is TyText) || type_owns_heap_seen(b, ft, seen) {
+      return true;
+    }
+  }
+  if def.def_type == el::DT_ENUM {
+    for vd in b.data.definitions {
+      if vd.def_type == el::DT_ENUM_VALUE && vd.parent == d && record_fields_own_heap(b, vd#index, seen) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn type_owns_heap_seen(b: ir::Bundle, tp: ir::TypeT, seen: &vector<integer>) -> boolean {
+  base = el_types::base(tp);
+  if el_types::is_collection(base) {
+    return true;
+  }
+  match base {
+    TyReference { n } => record_fields_own_heap(b, n, seen),
+    TyEnum { n, is_ref } => is_ref && record_fields_own_heap(b, n, seen),
+    _ => false
+  }
+}
+
+// Does a value of `tp` own heap — a collection, or a record/struct-enum with a collection or text
+// inside?  A `text` alone is a value the ABI carries, not a store (`@FR-R-ValueRecord`).
+fn type_owns_heap(b: ir::Bundle, tp: ir::TypeT) -> boolean {
+  seen: vector<integer> = [];
+  type_owns_heap_seen(b, tp, seen)
+}
+
+fn field_name_at(b: ir::Bundle, tp: ir::TypeT, off: integer) -> text {
+  d = match el_types::base(tp) {
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  if d >= 0 && d < len(b.data.definitions) {
+    kt = b.data.definitions[d]!.known_type;
+    if kt >= 0 && kt < len(b.types) && len(b.types[kt]!.parts) > 0 {
+      match b.types[kt]!.parts[0]! {
+        PtStruct { fields } => for f in fields {
+          if f.position == off {
+            return f.name;
+          }
+        },
+        PtEnumValue { fields } => for f in fields {
+          if f.position == off {
+            return f.name;
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  "+{off}"
+}
+
+fn hidden_retbuf_var(def: ir::Definition) -> integer {
+  for a in def.attributes {
+    if a.hidden && a.name == "__retbuf" {
+      for v in def.variables.variables {
+        if v.argument && v.name == "__retbuf" {
+          return v#index;
+        }
+      }
+      return a#index;
+    }
+  }
+  -1
+}
+
+fn names_retbuf(b: ir::Bundle, v: ir::Node, retbuf: integer) -> boolean {
+  match el_ir::unspan(v) {
+    NdVar { n: x } => x == retbuf,
+    NdCall { def_nr, args } => def_nr >= 0
+      && def_nr < len(b.data.definitions)
+      && b.data.definitions[def_nr]!.name == "OpGetField"
+      && len(args) > 0
+      && names_retbuf(b, args[0]!, retbuf),
+    _ => false
+  }
+}
+
+fn find_copied_collection(b: ir::Bundle, node: ir::Node, retbuf: integer, params: const vector<ApiParam>, out_p: &integer, out_off: &integer) {
+  if out_p >= 0 {
+    return;
+  }
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr, args } => {
+      nm = if def_nr >= 0 && def_nr < len(b.data.definitions) { b.data.definitions[def_nr]!.name } else { "" };
+      if (nm == "OpAppendVector" || nm == "OpReplaceVector") && len(args) >= 2 && names_retbuf(b, args[0]!, retbuf) {
+        match el_ir::unspan(args[1]!) {
+          NdCall { def_nr: gd, args: src } => {
+            gnm = if gd >= 0 && gd < len(b.data.definitions) { b.data.definitions[gd]!.name } else { "" };
+            if gnm == "OpGetField" && len(src) == 3 {
+              pv = match el_ir::unspan(src[0]!) { NdVar { n: x } => x, _ => -1 };
+              off = match el_ir::unspan(src[1]!) { NdInt { n: o } => o, _ => -1 };
+              if pv >= 0 && off >= 0 {
+                for pm in params {
+                  if pm.slot == pv {
+                    out_p = pv;
+                    out_off = off;
+                    return;
+                  }
+                }
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    find_copied_collection(b, c, retbuf, params, out_p, out_off);
+  }
+}
+
+fn returns_borrowed_view(def: ir::Definition) -> boolean {
+  if def.returned_ref {
+    return true;
+  }
+  for d in el_types::deps(def.returned[0] ?? ir::TyVoid) {
+    if d >= 0 && d < 32768 {
+      if d >= len(def.attributes) || !def.attributes[d]!.hidden {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn library_producer(b: ir::Bundle, g: integer, std_end: integer) -> boolean {
+  if g < std_end || g >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[g]!;
+  nm = def.name;
+  (nm.starts_with("n_") || nm.starts_with("t_"))
+    && def.def_type == el::DT_FUNCTION
+    && def.c_sig == ""
+    && def.native == ""
+    && !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdNull)
+    && !def.position.file.contains("default/")
+    && type_owns_heap(b, def.returned[0] ?? ir::TyVoid)
+    && !returns_borrowed_view(def)
+}
+
+fn find_non_null_set(code: ir::Node, target: integer) -> ir::Node? {
+  u = el_ir::unspan(code);
+  match u {
+    NdSet { var, inner } => {
+      iu = el_ir::unspan(inner);
+      if var == target && !(iu is NdNull) {
+        return inner;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    got = find_non_null_set(c, target);
+    if got != null {
+      return got;
+    }
+  }
+  null
+}
+
+fn resolve_compiler_temp(f: ir::Function, full_code: ir::Node, v: ir::Node) -> ir::Node {
+  cur = el_ir::unspan(v);
+  for _ in 0..4 {
+    vn = match cur { NdVar { n: x } => x, _ => -1 };
+    if vn < 0 || vn >= len(f.variables) || !f.variables[vn]!.name.starts_with("__") {
+      return cur;
+    }
+    rhs = find_non_null_set(full_code, vn);
+    if rhs == null {
+      return cur;
+    }
+    cur = el_ir::unspan(rhs!);
+  }
+  cur
+}
+
+fn reads_only_parameters_walk(f: ir::Function, node: ir::Node) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n: x } => {
+      if x >= 0 && x < len(f.variables) && !f.variables[x]!.argument && !f.variables[x]!.name.starts_with("_") {
+        return false;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if !reads_only_parameters_walk(f, c) {
+      return false;
+    }
+  }
+  true
+}
+
+fn mentions_param_walk(node: ir::Node, params: const vector<ApiParam>) -> integer {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n: x } => {
+      for pm in params {
+        if pm.slot == x {
+          return x;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    got = mentions_param_walk(c, params);
+    if got >= 0 {
+      return got;
+    }
+  }
+  -1
+}
+
+fn collect_tails(v: ir::Node, out: &vector<ir::Node>) {
+  match v {
+    NdSpan { inner } => collect_tails(inner, out),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        collect_tails(ops[-1]!, out);
+      }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        collect_tails(items[-1]!, out);
+      }
+    },
+    NdIf { t, f } => {
+      collect_tails(t, out);
+      collect_tails(f, out);
+    },
+    NdReturn { inner } => collect_tails(inner, out),
+    _ => { out += [v]; }
+  }
+}
+
+fn collect_returns(node: ir::Node, out: &vector<ir::Node>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdReturn { inner } => collect_tails(inner, out),
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    collect_returns(c, out);
+  }
+}
+
+fn collect_sets_for(node: ir::Node, vars: const vector<integer>, out: &vector<ir::Node>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var, inner } => if vars.contains(var) && !(el_ir::unspan(inner) is NdNull) {
+      collect_tails(inner, out);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    collect_sets_for(c, vars, out);
+  }
+}
+
+fn answered_values(code: ir::Node) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  collect_tails(code, out);
+  collect_returns(code, out);
+  vars: vector<integer> = [];
+  for v in out {
+    match el_ir::unspan(v) {
+      NdVar { n: x } => if !vars.contains(x) { vars += [x]; },
+      _ => {}
+    }
+  }
+  if len(vars) > 0 {
+    collect_sets_for(code, vars, out);
+  }
+  out
+}
+
+fn visit_intermediate_reader(
+  b: ir::Bundle,
+  f: ir::Function,
+  full_code: ir::Node,
+  node: ir::Node,
+  params: const vector<ApiParam>,
+  std_end: integer,
+  wm: &vector<post_scope_dead_stores::WrittenParamsMemo>,
+  out_g: &integer,
+  out_p: &integer
+) {
+  if out_g >= 0 {
+    return;
+  }
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: op, args } => {
+      if op >= 0 && op < len(b.data.definitions) {
+        op_def = b.data.definitions[op]!;
+        nm = op_def.name;
+        projection = nm.starts_with("OpGet") || nm == "OpLengthVector" || nm == "t_6vector_len";
+        op_ret = op_def.returned[0] ?? ir::TyVoid;
+        scalar_call = (nm.starts_with("n_") || nm.starts_with("t_"))
+          && op >= std_end
+          && op_def.def_type == el::DT_FUNCTION
+          && !(el_ir::unspan(op_def.code[0] ?? ir::NdNull) is NdNull)
+          && !type_owns_heap(b, op_ret)
+          && !(el_types::base(op_ret) is TyVoid);
+        writes_visible = false;
+        if scalar_call {
+          written = post_scope_dead_stores::callee_written_params(b, op, wm, []);
+          for wp in written {
+            if wp >= 0 && wp < len(op_def.attributes) && !op_def.attributes[wp]!.hidden {
+              writes_visible = true;
+            }
+          }
+          for oa in op_def.attributes {
+            if !oa.hidden && !oa.constant && (el_types::base(oa.typedef[0] ?? ir::TyVoid) is TyRefVar) {
+              writes_visible = true;
+            }
+          }
+        }
+        if !writes_visible {
+          for a in args {
+            ai = a#index;
+            if !((projection && ai == 0) || scalar_call) {
+              continue;
+            }
+            ra = resolve_compiler_temp(f, full_code, a);
+            match ra {
+              NdCall { def_nr: g, args: g_args } => {
+                if library_producer(b, g, std_end) {
+                  only_params = true;
+                  hit_p = -1;
+                  for ga in g_args {
+                    if !reads_only_parameters_walk(f, ga) {
+                      only_params = false;
+                    }
+                    if hit_p < 0 {
+                      hit_p = mentions_param_walk(ga, params);
+                    }
+                  }
+                  if only_params && hit_p >= 0 {
+                    out_g = g;
+                    out_p = hit_p;
+                    return;
+                  }
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    visit_intermediate_reader(b, f, full_code, c, params, std_end, wm, out_g, out_p);
+  }
+}
+
+pub fn advise_api_per_call_work(e: el::El, b: ir::Bundle, std_end: integer) {
+  if env_variable("LOFT_NO_API_ADVICE") != null {
+    return;
+  }
+  wm: vector<post_scope_dead_stores::WrittenParamsMemo> = [];
+  nd = len(b.data.definitions);
+  for d_nr in std_end..nd {
+    def = b.data.definitions[d_nr]!;
+    code = def.code[0] ?? ir::NdNull;
+    if !def.pub_visible
+      || def.def_type != el::DT_FUNCTION
+      || def.synthetic != ""
+      || def.instance_of >= 0
+      || def.source != el::MAIN_SOURCE
+      || (el_ir::unspan(code) is NdNull) {
+      continue;
+    }
+    params: vector<ApiParam> = [];
+    for a in def.attributes {
+      atp = a.typedef[0] ?? ir::TyVoid;
+      if !a.hidden && !(el_types::base(atp) is TyRefVar) && type_owns_heap(b, atp) {
+        slot = a#index;
+        for v in def.variables.variables {
+          if v.argument && v.name == a.name {
+            slot = v#index;
+          }
+        }
+        params += [ApiParam { slot: slot, name: a.name }];
+      }
+    }
+    if len(params) == 0 {
+      continue;
+    }
+    returned = def.returned[0] ?? ir::TyVoid;
+    pos = def.position;
+    def_file = if pos.file == "" { e.file } else { pos.file };
+    shown = api_shown_name(def.name);
+    if el_types::is_collection(el_types::base(returned)) {
+      retbuf = hidden_retbuf_var(def);
+      if retbuf >= 0 {
+        cp = -1;
+        coff = -1;
+        find_copied_collection(b, code, retbuf, params, cp, coff);
+        if cp >= 0 {
+          pname = "?";
+          ptp: ir::TypeT = ir::TyVoid;
+          for pm in params {
+            if pm.slot == cp {
+              pname = pm.name;
+            }
+          }
+          for a in def.attributes {
+            if a.name == pname {
+              ptp = a.typedef[0] ?? ir::TyVoid;
+            }
+          }
+          fname = field_name_at(b, ptp, coff);
+          msg = "`{shown}` answers a COPY of `{pname}.{fname}` at every call — a caller cannot borrow across an API, so each call copies every element, and a caller that reads it per element copies it per element";
+          diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "api-copies-collection", msg, def_file, pos.line, pos.pos);
+        }
+      }
+      continue;
+    }
+    if (el_types::base(returned) is TyVoid) || (type_owns_heap(b, returned) && !(el_types::base(returned) is TyText)) {
+      continue;
+    }
+    out_g = -1;
+    out_p = -1;
+    for ans in answered_values(code) {
+      visit_intermediate_reader(b, def.variables, code, ans, params, std_end, wm, out_g, out_p);
+    }
+    if out_g >= 0 {
+      g_def = b.data.definitions[out_g]!;
+      g_shown = api_shown_name(g_def.name);
+      built = el_convert::source_type_name(e, el_types::base(g_def.returned[0] ?? ir::TyVoid));
+      pname = "?";
+      for pm in params {
+        if pm.slot == out_p {
+          pname = pm.name;
+        }
+      }
+      msg = "`{shown}` builds a `{built}` from `{pname}` with `{g_shown}` and answers one value of it — a caller that needs three values builds it three times";
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "api-redoes-per-field", msg, def_file, pos.line, pos.pos);
+    }
+  }
+}

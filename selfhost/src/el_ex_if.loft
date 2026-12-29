@@ -331,7 +331,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
         c.tp
       };
       // `@FR-E-Truthy-1`: a non-null collection slot cannot read null and is always truthy.
-      if !(eff_tp is TyOptional) && (eff_tp is TyVector || eff_tp is TyHash || eff_tp is TySorted || eff_tp is TyIndex) {
+      if env_variable("LOFT_NO_CONSTANT_CONDITION") == null && !(eff_tp is TyOptional) && (eff_tp is TyVector || eff_tp is TyHash || eff_tp is TySorted || eff_tp is TyIndex) {
         shown = match eff_tp {
           TyVector { inner } => if el_types::is_unknown(inner) { "vector" } else { el_convert::source_type_name(e, eff_tp) },
           _ => el_convert::source_type_name(e, eff_tp)

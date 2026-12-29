@@ -454,7 +454,7 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
   }
   nd = e.p.nodes[tp_idx!]!;
   if nd is STy { at, name, args, keys, not_null, keyed } {
-    if not_null {
+    if not_null && env_variable("LOFT_NO_HINT_NOT_NULL") == null {
       el::diag_advice(e, "not-null-deprecated", at, "`not null` is deprecated and has no effect — a type is non-null by default now");
       // `not` and `null` are two tokens, with any space between them: the edit takes both.
       for i in at..len(e.p.src) - 1 {
