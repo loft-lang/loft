@@ -2842,7 +2842,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       };
       // (One read off a tuple that is no literal is the same value in a slot that may be absent.)
       as_is = len(lit) != len(want) && !e.first_pass && !(hv is TyNull) && el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)));
-      ok = nested_ok || as_is || ((rebuilt || len(lit) == len(want)) && ((hv is TyNull && w is TyOptional && wb is TyReference) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
+      ok = nested_ok || as_is || ((rebuilt || len(lit) == len(want)) && ((hv is TyNull && w is TyOptional && (wb is TyReference || wb is TyVector || keyed_kind(wb))) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
       if !ok {
         return null;
       }

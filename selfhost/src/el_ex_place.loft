@@ -1803,7 +1803,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   ex(w!, ir::TyVoid)
 }
 
-fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
+pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
   pl = match el_types::base(place_tp) { TyRefVar { inner } => inner, _ => place_tp };
   cb = el_types::base(composed);
   pb = el_types::base(pl);

@@ -1,7 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
 // A list or a hash held in a name is appended to a local that is null.
 //
 // The rule is Col-Insert-Absent (@FR-Col-Insert-Absent): the local first becomes the empty collection.
 // `v += x` left a list null, and stopped the interpreter where the local was a hash.
+//
+// Axes it MOVES: the collection (a list of numbers, records, texts; a hash); once, again, in a loop;
+//   how the local came to be null (written, answered by a call).
+// Axes it HOLDS: the local is declared nullable.
+//
+// @falsified-at: 8653e6f52 — by hand: the list stays null; the hash stops the interpreter.
+//   CHANNEL: values, panic; both backends.
+//   WITNESS: `v: vector<integer>? = null; x = [7]; v += x;`
+//   ARMED: LOFT_LEAK_CHECK=1
 
 struct L { n: integer }
 

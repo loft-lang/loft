@@ -27,6 +27,11 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A value written to a member of a tuple must have the member's type.**  `t = (1, 2); t.0 = 2.5` was
+accepted and stored the bits of the fraction, and `t.0 = ["x"]` put texts in a list of numbers.  Both are
+refused now, as they are for a field: *"expected integer, got float on assignment"*.  Convert the value first.
+A whole number given to a `float` member is converted; it read `0` before (loft#3502).
+
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
 and left the list without the record.  Write `by_id += [item]`, which files it in both (loft#3467).
@@ -1156,6 +1161,18 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A list appended to nothing is no longer lost.**  Where a member of a tuple held `null`, `t.0 += [7]` left it
+`null`, and where a local did, `x = [7]; v += x` did the same.  Each now starts from an empty list (loft#3473, loft#3501).
+
+**A list written to a tuple's member that held `null` is released once.**  `t.0 = [7]` stopped the program,
+and so did `(a, b) = f()` where `f` answers a list that may be absent (loft#3474, loft#3505).
+
+**Lists joined with `+` are appended to a tuple's member once.**  `t.0 += [7] + [8]` on `[1]` gave
+`[1,7,1,7,8]` (loft#3503).
+
+**A hash, index or sorted list in a tuple takes what is written to it.**  `t.0 = [L { n: 7 }]` left it empty,
+or stopped the program, and records appended from a name or a `[for …]` were lost (loft#3504).
 
 **The filter of a loop can take the fields of a variant, and braces that are taken as fields say so.**
 `for d in shapes if d is Dot { r } { total += r; }` and `[for d in shapes if d is Dot { r } { r * 2 }]` stopped the

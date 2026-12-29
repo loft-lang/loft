@@ -753,7 +753,14 @@ impl Data {
         // caller discards this return value, and the emit-time callers run on resolved
         // types.  `u32::MAX` is what `type_def_nr` already answers for an unregistered
         // tuple, so the not-yet-known answer is spelled the way callers already read it.
-        if types.iter().any(Self::type_has_unresolved) {
+        //
+        // A member typed by a bare `null` has no layout either (`@FR-T-Record`): the tuple is
+        // refused where its body ends (`refuse_untyped_members`), and laid out it stopped the
+        // compiler before that.
+        if types
+            .iter()
+            .any(|t| Self::type_has_unresolved(t) || matches!(t.base(), Type::Null))
+        {
             return u32::MAX;
         }
         let name = self.tuple_key(types);

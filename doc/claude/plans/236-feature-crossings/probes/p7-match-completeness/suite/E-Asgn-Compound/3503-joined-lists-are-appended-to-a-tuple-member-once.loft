@@ -1,7 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
 // Lists joined with `+` are appended to a member of a tuple once, in order.
 //
 // The rule is E-Asgn-Compound (@FR-E-Asgn-Compound): the right side is one value, added to the place.
 // The first list was built in the member, and the member was then appended to itself.
+//
+// Axes it MOVES: the number of lists; which of them is a name, or the member itself; a member that
+//   holds null; a tuple in a tuple.
+// Axes it HOLDS: the element is a number.
+//
+// @falsified-at: 8653e6f52 — by hand: `[1,7,1,7,8]`, and nothing says so.
+//   CHANNEL: values; both backends.
+//   WITNESS: `t = ([1], 2); t.0 += [7] + [8];`
+//   ARMED: LOFT_LEAK_CHECK=1
 
 fn test_two_and_three_lists() {
   t = ([1], 2);

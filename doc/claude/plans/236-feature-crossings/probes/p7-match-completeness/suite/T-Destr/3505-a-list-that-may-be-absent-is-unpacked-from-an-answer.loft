@@ -1,7 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
 // A tuple with a list that may be absent is unpacked into names of its own.
 //
 // The rule is T-Destr (@FR-T-Destr): each name is bound to its member, a list by copy (@FR-B-Copy).
 // The name and the tuple released one list, and the program stopped on the second release.
+//
+// Axes it MOVES: a list that is there, and one that is not; a call and a function value; a loop; the
+//   name written after.
+// Axes it HOLDS: the tuple has one list and one number.
+//
+// @falsified-at: 8653e6f52 — by hand: the program stops on a store freed twice.
+//   CHANNEL: panic; both backends.
+//   WITNESS: `(a, b) = pair(2);` where `pair` answers `(vector<integer>?, integer)`.
+//   ARMED: LOFT_LEAK_CHECK=1
 
 fn pair(k: integer) -> (vector<integer>?, integer) { ([7], k) }
 

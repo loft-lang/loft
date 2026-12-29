@@ -2564,6 +2564,13 @@ that variable, field or element by its own name"
         } else if !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some()) {
             self.closure_parent_end(d_nr);
         }
+        if !self.first_pass && self.lexer.diagnostics().error_count() == 0 {
+            self.vars.refuse_untyped_members(
+                &mut self.lexer,
+                &self.data,
+                &self.data.definitions[d_nr as usize].code,
+            );
+        }
         self.body_end(d_nr);
         self.data.definitions[d_nr as usize]
             .variables
@@ -3133,6 +3140,13 @@ that variable, field or element by its own name"
                 .retire_capture_placeholders(self.data.def(d_nr).code());
         } else if !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some()) {
             self.closure_parent_end(d_nr);
+        }
+        if !self.first_pass && self.lexer.diagnostics().error_count() == 0 {
+            self.vars.refuse_untyped_members(
+                &mut self.lexer,
+                &self.data,
+                &self.data.definitions[d_nr as usize].code,
+            );
         }
         self.body_end(d_nr);
         self.data.definitions[d_nr as usize]
@@ -10233,11 +10247,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // synthesised `never`, and naming that (or prescribing a `use` for it) points
             // at something the author never wrote.  Fatal because every caller below needs
             // a record shape, so the parse cannot usefully go on.
-            diagnostic!(
-                self.lexer,
-                Level::Fatal,
-                "cannot build this record — its type never resolved"
-            );
+            // (A tuple with a member that is a bare `null` names no undefined type: it says so.)
+            let said = if crate::variables::Function::holds_untyped_member(&self.data, in_t, false)
+            {
+                crate::variables::Function::untyped_member_message("this tuple")
+            } else {
+                "cannot build this record — its type never resolved".to_string()
+            };
+            diagnostic!(self.lexer, Level::Fatal, "{said}");
             return ls;
         }
         // P188: when the LHS local is a keyed collection

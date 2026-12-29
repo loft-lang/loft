@@ -12991,10 +12991,12 @@ use a separate collection or add after the loop"
                 _ => None,
             };
             let mut member_for_null = member_tp.clone();
-            // `@FR-T-Chk` — so does a KEYED member name what a `[…]` written to it builds.
+            // `@FR-T-Chk` — so does a collection member name what a `[…]` written to it builds.
             let seeding = member_tp.as_ref().is_some_and(|m| {
                 Self::seeds_lambda_hint(m)
-                    || crate::parser::vectors::is_keyed(m) && self.lexer.peek_token("[")
+                    || (crate::parser::vectors::is_keyed(m) || matches!(m.base(), Type::Vector(..)))
+                        && self.lexer.peek_token("[")
+                    || matches!(m.base(), Type::Tuple(_)) && self.lexer.peek_token("(")
             });
             let saved_expected = if seeding {
                 let m = member_tp

@@ -1618,6 +1618,19 @@ pub fn refuse_apart(e: el::El, have: ir::TypeT, want: ir::TypeT, what: text, at:
   true
 }
 
+// The same for a value written to a member of a tuple, which nothing converts further on: two scalars
+// or two lists with no conversion between them are asked here as well (`@FR-T-Chk`).
+pub fn refuse_member_apart(e: el::El, have: ir::TypeT, want: ir::TypeT, at: integer) -> boolean {
+  if refuse_apart(e, have, want, "assignment", at) {
+    return true;
+  }
+  if e.first_pass || !(scalar_apart(have, want) || vectors_apart(have, want)) {
+    return false;
+  }
+  el::diag_error(e, at, "expected {source_type_name(e, want)}, got {source_type_name(e, have)} on assignment");
+  true
+}
+
 // `Parser::present_list_cure` (`@FR-T-Chk-Vec`): the cure where a list whose elements are always
 // there is given for one whose elements may be absent.
 pub fn present_list_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {

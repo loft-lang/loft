@@ -1,8 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
 // An append to a list member of a tuple that holds null starts from the empty list.
 //
 // The rule is Col-Insert-Absent (@FR-Col-Insert-Absent): an absent list and an empty one are the same
 // place to an insert.  A member had no store to append to, and `t.0 += w` left it null.
 // An append in a branch that did not run leaves the null.
+//
+// Axes it MOVES: how the value is written (in place, a name, a comprehension); the holder of the
+//   tuple (a local, a tuple, a field, a parameter, an answer); once, in a loop, in a branch; the
+//   element (a number, a record, a text).  An index write follows the append.
+// Axes it HOLDS: the member is a list and holds null before the write.
+//
+// @falsified-at: 8653e6f52 — by hand: every append to the member is lost, and it reads null.
+//   CHANNEL: values; both backends.
+//   WITNESS: `t: (vector<integer>?, integer) = (null, 2); t.0 += [7];`
+//   HOLDS: `test_a_field`, whose tuple lies in a record, but for the leak.
+//   ARMED: LOFT_LEAK_CHECK=1
 
 struct L { n: integer }
 struct H { t: (vector<integer>?, integer), k: integer }

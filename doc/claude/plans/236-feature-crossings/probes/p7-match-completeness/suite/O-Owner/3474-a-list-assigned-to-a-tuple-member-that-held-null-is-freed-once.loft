@@ -1,7 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
 // A list assigned to a tuple member that held null is released once.
 //
 // The rule is O-Owner (@FR-O-Owner): a store has one owner.  The member named no store, so its tuple
 // released the list beside the function that built it.
+//
+// Axes it MOVES: how the value is written (in place, a name, a call, `??`); the holder of the tuple
+//   (a local, a tuple, a field, a parameter, an answer); once, again, in a loop, in a branch.
+// Axes it HOLDS: the member is a list, and its first value is null.
+//
+// @falsified-at: 8653e6f52 — by hand: the program stops on a store freed twice.
+//   CHANNEL: panic; both backends.
+//   WITNESS: `t: (vector<integer>?, integer) = (null, 2); t.0 = [7];`
+//   ARMED: LOFT_LEAK_CHECK=1
 
 struct H { t: (vector<integer>?, integer), k: integer }
 struct L { n: integer }

@@ -1162,6 +1162,7 @@ impl Parser {
                             Some(self.data.def(*c).original_name().clone())
                         }
                         Value::CallRef(..) => Some("a function value".to_string()),
+                        Value::Iter(..) => Some("a slice".to_string()),
                         _ => None,
                     };
                     if let Some(callee) = callee {
@@ -1178,7 +1179,15 @@ impl Parser {
                         self.warn_dropped_result(&callee, &stmt_start);
                     }
                 }
-                if self.held_discard(&mut n, &t) {
+                if let Value::Iter(_, bounds, ..) = n.unspan() {
+                    // A slice nothing reads makes no list: its place and its bounds run, once,
+                    // and no element is read.
+                    match bounds.as_ref().clone() {
+                        Value::Insert(ls) => Self::move_insert_elements(&mut l, ls),
+                        Value::Null => {}
+                        once => l.push(once),
+                    }
+                } else if self.held_discard(&mut n, &t) {
                     l.push(n);
                 } else {
                     l.push(Value::Drop(Box::new(n)));

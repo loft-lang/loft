@@ -1211,6 +1211,10 @@ pub fn eval_tuple_member_rhs(e: el::El, vars: el_vars::Vars, op: text, mt: ir::T
       vars.lambda_node = rhs;
       vars.lambda_hint = el_types::base(mt);
     }
+    // (An empty `[]` is a list of the member's own element.)
+    if el_types::base(mt) is TyVector && match e.p.nodes[rhs] { SVecLit { items } => len(items) == 0, _ => false } {
+      vars.empty_tail = rhs;
+    }
   }
   tx = el_ex_assign::expression(e, vars, rhs);
   vars.in_tuple_member = saved_itm;
@@ -2054,7 +2058,7 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if op == "=" && el_convert::refuse_apart(e, tx.tp, mt, "assignment", el_ex_null::node_start(e, rhs)) {
+  if op == "=" && el_convert::refuse_member_apart(e, tx.tp, mt, el_ex_null::node_start(e, rhs)) {
     return ex(ir::NdNull, ir::TyVoid);
   }
   w = -1;
@@ -2095,6 +2099,9 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     cx = call_op(e, vars, op[..-1], [ir::NdTupleGet { var: w, idx: tix }, tx.code], [mt, tx.tp], spelled: op);
     if el_types::is_unknown(cx.tp) {
       return null;
+    }
+    if !el_ex_place::check_compound_result(e, op[..-1], mt, tx.tp, cx.tp) {
+      return ex(ir::NdNull, ir::TyVoid);
     }
     cx = el_ex_binary::width32_op(e, op[..-1], mt, tx.tp, cx);
     guarded = el_convert::guard_compound(e, cx.code, mt, mt is TyOptional);

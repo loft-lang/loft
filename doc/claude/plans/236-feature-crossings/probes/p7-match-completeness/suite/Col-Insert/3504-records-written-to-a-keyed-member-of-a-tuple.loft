@@ -1,7 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
 // Records written to a keyed member of a tuple are filed under their keys.
 //
 // The rule is Col-Insert (@FR-Col-Insert): `c += [ rec, … ]` places each record by its key.
 // A list in a name and a `[for …]` were dropped, and an append in a tuple in a tuple replaced the hash.
+//
+// Axes it MOVES: how the records are written (in place, a name, a comprehension); the collection
+//   (`hash`, `sorted`, `index`); a member that holds null; a tuple in a tuple.
+// Axes it HOLDS: the record has one key.
+//
+// @falsified-at: 8653e6f52 — by hand: the member keeps what it held, and nothing says so.
+//   CHANNEL: values; both backends.
+//   WITNESS: `t: (hash<L[n]>, integer) = ([L { n: 1 }], 2); x = [L { n: 7 }]; t.0 += x;`
+//   ARMED: LOFT_LEAK_CHECK=1
 
 struct L { n: integer }
 

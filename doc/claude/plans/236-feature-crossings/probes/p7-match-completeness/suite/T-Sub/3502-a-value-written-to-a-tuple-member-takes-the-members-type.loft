@@ -1,7 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
 // A value written to a member of a tuple is converted to the type of the member.
 //
 // The rule is T-Sub (@FR-T-Sub): the value is checked against the type of the place, as for a local.
 // The member kept the bits of the whole number, so a `float` member read `0.000`.
+//
+// Axes it MOVES: the type of the member (`float`, `single`, `float?`); a written number and a name;
+//   a tuple in a tuple.
+// Axes it HOLDS: the value is a whole number.
+//
+// @falsified-at: 8653e6f52 — by hand: the interpreter reads 0.000, and the C compiler refuses the
+//   program.
+//   CHANNEL: values; both backends.
+//   WITNESS: `t: (float, integer) = (1.5, 2); t.0 = 3;`
 
 fn test_a_whole_number_into_a_float() {
   t: (float, integer) = (1.5, 2);
