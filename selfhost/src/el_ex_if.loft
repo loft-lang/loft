@@ -44,6 +44,7 @@ use el_ex_tuple;
 use el_ex_format;
 use el_ex_text_return;
 use el_ex_substitute;
+use el_link_records;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
@@ -366,11 +367,15 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   }
   arm_expect(e, vars, then, expected);
   writes = el_vars::set_writes_aside(vars);
+  // The binds that reach the arms, and what each arm leaves (`Vars.links`).
+  links = vars.links.binds;
+  vars.links.left = links;
   t = if capture_list_took_body(e, is_vd, cond, then) {
     ex(el_ir::v_block([], ir::TyNever, "empty block"), ir::TyNever)
   } else {
     el_ex_assign::parse_block(e, vars, then, "if", chain_expected)
   };
+  true_links = el_link_records::take_left(vars);
   el_vars::put_writes_back(vars, writes);
   vars.enum_hint = then_prev_eh;
   vars.expect_node = kn;
@@ -452,6 +457,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     vars.enum_hint = else_eh;
   }
   else_writes = el_vars::set_writes_aside(vars);
+  el_link_records::set_binds(vars, links);
   // (An `else if` is read as the `if` it is — under a keyed expectation, handed it: its own arms
   // build the collection.)
   f = if e.p.nodes[other!] is SIf {
@@ -481,6 +487,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     vars.expect = kt;
     fb
   };
+  el_link_records::join(vars, true_links, if e.p.nodes[other!] is SIf { vars.links.binds } else { el_link_records::take_left(vars) });
   el_vars::put_writes_back(vars, else_writes);
   vars.enum_hint = else_prev_eh;
   if len(neg_bindings) > 0 {

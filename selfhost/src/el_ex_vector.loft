@@ -50,6 +50,7 @@ use el_walk_replace;
 use el_ex_walk;
 use el_ex_loop;
 use el_ex_substitute;
+use el_link_records;
 use el_ex_elsewhere;
 use el_ex_slot;
 use el_group;
@@ -3680,35 +3681,19 @@ pub fn int_node(n: integer) -> ir::Node {
 // linked group is spelled against the field.  The answer is the read the link is bound to: a member
 // of a group is read out of a held record (`el_group::hold`).  Second pass only.
 pub fn link_origin(e: el::El, vars: el_vars::Vars, lv: integer, code: ir::Node, tp: ir::TypeT) -> ir::Node {
-  if e.first_pass || lv < 0 {
+  if lv < 0 {
     return code;
   }
   held = el_group::hold(e, vars, code, tp, lv);
-  if held != null {
-    return held!;
+  if held == null && !e.first_pass {
+    el_group::forget(vars, lv);
+    def = el_link_records::struct_read(e, vars, code);
+    if def >= 0 {
+      el_group::record_origin(vars, lv, el_ir::unspan(code), def);
+    }
   }
-  if vars.mv_origins.contains(lv) {
-    return code;
-  }
-  match el_ir::unspan(code) {
-    NdCall { def_nr: ld, args: la } => {
-      if el::def(e, ld).name == "OpGetField" && len(la) == 3 {
-        match el_ir::unspan(la[0]!) {
-          NdVar { n: lr } => {
-            pd = struct_ref(e, el_types::base(el_vars::tp(vars, lr)));
-            if pd >= 0 {
-              vars.mv_origins += [lv];
-              vars.mv_origin_reads += [el_ir::unspan(code)];
-              vars.mv_origin_defs += [pd];
-            }
-          },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  code
+  el_link_records::note_bind(e, vars, lv, code);
+  if held == null { code } else { held! }
 }
 
 // `is_amp_place`'s refusal of a `-> &T` call whose borrowed argument is a call result: the

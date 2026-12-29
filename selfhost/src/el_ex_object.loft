@@ -52,6 +52,7 @@ use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_vector;
 use el_ex_substitute;
+use el_link_records;
 use el_ex_slot;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
@@ -2699,6 +2700,10 @@ pub fn holder_type(e: el::El, vars: el_vars::Vars, base: ir::Node) -> integer {
       if hnm == "OpVectorRef" || hnm == "OpVectorRefNullable" || hnm == "OpGetVector" || hnm == "OpGetVectorNullable" {
         helem = vector_element_type(e, vars, args[0] ?? ir::NdNull);
         return if helem < 0 { -1 } else { el_schema::key_owner(e, helem) };
+      }
+      // A record a lambda captured, read from its slot.
+      if hnm == "OpGetDbRef" && e.closure_var >= 0 && el_ir::unspan(args[0] ?? ir::NdNull) == ir::NdVar { n: e.closure_var } {
+        return record_type(e, el_ex_place::place_type(e, vars, base));
       }
       if hnm != "OpGetField" {
         return -1;

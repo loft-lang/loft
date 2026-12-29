@@ -5886,6 +5886,7 @@ use #count instead"
             // (What a call answers is the walk's own: no other member of it is read again.)
             let held_record = if is_par
                 || Self::is_source_place(&expr, &self.data)
+                // @FR-O-Proxy asks alloc — a source no local holds is a fresh value of the walk
                 || self
                     .viewing_its_holder(&expr, in_type.without_deps())
                     .depend()

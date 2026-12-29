@@ -21,6 +21,7 @@ use el_ex_name;
 use el_ex_vector;
 use el_walk_places;
 use el_place_node;
+use el_link_records;
 
 // One record type a collection field may be read from: `tag` is the ordinal of the variant the value
 // must hold (0 where nothing is to be asked) and `value` that value; `place` is the field read, its
@@ -36,6 +37,7 @@ pub fn holders(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<Holder>
   match place {
     // A pattern's payload binding, or a `&` link: the field it was bound from.
     NdVar { n: v } => {
+      el_link_records::note_write(e, vars, v, e.at);
       for o in vars.mv_origins {
         if o == v {
           read = el_ir::unspan(vars.mv_origin_reads[o#index]!);
@@ -53,6 +55,9 @@ pub fn holders(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<Holder>
     },
     NdBlock { block } => if len(block) > 0 && block[0]!.name == "variant field" && len(block[0]!.operators) == 1 { getter_holders(e, vars, block[0]!.operators[0]!) } else { [] },
     NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpGetDbRef" {
+        el_link_records::note_captured_write(e, vars, place, e.at);
+      }
       if el::def(e, def_nr).name != "OpGetField" || len(args) != 3 {
         return [];
       }
@@ -176,7 +181,13 @@ pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link:
   projection = match record { NdCall { def_nr } => projection_op(el::def(e, def_nr).name), _ => false };
   bound = if projection { record } else { el::cl(e, "OpGetField", [record, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, def).known_type }]) };
   view = el_ex_vector::viewing_its_holder(e, bound, el_types::with_deps(view, el_types::deps(tp)));
-  held = if known >= 0 && el_types::is_same(el_vars::tp(vars, known), view) { known } else { el_vars::create_unique(vars, "held", view) };
+  // Named after its link: it fills the slot of a closure that captures the link, and a slot is matched
+  // to its local by name (`scope_fn::holds_record_of`).
+  held = if known >= 0 && el_types::is_same(el_vars::tp(vars, known), view) {
+    known
+  } else {
+    el_vars::create_unique(vars, if link >= 0 { "held_{el_vars::name_of(vars, link)}" } else { "held" }, view)
+  };
   el_vars::set_type(vars, held, view);
   el_vars::set_skip_free(vars, held, "hold_group_record");
   el_vars::set_amp_link(vars, held);
@@ -184,7 +195,7 @@ pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link:
   read = el_place_node::replace_place_node(e, code, record, held);
   if link >= 0 {
     if held != known {
-      vars.held_records += [el_vars::VecLink { a: link, b: held }];
+      vars.links.held += [el::HeldRecord { link: link, held: held }];
     }
     record_origin(vars, link, el_ir::unspan(read), def);
     record_target(e, vars, link, held, el_schema::struct_fields(e, first.tp)[field_at(e, first.tp, first.off)]!.name);
@@ -194,11 +205,11 @@ pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link:
 }
 
 // The variable that holds the record of link `link`, -1 for none.
-fn held_of(vars: el_vars::Vars, link: integer) -> integer {
+pub fn held_of(vars: el_vars::Vars, link: integer) -> integer {
   held = -1;
-  for p in vars.held_records {
-    if link >= 0 && p.a == link {
-      held = p.b;
+  for p in vars.links.held {
+    if link >= 0 && p.link == link {
+      held = p.held;
     }
   }
   held
@@ -214,8 +225,46 @@ fn record_def(e: el::El, tp: integer) -> integer {
   -1
 }
 
+// Link `link` names what `bind` says from here on: the field it reads and the syntax of a write to it.
+pub fn aim(vars: el_vars::Vars, link: integer, bind: el::LinkBind) {
+  forget(vars, link);
+  if bind.def >= 0 {
+    record_origin(vars, link, bind.read, bind.def);
+  }
+  if bind.target >= 0 {
+    vars.field_links += [link];
+    vars.field_link_syn += [bind.target];
+  }
+}
+
+// Link `link` was bound to a list of which nothing is known.
+pub fn forget(vars: el_vars::Vars, link: integer) {
+  if vars.mv_origins.contains(link) {
+    kept = [for o in vars.mv_origins if o != link { o#index }];
+    vars.mv_origin_reads = [for i in kept { vars.mv_origin_reads[i]! }];
+    vars.mv_origin_defs = [for i in kept { vars.mv_origin_defs[i]! }];
+    vars.mv_origins = [for i in kept { vars.mv_origins[i]! }];
+  }
+  at = el_vars::field_link_at(vars, link);
+  if at >= 0 {
+    vars.field_links = [for f in vars.field_links if f != link { f }];
+    vars.field_link_syn = [for f in vars.field_link_syn if f#index != at { f }];
+  }
+}
+
+// `Parser::owes_a_group`: is the list `bind` names a member of a linked group?
+pub fn owes_a_group(e: el::El, bind: el::LinkBind) -> boolean {
+  if bind.def < 0 || el::def(e, bind.def).known_type == el_schema::NO_TYPE {
+    return false;
+  }
+  if bind.target >= 0 {
+    return true;
+  }
+  len([for h in field_holder(e, el_ir::unspan(bind.read), el::def(e, bind.def).known_type) if len(members(e, h)) >= 2 { 1 }]) > 0
+}
+
 // Link `link` reads its field by `read`, out of a record of `def`.
-fn record_origin(vars: el_vars::Vars, link: integer, read: ir::Node, def: integer) {
+pub fn record_origin(vars: el_vars::Vars, link: integer, read: ir::Node, def: integer) {
   for o in vars.mv_origins {
     if o == link {
       vars.mv_origin_reads[o#index] = read;

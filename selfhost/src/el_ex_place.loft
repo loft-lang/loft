@@ -65,6 +65,7 @@ use el_place_node;
 use el_ex_text_return;
 use el_ex_format;
 use el_ex_substitute;
+use el_link_records;
 use el_ex_place_write;
 use opt_vr_disturb;
 use scope_capture_keep;
@@ -3261,6 +3262,12 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
       if nm == "OpGetRecord" && len(args) >= 2 {
         kd = el_types::keyed_elem(el_types::base(place_type(e, vars, args[0])));
         return if kd >= 0 { ir::TyReference { n: kd, dep: [] } } else { ir::TyVoid };
+      }
+      if nm == "OpGetDbRef" {
+        crt = el_link_records::captured_record(e, n);
+        if crt != null {
+          return crt!;
+        }
       }
       if (nm == "OpGetField" && len(args) == 3) || (nm == "OpGetDbRef" && len(args) == 2) {
         rd = holder_record_def(e, place_type(e, vars, args[0]));

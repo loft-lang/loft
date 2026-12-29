@@ -333,6 +333,20 @@ fn rebound_walk(root_code: ir::Node, n: ir::Node, f: ir::Function, ops: scope_sc
         }
       }
     },
+    // A `&` link to a member of a group reads its list from a record held for it, whose own bind
+    // names what the link is in.
+    NdSet { var: h, inner: rhs } if !scope_fn::has(rebound, h) => {
+      link = scope_fn::holds_record_of(f, h);
+      bb = if link == "" { -1 } else { built_backing(rhs, ops.database, ops.get_field) };
+      if bb >= 0 {
+        for c in rebound {
+          if scope_fn::name(f, c) == link {
+            add_cap_backing(rb.backings, c, bb);
+            break;
+          }
+        }
+      }
+    },
     NdSet { var: c, inner: rhs } => if scope_fn::has(rebound, c) {
       bb = built_backing(rhs, ops.database, ops.get_field);
       bk = bb;
@@ -344,7 +358,7 @@ fn rebound_walk(root_code: ir::Node, n: ir::Node, f: ir::Function, ops: scope_sc
           -1
         };
       }
-      if bk >= 0 {
+      if bk >= 0 && scope_fn::holds_record_of(f, bk) == "" {
         add_cap_backing(rb.backings, c, bk);
       }
       if !backed && !scope_fn::has(rb.unbacked, c) {

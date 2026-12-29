@@ -1,0 +1,456 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F12 — Expression elaboration, part: which list a `&` link names where it is used
+// (`@FR-B-Ref-Alias`, `@FR-Col-Group`).  A link may be bound again, in a branch or a loop, and a
+// write through it owes the other members of the group the list is in: that group is known where
+// every bind that reaches the write names a list of one struct, and the write is refused where they
+// differ.
+//
+// `@FR-L-CapRef` — a closure that captures such a link captures the record its path named
+// (`el_group::hold`).  The slot of the link holds that record, and the lambda reads the list as the
+// record's field, so a write in it reaches the other members as one in the frame does.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_convert;
+use el_ex_if;
+use el_ex_object;
+use el_group;
+use el_ex_closure;
+use el_walk_places;
+
+// `LinkBind::same_struct`: do two binds name a list of one struct?  Its lists of one element type are
+// one group.
+fn same_struct(e: el::El, a: el::LinkBind, b: el::LinkBind) -> boolean {
+  if a.def >= 0 && b.def >= 0 && el::def(e, a.def).def_type != el::DT_ENUM && el::def(e, b.def).def_type != el::DT_ENUM {
+    return a.def == b.def;
+  }
+  same_bind(a, b)
+}
+
+fn same_bind(a: el::LinkBind, b: el::LinkBind) -> boolean {
+  a.def == b.def && a.held == b.held && a.read == b.read
+}
+
+fn knows(binds: vector<el::LinkBind>, bind: el::LinkBind) -> boolean {
+  for b in binds {
+    if same_bind(b, bind) {
+      return true;
+    }
+  }
+  false
+}
+
+// The struct whose field `code` reads out of a local, -1 for any other list.
+pub fn struct_read(e: el::El, vars: el_vars::Vars, code: ir::Node) -> integer {
+  match el_ir::unspan(code) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
+      match el_ir::unspan(args[0]!) {
+        NdVar { n } => struct_ref(e, el_types::base(el_vars::tp(vars, n))),
+        _ => -1
+      }
+    } else {
+      -1
+    },
+    _ => -1
+  }
+}
+
+// `Parser::note_link_bind`: the `&` bind of the collection link `link` to `code` was read.  From here on
+// it names this list alone.
+pub fn note_bind(e: el::El, vars: el_vars::Vars, link: integer, code: ir::Node) {
+  moved = false;
+  outer = 0;
+  for x in vars.bound_in {
+    if x.nr == link {
+      moved = x.first_loop != el_vars::current_loop(vars) || x.first_depth != len(vars.active_loops) + vars.whiles;
+      outer = x.block;
+    }
+  }
+  if e.first_pass {
+    note_first(e, el_vars::name_of(vars, link), struct_read(e, vars, code), moved);
+    return;
+  }
+  bind = el::LinkBind { held: el_group::held_of(vars, link) };
+  for o in vars.mv_origins {
+    if o == link {
+      bind.read = vars.mv_origin_reads[o#index]!;
+      bind.def = vars.mv_origin_defs[o#index]!;
+    }
+  }
+  at = el_vars::field_link_at(vars, link);
+  if at >= 0 {
+    bind.target = vars.field_link_syn[at]!;
+  }
+  if moved {
+    refuse_writes_before(e, vars, link, outer, bind);
+  }
+  set_reaching(vars, link, [bind]);
+}
+
+// What the first pass sees of a bind: the struct each link names first, and the links bound again, to a
+// list of another struct, in a loop they were not bound in first.
+fn note_first(e: el::El, name: text, def: integer, moved: boolean) {
+  before = def;
+  known = false;
+  for s in e.link_structs {
+    if s.ctx == e.context && s.name == name {
+      before = s.def;
+      known = true;
+    }
+  }
+  if !known {
+    e.link_structs += [el::LinkStruct { ctx: e.context, name: name, def: def }];
+  }
+  if moved && (def < 0 || def != before) && !moves_in_loop(e, e.context, name) {
+    e.links_moved += [el::LinkStruct { ctx: e.context, name: name, def: def }];
+  }
+}
+
+fn moves_in_loop(e: el::El, ctx: integer, name: text) -> boolean {
+  for m in e.links_moved {
+    if m.ctx == ctx && m.name == name {
+      return true;
+    }
+  }
+  false
+}
+
+fn reaching(vars: el_vars::Vars, link: integer) -> vector<el::LinkBind> {
+  for r in vars.links.binds {
+    if r.link == link {
+      return r.binds;
+    }
+  }
+  []
+}
+
+fn set_reaching(vars: el_vars::Vars, link: integer, binds: vector<el::LinkBind>) {
+  for r in vars.links.binds {
+    if r.link == link {
+      vars.links.binds[r#index].binds = binds;
+      return;
+    }
+  }
+  vars.links.binds += [el::LinkReach { link: link, binds: binds }];
+}
+
+// A bind of `link` in a loop reaches the writes further up in that loop too.  `outer` is the block the
+// link was bound in first.
+fn refuse_writes_before(e: el::El, vars: el_vars::Vars, link: integer, outer: integer, bind: el::LinkBind) {
+  here = e.link_path + vars.block_path;
+  depth = 0;
+  for b in vars.block_path {
+    if b == outer {
+      depth = len(e.link_path) + b#index + 1;
+    }
+  }
+  for w in e.link_writes {
+    shared = 0;
+    for p in w.path {
+      if p#index == shared && shared < len(here) && here[shared]! == p {
+        shared += 1;
+      }
+    }
+    if w.ctx == e.context && w.link == link && shared > depth && !knows(w.binds, bind) {
+      e.link_writes[w#index].binds += [bind];
+    }
+  }
+}
+
+// A block opens: the binds that reach it are kept beside it (`leave_block`).
+pub fn enter_block(vars: el_vars::Vars) {
+  el_vars::open_block(vars);
+  vars.links.frames += [el::LinkState { binds: vars.links.binds }];
+}
+
+// …and ends, its code `code`: what follows is reached by the binds that reached the block and by those
+// it left, unless it always leaves the function.
+pub fn leave_block(e: el::El, vars: el_vars::Vars, code: ir::Node) {
+  el_vars::close_block(vars);
+  n = len(vars.links.frames);
+  if n == 0 {
+    return;
+  }
+  before = vars.links.frames[n - 1]!.binds;
+  vars.links.frames = vars.links.frames[0..n - 1];
+  if e.first_pass {
+    return;
+  }
+  left: vector<el::LinkReach> = [];
+  if !leaves_function(e, code) {
+    left = vars.links.binds;
+  }
+  vars.links.left = left;
+  join(vars, before, left);
+  report(e, len(vars.block_path) == 0 && len(e.link_path) == 0);
+}
+
+// What the block read last left of the binds (`Vars.links`), taken.
+pub fn take_left(vars: el_vars::Vars) -> vector<el::LinkReach> {
+  left = vars.links.left;
+  vars.links.left = [];
+  left
+}
+
+// `Parser::join_link_binds`: the binds of `before` and of `after` reach what is read next.
+pub fn join(vars: el_vars::Vars, before: vector<el::LinkReach>, after: vector<el::LinkReach>) {
+  joined = before;
+  for a in after {
+    at = -1;
+    for j in joined {
+      if j.link == a.link {
+        at = j#index;
+      }
+    }
+    if at < 0 {
+      joined += [a];
+      continue;
+    }
+    for b in a.binds {
+      if !knows(joined[at]!.binds, b) {
+        joined[at].binds += [b];
+      }
+    }
+  }
+  set_binds(vars, joined);
+}
+
+// `Parser::set_link_binds`: `binds` reach what is read next.
+pub fn set_binds(vars: el_vars::Vars, binds: vector<el::LinkReach>) {
+  for r in binds {
+    if len(r.binds) > 0 {
+      el_group::aim(vars, r.link, r.binds[len(r.binds) - 1]!);
+    }
+  }
+  vars.links.binds = binds;
+}
+
+// `Parser::leaves_function`: does the block `code` always leave the function?
+fn leaves_function(e: el::El, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdBlock { block } => {
+      for o in block[0]!.operators {
+        if el_ir::unspan(o) is NdReturn {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  el_ex_if::ends_in_halt(e, code)
+}
+
+// `Parser::note_link_write`: a write at `at` to a member of the group behind the link `link`.
+pub fn note_write(e: el::El, vars: el_vars::Vars, link: integer, at: integer) {
+  if e.first_pass {
+    return;
+  }
+  binds = reaching(vars, link);
+  if len(binds) > 0 {
+    push_write(e, vars, e.context, link, el_vars::written_name_of(vars, link), at, binds);
+  }
+}
+
+// The syntax of the field that a write `op` to the local or capture `name` is a write to, `last` being
+// the last node of the write; -1 where the write stays one to `name`.  The write is noted.
+pub fn written_target(e: el::El, vars: el_vars::Vars, name: text, op: text, last: integer) -> integer {
+  link = el_vars::var(vars, name);
+  if link < 0 {
+    for c in e.captures {
+      if c.name == name && !e.first_pass {
+        if c.link.held < 0 && len(c.link.binds) > 0 {
+          push_write(e, vars, c.link.ctx, c.link.nr, name, el::past_node(e, last), c.link.binds);
+        }
+        return c.link.target;
+      }
+    }
+    return -1;
+  }
+  note_write(e, vars, link, el::past_node(e, last));
+  at = el_vars::field_link_at(vars, link);
+  if at < 0 || (op != "+=" && e.first_pass) {
+    return -1;
+  }
+  if vars.field_link_syn[at]! < 0 {
+    el::refuse(e, "a write through a link to a member of a group");
+  }
+  vars.field_link_syn[at]!
+}
+
+// `Parser::note_captured_link_write`: the same for a link this lambda captured whose slot, read by
+// `place`, holds the link itself.
+pub fn note_captured_write(e: el::El, vars: el_vars::Vars, place: ir::Node, at: integer) {
+  if e.first_pass {
+    return;
+  }
+  c = slot_capture(e, place);
+  if c != null && c!.link.held < 0 && len(c!.link.binds) > 0 {
+    push_write(e, vars, c!.link.ctx, c!.link.nr, c!.name, at, c!.link.binds);
+  }
+}
+
+fn push_write(e: el::El, vars: el_vars::Vars, ctx: integer, link: integer, name: text, at: integer, binds: vector<el::LinkBind>) {
+  e.link_writes += [el::LinkWrite {
+    ctx: ctx,
+    link: link,
+    name: name,
+    at: at,
+    line: e.p.eline[at] ?? 0,
+    path: e.link_path + vars.block_path,
+    binds: binds,
+    reported: false
+  }];
+}
+
+// `Parser::report_link_writes`: refuse the writes noted so far whose list may be one of two structs,
+// where a group is owed; `last` where no bind can follow.
+fn report(e: el::El, last: boolean) {
+  told: vector<text> = [];
+  for w in e.link_writes {
+    if w.reported || len(w.binds) < 2 {
+      continue;
+    }
+    other = -1;
+    owes = false;
+    for b in w.binds {
+      if other < 0 && !same_struct(e, b, w.binds[0]!) {
+        other = b#index;
+      }
+      if el_group::owes_a_group(e, b) {
+        owes = true;
+      }
+    }
+    if other < 0 || !owes {
+      continue;
+    }
+    e.link_writes[w#index].reported = true;
+    key = "{w.name}:{w.line}";
+    if told.contains(key) {
+      continue;
+    }
+    told += [key];
+    one = list_named(e, w.binds[0]!);
+    two = list_named(e, w.binds[other]!);
+    el::diag_error(e, w.at, "cannot write through `{w.name}` here: it links {one} or {two}, and what is written enters the other lists of the struct as well. Write it in the block that binds `{w.name}`, or give each list a link of its own");
+  }
+  if last {
+    e.link_writes = [];
+  }
+}
+
+fn list_named(e: el::El, bind: el::LinkBind) -> text {
+  if bind.def < 0 {
+    return "a list that is no struct's";
+  }
+  tp = if el::def(e, bind.def).def_type == el::DT_ENUM { ir::TyEnum { n: bind.def, is_ref: true, dep: [] } } else { ir::TyReference { n: bind.def, dep: [] } };
+  "a list of `{el_convert::source_type_name(e, tp)}`"
+}
+
+// `Parser::captured_links`: what the lambda entered here knows of its capture `c`, a link of this body
+// or one the lambda around it (`outer`) captured.  Where every bind that reaches the lambda names one
+// record, the slot holds that record and the link reads as a field of it (`CAPTURED`).
+pub fn note_capture(e: el::El, vars: el_vars::Vars, c: el::Capture, outer: el::Capture?) {
+  c.link = el::CapturedLink {};
+  if e.first_pass || e.context < 0 || el::def(e, e.context).def_type == el::DT_GENERIC {
+    return;
+  }
+  link = el_vars::program_var(vars, c.name);
+  if link < 0 {
+    if outer != null {
+      c.link = outer!.link;
+    }
+    return;
+  }
+  binds = reaching(vars, link);
+  if len(binds) == 0 {
+    return;
+  }
+  last = binds[len(binds) - 1]!;
+  one = last.held >= 0 && last.target >= 0 && !moves_in_loop(e, e.context, el_vars::name_of(vars, link));
+  for b in binds {
+    if b.held != last.held || !same_struct(e, b, last) {
+      one = false;
+    }
+  }
+  if !one {
+    c.link = el::CapturedLink { ctx: e.context, nr: link, binds: binds };
+    return;
+  }
+  field = match e.p.nodes[last.target] { SMember { name } => name, _ => "" };
+  e.p.nodes += [SName { at: e.at, name: "{CAPTURED}{c.name}", member: "", made: true }];
+  e.p.nodes += [SMember { at: e.at, e: len(e.p.nodes) - 1, name: field, args: [], call: false }];
+  c.link = el::CapturedLink { held: last.held, def: last.def, read: last.read, target: len(e.p.nodes) - 1 };
+}
+
+// The made name by which a lambda's syntax reads the record held in the slot of a link it captured.
+const CAPTURED = "_captured_";
+
+// The capture whose slot holds the record that the made name `name` stands for.
+pub fn record_capture(e: el::El, name: text) -> el::Capture? {
+  if starts_with(name, CAPTURED) {
+    for c in e.captures {
+      if c.link.held >= 0 && "{CAPTURED}{c.name}" == name {
+        return c;
+      }
+    }
+  }
+  null
+}
+
+// The read of the slot that holds it.
+pub fn slot_read(e: el::El, c: el::Capture) -> ir::Node {
+  at = field_position(e, e.closure_rec, el_ex_closure::capture_slot(e, e.context, e.closure_rec, c.name));
+  el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: at }])
+}
+
+// The type of the record held for the captured link `c`.
+pub fn record_type(e: el::El, c: el::Capture) -> ir::TypeT {
+  if el::def(e, c.link.def).def_type == el::DT_ENUM {
+    ir::TyEnum { n: c.link.def, is_ref: true, dep: [e.closure_var] }
+  } else {
+    ir::TyReference { n: c.link.def, dep: [e.closure_var] }
+  }
+}
+
+// `Parser::captured_link_place`: the list of the captured link `c`, whose slot reads as `slot`.
+pub fn captured_place(e: el::El, c: el::Capture, slot: ir::Node) -> ir::Node {
+  if c.link.held < 0 { slot } else { el_walk_places::replace_var_with_expr(c.link.read, c.link.held, slot) }
+}
+
+// The capture whose slot of this lambda's closure record `place` reads.
+fn slot_capture(e: el::El, place: ir::Node) -> el::Capture? {
+  if e.closure_var < 0 || e.closure_rec < 0 {
+    return null;
+  }
+  off = match el_ir::unspan(place) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetDbRef" && len(args) == 2 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var } {
+      match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 }
+    } else {
+      -1
+    },
+    _ => -1
+  };
+  if off < 0 {
+    return null;
+  }
+  for c in e.captures {
+    slot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, c.name);
+    if attr_nr(el::def(e, e.closure_rec), slot) >= 0 && field_position(e, e.closure_rec, slot) == off {
+      return c;
+    }
+  }
+  null
+}
+
+// `Parser::captured_record_type`: the type of the record a lambda reads by `place` from the slot of a
+// link it captured; null for any other place.
+pub fn captured_record(e: el::El, place: ir::Node) -> ir::TypeT? {
+  c = slot_capture(e, place);
+  if c == null || c!.link.held < 0 { null } else { record_type(e, c!) }
+}

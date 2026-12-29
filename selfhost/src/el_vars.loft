@@ -651,11 +651,8 @@ pub struct Vars {
   pub compound_type: ir::TypeT = ir::TyVoid,
   pub field_links: vector<integer> = [],
   pub field_link_syn: vector<integer> = [],
-  // The variable (`b`) that holds the record link `a` reads a member of a linked group from
-  // (`el_group::hold`).  Second pass only.
-  pub held_records: vector<VecLink> = [],
-  // The bind of the record a `for`'s source is read from, to run ahead of the loop.
-  pub walk_hold: vector<ir::Node> = [],
+  // The `&` links to collections (`el_link_records`).
+  pub links: el::LinkTable = el::LinkTable {},
   // `mv_field_origin` (loft#1160): a variant payload binding, the field read it projects and the
   // variant — a write through the binding to a member of a linked group is spelled against the
   // field (`resolved_group_write`).  Second pass only.
