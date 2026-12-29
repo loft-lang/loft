@@ -1,0 +1,42 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I64 — a program is read on top of the standard library's saved image (`el::load_base`), and what is found
+// by a name is not in that image: the table of names and the operators of each family are made again.  One
+// that is lost there shows as an unknown function, or as another overload than a fresh reading takes.
+//
+// CHANNEL: every definition of the library, looked up by its own name.
+// @falsified-at: 975ed5515 — with the names of the last hundred definitions left out, the first of them is named.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_syntax/src --lib lib/loft_opt/src --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
+use load;
+use ir;
+use el;
+use syntax;
+use lex;
+
+fn test_every_name_of_the_library_is_found_again() {
+  base = load::load(env_variable("LOFT_SELFHOST_IMAGE"))!;
+  upto = el::std_count(base);
+  e = el::new_el(syntax::prepare(lex::lex("")), "empty.loft", false);
+  el::load_base(e, base, upto, el::type_count(base));
+  e.source = el::STD_SOURCE;
+  assert(upto > 800, "the library is there: {upto}");
+  // Of two with one name the first is the one a name means.
+  first: hash<Seen[name]> = [];
+  for i in 0..upto {
+    d = base.data.definitions[i]!;
+    n = el::made_key(d.name, d.made);
+    if first[n] == null { first += [Seen { name: n, nr: i }]; }
+    found = el::own_or_std(e, n);
+    assert(found == first[n]!.nr, "`{n}` is definition {first[n]!.nr}, and {found} is found");
+  }
+  families = 0;
+  for p in el::OP_PREFIXES {
+    want = [for i in 0..upto if el::op_family_member(base.data.definitions[i]!.name, p) && el::is_operator(base.data.definitions[i]!) { i }];
+    assert(el::possible(e, p) == want, "the operators of `{p}`: {el::possible(e, p)}, not {want}");
+    if len(want) > 0 { families += 1; }
+  }
+  assert(families > 15, "the families have members: {families}");
+}
+
+struct Seen { name: text, nr: integer }
