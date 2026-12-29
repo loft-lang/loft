@@ -509,6 +509,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   kpend_flat: vector<ir::Node> = [];
   kpend_ends: vector<integer> = [];
   snap_lead: vector<ir::Node> = [];
+  copies: vector<Ex> = [];
+  copies_at: vector<integer> = [];
+  copies_of = -1;
   if !e.first_pass && push != "" && len(items) > 1 && !el_ex_name::repeatable_place(e, place) {
     phold = el_vars::work_ref(vars, el_types::without_deps(p.tp));
     el_vars::set_skip_free(vars, phold, "field_append_place");
@@ -1000,12 +1003,10 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
         ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
       } else {
-        copy = el_ex_link::record_item_copy(e, vars, elm, struct_ref(e, inner), x);
-        if copy == null {
-          return ex(ir::NdNull, ir::TyVoid);
-        }
         ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
-        ls += copy!;
+        copies_at += [len(ls)];
+        copies += [x];
+        copies_of = struct_ref(e, inner);
         ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
       }
     } else if el_types::struct_enum_def(el_types::base(inner)) >= 0 {
@@ -1020,12 +1021,10 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         }
         ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
       } else {
-        copy = el_ex_link::record_item_copy(e, vars, elm, sen, x);
-        if copy == null {
-          return ex(ir::NdNull, ir::TyVoid);
-        }
         ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
-        ls += copy!;
+        copies_at += [len(ls)];
+        copies += [x];
+        copies_of = sen;
         ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
       }
     } else if el_types::base(inner) is TyVector {
@@ -1050,7 +1049,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       t_el = match el_types::base(inner) { TyTuple { elems: tel0 } => tel0, _ => [] };
       // (A tuple written out fills the element just made, as in a literal of the whole list; any
       // other tuple is stored over it.)
-      t_parts = match el_ir::unspan(x.code) { NdTuple { items: tpi } => tpi, _ => [] };
+      t_parts = el_ex_literal::written_members(e, it, x);
       t_def = el_types::tuple_def_of(e, [for t_m in t_el { el_types::without_deps(t_m) }]);
       if len(t_el) > 0 && len(t_parts) == len(t_el) && t_def >= 0 && !el_types::is_open_instance(e, t_def) {
         t_writes = el_ex_literal::tuple_literal_writes(e, vars, t_el, t_def, at, t_parts, x.tp);
@@ -1062,16 +1061,24 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         ls += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
         continue;
       }
+      // (A tuple that is a record of the element's own shape is copied as that record.)
+      t_rec = if t_def < 0 || el_types::is_open_instance(e, t_def) { null } else if struct_ref(e, el_types::base(x.tp)) == t_def { x.code } else { el_ex_tuple::record_of_unbox(e, vars, x.code, t_def) };
+      if t_rec != null {
+        t_copy = el_ex_link::record_item_copy(e, vars, elm, t_def, ex(t_rec!, ir::TyReference { n: t_def, dep: [] }));
+        if t_copy != null {
+          ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
+          ls += t_copy!;
+          ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
+          continue;
+        }
+      }
       tfs_a = el_ex_object::tuple_field_set(e, vars, t_el, at, 0, x.code, x.tp, "tuple_elem_set");
       if tfs_a == null {
         el::refuse(e, "a tuple item appended of this shape: {type_kind(x.tp)}");
         return ex(ir::NdNull, ir::TyVoid);
       }
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
-      match tfs_a! {
-        NdBlock { block: tfb_a } => { ls += tfb_a[0].operators; },
-        _ => { ls += [tfs_a!]; }
-      }
+      ls += [tfs_a!];
       ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
     } else if el_types::base(inner) is TyIterator {
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])), el::cl(e, "OpSetDbRef", [at, ir::NdInt { n: 0 }, x.code]), el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
@@ -1079,6 +1086,22 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       el::refuse(e, "a record item appended that is not a literal");
       return ex(ir::NdNull, ir::TyVoid);
     }
+  }
+  // (Each record's copy is built once every item is read: its buffer is minted after theirs.)
+  if len(copies) > 0 {
+    filled: vector<ir::Node> = [];
+    copies_from = 0;
+    for cx_late in copies {
+      copies_to = copies_at[cx_late#index]!;
+      filled += ls[copies_from..copies_to];
+      late_copy = el_ex_link::record_item_copy(e, vars, elm, copies_of, cx_late);
+      if late_copy == null {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      filled += late_copy!;
+      copies_from = copies_to;
+    }
+    ls = filled + ls[copies_from..];
   }
   if fa_rep_n >= 0 {
     fa_rcx = el_ex_assign::expression(e, vars, fa_rep_n);

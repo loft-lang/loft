@@ -654,7 +654,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       at = ir::NdVar { n: elm };
       // (A tuple LITERAL is written member by member, as a record literal's fields are.)
       ttd = el_types::tuple_def_of(e, [for te1 in tel { el_types::without_deps(te1) }]);
-      tparts = match el_ir::unspan(x.code) { NdTuple { items: tpi } => tpi, _ => [] };
+      tparts = el_ex_literal::written_members(e, if len(xs) == len(items) { items[x#index]! } else { -1 }, x);
       if ttd >= 0 && len(tparts) == len(tel) && !el_types::is_open_instance(e, ttd) {
         lwrites = el_ex_literal::tuple_literal_writes(e, vars, tel, ttd, at, tparts, x.tp);
         if lwrites == null {
