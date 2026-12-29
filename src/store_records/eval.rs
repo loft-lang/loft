@@ -2134,7 +2134,22 @@ impl Run<'_> {
             self.stashed_free(&mut s, x, &old, &bound, rb.stash_distinct);
             return Some((s, Val::null()));
         }
+        let kept: Vec<SKey> = if rb.exchange && bound.pts == old {
+            Self::stores_of(&old)
+        } else {
+            Vec::new()
+        };
+        let named_where_ended: Vec<bool> = kept
+            .iter()
+            .map(|k| super::maybe_stale(&info_of(&s, *k), x))
+            .collect();
         self.bind(&mut s, x, &bound);
+        // An exchange gives `x` no other store: where it named none that had ended, it names none.
+        for (k, stale) in kept.iter().zip(named_where_ended) {
+            if !stale && let Some(names) = s.stores.get_mut(k).and_then(|i| i.stale.as_mut()) {
+                names.remove(&x);
+            }
+        }
         Some((s, Val::null()))
     }
 
@@ -2213,6 +2228,10 @@ impl Run<'_> {
                 pts: old.clone(),
                 corr: Self::stores_of(old).into_iter().collect(),
             }
+        } else if rb.exchange
+            && let Some(kept) = Self::one_of_several_kept(s, x, old)
+        {
+            kept
         } else {
             // Outside the in-place case (a stash re-initialised in place, an exchange) the
             // code generator resets the slot before the copy's `OpDatabase` — before the
@@ -2220,6 +2239,29 @@ impl Run<'_> {
             // of its own ([`reset_copies_fresh`]).
             self.copied_into(s, node, in_place || !reset_copies_fresh())
         }
+    }
+
+    /// What an exchange leaves in the name `x` that holds one of several stores, each made on a path
+    /// of its own: the one it holds, whichever that is.  `None` where a path may leave `x` without a
+    /// live store, so that the copy makes one.  A store that ended only where `x` was given another
+    /// is live wherever `x` names it (`SInfo::stale`).  `LOFT_RECORDS_NO_EXCHANGE_KEEPS=1` answers `None`.
+    fn one_of_several_kept(s: &State, x: u16, old: &Pts) -> Option<Val> {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_EXCHANGE_KEEPS").is_some()) {
+            return None;
+        }
+        let kept = old.iter().all(|p| match p {
+            Pt::Store(k) => {
+                let info = info_of(s, *k);
+                let ended_here =
+                    info.has(ENDED) && info.stale.as_ref().is_none_or(|names| names.contains(&x));
+                info.has(LIVE) && !ended_here && !info.has(HANDED)
+            }
+            _ => false,
+        });
+        (kept && old.len() > 1).then(|| Val {
+            pts: old.clone(),
+            corr: Self::stores_of(old).into_iter().collect(),
+        })
     }
 
     /// The stashed old reference of a reassignment, freed unless the new value names the
