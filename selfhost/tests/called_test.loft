@@ -118,27 +118,19 @@ fn test_what_a_package_asks_for() { called::holds("calls_packages", 16); }
 // Which of two copies of one value could have been a move.
 fn test_which_copy_is_named() { called::holds("calls_copies", 3); }
 
-// Which version of a library a script and a project get: the lock beside it, the range its manifest gives, the
-// newest that is kept, and what is told of a pin that is behind.
-fn test_which_version_a_script_gets() { called::holds("calls_pinned_scripts", 13); }
-
-// A second run of a program reads what the first one kept, and says and does the same.
-fn test_a_kept_program_is_the_same_program() { called::holds("calls_program_cache", 13); }
-
 // A library that asks for a process of its own (`placement`) answers as one beside the program does.
 fn test_a_library_in_another_process_answers_the_same() { called::holds("calls_placement", 19); }
-
-// A library whose functions are compiled, under a program that is interpreted.
-fn test_a_compiled_library_under_an_interpreted_program() { called::holds("calls_native_packages", 15); }
 
 // A compiled library in the interpreter's own process, on the interpreter's stores.
 fn test_a_compiled_library_on_the_interpreters_stores() { called::holds("calls_hosted_units", 4); }
 
-// What a test file expects to be told is told, each message for the test it stands with.
-fn test_an_expected_message_counts_once() { called::holds("calls_named_expectations", 8); }
+// What of a library a program may name, build, read and hand on: its `pub` items, a type that is a name only, and an
+// abstract alias through every generic (`@FR-F-Visible`).
+fn test_what_a_library_shows() { called::holds("calls_visibility", 23); }
 
-// A name no file declares, where the index names more than one package or the program has it already.
-fn test_who_provides_a_missing_name() { called::holds("calls_registry_hints", 9); }
+// Pages: each program is built with `--html` beside seven others, and its module is run by node with the page's own
+// parts — what it prints, its files, clocks and stops, and what a build refuses.  Four are WASI modules.
+fn test_a_page_runs_its_program() { called::holds("calls_pages", 31); }
 
-// `log.conf`: its levels, a file's own level, the rate limit, and what production mode writes in place of a stop.
-fn test_the_log_is_what_its_chapter_says() { called::holds("calls_logging_chapter", 8); }
+// What a page hands to its own script (`deliver`): records, collections, narrow numbers and values that stay shared.
+fn test_a_page_hands_its_values_over() { called::holds("calls_delivered", 17); }

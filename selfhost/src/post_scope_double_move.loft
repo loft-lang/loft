@@ -319,6 +319,28 @@ fn scan_arm(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
   scan(b, w, n, Pending { l: [] });
 }
 
+// The function answers with `n`: a member of what the caller passed gets a second owner there.
+fn returned(b: ir::Bundle, w: Walk, n: ir::Node) {
+  if w.ret_cascades && w.has_cur {
+    root = projection_root(b, n);
+    if is_caller_owned(w, root) {
+      w.ret_found += [HandOff { v: root, at: w.cur }];
+    }
+  }
+}
+
+// The last expression of a body, which the scope pass makes its `return` after these lints have read it.
+fn answer(n: ir::Node) -> ir::Node {
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 { ir::NdNull } else { answer(ops[len(ops) - 1]!) }
+    },
+    _ => u
+  }
+}
+
 // Walk a subtree that is certain to run, given what `st` has already been handed off.
 fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
   match n {
@@ -344,12 +366,7 @@ fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
     NdParallel => scan_isolated(b, w, u, st),
     NdReturn { inner } => {
       scan(b, w, inner, st);
-      if w.ret_cascades && w.has_cur {
-        root = projection_root(b, inner);
-        if is_caller_owned(w, root) {
-          w.ret_found += [HandOff { v: root, at: w.cur }];
-        }
-      }
+      returned(b, w, inner);
       st.l = [];
       report_all_projections(w);
     },
@@ -443,6 +460,7 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
       caller_records: scope_handoff::caller_record_locals(b, body, f)
     };
     scan(b, w, body, Pending { l: [] });
+    returned(b, w, answer(body));
     report_all_projections(w);
     file = if def.position.file == "" { e.file } else { def.position.file };
     for p in w.found {

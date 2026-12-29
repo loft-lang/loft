@@ -2605,6 +2605,20 @@ fn same_read(a: ir::Node, b: ir::Node) -> boolean {
   }
 }
 
+// Is the `&` before expression `n` an argument of a call?  There the `&` itself is what is refused.
+fn is_argument(e: el::El, n: integer?) -> boolean {
+  if n == null { return false; }
+  given: vector<integer> = [];
+  for node in e.p.nodes {
+    match node {
+      SCall { args } => { given += args; },
+      SMember { args } => { given += args; },
+      _ => {}
+    }
+  }
+  len([for a in given if a >= 0 && match e.p.nodes[a] { SUnary { op, e: inner } => op == "&" && inner == n, _ => false } { 1 }]) > 0
+}
+
 #long "inherited"
 pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   if n == null {
@@ -2951,7 +2965,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
           return ex(tfr!, ir::TyReference { n: t_def, dep: [place_root(e, tfr!)] });
         }
         if !(a.code is NdVar) && place_root(e, a.code) < 0 {
-          if !e.first_pass {
+          if !e.first_pass && !is_argument(e, n) {
             el::diag_error(e, e.at, "a `&` to a tuple names a place — a tuple variable, a vector element or a struct field; a literal or a call result of tuple type is a value with no place for the link to name.  Bind it to a local and link that: `t = make(); c = &t;`");
           }
           t_ret = if t_def >= 0 { ir::TyReference { n: t_def, dep: [] } } else { el_types::base(a.tp) };

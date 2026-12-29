@@ -1,0 +1,15 @@
+=== an_escaped_quote_in_a_hole_does_not_make_a_program_a_script
+fn shout(v: text) -> text { "{v}!" }
+fn probe() -> text { "got: {shout("a\"b")}" }
+fn main() { print("{probe()}\n"); }
+--- both 0
+got: a"b!
+=== t02_one_line_script_reports_line_one
+printt("hi")
+--- run 3
+Error[unknown-function]: Unknown function printt — did you mean 'print'? at t02_one_line_script_reports_line_one.loft:1:1
+=== t02_script_diagnostic_uses_source_line_and_shows_snippet
+name = "world"
+printt("Hello, {name}!\n")
+--- both 3
+Error[unknown-function]: Unknown function printt — did you mean 'print'? at t02_script_diagnostic_uses_source_line_and_shows_snippet.loft:2:1

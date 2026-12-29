@@ -1,0 +1,71 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// (H-Copy-Lease) over a whole list: each element of a list that is placed in a FIELD is a copy, so
+// its `operator copy` runs once — as it does where a variable receives the list (loft#3507).
+//
+// @falsified-by: loft 2026.12.20261228 on both backends, whose field took the elements without a
+//   hook: `literal`, `payload`, `appended` and `deep` counted 0 copies, and `released` more
+//   releases than there were leases.
+//   CHANNEL: assert — the hook counts the copies and the drop counts the releases.
+//   WITNESS: `literal`: copies 0, where 2 elements were copied.
+//   HOLDS: `placed` and `fresh`, which move or make their elements, ran no hook then either.
+// @FR-H-Copy-Lease, @FR-H-DropOnce.  Axes this file MOVES: where the list goes (a literal's field, an
+// enum's payload, an append, a deeper field), what it is (a field, a parameter's field, a join, a fresh
+// list, an owned local), and whether the type releases something.
+
+struct Log { made: integer, copies: integer, drops: integer }
+struct H { id: integer, log: reference<Log> }
+operator copy(self: H) { self.log.copies += 1; }
+operator drop(self: H) { self.log.drops += 1; }
+struct Box { hs: vector<H>, n: integer }
+struct Outer { b: Box }
+enum E { Some { hs: vector<H> }, None }
+
+// A type that counts its copies and owns nothing.
+struct C { id: integer, log: reference<Log> }
+operator copy(self: C) { self.log.copies += 1; }
+struct CBox { cs: vector<C> }
+
+fn mk(log: Log, i: integer) -> H { log.made += 1; H { id: i, log: &log } }
+fn two(log: Log) -> Box { Box { hs: [mk(log, 1), mk(log, 2)], n: 2 } }
+
+fn literal(log: Log) { a = two(log); b = Box { hs: a.hs, n: 1 }; assert(len(b.hs) == 2, "literal {len(b.hs)}"); }
+fn payload(log: Log) {
+  a = two(log);
+  e = Some { hs: a.hs };
+  match e { Some { hs } => assert(hs[1]!.id == 2, "payload {hs[1]!.id}"), _ => assert(false, "none") }
+}
+fn appended(log: Log) { a = two(log); b = two(log); b.hs += a.hs; assert(len(b.hs) == 4, "appended {len(b.hs)}"); }
+fn deep(log: Log) { a = Outer { b: two(log) }; b = Outer { b: Box { hs: a.b.hs, n: 0 } }; assert(len(b.b.hs) == 2, "deep"); }
+fn lent(a: Box) { b = Box { hs: a.hs, n: 1 }; assert(len(b.hs) == 2, "lent"); }
+fn lends(log: Log) { a = two(log); lent(a); }
+fn chosen(log: Log) { a = two(log); n: vector<H>? = null; b = Box { hs: n ?? a.hs, n: 1 }; assert(len(b.hs) == 2, "chosen"); }
+fn fresh(log: Log) { b = Box { hs: [mk(log, 1), mk(log, 2)], n: 1 }; b.hs += [mk(log, 3)]; assert(len(b.hs) == 3, "fresh"); }
+fn placed(log: Log) { v = [mk(log, 1), mk(log, 2)]; b = Box { hs: v, n: 1 }; assert(len(b.hs) == 2, "placed"); }
+
+fn holds(what: text, log: Log, copies: integer) {
+  assert(log.copies == copies, "{what}: {log.copies} copies");
+  assert(log.drops == log.made + log.copies, "{what}: {log.drops} releases of {log.made} made and {log.copies} copied");
+}
+
+fn main() {
+  a = Log {}; literal(a); holds("literal", a, 2);
+  b = Log {}; payload(b); holds("payload", b, 2);
+  c = Log {}; appended(c); holds("appended", c, 2);
+  d = Log {}; deep(d); holds("deep", d, 2);
+  e = Log {}; lends(e); holds("lent", e, 2);
+  f = Log {}; chosen(f); holds("chosen", f, 2);
+  g = Log {}; fresh(g); holds("fresh", g, 0);
+  h = Log {}; placed(h); holds("placed", h, 0);
+  // A type without a release is copied too where its list has no other reader: an appended list, not one built in
+  // the field itself.
+  i = Log {};
+  more = [C { id: 3, log: &i }];
+  cs = [C { id: 1, log: &i }, C { id: 2, log: &i }];
+  one = CBox { cs: cs };
+  other = CBox { cs: one.cs };
+  other.cs += more;
+  assert(len(other.cs) == 3 && i.copies == 3, "counted {i.copies}");
+  println("a list in a field takes its leases");
+}

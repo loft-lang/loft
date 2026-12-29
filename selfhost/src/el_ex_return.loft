@@ -1768,7 +1768,8 @@ pub fn owned_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 // `exit_arms` (`@FR-F-Ret`) over a branch: true when every arm ends in a visible by-value
 // parameter whose record is `td` (its attribute added to `out`), a fresh literal or `null`.  An
 // arm of any other kind — a local, a call, a projection, each a store of its own — answers false,
-// and the exit keeps the delivery the other roads give it.
+// and the exit keeps the delivery the other roads give it.  With `calls`, a call and a local of
+// the body are arms too.
 pub fn param_or_literal_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, td: integer, out: vector<integer>, calls: boolean = false) -> boolean {
   if el_ex_deliver_exit::fresh_literal_ref(n) >= 0 {
     return true;
@@ -1781,6 +1782,11 @@ pub fn param_or_literal_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, td: in
     NdVar { n: pv } => {
       // (A joined call arm ends in the work ref its call filled, `join-arm-owner`.)
       if calls && !vars.vars[pv].argument && starts_with(el_vars::label(vars, pv), "__ref_") {
+        return true;
+      }
+      // (A record local of the body is handed back in its own store, `return a ?? b`; the exit releases it
+      // where another arm was taken.)
+      if calls && !vars.vars[pv].argument && td >= 0 && heap_def(el_vars::tp(vars, pv)) == td && len(el_types::deps(el_vars::tp(vars, pv))) == 0 && !el_ex_copy::views_local(vars, pv) {
         return true;
       }
       pa = if vars.vars[pv].argument && !hidden_param(e, vars, pv) && td >= 0 && heap_def(el_vars::tp(vars, pv)) == td { attr_nr(el::def(e, e.context), el_vars::name_of(vars, pv)) } else { -1 };

@@ -110,6 +110,14 @@ advice[api-copies-collection]: `items` answers a COPY of `s.v` at every call —
 2 | pub fn items(s: S) -> vector<integer> { s.v }
   |                      ^
   fix  expose the field, or answer an index and read the elements where they live   needs: callers only READ what is answered   [copy · @F106]
+--- or
+ok
+advice[api-copies-collection]: `items` answers a COPY of `s.v` at every call — a caller cannot borrow across an API, so each call copies every element, and a caller that reads it per element copies it per element
+  --> e.loft:2:%%
+  |
+2 | pub fn items(s: S) -> vector<integer> { s.v }
+%%^
+  fix  expose the field, or answer an index and read the elements where they live   needs: callers only READ what is answered   [copy · @F106]
 --- loft 0 fix e.loft
 === api_redoes_per_field
 --- file e.loft
@@ -124,6 +132,14 @@ advice[api-redoes-per-field]: `n` builds a `D` from `x` with `dec` and answers o
   |
 3 | pub fn n(x: vector<integer>) -> integer { len(dec(x).f) }
   |                                ^
+  fix  answer the built record once, and let the caller read its fields where it needs them   needs: the record is what a caller keeps between reads   [copy · @F106]
+--- or
+ok
+advice[api-redoes-per-field]: `n` builds a `D` from `x` with `dec` and answers one value of it — a caller that needs three values builds it three times
+  --> e.loft:3:%%
+  |
+3 | pub fn n(x: vector<integer>) -> integer { len(dec(x).f) }
+%%^
   fix  answer the built record once, and let the caller read its fields where it needs them   needs: the record is what a caller keeps between reads   [copy · @F106]
 --- loft 0 fix e.loft
 === double_move

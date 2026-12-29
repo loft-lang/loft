@@ -3316,7 +3316,13 @@ pub fn elem_read(e: el::El, t: ir::TypeT, get: ir::Node) -> ir::Node {
   if el_types::base(t) is TyFunction {
     return el_ir::v_block([el::cl(e, "OpGetInt4", [get, ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(el_types::base(t)), "fn_ref_field_read");
   }
-  args: vector<ir::Node> = [get, ir::NdInt { n: 0 }];
+  member_read(e, get, ir::NdInt { n: 0 }, t)
+}
+
+// The read of the member of a plain type `t` at position `pos` of the record `rec`: a narrow
+// integer's with the value its stored zero stands for.
+pub fn member_read(e: el::El, rec: ir::Node, pos: ir::Node, t: ir::TypeT) -> ir::Node {
+  args: vector<ir::Node> = [rec, pos];
   match t {
     TyInteger { spec } => {
       if el_types::narrow_width(spec) > 0 {

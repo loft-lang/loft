@@ -25,6 +25,7 @@ use type_hooks;
 use diagnostics;
 use scope_nested_refs;
 use scope_kept_closure;
+use scope_lease_calls;
 use scope_loop_captures;
 use scope_capture_home;
 use scope_reshape_refusals;
@@ -358,9 +359,13 @@ fn is_captured_var(f: ir::Function, name: text) -> boolean {
 // A refusal that reaches only a compiler temp describes the value by its type, never by the
 // temp's name (loft#1453).
 pub fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
+  el::diag_error_coded(e, "copy-of-droppable", at, copy_refusal_text(kind, who, tp_name));
+}
+
+fn copy_refusal_text(kind: text, who: text, tp_name: text) -> text {
   twice = "so the copy releases it a second time";
   it = if who == "" { "a value of `{tp_name}`" } else { "`{who}`" };
-  msg = if kind == "container" {
+  if kind == "container" {
     owner = if who == "" || who.contains("#") { "the container" } else { "`{who}`" };
     "cannot copy a member of {owner} here — {owner} still owns that member and releases it when it goes, {twice}. Read it where it lives, or build a new value here"
   } else if kind == "caller" {
@@ -369,8 +374,7 @@ pub fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name:
     "cannot copy {it} here — the closure that captured it still owns it, {twice}. Read it where it lives, or build a new value here"
   } else {
     "cannot copy {it} here — `{tp_name}` owns a resource, and a copy is a second structure that releases it a second time. Use it where it is, pass it as an argument, or build a new value here"
-  };
-  el::diag_error_coded(e, "copy-of-droppable", at, msg);
+  }
 }
 
 // The refusal of a bind that would copy a captured record of type `tp` (`@FR-H-Copy-Refuse`),
@@ -2598,6 +2602,14 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
     el_own_files::leave(e, stood);
   }
   walk_file_lints(e, b, file_items(e, tree));
+  // What the walk over the text does not see as a copy: a list bound, appended or placed whole.
+  for ra in scope_lease_calls::refused_appends(b, std_end) {
+    msg = copy_refusal_text(ra.kind, ra.who, ra.tp_name);
+    told = [for de in e.diags.entries if de.line == ra.line && de.message == msg && de.file == ra.file { 1 }];
+    if len(told) == 0 {
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "copy-of-droppable", msg, ra.file, ra.line, 0);
+    }
+  }
 }
 
 fn file_items(e: el::El, tree: integer) -> vector<integer> {

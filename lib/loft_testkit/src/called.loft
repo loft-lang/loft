@@ -17,10 +17,16 @@
 //   `--- loft <code> [@<path>] [NAME=value…] <word…>`  the call, with its exit code; below it all it writes, first what
 //                       goes to its output and then the rest.  `--- root <code> …` calls it from the root of
 //                       the repository, and `@<path>` in that folder of the case.  The call after it finds what this one left.
+//   `--- needs <tool…>`  the case ends here, and holds, on a machine where one of these programs is not found; `wasi`
+//                       is a compiler (`LOFT_WASM_CC`, else clang) with a WASI library that knows `setjmp`.
+//   `--- module <page> <file>`  the wasm module that the page `<page>` carries, written to `<file>`.
+//   `--- node <code> [NAME=value…] <script> <word…>`  node on that script of the repository, or on one of the case (`<d>/…`); what
+//                       it writes is held as a call's is.
 // A line of a file or of what is said that begins as a step, a case or with `\` stands behind a `\`.
 // In a word of a call `%20` is a space, `%00` is no word at all but an empty one, , `<d>` is the folder and `<loft>`
 // the root of the repository; in the text both are left out of every path.
-// In what is said `%%` stands for what differs each time (a duration, a number of a process), a place written
+// In what is said `%%` stands for what differs each time (a duration, a number of a process), a line `%%%` for all
+// that follows, a place written
 // `3:52|17` is said at either column, and below a line `--- or` is what the loft written in loft says where both
 // ways to say it are good.
 
@@ -32,10 +38,10 @@ struct Step { what: text, path: text, code: integer, words: vector<text>, body: 
 struct Case { name: text, steps: vector<Step> }
 
 fn step_of(line: text) -> Step? {
-  for what in ["file", "file-", "dir", "gone", "holds", "has", "lacks", "counts", "same", "loft", "root"] {
+  for what in ["file", "file-", "dir", "gone", "holds", "has", "lacks", "counts", "same", "needs", "module", "loft", "root", "node"] {
     if line.starts_with("--- {what} ") {
       rest = line[5 + size(what)..];
-      if what != "loft" && what != "root" { return Step { what: what, path: rest, code: 0, words: [], body: "", also: "" }; }
+      if !["loft", "root", "node"].contains(what) { return Step { what: what, path: rest, code: 0, words: [], body: "", also: "" }; }
       words = rest.split(' ');
       return Step { what: what, path: "", code: words[0]! as integer? ?? -1, words: [for w in words if w#index > 0 && w != "" { w }], body: "", also: "" };
     }
@@ -101,6 +107,11 @@ fn holds_text(got: text, want: text) -> boolean {
   if got == want { return true; }
   a = got.split('\n');
   b = want.split('\n');
+  open = [for l in b if l == "%%%" { l#index }];
+  if len(open) > 0 {
+    if len(a) < open[0]! { return false; }
+    return len([for l in b[..open[0]!] if !line_holds(a[l#index]!, l) { 1 }]) == 0;
+  }
   if len(a) != len(b) { return false; }
   for line in a { if !line_holds(line, b[line#index]!) { return false; } }
   true
@@ -184,6 +195,55 @@ fn command(s: Step, d: text) -> process::Command {
   c
 }
 
+// `node` on a script of the repository, from its root.
+fn node_command(s: Step, d: text) -> process::Command {
+  c: process::Command = "env";
+  given = leading_settings(s.words, d);
+  c.argv += given;
+  c.argv += ["node"];
+  for w in s.words {
+    if w#index < len(given) { continue; }
+    c.argv += [if w#index == len(given) && !w.starts_with("<d>") { "{root()}/{w}" } else { filled(w, d) }];
+  }
+  c
+}
+
+fn found(tool: text) -> boolean {
+  c: process::Command = "sh";
+  how = if tool == "wasi" {
+    "\"${{LOFT_WASM_CC:-clang}}\" --target=wasm32-wasi -mllvm -wasm-enable-sjlj -include setjmp.h -x c -fsyntax-only /dev/null >/dev/null 2>&1"
+  } else { "command -v \"$1\" >/dev/null 2>&1" };
+  c.argv += ["-c", how, "sh", tool];
+  c.run().code == 0
+}
+
+fn letter_value(c: character) -> integer {
+  if c >= 'A' && c <= 'Z' { return (c as integer) - 65; }
+  if c >= 'a' && c <= 'z' { return (c as integer) - 71; }
+  if c >= '0' && c <= '9' { return (c as integer) + 4; }
+  if c == '+' { 62 } else if c == '/' { 63 } else { -1 }
+}
+
+// The module a page carries, as bytes; none where it carries none.
+fn module_of(page: text) -> vector<u8> {
+  out: vector<u8> = [];
+  mark = "const wasmB64=\"";
+  at = page.find(mark) ?? return out;
+  held = 0;
+  bits = 0;
+  for c in page[at + size(mark)..] {
+    v = letter_value(c);
+    if v < 0 { break; }
+    held = held % 4096 * 64 + v;
+    bits += 6;
+    if bits >= 8 {
+      bits -= 8;
+      out += [((held >> bits) & 255) as u8];
+    }
+  }
+  out
+}
+
 fn leading_settings(words: const vector<text>, d: text) -> vector<text> {
   out: vector<text> = [];
   for w in words {
@@ -236,12 +296,30 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
         while k < len(c.steps) {
           s = c.steps[k]!;
           k += 1;
-          if s.what == "loft" || s.what == "root" {
-            open += [command(s, d).lines()];
+          if ["loft", "root", "node"].contains(s.what) {
+            c_now = if s.what == "node" { node_command(s, d) } else { command(s, d) };
+            open += [c_now.lines()];
             whose += [at#index];
             break;
           }
           p = "{d}/{s.path}";
+          if s.what == "needs" {
+            if len([for t in s.path.split(' ') if !found(t) { 1 }]) > 0 {
+              println("{c.name}: not held here, which needs {s.path}");
+              k = len(c.steps);
+            }
+            continue;
+          }
+          if s.what == "module" {
+            named = s.path.split(' ');
+            bytes = module_of(file("{d}/{named[0]!}").content() ?? "");
+            if len(bytes) == 0 {
+              many += 1;
+              if many <= 5 { wrong += "\n== {c.name}: {named[0]!} carries no module"; }
+            }
+            _ = write_bytes("{d}/{named[1]!}", bytes);
+            continue;
+          }
           if s.what == "gone" { _ = delete(p); continue; }
           if s.what == "dir" { _ = mkdir_all(p); continue; }
           if ["has", "lacks", "counts", "same"].contains(s.what) {

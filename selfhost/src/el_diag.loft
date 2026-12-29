@@ -2531,6 +2531,13 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
   if boundary_stub(e, d) {
     return true;
   }
+  for q in e.qualified {
+    if q.d == d {
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "Undefined type {q.by}::{name} — `{q.by}` declares no type `{name}`", q.at.file, q.at.line, q.at.pos);
+      e.speculative += [d];
+      return true;
+    }
+  }
   msg = import_cure(e, "Undefined type", name);
   if msg == "" {
     for x in e.b.data.definitions {
@@ -3775,7 +3782,7 @@ pub fn check_qualified_visibility(e: el::El, lib_source: integer, lib: text, nam
     if el::def(e, d).def_type == el::DT_UNKNOWN {
       return false;
     }
-    if el::exported(e, lib_source, k) >= 0 && !e.name_only.contains(d) {
+    if el::exported(e, lib_source, k) >= 0 {
       return false;
     }
     if el::is_private_import(e, lib_source, k, d) {
@@ -3863,7 +3870,18 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
     }
   }
   lib = library_of(owner.position.file);
+  // The type as the reader writes it: an instance is its template applied to its arguments.
   shown = def.name;
+  if vd != d_nr {
+    of = "";
+    for a in el::def(e, d_nr).instance_args {
+      if of != "" {
+        of += ", ";
+      }
+      of += el_ex_base::display_type_name(e, a);
+    }
+    shown = "{def.name}<{of}>";
+  }
   if kind == "field" || kind == "literal-field" || kind == "pattern-field" || kind == "key" {
     if !owner.pub_visible && (kind == "literal-field" || kind == "pattern-field") {
       return false;

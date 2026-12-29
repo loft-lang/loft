@@ -363,7 +363,7 @@ fn check_type_qual_visibility(e: el::El, lib_source: integer, lib: text, name: t
   if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
     return;
   }
-  if el::exported(e, lib_source, name) >= 0 && !e.name_only.contains(d) {
+  if el::exported(e, lib_source, name) >= 0 {
     return;
   }
   spelling = "`{lib}::{name}`";
@@ -1293,6 +1293,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         e.source = lib_src;
         qual = el::add_def(e, member, el::pos_at(e, at + 1), el::DT_UNKNOWN);
         e.source = saved_src;
+        if qual >= 0 { e.qualified += [el::QualifiedStub { d: qual, by: name, at: el::pos_at(e, el::past_node(e, n)) }]; }
       }
       if member != "" && el::use_exists(e, name) && (qual < 0 || (!e.first_pass && el::def(e, qual).def_type == el::DT_UNKNOWN)) {
         // (Told once for each name, however often it is written.)

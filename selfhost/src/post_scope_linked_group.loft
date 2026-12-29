@@ -148,6 +148,10 @@ fn report(w: Blocks, e: el::El, f: ir::Function, here: vector<Append>) {
           at = h.at;
         }
       }
+      // (One literal that fills both is told where it is written.)
+      if len([for d in e.diags.entries if d.code == "linked-group-double-fill" && d.line == at.line { 1 }]) > 0 {
+        continue;
+      }
       others = [for nm in filled[1..] { "`{nm}`" }].join(", ");
       route = if len(filled) == 2 { "is a second route" } else { "are second routes" };
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "linked-group-double-fill", "{others} {route} to `{filled[0]!}`'s records, not collections of their own — this block appends to both, so one record set ends up holding everything they were given", if at.file == "" { w.file } else { at.file }, at.line, at.pos);

@@ -1,0 +1,8 @@
+=== harness_can_fail
+fn main() { assert(1 == 2, "deliberate"); print("978 branch join OK\n"); }
+--- run 1
+error: assertion failed: deliberate
+  --> harness_can_fail.loft:1:1
+  |
+1 | fn main() { assert(1 == 2, "deliberate"); print("978 branch join OK\n"); }
+  | ^

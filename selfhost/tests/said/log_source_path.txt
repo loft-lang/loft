@@ -1,0 +1,35 @@
+=== a_bare_script_is_relative_to_its_own_directory
+fn main() {
+  log_info("MARKER");
+}
+--- run 0
+=== a_basename_override_still_fires
+fn main() {
+  log_info("MARKER");
+}
+--- run 0
+=== a_diagnostic_keeps_its_full_path
+fn main() {
+  panic("boom");
+}
+--- run 1
+error: panic: boom
+  --> a_diagnostic_keeps_its_full_path.loft:2:1
+  |
+2 |   panic("boom");
+  | ^
+=== a_path_prefix_override_fires_in_a_project
+fn main() {
+  log_info("MARKER");
+}
+--- run 0
+=== a_prefix_that_does_not_match_stays_silent
+fn main() {
+  log_info("MARKER");
+}
+--- run 0
+=== a_record_in_a_project_names_the_file_relative_to_the_root
+fn main() {
+  log_info("MARKER");
+}
+--- run 0

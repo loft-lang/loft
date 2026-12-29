@@ -2200,7 +2200,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       bnm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
       bsd = struct_ref(e, el_types::base(bt));
       bol = el_schema::out_of_line(e, btd, pl#index) && bsd >= 0;
-      plain = (bt is TyText || el_convert::plain_scalar(bt)) && read_op(bt) != "" && match bt { TyInteger { spec } => spec.forced_size == 0 && el_types::narrow_width(spec) == 0, _ => true };
+      plain = (bt is TyText || el_convert::plain_scalar(bt)) && read_op(bt) != "";
       // (A vector member is copied out into the local's own store, as a whole-vector bind is
       // (`lower_vec_copy_bind`): `OpAppendVector(v, OpGetField(tmp, pos, vector), row)`.)
       bvec = bt is TyVector;
@@ -2248,7 +2248,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
           continue;
         }
         brd = el_ir::unspan(bpx.code);
-        braw = el::cl(e, read_op(el_types::base(bt)), [ir::NdVar { n: btmp }, bpos]);
+        braw = el_ex_base::member_read(e, ir::NdVar { n: btmp }, bpos, bt);
         bmval: ir::Node? = null;
         if el_ex_place::nullable_narrow_read(e, brd) {
           vars.assign_seam = true;
@@ -2285,7 +2285,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       el_vars::drop_use(vars, bv);
       el_vars::set_defined(vars, bv);
       if plain {
-        bsteps += [el_ir::v_set(bv, el::cl(e, read_op(bt), [ir::NdVar { n: btmp }, bpos]))];
+        bsteps += [el_ir::v_set(bv, el_ex_base::member_read(e, ir::NdVar { n: btmp }, bpos, bt))];
       } else if bkeyed {
         if !e.first_pass {
           bkk = ir::NdInt { n: el_schema::keyed_type(e, el_types::base(bt)) };

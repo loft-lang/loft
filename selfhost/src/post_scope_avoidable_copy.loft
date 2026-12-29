@@ -103,9 +103,12 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
       if pos.file != "" { w.cur_file = pos.file; }
       if pos.line > 0 { w.cur_line = pos.line; w.cur_col = pos.pos; }
       walk_survival(b, w, inner);
-      w.cur_file = pf;
-      w.cur_line = pl;
-      w.cur_col = pc;
+      // (A statement's number is no place: the line marker it holds is that of the statements after it.)
+      if pos.line > 0 {
+        w.cur_file = pf;
+        w.cur_line = pl;
+        w.cur_col = pc;
+      }
       w.stmt = ps;
       return;
     }

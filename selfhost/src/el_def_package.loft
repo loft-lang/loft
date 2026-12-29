@@ -415,7 +415,20 @@ fn name_only_types(e: el::El, lib: integer) {
   while len(work) > 0 {
     d = work[-1]!;
     work = work[0..len(work) - 1];
-    for r in referenced_types(e, d) {
+    // An instance stands for its template and for its type arguments: `-> Box<Secret>` names both.
+    refs = referenced_types(e, d);
+    i = 0;
+    while i < len(refs) {
+      at = refs[i]!;
+      if at >= 0 && at < len(e.b.data.definitions) && el::def(e, at).instance_of >= 0 {
+        for a in el::def(e, at).instance_args {
+          type_defs(a, refs);
+        }
+        refs[i] = el::def(e, at).instance_of;
+      }
+      i += 1;
+    }
+    for r in refs {
       if r >= 0 && r < len(e.b.data.definitions) && el::def(e, r).source == lib && surface_kind(el::def(e, r)) && !seen.contains(r) {
         seen += [r];
         if !el::def(e, r).pub_visible && !e.name_only.contains(r) {

@@ -296,6 +296,14 @@ error: `use self::tools;` binds nothing — a bare `use` brings in only a qualif
   |                 ^
 
 error: aborting due to 2 previous errors
+--- or
+error: `use self::tools;` binds nothing — a bare `use` brings in only a qualifier, and a package's own module has none.  Write `use self::tools::*;` for its names, `use self::tools::(…);` for some, or `use self::tools as <alias>;` for a qualifier
+  --> pkg/src/pkg.loft:1:%%
+  |
+1 | use self::tools;
+%%^
+
+error: aborting due to 1 previous error
 === use_self_of_a_module_that_is_not_there
 --- file pkg_solo/loft.toml
 [package]
@@ -314,6 +322,14 @@ error: package 'pkg_solo' has no module 'nope' — expected 'nope.loft' beside t
   |                       ^
 
 error: aborting due to 1 previous error
+--- or
+error: package 'pkg_solo' has no module 'nope' — expected 'nope.loft' beside this file (or in its `lib/`)
+  --> pkg_solo/src/pkg_solo.loft:1:%%
+  |
+1 | pub use self::nope::*;
+%%^
+
+error: aborting due to 1 previous error
 === use_self_outside_a_package
 --- file bare/helper.loft
 pub fn helper() -> integer { 1 }
@@ -326,6 +342,14 @@ error: `use self::helper` needs a package: no `loft.toml` declaring `[package] n
   |
 1 | use self::helper::*;
   |                     ^
+
+error: aborting due to 1 previous error
+--- or
+error: `use self::helper` needs a package: no `loft.toml` declaring `[package] name` was found above this file. Add one, or write `use helper;` to take the module by its shared name
+  --> bare/bare.loft:1:%%
+  |
+1 | use self::helper::*;
+%%^
 
 error: aborting due to 1 previous error
 === its_own_module_as_a_qualifier

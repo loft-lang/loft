@@ -3418,12 +3418,16 @@ fn unknown_member(e: el::El, at: integer, t: ir::TypeT, name: text) {
   d = el_ex_substitute::type_def_nr(e, held);
   like = if d < 0 { "" } else { diagnostics::suggest_similar_capped(name, [for a in el::def(e, d).attributes if !a.name.starts_with("_") && !a.name.starts_with("#") { a.name }]) };
   shown = el_convert::source_type_name(e, held);
+  // (A call's place is the dot before the name, which the name follows.)
+  from = if at < 0 { e.at } else { at };
+  tok = el::name_tok(e, from, name);
+  told = if tok < 0 || el::start_pos_at(e, tok).line != el::start_pos_at(e, from).line { from } else { tok };
   if like == "" {
-    el::diag_error(e, at, "Unknown field {shown}.{name}");
+    el::diag_error(e, told, "Unknown field {shown}.{name}");
     return;
   }
-  el::diag_error_coded(e, "unknown-field", at, "Unknown field {shown}.{name} — did you mean '{like}'?");
-  named = el::start_pos_at(e, if at < 0 { e.at } else { at });
+  el::diag_error_coded(e, "unknown-field", told, "Unknown field {shown}.{name} — did you mean '{like}'?");
+  named = el::start_pos_at(e, told);
   diagnostics::fix_last_at(e.diags, "rename to `{like}`", "", "struct fields · @F12", named.line, named.pos, size(name), like);
 }
 

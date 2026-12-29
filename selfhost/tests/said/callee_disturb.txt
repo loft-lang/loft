@@ -1,0 +1,50 @@
+=== a_view_of_a_ref_parameter_materialises_when_it_is_reassigned_interpret
+
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn mk() -> S { S { nodes: [N { xs: [1, 2] }, N { xs: [3, 4] }] } }
+fn fresh() -> S { S { nodes: [N { xs: [9] }] } }
+fn reset(s: &S) -> integer { s = fresh(); len(s.nodes) * 100 }
+fn p_callee(s: &S) -> integer { xs = s.nodes[0].xs; r = reset(s); r + xs[0] * 10 + xs[1] }
+fn p_inline(s: &S) -> integer { xs = s.nodes[0].xs; s = fresh(); len(s.nodes) * 100 + xs[0] * 10 + xs[1] }
+fn p_loop(s: &S) -> integer { xs = s.nodes[0].xs; t = 0; for _ in 0..2 { t += reset(s) + xs[0]; } t }
+fn c_dead(s: &S) -> integer { xs = s.nodes[0].xs; a = xs[0] * 10 + xs[1]; r = reset(s); r + a }
+fn p_write(s: &S) -> integer { xs = s.nodes[0].xs; r = reset(s); xs += [5]; r + len(xs) }
+fn k_write(s: &S) -> integer { match s.nodes[0] { N { xs } => { r = reset(s); xs += [5]; r + len(xs) } } }
+fn main() {
+  s1 = mk(); s2 = mk(); s3 = mk(); s4 = mk(); s5 = mk(); s6 = mk();
+  print("{p_callee(s1)} {p_inline(s2)} {p_loop(s3)} {c_dead(s4)} {s1.nodes[0].xs} {p_write(s5)} {k_write(s6)}\n");
+}
+--- run 0 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1
+112 112 202 112 [9] 103 103
+Advice[view-copied]: in `k_write`, `xs` was copied out of `s` because the part of `s` that holds it is given a whole new value inside the call to `reset` while `xs` is in use — the write releases what the old value owned, and `xs` names a piece of it. Writes through `xs` no longer reach `s`. at a_view_of_a_ref_parameter_materialises_when_it_is_reassigned_interpret.loft:12:0
+=== a_view_of_a_ref_parameter_materialises_when_it_is_reassigned_native_c
+
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn mk() -> S { S { nodes: [N { xs: [1, 2] }, N { xs: [3, 4] }] } }
+fn fresh() -> S { S { nodes: [N { xs: [9] }] } }
+fn reset(s: &S) -> integer { s = fresh(); len(s.nodes) * 100 }
+fn p_callee(s: &S) -> integer { xs = s.nodes[0].xs; r = reset(s); r + xs[0] * 10 + xs[1] }
+fn p_inline(s: &S) -> integer { xs = s.nodes[0].xs; s = fresh(); len(s.nodes) * 100 + xs[0] * 10 + xs[1] }
+fn p_loop(s: &S) -> integer { xs = s.nodes[0].xs; t = 0; for _ in 0..2 { t += reset(s) + xs[0]; } t }
+fn c_dead(s: &S) -> integer { xs = s.nodes[0].xs; a = xs[0] * 10 + xs[1]; r = reset(s); r + a }
+fn p_write(s: &S) -> integer { xs = s.nodes[0].xs; r = reset(s); xs += [5]; r + len(xs) }
+fn k_write(s: &S) -> integer { match s.nodes[0] { N { xs } => { r = reset(s); xs += [5]; r + len(xs) } } }
+fn main() {
+  s1 = mk(); s2 = mk(); s3 = mk(); s4 = mk(); s5 = mk(); s6 = mk();
+  print("{p_callee(s1)} {p_inline(s2)} {p_loop(s3)} {c_dead(s4)} {s1.nodes[0].xs} {p_write(s5)} {k_write(s6)}\n");
+}
+--- run 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native-c
+112 112 202 112 [9] 103 103
+Advice[view-copied]: in `k_write`, `xs` was copied out of `s` because the part of `s` that holds it is given a whole new value inside the call to `reset` while `xs` is in use — the write releases what the old value owned, and `xs` names a piece of it. Writes through `xs` no longer reach `s`. at a_view_of_a_ref_parameter_materialises_when_it_is_reassigned_native_c.loft:12:0
+=== the_advice_names_a_payload_binding_as_written
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn add(s: S, n: N) -> integer { s.nodes += [n]; len(s.nodes) - 1 }
+fn live_after(s: S) -> integer {
+match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+}
+fn main() { s = S { nodes: [N { xs: [1, 2] }] }; assert(live_after(s) == 4, "k + len"); }
+--- run 0
+Advice[view-copied]: in `live_after`, `xs` was copied out of `s` because `s` grows inside the call to `add` while `xs` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `xs` no longer reach `s`. at the_advice_names_a_payload_binding_as_written.loft:5:0

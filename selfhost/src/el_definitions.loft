@@ -433,6 +433,10 @@ fn top_item(e: el::El, it: integer) {
       if name == "cwd" && e.source == el::MAIN_SOURCE {
         e.b.cwd = true;
       }
+      if (name == "cwd" || name == "link") && e.source != el::MAIN_SOURCE && !e.first_pass {
+        here = el::pos_at(e, at + 1);
+        diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'#{name}' sets how the whole program runs, so it is written in the program's own file, not in a file it uses; a used file may say '#package' or '#width'", here.file, here.line, here.pos);
+      }
       // (`width_directive`: the file is under the regime — a fact of each of its functions,
       // `body_width32`, recorded though its lowering is refused.)
       if name == "width" && arg == "32" && !e.width32_files.contains(e.file) {

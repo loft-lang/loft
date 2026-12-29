@@ -1,0 +1,515 @@
+=== a_frame_is_kept_whatever_the_function_answers
+struct Pk { x: integer }
+fn greet(n: integer) -> integer { assert(n > 0, "positive"); 1 }
+fn main() { x = greet(0); println("{x}"); }
+--- both 1
+error: assertion failed: positive
+  --> a_frame_is_kept_whatever_the_function_answers.loft:2:1
+  |
+2 | fn greet(n: integer) -> integer { assert(n > 0, "positive"); 1 }
+  | ^
+  in fn greet() ← called from
+        fn main()
+=== a_frame_is_kept_whatever_the_function_answers.2
+struct Pk { x: integer }
+fn greet(n: integer) -> vector<integer> { assert(n > 0, "positive"); [1] }
+fn main() { x = greet(0); println("{x}"); }
+--- both 1
+error: assertion failed: positive
+  --> a_frame_is_kept_whatever_the_function_answers.2.loft:2:1
+  |
+2 | fn greet(n: integer) -> vector<integer> { assert(n > 0, "positive"); [1] }
+  | ^
+  in fn greet() ← called from
+        fn main()
+=== a_frame_is_kept_whatever_the_function_answers.3
+struct Pk { x: integer }
+fn greet(n: integer) -> text { assert(n > 0, "positive"); "t" }
+fn main() { x = greet(0); println("{x}"); }
+--- both 1
+error: assertion failed: positive
+  --> a_frame_is_kept_whatever_the_function_answers.3.loft:2:1
+  |
+2 | fn greet(n: integer) -> text { assert(n > 0, "positive"); "t" }
+  | ^
+  in fn greet() ← called from
+        fn main()
+=== a_frame_is_kept_whatever_the_function_answers.4
+struct Pk { x: integer }
+fn greet(n: integer) -> Pk { assert(n > 0, "positive"); Pk { x: 1 } }
+fn main() { x = greet(0); println("{x.x}"); }
+--- both 1
+error: assertion failed: positive
+  --> a_frame_is_kept_whatever_the_function_answers.4.loft:2:1
+  |
+2 | fn greet(n: integer) -> Pk { assert(n > 0, "positive"); Pk { x: 1 } }
+  | ^
+  in fn greet() ← called from
+        fn main()
+=== a_frame_is_kept_whatever_the_function_answers.5
+struct Pk { x: integer }
+fn greet(n: integer) -> (text, integer) { assert(n > 0, "positive"); ("t", 1) }
+fn main() { x = greet(0); println("{x.0}"); }
+--- both 1
+error: assertion failed: positive
+  --> a_frame_is_kept_whatever_the_function_answers.5.loft:2:1
+  |
+2 | fn greet(n: integer) -> (text, integer) { assert(n > 0, "positive"); ("t", 1) }
+  | ^
+  in fn greet() ← called from
+        fn main()
+=== a_frame_is_kept_whatever_the_function_answers.6
+fn inner(n: integer) { assert(n > 0, "positive"); }
+fn mid(n: integer) -> text { inner(n); "m" }
+fn main() { x = mid(0); println("{x}"); }
+--- both 1
+error: assertion failed: positive
+  --> a_frame_is_kept_whatever_the_function_answers.6.loft:1:1
+  |
+1 | fn inner(n: integer) { assert(n > 0, "positive"); }
+  | ^
+  in fn inner() ← called from
+        fn mid()
+        fn main()
+=== a_frame_is_kept_whatever_the_function_answers.7
+struct Pk { x: integer }
+fn rec(n: integer) -> text { if n <= 0 { return ""; } "{rec(n - 1)}x" }
+fn main() { println("depth={len(rec(9998))}"); }
+--- both 0
+depth=9998
+=== a_frame_is_kept_whatever_the_function_answers.8
+struct Pk { x: integer }
+fn rec(n: integer) -> text { if n <= 0 { return ""; } "{rec(n - 1)}x" }
+fn main() { println("depth={len(rec(9999))}"); }
+--- both 1
+error: call stack overflow — exceeded 10000 stack frames
+  --> a_frame_is_kept_whatever_the_function_answers.8.loft:2:1
+  |
+2 | fn rec(n: integer) -> text { if n <= 0 { return ""; } "{rec(n - 1)}x" }
+  | ^
+  in fn rec() ← called from
+        fn rec()
+        fn rec()
+        fn rec()
+        fn rec()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+=== a_frame_is_kept_whatever_the_function_answers.9
+struct Pk { x: integer }
+fn rec(n: integer) -> (text, integer) { if n <= 0 { return ("x", 0); } { (a, b) = rec(n - 1); (a, b + 1) } }
+fn main() { println("depth={rec(9998).1}"); }
+--- both 0
+depth=9998
+=== a_frame_is_kept_whatever_the_function_answers.10
+struct Pk { x: integer }
+fn rec(n: integer) -> (text, integer) { if n <= 0 { return ("x", 0); } { (a, b) = rec(n - 1); (a, b + 1) } }
+fn main() { println("depth={rec(9999).1}"); }
+--- both 1
+error: call stack overflow — exceeded 10000 stack frames
+  --> a_frame_is_kept_whatever_the_function_answers.10.loft:2:1
+  |
+2 | fn rec(n: integer) -> (text, integer) { if n <= 0 { return ("x", 0); } { (a, b) = rec(n - 1); (a, b + 1) } }
+  | ^
+  in fn rec() ← called from
+        fn rec()
+        fn rec()
+        fn rec()
+        fn rec()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+=== a_frame_is_kept_whatever_the_function_answers.11
+struct Pk { x: integer }
+fn rec(n: integer) -> Pk { if n <= 0 { return Pk { x: 0 }; } { p = rec(n - 1); Pk { x: p.x + 1 } } }
+fn main() { println("depth={rec(9998).x}"); }
+--- both 0
+depth=9998
+=== a_frame_is_kept_whatever_the_function_answers.12
+struct Pk { x: integer }
+fn rec(n: integer) -> Pk { if n <= 0 { return Pk { x: 0 }; } { p = rec(n - 1); Pk { x: p.x + 1 } } }
+fn main() { println("depth={rec(9999).x}"); }
+--- both 1
+error: call stack overflow — exceeded 10000 stack frames
+  --> a_frame_is_kept_whatever_the_function_answers.12.loft:2:1
+  |
+2 | fn rec(n: integer) -> Pk { if n <= 0 { return Pk { x: 0 }; } { p = rec(n - 1); Pk { x: p.x + 1 } } }
+  | ^
+  in fn rec() ← called from
+        fn rec()
+        fn rec()
+        fn rec()
+        fn rec()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+=== a_generic_structs_field_check_fails_where_its_twins_does
+struct Box<T> { v: T, n: integer assert(n > 0, "n must be positive") }
+fn mk<T>(x: T, k: integer) -> Box<T> { Box { v: x, n: k } }
+fn main() {
+  d = Box { v: "q", n: -1 };
+  println("after {d.n}");
+}
+--- run 1
+error: assertion failed: n must be positive
+  --> a_generic_structs_field_check_fails_where_its_twins_does.loft:4:1
+  |
+4 |   d = Box { v: "q", n: -1 };
+  | ^
+=== a_generic_structs_field_check_fails_where_its_twins_does.2
+struct Box<T> { v: T, n: integer assert(n > 0, "n must be positive") }
+fn mk<T>(x: T, k: integer) -> Box<T> { Box { v: x, n: k } }
+fn main() {
+  a = Box { v: "a", n: 3 };
+  a.n = -2;
+  println("after {a.n}");
+}
+--- run 1
+error: assertion failed: n must be positive
+  --> a_generic_structs_field_check_fails_where_its_twins_does.2.loft:5:1
+  |
+5 |   a.n = -2;
+  | ^
+=== a_generic_structs_field_check_fails_where_its_twins_does.3
+struct Box<T> { v: T, n: integer assert(n > 0, "n must be positive") }
+fn mk<T>(x: T, k: integer) -> Box<T> { Box { v: x, n: k } }
+fn main() {
+  b = mk("r", -3);
+  println("after {b.n}");
+}
+--- run 1
+error: assertion failed: n must be positive
+  --> a_generic_structs_field_check_fails_where_its_twins_does.3.loft:2:1
+  |
+2 | fn mk<T>(x: T, k: integer) -> Box<T> { Box { v: x, n: k } }
+  | ^
+  in fn i_4text_n_mk() ← called from
+        fn main()
+=== assert_eq_reports_both_sides_and_halts_at_the_call_site
+fn main() {
+  print("before\n");
+  assert_eq(2 + 2, 5, "math is broken");
+  print("after\n");
+}
+--- run 1
+before
+error: assertion failed: math is broken: got 4, want 5
+  --> assert_eq_reports_both_sides_and_halts_at_the_call_site.loft:3:1
+  |
+3 |   assert_eq(2 + 2, 5, "math is broken");
+  | ^
+  in fn i_7integer_n_assert_eq() ← called from
+        fn main()
+=== assert_eq_without_a_label_reports_the_two_values_alone
+fn main() {
+  assert_eq(7, 9);
+}
+--- run 1
+error: assertion failed: got 7, want 9
+  --> assert_eq_without_a_label_reports_the_two_values_alone.loft:2:1
+  |
+2 |   assert_eq(7, 9);
+  | ^
+  in fn i_7integer_n_assert_eq() ← called from
+        fn main()
+=== assert_ne_names_the_shared_value
+fn main() {
+  assert_ne(5, 5, "must differ");
+}
+--- run 1
+error: assertion failed: must differ: both sides are 5
+  --> assert_ne_names_the_shared_value.loft:2:1
+  |
+2 |   assert_ne(5, 5, "must differ");
+  | ^
+  in fn i_7integer_n_assert_ne() ← called from
+        fn main()
+=== divide_by_zero_with_nullable_rescue_does_not_raise
+fn main() {
+  a = 10;
+  b = 0;
+  c = a / b ?? 42;
+  print("{c}\n");
+}
+--- run 0
+42
+=== i1053_clean_par_programs_are_unaffected
+fn w(n: integer) -> integer { n * 2 }
+fn add(a: integer, b: integer) -> integer { a + b }
+fn main() { v: vector<integer> = []; for i in 0..10 { v += [i]; } t = 0;
+  for a in v par(b = w(a), 2) { t += b; }
+  println("t={t} s={par_fold(v, 0, add, 2)}"); }
+--- run 0
+t=90 s=45
+=== i1053_par_discard_worker_assert_halts_the_program
+fn w(n: integer) -> integer { assert(false, "DISCARD WORKER"); n }
+fn main() { v: vector<integer> = []; for i in 0..6 { v += [i]; }
+  for a in v par(b = w(a), 2) { } println("survived"); }
+--- run 1
+error: assertion failed: DISCARD WORKER
+  --> i1053_par_discard_worker_assert_halts_the_program.loft:1:1
+  |
+1 | fn w(n: integer) -> integer { assert(false, "DISCARD WORKER"); n }
+  | ^
+=== i1053_par_fold_worker_assert_halts_the_program
+fn add(a: integer, b: integer) -> integer { assert(false, "FOLD WORKER"); a + b }
+fn main() { v: vector<integer> = []; for i in 0..20 { v += [i]; }
+  println("survived {par_fold(v, 0, add, 2)}"); }
+--- run 1
+error: assertion failed: FOLD WORKER
+  --> i1053_par_fold_worker_assert_halts_the_program.loft:1:1
+  |
+1 | fn add(a: integer, b: integer) -> integer { assert(false, "FOLD WORKER"); a + b }
+  | ^
+=== i1053_par_queue_worker_assert_halts_the_program
+fn w(n: integer) -> integer { assert(false, "QUEUE WORKER"); n * 2 }
+fn main() { v: vector<integer> = []; for i in 0..6 { v += [i]; } t = 0;
+  for a in v par(b = w(a), 2) { t += b; } println("survived t={t}"); }
+--- run 1
+error: assertion failed: QUEUE WORKER
+  --> i1053_par_queue_worker_assert_halts_the_program.loft:1:1
+  |
+1 | fn w(n: integer) -> integer { assert(false, "QUEUE WORKER"); n * 2 }
+  | ^
+=== i1053_par_worker_panic_halts_the_program
+fn w(n: integer) -> integer { panic("QUEUE PANIC"); n }
+fn main() { v: vector<integer> = []; for i in 0..6 { v += [i]; } t = 0;
+  for a in v par(b = w(a), 2) { t += b; } println("survived"); }
+--- run 1
+Warning[never-read]: Variable t is never read at i1053_par_worker_panic_halts_the_program.loft:2:69
+error: panic: QUEUE PANIC
+  --> i1053_par_worker_panic_halts_the_program.loft:1:1
+  |
+1 | fn w(n: integer) -> integer { panic("QUEUE PANIC"); n }
+  | ^
+=== i1056_a_clean_program_renders_no_fault
+fn inner1056(n: integer) -> integer { assert(n < 5, "NOT HIT"); n }
+fn main() { x = inner1056(1); println("clean1056 {x}"); }
+--- both 0
+clean1056 1
+=== i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends
+struct LzP { const id: integer, v: integer }
+fn lazy_fetch(coll: hash<LzP[id]>, source: text, key_int: integer, key_text: text) -> integer {
+  assert(false, "DRIVER FAULT");
+  return 0;
+}
+fn main() {
+  people: hash<LzP[id]> = [];
+  if !store_bind_lazy(people, "postgres://127.0.0.1:1/nope") { println("bind failed"); return }
+  r = people[7];
+  println("null={r == null}");
+  println("why={store_lazy_error(people)}");
+  println("survived1056");
+}
+--- both 0
+null=true
+why=assertion_failed: assertion failed: DRIVER FAULT
+survived1056
+Warning[never-read]: Parameter coll is never read at i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends.loft:2:96
+Warning[never-read]: Parameter source is never read at i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends.loft:2:96
+Warning[never-read]: Parameter key_int is never read at i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends.loft:2:96
+Warning[never-read]: Parameter key_text is never read at i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends.loft:2:96
+=== i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends.2
+struct LzP { const id: integer, v: integer }
+fn lazy_fetch(coll: hash<LzP[id]>, source: text, key_int: integer, key_text: text) -> integer {
+  panic("DRIVER FAULT");
+  return 0;
+}
+fn main() {
+  people: hash<LzP[id]> = [];
+  if !store_bind_lazy(people, "postgres://127.0.0.1:1/nope") { println("bind failed"); return }
+  r = people[7];
+  println("null={r == null}");
+  println("why={store_lazy_error(people)}");
+  println("survived1056");
+}
+--- both 0
+null=true
+why=user_panic: panic: DRIVER FAULT
+survived1056
+Warning[never-read]: Parameter coll is never read at i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends.2.loft:2:96
+Warning[never-read]: Parameter source is never read at i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends.2.loft:2:96
+Warning[never-read]: Parameter key_int is never read at i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends.2.loft:2:96
+Warning[never-read]: Parameter key_text is never read at i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends.2.loft:2:96
+=== i1056_a_fault_names_the_calls_that_reached_it
+fn inner1056(n: integer) -> integer { assert(n < 5, "NESTED"); n }
+fn middle1056(n: integer) -> integer { inner1056(n + 1) }
+fn main() { x = middle1056(9); println("survived {x}"); }
+--- both 1
+error: assertion failed: NESTED
+  --> i1056_a_fault_names_the_calls_that_reached_it.loft:1:1
+  |
+1 | fn inner1056(n: integer) -> integer { assert(n < 5, "NESTED"); n }
+  | ^
+  in fn inner1056() ← called from
+        fn middle1056()
+        fn main()
+=== i1056_a_halting_fault_is_reported_once
+fn worker1056(n: integer) -> integer { panic("ONE REPORT"); n * 2 }
+fn main() {
+  v: vector<integer> = []; for i in 0..6 { v += [i]; } t = 0;
+  for a in v par(b = worker1056(a), 2) { t += b; }
+  println("survived t={t}");
+}
+--- both 1
+error: panic: ONE REPORT
+  --> i1056_a_halting_fault_is_reported_once.loft:1:1
+  |
+1 | fn worker1056(n: integer) -> integer { panic("ONE REPORT"); n * 2 }
+  | ^
+=== i1056_a_par_worker_fault_names_the_workers_own_frames
+fn deep1056(n: integer) -> integer { assert(n < 0, "IN WORKER"); n }
+fn worker1056(n: integer) -> integer { deep1056(n) * 2 }
+fn main() {
+  v: vector<integer> = []; for i in 0..6 { v += [i]; } t = 0;
+  for a in v par(b = worker1056(a), 2) { t += b; }
+  println("survived t={t}");
+}
+--- both 1
+error: assertion failed: IN WORKER
+  --> i1056_a_par_worker_fault_names_the_workers_own_frames.loft:1:1
+  |
+1 | fn deep1056(n: integer) -> integer { assert(n < 0, "IN WORKER"); n }
+  | ^
+  in fn deep1056() ← called from
+        fn worker1056()
+=== i1056_assert_renders_as_a_loft_diagnostic_on_both_backends
+fn main() { assert(1 == 2, "PLAIN ASSERT"); }
+--- both 1
+error: assertion failed: PLAIN ASSERT
+  --> i1056_assert_renders_as_a_loft_diagnostic_on_both_backends.loft:1:1
+  |
+1 | fn main() { assert(1 == 2, "PLAIN ASSERT"); }
+  | ^
+=== i1058_after_a_contained_overflow_the_call_stack_is_balanced
+struct LzB { const id: integer, v: integer }
+fn spin1058b(n: integer) -> integer { return 1 + spin1058b(n + 1); }
+fn lazy_fetch(coll: hash<LzB[id]>, source: text, key_int: integer, key_text: text) -> integer {
+  return spin1058b(0);
+}
+fn main() {
+  people: hash<LzB[id]> = [];
+  if !store_bind_lazy(people, "postgres://127.0.0.1:1/nope") { println("bind failed"); return }
+  r = people[7];
+  t = stack_trace();
+  println("null={r == null} balanced={len(t) < 10}");
+}
+--- both 0
+null=true balanced=true
+Warning[never-read]: Parameter coll is never read at i1058_after_a_contained_overflow_the_call_stack_is_balanced.loft:3:96
+Warning[never-read]: Parameter source is never read at i1058_after_a_contained_overflow_the_call_stack_is_balanced.loft:3:96
+Warning[never-read]: Parameter key_int is never read at i1058_after_a_contained_overflow_the_call_stack_is_balanced.loft:3:96
+Warning[never-read]: Parameter key_text is never read at i1058_after_a_contained_overflow_the_call_stack_is_balanced.loft:3:96
+=== i1058_an_overflow_inside_a_lazy_driver_is_contained_on_both_backends
+struct LzQ { const id: integer, v: integer }
+fn spin1058(n: integer) -> integer { return 1 + spin1058(n + 1); }
+fn lazy_fetch(coll: hash<LzQ[id]>, source: text, key_int: integer, key_text: text) -> integer {
+  return spin1058(0);
+}
+fn main() {
+  people: hash<LzQ[id]> = [];
+  if !store_bind_lazy(people, "postgres://127.0.0.1:1/nope") { println("bind failed"); return }
+  r = people[7];
+  println("null={r == null}");
+  println("why={store_lazy_error(people)}");
+  println("survived1058");
+}
+--- both 0
+null=true
+why=stack_overflow: call stack overflow — exceeded 10000 stack frames
+survived1058
+Warning[never-read]: Parameter coll is never read at i1058_an_overflow_inside_a_lazy_driver_is_contained_on_both_backends.loft:3:96
+Warning[never-read]: Parameter source is never read at i1058_an_overflow_inside_a_lazy_driver_is_contained_on_both_backends.loft:3:96
+Warning[never-read]: Parameter key_int is never read at i1058_an_overflow_inside_a_lazy_driver_is_contained_on_both_backends.loft:3:96
+Warning[never-read]: Parameter key_text is never read at i1058_an_overflow_inside_a_lazy_driver_is_contained_on_both_backends.loft:3:96
+=== i1058_an_overflow_reports_the_running_function_on_both_backends
+fn helper1058(n: integer) -> integer { n + 1 }
+
+fn runaway1058(n: integer) -> integer { return 1 + runaway1058(helper1058(n)); }
+fn main() { println("go1058"); x = runaway1058(1); println("{x}"); }
+--- both 1
+go1058
+error: call stack overflow — exceeded 10000 stack frames
+  --> i1058_an_overflow_reports_the_running_function_on_both_backends.loft:3:1
+  |
+3 | fn runaway1058(n: integer) -> integer { return 1 + runaway1058(helper1058(n)); }
+  | ^
+  in fn runaway1058() ← called from
+        fn runaway1058()
+        fn runaway1058()
+        fn runaway1058()
+        fn runaway1058()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+=== i1058_the_call_stack_budget_is_the_same_on_both_backends
+fn rec1058(n: integer) -> integer { if n <= 0 { return 0; } return rec1058(n - 1) + 1; }
+fn main() {
+  println("at_limit={rec1058(9998)}");
+  println("past_limit={rec1058(9999)}");
+}
+--- both 1
+at_limit=9998
+error: call stack overflow — exceeded 10000 stack frames
+  --> i1058_the_call_stack_budget_is_the_same_on_both_backends.loft:1:1
+  |
+1 | fn rec1058(n: integer) -> integer { if n <= 0 { return 0; } return rec1058(n - 1) + 1; }
+  | ^
+  in fn rec1058() ← called from
+        fn rec1058()
+        fn rec1058()
+        fn rec1058()
+        fn rec1058()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+=== kind_assertion_failed_prints_pretty_error_after_partial_stdout
+fn main() {
+  print("before\n");
+  assert(2 + 2 == 5, "math is broken");
+  print("after\n");
+}
+--- run 1
+before
+error: assertion failed: math is broken
+  --> kind_assertion_failed_prints_pretty_error_after_partial_stdout.loft:3:1
+  |
+3 |   assert(2 + 2 == 5, "math is broken");
+  | ^
+=== kind_divide_by_zero_int_returns_null_and_continues
+fn main() {
+  a = 10;
+  b = 0;
+  c = a / b;
+  print("{c}\n");
+}
+--- run 0
+null
+=== kind_index_out_of_bounds_vector_returns_null_and_continues
+fn main() {
+  v = [10, 20, 30];
+  x = v[5];
+  print("x={x}\n");
+}
+--- run 0
+x=null
+=== kind_mod_by_zero_int_returns_null_and_continues
+fn main() {
+  z = 0;
+  c = 7 % z;
+  print("{c}\n");
+}
+--- run 0
+null
+=== kind_user_panic_prints_pretty_error
+fn main() {
+  panic("boom!");
+}
+--- run 1
+error: panic: boom!
+  --> kind_user_panic_prints_pretty_error.loft:2:1
+  |
+2 |   panic("boom!");
+  | ^
+=== no_runtime_error_exits_clean
+fn main() {
+  print("hi\n");
+  assert(true, "trivially true");
+}
+--- run 0
+hi

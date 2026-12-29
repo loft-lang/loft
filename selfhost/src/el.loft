@@ -647,6 +647,13 @@ pub fn source_line(e: El, pos: ir::Position) -> text {
   if line.ends_with("\r") { line[..-1] } else { line }
 }
 
+// Stub `d` stands for a type that was written `{by}::` and its name, which ends at `at`.
+pub struct QualifiedStub {
+  pub d: integer,
+  pub by: text,
+  pub at: ir::Position
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -993,6 +1000,8 @@ pub struct El {
   // The stubs a CONSTRUCTION or a bare type-spelled name left (`speculative_type_refs`): never
   // reported on their own — the construction's second pass does.
   pub speculative: vector<integer>,
+  // The stubs a `lib::Type` left while `lib` was still being read.
+  pub qualified: vector<QualifiedStub>,
   // The standard library's `#loft"…"` operator templates, by definition (`create.loft` writes
   // `fill.loft` from them; the Rust compiler skips the annotation).
   pub loft_ops: vector<LoftOp>,
@@ -1296,6 +1305,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     key_checks: [],
     adopted: [],
     speculative: [],
+    qualified: [],
     loft_ops: [],
     referenced_locals: [],
     referenced_members: [],

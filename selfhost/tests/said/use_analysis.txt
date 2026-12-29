@@ -1,0 +1,275 @@
+=== join_own_fixes_elem_accumulate_both_backends
+
+struct M { hp: integer not null, name: text }
+fn m_none() -> M { M{hp:-1, name:"n"} }
+fn pick(t: vector<M>, i: integer) -> M { t[i] ?? m_none() }
+fn collect(t: vector<M>) -> vector<M> { out: vector<M> = []; for i in 0..len(t) { out += [pick(t, i)]; } out }
+fn collect_owned(t: vector<M>) -> vector<M> { out: vector<M> = []; for i in 0..3 { out += [pick(t, i + 100)]; } out }
+fn filler(n: integer) -> integer { es: vector<M> = []; for j in 0..n { es += [M{hp:j, name:"f"}]; } return len(es); }
+fn main() {
+  t: vector<M> = []; for k in 0..3 { t += [M{hp:k * 10, name:"m"}]; }
+  for i in 0..6 {
+    r = collect(t); acc = 0; for f in 0..6 { acc += filler(6); }
+    assert(len(t) == 3, "src corrupted i{i}={len(t)}");
+    assert(len(r) == 3, "borrow-arm len i{i}={len(r)}");
+    o = collect_owned(t);
+    assert(len(o) == 3, "owned-arm len i{i}={len(o)}");
+  }
+  print("elem-accumulate ok\n");
+}
+--- both 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STORES=warn
+elem-accumulate ok
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at join_own_fixes_elem_accumulate_both_backends.loft:2:33
+Warning[never-read]: Variable acc is never read at join_own_fixes_elem_accumulate_both_backends.loft:11:26
+Warning[never-read]: Variable f is never read at join_own_fixes_elem_accumulate_both_backends.loft:11:45
+--- or
+elem-accumulate ok
+Warning[never-read]: Variable acc is never read at join_own_fixes_elem_accumulate_both_backends.loft:11:26
+Warning[never-read]: Variable f is never read at join_own_fixes_elem_accumulate_both_backends.loft:11:45
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at join_own_fixes_elem_accumulate_both_backends.loft:2:16
+=== join_own_fixes_local_source_both_backends
+
+struct M { hp: integer not null, name: text }
+fn dflt() -> M { M{hp:-1, name:"d"} }
+fn pick(t: vector<M>, salt: integer) -> M {
+  pool: vector<M> = []; for p in 0..len(t) { pool += [t[p] ?? dflt()]; }
+  chosen = dflt();
+  np = len(pool);
+  for wj in 0..np { if salt % np == wj { chosen = pool[wj] ?? dflt(); } }
+  chosen
+}
+fn main() {
+  t: vector<M> = []; for k in 0..4 { t += [M{hp:k * 10, name:"m"}]; }
+  // np=4: pick(t, salt) selects pool[salt % 4] -> hp = (salt % 4) * 10.
+  for i in 0..8 {
+    r = pick(t, i);
+    assert(r.hp == (i % 4) * 10, "pick i{i} hp={r.hp} want={(i % 4) * 10}");
+    assert(len(t) == 4, "src corrupted i{i} len={len(t)}");
+  }
+  print("local-source ok\n");
+}
+--- both 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STORES=warn
+local-source ok
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at join_own_fixes_local_source_both_backends.loft:2:33|16
+=== join_own_match_return_synthesis_both_backends
+
+struct E { hp: integer not null, name: text }
+enum Cell { Empty, Filled { items: vector<E> } }
+fn deliver(e: Cell) -> vector<E> { match e { Filled { items } => { items }, _ => { [] } } }
+fn filler(n: integer) -> integer { es: vector<E> = []; for j in 0..n { es += [E{hp:j, name:"f"}]; } return len(es); }
+fn main() {
+  inner: vector<E> = []; for k in 0..3 { inner += [E{hp:k * 10, name:"m"}]; }
+  cell = Filled { items: inner };
+  for i in 0..6 {
+    r = deliver(cell); acc = 0; for f in 0..6 { acc += filler(6); }
+    assert(len(inner) == 3, "src corrupted i{i}={len(inner)}");
+    assert(len(r) == 3, "match-return len i{i}={len(r)}");
+    assert(r[0].hp == 0 && r[2].hp == 20, "match-return values i{i}");
+    e = deliver(Empty {});
+    assert(len(e) == 0, "empty-arm i{i}={len(e)}");
+  }
+  print("match-return ok\n");
+}
+--- both 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STORES=warn
+match-return ok
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at join_own_match_return_synthesis_both_backends.loft:2:33
+Warning[never-read]: Variable acc is never read at join_own_match_return_synthesis_both_backends.loft:10:29
+Warning[never-read]: Variable f is never read at join_own_match_return_synthesis_both_backends.loft:10:48
+--- or
+match-return ok
+Warning[never-read]: Variable acc is never read at join_own_match_return_synthesis_both_backends.loft:10:29
+Warning[never-read]: Variable f is never read at join_own_match_return_synthesis_both_backends.loft:10:48
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at join_own_match_return_synthesis_both_backends.loft:2:16
+=== move_elide_construct_field_append_preserves_values_and_stays_leak_free
+
+struct Bag { id: integer, items: vector<integer> }
+fn t1_local() -> integer {                  // local container built before src → MOVE
+    x = Bag { id: 1, items: [1, 2] };
+    src: vector<integer> = [10, 20, 30];
+    x.items += src;
+    (x.items[4] ?? 0)
+}
+fn t2_param(x: Bag) -> integer {            // param container → MOVE (no reorder ever needed)
+    src: vector<integer> = [7, 8];
+    x.items += src;
+    (x.items[2] ?? 0)
+}
+fn t4_fresh() -> integer {                  // container built AFTER base → NOT reorder-free → COPY
+    base: vector<integer> = [10, 20, 30];
+    a = Bag { id: 5, items: base };
+    (a.items[1] ?? 0) + a.id
+}
+fn main() { print("{t1_local()} {t2_param(Bag{id:0,items:[100]})} {t4_fresh()}\n"); }
+--- both 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_MOVE_ELIDE=1 LOFT_POISON=1
+30 8 25
+=== move_elide_construct_field_append_preserves_values_and_stays_leak_free.2
+
+struct Bag { id: integer, items: vector<integer> }
+fn t1_local() -> integer {                  // local container built before src → MOVE
+    x = Bag { id: 1, items: [1, 2] };
+    src: vector<integer> = [10, 20, 30];
+    x.items += src;
+    (x.items[4] ?? 0)
+}
+fn t2_param(x: Bag) -> integer {            // param container → MOVE (no reorder ever needed)
+    src: vector<integer> = [7, 8];
+    x.items += src;
+    (x.items[2] ?? 0)
+}
+fn t4_fresh() -> integer {                  // container built AFTER base → NOT reorder-free → COPY
+    base: vector<integer> = [10, 20, 30];
+    a = Bag { id: 5, items: base };
+    (a.items[1] ?? 0) + a.id
+}
+fn main() { print("{t1_local()} {t2_param(Bag{id:0,items:[100]})} {t4_fresh()}\n"); }
+--- both 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1
+30 8 25
+=== move_elide_record_preserves_values_and_stays_leak_free
+
+struct E { hp: integer, name: text }
+struct Outer { tag: integer, inner: E }
+fn t1_elem() -> integer {           // v[i] = e — element set, source dead → MOVE
+    v: vector<E> = [E{hp:1,name:"a"}, E{hp:2,name:"b"}];
+    e = E { hp: 9, name: "z" };
+    v[0] = e;
+    v[0].hp
+}
+fn t2_field() -> integer {          // o.inner = src — record field replacement, dead → MOVE
+    o = Outer { tag: 7, inner: E{hp:1,name:"a"} };
+    src = E { hp: 40, name: "z" };
+    o.inner = src;
+    o.inner.hp + o.tag
+}
+fn t5_survive() -> integer {        // source read after the set → must COPY (no move)
+    v: vector<E> = [E{hp:1,name:"a"}];
+    e = E { hp: 9, name: "z" };
+    v[0] = e;
+    e.hp + v[0].hp
+}
+fn main() { print("{t1_elem()} {t2_field()} {t5_survive()}\n"); }
+--- both 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_MOVE_ELIDE=1 LOFT_POISON=1
+9 47 18
+=== move_elide_record_preserves_values_and_stays_leak_free.2
+
+struct E { hp: integer, name: text }
+struct Outer { tag: integer, inner: E }
+fn t1_elem() -> integer {           // v[i] = e — element set, source dead → MOVE
+    v: vector<E> = [E{hp:1,name:"a"}, E{hp:2,name:"b"}];
+    e = E { hp: 9, name: "z" };
+    v[0] = e;
+    v[0].hp
+}
+fn t2_field() -> integer {          // o.inner = src — record field replacement, dead → MOVE
+    o = Outer { tag: 7, inner: E{hp:1,name:"a"} };
+    src = E { hp: 40, name: "z" };
+    o.inner = src;
+    o.inner.hp + o.tag
+}
+fn t5_survive() -> integer {        // source read after the set → must COPY (no move)
+    v: vector<E> = [E{hp:1,name:"a"}];
+    e = E { hp: 9, name: "z" };
+    v[0] = e;
+    e.hp + v[0].hp
+}
+fn main() { print("{t1_elem()} {t2_field()} {t5_survive()}\n"); }
+--- both 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1
+9 47 18
+=== tier1_runtime_correct_both_backends
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN25 Tier-1 (LOFT_ELIDE_T1) — borrow-elide a vector copy `v = x.f` whose
+// source `x` is a READ-ONLY LOCAL (not a parameter). Tier 0 required a param
+// source because the set-based facts can't prove a local unmutated (its own
+// construction looks like a write); Tier 1 adds an ORDERING fact — the copy-fill
+// is on a straight-line path AND every non-reader use of `x` precedes the fill —
+// to prove ¬D2, while the inlining extends `x`'s lifetime over `v`'s reads (¬D3).
+//
+// This script is VALUE-CORRECT at any tier: a borrow is observably the inlined
+// field access, so every SAFE cell returns the same value whether copied (tier 0,
+// the normal suite) or borrowed (tier 1, the LOFT_ELIDE_T1 Rust guard). The UNSAFE
+// cells (D1/D2/D3 + the adversarial callee-mut / rebind / in-loop shapes) must
+// keep COPY semantics — Tier 1 refuses to borrow them, so they also agree. The
+// values are chosen so a WRONG borrow would diverge (d2 would read 99, not 10).
+// See doc/claude/plans/25-nullable-sequences/copy-elision-design.md § Tier 1.
+//
+// @FR-H-Copy: `v = x.c` is a fresh vector: `x.c[0] = 99` or `bump(x)` later leaves v[0] at 10.
+// @FR-B-Copy: a write through `v` does not reach `x.c`.
+
+struct G {
+  c: vector<integer>,
+}
+fn bump(g: &G) {
+  g.c[0] = 99;
+}
+
+// ── SAFE (Tier-1 Borrow) ──────────────────────────────────────────────────────
+fn ro_local() -> integer {
+  x = G { c: [10, 20, 30] }; v = x.c; v[1] ?? -1
+}
+fn ro_local_sum() -> integer {
+  x = G { c: [10, 20, 30] }; v = x.c; acc = 0;
+  for k in 0..len(v) { acc += v[k] ?? 0; }
+  acc
+}
+fn ro_local_elem() -> integer {
+  x = G { c: [10, 20, 30] }; v = x.c; e = v[1]; e ?? -1
+}
+
+// ── UNSAFE: divergence events — must stay COPY ─────────────────────────────────
+fn d1_write_v() -> integer {
+  x = G { c: [10, 20, 30] }; v = x.c; v[0] = 99; assert(
+    (v[0] ?? -1) == 99,
+    "the copy itself WAS mutated"
+  ); x.c[0] ?? -1
+}
+fn d2_mut_src() -> integer {
+  x = G { c: [10, 20, 30] }; v = x.c; x.c[0] = 99; v[0] ?? -1
+}
+fn d3_escape() -> vector<integer> {
+  x = G { c: [10, 20, 30] }; v = x.c; v
+}
+
+// ── ADVERSARIAL: the cleanest-claim attacks — must stay COPY ───────────────────
+fn callee_mut() -> integer {
+  x = G { c: [10, 20, 30] }; v = x.c; bump(x); v[0] ?? -1
+}
+fn rebind() -> integer {
+  x = G { c: [10, 20, 30] }; v = x.c; x = G { c: [77, 88, 99] }; v[0] ?? -1
+}
+fn in_loop() -> integer {
+  acc = 0;
+  for i in 0..3 {
+    x = G { c: [10, 20, 30] }; v = x.c; acc += v[0] ?? 0;
+  }
+  acc
+}
+
+fn main() {
+  assert(ro_local() == 20, "ro_local");
+  assert(ro_local_sum() == 60, "ro_local_sum");
+  assert(ro_local_elem() == 20, "ro_local_elem");
+  assert(d1_write_v() == 10, "d1: write through v must not hit source");
+  assert(d2_mut_src() == 10, "d2: borrow would see 99");
+  assert(len(d3_escape()) == 3, "d3: escaped view valid");
+  assert(callee_mut() == 10, "callee_mut: borrow would see 99");
+  assert(rebind() == 10, "rebind: borrow would dangle/see new");
+  assert(in_loop() == 30, "in_loop sum");
+  println("tier1-local-source-matrix ok");
+}
+--- both 0 LOFT_ELIDE_T1=1 LOFT_STORES=warn
+tier1-local-source-matrix ok
+Advice[slow-reference-parameter]: `&` on parameter `g` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at tier1_runtime_correct_both_backends.loft:25:17
+Warning[never-read]: Variable i is never read at tier1_runtime_correct_both_backends.loft:65:18
+=== warn_copies_is_default_on_advice
+
+struct Item { tags: vector<integer> }
+fn main() {
+    base: vector<integer> = [1, 2, 3];
+    a = Item { tags: base };
+    first = base[0];
+    print("{a.tags[0]} {first}\n");
+}
+--- check 0
+ok
+Advice[avoidable-copy]: copy of vector<integer> — `base` is used again at line 6, so it could not be moved at warn_copies_is_default_on_advice.loft:5:0
