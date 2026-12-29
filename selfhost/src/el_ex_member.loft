@@ -854,14 +854,14 @@ pub fn count_bind(e: el::El, local: integer) {
   e.bind_counts += [1];
 }
 
-// The statement `r` with the bind `name_rebound_record` held for it in front.
+// The statement `r` with the binds held for it in front (`name_rebound_record`, `el_group::hold`).
 pub fn with_held_record(e: el::El, r: Ex) -> Ex {
   if len(e.held_record) == 0 {
     return r;
   }
-  held = e.held_record[0]!;
+  held = e.held_record;
   e.held_record = [];
-  ex(ir::NdInsert { items: [held, r.code] }, r.tp)
+  ex(ir::NdInsert { items: held + [r.code] }, r.tp)
 }
 
 // Read the member `x` projects out of a work ref that holds the projected record

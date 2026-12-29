@@ -113,6 +113,15 @@ fn own_iterator(e: el::El, t: ir::TypeT) -> boolean {
 }
 
 pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
+  outer = vars.walk_hold;
+  vars.walk_hold = [];
+  walk = for_walk(e, vars, n);
+  held = vars.walk_hold;
+  vars.walk_hold = outer;
+  after_bind(held[0], walk)
+}
+
+fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   binds: vector<text> = [];
   source = -1;
   in_tok = -1;
@@ -328,6 +337,11 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if par != null && (x.code is NdIter || keyed_kind(x.tp) || x.tp is TyIterator || x.tp is TyText) {
     el::refuse(e, "a `par` loop over this source: {type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  // `@FR-Col-Group` — a removal in the walk owes the other members of the group.  (What a call
+  // answers is the walk's own: no other member of it is read again.)
+  if par == null && el_types::is_collection(el_types::base(x.tp)) && !el_ex_iter_attr::is_source_place(e, x.code) && len(el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, el_types::without_deps(x.tp)))) > 0 {
+    x = held_walk(e, vars, x);
   }
   if keyed_kind(x.tp) && !(x.tp is TyOptional) {
     return keyed_for(e, vars, h, x, rev: rev);
@@ -609,6 +623,17 @@ fn name_loop_source(e: el::El, vars: el_vars::Vars, id: text, x: Ex) -> ir::Node
 fn named_walk(vars: el_vars::Vars, id: text, x: Ex) -> Ex {
   v = el_vars::var(vars, "{id}#source", el_vars::loop_kind(vars, id));
   ex(ir::NdVar { n: v }, el_types::with_deps(x.tp, [v]))
+}
+
+// The source `x` of a walk, a member of a group read out of a held record (`el_group::hold`): the bind
+// of that record waits in `vars.walk_hold` for the loop.
+fn held_walk(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  before = e.held_record;
+  e.held_record = [];
+  read = el_group::hold(e, vars, x.code, x.tp, -1);
+  vars.walk_hold = e.held_record;
+  e.held_record = before;
+  if read == null { x } else { ex(read!, x.tp) }
 }
 
 // Loop `lp` behind the bind of its source, where it has one.

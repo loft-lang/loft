@@ -2542,7 +2542,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
             gbi = gbo#index;
           }
         }
-        if gbi >= 0 && vars.group_write != gbv && variant_group_member(e, vars.mv_origin_defs[gbi]!, vars.mv_origin_reads[gbi]!) {
+        if gbi >= 0 && vars.group_write != gbv && el_vars::field_link_at(vars, gbv) < 0 && variant_group_member(e, vars.mv_origin_defs[gbi]!, vars.mv_origin_reads[gbi]!) {
           // The binding's own append, its records made on the variant (`OpNewRecord(subject,
           // <variant>, <field>)`) where they were made in the binding: the binding keeps its
           // pre-allocation, as Rust keeps `vec`.
@@ -2567,19 +2567,21 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       _ => {}
     }
   }
-  // (A write through a link to a keyed field (`a = &b.h; a += [R {…}]`) is the field's: `+=`
-  // reads as `b.h += …`; any other write through it is not carried.)
+  // (A write through a link to a member of a linked group (`a = &b.h; a += [R {…}]`) is the
+  // field's: it reads as a write to that field of the record the link holds, `el_group::hold`.)
   match e.p.nodes[target] {
     SName { name: fln, member: flm } => {
       flv = if flm == "" { el_vars::var(vars, fln) } else { -1 };
       fli = if flv >= 0 { el_vars::field_link_at(vars, flv) } else { -1 };
       if fli >= 0 && !(rhs != null && el_ex_bind::is_link(e, rhs!)) {
-        if op != "+=" || (vars.field_link_syn[fli] ?? -1) < 0 {
-          el::refuse(e, "a write through a link to a keyed field other than `+=`");
+        if (vars.field_link_syn[fli] ?? -1) < 0 {
+          el::refuse(e, "a write through a link to a member of a group");
           return ex(ir::NdNull, ir::TyVoid);
         }
-        target = vars.field_link_syn[fli]!;
-        via_link = flv;
+        if op == "+=" || !e.first_pass {
+          target = vars.field_link_syn[fli]!;
+          via_link = flv;
+        }
       }
     },
     _ => {}
@@ -3855,7 +3857,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (`mv_field_origin`, loft#1664: a `&` link to a collection field of a local has that field as
   // its origin.)
   if op == "=" && v >= 0 && el_ex_bind::is_link(e, rhs!) && el_types::is_collection(el_types::base(x.tp)) {
-    el_ex_vector::link_origin(e, vars, v, x.code);
+    x = ex(el_ex_vector::link_origin(e, vars, v, x.code, x.tp), x.tp);
   }
   // `@FR-B-Ref-Alias`, `@FR-H-FreeTwice`: a `&` link to a collection shares its source's store
   // and every whole-value write goes through it, so it never owns one — never freed.  The
@@ -4113,7 +4115,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // (Only where the field is a member of a GROUP — another keyed collection of the struct over
     // the same record, which shares its records — does a write through the link go to the field
     // (`origin_is_group_member`); otherwise the link is the collection's own view.)
-    if calls(e, el_ir::unspan(x.code), "OpGetField") && keyed_group_member(e, vars, x.code) {
+    // (The second pass has it from the bind of the link.)
+    if e.first_pass && calls(e, el_ir::unspan(x.code), "OpGetField") && keyed_group_member(e, vars, x.code) {
       fsyn = match e.p.nodes[rhs!] { SUnary { e: fo } => fo ?? -1, _ => -1 };
       fl = el_vars::field_link_at(vars, v);
       if fl < 0 {

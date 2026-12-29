@@ -4110,7 +4110,7 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
     if !el_types::is_unknown(x.tp) {
       el_vars::set_type(vars, v, x.tp);
     }
-    el_ex_vector::link_origin(e, vars, v, x.code);
+    x = ex(el_ex_vector::link_origin(e, vars, v, x.code, x.tp), x.tp);
     if !e.first_pass {
       el_vars::set_amp_container_link(vars, v);
     }
