@@ -363,10 +363,14 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
   mat = [for v in f.variables { if v.materialised { v#index } else { -1 } }];
   s = scope_phase::new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
   builds = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, f, code, mat);
-  builds.stays_beside_a_leaver = ops.stays_beside;
   // The body has its releases by now; which record borrows was settled before them.
-  for r in ops.borrowing_records {
-    scope_scan::set_add(builds.handed_host, r);
+  for fr in ops.frames {
+    if fr.d_nr == d_nr {
+      builds.stays_beside_a_leaver = fr.stays_beside;
+      for r in fr.borrowing {
+        scope_scan::set_add(builds.handed_host, r);
+      }
+    }
   }
   s.capture_build_backing = builds;
   sets = capture_store_adopters(b, f, builds);
