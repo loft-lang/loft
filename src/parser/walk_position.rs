@@ -198,6 +198,27 @@ fn fn_arg(
     }
 }
 
+/// The integer literals `value` answers with, each arm of a choice and the end of a block
+/// included, added to `numbers` by address.  What is none of these answers no literal here, and
+/// one met there keeps counting as a function value.
+fn note_numbers(value: &Value, numbers: &mut std::collections::HashSet<*const Value>) {
+    match value.unspan() {
+        found @ Value::Int(_) => {
+            numbers.insert(std::ptr::from_ref(found));
+        }
+        Value::If(_, yes, no) => {
+            note_numbers(yes, numbers);
+            note_numbers(no, numbers);
+        }
+        Value::Block(bl) => {
+            if let Some(last) = bl.operators.last() {
+                note_numbers(last, numbers);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Parser {
     /// The element type of the vector a stdlib cursor coroutine (`___cursor_vector`,
     /// `___cursor_slice`) walks, read off its first argument; `None` for any other function.
@@ -717,10 +738,10 @@ impl Parser {
             }
         }
         let mut called: std::collections::HashSet<u32> = std::collections::HashSet::new();
-        // An integer argument of an `integer` parameter is a number, never a function: a
-        // function value's parameter has a function type.  `x!` hands its line to `n_panic`, and
-        // a line that equals a function's number would otherwise mark that function taken as a
-        // value (`@FR-R-WalkPlain`).  One set for the whole pass, cleared per caller, so it
+        // An integer in a slot of type `integer` is a number, never a function: a function value's
+        // slot has a function type.  `x!` hands its line to `n_panic` and `cap = 4096` binds a
+        // size, and one that equals a function's number would otherwise mark that function taken
+        // as a value (`@FR-R-WalkPlain`).  One set for the whole pass, cleared per caller, so it
         // allocates only as it grows.
         let mut numbers: std::collections::HashSet<*const Value> = std::collections::HashSet::new();
         for caller in 0..self.data.definitions() {
@@ -730,17 +751,26 @@ impl Parser {
             crate::data::checkpoint_def("parse/walk-shared-pairs", &self.data, caller);
             let def = self.data.def(caller);
             numbers.clear();
-            def.code.walk(&mut |n| {
-                if let Value::Call(d, args) = n {
+            let is_number = |tp: &Type| matches!(tp.base(), Type::Integer(_));
+            let answers_number = is_number(&def.returned);
+            if answers_number {
+                note_numbers(&def.code, &mut numbers);
+            }
+            def.code.walk(&mut |n| match n {
+                Value::Call(d, args) => {
                     called.insert(*d);
                     for (a, p) in args.iter().zip(&self.data.def(*d).attributes) {
-                        if matches!(a, Value::Int(_))
-                            && matches!(p.typedef.base(), Type::Integer(_))
-                        {
-                            numbers.insert(std::ptr::from_ref(a));
+                        if is_number(&p.typedef) {
+                            note_numbers(a, &mut numbers);
                         }
                     }
                 }
+                Value::Set(v, inner) if is_number(def.variables.tp(*v)) => {
+                    note_numbers(inner, &mut numbers);
+                }
+                Value::Return(inner) if answers_number => note_numbers(inner, &mut numbers),
+                Value::Block(bl) if is_number(&bl.result) => note_numbers(n, &mut numbers),
+                _ => {}
             });
             let links = collect_local_links(&def.code, &def.variables, self);
             let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
@@ -749,8 +779,8 @@ impl Parser {
             def.code.walk(&mut |n| match n {
                 // A function value is a `FnRef`, or its definition number as a plain integer
                 // (`g = f`, a field, an argument).  An integer that happens to be a
-                // function's number counts too, the refusing direction, except where an
-                // `integer` parameter receives it (`numbers` above).
+                // function's number counts too, the refusing direction, except where a slot of
+                // type `integer` receives it (`numbers` above).
                 Value::FnRef(_, _, _) | Value::FnRefDnr(_) | Value::Int(_) => {
                     let d = match n {
                         Value::FnRef(d, _, _) => u32::try_from(*d).ok(),

@@ -562,6 +562,7 @@ impl LayoutDesc {
         };
         let mut d = self.clone();
         d.linked.clear();
+        d.functions.clear();
         // A reference target outside the closure is a name with no node; the dump has none.
         let nodes: std::collections::BTreeSet<u16> = d.nodes.keys().copied().collect();
         d.names.retain(|k, _| nodes.contains(k));

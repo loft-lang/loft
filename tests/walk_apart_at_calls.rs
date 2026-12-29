@@ -179,3 +179,109 @@ fn a_line_number_equal_to_a_function_number_is_not_a_function_value() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-R-WalkPlain` — a number is not a function, wherever it stands in a slot of type
+/// `integer`: bound to a variable, in an arm, answered by a `return` or as a body's value, or in
+/// an arm handed to an `integer` parameter.  `cap = 4096` in one function took the walk of an
+/// unrelated `walk` off its plain step, as soon as `walk` was definition 4096.  The control
+/// chooses `walk` in an arm of a function value, which must still move it.
+///
+/// @falsified-at: d4bafa0dce — each number counted as a function value.
+///   CHANNEL: the `LOFT_WALK_LOUD=1` report of `--native-emit` (the walk's placement).
+///   WITNESS: `walk on the table: move_param_type_unknown … n_walk` for every form.
+///   HOLDS: each program answers `1 2 3 4  [8,9] true`; the control is on the table.
+#[test]
+fn a_number_in_an_integer_slot_is_not_a_function_value() {
+    const HEAD: &str = r#"struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn still(walked: vector<integer>, c: Bag) -> text { "{len(walked)}{len(c.items)}" }
+"#;
+    let dir = std::env::temp_dir().join(format!("loft_walk_number_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("mkdir");
+    let program = |size: &str, call: &str, number: &str| {
+        format!(
+            "{HEAD}fn size(on: boolean) -> integer {{ {} }}\n\
+             fn main() {{\n  b = Bag {{ items: [7, 8, 9] }};\n  v = [1, 2, 3, 4];\n  \
+             on = len(v) == 4;\n  {call}\n  println(\" {{b.items}} {{size(on) > 0}}\");\n}}\n",
+            size.replace("NR", number)
+        )
+    };
+    let loft = |args: &[&std::ffi::OsStr], loud: bool| {
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.args(args)
+            .env("LOFT_TIMEOUT", "120")
+            .env("LOFT_NO_CACHE", "1");
+        if loud {
+            cmd.env("LOFT_WALK_LOUD", "1");
+        }
+        cmd.output().expect("spawn loft")
+    };
+    let os = std::ffi::OsStr::new;
+    let direct = "print(walk(v, b));";
+    let chosen = "f = if on { walk } else { still };\n  print(f(v, b));";
+    let forms = [
+        ("bind", "cap = NR; if on { cap += 1; } cap", direct, false),
+        (
+            "arm",
+            "cap = if on { NR } else { 3 }; cap += 1; cap",
+            direct,
+            false,
+        ),
+        ("return", "if on { return NR; } 3", direct, false),
+        ("tail", "if on { NR } else { 3 }", direct, false),
+        ("argument", "max(if on { NR } else { 3 }, 2)", direct, false),
+        ("function", "if on { 1 } else { 3 }", chosen, true),
+    ];
+    for (name, size, call, on_table) in forms {
+        // `walk`'s definition number, read off its call in the listing of the same program.
+        let probe = dir.join(format!("{name}_probe.loft"));
+        fa::write(&probe, program(size, direct, "5")).expect("probe");
+        let listing =
+            String::from_utf8_lossy(&loft(&[os("introspect"), probe.as_os_str()], false).stdout)
+                .into_owned();
+        let d_nr: usize = listing
+            .split("fn=n_walk")
+            .next()
+            .and_then(|before| before.rsplit("d_nr=").next())
+            .and_then(|n| n.split(',').next())
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap_or_else(|| {
+                panic!("no call of n_walk with its d_nr in the listing:\n{listing}")
+            });
+        let prog = dir.join(format!("{name}.loft"));
+        fa::write(&prog, program(size, call, &d_nr.to_string())).expect("program");
+        let emit = loft(
+            &[os("--native-emit"), os("/dev/null"), prog.as_os_str()],
+            true,
+        );
+        let report = String::from_utf8_lossy(&emit.stderr);
+        let walked = report
+            .lines()
+            .any(|l| l.contains("walk on the table") && l.contains("n_walk"));
+        assert_eq!(
+            walked, on_table,
+            "[{name}] `walk`'s loop on the run-time table must be {on_table}:\n{report}"
+        );
+        // The compiled program is one answer for every form; two of them are enough to compile.
+        let compiled = matches!(name, "bind" | "function");
+        for backend in ["--interpret", "--native"]
+            .into_iter()
+            .filter(|b| compiled || *b == "--interpret")
+        {
+            let out = loft(&[os(backend), prog.as_os_str()], false);
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim_end(),
+                "1 2 3 4  [8,9] true",
+                "[{name} {backend}] {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

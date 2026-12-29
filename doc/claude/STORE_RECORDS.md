@@ -63,11 +63,14 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   parameters with an owner slot (@C180): the answer names those arguments' stores, so a call
   through the closure after the owner's release is a read after the end.  The fn-ref's own
   release frees its closure record, never those stores, and the graphs do not veto a finding
-  about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on.
+  about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on,
+  where the frame still names a closure made over it and the block asks after its lambda; else as
+  the free it is (`takers_gone`, `LOFT_RECORDS_NO_TAKER_GONE=1`).
   `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` and `LOFT_RECORDS_NO_TAKEOVER=1` read them as the ops.
   A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so one
   store can be one fn-ref's own record and another's borrow: who borrows it is kept per holder
-  (`fn_borrowed`, set where a fn-ref is bound to a factory's answer; a record its own build made is
+  (`fn_borrowed`, set where a fn-ref is bound to a factory's answer or to such a fn-ref, and kept
+  where a loop makes the store anew, `LOFT_RECORDS_NO_OLDER_BORROW=1`; a record its own build made is
   no borrow, `LOFT_RECORDS_NO_OWN_BUILD=1`), and a borrowing fn-ref's release ends none of it, holds
   none of it for a drop, and is never the record an identity test (`OpDistinctStore`,
   `OpFnRefDetachShared`) compares — two records, one borrowing the other's store, are distinct.
