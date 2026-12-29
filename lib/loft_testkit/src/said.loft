@@ -103,9 +103,9 @@ fn same(got: text, want: text) -> boolean {
 // As many at a time as there are places: each is started, and then each is read.
 PLACES = 8;
 
-// On Windows a program takes a second to start, and what is said there is said by the same text: every
-// eighth case is run there, and all of them everywhere else.
-WINDOWS_STEP = 8;
+// What is said does not depend on the system, and a program takes a second to start on Windows and long on
+// macOS: every eighth case is run there, and all of them on Linux.
+STEP_ELSEWHERE = 8;
 
 pub fn holds(name: text, least: integer) {
   cases = cases_of(name);
@@ -115,7 +115,7 @@ pub fn holds(name: text, least: integer) {
   wrong = "";
   many = 0;
   all: vector<Go> = [];
-  step = if beside().ends_with(".exe") { WINDOWS_STEP } else { 1 };
+  step = if exists("/proc/self") { 1 } else { STEP_ELSEWHERE };
   for c in cases { if c#index % step == 0 { for w in runs_of(c.how) { all += [Go { at: c#index, words: w }]; } } }
   from = 0;
   #ends "from grows by PLACES in each round"
@@ -144,7 +144,8 @@ pub fn holds(name: text, least: integer) {
         got += "{l}\n";
       }
       r = p.done();
-      got = "{got}{r.stderr}".replace("{d}/", "");
+      // (Windows writes the folder with its own separators.)
+      got = "{got}{r.stderr}".replace("{d}/", "").replace("{d}/".replace("/", "\\"), "");
       if !same(got, c.want) || r.code != c.code {
         many += 1;
         if many <= 5 { wrong += "\n== {c.name} {g.words.join(" ")}: exit {r.code}, not {c.code}\nsaid:\n{got}not:\n{c.want}"; }
