@@ -272,7 +272,7 @@ closures (`a = wrap(wrap(f))`, `b = wrap(f); a = wrap(b)` in a block of the pass
 Guard: `L-CapOwn/3401-a-chain-of-closures-a-loop-makes-is-kept-whole.loft`.
 
 **`LOFT_NO_NAMED_WRAPPER_CALL=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves a call through a local that
-only ever names one function (`w = wrap; a = w(f)`) as a call through a function value (`wrapper_chains.rs`): what it
+only ever names one function, or closures of one lambda (`w = wrap; a = w(f)`, `w = mk(10)`), as a call through a function value (`wrapper_chains.rs`): what it
 makes is then unknown, and the pass releases `f`.
 
 **`LOFT_NO_CAPTURE_HANDED_ON=1`** (`@FR-L-CapOwn`, `@C180`, BOTH backends) reads no parameter that a function hands on to

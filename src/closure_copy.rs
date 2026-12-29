@@ -185,6 +185,61 @@ pub(crate) fn is_given(data: &Data, g: u32, v: u16) -> bool {
     !given_to(data.def(g).code(), v).is_empty()
 }
 
+/// The one lambda that the values given to the local `v` in `d` are closures of: built there, or
+/// answered by a function whose every exit answers a closure of that lambda.
+pub(crate) fn known_lambda(data: &Data, d: u32, v: u16) -> Option<u32> {
+    let def = data.def(d);
+    if def.variables.is_argument(v) {
+        return None;
+    }
+    let mut todo: Vec<(u32, &Value)> = Vec::new();
+    let mut leaves = Vec::new();
+    for x in given_to(def.code(), v) {
+        arms(x, &mut leaves);
+    }
+    todo.extend(leaves.into_iter().map(|l| (d, l)));
+    let mut names = HashSet::default();
+    let mut asked = HashSet::default();
+    let mut found = None;
+    while let Some((at, n)) = todo.pop() {
+        let mut built = |l: i32| {
+            let l = u32::try_from(l).ok()?;
+            (*found.get_or_insert(l) == l).then_some(())
+        };
+        match n.unspan() {
+            Value::FnRef(l, var, _) if *var != u16::MAX => built(*l)?,
+            Value::Block(b) if b.name == "fn_ref_with_closure" => {
+                match b.operators.last()?.unspan() {
+                    Value::FnRef(l, var, _) if *var != u16::MAX => built(*l)?,
+                    _ => return None,
+                }
+            }
+            Value::Var(x) if !data.def(at).variables.is_argument(*x) => {
+                if names.insert((at, *x)) {
+                    let mut more = Vec::new();
+                    for y in given_to(data.def(at).code(), *x) {
+                        arms(y, &mut more);
+                    }
+                    todo.extend(more.into_iter().map(|l| (at, l)));
+                }
+            }
+            Value::Call(g, _) => {
+                if asked.insert(*g) {
+                    let more = answers(data, *g);
+                    if more.is_empty() {
+                        return None;
+                    }
+                    todo.extend(more.into_iter().map(|l| (*g, l)));
+                }
+            }
+            // A name with no closure is no value to call: the call of a null answers null.
+            Value::Null => {}
+            _ => return None,
+        }
+    }
+    found
+}
+
 /// The function a call of the local `v` reaches, where every value given to `v` in `d` is that one.
 pub(crate) fn known_target(data: &Data, d: u32, v: u16) -> Option<u32> {
     let def = data.def(d);

@@ -174,7 +174,7 @@ mod value_struct;
 mod view_walk;
 mod witness;
 mod wrapped_builds;
-mod wrapper_chains;
+pub(crate) mod wrapper_chains;
 mod written_answers;
 pub(crate) use witness::{binds_a_moved_join, projection_roots, witnessed_mix_locals};
 
