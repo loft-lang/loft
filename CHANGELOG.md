@@ -1090,6 +1090,11 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**A struct written over one that holds a closure releases what that closure captured.**  In a loop,
+`s.h = H { f: fn(q: integer) -> integer { x[0]! + q } }` kept the list `x` of every pass but the last in memory
+until the program ended; 2026.12.0 did not (loft#3420).  A struct made in the outer of two loops, whose closure the
+inner loop writes again, released the captured list twice.
+
 **`null` written through a `&T?` empties the place.**  `fn drop_it(s: &Tree?) { if s != null { s = null; } }`
 left the caller's record as it was, and `s = t` with an absent `t` wrote a record of zeros, for a `&` parameter
 and for a local link alike.  A call that answers its own argument, `s = same(t)`, was released twice there
