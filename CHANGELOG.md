@@ -1164,6 +1164,14 @@ one.  The same held for `return t`, and for a record or a list as the member (lo
 t }` was refused in a compiled program or freed a store twice.  A member converts there as it does in a returned
 tuple: `2` where the call's tuple has a float (loft#3436, loft#3437).
 
+**An arm that writes `null` in its tuple joins a call that answers one.**  `match c { true => (null, 5), _ => may(4) }`
+in a function `-> (Leaf?, integer)` was refused, `expected (null, integer), got (Leaf?, integer)`, and an `if` the
+same (loft#3480).
+
+**A record that may be absent comes through a returned tuple that converts another member.**  `may(4)`, an answer
+`(Leaf?, integer)`, in a function `-> (Leaf?, float)` answered `{n:2}` for the record, `{n:0}` where there was none,
+and `t = may(4); t` freed a store twice (loft#3485).
+
 **A local takes a part of its own value through a captured name.**  `match cur { Fork { kids } => { cur = kids[0]!; } … }`
 could release `cur` before the part was read: the program crashed or answered null, and in a loop a record was left
 behind (loft#3457).

@@ -1215,10 +1215,11 @@ impl Parser {
             return Some(tp.clone());
         }
         let declared = Type::Tuple(self.declared_tuple_elements(tp));
-        let Type::Tuple(elems) = self.join_tuple_arms(open, &declared)? else {
+        let members = self.join_tuple_arms(open, &declared)?;
+        let Type::Tuple(elems) = members.base() else {
             return None;
         };
-        let record = self.data.tuple_def(&mut self.lexer, &elems);
+        let record = self.data.tuple_def(&mut self.lexer, elems);
         if record == u32::MAX || record == own {
             return Some(tp.clone());
         }

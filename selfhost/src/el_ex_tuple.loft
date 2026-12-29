@@ -1716,7 +1716,7 @@ fn named_by(tp: ir::TypeT, items: vector<ir::Node>) -> ir::TypeT {
 // Does every member of `have` go into its member of `want` with nothing lost?  An absent value into
 // a plain member, or a number into a narrower one, is a store with a check of its own, and the two
 // arms join to neither.
-fn members_go_whole(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>) -> boolean {
+pub fn members_go_whole(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>) -> boolean {
   if len(have) != len(want) {
     return false;
   }
@@ -1738,11 +1738,48 @@ fn members_go_whole(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>)
   true
 }
 
+// The definition of the record a type names where it is a tuple's, `__tuple<…>`; else -1.
+pub fn record_tuple_def(e: el::El, t: ir::TypeT) -> integer {
+  match el_types::base(t) {
+    TyReference { n } => if n >= 0 && starts_with(el::def(e, n).name, "__tuple<") { n } else { -1 },
+    _ => -1
+  }
+}
+
+// port: fn read_other_record
+// An arm that answers ANOTHER tuple's record than `sibling`'s (`(L, integer)` beside `(L?, integer)`),
+// whose members go into it whole: read into a tuple local, which is written into the sibling's record
+// member by member.  Null for any other arm.
+fn read_other_record(e: el::El, vars: el_vars::Vars, x: Ex, sibling: ir::TypeT) -> Ex? {
+  own_d = record_tuple_def(e, x.tp);
+  other = record_tuple_def(e, sibling);
+  if e.first_pass || own_d < 0 || other < 0 || own_d == other {
+    return null;
+  }
+  have = match tuple_hint_type(e, x.tp) { TyTuple { elems } => elems, _ => return null };
+  want = match tuple_hint_type(e, sibling) { TyTuple { elems } => elems, _ => return null };
+  if !members_go_whole(e, have, want) {
+    return null;
+  }
+  held_read(e, vars, unbox_tuple_dbref(e, vars, x.code, own_d, have) ?? return null)
+}
+
+// The tuple `read` out of a record, held in a local (`_tret_N`) its members are read from.
+fn held_read(e: el::El, vars: el_vars::Vars, read: Ex) -> Ex {
+  tmp = el_vars::create_unique(vars, "_tret", read.tp);
+  el_vars::set_var_type(vars, tmp, read.tp);
+  ex(el_ir::v_block([el_ir::v_set(tmp, read.code), ir::NdVar { n: tmp }], read.tp, "tuple_return_unbox"), read.tp)
+}
+
 // `block_result`'s `arm_of_sibling` boxed-tuple conversions (loft#1350): a stack-tuple arm
 // meeting a sibling's `__tuple<…>` record is boxed into a fresh work ref (`boxed_arm_w`), a member
 // that goes into its sibling's whole converted on the way (`@FR-C-Tuple`), and a
 // `__tuple<…>` arm meeting a sibling's stack tuple is unboxed (`unboxes_stored_tuple`).
 pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::TypeT, result: ir::TypeT) -> Ex? {
+  read = read_other_record(e, vars, ex(tail, t), result);
+  if read != null {
+    return arm_boxed_tuple(e, vars, read!.code, read!.tp, result);
+  }
   match result {
     TyReference { n: btd } => {
       if starts_with(el::def(e, btd).name, "__tuple<") {
@@ -3782,7 +3819,9 @@ pub fn unbox_for_declared(e: el::El, vars: el_vars::Vars, x: Ex, declared: ir::T
   if len(want) == 0 || xtd < 0 {
     return x;
   }
-  own = [for ta in el::def(e, xtd).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }];
+  // (`declared_tuple_elements`, `@FR-L-Null-Tag`: a member held in a tagged slot is the `S?` it was
+  // written as.)
+  own = match tuple_hint_type(e, x.tp) { TyTuple { elems } => [for m in elems { el_types::without_deps(m) }], _ => return x };
   if len(own) != len(want) || el_types::tuple_def_of(e, [for w in want { el_types::without_deps(w) }]) == xtd {
     return x;
   }
@@ -3816,9 +3855,7 @@ pub fn unbox_stored_tail(e: el::El, vars: el_vars::Vars, x: Ex, result: ir::Type
   if !(ub.tp is TyTuple) {
     return x;
   }
-  tmp = el_vars::create_unique(vars, "_tret", ub.tp);
-  el_vars::set_var_type(vars, tmp, ub.tp);
-  ex(el_ir::v_block([el_ir::v_set(tmp, ub.code), ir::NdVar { n: tmp }], ub.tp, "tuple_return_unbox"), ub.tp)
+  held_read(e, vars, ub)
 }
 
 // A tuple literal rebound into a local a `&` parameter links (`w = (5, Fireball { … })`): read

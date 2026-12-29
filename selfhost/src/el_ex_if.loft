@@ -569,6 +569,12 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   }
   // loft#1682 (`tuple_join_open`) & `@FR-C-Var` (`@FR-C-Tuple`): tuple arms with a `null` member
   // or sibling enum-variant members join member by member (`join_tuple_arms`), each tail converted.
+  // Beside a call's record the join is a record, which the then arm is built into (loft#3480).
+  record_else = if open_tuple_arm(e, t.tp) { join_record_beside_open(e, vars, t.tp, f) } else { null };
+  if record_else != null {
+    first = arm_into_record(e, vars, t, record_else!.tp);
+    return ex(el_ir::v_if(c.code, first.code, record_else!.code), joined_record(e, record_else!.tp, first));
+  }
   tuple_open = open_tuple(t.tp) || open_tuple(f.tp);
   tuple_diff = el_types::base(t.tp) is TyTuple && el_types::base(f.tp) is TyTuple && !el_types::is_equal(e, el_types::without_deps(t.tp), el_types::without_deps(f.tp));
   jt_tup = if tuple_open || tuple_diff { join_tuple_arms(e, t.tp, f.tp) } else { null };
@@ -1542,6 +1548,66 @@ pub fn convert_arm_tail(e: el::El, code: ir::Node, from: ir::TypeT, to: ir::Type
     _ => {}
   }
   convert_tuple_nulls(e, code, from, to)
+}
+
+// `convert_arm_tail` where the join is a tuple's record: the arm `x` built into a record of its own,
+// which its type borrows (`arm_boxed_tuple`).
+pub fn arm_into_record(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
+  match x.code {
+    NdBlock { block } => {
+      bl = block[0];
+      now = to;
+      if len(bl.operators) > 0 && !(el_ir::unspan(el_ir::last(bl.operators)) is NdReturn) {
+        last = arm_into_record(e, vars, ex(bl.operators[-1]!, x.tp), to);
+        bl.operators[-1] = last.code;
+        now = last.tp;
+      }
+      bl.result = [now];
+      return ex(ir::NdBlock { block: [bl] }, now);
+    },
+    NdSpan { inner } => {
+      within = arm_into_record(e, vars, ex(inner, x.tp), to);
+      return ex(el_ir::respan(x.code, within.code), within.tp);
+    },
+    _ => {}
+  }
+  el_ex_tuple::arm_boxed_tuple(e, vars, x.code, x.tp, to) ?? ex(x.code, to)
+}
+
+// The join `to` of a tuple's records with what the arm `x`, built into a record, borrows
+// (`joined_deps` over `arm_join_type`).
+pub fn joined_record(e: el::El, to: ir::TypeT, x: Ex) -> ir::TypeT {
+  joined = el_types::deps(to);
+  for d in outside_deps(e, x.code, el_types::deps(x.tp)) {
+    if !joined.contains(d) {
+      joined += [d];
+    }
+  }
+  el_types::with_deps(to, joined)
+}
+
+// port: fn join_record_beside_open
+// `@FR-T-Record`, `@FR-N-Join` (loft#3480) — an arm that answers a tuple as its record (a call's)
+// beside arms that left a member open (`(null, 5)`): the join is the record of the joined members,
+// which the arms before it are built into (`arm_into_record`), and so is this one where its own
+// members are narrower.  Null where the arm is no such record or the members do not join.
+pub fn join_record_beside_open(e: el::El, vars: el_vars::Vars, open: ir::TypeT, arm: Ex) -> Ex? {
+  own_d = el_ex_tuple::record_tuple_def(e, arm.tp);
+  if own_d < 0 {
+    return null;
+  }
+  members = el_ex_tuple::tuple_hint_type(e, arm.tp);
+  left = match el_types::base(open) { TyTuple { elems } => elems, _ => return null };
+  have = match members { TyTuple { elems } => elems, _ => return null };
+  if el_ex_tuple::members_go_whole(e, left, have) && !el_ex_tuple::tuple_misfit(e, vars, arm.tp, open) {
+    return arm;
+  }
+  joined = join_tuple_arms(e, open, members) ?? return null;
+  record = match joined { TyTuple { elems } => el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]), _ => return null };
+  if record < 0 || record == own_d {
+    return arm;
+  }
+  arm_into_record(e, vars, arm, ir::TyReference { n: record, dep: [] })
 }
 
 fn convert_tuple_nulls(e: el::El, code: ir::Node, from: ir::TypeT, to: ir::TypeT) -> ir::Node {

@@ -1,0 +1,137 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rule: `@FR-N-Join`, crossed with `@FR-T-Record` and `@FR-O-Owned` (loft#3480).
+// An arm whose tuple writes `null` where a later arm's call answers a record, a text or a list joins
+// with it: the member may be absent, and each path answers its own members.
+//
+// Axes it MOVES: `match` and `if`; the member (a record, a text, a list, an enum with fields); whether
+//   the call's member may be absent already; a call in braces, a tuple named first, an `else if`; a
+//   third arm; the join bound to a name, answered or written to after.
+// Axes it HOLDS: the arm with the `null` comes first; the tuple has two members.
+//
+// @falsified-at: 8653e6f52 — refused: `expected (null, integer), got (Leaf?, integer) on a match arm`.
+//   CHANNEL: a refusal; both backends.
+//   WITNESS: `match c { true => (null, 5), _ => may(4) }`.
+//   ARMED: LOFT_LEAK_CHECK=1
+
+struct Leaf {
+  n: integer,
+}
+
+enum Sign {
+  Dot { at: integer },
+  Empty,
+}
+
+fn may(k: integer) -> (Leaf?, integer) {
+  (if k > 0 { Leaf { n: k } } else { null }, k)
+}
+
+fn always(k: integer) -> (Leaf, integer) {
+  (Leaf { n: k }, k)
+}
+
+fn words(k: integer) -> (text, integer) {
+  ("a{k}", k)
+}
+
+fn list(k: integer) -> (vector<integer>?, integer) {
+  ([k, k], k)
+}
+
+fn sign(k: integer) -> (Sign?, integer) {
+  (Dot { at: k }, k)
+}
+
+fn by_match(c: boolean, k: integer) -> (Leaf?, integer) {
+  match c { true => (null, 5), _ => may(k) }
+}
+
+fn by_if(c: boolean, k: integer) -> (Leaf?, integer) {
+  if c { (null, 5) } else { may(k) }
+}
+
+fn a_plain_record(c: boolean) -> (Leaf?, integer) {
+  match c { true => (null, 5), _ => { always(4) } }
+}
+
+fn named_first(c: boolean) -> (Leaf?, integer) {
+  match c {
+    true => (null, 5),
+    _ => {
+      t = may(4);
+      t.1 += 1;
+      t
+    }
+  }
+}
+
+fn three(k: integer) -> (Leaf?, integer) {
+  match k { 0 => (null, 5), 1 => always(4), _ => (Leaf { n: 9 }, 1) }
+}
+
+fn chain(k: integer) -> (Leaf?, integer) {
+  if k == 0 { (null, 5) } else if k == 1 { may(4) } else { (Leaf { n: 9 }, 1) }
+}
+
+fn bound(c: boolean) -> (Leaf?, integer) {
+  r = match c { true => (null, 5), _ => may(4) };
+  r.1 += 1;
+  r
+}
+
+fn bound_if(c: boolean) -> (Leaf?, integer) {
+  r = if c { (null, 5) } else { always(4) };
+  r
+}
+
+fn of_text(c: boolean) -> (text?, integer) {
+  match c { true => (null, 5), _ => words(4) }
+}
+
+fn of_list(c: boolean) -> (vector<integer>?, integer) {
+  if c { (null, 5) } else { list(4) }
+}
+
+fn of_sign(c: boolean) -> (Sign?, integer) {
+  match c { true => (null, 5), _ => sign(4) }
+}
+
+fn shown(t: (Leaf?, integer)) -> text {
+  "{t.0} {t.1}"
+}
+
+fn test_a_match_and_an_if() {
+  assert(shown(by_match(true, 4)) == "null 5" && shown(by_match(false, 4)) == "{{n:4}} 4", "a match");
+  assert(shown(by_match(false, 0)) == "null 0", "a match, and the call answers none");
+  assert(shown(by_if(true, 4)) == "null 5" && shown(by_if(false, 4)) == "{{n:4}} 4", "an if");
+  assert(shown(by_if(false, 0)) == "null 0", "an if, and the call answers none");
+}
+
+fn test_the_form_of_the_other_arm() {
+  assert(shown(a_plain_record(true)) == "null 5" && shown(a_plain_record(false)) == "{{n:4}} 4", "a record that is always there");
+  assert(shown(named_first(true)) == "null 5" && shown(named_first(false)) == "{{n:4}} 5", "a tuple named first");
+}
+
+fn test_a_third_arm() {
+  assert("{shown(three(0))}, {shown(three(1))}, {shown(three(2))}" == "null 5, {{n:4}} 4, {{n:9}} 1", "a match of three");
+  assert("{shown(chain(0))}, {shown(chain(1))}, {shown(chain(2))}" == "null 5, {{n:4}} 4, {{n:9}} 1", "an else if");
+}
+
+fn test_the_join_in_a_name() {
+  assert(shown(bound(true)) == "null 6" && shown(bound(false)) == "{{n:4}} 5", "a match in a name");
+  assert(shown(bound_if(true)) == "null 5" && shown(bound_if(false)) == "{{n:4}} 4", "an if in a name");
+}
+
+fn test_other_members() {
+  a = of_text(true);
+  b = of_text(false);
+  assert(a.0 == null && a.1 == 5 && b.0 == "a4" && b.1 == 4, "a text");
+  l = of_list(true);
+  m = of_list(false);
+  assert(l.0 == null && l.1 == 5 && "{m.0} {m.1}" == "[4,4] 4", "a list");
+  s = of_sign(true);
+  d = of_sign(false);
+  assert(s.0 == null && s.1 == 5 && "{d.0}" == "Dot {{at:4}}" && d.1 == 4, "an enum with fields");
+}
