@@ -10,6 +10,7 @@ Your cut with the seven issues is merged: merge `tuxedo-merger` before you go on
 | 2 | **#3111**, one of the five oldest issues: in a generic, a value a call hands back or a tuple's member is not copied.  The `fixer` releases it; read its last comment first | the cells pass on both halves, with the leak check on |
 | 3 | **#3348**: an append counts items that it has already added | as the issue says |
 | 4 | **#3385, decided by the owner** (P7-Q5, P7-Q6): every `match` has an arm for each value or a catch-all: a boolean, a tuple, and one number or text too.  A variable takes what its position can still have | as the issue says; `(M-Total)` and the two rows of p7-questions changed |
+| 5 | **#3400**: `if d is Dot { d }` as the filter of a comprehension stops the compiler.  A message that says the braces after `is Dot` name fields is enough | as the issue says |
 
 ## Where new cells go
 
