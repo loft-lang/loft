@@ -1831,3 +1831,59 @@ impl Run<'_> {
         }
     }
 }
+
+impl Run<'_> {
+    /// `@FR-L-CapOwn` — `x = nest(f)`: the closure `x` holds keeps the one of `f` behind another
+    /// closure.  It names that store and does not own it, so a call through `x` after its end is
+    /// a read after the end.  One a moved variant takes over is not the caller's any more.
+    /// `LOFT_RECORDS_NO_DEEP_CLOSURE=1` reads the answer as naming none.
+    pub(super) fn closures_deep(&self, s: &mut State, d: u32, args: &[Value], x: u16) {
+        let def = self.data.def(d);
+        if !matches!(def.returned().base(), crate::data::Type::Function(..))
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DEEP_CLOSURE").is_some())
+        {
+            return;
+        }
+        let vars = &self.data.def(self.d_nr).variables;
+        let moved = def.moved_params();
+        for (i, a) in args.iter().enumerate() {
+            let Some(f) = Self::tail_var(a).filter(|&v| {
+                v < vars.count() && matches!(vars.tp(v).base(), crate::data::Type::Function(..))
+            }) else {
+                continue;
+            };
+            if (i < 64 && moved & (1 << i) != 0) || !crate::closure_depth::buried(self.data, d, i) {
+                continue;
+            }
+            let held: Pts = Self::stores_of(&Self::pts(s, f))
+                .into_iter()
+                .map(Pt::Store)
+                .collect();
+            if !held.is_empty() {
+                s.points.entry(x).or_default().extend(held);
+            }
+        }
+    }
+
+    /// What a call of `d` answers.  A closure that keeps the one of an argument behind another is a
+    /// store of its own: the callee's body names only what it reaches through that argument, and
+    /// reads as the argument handed back.
+    pub(super) fn call_summary(&self, d: u32) -> Option<super::Summary> {
+        let found = self.summaries.get(&d).copied();
+        let def = self.data.def(d);
+        let own = matches!(
+            found,
+            Some(super::Summary::Arg(_) | super::Summary::Args(_) | super::Summary::Join(_))
+        ) && matches!(def.returned().base(), crate::data::Type::Function(..))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DEEP_CLOSURE").is_some())
+            && (0..def.attributes().len()).any(|i| {
+                (i >= 64 || def.moved_params() & (1 << i) == 0)
+                    && crate::closure_depth::buried(self.data, d, i)
+            });
+        if own {
+            Some(super::Summary::Fresh)
+        } else {
+            found
+        }
+    }
+}

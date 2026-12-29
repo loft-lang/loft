@@ -963,7 +963,12 @@ impl Scopes<'_> {
     /// one name: the record local lets go of the record, which is `f`'s from here on, and the
     /// backing of a literal the record captured lets go of its store, which is the record's.  The
     /// next run of the build mints both anew.
-    pub(super) fn closure_keep_moved_build(&self, stmt: &Value, data: &Data) -> Vec<Value> {
+    pub(super) fn closure_keep_moved_build(
+        &self,
+        stmt: &Value,
+        function: &Function,
+        data: &Data,
+    ) -> Vec<Value> {
         let k = &self.closure_keep;
         if !k.one_name && k.given.is_empty() {
             return Vec::new();
@@ -984,8 +989,12 @@ impl Scopes<'_> {
                 None => continue,
             };
             for v in std::iter::once(&r).chain(backings) {
+                let nothing = if matches!(function.tp(*v).base(), Type::Function(..)) {
+                    Value::Null
+                } else {
+                    Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new())
+                };
                 let v = *self.var_mapping.get(v).unwrap_or(v);
-                let nothing = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
                 out.push(v_set(v, nothing));
             }
         }
@@ -1930,9 +1939,15 @@ fn builds_all_move(
     let mut moved: HashMap<u16, Vec<u16>> = HashMap::default();
     let mut captured: HashSet<u16> = HashSet::default();
     for (r, build) in builds {
-        for (x, backing) in build_moves(r, build, data, function, code, &|x| {
-            borrowed_params && function.is_argument(x)
-        })? {
+        for (x, backing) in build_moves(
+            r,
+            build,
+            data,
+            function,
+            code,
+            &|x| borrowed_params && function.is_argument(x),
+            false,
+        )? {
             if !captured.insert(x) {
                 return None;
             }
@@ -1952,9 +1967,11 @@ fn build_moves(
     function: &Function,
     code: &Value,
     borrowed: &dyn Fn(u16) -> bool,
+    closures: bool,
 ) -> Option<Vec<(u16, u16)>> {
     let database = data.def_nr("OpDatabase");
     let set_dbref = data.def_nr("OpSetDbRef");
+    let fn_ref_closure = data.def_nr("OpFnRefClosure");
     let builds_r = |n: &Value| {
         matches!(n.unspan(), Value::Block(b) if b.name == "fn_ref_with_closure"
             && b.operators.iter().any(|o| built_by(o, database) == Some(r)))
@@ -1967,8 +1984,32 @@ fn build_moves(
         if *d != set_dbref {
             continue;
         }
-        let Some(Value::Var(x)) = args.get(2).map(Value::unspan) else {
-            return None;
+        let x = match args.get(2).map(Value::unspan) {
+            Some(Value::Var(x)) => x,
+            Some(Value::Call(d, of)) if closures && *d == fn_ref_closure => {
+                let Some(Value::Var(x)) = of.first().map(Value::unspan) else {
+                    return None;
+                };
+                if borrowed(*x) || moves.contains(&(*x, *x)) {
+                    continue;
+                }
+                let mut names = vec![*x];
+                names.extend((0..function.count()).filter(|&v| {
+                    v != *x
+                        && matches!(function.tp(v).base(), Type::Function(..))
+                        && function.tp(v).depend().contains(x)
+                }));
+                if !dead_after_each(code, &names, &builds_r) {
+                    return None;
+                }
+                // The record owns a local's closure from the build on.  A moved parameter's it
+                // owns by its slot (`variants::adopt_captured`), and that name lets go.
+                if taken_twice(build, *x) {
+                    moves.push((*x, *x));
+                }
+                continue;
+            }
+            _ => return None,
         };
         // A parameter's store is the caller's: the record borrows it, and moves without it.
         if borrowed(*x) {
@@ -1981,6 +2022,17 @@ fn build_moves(
         moves.push((*x, backing));
     }
     Some(moves)
+}
+
+/// Does `build` write the closure `x` holds to its capture and to its owner slot both
+/// (`variants::adopt_captured`)?
+fn taken_twice(build: &Block, x: u16) -> bool {
+    let writes = |o: &&Value| {
+        matches!(o.unspan(), Value::Call(_, args) if args.len() == 3
+            && matches!(args[2].unspan(), Value::Call(_, of)
+                if matches!(of.first().map(Value::unspan), Some(Value::Var(v)) if *v == x)))
+    };
+    build.operators.iter().filter(writes).count() > 1
 }
 
 /// What a generator's frame takes with a closure ([`given_by`]).
@@ -2001,16 +2053,25 @@ pub(super) fn given_by(
     function: &Function,
     code: &Value,
 ) -> Option<Given> {
-    given_beside(value, data, function, code, &|x| function.is_argument(x))
+    given_beside(
+        value,
+        data,
+        function,
+        code,
+        &|x| function.is_argument(x),
+        false,
+    )
 }
 
 /// [`given_by`], for a record that leaves the captures `borrowed` holds for where they are.
+/// `closures`: a closure it captured from a name nothing reads after goes with it.
 pub(super) fn given_beside(
     value: &Value,
     data: &Data,
     function: &Function,
     code: &Value,
     borrowed: &dyn Fn(u16) -> bool,
+    closures: bool,
 ) -> Option<Given> {
     let Value::Block(build) = value.unspan() else {
         // No fn-ref the callee could be handed is the one asked about, so none is named.
@@ -2024,7 +2085,7 @@ pub(super) fn given_beside(
     let r = build.operators.iter().find_map(|o| built_by(o, database))?;
     let mut minted = 0usize;
     code.walk(&mut |n| minted += usize::from(built_by(n, database) == Some(r)));
-    let moves = build_moves(r, build, data, function, code, borrowed)?;
+    let moves = build_moves(r, build, data, function, code, borrowed, closures)?;
     let twice = |i: usize| moves[..i].iter().any(|(x, _)| *x == moves[i].0);
     if minted != 1 || (0..moves.len()).any(twice) {
         return None;
@@ -2041,6 +2102,7 @@ pub(super) fn builds_given(
     data: &Data,
     function: &Function,
     code: &Value,
+    closures: bool,
 ) -> Option<HashMap<u16, Vec<u16>>> {
     let mut values: Vec<&Value> = Vec::new();
     code.walk(&mut |n| {
@@ -2052,7 +2114,10 @@ pub(super) fn builds_given(
     });
     let mut out = HashMap::default();
     for value in values {
-        if let Given::Record(r, backings) = given_by(value, data, function, code)? {
+        let borrowed = |x: u16| function.is_argument(x);
+        if let Given::Record(r, backings) =
+            given_beside(value, data, function, code, &borrowed, closures)?
+        {
             out.insert(r, backings);
         }
     }

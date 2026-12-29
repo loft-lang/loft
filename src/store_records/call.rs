@@ -2476,6 +2476,8 @@ impl Run<'_> {
             if bodied {
                 self.call_write_backs(&mut s, d, args);
             }
+            // A factory may take over one argument while it captures another.
+            self.take_moved(d, &vals, &mut s);
             let pts: Pts = captured
                 .iter()
                 .filter_map(|i| vals.get(*i))
@@ -2498,7 +2500,7 @@ impl Run<'_> {
         // records saw no store a fn-ref local owns, so its release under a closure that still
         // read it was no read after the end.  `LOFT_RECORDS_NO_FN_FRESH=1` reads it as before.
         let fn_fresh = matches!(def.returned().base(), crate::data::Type::Function(..))
-            && matches!(self.summaries.get(&d), Some(Summary::Fresh))
+            && matches!(self.call_summary(d), Some(Summary::Fresh))
             && self
                 .fn_fresh_calls
                 .contains(&(std::ptr::from_ref(node) as usize))
@@ -2632,28 +2634,8 @@ impl Run<'_> {
             };
             return Some((s, val));
         }
-        // A moved variant (`variants`, `@FR-F-ParamHeap` as a move) is handed the store of each
-        // argument its mask names: the callee releases it or answers it, so for the caller it
-        // has ended under every name that held it, and a later free or read through one of them
-        // is the caller's fault (`Run::own_moved_params` is the callee's half).
-        let moved = def.moved_params();
-        if moved != 0 {
-            for (i, v) in vals.iter().enumerate() {
-                if i >= 64 || moved & (1 << i) == 0 {
-                    continue;
-                }
-                for k in Self::stores_of(&v.pts) {
-                    if let Some(info) = s.stores.get_mut(&k)
-                        && info.status & LIVE != 0
-                    {
-                        info.ended = std::mem::take(&mut info.live);
-                        info.status = (info.status & !LIVE) | ENDED | HANDED;
-                        info.alts.clear();
-                    }
-                }
-            }
-        }
-        let summary = self.summaries.get(&d).copied().unwrap_or(Summary::Unknown);
+        self.take_moved(d, &vals, &mut s);
+        let summary = self.call_summary(d).unwrap_or(Summary::Unknown);
         self.buffer_handed(summary, args, &mut s);
         let mut val = match summary {
             Summary::Bottom => Val::null(),
@@ -3597,4 +3579,58 @@ fn top_write_back_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
 /// of the store it clears (`Run::remint_ends_placed`).
 fn keyed_remint_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_KEYED_REMINT_ENDS").is_some())
+}
+
+/// `@FR-L-CapOwn` — a closure a call takes over goes with what its record captured, as one the frame
+/// answers does; off with `LOFT_RECORDS_NO_HANDED_CAPTURES=1`.
+fn handed_captures() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HANDED_CAPTURES").is_some())
+}
+
+impl Run<'_> {
+    /// A moved variant (`variants`, `@FR-F-ParamHeap` as a move) is handed the store of each
+    /// argument its mask names: the callee releases it or answers it, so for the caller it
+    /// has ended under every name that held it, and a later free or read through one of them
+    /// is the caller's fault (`Run::own_moved_params` is the callee's half).
+    fn take_moved(&self, d: u32, vals: &[Val], s: &mut State) {
+        let def = self.data.def(d);
+        let moved = def.moved_params();
+        for (i, v) in vals.iter().enumerate() {
+            if i >= 64 || moved & (1 << i) == 0 {
+                continue;
+            }
+            // A closure the answer keeps on every exit goes on for as long as the answer does.
+            let kept = Self::answer_keeps(self.data, d, i);
+            for k in Self::stores_of(&v.pts) {
+                if let Some(info) = s.stores.get_mut(&k)
+                    && info.status & LIVE != 0
+                {
+                    let live = std::mem::take(&mut info.live);
+                    info.status = (info.status & !LIVE) | HANDED;
+                    if !kept {
+                        info.ended = live;
+                        info.status |= ENDED;
+                    }
+                    info.alts.clear();
+                }
+            }
+            if handed_captures()
+                && matches!(
+                    def.attributes().get(i).map(|a| a.typedef.base()),
+                    Some(crate::data::Type::Function(..))
+                )
+            {
+                Self::hand_on(s, v);
+            }
+        }
+    }
+
+    /// Does the closure a call of moved variant `d` answers hold the one of parameter `i`, whichever
+    /// way the callee leaves?
+    pub(super) fn answer_keeps(data: &crate::data::Data, d: u32, i: usize) -> bool {
+        matches!(
+            data.def(d).attributes().get(i).map(|a| a.typedef.base()),
+            Some(crate::data::Type::Function(..))
+        ) && crate::closure_depth::kept_by_each_exit(data, d, i, &mut Vec::new())
+    }
 }

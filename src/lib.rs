@@ -286,6 +286,7 @@ pub mod call_graph;
 pub mod capture_takeover;
 pub mod cargo_layout;
 mod closure_copy;
+mod closure_depth;
 pub mod compact;
 pub mod const_fn;
 pub mod copy_manifest;

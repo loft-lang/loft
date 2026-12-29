@@ -1409,7 +1409,7 @@ fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Nod
       return false;
     }
     end = w.ends[i]!;
-    m = build_moves(b, r, [for j in at..end { w.ops[j]! }], f, code, borrowed);
+    m = build_moves(b, r, [for j in at..end { w.ops[j]! }], f, code, borrowed, false);
     if !m.ok {
       return false;
     }
@@ -1432,7 +1432,7 @@ struct Moves { ok: boolean, names: vector<integer>, backings: vector<integer> }
 // The literals the build `ops` of record `r` captures, each with its backing, where every capture
 // is one nothing reads after the build; not `ok` where one is not.  A capture in `borrowed` is passed
 // over: another owns its store, and the record borrows it.
-fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function, code: ir::Node, borrowed: vector<integer>) -> Moves {
+fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function, code: ir::Node, borrowed: vector<integer>, closures: boolean) -> Moves {
   database = scope_fn::def_nr(b, "OpDatabase");
   set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
   get_field = scope_fn::def_nr(b, "OpGetField");
@@ -1442,7 +1442,25 @@ fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function
       NdCall { def_nr, args } => if def_nr == set_dbref {
         x = if len(args) > 2 { var_of(args[2]!) } else { -1 };
         if x < 0 {
-          return out;
+          c = if closures && len(args) > 2 { closure_read(b, args[2]!) } else { -1 };
+          if c < 0 {
+            return out;
+          }
+          if scope_fn::has(borrowed, c) || scope_fn::has(out.names, c) {
+            continue;
+          }
+          names = [c];
+          names += [for v in 0..scope_fn::count(f) if v != c && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && scope_fn::has(scope_fn::deps(f, v), c) { v }];
+          if !dead_after_each(code, names, Taker { from: -1, record: r, database: database, reader: -1, callee: false, marked: false }) {
+            return out;
+          }
+          // The record owns a local's closure from the build on.  A moved parameter's it owns by
+          // its slot (`scope_variants::adopt_captured`), and that name lets go.
+          if taken_twice(b, ops, c) {
+            out.names += [c];
+            out.backings += [c];
+          }
+          continue;
         }
         if scope_fn::has(borrowed, x) {
           continue;
@@ -1461,6 +1479,27 @@ fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function
   out
 }
 
+// The local whose closure `n` reads (`OpFnRefClosure(x)`), -1 for any other node.
+fn closure_read(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => if len(args) > 0 && def_nr == scope_fn::def_nr(b, "OpFnRefClosure") { var_of(args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// Does the build of `ops` write the closure `x` holds to its capture and to its owner slot both
+// (`scope_variants::adopt_captured`)?
+fn taken_twice(b: ir::Bundle, ops: vector<ir::Node>, x: integer) -> boolean {
+  times = 0;
+  for op in ops {
+    match scope_fn::unspan(op) {
+      NdCall { args } => if len(args) == 3 && closure_read(b, args[2]!) == x { times += 1; },
+      _ => {}
+    }
+  }
+  times > 1
+}
+
 // What a generator's frame can take: whether it can, and the records, each with its backings.
 pub struct Given { ok: boolean, records: vector<scope_scan::VarList> }
 
@@ -1469,15 +1508,16 @@ pub struct Given { ok: boolean, records: vector<scope_scan::VarList> }
 // its local: the record has one build, and nothing reads a capture after it.  No for any other
 // value: a field, an element or another name keeps the closure.
 pub fn given_by(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::Node) -> Given {
-  given_beside(b, value, f, code, parameters(f))
+  given_beside(b, value, f, code, parameters(f), false)
 }
 
 fn parameters(f: ir::Function) -> vector<integer> {
   [for v in 0..scope_fn::count(f) if scope_fn::is_argument(f, v) { v }]
 }
 
-// `given_by`, for a record that leaves the captures in `borrowed` where they are.
-pub fn given_beside(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::Node, borrowed: vector<integer>) -> Given {
+// `given_by`, for a record that leaves the captures in `borrowed` where they are.  `closures`: a
+// closure it captured from a name nothing reads after goes with it.
+pub fn given_beside(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::Node, borrowed: vector<integer>, closures: boolean) -> Given {
   out = Given { ok: false, records: [] };
   match scope_fn::unspan(value) {
     NdBlock { block } => {
@@ -1490,7 +1530,7 @@ pub fn given_beside(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::N
       if len(made) == 0 || times_minted(code, made[0]!, database) != 1 {
         return out;
       }
-      m = build_moves(b, made[0]!, ops, f, code, borrowed);
+      m = build_moves(b, made[0]!, ops, f, code, borrowed, closures);
       if !m.ok || repeats(m.names) {
         return out;
       }
@@ -1504,12 +1544,12 @@ pub fn given_beside(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::N
 }
 
 // `given_by` for every value fn local `v` takes.
-pub fn builds_given(b: ir::Bundle, v: integer, f: ir::Function, code: ir::Node) -> Given {
+pub fn builds_given(b: ir::Bundle, v: integer, f: ir::Function, code: ir::Node, closures: boolean) -> Given {
   values: vector<ir::Node> = [];
   values_of(code, v, values);
   out = Given { ok: true, records: [] };
   for value in values {
-    g = given_by(b, value, f, code);
+    g = given_beside(b, value, f, code, parameters(f), closures);
     if !g.ok {
       return g;
     }
@@ -2212,7 +2252,7 @@ fn held_records(s: scope_scan::Scopes) -> vector<integer> {
 // name: the record local lets go of the record, which is `f`'s from here on, and the backing of a
 // literal the record captured lets go of its store, which is the record's.  The next run of the
 // build mints both anew.
-pub fn closure_keep_moved_build(s: scope_scan::Scopes, stmt: ir::Node) -> vector<ir::Node> {
+pub fn closure_keep_moved_build(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Function) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   if !s.closure_keep.one_name && len(s.closure_keep.given) == 0 {
     return out;
@@ -2225,7 +2265,8 @@ pub fn closure_keep_moved_build(s: scope_scan::Scopes, stmt: ir::Node) -> vector
     gone = [r];
     gone += scope_scan::list_of(if given { s.closure_keep.given } else { s.closure_keep.moved_backings }, r);
     for v in gone {
-      out += [scope_fn::v_set(scope_scan::mapped(s, v), ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+      nothing = if scope_fn::base(scope_fn::tp(f, v)) is TyFunction { ir::NdNull } else { ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] } };
+      out += [scope_fn::v_set(scope_scan::mapped(s, v), nothing)];
     }
   }
   out

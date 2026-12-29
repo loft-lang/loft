@@ -587,6 +587,7 @@ fn factory_of(
     cx: &Caller,
     v: u16,
     in_reach: &dyn Fn(&Data, u32) -> bool,
+    asked: &mut Vec<u16>,
 ) -> Option<u32> {
     if v >= cx.vars.count() || cx.vars.is_argument(v) || !is_fn(cx.vars.tp(v)) {
         return None;
@@ -601,13 +602,21 @@ fn factory_of(
     }
     let mut g = None;
     for x in given_to(cx.body, v) {
-        let Value::Call(d, _) = x else {
-            return None;
+        let d = match x {
+            Value::Call(d, _) => *d,
+            // `g = f`: the closure is the one `f` holds.
+            Value::Var(f) if !asked.contains(f) => {
+                asked.push(v);
+                let of = factory_of(data, cx, *f, in_reach, asked);
+                asked.pop();
+                of?
+            }
+            _ => return None,
         };
-        if g.is_some_and(|had| had != *d) || !in_reach(data, *d) {
+        if g.is_some_and(|had| had != d) || !in_reach(data, d) {
             return None;
         }
-        g = Some(*d);
+        g = Some(d);
     }
     g
 }
@@ -627,7 +636,7 @@ fn copied(
             let inner = copied(data, cx, &s.1, like, in_reach, made);
             Value::Span(Box::new((s.0, inner)))
         }
-        Value::Var(v) => factory_of(data, cx, *v, in_reach)
+        Value::Var(v) => factory_of(data, cx, *v, in_reach, &mut vec![*v])
             .and_then(|g| copier(data, g, like, made))
             .map_or_else(|| n.clone(), |c| Value::Call(c, vec![n.clone()])),
         Value::If(cond, t, e) => Value::If(

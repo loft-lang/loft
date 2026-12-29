@@ -281,6 +281,17 @@ the call it answers (`fn nest(f) { wrap(f) }`, `src/capture_takeover.rs`): the c
 **`LOFT_NO_WRAPPED_BUILD_BORROW=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) takes a closure written in the frame and
 wrapped by a call for one the frame alone holds (`src/scopes/mixed_names.rs`).
 
+**`LOFT_NO_NESTED_CLOSURE_MOVE=1`** (`@FR-L-CapOwn`, the choice of a moved variant, BOTH backends) leaves the closure
+handed to a function whose answer holds it two or more closures deep (`fn nest(f) { wrap(wrap(f)) }`, `a = nest(f)`)
+with the caller (`src/closure_depth.rs`, `variants::decide_bound_closure`): no name of the caller reaches the closure made
+over `f`, so the pass releases `f` and `a` calls a released one.  Guards:
+`L-CapOwn/3442-a-closure-an-answer-holds-deep-goes-with-it.loft`,
+`L-CapOwn/3442b-a-closure-read-again-after-an-answer-took-it.loft`.
+
+**`LOFT_NO_NAMED_BUILT_ARGUMENT=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves a lambda written inside
+such a call without a name (`fn plus(f) { wrap(fn() -> integer { f() }) }`, `src/scopes/wrapped_builds.rs`), so nothing can
+hand it over and its frame releases it.  Guard: the first of the two above.
+
 **`LOFT_NO_WRITTEN_ANSWER=1`** (`@FR-L-CapOwn`, before the refusals and the scope pass, BOTH backends) keeps a call of a
 function that writes a closure to its `&` parameter (`fn sets(l: &fn() -> integer, f: fn() -> integer) { l = fn() ->
 integer { f() }; }`) as it is; `src/scopes/written_answers.rs` otherwise makes `sets(a, f)` the bind `a = …` of what a
