@@ -62,6 +62,7 @@ use scope_closure_copy;
 use scope_variants;
 use el_ex_substitute;
 use el_ex_slot;
+use el_ex_text_return;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -762,12 +763,27 @@ pub fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::Ty
 }
 
 // `@FR-B-Copy`, `@FR-H-FreeTwice` — a collection member read out of a call's answer
-// (`x = mk(2).v`), bound to a local that another `=` binds too or a closure captures
-// (`Parser::name_rebound_record`).  Bound once, the local views the lifted answer; otherwise it
-// has no one lift to view.  So it is lowered as the spelling that names the record, `t = mk(2);
-// x = t.v`: the call is bound to a work-ref ahead of the statement (`e.held_record`) and the
-// member is copied out of it.  Pass 1 counts the binds (`count_bind`).
+// (`x = mk(2).v`), bound to a local that another `=` binds too, a `+=` adds to or a closure
+// captures (`Parser::name_rebound_record`).  Bound once and only read, the local views the lifted
+// answer; otherwise it has no one lift to view.  So it is lowered as the spelling that names the
+// record, `t = mk(2); x = t.v`: the call is bound to a work-ref ahead of the statement
+// (`e.held_record`) and the member is copied out of it.  Pass 1 counts the binds and the adds
+// (`count_bind`).
 pub fn name_rebound_record(e: el::El, vars: el_vars::Vars, local: integer, x: Ex) -> Ex {
+  if !has_no_one_lift(e, vars, local) || !el_types::is_collection(el_types::base(x.tp)) || env_variable("LOFT_NO_REBOUND_MEMBER_COPY") != null {
+    return x;
+  }
+  named = name_read_record(e, vars, x.code, false);
+  if named.held_in < 0 {
+    return x;
+  }
+  e.held_record = [named.held];
+  ex(named.read, el_types::with_deps(x.tp, [named.held_in]))
+}
+
+// port: has_no_one_lift — is `local` bound by more than one `=` or `+=`, or captured?  Then no one
+// call's lifted answer is the store it views.
+pub fn has_no_one_lift(e: el::El, vars: el_vars::Vars, local: integer) -> boolean {
   site = "{e.context}:{local}";
   known = -1;
   for b in e.bind_sites {
@@ -776,50 +792,134 @@ pub fn name_rebound_record(e: el::El, vars: el_vars::Vars, local: integer, x: Ex
       break;
     }
   }
-  bound = if known < 0 { 0 } else { e.bind_counts[known]! };
-  if bound < 2 && !vars.captured.contains(local) || !el_types::is_collection(el_types::base(x.tp)) || env_variable("LOFT_NO_REBOUND_MEMBER_COPY") != null {
+  known >= 0 && e.bind_counts[known]! > 1 || vars.captured.contains(local)
+}
+
+// port: name_arm_records — the arms of a value branch that read a collection member out of a call's
+// answer: each reads it out of a record the arm names first, as `name_rebound_record` does for a
+// statement.  Pass 2 only.
+pub fn name_arm_records(e: el::El, vars: el_vars::Vars, arm: ir::Node) -> ir::Node {
+  match arm {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: name_arm_records(e, vars, inner) },
+    NdIf { cond, t, f } => {
+      first = name_arm_records(e, vars, t);
+      ir::NdIf { cond: cond, t: first, f: name_arm_records(e, vars, f) }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      k = len(bl.operators);
+      if bl.name == "tvfield" || k == 0 {
+        return arm;
+      }
+      bl.operators = [for i in 0..k { if i == k - 1 { name_arm_records(e, vars, bl.operators[i]!) } else { bl.operators[i]! } }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdInsert { items } => {
+      k = len(items);
+      ir::NdInsert { items: [for i in 0..k { if i == k - 1 { name_arm_records(e, vars, items[i]!) } else { items[i]! } }] }
+    },
+    _ => {
+      named = name_read_record(e, vars, arm, true);
+      if named.held_in < 0 { arm } else { ir::NdInsert { items: [named.held, named.read] } }
+    }
+  }
+}
+
+// The branch value `x` for a local no one call's lift answers: every arm that reads a member out of
+// a call's answer names that answer (`sink_vec_bind_into_arms`).
+pub fn name_branch_records(e: el::El, vars: el_vars::Vars, local: integer, x: Ex) -> Ex {
+  if e.first_pass || !has_no_one_lift(e, vars, local) || env_variable("LOFT_NO_ARM_MEMBER_COPY") != null {
     return x;
   }
-  match el_ir::unspan(x.code) {
+  branch = match el_ir::unspan(x.code) {
+    NdIf | NdBlock | NdInsert => true,
+    _ => false
+  };
+  if !branch || !(el_types::base(x.tp) is TyVector) {
+    return x;
+  }
+  ex(name_arm_records(e, vars, x.code), x.tp)
+}
+
+// A member read (`read`) out of the work-ref `held_in`, and the bind that fills it (`held`);
+// `held_in` is -1 where the value is no read out of a call's answer.
+struct NamedRead { read: ir::Node, held: ir::Node, held_in: integer }
+
+// port: name_read_record — let the member read `code` read a work-ref in place of the call's
+// answer it projects.
+fn name_read_record(e: el::El, vars: el_vars::Vars, code: ir::Node, pass2: boolean) -> NamedRead {
+  none = NamedRead { read: code, held: ir::NdNull, held_in: -1 };
+  match el_ir::unspan(code) {
     NdCall { def_nr, args } => {
-      if len(args) == 0 || el::def(e, def_nr).name != "OpGetField" {
-        return x;
+      if len(args) < 2 || el::def(e, def_nr).name != "OpGetField" {
+        return none;
+      }
+      // A member of a member lies in the record at the bottom, at the sum of their places.
+      from = args[0]!;
+      at = match args[1]! { NdInt { n } => n, _ => -1 };
+      for _ in 0..64 {
+        below = member_of(def_nr, from);
+        if at < 0 || below.at < 0 {
+          break;
+        }
+        at += below.at;
+        from = below.record;
       }
       w = -1;
-      record = ir::NdNull;
-      match el_ir::unspan(args[0]!) {
+      held = ir::NdNull;
+      match el_ir::unspan(from) {
         NdCall { def_nr: fd } => {
           rec = match el::def(e, fd).returned[0] ?? ir::TyVoid { TyReference { n } => n, _ => -1 };
           if rec >= 0 && !el::def(e, fd).returned_ref && el_ex_null::loft_defined(el::def(e, fd)) {
-            w = el_vars::work_ref(vars, ir::TyReference { n: rec, dep: [] });
-            record = args[0]!;
+            holder = ir::TyReference { n: rec, dep: [] };
+            w = if pass2 { el_vars::work_ref_p2(vars, holder) } else { el_vars::work_ref(vars, holder) };
+            held = el_ir::v_set(w, from);
           }
         },
-        // A member of a discharge or a choice is held already (`hold_member_of_temp`).
         NdBlock { block } => {
-          if block[0]!.name == "inline ref" && len(block[0]!.operators) == 2 {
-            match block[0]!.operators[0]! {
-              NdSet { var: sv, inner } => {
-                if block[0]!.operators[1]! == (ir::NdVar { n: sv }) {
-                  w = sv;
-                  record = inner;
-                }
+          ops = block[0]!.operators;
+          k = len(ops);
+          tail = if k == 0 { -1 } else { match ops[k - 1]! { NdVar { n } => n, _ => -1 } };
+          // A member of a discharge or a choice is held already (`hold_member_of_temp`).
+          if block[0]!.name == "inline ref" && k == 2 && tail >= 0 {
+            match ops[0]! {
+              NdSet { var: sv, inner } => if sv == tail {
+                w = sv;
+                held = el_ir::v_set(sv, inner);
               },
               _ => {}
             }
+          }
+          // A part of a part (`mk(2).s.v`) is copied into a work-ref of its own.
+          if block[0]!.name == "inline ref copy" && tail >= 0 {
+            w = tail;
+            held = ir::NdInsert { items: [for i in 0..k - 1 { ops[i]! }] };
           }
         },
         _ => {}
       }
       if w < 0 {
-        return x;
+        return none;
       }
-      e.held_record = [el_ir::v_set(w, record)];
-      read = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: w }] + args[1..] };
-      code = match x.code { NdSpan { pos } => ir::NdSpan { pos: pos, inner: read }, _ => read };
-      ex(code, el_types::with_deps(x.tp, [w]))
+      place = if at < 0 { args[1]! } else { ir::NdInt { n: at } };
+      read = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: w }, place] + args[2..] };
+      NamedRead { read: match code { NdSpan { pos } => ir::NdSpan { pos: pos, inner: read }, _ => read }, held: held, held_in: w }
     },
-    _ => x
+    _ => none
+  }
+}
+
+// The record and the place a member read (`OpGetField`, `member`) names; place -1 for no such read.
+struct MemberOf { record: ir::Node, at: integer }
+
+fn member_of(member: integer, n: ir::Node) -> MemberOf {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => if def_nr == member && len(args) >= 2 {
+      MemberOf { record: args[0]!, at: match args[1]! { NdInt { n: place } => place, _ => -1 } }
+    } else {
+      MemberOf { record: n, at: -1 }
+    },
+    _ => MemberOf { record: n, at: -1 }
   }
 }
 
@@ -839,7 +939,7 @@ pub fn is_renamed_return_buffer(e: el::El, vars: el_vars::Vars, v: integer) -> b
   false
 }
 
-// One more `=` pass 1 read into `local`, whatever its value and whether it declares the type:
+// One more `=` or `+=` pass 1 read into `local`, whatever its value and whether it declares the type:
 // `v: vector<V> = []` binds as a call's member does.
 pub fn count_bind(e: el::El, local: integer) {
   site = "{e.context}:{local}";
