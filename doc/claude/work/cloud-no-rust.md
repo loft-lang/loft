@@ -10,7 +10,7 @@ language suite now; merge `tuxedo-merger` before you go on.  What you finish nex
 
 | Order | Work | Done when |
 |---|---|---|
-| first of all | **The Windows and macOS reds of `main` in loft in loft** (the jobs `Test (windows-latest) [heavy]` and `Test (macos-latest) [heavy]` of its CI run for #3384): the next PR waits for them.  Below | they pass there: run only them with `windows-probe.yml` and `macos-probe.yml` |
+| first of all | **The Windows and macOS reds of `main` in loft in loft** (the jobs `Test (windows-latest) [heavy]` and `Test (macos-latest) [heavy]` of its CI run for #3384): the next PR waits for them, and for little else.  Your branch holds the cures: **offer them now**, with a `Ready-to-merge:` line on a commit that has `tuxedo-merger` merged, and with what is finished beside them; what is not finished comes in the offer after it.  Below | they pass there: run only them with `windows-probe.yml` and `macos-probe.yml` |
 | first | **The next offer**: what a killed run left and the limits of the caches, the write into an exposed value, and the tests of the last offer run on a port that holds its cures | it is offered with a `Ready-to-merge:` line |
 | 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
 | 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
@@ -30,4 +30,7 @@ language suite now; merge `tuxedo-merger` before you go on.  What you finish nex
 
 Cells that you cannot push to `loft-suite`: `doc/claude/plans/254-rust-out/cells/rules/<chapter>/<Rule>/`.
 
-Leave alone: the test lists in `tests/selfhost.rs`, the debugger and the profiler (`tuxedo-porter`).
+`tests/selfhost.rs` lists every file of `selfhost/tests/` now; a file you add needs its line there, or its place in
+`PORT_CHECK_FILES`.  `said_test.loft` stands in the second: it takes more than 200 seconds on the Rust loft.
+
+Leave alone: the other lines of the lists in `tests/selfhost.rs`, the debugger and the profiler (`tuxedo-porter`).
