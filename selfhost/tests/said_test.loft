@@ -10,8 +10,6 @@
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
 use said;
 
-fn test_expressions() { said::holds("expressions", 116); }
-
 fn test_own_format_alignment() { said::holds("own_format_alignment", 4); }
 
 fn test_slot_v2_baseline() { said::holds("slot_v2_baseline", 28); }

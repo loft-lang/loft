@@ -30,8 +30,8 @@ answer_guards.rs	a_field_stored_back_in_a_non_null_host_keeps_no_store_test	outp
 answer_guards.rs	an_eagerly_minted_vector_buffer_keeps_its_guard	output	@FR-H-FreeNull @FR-O-LazyBuffer @FR-O-Owner	—	10	tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft	open
 answer_guards.rs	a_droppable_vector_rebind_asks_no_store_identity	output	@FR-L-CapOwn @FR-O-Owner	—	15	tests/scripts/586-h6-list-dir-survives-file-read.loft	open
 answer_guards.rs	a_fn_ref_stored_back_asks_no_store_identity	output	@FR-L-CapOwn @FR-R-HostStore	—	8	tests/scripts/505-collection-capture.loft	open
-answer_guards.rs	a_recursion_answering_its_own_results_asks_no_store_kind	output	@FR-O-Move @FR-R-CtorLiteral @FR-R-HostStore @FR-R-LoopRecord	—	26	tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft	open
-answer_guards.rs	a_loop_record_left_shared_answers_as_the_move_does	wrapper	@FR-O-Move @FR-R-CtorLiteral @FR-R-LoopRecord	—	24	tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft	open
+answer_guards.rs	a_recursion_answering_its_own_results_asks_no_store_kind	output	@FR-O-Move @FR-R-CtorLiteral @FR-R-HostStore @FR-R-LoopRecord	—	26	tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft	open
+answer_guards.rs	a_loop_record_left_shared_answers_as_the_move_does	wrapper	@FR-O-Move @FR-R-CtorLiteral @FR-R-LoopRecord	—	24	tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft	open
 answer_guards.rs	a_local_bound_from_a_call_moves_its_store_when_dead_after	output	@FR-R-CtorLiteral @FR-R-LoopRecord	—	6	tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft	open
 answer_guards.rs	a_bound_join_copies_the_parameter_the_callee_answers	output	@FR-O-Move @FR-R-LoopRecord @FR-R-Rebind	—	27	tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft	open
 answer_guards.rs	a_variant_leaves_a_rebind_and_a_loop_record	output	@FR-B-Copy @FR-O-Move @FR-R-LoopRecord @FR-R-Rebind	—	65	tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft	open
@@ -83,8 +83,8 @@ arc_e_program_cache.rs	lib_dependency_edit_invalidates_program_cache	language	�
 arc_e_program_cache.rs	a_warm_run_renders_the_same_diagnostics_including_their_fixes	language	—	—	0	—	open
 arc_e_program_cache.rs	a_warm_run_says_which_views_were_copied_out	language	—	—	0	—	open
 arc_e_program_cache.rs	introspect_parses_fresh_under_a_warm_program_cache	output	@FR-O-Witness	—	1	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	open
-arc_e_program_cache.rs	a_warm_run_keeps_the_owner_witness	language	@FR-H-FreeTwice @FR-L-CapOwn @FR-O-Witness	—	8	tests/fixtures/3177_default_over_a_branch.loft	open
-arc_e_program_cache.rs	a_warm_run_places_a_displaced_closure_records_cascade_once	language	@FR-H-FreeTwice @FR-L-CapOwn	—	7	tests/fixtures/3177_default_over_a_branch.loft	open
+arc_e_program_cache.rs	a_warm_run_keeps_the_owner_witness	language	@FR-H-FreeTwice @FR-L-CapOwn @FR-O-Witness	—	8	tests/scripts/505-collection-capture.loft	open
+arc_e_program_cache.rs	a_warm_run_places_a_displaced_closure_records_cascade_once	language	@FR-H-FreeTwice @FR-L-CapOwn	—	7	tests/scripts/505-collection-capture.loft	open
 arc_e_program_cache.rs	a_linked_narrow_local_reads_the_same_warm	language	—	—	0	—	open
 arc_e_program_cache.rs	a_store_text_instance_reads_the_same_warm	language	—	—	0	—	open
 arc_e_program_cache.rs	an_edited_stdlib_function_is_never_served_from_a_cache	language	—	—	0	—	open
@@ -100,7 +100,7 @@ arc_e_program_cache.rs	a_warm_load_emits_the_code_of_the_cold_run	output	@FR-L-C
 arc_e_program_cache.rs	a_manifest_takes_only_the_image_it_was_written_with	output	@FR-S-Pair	—	1	tests/scripts/2173-an-image-and-its-sidecar-are-written-together.loft	open
 arc_e_program_cache.rs	a_warm_load_whose_shim_source_changed_names_the_new_shim	output	—	—	0	—	open
 arc_e_program_cache.rs	a_warm_load_whose_shim_is_gone_writes_the_same_c	output	@FR-R-InlineLeaf	—	2	tests/scripts/an-appending-leaf-is-inlined-into-its-callers-loop.loft	open
-arc_e_program_cache.rs	a_program_over_a_cached_standard_library_writes_the_same_c	output	@FR-E-Assert @FR-R-InlineLeaf	—	6	tests/scripts/an-appending-leaf-is-inlined-into-its-callers-loop.loft	open
+arc_e_program_cache.rs	a_program_over_a_cached_standard_library_writes_the_same_c	output	@FR-E-Assert @FR-R-InlineLeaf	—	6	tests/scripts/a-decoded-text-is-read-where-it-lies.loft	open
 arc_e_program_cache.rs	a_checked_build_after_a_shipped_one_keeps_its_assertions	output	@FR-E-Assert	—	4	tests/scripts/a-decoded-text-is-read-where-it-lies.loft	open
 audio_bridge.rs	audio_bridge_produces_real_samples	host	—	—	0	—	open
 behavior_golden.rs	behavior_golden_interpret	output	—	—	0	—	open
@@ -110,8 +110,8 @@ binary_io_matrix.rs	w10_struct_vector_field_rejected	language	—	—	0	—	open
 binary_io_matrix.rs	leak_free_scalar_roundtrip	language	—	—	0	—	open
 binary_io_matrix.rs	leak_free_vector_roundtrip	language	—	—	0	—	open
 bind_census.rs	both_writers_name_one_store_effect_for_a_discharge_block	output	—	—	0	—	open
-bind_census.rs	the_census_check_fails_when_the_interpreter_joins_the_block_again	output	@FR-O-Buffer @FR-O-NoDiverge	#2695	16	tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft	open
-bind_census.rs	promoted_return_buffer_choice_rebind_agrees_across_backends	output	@FR-O-Buffer @FR-O-NoDiverge	#2695	16	tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft	open
+bind_census.rs	the_census_check_fails_when_the_interpreter_joins_the_block_again	output	@FR-O-Buffer @FR-O-NoDiverge	#2695	16	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
+bind_census.rs	promoted_return_buffer_choice_rebind_agrees_across_backends	output	@FR-O-Buffer @FR-O-NoDiverge	#2695	16	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
 boolean_match_exhaustive.rs	a_boolean_match_with_both_arms_warns_nothing	wrapper	—	—	0	—	closed: tests/scripts/1343-a-boolean-match-with-both-arms-is-exhaustive.loft (@ARMED: LOFT_DENY_WARNINGS=1)
 bound_append.rs	only_the_admitted_body_moves_its_append	output	—	—	0	—	open
 bound_append.rs	the_cells_answer_the_same_on_both_backends_either_way	output	—	—	0	—	open
@@ -180,18 +180,18 @@ c_emit.rs	files_written_as_c_answer_the_hand_computed_values	output	—	—	0	�
 c_emit.rs	a_program_reads_its_hash_seed_entropy_once	output	—	—	0	—	open
 c_emit.rs	a_main_taking_texts_gets_the_programs_arguments	output	—	—	0	—	open
 c_emit.rs	generators_written_as_c_answer_the_hand_computed_values	output	@FR-R-RetAdopt	—	0	—	open
-c_emit.rs	a_returned_vector_builds_in_the_callers_buffer	output	@FR-F-Render @FR-R-RangedCall @FR-R-RetAdopt	—	8	tests/scripts/845-generic-format.loft	open
-c_emit.rs	a_float_prints_its_shortest_form_with_or_without_printf	output	@FR-F-Render @FR-R-TypedKeyed	—	11	tests/scripts/a-compound-keyed-insert-writes-the-entry-its-key-names.loft	open
-c_emit.rs	a_typed_hash_lookup_compares_the_key_on_a_tag_collision	output	@FR-R-TypedKeyed @FR-R-ValueRecord	—	15	tests/scripts/a-compound-keyed-insert-writes-the-entry-its-key-names.loft	open
+c_emit.rs	a_returned_vector_builds_in_the_callers_buffer	output	@FR-F-Render @FR-R-RangedCall @FR-R-RetAdopt	—	8	tests/scripts/a-window-walk-guards-its-bounds-once-and-calls-plain-helpers.loft	open
+c_emit.rs	a_float_prints_its_shortest_form_with_or_without_printf	output	@FR-F-Render @FR-R-TypedKeyed	—	11	tests/scripts/845-generic-format.loft	open
+c_emit.rs	a_typed_hash_lookup_compares_the_key_on_a_tag_collision	output	@FR-R-TypedKeyed @FR-R-ValueRecord	—	15	tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft	open
 c_emit.rs	a_record_result_travels_as_a_struct_in_the_c	output	@FR-N-Road @FR-R-Inline @FR-R-ValueRecord	—	13	tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft	open
-c_emit.rs	a_record_returned_from_a_discharged_view_travels_as_a_struct	output	@FR-N-Road @FR-R-SplitTable	—	4	tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft	open
+c_emit.rs	a_record_returned_from_a_discharged_view_travels_as_a_struct	output	@FR-N-Road @FR-R-SplitTable	—	4	tests/scripts/158-split-table.loft	open
 c_emit.rs	a_split_read_by_index_keeps_its_pieces_as_a_table	output	@FR-R-Alias @FR-R-Base @FR-R-Header @FR-R-Inputs @FR-R-SplitTable	—	19	tests/scripts/a-parameters-vector-holds-its-header-where-the-buffer-is-apart.loft	open
-c_emit.rs	a_loop_holds_its_callees_headers_and_rederives_a_base_under_growth	output	@FR-R-Alias @FR-R-AppendTwin @FR-R-Base @FR-R-CompleteWrite @FR-R-Header @FR-R-Inputs @FR-R-Push @FR-R-PushFill	—	30	tests/scripts/a-parameters-vector-holds-its-header-where-the-buffer-is-apart.loft	open
-c_emit.rs	a_counted_push_loop_pushes_through_a_window	output	@FR-Perf-Weight @FR-R-CompleteWrite @FR-R-PushFill	—	8	tests/scripts/a-fresh-copy-into-a-minted-slot-needs-no-prefill.loft	open
+c_emit.rs	a_loop_holds_its_callees_headers_and_rederives_a_base_under_growth	output	@FR-R-Alias @FR-R-AppendTwin @FR-R-Base @FR-R-CompleteWrite @FR-R-Header @FR-R-Inputs @FR-R-Push @FR-R-PushFill	—	30	tests/scripts/a-loop-whose-one-growth-is-its-push-writes-through-the-record.loft	open
+c_emit.rs	a_counted_push_loop_pushes_through_a_window	output	@FR-Perf-Weight @FR-R-CompleteWrite @FR-R-PushFill	—	8	tests/scripts/a-push-fill-stores-each-element-kind.loft	open
 c_emit.rs	the_text_append_slow_path_is_not_compiled_cold	host	@FR-Perf-Weight	—	0	—	open
 c_emit.rs	the_sum_kernel_sums_in_blocks_with_integer_rules	output	—	—	0	—	open
-c_emit.rs	float_text_rounds_ties_to_even_on_every_path	output	@FR-R-CharWalk @FR-R-LazySplit @FR-R-TextBorrow	—	12	tests/scripts/157-lazy-split.loft	open
-c_emit.rs	the_text_walks_answer_as_the_interpreter_does	output	@FR-R-CharWalk @FR-R-LazySplit @FR-R-TextBorrow	—	12	tests/scripts/157-lazy-split.loft	open
+c_emit.rs	float_text_rounds_ties_to_even_on_every_path	output	@FR-R-CharWalk @FR-R-LazySplit @FR-R-TextBorrow	—	12	tests/scripts/158-char-walk.loft	open
+c_emit.rs	the_text_walks_answer_as_the_interpreter_does	output	@FR-R-CharWalk @FR-R-LazySplit @FR-R-TextBorrow	—	12	tests/scripts/158-char-walk.loft	open
 c_emit.rs	par_loops_written_as_c_answer_the_hand_computed_values	output	—	—	0	—	open
 c_emit.rs	a_store_allocator_switch_answers_alike_on_both_runtimes	language	@FR-H-Claim	—	2	tests/scripts/2414-a-null-record-copied-into-a-fresh-slot-is-absent.loft	open
 c_emit.rs	the_c_store_allocator_places_every_record_where_store_does	output	@FR-H-Claim @FR-H-TailGrow	—	2	tests/scripts/2414-a-null-record-copied-into-a-fresh-slot-is-absent.loft	open
@@ -243,8 +243,8 @@ c_emit.rs	par_returns_records_from_threads_in_the_c	output	—	—	0	—	open
 c_emit.rs	a_programs_constants_are_written_the_same_every_run_and_from_the_image	output	—	—	0	—	open
 c_emit.rs	a_small_integer_in_a_narrow_vector_is_not_a_function	output	—	—	0	—	open
 c_emit.rs	a_width32_loop_is_written_in_int32	output	—	—	0	—	open
-c_emit.rs	a_c_build_builds_no_rust_native_crate	output	@FR-H-Handle @FR-R-Compact @FR-R-Place	—	9	tests/scripts/a-written-file-is-closed-with-its-record.loft	open
-c_emit.rs	a_released_path_stays_bounded_where_it_used_to_leak	output	@FR-F-Render-Child @FR-H-Handle @FR-R-Compact @FR-R-Place	—	9	tests/scripts/a-written-file-is-closed-with-its-record.loft	open
+c_emit.rs	a_c_build_builds_no_rust_native_crate	output	@FR-H-Handle @FR-R-Compact @FR-R-Place	—	9	tests/scripts/164-element-place.loft	open
+c_emit.rs	a_released_path_stays_bounded_where_it_used_to_leak	output	@FR-F-Render-Child @FR-H-Handle @FR-R-Compact @FR-R-Place	—	9	tests/scripts/164-element-place.loft	open
 c_emit.rs	a_nest_with_no_thread_for_its_next_stack_is_refused	output	@FR-F-Render-Child	—	0	—	open
 c_emit.rs	a_rust_crate_native_is_named_as_such_on_the_c	output	—	—	0	—	open
 c_emit.rs	a_library_function_under_a_stdlib_name_keeps_its_own_body	output	—	—	0	—	open
@@ -255,9 +255,9 @@ c_emit.rs	a_loop_twin_past_the_size_bound_is_declared_inline	output	@FR-R-Inline
 c_emit.rs	a_unit_that_starts_no_thread_keeps_no_thread_locals	output	@FR-R-NoThreads	—	0	—	open
 c_emit.rs	a_return_inside_a_loop_frees_the_texts_a_later_statement_declares	language	@FR-R-CTail	—	1	tests/c_tail/exits.loft	open
 c_emit.rs	the_written_c_compiles_without_a_lint_warning	output	@FR-R-NullSelect	—	1	tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft	open
-c_emit.rs	an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path	output	@FR-R-NullSelect @FR-R-Version	—	5	tests/scripts/a-leaf-early-exit-is-decided-toward-its-access.loft	open
-c_emit.rs	a_leaf_over_narrow_elements_gets_its_fast_twin	output	@FR-R-Fill @FR-R-Version	—	6	tests/scripts/a-leaf-early-exit-is-decided-toward-its-access.loft	open
-c_emit.rs	a_u32_element_write_is_a_held_store_and_a_run_of_them_is_one_fill	output	@FR-R-Base @FR-R-BufferReturn @FR-R-Fill	—	11	tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	open
+c_emit.rs	an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path	output	@FR-R-NullSelect @FR-R-Version	—	5	tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft	open
+c_emit.rs	a_leaf_over_narrow_elements_gets_its_fast_twin	output	@FR-R-Fill @FR-R-Version	—	6	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft	open
+c_emit.rs	a_u32_element_write_is_a_held_store_and_a_run_of_them_is_one_fill	output	@FR-R-Base @FR-R-BufferReturn @FR-R-Fill	—	11	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft	open
 c_emit.rs	a_text_call_result_is_read_from_its_work_buffer	output	@FR-R-BufferReturn @FR-R-Cold	—	3	tests/scripts/a-checked-element-read-answers-from-one-header-read.loft	open
 c_emit.rs	an_early_exit_that_builds_a_text_is_a_cold_helper	output	@FR-R-Cold	—	2	tests/scripts/a-checked-element-read-answers-from-one-header-read.loft	open
 c_emit.rs	a_binding_with_other_pointer_types_than_the_header_is_named	output	—	—	0	—	open
@@ -741,7 +741,7 @@ doc_hygiene.rs	the_outlier_report_reproduces_the_hand_count	script	—	—	0	—
 doc_hygiene.rs	a_called_workflow_asks_for_no_more_than_its_caller_grants	script	—	—	0	—	open
 doc_hygiene.rs	every_server_test_owns_its_port_base	script	—	—	0	—	open
 doc_hygiene.rs	consumer_review_census_matches_labels_and_gate	output	@FR-I-Position	—	0	—	open
-doc_hygiene.rs	vector_shift_sites_notify_active_walks	script	@FR-B-Copy @FR-H-ClearRelease @FR-I-Position	—	49	tests/scripts/174-foreign-file.loft	open
+doc_hygiene.rs	vector_shift_sites_notify_active_walks	script	@FR-B-Copy @FR-H-ClearRelease @FR-I-Position	—	49	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
 doc_hygiene.rs	every_rust_file_is_accounted_for_in_the_port_citations	wrapper	@FR-B-Copy @FR-H-ClearRelease	—	49	tests/scripts/174-foreign-file.loft	open
 doc_hygiene.rs	loft_in_loft_fails_tsv_only_shrinks	script	—	—	0	—	open
 doc_hygiene.rs	loft_in_loft_attic_fails_tsv_only_shrinks	script	—	—	0	—	open
@@ -961,122 +961,122 @@ expressions.rs	call_int_null	language	—	—	0	—	open
 expressions.rs	if_typing	language	—	—	0	—	open
 expressions.rs	tuple_element_offsets	leaves	—	—	0	—	open
 expressions.rs	tuple_owned_elements	leaves	—	—	0	—	open
-expressions.rs	coroutine_status_construct	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_status_ordering	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
+expressions.rs	coroutine_status_construct	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_status_ordering	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
 expressions.rs	stack_trace_returns_frames	language	—	—	0	—	open
-expressions.rs	stack_trace_function_names	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
+expressions.rs	stack_trace_function_names	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
 expressions.rs	a_lambdas_unread_underscore_parameter_lists_in_its_frame	language	—	—	0	—	open
-expressions.rs	call_frame_has_line	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stacktrace_argvalue_construct	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	map_with_capturing_closure	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	text_slot_reuse_sequential	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	struct_enum_local_freed	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stacktrace_arginfo_field	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
+expressions.rs	call_frame_has_line	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stacktrace_argvalue_construct	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	map_with_capturing_closure	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	text_slot_reuse_sequential	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	struct_enum_local_freed	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stacktrace_arginfo_field	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
 expressions.rs	stacktrace_frame_field	language	—	—	0	—	open
-expressions.rs	call_stack_nested_calls	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	call_stack_fn_ref	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	call_stack_recursive	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_type_return	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_literal_basic	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_element_access_three	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_destructure_basic	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_element_assign	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_type_annotation	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_parameter	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_with_text	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	ref_tuple_param_swap	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	ref_tuple_unused_mutation_error	language	@FR-T-Ref-Rep	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	ref_tuple_written_through_a_member_link_keeps_its_ref	language	@FR-T-Ref-Rep	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	closure_capture_integer	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	closure_capture_after_change	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	closure_capture_multiple	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	closure_capture_text	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	closure_capture_text_integer_return	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	closure_capture_text_return	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	closure_capture_struct_ref	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	closure_capture_vector_elem	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	closure_capture_text_loop	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_create_basic	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_next_sequence	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_exhausted	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_for_loop	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_call_helper_between_yields	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_text_param_survives_yield	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_text_local_survives_yield	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	not_null_element_assignment	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_yield_from	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
+expressions.rs	call_stack_nested_calls	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	call_stack_fn_ref	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	call_stack_recursive	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_type_return	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_literal_basic	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_element_access_three	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_destructure_basic	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_element_assign	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_type_annotation	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_parameter	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_with_text	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	ref_tuple_param_swap	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	ref_tuple_unused_mutation_error	language	@FR-T-Ref-Rep	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	ref_tuple_written_through_a_member_link_keeps_its_ref	language	@FR-T-Ref-Rep	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	closure_capture_integer	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	closure_capture_after_change	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	closure_capture_multiple	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	closure_capture_text	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	closure_capture_text_integer_return	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	closure_capture_text_return	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	closure_capture_struct_ref	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	closure_capture_vector_elem	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	closure_capture_text_loop	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_create_basic	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_next_sequence	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_exhausted	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_for_loop	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_call_helper_between_yields	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_text_param_survives_yield	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_text_local_survives_yield	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	not_null_element_assignment	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_yield_from	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
 expressions.rs	coroutine_next_bounds_guard	host	—	—	0	—	open
-expressions.rs	coroutine_frame_freed_after_exhaustion	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_text_positions_save_restore	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	parallel_for_thread_scope_results	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	par_light_auto_selected	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	par_light_extra_args	language	—	#324	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
+expressions.rs	coroutine_frame_freed_after_exhaustion	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_text_positions_save_restore	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	parallel_for_thread_scope_results	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	par_light_auto_selected	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	par_light_extra_args	language	—	#324	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
 expressions.rs	coroutine_stale_store_guard	language	—	#324	0	—	open
 expressions.rs	claim_on_locked_store_panics	leaves	—	—	0	—	open
 expressions.rs	delete_on_locked_store_panics	leaves	—	—	0	—	open
-expressions.rs	coroutine_text_arg_dynamic_serialised	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_text_arg_freed_at_return	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_early_break_frame_freed	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_text_local_early_break	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_text_local_declared_after_first_yield	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_homogeneous_text	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_store_text_fields	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_struct_refs	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_from_vector_elements	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_match_wildcard	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_match_literal	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	tuple_match_binding	language	—	#324	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	p324_integer_generator_with_concurrent_store_mutation_no_longer_panics	language	—	#324	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	satisfaction_check_passes_with_implementing_type	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	bounded_method_call_in_generic_body	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	bounded_operator_in_generic_body	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	bounded_operator_self_return_type	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	bounded_mixed_type_operator	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	bounded_unary_operator	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_ordered_interface	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	builtin_integer_satisfies_ordered	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	builtin_float_satisfies_ordered	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_equatable_interface	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_addable_interface	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	generic_sum_pair_on_integers	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	generic_sum_pair_on_floats	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	generic_vector_element_access	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	generic_min_of_vector_elements	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	generic_sum_on_integer_vector	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_numeric_interface	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	generic_intermediate_variable	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	generic_for_loop_accumulator	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	generic_max_on_integer_vector	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	generic_sum_with_identity	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_scalable_interface	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	two_interfaces_same_operator_no_conflict	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_min_of_generic	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_max_of_generic	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_sum_generic	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_min_of_float	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_max_of_float	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	generic_text_returning_method	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	stdlib_printable_interface	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_yield_from_range_loop	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_yield_from_vector_loop	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_yield_from_text_loop	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_character_iterator_exhausts	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_yield_from_struct_vector_loop	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_yield_from_field_text_loop	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_multi_text_params	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_text_local_after_yield	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	coroutine_text_local_nested_block	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	sorted_open_end_range	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	sorted_open_start_range	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	sorted_range_iteration	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	sorted_range_comprehension	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	sorted_nullable_lookup	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	sorted_reverse_range	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	sorted_subscript_is_key_addressed_not_positional	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	number_exponent_accepts_uppercase_e_and_plus_sign	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	index_partial_key_match	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	index_open_end_range	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
-expressions.rs	index_reverse_range	language	—	—	0	—	closed: selfhost/tests/said_test.loft (said/expressions.txt)
+expressions.rs	coroutine_text_arg_dynamic_serialised	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_text_arg_freed_at_return	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_early_break_frame_freed	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_text_local_early_break	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_text_local_declared_after_first_yield	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_homogeneous_text	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_store_text_fields	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_struct_refs	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_from_vector_elements	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_match_wildcard	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_match_literal	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	tuple_match_binding	language	—	#324	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	p324_integer_generator_with_concurrent_store_mutation_no_longer_panics	language	—	#324	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	satisfaction_check_passes_with_implementing_type	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	bounded_method_call_in_generic_body	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	bounded_operator_in_generic_body	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	bounded_operator_self_return_type	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	bounded_mixed_type_operator	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	bounded_unary_operator	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_ordered_interface	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	builtin_integer_satisfies_ordered	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	builtin_float_satisfies_ordered	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_equatable_interface	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_addable_interface	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	generic_sum_pair_on_integers	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	generic_sum_pair_on_floats	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	generic_vector_element_access	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	generic_min_of_vector_elements	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	generic_sum_on_integer_vector	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_numeric_interface	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	generic_intermediate_variable	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	generic_for_loop_accumulator	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	generic_max_on_integer_vector	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	generic_sum_with_identity	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_scalable_interface	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	two_interfaces_same_operator_no_conflict	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_min_of_generic	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_max_of_generic	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_sum_generic	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_min_of_float	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_max_of_float	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	generic_text_returning_method	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	stdlib_printable_interface	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_yield_from_range_loop	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_yield_from_vector_loop	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_yield_from_text_loop	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_character_iterator_exhausts	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_yield_from_struct_vector_loop	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_yield_from_field_text_loop	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_multi_text_params	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_text_local_after_yield	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	coroutine_text_local_nested_block	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	sorted_open_end_range	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	sorted_open_start_range	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	sorted_range_iteration	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	sorted_range_comprehension	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	sorted_nullable_lookup	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	sorted_reverse_range	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	sorted_subscript_is_key_addressed_not_positional	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	number_exponent_accepts_uppercase_e_and_plus_sign	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	index_partial_key_match	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	index_open_end_range	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
+expressions.rs	index_reverse_range	language	—	—	0	—	closed: selfhost/tests/said_expressions_test.loft (said/expressions.txt)
 expressions_auto_convert.rs	code_auto_convert	leaves	—	—	0	—	open
 extract.rs	e1_selection_maps_to_a_top_level_statement_slice	host	—	—	0	—	closed: selfhost/tests/lang_server_test.loft (falsification owed)
 extract.rs	e1_refuses_non_statement_boundaries	host	—	—	0	—	closed: selfhost/tests/lang_server_test.loft (falsification owed)
@@ -1311,7 +1311,7 @@ html_fonts.rs	a_declared_font_reaches_the_emitted_page_on_the_c	host	—	—	0	�
 html_fonts.rs	a_drifting_family_is_refused_before_the_build	host	—	—	0	—	open
 html_fonts.rs	a_drifting_family_is_refused_before_the_build_on_the_c	host	—	—	0	—	open
 html_gl_imports.rs	the_c_page_imports_the_vector_argument_host_import	host	—	#423	0	—	open
-html_page_store.rs	a_browser_page_reads_a_store_out_of_its_own_filesystem	host	@FR-L-Sound @FR-S-Gate	—	4	tests/scripts/store_load_layout_gate_changed.loft	open
+html_page_store.rs	a_browser_page_reads_a_store_out_of_its_own_filesystem	host	@FR-L-Sound @FR-S-Gate	—	4	tests/scripts/golden-images-whole.loft	open
 html_page_store.rs	a_browser_page_converts_a_store_written_under_an_older_layout	host	@FR-L-Sound	—	1	tests/scripts/store_load_layout_gate_changed.loft	open
 html_render.rs	brick_buster_browser_renders_without_console_errors	host	—	—	0	—	host: doc/brick-buster.html (a prebuilt `--html` page) in headless chrome via tools/html_render_check.mjs: no console error, canvas has >= 20 colours, no `sprite pack` fallback text
 html_render.rs	html_canvas_is_allocated_at_the_display_resolution	host	—	—	0	—	host: the same page at device scale factor 2: canvas.width == round(cssWidth * devicePixelRatio), same for height
@@ -1482,8 +1482,8 @@ keyed_same_name.rs	a_par_worker_answers_its_own_keyed_struct_of_a_shared_name	la
 keyed_text_borrow.rs	a_keyed_element_text_returned_through_a_borrow_leaves_no_buffer_text_borrow	wrapper	—	—	0	—	open
 keyed_text_borrow.rs	a_keyed_element_text_answers_the_same_on_both_backends_text_borrow	wrapper	—	—	0	—	open
 keyless_sorted_subscript.rs	a_subscript_on_a_keyless_sorted_is_refused_without_an_ice	host	—	—	0	—	open
-later_call_return_buffer.rs	a_later_declared_call_gets_a_buffer_of_its_own	output	@FR-H-FreeTwice @FR-O-Buffer	—	14	tests/fixtures/3177_default_over_a_branch.loft	open
-later_call_return_buffer.rs	a_loop_exit_ahead_of_an_adopting_literal_rebind_frees_once	language	@FR-H-FreeTwice @FR-O-Buffer	—	14	tests/fixtures/3177_default_over_a_branch.loft	open
+later_call_return_buffer.rs	a_later_declared_call_gets_a_buffer_of_its_own	output	@FR-H-FreeTwice @FR-O-Buffer	—	14	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
+later_call_return_buffer.rs	a_loop_exit_ahead_of_an_adopting_literal_rebind_frees_once	language	@FR-H-FreeTwice @FR-O-Buffer	—	14	tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	open
 layout_alignment.rs	every_field_and_every_stride_is_aligned	leaves	@FR-L-Tuple	—	1	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	open
 layout_alignment.rs	the_storage_view_of_a_tuple_is_its_record_layout	leaves	@FR-L-Tuple	—	1	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	open
 layout_alignment.rs	the_layouts_are_the_hand_computed_ones	leaves	@FR-L-Tuple	—	1	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	open
@@ -2247,7 +2247,7 @@ panic_halts_both_backends.rs	a_shipped_build_carries_no_assertion	output	@FR-E-A
 panic_halts_both_backends.rs	a_shipped_build_keeps_the_effect_of_an_assertion	output	@FR-E-Assert @FR-F-Mark	—	6	tests/reference/deviation-markers.loft	open
 panic_halts_both_backends.rs	a_shipped_build_pays_nothing_for_a_loop_marker	output	@FR-F-Mark	—	2	tests/reference/deviation-markers.loft	open
 panic_halts_both_backends.rs	log_family_writes_on_both_backends	language	—	—	0	—	open
-panic_halts_both_backends.rs	production_mode_logs_and_continues_on_both_backends	language	@FR-F-Decreases @FR-H-FreeTwice @FR-N-Guard @FR-N-Present	—	2	tests/scripts/25-nullable-read-consumption.loft	open
+panic_halts_both_backends.rs	production_mode_logs_and_continues_on_both_backends	language	@FR-F-Decreases @FR-H-FreeTwice @FR-N-Guard @FR-N-Present	—	2	tests/fixtures/3177_default_over_a_branch.loft	open
 panic_halts_both_backends.rs	a_store_freed_twice_stops_development_and_is_logged_in_production_on_both_backends	language	@FR-H-FreeTwice	—	1	tests/fixtures/3177_default_over_a_branch.loft	open
 panic_halts_both_backends.rs	a_check_that_fails_in_a_worker_makes_a_production_run_exit_1_on_both_backends	wrapper	—	—	0	—	open
 panic_halts_both_backends.rs	a_check_that_fails_in_a_worker_stops_the_program_on_both_backends	wrapper	—	—	0	—	open
@@ -2346,7 +2346,7 @@ parse_errors.rs	a_method_one_variant_has_says_nothing_until_called_through_the_e
 parse_errors.rs	a_call_through_the_enum_missing_a_variant_is_refused	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	nullable_receiver_implements_its_variant	language	@FR-F-Recv	—	2	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	a_compound_operator_no_overload_takes_is_refused	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
-parse_errors.rs	an_operator_no_overload_takes_is_refused	language	@FR-F-Recv @FR-Op-Back	—	4	tests/scripts/512-first-grade-format.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
+parse_errors.rs	an_operator_no_overload_takes_is_refused	language	@FR-F-Recv @FR-Op-Back	—	4	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	an_operator_at_an_arity_its_type_lacks_is_refused	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	a_prefix_operator_refusal_names_the_token_written	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	a_method_call_over_an_uncovered_pair_is_refused_once_like_the_call	language	@FR-F-Recv	—	2	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
@@ -2791,10 +2791,10 @@ per_file_build.rs	a_library_that_does_not_parse_answers_alone_as_in_a_whole_buil
 per_file_build.rs	a_unit_names_a_vectors_wrapper_alike_whichever_type_of_a_name_comes_first	output	@FR-F-Order @FR-O-Borrow-Final	—	0	—	open
 per_file_build.rs	a_lone_member_types_a_call_of_an_unread_partner_by_its_declaration	output	@FR-F-Order @FR-O-Borrow-Final	—	0	—	open
 per_file_build.rs	a_lone_member_clears_a_borrow_at_a_call_of_a_partner_read_later	output	@FR-O-Borrow-Final @FR-R-HostStore @FR-R-Inline	—	2	tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft	open
-per_file_build.rs	a_lone_member_sees_through_a_body_moved_into_its_store_twin	output	@FR-R-HostStore @FR-R-Inline @FR-R-Transient	—	8	tests/scripts/a-returned-vector-read-and-dropped-is-built-outside-the-store.loft	open
+per_file_build.rs	a_lone_member_sees_through_a_body_moved_into_its_store_twin	output	@FR-R-HostStore @FR-R-Inline @FR-R-Transient	—	8	tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft	open
 per_file_build.rs	no_unit_calls_a_frame_result_twin_of_another_files_function	output	@FR-F-Order @FR-O-Borrow-Final @FR-R-Transient	—	6	tests/scripts/a-returned-vector-read-and-dropped-is-built-outside-the-store.loft	open
-per_file_build.rs	a_lone_member_reads_the_borrows_the_sweep_gave_its_partners_return	output	@FR-F-Order @FR-O-Borrow-Final @FR-O-Oracle @FR-R-TailSelf	—	5	tests/error_messages/cases/26_runtime_recursion_overflow.loft	open
-per_file_build.rs	a_lone_member_reads_the_class_of_a_partners_answer_its_tail_jump_reshaped	output	@FR-O-Oracle @FR-R-ElemFirst @FR-R-TailSelf	—	8	tests/error_messages/cases/26_runtime_recursion_overflow.loft	open
+per_file_build.rs	a_lone_member_reads_the_borrows_the_sweep_gave_its_partners_return	output	@FR-F-Order @FR-O-Borrow-Final @FR-O-Oracle @FR-R-TailSelf	—	5	tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft	open
+per_file_build.rs	a_lone_member_reads_the_class_of_a_partners_answer_its_tail_jump_reshaped	output	@FR-O-Oracle @FR-R-ElemFirst @FR-R-TailSelf	—	8	tests/scripts/164-element-place.loft	open
 per_file_build.rs	a_lone_member_builds_a_placed_functions_vector_in_the_element_it_goes_to	output	@FR-F-Order @FR-H-LongRef @FR-R-ElemFirst	—	3	tests/scripts/164-element-place.loft	open
 per_file_build.rs	a_closure_named_like_another_files_links_nothing_and_is_numbered_by_its_file	output	@FR-B-Ref-Reshape @FR-F-Order @FR-H-LongRef	—	3	tests/scripts/2708-place-return-chain-and-link-reshape.loft	open
 per_file_build.rs	a_placed_callee_growing_a_field_that_cannot_hold_the_element_is_no_hazard	output	@FR-B-Ref-Reshape @FR-F-Order	—	3	tests/scripts/2708-place-return-chain-and-link-reshape.loft	open
@@ -2827,7 +2827,7 @@ per_file_build.rs	a_placed_callee_answers_whether_it_fills_its_buffer	output	—
 per_file_build.rs	a_placed_package_links_its_shim_and_loads_its_constants	output	—	—	0	—	open
 per_file_build.rs	a_program_written_out_is_built_per_file	output	—	—	0	—	open
 per_file_build.rs	a_test_file_is_built_per_file	output	@FR-G-Companion	—	1	tests/scripts/pln125-a2c-companion.loft	open
-per_file_build.rs	a_companion_type_keeps_its_bound_when_its_interface_is_placed	output	@FR-F-Surface @FR-G-Companion	—	17	tests/scripts/pln125-a2c-companion.loft	open
+per_file_build.rs	a_companion_type_keeps_its_bound_when_its_interface_is_placed	output	@FR-F-Surface @FR-G-Companion	—	17	tests/scripts/a-library-function-is-a-value-under-its-qualified-name.loft	open
 per_file_build.rs	a_test_files_first_build_writes_its_libraries_headers	output	@FR-F-Surface	—	16	tests/scripts/a-library-function-is-a-value-under-its-qualified-name.loft	open
 per_file_build.rs	a_file_naming_its_importers_type_is_built_with_it	output	@FR-F-Order @FR-F-Surface	—	16	tests/scripts/a-library-function-is-a-value-under-its-qualified-name.loft	open
 per_file_build.rs	a_group_job_reads_every_member_again_on_pass_2	output	@FR-F-Order	—	0	—	open
@@ -2840,7 +2840,7 @@ per_file_build.rs	a_library_built_apart_binds_its_optional_c_library_lazily	outp
 per_file_build.rs	a_dependency_reached_by_another_path_is_built_apart_after_an_edit	output	—	—	0	—	open
 per_file_build.rs	no_field_of_the_context_hangs_on_a_switch_a_unit_sets_in_its_text	leaves	—	—	0	—	open
 per_file_build.rs	builds_of_one_program_at_once_each_answer	output	@FR-L-Narrow	—	6	tests/scripts/1009-width-type-bounds.loft	open
-per_file_build.rs	a_placed_library_links_a_narrow_vector_its_body_makes	output	@FR-F-Recv @FR-L-Narrow	—	8	tests/scripts/1009-width-type-bounds.loft	open
+per_file_build.rs	a_placed_library_links_a_narrow_vector_its_body_makes	output	@FR-F-Recv @FR-L-Narrow	—	8	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	open
 per_file_build.rs	a_placed_librarys_generic_methods_are_members_of_their_receivers	output	@FR-F-Recv	—	2	tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	open
 per_file_build.rs	a_plain_check_prepares_no_per_file_build	output	@FR-R-BufferReturn	—	1	tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	open
 per_file_build.rs	a_work_twin_stays_linked_when_another_file_is_edited	output	@FR-R-BufferReturn	—	1	tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	open
@@ -2871,7 +2871,7 @@ per_file_build.rs	a_constants_temporaries_leave_its_users_alone	output	@FR-H-Con
 per_file_build.rs	a_package_files_job_keeps_its_header	output	@FR-Op-Conv	—	0	—	open
 per_file_build.rs	a_placed_package_file_keeps_its_qualifier_and_its_conversion	output	@FR-Op-Conv	—	0	—	open
 per_file_build.rs	a_placed_library_that_loads_over_a_url_links	output	@FR-F-Package	—	1	tests/scripts/2501-a-bare-variant-against-a-field-of-a-record-a-module-cycle-declares.loft	open
-per_file_build.rs	a_package_files_unpublished_function_links_from_its_unit_built_alone	language	@FR-F-Package @FR-L-Escape	—	6	tests/scripts/682-closure-capture-borrow.loft	open
+per_file_build.rs	a_package_files_unpublished_function_links_from_its_unit_built_alone	language	@FR-F-Package @FR-L-Escape	—	6	tests/scripts/2501-a-bare-variant-against-a-field-of-a-record-a-module-cycle-declares.loft	open
 per_file_build.rs	a_closure_another_file_puts_in_a_types_fn_field_builds_whole	language	@FR-F-Package @FR-L-Escape	—	6	tests/scripts/682-closure-capture-borrow.loft	open
 per_file_build.rs	a_placed_library_files_warnings_are_said_by_every_build	output	@FR-F-Order @FR-F-Package	#940	1	tests/scripts/2501-a-bare-variant-against-a-field-of-a-record-a-module-cycle-declares.loft	open
 per_file_build.rs	a_header_a_job_wrote_for_a_file_it_parsed_is_placed_by_the_jobs_after_it	output	@FR-F-Order	—	0	—	open
@@ -3636,10 +3636,10 @@ store_image_sound.rs	a_hash_table_whose_layout_does_not_hold_refuses_the_load	la
 store_image_sound.rs	a_stored_reference_is_walked_as_its_target_type	language	@FR-S-Sound	—	9	tests/scripts/store_load_prefix.loft	open
 store_image_sound.rs	an_image_under_another_layout_is_walked_before_it_is_converted	language	@FR-S-Sound	—	9	tests/scripts/store_load_prefix.loft	open
 store_image_sound.rs	a_value_is_loaded_however_deep_it_nests	language	@FR-H-Handle @FR-S-Sound	—	11	tests/scripts/a-written-file-is-closed-with-its-record.loft	open
-store_image_sound.rs	a_file_in_an_image_opens_the_file_its_path_names	language	@FR-H-Handle @FR-S-Sound	—	11	tests/scripts/a-written-file-is-closed-with-its-record.loft	open
+store_image_sound.rs	a_file_in_an_image_opens_the_file_its_path_names	language	@FR-H-Handle @FR-S-Sound	—	11	tests/scripts/store_load_prefix.loft	open
 store_image_sound.rs	a_layout_that_does_not_hold_together_refuses_the_conversion	language	@FR-S-Sound	—	9	tests/scripts/store_load_prefix.loft	open
-store_image_sound.rs	a_record_two_values_hold_refuses_the_load	wrapper	@FR-H-Removed @FR-S-Pair @FR-S-Sound	—	12	tests/scripts/159-table-handle.loft	open
-store_image_sound.rs	a_save_answers_true_for_what_a_load_takes	language	@FR-H-Removed @FR-S-Pair @FR-S-Side @FR-S-Sound	—	12	tests/scripts/159-table-handle.loft	open
+store_image_sound.rs	a_record_two_values_hold_refuses_the_load	wrapper	@FR-H-Removed @FR-S-Pair @FR-S-Sound	—	12	tests/scripts/store_load_prefix.loft	open
+store_image_sound.rs	a_save_answers_true_for_what_a_load_takes	language	@FR-H-Removed @FR-S-Pair @FR-S-Side @FR-S-Sound	—	12	tests/scripts/store_load_prefix.loft	open
 store_image_sound.rs	a_load_does_not_read_the_removed_records_of_its_target	language	@FR-H-Removed @FR-S-Side	—	2	tests/scripts/159-table-handle.loft	open
 store_lifetime_1512_1513.rs	tuple_argument_cells_interpret	wrapper	—	—	0	—	open
 store_lifetime_1512_1513.rs	tuple_argument_cells_native	wrapper	—	—	0	—	open
@@ -3746,7 +3746,7 @@ store_persist_loft.rs	a_trie_survives_the_rebuild_and_comes_out_in_key_order	wra
 store_persist_loft.rs	store_load_keys_text_batches_what_the_loop_repeats	wrapper	—	—	0	—	open
 store_persist_loft.rs	store_load_keys_text_serves_a_trie	wrapper	@FR-Col-Bucket	—	1	tests/scripts/a-hash-table-has-a-power-of-two-bucket-count.loft	open
 store_persist_loft.rs	a_hash_written_under_either_bucket_sizing_reads_under_both	wrapper	@FR-Col-Bucket @FR-Col-Layouts	—	2	tests/scripts/a-hash-table-has-a-power-of-two-bucket-count.loft	open
-store_persist_loft.rs	every_hash_layout_lives_beside_the_others_in_one_store	output	@FR-Col-Layouts @FR-E-NullArg	—	11	tests/golden/key-order-before/read.loft	open
+store_persist_loft.rs	every_hash_layout_lives_beside_the_others_in_one_store	output	@FR-Col-Layouts @FR-E-NullArg	—	11	tests/scripts/a-store-holds-every-hash-layout-side-by-side.loft	open
 store_persist_loft.rs	an_image_in_the_old_key_order_is_converted	output	@FR-E-NullArg	—	10	tests/golden/key-order-before/read.loft	open
 store_persist_loft.rs	a_missing_image_is_refused_as_missing_not_as_bare	language	@FR-L-Sound	—	1	tests/scripts/store_load_layout_gate_changed.loft	open
 store_persist_loft.rs	an_untyped_reference_writes_a_linked_record_and_loads_a_url	language	@FR-L-Sound	—	1	tests/scripts/store_load_layout_gate_changed.loft	open
@@ -3836,7 +3836,7 @@ store_upgrade.rs	cell_an_added_narrow_field_holds_its_default	language	@FR-D-Sca
 store_upgrade.rs	a_routine_that_drops_a_stored_null_is_warned_about	language	@FR-L-Upgrade-Null	—	0	—	open
 store_upgrade.rs	cell_a_routine_in_a_separate_upgrade_module	language	—	—	0	—	open
 store_upgrade.rs	cell_a_store_below_the_oldest_release_is_refused	language	@FR-L-Release @FR-S-Format	—	3	tests/scripts/golden-images-whole.loft	open
-store_upgrade.rs	cell_an_older_token_image_meets_the_release_floor	output	@FR-L-Release @FR-S-Format @FR-S-Inline	—	4	tests/scripts/golden-images-whole.loft	open
+store_upgrade.rs	cell_an_older_token_image_meets_the_release_floor	output	@FR-L-Release @FR-S-Format @FR-S-Inline	—	4	tests/scripts/golden-images-paged.loft	open
 store_upgrade.rs	cell_an_older_inline_hash_upgrades	output	@FR-S-Format @FR-S-Inline	—	4	tests/scripts/golden-images-whole.loft	open
 store_upgrade.rs	cell_a_store_without_a_recorded_release_passes_the_floor	language	—	—	0	—	open
 store_upgrade.rs	version_orders_releases_by_number	language	—	—	0	—	open
@@ -3855,7 +3855,7 @@ store_upgrade.rs	cell_a_struct_wider_than_its_layout_has_types	language	—	—	
 store_upgrade.rs	cell_a_repeated_group_fact_replaces_the_first	host	—	—	0	—	open
 store_upgrade.rs	cell_a_store_written_beside_another_same_named_type_reads_without_it	language	—	—	0	—	open
 store_upgrade.rs	cell_a_qualified_type_whose_field_changed_is_still_refused	language	@FR-L-Null-Text @FR-S-Format	—	5	tests/scripts/golden-images-whole.loft	open
-store_upgrade.rs	cell_an_image_holding_the_nul_record_reads_null	output	@FR-L-Null-Text @FR-M-Unit @FR-S-Format @FR-S-Sound	—	14	tests/scripts/golden-images-whole.loft	open
+store_upgrade.rs	cell_an_image_holding_the_nul_record_reads_null	output	@FR-L-Null-Text @FR-M-Unit @FR-S-Format @FR-S-Sound	—	14	tests/scripts/store_load_prefix.loft	open
 store_upgrade.rs	a_variant_without_fields_and_with_a_method_is_carried	output	@FR-M-Unit @FR-S-Sound	—	9	tests/scripts/store_load_prefix.loft	open
 store_upgrade.rs	the_baseline_of_a_program_with_a_generic_reads_back	language	@FR-D-Function @FR-S-Sound	—	9	tests/scripts/store_load_prefix.loft	open
 store_upgrade.rs	cell_a_function_is_found_by_its_name_in_another_program	language	@FR-D-Function	—	0	—	open
@@ -4097,7 +4097,7 @@ use_analysis.rs	move_elide_corpus_hardening_shapes_stay_correct	host	—	—	0	�
 use_analysis.rs	report_copies_is_user_facing_and_prints_once	host	—	—	0	—	open
 use_analysis.rs	warn_copies_is_default_on_advice	wrapper	—	—	0	—	open
 use_analysis.rs	a_dependency_copy_is_reported_against_the_dependency_file	host	@FR-R-MoveLast	—	1	tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft	open
-use_analysis.rs	the_literal_host_admits_and_declines_where_the_cells_say	output	@FR-O-Borrow @FR-R-MoveLast	—	9	tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft	open
+use_analysis.rs	the_literal_host_admits_and_declines_where_the_cells_say	output	@FR-O-Borrow @FR-R-MoveLast	—	9	tests/scripts/974-accessor-returned-record-borrows-its-container.loft	open
 use_analysis.rs	a_borrowed_field_copy_is_one_view_bound_where_the_copy_was	output	@FR-O-Borrow	—	8	tests/scripts/974-accessor-returned-record-borrows-its-container.loft	open
 user_docs.rs	every_program_a_user_reads_runs_clean	script	—	—	0	—	open
 value_record_args.rs	a_record_argument_is_read_after_the_arguments_that_write_it	language	—	—	0	—	closed: tests/scripts/a-record-argument-is-read-after-the-arguments-that-write-it.loft (+ .stdout, @ARMED: default / --ship)
@@ -4222,7 +4222,7 @@ wrap.rs	aggregates	leaves	—	—	0	—	open
 wrap.rs	file_result	leaves	—	—	0	—	open
 wrap.rs	generics	leaves	—	—	0	—	open
 wrap.rs	init_fields	leaves	—	—	0	—	open
-wrap.rs	caveats	leaves	@FR-F-Test	#306 #367 #369	7	tests/scripts/1010-test-runner-discovery.loft	open
+wrap.rs	caveats	leaves	@FR-F-Test	#306 #367 #369	7	tests/fixtures/libs/gridmesh/src/gridmesh.loft	open
 wrap.rs	p369_silent_runtime_fault_fails_harness	leaves	—	#369	0	—	open
 wrap.rs	test_result_states_its_backend_scope	language	—	#631	0	—	open
 wrap.rs	loft_test_runs_admission_and_states_its_scope	host	—	#631	0	—	open
@@ -4233,11 +4233,11 @@ common/ws_frame.rs	a_length_over_the_cap_is_refused_before_it_is_allocated	leave
 issues/enhancements.rs	enhancement_bitwise_not	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	enhancement_bitwise_not_clear_bit	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	enhancement_ref_vector_loop_mutation_detected	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
-issues/enhancements.rs	enhancement_ref_vector_readonly_loop_still_flags	language	@FR-B-Ref-Source @FR-B-Ref-Write	—	7	tests/scripts/158-text-borrow.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
-issues/enhancements.rs	a_link_only_read_leaves_the_amp_parameter_unmodified	language	@FR-B-Ref-Source @FR-B-Ref-Write @FR-T-Record	—	9	tests/scripts/158-text-borrow.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
-issues/enhancements.rs	a_narrow_tuple_member_link_writes_the_member	language	@FR-E-Uncomp-NN @FR-T-Record	—	4	tests/scripts/1009-width-type-bounds.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
+issues/enhancements.rs	enhancement_ref_vector_readonly_loop_still_flags	language	@FR-B-Ref-Source @FR-B-Ref-Write	—	7	tests/scripts/2707-collection-place-return-assign-and-append.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
+issues/enhancements.rs	a_link_only_read_leaves_the_amp_parameter_unmodified	language	@FR-B-Ref-Source @FR-B-Ref-Write @FR-T-Record	—	9	tests/scripts/2707-collection-place-return-assign-and-append.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
+issues/enhancements.rs	a_narrow_tuple_member_link_writes_the_member	language	@FR-E-Uncomp-NN @FR-T-Record	—	4	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	a_narrow_step_that_ends_a_body_is_advised	language	@FR-E-Uncomp-NN @FR-L-CapOwn	—	8	tests/scripts/1009-width-type-bounds.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
-issues/enhancements.rs	a_closure_built_by_a_branch_arm_draws_no_unread_warning	language	@FR-L-CapOwn @FR-T-Record	—	8	tests/scripts/505-collection-capture.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
+issues/enhancements.rs	a_closure_built_by_a_branch_arm_draws_no_unread_warning	language	@FR-L-CapOwn @FR-T-Record	—	8	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	a_text_tuple_member_link_writes_the_member	language	@FR-B-Ref-Lvalue @FR-T-Record	—	2	tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	a_member_of_a_linked_tuple_is_a_place	language	@FR-B-Ref-Lvalue @FR-Const-ScalarCollapse @FR-Const-Value	—	2	tests/scripts/40-const-fields.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	a_link_to_a_const_scalar_field_is_refused	language	@FR-Const-ScalarCollapse @FR-Const-Value	—	2	tests/scripts/40-const-fields.loft	open
@@ -4304,8 +4304,8 @@ issues/enhancements.rs	p277_local_sorted_pluseq_multi_literal	language	—	—	0
 issues/enhancements.rs	p277_local_hash_pluseq_multi_literal	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	p277_local_index_pluseq_multi_literal	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	p277_local_sorted_mixed_scalar_and_literal	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
-issues/enhancements.rs	p277_local_sorted_pluseq_empty_literal	language	—	#295 #300	3	tests/scripts/119-keyed-local-reassign.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
-issues/enhancements.rs	p300_hash_return_assign_untyped	language	—	#295 #300	3	tests/scripts/119-keyed-local-reassign.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
+issues/enhancements.rs	p277_local_sorted_pluseq_empty_literal	language	—	#295 #300	3	tests/fixtures/libs/gridmesh/src/gridmesh.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
+issues/enhancements.rs	p300_hash_return_assign_untyped	language	—	#295 #300	3	tests/fixtures/libs/gridmesh/src/gridmesh.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	p300_hash_return_assign_typed	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	p300_sorted_return_assign	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
 issues/enhancements.rs	p300_index_return_assign	language	—	#300	2	tests/fixtures/libs/gridmesh/src/gridmesh.loft	closed: selfhost/tests/said_issues_more_test.loft (said/issues_enhancements.txt)
@@ -4527,249 +4527,249 @@ issues/json_diagnostics.rs	q4_constructor_fields_lists_constructed_entries	langu
 issues/json_diagnostics.rs	q4_constructor_field_lookup_extracts_value	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_diagnostics.txt)
 issues/json_diagnostics.rs	q1_json_errors_cleared_after_successful_parse	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_diagnostics.txt)
 issues/json_diagnostics.rs	q1_json_errors_empty_after_clean_parse	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_diagnostics.txt)
-issues/json_reading.rs	p54_err_reports_path_into_nested_object	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_err_reports_path_into_array_element	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_err_reports_line_and_column	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_err_context_snippet_includes_caret	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_err_path_escapes_slash_and_tilde	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_as_long_on_jstring_returns_null_sentinel	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_as_text_on_jnumber_returns_null	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_as_bool_on_jnull_is_null	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_as_bool_on_a_real_false_is_false	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_as_long_truncates_positive_float_toward_zero	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_as_long_truncates_negative_float_toward_zero	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_parse_empty_string_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_parse_whitespace_only_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_parse_garbage_input_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_err_reports_path_into_nested_object	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_err_reports_path_into_array_element	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_err_reports_line_and_column	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_err_context_snippet_includes_caret	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_err_path_escapes_slash_and_tilde	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_as_long_on_jstring_returns_null_sentinel	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_as_text_on_jnumber_returns_null	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_as_bool_on_jnull_is_null	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_as_bool_on_a_real_false_is_false	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_as_long_truncates_positive_float_toward_zero	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_as_long_truncates_negative_float_toward_zero	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_parse_empty_string_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_parse_whitespace_only_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_parse_garbage_input_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
 issues/json_reading.rs	q4_match_destructuring_jbool_extracts_value	language	—	—	0	—	open
 issues/json_reading.rs	q4_match_destructuring_jnumber_extracts_value	language	—	—	0	—	open
-issues/json_reading.rs	p54_as_number_on_jnumber_returns_value	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_as_number_on_jstring_returns_nan	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_as_number_on_jbool_returns_nan	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_parse_scientific_notation_is_jnumber	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_parse_scientific_notation_extracts_value	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_parse_leading_zero_integer_is_rejected	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_parse_negative_zero_is_accepted	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_three_level_nesting	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_parse_serialise_preserves_insertion_order	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_constructor_keys_preserves_insertion_order	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_deep_nesting_five_levels_navigable	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_empty_container_inside_non_empty	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_fields_preserves_name_and_value_at_each_index	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_has_field_matches_empty_name_key	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_match_jarray_binds_non_empty_items	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_match_jarray_binds_empty_items	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_two_json_nulls_via_match_works	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_as_number_on_jnumber_returns_value	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_as_number_on_jstring_returns_nan	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_as_number_on_jbool_returns_nan	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_parse_scientific_notation_is_jnumber	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_parse_scientific_notation_extracts_value	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_parse_leading_zero_integer_is_rejected	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_parse_negative_zero_is_accepted	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_three_level_nesting	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_parse_serialise_preserves_insertion_order	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_constructor_keys_preserves_insertion_order	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_deep_nesting_five_levels_navigable	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_empty_container_inside_non_empty	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_fields_preserves_name_and_value_at_each_index	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_has_field_matches_empty_name_key	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_match_jarray_binds_non_empty_items	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_match_jarray_binds_empty_items	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_two_json_nulls_via_match_works	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
 issues/json_reading.rs	q4_json_bool_round_trips_true	language	—	—	0	—	open
 issues/json_reading.rs	q4_json_bool_round_trips_false	language	—	—	0	—	open
 issues/json_reading.rs	q4_json_number_round_trips_finite	language	—	—	0	—	open
 issues/json_reading.rs	q4_json_number_negative_finite	language	—	—	0	—	open
-issues/json_reading.rs	q4_json_number_nan_becomes_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_number_nan_becomes_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
 issues/json_reading.rs	q4_json_string_round_trips	language	—	—	0	—	open
 issues/json_reading.rs	q4_json_string_empty	language	—	—	0	—	open
-issues/json_reading.rs	q2_kind_of_jnull_free_form	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_kind_of_jnull_method_form	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_kind_of_jbool	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_kind_of_jnumber	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_kind_of_jstring	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_kind_of_parsed_primitive	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_of_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_of_jbool_true	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_of_jbool_false	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_of_jnumber_integer	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_of_jnumber_fractional	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_of_nan_becomes_null	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_of_jstring_plain	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_of_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_of_jbool	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_of_jnumber	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_of_jstring	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_and_pretty_agree_on_primitive	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_free_form	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_empty_array	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_empty_object	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_array_indents_elements	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_object_indents_fields	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_pretty_nested_array_in_object	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_to_json_and_pretty_differ_on_nonempty_container	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_len_on_jnull_is_null_sentinel	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_len_on_jbool_is_null_sentinel	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_len_on_jnumber_is_null_sentinel	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_len_on_jstring_is_null_sentinel	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_field_on_jstring_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_field_missing_key_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_item_on_jnumber_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_item_negative_index_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_item_out_of_bounds_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_primitives_round_trip	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_nested_object_round_trip	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_array_of_mixed_kinds_round_trip	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_pretty_form_valid_json	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q3_unicode_string_escaping	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_array_has_jarray_kind	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_object_has_jobject_kind	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_array_len_is_zero	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_object_len_is_zero	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_array_to_json	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_object_to_json	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_array_round_trips_through_to_json	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nested_array_materialises	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_primitive_array_has_jarray_kind	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_primitive_array_length_correct	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_primitive_array_item_0_is_first	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_primitive_array_item_1_is_middle	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_primitive_array_item_out_of_range_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_bool_array_item_kind	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_string_array_item_value	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_array_to_json_round_trips	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_array_to_json_text_shape	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_primitive_object_has_jobject_kind	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_primitive_object_length_correct	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_object_field_hit_returns_value	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_object_field_miss_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_object_has_field_hit	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_object_has_field_miss	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_object_to_json_text_shape	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_object_to_json_round_trips	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nonempty_object_mixed_primitive_values	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nested_array_outer_length	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nested_array_inner_length	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nested_array_inner_item_value	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nested_object_chained_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_array_of_objects_field_lookup	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_object_with_array_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_nested_array_to_json_text_shape	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_object_with_array_to_json_text_shape	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_object_has_no_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_object_field_lookup_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_array_item_lookup_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_array_pretty_matches_canonical	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	p54_step4_empty_object_pretty_matches_canonical	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_has_field_on_jnull_is_false	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_has_field_on_jbool_is_false	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_has_field_on_jnumber_is_false	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_has_field_on_jstring_is_false	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_has_field_free_form_on_parsed_primitive	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_keys_on_jnull_is_empty	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_keys_on_jbool_is_empty	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_keys_on_jobject_returns_field_names_length	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_keys_on_jobject_returns_multiple_field_names_length	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_keys_on_jobject_preserves_first_name	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_keys_on_jobject_collects_all_names	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_keys_for_loop_is_safe	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_fields_on_jnull_is_empty	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_fields_on_jstring_is_empty	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_fields_on_jobject_returns_field_entries_length	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_fields_on_jobject_collects_multiple_entries	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_fields_collects_all_names	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_fields_preserves_primitive_number_values	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_fields_preserves_container_values_array	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_fields_preserves_container_values_object	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_fields_for_loop_is_safe	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_array_empty_vector_returns_jarray	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_array_empty_has_zero_length	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_array_empty_serialises_as_brackets	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_array_nonempty_input_returns_jarray	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_array_multi_element_round_trips	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_array_item_access_after_construction	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_array_nested_construction	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_object_empty_vector_returns_jobject	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_object_empty_has_zero_length	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_object_empty_serialises_as_braces	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_object_single_field_round_trips	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_object_multi_field_length	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_json_object_serialisation	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_forward_captured_subtree_array	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_forward_captured_subtree_object	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q4_forward_captured_subtree_round_trip	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_full_surface_smoke_on_jobject	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_reading.rs	q2_has_field_gates_conditional_safely	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_reading.txt)
-issues/json_values.rs	l6_constraint_valid_construction	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	l6_constraint_violation_on_assign	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	l6_cross_field_constraint_violation	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	l6_json_quoted_field_names	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	l6_constraint_auto_message	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	l6_vector_literal_as_json_array	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	l6_validate_vector_of_structs	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	json_quoted_field_names_in_cast	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	json_vector_of_structs_cast	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	type_parse_json	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	type_parse_loft_native	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	type_parse_from_variable	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	type_parse_with_constraint_valid	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	type_parse_with_constraint_violation	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
+issues/json_reading.rs	q2_kind_of_jnull_free_form	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_kind_of_jnull_method_form	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_kind_of_jbool	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_kind_of_jnumber	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_kind_of_jstring	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_kind_of_parsed_primitive	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_of_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_of_jbool_true	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_of_jbool_false	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_of_jnumber_integer	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_of_jnumber_fractional	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_of_nan_becomes_null	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_of_jstring_plain	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_of_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_of_jbool	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_of_jnumber	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_of_jstring	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_and_pretty_agree_on_primitive	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_free_form	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_empty_array	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_empty_object	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_array_indents_elements	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_object_indents_fields	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_pretty_nested_array_in_object	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_to_json_and_pretty_differ_on_nonempty_container	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_len_on_jnull_is_null_sentinel	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_len_on_jbool_is_null_sentinel	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_len_on_jnumber_is_null_sentinel	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_len_on_jstring_is_null_sentinel	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_field_on_jstring_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_field_missing_key_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_item_on_jnumber_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_item_negative_index_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_item_out_of_bounds_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_primitives_round_trip	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_nested_object_round_trip	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_array_of_mixed_kinds_round_trip	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_pretty_form_valid_json	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q3_unicode_string_escaping	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_array_has_jarray_kind	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_object_has_jobject_kind	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_array_len_is_zero	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_object_len_is_zero	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_array_to_json	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_object_to_json	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_array_round_trips_through_to_json	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nested_array_materialises	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_primitive_array_has_jarray_kind	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_primitive_array_length_correct	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_primitive_array_item_0_is_first	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_primitive_array_item_1_is_middle	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_primitive_array_item_out_of_range_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_bool_array_item_kind	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_string_array_item_value	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_array_to_json_round_trips	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_array_to_json_text_shape	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_primitive_object_has_jobject_kind	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_primitive_object_length_correct	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_object_field_hit_returns_value	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_object_field_miss_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_object_has_field_hit	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_object_has_field_miss	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_object_to_json_text_shape	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_object_to_json_round_trips	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nonempty_object_mixed_primitive_values	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nested_array_outer_length	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nested_array_inner_length	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nested_array_inner_item_value	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nested_object_chained_field	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_array_of_objects_field_lookup	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_object_with_array_field	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_nested_array_to_json_text_shape	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_object_with_array_to_json_text_shape	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_object_has_no_field	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_object_field_lookup_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_array_item_lookup_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_array_pretty_matches_canonical	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	p54_step4_empty_object_pretty_matches_canonical	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_has_field_on_jnull_is_false	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_has_field_on_jbool_is_false	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_has_field_on_jnumber_is_false	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_has_field_on_jstring_is_false	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_has_field_free_form_on_parsed_primitive	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_keys_on_jnull_is_empty	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_keys_on_jbool_is_empty	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_keys_on_jobject_returns_field_names_length	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_keys_on_jobject_returns_multiple_field_names_length	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_keys_on_jobject_preserves_first_name	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_keys_on_jobject_collects_all_names	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_keys_for_loop_is_safe	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_fields_on_jnull_is_empty	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_fields_on_jstring_is_empty	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_fields_on_jobject_returns_field_entries_length	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_fields_on_jobject_collects_multiple_entries	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_fields_collects_all_names	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_fields_preserves_primitive_number_values	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_fields_preserves_container_values_array	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_fields_preserves_container_values_object	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_fields_for_loop_is_safe	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_array_empty_vector_returns_jarray	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_array_empty_has_zero_length	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_array_empty_serialises_as_brackets	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_array_nonempty_input_returns_jarray	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_array_multi_element_round_trips	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_array_item_access_after_construction	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_array_nested_construction	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_object_empty_vector_returns_jobject	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_object_empty_has_zero_length	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_object_empty_serialises_as_braces	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_object_single_field_round_trips	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_object_multi_field_length	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_json_object_serialisation	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_forward_captured_subtree_array	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_forward_captured_subtree_object	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q4_forward_captured_subtree_round_trip	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_full_surface_smoke_on_jobject	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_reading.rs	q2_has_field_gates_conditional_safely	language	—	—	0	—	closed: selfhost/tests/said_json_reading_test.loft (said/issues_json_reading.txt)
+issues/json_values.rs	l6_constraint_valid_construction	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	l6_constraint_violation_on_assign	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	l6_cross_field_constraint_violation	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	l6_json_quoted_field_names	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	l6_constraint_auto_message	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	l6_vector_literal_as_json_array	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	l6_validate_vector_of_structs	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	json_quoted_field_names_in_cast	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	json_vector_of_structs_cast	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	type_parse_json	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	type_parse_loft_native	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	type_parse_from_variable	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	type_parse_with_constraint_valid	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	type_parse_with_constraint_violation	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
 issues/json_values.rs	l6_vector_struct_constraint_violation	language	—	—	0	—	open
-issues/json_values.rs	errors_accessor_empty_on_success	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	errors_accessor_path_on_failure	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	errors_accessor_nested_path	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	o7_format_string_with_capacity	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	errors_accessor_empty_on_success	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	errors_accessor_path_on_failure	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	errors_accessor_nested_path	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	o7_format_string_with_capacity	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
 issues/json_values.rs	p54_parse_primitive_string	language	—	—	0	—	open
 issues/json_values.rs	p54_parse_primitive_number	language	—	—	0	—	open
 issues/json_values.rs	p54_parse_primitive_bool_true	language	—	—	0	—	open
-issues/json_values.rs	p54_parse_primitive_null	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_malformed_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_extractor_as_text	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_extractor_as_text_wrong_kind_returns_null	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_parse_object_field_access	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_parse_array_item_access	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_missing_chain_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_chained_access_on_nested_object	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_parse_primitive_null	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_malformed_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_extractor_as_text	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_extractor_as_text_wrong_kind_returns_null	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_parse_object_field_access	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_parse_array_item_access	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_missing_chain_returns_jnull	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_chained_access_on_nested_object	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
 issues/json_values.rs	p54_match_on_jsonvalue_classifies_each_kind	language	—	—	0	—	open
-issues/json_values.rs	p54_struct_parse_accepts_jsonvalue	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_accepts_jsonvalue_integer_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_accepts_nested_struct_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_nested_populates_outer_text_too	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_captures_jsonvalue_field_verbatim	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_accepts_vector_long_field_len	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_long_first_element	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_long_iterates_correctly	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_long_empty_array	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_integer_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_float_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_boolean_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_text_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_of_struct_count	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_of_struct_first_text_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_of_struct_second_integer_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_of_struct_iterates	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_of_struct_empty_array	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_parse_vector_of_struct_missing_field_is_null	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	q1_schema_side_type_mismatch_pushes_diagnostic	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	q1_schema_side_missing_field_silent	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	q1_schema_side_clean_parse_no_diagnostic	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	q1_schema_side_vector_element_type_mismatch_pushes_diagnostic	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	q1_schema_side_text_field_receiving_number	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	q1_schema_side_boolean_field_receiving_string	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b1_unit_variant_match_from_binding	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b6_match_arm_text_unify_plain_struct	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b3_float_not_null_direct_return	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b4_mixed_variant_direct_return	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b3_float_via_intermediate	language	—	#168 #174	4	tests/scripts/174-foreign-file.loft	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b5_recursive_struct_enum	language	—	#168 #174	4	tests/scripts/174-foreign-file.loft	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b5_not_taken_arm_with_vector_binding_ok	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b5_recursive_struct_enum_construction	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b5_for_loop_over_enum_variant_vector	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_as_parameter_ok	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_literal_then_match_same_scope	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b3_single_variant_return	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_tagged_struct_extractors_work_today	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_extractors_spec	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_or_pattern_mixed_struct_enum	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_match_guard_on_struct_enum	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b2_unit_variant_literal_construction	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_plain_enum_bare_variant_works	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b2_qualified_unit_variant_mixed_enum	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_plain_enum_match_inside_for	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_match_inside_for	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_match_via_index_works	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_as_struct_field	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_vector_accumulate	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_b3_int_via_intermediate	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_explicit_return_of_local	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_reassign_explicit_return	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_in_hash_value	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_nested_struct_enum	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
-issues/json_values.rs	p54_struct_enum_multi_call_flow	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_accepts_jsonvalue	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_accepts_jsonvalue_integer_field	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_accepts_nested_struct_field	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_nested_populates_outer_text_too	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_captures_jsonvalue_field_verbatim	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_accepts_vector_long_field_len	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_long_first_element	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_long_iterates_correctly	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_long_empty_array	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_integer_field	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_float_field	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_boolean_field	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_text_field	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_of_struct_count	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_of_struct_first_text_field	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_of_struct_second_integer_field	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_of_struct_iterates	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_of_struct_empty_array	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_parse_vector_of_struct_missing_field_is_null	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	q1_schema_side_type_mismatch_pushes_diagnostic	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	q1_schema_side_missing_field_silent	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	q1_schema_side_clean_parse_no_diagnostic	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	q1_schema_side_vector_element_type_mismatch_pushes_diagnostic	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	q1_schema_side_text_field_receiving_number	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	q1_schema_side_boolean_field_receiving_string	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b1_unit_variant_match_from_binding	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b6_match_arm_text_unify_plain_struct	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b3_float_not_null_direct_return	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b4_mixed_variant_direct_return	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b3_float_via_intermediate	language	—	#168 #174	4	tests/scripts/174-foreign-file.loft	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b5_recursive_struct_enum	language	—	#168 #174	4	tests/scripts/174-foreign-file.loft	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b5_not_taken_arm_with_vector_binding_ok	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b5_recursive_struct_enum_construction	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b5_for_loop_over_enum_variant_vector	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_as_parameter_ok	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_literal_then_match_same_scope	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b3_single_variant_return	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_tagged_struct_extractors_work_today	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_extractors_spec	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_or_pattern_mixed_struct_enum	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_match_guard_on_struct_enum	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b2_unit_variant_literal_construction	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_plain_enum_bare_variant_works	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b2_qualified_unit_variant_mixed_enum	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_plain_enum_match_inside_for	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_match_inside_for	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_match_via_index_works	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_as_struct_field	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_vector_accumulate	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_b3_int_via_intermediate	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_explicit_return_of_local	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_reassign_explicit_return	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_in_hash_value	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_nested_struct_enum	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
+issues/json_values.rs	p54_struct_enum_multi_call_flow	language	—	—	0	—	closed: selfhost/tests/said_json_values_test.loft (said/issues_json_values.txt)
 issues/json_writing.rs	q3b_struct_to_json_basic_primitives	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_writing.txt)
 issues/json_writing.rs	q3b_struct_to_json_round_trip	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_writing.txt)
 issues/json_writing.rs	q3b_struct_to_json_nested_struct	language	—	—	0	—	closed: selfhost/tests/said_json_test.loft (said/issues_json_writing.txt)
@@ -5075,7 +5075,7 @@ issues/sweep_findings.rs	a_field_after_a_capturing_fn_field_is_written_by_name	l
 issues/sweep_findings.rs	issue_1867_a_returned_struct_keeps_its_closure_capture	language	@FR-L-CapOwn @FR-L-Escape @FR-L-FieldCall	—	10	tests/scripts/682-closure-capture-borrow.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
 issues/sweep_findings.rs	issue_1867_a_closure_written_into_an_argument_struct_keeps_its_capture	language	@FR-L-Escape	—	5	tests/scripts/682-closure-capture-borrow.loft	open
 issues/sweep_findings.rs	issue_318_vector_of_closure_carrying_struct_rejected	language	—	#313	1	tests/scripts/132-vector-elemset-inline-literal-uaf.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
-issues/sweep_findings.rs	issue_318_local_closure_struct_passed_down_still_works	language	—	#313 #323	2	tests/scripts/132-vector-elemset-inline-literal-uaf.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
+issues/sweep_findings.rs	issue_318_local_closure_struct_passed_down_still_works	language	—	#313 #323	2	tests/scripts/682-closure-capture-borrow.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
 issues/sweep_findings.rs	issue_323_factory_closure_reference_capture_survives_reuse	language	@FR-B-Copy @FR-O-Witness	—	44	tests/scripts/174-foreign-file.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
 issues/sweep_findings.rs	issue_2848_a_witnessed_captured_local_is_released_through_its_witness	language	@FR-B-Copy @FR-Disp-Dynamic @FR-Disp-Return @FR-O-Witness	—	44	tests/scripts/174-foreign-file.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)
 issues/sweep_findings.rs	issue_2849_a_dispatcher_over_omitted_defaults_returns_its_own_buffer	language	@FR-Disp-Dynamic @FR-Disp-Return @FR-I-Cursor	—	1	tests/comparisons/iterators.loft	closed: selfhost/tests/said_issues_test.loft (said/issues_sweep_findings.txt)

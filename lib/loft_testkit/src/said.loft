@@ -119,7 +119,11 @@ PLACES = 8;
 // macOS: every eighth case is run there, and all of them on Linux.
 STEP_ELSEWHERE = 8;
 
-pub fn holds(name: text, least: integer) {
+// Every case of `said/<name>.txt` says what it did, and there are at least `least` of them.
+pub fn holds(name: text, least: integer) { part_holds(name, least, 0, 1); }
+
+// The same for one of `parts` parts of the cases, counted from 0: a long file is shared by as many tests.
+pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
   cases = cases_of(name);
   assert(len(cases) >= least, "{name} has {len(cases)} cases, not {least}");
   own = "loft-said-{now()}-{ticks()}";
@@ -129,7 +133,7 @@ pub fn holds(name: text, least: integer) {
   many = 0;
   all: vector<Go> = [];
   step = if exists("/proc/self") { 1 } else { STEP_ELSEWHERE };
-  for c in cases { if c#index % step == 0 { for w in runs_of(c.how) { all += [Go { at: c#index, words: w }]; } } }
+  for c in cases { if c#index % parts == part && c#index / parts % step == 0 { for w in runs_of(c.how) { all += [Go { at: c#index, words: w }]; } } }
   from = 0;
   #ends "from grows by PLACES in each round"
   while from < len(all) {
