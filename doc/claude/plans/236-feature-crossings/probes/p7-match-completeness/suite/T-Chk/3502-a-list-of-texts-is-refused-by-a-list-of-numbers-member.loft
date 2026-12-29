@@ -1,0 +1,12 @@
+// A list of texts written to a member that is a list of numbers is refused.
+//
+// The rule is T-Chk (@FR-T-Chk): the value is checked against the type of the place, as for a local.
+// The member took any value, and read back its bits.
+//
+// @EXPECT_ERROR: expected vector<integer>, got vector<text> on assignment
+
+fn main() {
+  t = ([1], 2);
+  t.0 = ["x"];
+  println("{t.0}");
+}

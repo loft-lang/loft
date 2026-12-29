@@ -29,6 +29,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use binds;
+use el_ex_absent;
 use el_ex_compound;
 use el_ex_place;
 use el_ex_place_write;
@@ -2704,6 +2705,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // the inner tuple read into its work ref as the read does (`tuple_tmp`), the leaf written
   // there, the inner tuple written back.  A text leaf the held member types as borrowing the
   // local is copied into a work text first, the write reading it by name.
+  if op == "+=" {
+    grown_member = el_ex_absent::member_append(e, vars, target, rhs!);
+    if grown_member != null {
+      return grown_member!;
+    }
+  }
   nested = el_ex_tuple::nested_member_assign(e, vars, op, target, rhs!);
   if nested != null {
     return nested!;
@@ -2827,10 +2834,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           kblk = el_ir::v_block([el_ir::v_set(kvb, ir::NdTupleGet { var: tvar, idx: tix })] + kmint + kops! + [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: tvar, idx: tix }]), ir::NdTuplePut { var: tvar, idx: tix, inner: kat }, ir::NdNull), kat], kct, "Vector");
           return ex(kblk, ir::TyVoid);
         }
-        if keyed_kind(el_types::base(mt)) && e.p.nodes[rhs!] is SVecLit {
-          el::refuse(e, "a vector literal appended to a keyed tuple member");
-          return ex(ir::NdNull, ir::TyVoid);
-        }
         tx = el_ex_tuple::eval_tuple_member_rhs(e, vars, op, mt, rhs!);
         // `q.1 += "b"`: built in a work text of its own — cleared, the member and the value
         // appended — then stored (each `+=` takes its own `__work_N`).
@@ -2851,6 +2854,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           mt = members[tix]!;
         }
         if e.first_pass {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        // `@FR-T-Sub` — the value takes the member's type, as it does a field's.
+        if op == "=" && el_convert::refuse_apart(e, tx.tp, mt, "assignment", el_ex_null::node_start(e, rhs!)) {
           return ex(ir::NdNull, ir::TyVoid);
         }
         el_vars::in_use(vars, tvar, true);
@@ -2888,6 +2895,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         if op == "=" && (el_types::base(mt) is TyVector || keyed_kind(el_types::base(mt))) && !(mt is TyOptional && !(tx.tp is TyOptional) && !(el_types::base(tx.tp) is TyVector) && !keyed_kind(el_types::base(tx.tp))) && ((el_types::base(tx.tp) is TyVector && el_types::base(mt) is TyVector) || (keyed_kind(el_types::base(tx.tp)) && keyed_kind(el_types::base(mt)))) && (!(tx.tp is TyOptional) || (mt is TyOptional)) {
           kept_as_is = el_types::base(mt) is TyVector && mt is TyOptional && tx.tp is TyOptional && !el_ex_tuple::names_anothers_list(e, vars, tx.code);
           if e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension || kept_as_is {
+            el_ex_absent::member_names_its_list(e, vars, el_ex_absent::MemberPlace { root: tvar, path: [tix], works: [], at: ir::NdTupleGet { var: tvar, idx: tix } }, tx.code, tx.tp);
             put_v = ir::NdTuplePut { var: tvar, idx: tix, inner: tx.code };
             return ex(if len(pre_ops) == 0 { put_v } else { ir::NdInsert { items: pre_ops + [put_v] } }, ir::TyVoid);
           }
@@ -2895,6 +2903,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           if vc == null {
             return ex(ir::NdNull, ir::TyVoid);
           }
+          el_ex_absent::member_names_its_list(e, vars, el_ex_absent::MemberPlace { root: tvar, path: [tix], works: [], at: ir::NdTupleGet { var: tvar, idx: tix } }, vc!.code, vc!.tp);
           put_vc = ir::NdTuplePut { var: tvar, idx: tix, inner: vc!.code };
           return ex(if len(pre_ops) == 0 { put_vc } else { ir::NdInsert { items: pre_ops + [put_vc] } }, ir::TyVoid);
         }

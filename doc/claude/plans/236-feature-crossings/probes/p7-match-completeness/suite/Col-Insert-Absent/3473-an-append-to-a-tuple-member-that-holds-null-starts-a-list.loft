@@ -1,0 +1,144 @@
+// An append to a list member of a tuple that holds null starts from the empty list.
+//
+// The rule is Col-Insert-Absent (@FR-Col-Insert-Absent): an absent list and an empty one are the same
+// place to an insert.  A member had no store to append to, and `t.0 += w` left it null.
+// An append in a branch that did not run leaves the null.
+
+struct L { n: integer }
+struct H { t: (vector<integer>?, integer), k: integer }
+
+fn grown(t: (vector<integer>?, integer)) -> text {
+  t.0 += [7];
+  "{t.0}"
+}
+
+fn answered(k: integer) -> (vector<integer>?, integer) {
+  t: (vector<integer>?, integer) = (null, k);
+  t.0 += [7];
+  t
+}
+
+fn answered_whole(k: integer) -> (vector<integer>?, integer) {
+  t: (vector<integer>?, integer) = (null, k);
+  w = [7];
+  t.0 += w;
+  t
+}
+
+fn test_a_list_written_in_place() {
+  t: (vector<integer>?, integer) = (null, 2);
+  t.0 += [7];
+  t.0 += [8];
+  assert("{t.0} {t.1}" == "[7,8] 2", "{t.0} {t.1}");
+}
+
+fn test_a_list_held_in_a_name() {
+  t: (vector<integer>?, integer) = (null, 2);
+  w = [7];
+  t.0 += w;
+  w += [8];
+  t.0 += w;
+  assert("{t.0} {t.1}" == "[7,7,8] 2", "{t.0} {t.1}");
+  assert("{w}" == "[7,8]", "{w}");
+}
+
+fn test_a_loop_that_appends_a_name() {
+  t: (vector<integer>?, integer) = (null, 2);
+  for i in 0..3 {
+    w = [i];
+    t.0 += w;
+  }
+  assert("{t.0}" == "[0,1,2]", "{t.0}");
+}
+
+fn test_a_tuple_made_new_each_round() {
+  r = "";
+  for i in 0..3 {
+    t: (vector<integer>?, integer) = (null, 2);
+    w = [i];
+    if i == 1 { t.0 += w; }
+    r += "{t.0} ";
+  }
+  assert("{r}" == "null [1] null ", "{r}");
+}
+
+fn test_a_comprehension() {
+  t: (vector<integer>?, integer) = (null, 2);
+  t.0 += [for i in 0..2 { i + 7 }];
+  assert("{t.0}" == "[7,8]", "{t.0}");
+}
+
+fn test_an_index_reaches_what_was_appended() {
+  t: (vector<integer>?, integer) = (null, 2);
+  w = [7, 8];
+  t.0 += w;
+  t.0![0] = 9;
+  assert("{t.0}" == "[9,8]", "{t.0}");
+  assert("{w}" == "[7,8]", "{w}");
+}
+
+fn test_a_member_set_back_to_null() {
+  t: (vector<integer>?, integer) = ([1], 2);
+  t.0 = null;
+  w = [7];
+  t.0 += w;
+  assert("{t.0}" == "[7]", "{t.0}");
+}
+
+fn test_a_copy_stays_apart() {
+  t: (vector<integer>?, integer) = (null, 2);
+  s = t;
+  w = [7];
+  s.0 += w;
+  assert("{t.0} {s.0}" == "null [7]", "{t.0} {s.0}");
+  u = s;
+  u.0 += w;
+  assert("{s.0} {u.0}" == "[7] [7,7]", "{s.0} {u.0}");
+}
+
+fn test_a_tuple_in_a_tuple() {
+  u: (integer, (vector<integer>?, integer)) = (1, (null, 2));
+  w = [7];
+  u.1.0 += w;
+  u.1.0 += [8];
+  assert("{u.1.0} {u.1.1}" == "[7,8] 2", "{u.1.0} {u.1.1}");
+}
+
+fn test_a_field() {
+  h = H { t: (null, 2), k: 1 };
+  w = [7];
+  h.t.0 += w;
+  h.t.0 += [8];
+  assert("{h.t.0} {h.t.1} {h.k}" == "[7,8] 2 1", "{h.t.0} {h.t.1} {h.k}");
+}
+
+fn test_a_parameter() {
+  t: (vector<integer>?, integer) = (null, 2);
+  assert("{grown(t)}" == "[7]", "{grown(t)}");
+  assert("{t.0}" == "null", "{t.0}");
+}
+
+fn test_an_answer() {
+  r = answered(2);
+  assert("{r.0} {r.1}" == "[7] 2", "{r.0} {r.1}");
+  r.0 += [8];
+  assert("{r.0}" == "[7,8]", "{r.0}");
+  q = answered_whole(3);
+  assert("{q.0} {q.1}" == "[7] 3", "{q.0} {q.1}");
+}
+
+fn test_a_list_of_records_is_copied() {
+  t: (vector<L>?, integer) = (null, 2);
+  w = [L { n: 7 }];
+  t.0 += w;
+  w[0].n = 9;
+  assert("{t.0}" == "[{{n:7}}]", "{t.0}");
+  assert("{w}" == "[{{n:9}}]", "{w}");
+}
+
+fn test_a_list_of_texts() {
+  t: (vector<text>?, integer) = (null, 2);
+  w = ["a", "b"];
+  t.0 += w;
+  assert("{t.0}" == "[\"a\",\"b\"]", "{t.0}");
+}

@@ -24,6 +24,7 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
+use el_ex_absent;
 use el_group;
 use el_link_records;
 use el_ex_object;
@@ -1459,6 +1460,16 @@ fn peel_nullable_append_source(e: el::El, vars: el_vars::Vars, dest_raw: ir::Typ
   ex(x.code, sb)
 }
 
+// The value `x` appended to a collection of type `dest_raw`, checked as an append's source is
+// (`@FR-Col-Insert`); null where it was refused.
+pub fn append_source(e: el::El, vars: el_vars::Vars, dest_raw: ir::TypeT, x: Ex, rhs: integer) -> Ex? {
+  px = peel_nullable_append_source(e, vars, el_types::base(dest_raw), x, e.p.nodes[rhs].at, !(dest_raw is TyOptional)) ?? return null;
+  if classify_append_source(e, vars, el_types::base(dest_raw), px) != null {
+    return null;
+  }
+  px
+}
+
 pub fn field_null_append(e: el::El, vars: el_vars::Vars, p: Ex) -> Ex {
   inner = match el_types::peel_link(p.tp) { TyVector { inner: vi } => vi, _ => return ex(ir::NdNull, ir::TyVoid) };
   if e.first_pass {
@@ -1725,7 +1736,8 @@ pub fn local_collection_append(e: el::El, vars: el_vars::Vars, v: integer, vt: i
         return ex(ir::NdNull, ir::TyVoid);
       }
       lapp = el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, x.code, ir::NdInt { n: rec }]);
-      return ex(if (vt is TyRefVar) { lapp } else { ir::NdInsert { items: [lapp] } }, ir::TyVoid);
+      home = if vt is TyOptional { el_ex_absent::local_list_home(e, vars, v, elem) } else { [] };
+      return ex(if (vt is TyRefVar) { lapp } else { ir::NdInsert { items: home + [lapp] } }, ir::TyVoid);
     }
   }
   if keyed_kind(dest) && !(dest is TyVector) && !(el_ir::unspan(x.code) is NdInsert) && match el_types::base(el_types::peel_link(x.tp)) { TyVector { inner: kvi } => holds_element(e, vars, keyed_content(e, dest), kvi), _ => false } {

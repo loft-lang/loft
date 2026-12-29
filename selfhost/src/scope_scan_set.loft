@@ -480,7 +480,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
               NdCall { def_nr, args } => len(args) == 0 && def_nr == s.ops.null_ref_sentinel,
               _ => false
             };
-            if is_null && scope_fn::has(s.written_tuple_members, ov * 65536 + idx) && !m.keys.contains(idx) {
+            // (Not one that names the buffer it lives in: this function releases that.)
+            buffered = match scope_fn::base(scope_fn::tp(f, v)) { TyTuple { elems } => len(scope_fn::depend(elems[idx] ?? ir::TyVoid)) > 0, _ => false };
+            if is_null && !buffered && scope_fn::has(s.written_tuple_members, ov * 65536 + idx) && !m.keys.contains(idx) {
               m.keys += [idx];
               m.vals += [-1];
             }

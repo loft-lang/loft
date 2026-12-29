@@ -1,0 +1,49 @@
+// A `[…]` written whole to a keyed member of a tuple builds that keyed collection.
+//
+// The rule is T-Chk (@FR-T-Chk): the type of the place says what the literal builds.
+// It built a list, which the member read as an empty hash; an `index` member stopped the program.
+
+struct L { n: integer }
+
+fn test_a_hash() {
+  t: (hash<L[n]>, integer) = ([L { n: 1 }], 2);
+  t.0 = [L { n: 8 }, L { n: 7 }];
+  assert("{t.0}" == "[{{n:7}},{{n:8}}]", "{t.0}");
+  t.0 += [L { n: 9 }];
+  assert("{len(t.0)}" == "3", "{len(t.0)}");
+}
+
+fn test_a_hash_that_was_null() {
+  t: (hash<L[n]>?, integer) = (null, 2);
+  t.0 = [L { n: 7 }];
+  assert("{t.0}" == "[{{n:7}}]", "{t.0}");
+  t.0 = null;
+  assert("{t.0}" == "null", "{t.0}");
+}
+
+fn test_an_index_and_a_sorted_list() {
+  t: (index<L[n]>, integer) = ([L { n: 1 }], 2);
+  t.0 = [L { n: 7 }];
+  assert("{t.0}" == "[{{n:7}}]", "{t.0}");
+  s: (sorted<L[n]>?, integer) = (null, 2);
+  s.0 = [L { n: 8 }, L { n: 7 }];
+  assert("{s.0}" == "[{{n:7}},{{n:8}}]", "{s.0}");
+}
+
+fn test_an_empty_list() {
+  t: (hash<L[n]>, integer) = ([L { n: 1 }], 2);
+  t.0 = [];
+  assert("{len(t.0)}" == "0", "{len(t.0)}");
+}
+
+fn test_each_round_of_a_loop() {
+  t: (hash<L[n]>, integer) = ([L { n: 1 }], 2);
+  for i in 0..3 { t.0 = [L { n: i }]; }
+  assert("{t.0}" == "[{{n:2}}]", "{t.0}");
+}
+
+fn test_a_tuple_in_a_tuple() {
+  t: ((hash<L[n]>, integer), integer) = (([L { n: 1 }], 2), 3);
+  t.0.0 = [L { n: 7 }];
+  assert("{t.0.0}" == "[{{n:7}}]", "{t.0.0}");
+}

@@ -3543,6 +3543,10 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   opt_elem = match vt { TyOptional { inner: oi } => match oi { TyVector { inner: oe } => oe, _ => ir::TyVoid }, _ => ir::TyVoid };
   if !(opt_elem is TyVoid) && !vars.vec_links.contains(v) && !vars.amp_vectors.contains(v) && bin == "+" && e.p.nodes[rhs] is SVecLit && !vars.vars[v].argument {
     el_vars::drop_use(vars, v);
+    // (An append of nothing leaves the local absent.)
+    if match e.p.nodes[rhs] { SVecLit { items: ois } => len(ois) == 0, _ => false } {
+      return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+    }
     if e.first_pass {
       return el_ex_literal::vector_append(e, vars, v, rhs);
     }

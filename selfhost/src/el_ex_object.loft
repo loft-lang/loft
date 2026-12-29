@@ -2304,7 +2304,8 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       plain = (bt is TyText || el_convert::plain_scalar(bt)) && read_op(bt) != "" && match bt { TyInteger { spec } => spec.forced_size == 0 && el_types::narrow_width(spec) == 0, _ => true };
       // (A vector member is copied out into the local's own store, as a whole-vector bind is
       // (`lower_vec_copy_bind`): `OpAppendVector(v, OpGetField(tmp, pos, vector), row)`.)
-      bvec = bt is TyVector;
+      // (One that may be absent stays absent, `OpReplaceVector`.)
+      bvec = el_types::base(bt) is TyVector;
       biter = el_types::base(bt) is TyIterator;
       btag = is_nullable_wrapper(e, bt);
       btag_sd = if btag { el_ex_into::nullable_payload(e, el_types::struct_enum_def(bt)) } else { -1 };
@@ -2337,11 +2338,11 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
           continue;
         }
         if bvec {
-          bvin0 = match bt { TyVector { inner: bvi0 } => bvi0, _ => ir::TyVoid };
+          bvin0 = match el_types::base(bt) { TyVector { inner: bvi0 } => bvi0, _ => ir::TyVoid };
           bvnm0 = el_types::elem_name(e, bvin0);
           bvk0 = if bvnm0 == "" { 0 } else { el_ex_base::vector_store(e, bvin0, bvnm0) };
           brec0 = el_ex_vector::append_row(e, bvin0);
-          if !(el_types::base(bpx.tp) is TyVector) || !el_types::is_equal(e, el_types::without_deps(el_types::base(bpx.tp)), el_types::without_deps(bt)) || brec0 < 0 || !calls(e, el_ir::unspan(bpx.code), "OpGetField") {
+          if !(el_types::base(bpx.tp) is TyVector) || !el_types::is_equal(e, el_types::without_deps(el_types::base(bpx.tp)), el_types::without_deps(el_types::base(bt))) || brec0 < 0 || !calls(e, el_ir::unspan(bpx.code), "OpGetField") {
             el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
             return ex(ir::NdNull, ir::TyVoid);
           }
@@ -2419,12 +2420,12 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
           bsteps += [el_ir::v_set(bw_ol, ir::NdNull), el_ir::v_if(el::cl(e, "OpRefIsNull", [bsrc_ol]), ir::NdNull, bfill_ol), el_ir::v_set(bv, ir::NdVar { n: bw_ol })];
         }
       } else if bvec {
-        bvin = match bt { TyVector { inner: bvi } => bvi, _ => ir::TyVoid };
+        bvin = match el_types::base(bt) { TyVector { inner: bvi } => bvi, _ => ir::TyVoid };
         bvnm = el_types::elem_name(e, bvin);
         bvk = if e.first_pass || bvnm == "" { 0 } else { el_ex_base::vector_store(e, bvin, bvnm) };
         if !e.first_pass {
           brec = el_ex_vector::append_row(e, bvin);
-          bops = el_ex_bind::vec_copy_ops(e, vars, bv, el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, ir::NdInt { n: bvk }]), bvin, brec);
+          bops = el_ex_bind::vec_copy_ops(e, vars, bv, el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, ir::NdInt { n: bvk }]), bvin, brec, replace: bt is TyOptional);
           if bops == null || brec < 0 {
             el::refuse(e, "a destructure of a boxed tuple's vector member of this element type");
             return ex(ir::NdNull, ir::TyVoid);
