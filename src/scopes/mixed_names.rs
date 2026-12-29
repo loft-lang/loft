@@ -39,13 +39,75 @@ struct Name {
 /// and is given a call's closure elsewhere, where all it captured keeps its value while that name
 /// lives.
 pub(super) fn frame_builds(data: &Data, function: &Function, code: &Value) -> Vec<(u16, u32)> {
+    let mut out = beside_a_call(data, function, code);
+    for one in under_a_wrapper(data, function, code) {
+        if !out.contains(&one) {
+            out.push(one);
+        }
+    }
+    out
+}
+
+/// `(record local, record type)` of each closure built in a loop for a name that a call makes a
+/// closure over (`f = fn() { o.a }; a = wrap(f)`), where all it captured keeps its value while `f`
+/// and every name of such a closure live, and none of them hands its closure on: `f`'s end gives
+/// the record to the closure over it, and what the record captured stays with the frame.
+/// `LOFT_NO_WRAPPED_BUILD_BORROW=1` answers none.
+fn under_a_wrapper(data: &Data, function: &Function, code: &Value) -> Vec<(u16, u32)> {
+    if crate::env_once!(crate::keys::env_set("LOFT_NO_WRAPPED_BUILD_BORROW")) {
+        return Vec::new();
+    }
+    let over = super::wrapper_chains::over(data, code);
+    if over.is_empty() {
+        return Vec::new();
+    }
+    let mut names: HashMap<u16, Name> = HashMap::default();
+    read(code, data, function, true, &mut names);
+    let mut lives = Lifetimes::default();
+    lives.read(
+        code,
+        data,
+        (data.def_nr("OpDatabase"), data.def_nr("OpSetDbRef")),
+    );
+    let mut firsts: Vec<u16> = over.iter().map(|(_, f)| *f).collect();
+    firsts.sort_unstable();
+    firsts.dedup();
+    firsts
+        .into_iter()
+        .filter_map(|f| {
+            let [record] = names.get(&f)?.built[..] else {
+                return None;
+            };
+            let mut reach = vec![f];
+            let mut at = 0;
+            while let Some(&from) = reach.get(at) {
+                at += 1;
+                for (a, of) in &over {
+                    if *of == from && !reach.contains(a) {
+                        reach.push(*a);
+                    }
+                }
+            }
+            let stay = reach
+                .iter()
+                .all(|r| names_a_closure(function, *r) && names.get(r).is_some_and(|n| !n.other));
+            let Type::Reference(tp, _) = function.tp(record).base() else {
+                return None;
+            };
+            (stay && lives.outlive(record, &reach)).then_some((record, *tp))
+        })
+        .collect()
+}
+
+/// The builds of [`frame_builds`] whose name is given a call's closure elsewhere.
+fn beside_a_call(data: &Data, function: &Function, code: &Value) -> Vec<(u16, u32)> {
     if !(0..function.count()).any(|v| super::capture_builds::is_record_local(function, v))
         || crate::env_once!(crate::keys::env_set("LOFT_NO_MIXED_NAME_BORROW"))
     {
         return Vec::new();
     }
     let mut names: HashMap<u16, Name> = HashMap::default();
-    read(code, data, function, &mut names);
+    read(code, data, function, false, &mut names);
     let mut found: Vec<(u16, u16)> = names
         .iter()
         .filter(|(f, n)| n.answered && !n.other && releases_its_closure(function, **f))
@@ -95,7 +157,8 @@ pub(super) fn releases_its_closure(function: &Function, f: u16) -> bool {
 
 /// Every use of a fn local in `n`.  A call of it and a call that only calls it leave it alone.  Any
 /// other read may give its closure a second name or hand it out, and counts as `other`.
-fn read(n: &Value, data: &Data, function: &Function, names: &mut HashMap<u16, Name>) {
+/// With `wraps`, a call bound to a name leaves alone what it makes the closure of that name over.
+fn read(n: &Value, data: &Data, function: &Function, wraps: bool, names: &mut HashMap<u16, Name>) {
     match n.unspan() {
         Value::Set(f, rhs) if names_a_closure(function, *f) => {
             let name = names.entry(*f).or_default();
@@ -104,6 +167,13 @@ fn read(n: &Value, data: &Data, function: &Function, names: &mut HashMap<u16, Na
                     Some(record) => name.built.push(record),
                     None => name.other = true,
                 }
+            } else if wraps
+                && let Some(rest) = super::wrapper_chains::beside_what_it_wraps(rhs, data)
+            {
+                for a in rest {
+                    read(a, data, function, wraps, names);
+                }
+                return;
             } else if answers_own_closure(rhs, function, data) {
                 name.answered = true;
             } else if !matches!(rhs.unspan(), Value::Null | Value::Int(_)) {
@@ -122,7 +192,7 @@ fn read(n: &Value, data: &Data, function: &Function, names: &mut HashMap<u16, Na
                     if data.def(*d).name() == "OpFnRefClosure"
                         && matches!(of.first().map(Value::unspan), Some(Value::Var(g)) if g == f));
                 if !own {
-                    read(a, data, function, names);
+                    read(a, data, function, wraps, names);
                 }
             }
             return;
@@ -131,7 +201,7 @@ fn read(n: &Value, data: &Data, function: &Function, names: &mut HashMap<u16, Na
             for (i, a) in args.iter().enumerate() {
                 let lent = matches!(a.unspan(), Value::Var(_)) && only_calls_argument(data, *d, i);
                 if !lent {
-                    read(a, data, function, names);
+                    read(a, data, function, wraps, names);
                 }
             }
             return;
@@ -139,5 +209,5 @@ fn read(n: &Value, data: &Data, function: &Function, names: &mut HashMap<u16, Na
         _ => {}
     }
     n.unspan()
-        .for_each_child(&mut |c| read(c, data, function, names));
+        .for_each_child(&mut |c| read(c, data, function, wraps, names));
 }

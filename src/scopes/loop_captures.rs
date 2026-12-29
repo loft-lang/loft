@@ -245,6 +245,18 @@ fn nameless_view(
     (kind != Nameless::Answer || kept && again).then_some(kind)
 }
 
+/// The captures a loop of `code` gives another value.
+fn rebound_captures(code: &Value, data: &Data) -> HashSet<u16> {
+    let mut rebound = HashSet::default();
+    captures_rebound_in_a_loop(
+        code,
+        data.def_nr("OpSetDbRef"),
+        data.def_nr("OpFnRefClosure"),
+        &mut rebound,
+    );
+    rebound
+}
+
 /// Read what the builds of `code` do with the values from outside their pass.
 fn plan(
     code: &Value,
@@ -268,14 +280,9 @@ fn plan(
         return plan;
     }
     let confined = pass_confined_records(data, vars, code);
-    let mut rebound = HashSet::default();
-    captures_rebound_in_a_loop(
-        code,
-        data.def_nr("OpSetDbRef"),
-        data.def_nr("OpFnRefClosure"),
-        &mut rebound,
-    );
+    let rebound = rebound_captures(code, data);
     let lifted = lifted_walks(code, &builds, vars, data, database, disturbed);
+    let wrapped = super::wrapper_chains::kept_under_a_wrapper(&body, code, vars, data);
     let mut made: HashMap<u16, Vec<At>> = HashMap::default();
     fills(code, &At::default(), &mut 0, data, &mut made);
     for b in &builds {
@@ -308,12 +315,15 @@ fn plan(
             }
             continue;
         }
-        let crossed = b
-            .captures
-            .iter()
-            .map(|c| c.1)
-            .find(|x| kept && own(*x) && rebound.contains(x));
-        let copies = crossed.is_some() || kept && body.kept_twice(b.record, &b.at, b.after, vars);
+        let mut caught = b.captures.iter().map(|c| c.1);
+        let crossed = caught.find(|x| kept && own(*x) && rebound.contains(x));
+        let for_all = crossed.is_some() || kept && body.kept_twice(b.record, &b.at, b.after, vars);
+        let copies = for_all || wrapped.contains(&b.record);
+        // A closure under another one that is kept has the pass's values to itself.
+        let of_pass = |x: u16| {
+            let mut sets = body.sets().iter();
+            !for_all && sets.any(|(t, _, at)| *t == x && at.in_innermost_of(&b.at))
+        };
         // `x` is in the record for the views into it, and each of those is a copy.
         let unread = |at: i32, x: u16| {
             let mut behind = views_of(x).peekable();
@@ -332,7 +342,9 @@ fn plan(
         }
         for &(_, x) in &b.captures {
             let part = nameless(x).is_some();
-            if left_out.contains(&x) || !part && (!copies || own(x) || !shared(x, vars)) {
+            if left_out.contains(&x)
+                || !part && (!copies || own(x) || of_pass(x) || !shared(x, vars))
+            {
                 continue;
             }
             match refused(code, b, x, &builds, vars, data) {

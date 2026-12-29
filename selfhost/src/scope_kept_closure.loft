@@ -17,10 +17,11 @@ use ir;
 use scope_fn;
 use scope_capture_copy;
 use scope_reshape_refusals;
+use scope_wrapper_chains;
 
 // An assignment, a captured closure or a return, with the loops around it (outermost first) and its
 // source line.
-struct Bind { var: integer, rhs: ir::Node, loops: vector<integer>, line: integer, in_arm: boolean }
+pub struct Bind { var: integer, rhs: ir::Node, loops: vector<integer>, line: integer, in_arm: boolean }
 // A branch, and its source line.
 struct Choice { then: ir::Node, other: ir::Node, line: integer }
 // `after` counts the assignments the text writes ahead of the capture.
@@ -63,8 +64,61 @@ pub fn kept_closure_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_re
       walk(def.code[0]!, [], def.position.line, body);
       refuse_rebound(b, body, def, out);
     }
+    if kept && binds_an_answer(def.code[0]!, def.variables) {
+      refuse_chains(b, def, rebound, out);
+    }
   }
   out
+}
+
+// Does `n` give a fn local what a call answers?
+fn binds_an_answer(n: ir::Node, f: ir::Function) -> boolean {
+  match n {
+    NdSet { var, inner } => if (scope_fn::base(scope_fn::tp(f, var)) is TyFunction) && scope_fn::unspan(inner) is NdCall { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if binds_an_answer(c, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@C211`, `@C218`, `@FR-L-CapOwn` (loft#3401) — the refusals for a closure a call makes over one a
+// call made, kept from outside the loop: an inner loop makes the first one, or a block gives its
+// name another (`scope_wrapper_chains`).
+fn refuse_chains(b: ir::Bundle, def: ir::Definition, rebound: boolean, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
+  f = def.variables;
+  code = def.code[0]!;
+  body = Body { set_op: scope_fn::def_nr(b, "OpSetDbRef"), closure_op: scope_fn::def_nr(b, "OpFnRefClosure"), copy_op: scope_fn::def_nr(b, "OpCopyRecord"), copies: [], sets: [], captures: [], returns: [], loops: 0 };
+  walk(code, [], def.position.line, body);
+  before = len(out);
+  for c in scope_wrapper_chains::crossed(b, body, f) {
+    keeper = spelled(f, c.keeper);
+    value = spelled(f, c.value);
+    made = if c.name < 0 || made_here(f, c.name) { "another one" } else { "the closure in `{spelled(f, c.name)}`" };
+    out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: c.line, message: "`{keeper}` is from outside the loop that gives `{value}`, so it cannot keep a closure made over {made}: the inner loop makes that one over `{value}` again on each pass — make it once, beside `{value}` and ahead of the inner loop" }];
+  }
+  if len(out) > before || !rebound {
+    return;
+  }
+  for r in scope_wrapper_chains::rebound(b, code, body, f) {
+    keeper = spelled(f, r.keeper);
+    name = spelled(f, r.name);
+    out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: r.line, message: "`{name}` cannot be given another closure here: `{keeper}`, from outside the loop, keeps one made over the closure it holds. Give the new closure a name of its own (`{name}2 = …`)" }];
+  }
+}
+
+// Where `x` begins, as a place in `body.sets`: its first assignment, and for a local of the compiler's
+// own the first that gives it a value; -1 for none.
+pub fn first_bind(body: Body, x: integer, f: ir::Function) -> integer {
+  for s in body.sets {
+    if s.var == x && !(made_here(f, x) && scope_fn::is_null(s.rhs)) {
+      return s#index;
+    }
+  }
+  -1
 }
 
 fn refuse_rebound(b: ir::Bundle, body: Body, def: ir::Definition, out: vector<scope_reshape_refusals::ReshapeRefusal>) {

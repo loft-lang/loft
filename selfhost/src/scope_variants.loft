@@ -36,6 +36,7 @@ use ir_ctor_literal;
 use scope_witness;
 use scope_displaced_closure;
 use scope_held_answer;
+use scope_wrapper_chains;
 use scope_capture_builds;
 use scope_closure_copy;
 
@@ -161,6 +162,8 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     caller = queue[at]!;
     at += 1;
     settle_exits(b, caller);
+    scope_wrapper_chains::call_by_name(b, caller);
+    scope_wrapper_chains::name_inner_calls(b, caller);
     lend_copies(b, ops, from, caller, queue);
     hand_over_closures(b, ops, from, caller, built, queue);
     f = b.data.definitions[caller]!.variables;

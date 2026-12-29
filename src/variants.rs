@@ -62,6 +62,8 @@ pub fn rewrite_program(
         let caller = queue[at];
         at += 1;
         settle_exits(data, caller);
+        crate::scopes::call_by_name(data, caller);
+        crate::scopes::name_inner_calls(data, caller);
         for c in lend_copies(data, caller) {
             queue.push(c);
             made.push(c);

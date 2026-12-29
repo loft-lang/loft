@@ -110,6 +110,7 @@ mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
 pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure, released_here};
 pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
+pub(crate) use wrapper_chains::{call_by_name, name_inner_calls};
 mod disturbance;
 mod drops;
 mod fn_param_targets;
@@ -169,6 +170,7 @@ mod value_struct;
 mod view_walk;
 mod witness;
 mod wrapped_builds;
+mod wrapper_chains;
 pub(crate) use witness::{binds_a_moved_join, projection_roots, witnessed_mix_locals};
 
 pub(crate) use backings::tuple_projection_of;
@@ -1078,6 +1080,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         wrapped_builds::name_each(&mut orig_code, &mut orig_vars, data);
+        wrapper_chains::name_each(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
         loop_captures::own_copy_per_build(
             &mut orig_code,

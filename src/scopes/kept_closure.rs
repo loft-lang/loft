@@ -130,6 +130,20 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// The assignments, in the order of the text.
+    pub(super) fn sets(&self) -> &[(u16, &'a Value, At)] {
+        &self.sets
+    }
+
+    /// Where `x` begins: its first assignment, and for a local of the compiler's own the first that
+    /// gives it a value.
+    pub(super) fn first_bind(&self, x: u16, vars: &Function) -> Option<&At> {
+        let first = |(t, rhs, _): &&(u16, &Value, At)| {
+            *t == x && !(made_here(vars, x) && matches!(rhs.unspan(), Value::Null))
+        };
+        self.sets.iter().find(first).map(|s| &s.2)
+    }
+
     /// The locals that may hold the closure whose record is `record`.
     fn holders(&self, record: u16, vars: &Function) -> HashSet<u16> {
         let mut held = HashSet::default();
@@ -339,6 +353,79 @@ fn place_base(v: &Value) -> Option<u16> {
 /// here is about: no other needs its assignments listed.
 fn builds_a_closure(vars: &Function) -> bool {
     (0..vars.count()).any(|v| super::capture_builds::is_record_local(vars, v))
+}
+
+/// `@C211`, `@C218`, `@FR-L-CapOwn` (loft#3401) — the refusals of definition `d_nr` for a closure a
+/// call makes over one a call made, kept from outside the loop: an inner loop makes the first one,
+/// or a block gives its name another ([`super::wrapper_chains`]).
+pub(super) fn chain_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
+    let def = data.def(d_nr);
+    let mut any = false;
+    if crate::env_once!(std::env::var_os("LOFT_NO_KEPT_CLOSURE_REFUSAL").is_some())
+        || !matches!(def.def_type, DefType::Function)
+        || matches!(def.code, Value::Null)
+    {
+        return Vec::new();
+    }
+    let vars = &def.variables;
+    def.code.walk(&mut |n| {
+        if let Value::Set(t, rhs) = n {
+            any |= matches!(vars.tp(*t).base(), Type::Function(..))
+                && matches!(rhs.unspan(), Value::Call(..));
+        }
+    });
+    if !any {
+        return Vec::new();
+    }
+    let mut body = Body::default();
+    let start = At {
+        loops: Vec::new(),
+        line: def.position.line,
+        in_arm: false,
+    };
+    body.walk(&def.code, &start, data);
+    let spelled = |v: u16| {
+        let name = vars.name(v);
+        name.split('#').next().unwrap_or(name).to_string()
+    };
+    let refusal = |line: u32, message: String| ReshapeRefusal {
+        file: def.position.file.to_string(),
+        line,
+        message,
+    };
+    let mut out = Vec::new();
+    for c in super::wrapper_chains::crossed(&body, vars, data) {
+        let (keeper, value) = (spelled(c.keeper), spelled(c.value));
+        let made = c.name.filter(|n| !made_here(vars, *n)).map_or_else(
+            || "another one".to_string(),
+            |n| format!("the closure in `{}`", spelled(n)),
+        );
+        out.push(refusal(
+            c.line,
+            format!(
+                "`{keeper}` is from outside the loop that gives `{value}`, so it cannot keep a \
+                 closure made over {made}: the inner loop makes that one over `{value}` again on \
+                 each pass — make it once, beside `{value}` and ahead of the inner loop"
+            ),
+        ));
+    }
+    if !out.is_empty()
+        || crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_CLOSURE_REFUSAL").is_some())
+    {
+        return out;
+    }
+    for r in super::wrapper_chains::rebound(&def.code, &body, vars, data) {
+        let (keeper, name) = (spelled(r.keeper), spelled(r.name));
+        out.push(refusal(
+            r.line,
+            format!(
+                "`{name}` cannot be given another closure here: `{keeper}`, from outside the loop, \
+                 keeps one made over the closure it holds. Give the new closure a name of its own \
+                 (`{name}2 = …`)"
+            ),
+        ));
+    }
+    out
 }
 
 /// The refusals of definition `d_nr`.
