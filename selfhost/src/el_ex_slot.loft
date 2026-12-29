@@ -277,7 +277,7 @@ pub fn record_item(e: el::El, vars: el_vars::Vars, raw: Ex, to: ir::TypeT, nth: 
   ex(x.code, el_types::base(x.tp))
 }
 
-fn slot_call_def(e: el::El, n: ir::Node) -> integer {
+pub fn slot_call_def(e: el::El, n: ir::Node) -> integer {
   match el_ir::unspan(n) {
     NdCall { def_nr: d, args } => if el::def(e, d).name == "OpGetField" && len(args) > 0 {
       match el_ir::unspan(args[0]!) {
