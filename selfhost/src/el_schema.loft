@@ -2827,7 +2827,7 @@ fn finish_enum(e: el::El, t: integer) {
 // sized by its variants.  Every type ends with one (size, align, positions), the layout both
 // backends read (`@FR-L-Total`); a `__tuple<…>` is one more struct here, a stored tuple packed
 // as a record (`@FR-L-Tuple`).
-fn finish_type(e: el::El, t: integer) {
+pub fn finish_type(e: el::El, t: integer) {
   if e.b.types[t].size != NO_TYPE {
     return;
   }

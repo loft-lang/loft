@@ -754,7 +754,7 @@ fn binding_rows(e: el::El, g: integer, hs: vector<integer>, bounds: vector<ir::T
 
 // `retarget_parametric_type_rows`, the template's variable table: the row of each variable built
 // over a type variable is asked, the template's own first and then the instance's, in variable
-// order.  Asking makes a `vector<…>` row, and a function value's `int<0,false>`.
+// order.  Asking makes a `vector<…>` row, and a function value's slot.
 fn variable_rows(e: el::El, vars: vector<ir::Variable>, hs: vector<integer>, bounds: vector<ir::TypeT>) {
   for v in vars {
     t = el_types::base(v.type_def[0] ?? ir::TyVoid);
@@ -775,7 +775,7 @@ fn variable_rows(e: el::El, vars: vector<ir::Variable>, hs: vector<integer>, bou
 // takes its row with the tuple's record.
 fn asked_row(e: el::El, t: ir::TypeT) {
   match t {
-    TyFunction { args: _ } => { _ = el_schema::int_store(e, 0, false); },
+    TyFunction { args: _ } => { _ = el_schema::function_row(e, t); },
     TyVector { inner } => if !(el_types::base(inner) is TyTuple) {
       c = el_schema::content_type(e, el_types::without_deps(inner));
       if c >= 0 && c != el::NO_TYPE {
@@ -794,6 +794,8 @@ fn tuples_laid_out(e: el::El, t: ir::TypeT) -> boolean {
       td >= 0 && el::def(e, td).known_type != el_schema::NO_TYPE
     },
     TyVector { inner } => tuples_laid_out(e, inner),
+    // (The record a call answers a tuple in is that tuple.)
+    TyReference { n } => !el_types::is_open_instance(e, n) || el::def(e, n).instance_of >= 0 || el::def(e, n).known_type != el_schema::NO_TYPE,
     _ => true
   }
 }
@@ -1171,8 +1173,14 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       if len(all_hs) > 0 && h != all_hs[0] && !tuples_laid_out(e, ut) {
         continue;
       }
+      rows_before = len(e.b.types);
       ur = el_schema::content_type(e, ut);
       uf = el_schema::content_type(e, el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, ut, left_hs, left_bounds)));
+      // (A record met here first is placed at once: the instance of a generic this body calls is
+      // filled next, and writes its members at their positions.)
+      for fk in rows_before..len(e.b.types) {
+        el_schema::finish_type(e, fk);
+      }
       if ur >= 0 && uf >= 0 && ur != el::NO_TYPE && uf != el::NO_TYPE && ur != uf && !wrap_rows.contains(ur) {
         wrap_rows += [ur, uf];
       }
