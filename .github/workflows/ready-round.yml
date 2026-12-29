@@ -150,20 +150,20 @@ jobs:
         id: debs
         with:
           path: /debs/*.deb
-          key: corpus-debs-${{ steps.packages.outputs.key }}
-          restore-keys: corpus-debs-
+          key: check-debs-${{ steps.packages.outputs.key }}
+          restore-keys: check-debs-
       - name: Install them
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
             -o Dir::Cache::archives=/debs -o APT::Keep-Downloaded-Packages=true $PACKAGES
           apt-get -q -o Dir::Cache::archives=/debs autoclean   # what a newer version replaced
           git config --global --add safe.directory '*'
-      # Kept here, not at the end of the job: a red corpus would keep nothing.
+      # Kept here, not at the end of the job: a red check would keep nothing.
       - uses: actions/cache/save@v4
         if: steps.debs.outputs.cache-hit != 'true'
         with:
           path: /debs/*.deb
-          key: corpus-debs-${{ steps.packages.outputs.key }}
+          key: check-debs-${{ steps.packages.outputs.key }}
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
