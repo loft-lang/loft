@@ -4,6 +4,8 @@
 // fields or two instances of one generic have no `==`, as two vectors of them have none.
 // @falsified-at: ba163d5d2 — each of these compiled: `P { x: 1 } == Q { x: 1 }` was always false, and with a
 //   `P?` on one side `==` answered whether both were there.
+//   CHANNEL: the expectation channel, on both backends.
+//   HOLDS: one type, its variants and a value against `null` keep their `==`.
 
 struct P { x: integer }
 struct Q { x: integer }

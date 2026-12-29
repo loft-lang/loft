@@ -1,10 +1,12 @@
-// `(Disp-Applicable)`, `(Disp-Select)` — of several definitions of a name, the one without parameters takes the
+// `@FR-Disp-Applicable`, `(Disp-Select)` — of several definitions of a name, the one without parameters takes the
 // call without arguments, in whatever order they are declared, and one whose parameters all have a default takes
 // it too (loft#3460).
 //
 // @falsified-at: 73fd3a8f4 — the Rust refused `f()` in the name of another member's key, and loft in loft took
 //   the first two definitions for one.
 //   CHANNEL: these tests, on both backends.
+//   WITNESS: the control does not compile the file.
+//   HOLDS: a call with arguments reaches the definition it reached before.
 fn f() -> text { "none" }
 fn f(a: integer) -> text { "one {a}" }
 fn f(a: integer, b: integer) -> text { "two {a} {b}" }

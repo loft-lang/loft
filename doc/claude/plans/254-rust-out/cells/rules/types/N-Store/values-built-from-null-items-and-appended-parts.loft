@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @F33 — values built item by item, held by both halves of the compiler (@PLN254).
+// `@FR-N-Store` — @F33 — values built item by item, held by both halves of the compiler (@PLN254).
 // @falsified-at: 1fb4513b5 — loft in loft refuses the file (`cannot change type from
 //   sorted<Item[k]>? to vector<Item>`, `coalesce-default-type-mismatch`); the Rust was right.
+//   CHANNEL: the assertions, on both backends.
+//   WITNESS: the control refuses the file.
+//   HOLDS: the loft written in Rust passes on both trees.
 struct Row { n: integer }
 struct Cells { rows: vector<integer?> }
 struct Names { rows: vector<text?> }

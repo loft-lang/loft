@@ -1047,7 +1047,7 @@ pub fn fn_return(self: State, ret: integer, value: integer, discard: integer) {
 }
 
 // A `par` worker's frame is recorded by where its code starts: which function that is, is asked only when
-// something is told of it.
+// something is told of it.  (Held by `3455-a-par-worker-traces-its-own-frames.loft`.)
 pub fn worker_at(start: integer) -> integer { -2 - start }
 
 // A frame entered whose arguments and return slot are on the stack already (a `par` worker's):

@@ -1,8 +1,9 @@
-// `(D-Json)` — what `json_parse` makes of a text: the kind of each value and the value itself, a whole number an
+// `@FR-D-Json` — what `json_parse` makes of a text: the kind of each value and the value itself, a whole number an
 // integer as long as one holds it, and a text that is no JSON the null with what is wrong and where.
 //
 // @falsified-by: with `number 0` for `integer 0` in the first line of `READS`, that line is told.
 //   CHANNEL: the assertions, on both backends.
+//   HOLDS: every other assertion of this file passes on both trees.
 struct Read { from: text, value: text }
 
 fn shown(v: JsonValue) -> text {

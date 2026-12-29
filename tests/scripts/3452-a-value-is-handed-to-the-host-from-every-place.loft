@@ -5,6 +5,7 @@
 // CHANNEL: the printed lines.
 // @falsified-at: ba163d5d2 — the two lines through a `&` parameter said `type=#65535 error=type 65535 not
 //   in descriptor`; loft in loft (259ada3a6) refused every list.
+//   HOLDS: the lines that go through no `&` parameter read the same on both trees of the Rust.
 
 struct K { n: integer }
 struct Holder { k: K, l: vector<K> }

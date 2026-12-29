@@ -1,10 +1,11 @@
-// `(N-Parse)` — `T.parse` reads what loft writes of a value: names without quotes, an enum by the
+// `@FR-N-Parse` — `T.parse` reads what loft writes of a value: names without quotes, an enum by the
 // bare name of its variant or by its enum's name before it, a record with the name of its type before it, a text
 // with its escapes.  What does not fit is told with the place and the path of its field, and the field keeps the
 // value it has without one.
 //
 // @falsified-by: with `Hourly` for `Weekly` below, no error is told.
 //   CHANNEL: the assertions, on both backends.
+//   HOLDS: every other assertion of this file passes on both trees.
 enum Category { Daily, Hourly }
 struct Data { n: integer, t: text, c: Category, amount: float }
 struct Loose { n: integer, c: Category? }

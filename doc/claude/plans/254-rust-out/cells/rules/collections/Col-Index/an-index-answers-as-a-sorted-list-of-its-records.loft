@@ -1,10 +1,11 @@
-// `(Col-Index)`, `(Col-Order)`, `(Col-Remove)` — an index is its records in the order of their keys: after
+// `@FR-Col-Index`, `(Col-Order)`, `(Col-Remove)` — an index is its records in the order of their keys: after
 // every record put in, replaced or taken out, a walk, a lookup, a range and the length answer as a plain list of
 // the same records does, for a number, a number downward, a float, a text with a long shared start, and a key of
 // two parts.
 //
 // @falsified-by: with `<=` for `<` in `place` below, the four tests that keep a list fail within 40 steps.
 //   CHANNEL: the assertions, on both backends.
+//   HOLDS: every other assertion of this file passes on both trees.
 struct Num { k: integer, v: integer }
 struct Real { k: float, v: integer }
 struct Word { k: text, v: integer }

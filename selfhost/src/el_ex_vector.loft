@@ -2985,7 +2985,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   x = el_ex_assign::expression(e, vars, n!);
   if op == "!" && !e.first_pass {
     eff = match x.tp { TyRefVar { inner: rvi } => rvi, _ => x.tp };
-    operand_nn = el_ex_null::not_null_field_name(e, n!, x.tp) != "" || match eff {
+    operand_nn = el_ex_null::not_null_field_name(e, n!, x) != "" || match eff {
       TyInteger { spec } => !el_ex_null::int_spec_reads_null(spec),
       _ => false
     };

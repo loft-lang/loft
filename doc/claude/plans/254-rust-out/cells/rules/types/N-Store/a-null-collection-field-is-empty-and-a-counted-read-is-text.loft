@@ -5,6 +5,9 @@
 // empty (`@FR-N-Store`), `f#read(n)` with no cast reads a text (@F40), a match whose every arm returns ends
 // a function that answers a text, and a loop walks what a call answers inside a branch.
 // @falsified-at: 259ada3a6 — loft in loft refused each of the four.
+//   CHANNEL: the assertions and the one warning, on both backends.
+//   WITNESS: the control refuses the file.
+//   HOLDS: the loft written in Rust passes on both trees.
 
 struct A { p: integer }
 struct Held { h: hash<A[p]>, n: integer }

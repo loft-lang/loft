@@ -268,6 +268,10 @@ fn known_shape(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagno
     diagnostics::add_at(d, diagnostics::DG_ERROR, "a `for` comprehension is a whole vector literal and takes no other elements beside it — build it on its own, `[for x in v {{ … }}]`, and add the others with `+=`", file, p.line[f] ?? 1, p.col[f] ?? 1);
     return true;
   }
+  if cur is Comma && prev is RBrace && after_comprehension(p, f) {
+    diagnostics::add_at(d, diagnostics::DG_ERROR, "a `for` comprehension is a whole vector literal and takes no other elements beside it — build it on its own, `[for x in v {{ … }}]`, and add the others with `+=`", file, p.line[f] ?? 1, p.col[f] ?? 1);
+    return true;
+  }
   if (cur is KwAnd || cur is AndAnd || cur is KwOr || cur is OrOr) && prev is RBrace {
     open = f - 2;
     #decreases open
@@ -436,6 +440,24 @@ fn in_bracket(p: syntax::Syntax, i: integer) -> boolean {
       depth += 1;
     } else if t is LBracket || t is LParen || t is LBrace {
       if depth == 0 { return t is LBracket; }
+      depth -= 1;
+    }
+    k -= 1;
+  }
+  false
+}
+
+// Does the list token `i` stands in begin with a `for`?
+fn after_comprehension(p: syntax::Syntax, i: integer) -> boolean {
+  depth = 0;
+  k = i - 1;
+  #decreases k
+  while k >= 0 {
+    t = p.src[k]!;
+    if t is RBracket || t is RParen || t is RBrace {
+      depth += 1;
+    } else if t is LBracket || t is LParen || t is LBrace {
+      if depth == 0 { return (t is LBracket) && (p.src[k + 1]! is KwFor); }
       depth -= 1;
     }
     k -= 1;

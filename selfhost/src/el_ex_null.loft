@@ -1581,7 +1581,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       return ex(x.code, b);
     }
     if !e.first_pass && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(x.tp is TyNever) {
-      never_null = not_null_field_name(e, pe!, x.tp);
+      never_null = not_null_field_name(e, pe!, x);
       if never_null != "" {
         el::warn_past(e, "redundant-default-fallback", at + 1, "Redundant `?` — '{never_null}' is 'not null', so the type default is never used");
       }
@@ -1709,7 +1709,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  nn_field = not_null_field_name(e, pe!, x.tp);
+  nn_field = not_null_field_name(e, pe!, x);
   // An `S?` slot is read as the `S?` it holds first (`handle_present`'s `read_through_tag`).
   // On pass 1 the field still has its declared `S?` type: `fill_all` tags it at the pass's end.
   rx = el_ex_slot::read_through_tag(e, vars, x);
@@ -2050,6 +2050,18 @@ pub fn node_start(e: el::El, n: integer) -> integer {
     SLambda { at } => at,
     SIf { at } => at,
     SMatch { at } => at,
+    SVarAttr { at } => at,
+    SRange { at, lo } => if lo == null { at } else { node_start(e, lo!) },
+    SIs { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SIterWrap { at } => at,
+    SRepeat { at } => at,
+    SComprehension { at } => at,
+    SSizeof { at } => at,
+    SIntrinsic { at } => at,
+    SVectorParse { at } => at,
+    SDollar { at } => at,
+    SWide { at } => at,
+    SDouble { at } => at,
     _ => 0
   }
 }
@@ -2240,8 +2252,9 @@ pub fn non_null_slot_reads_null(tp: ir::TypeT) -> boolean {
 }
 
 // Field name when `node` is a direct `.field` read whose non-nullable slot cannot read null.
-pub fn not_null_field_name(e: el::El, node: integer, tp: ir::TypeT) -> text {
-  if tp is TyOptional || el_types::is_pointer(tp) || el_ex_base::is_nullable_wrapper(e, tp) || non_null_slot_reads_null(tp) {
+pub fn not_null_field_name(e: el::El, node: integer, x: Ex) -> text {
+  tp = x.tp;
+  if tp is TyOptional || names_a_record(e, x.code) || el_types::is_pointer(tp) || el_ex_base::is_nullable_wrapper(e, tp) || non_null_slot_reads_null(tp) {
     return "";
   }
   match e.p.nodes[node] {
@@ -2304,5 +2317,14 @@ fn tuple_elem_default_node(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> ir::
     TyTuple { elems } => ir::NdTuple { items: [for m in elems { tuple_elem_default_node(e, vars, m) }] },
     TyReference { n: rd } => if rd > 0 && el::def(e, rd).def_type == el::DT_STRUCT { el_ex_object::object_fresh(e, vars, rd, [], ir::TyReference { n: rd, dep: [] }).code } else { ir::NdNull },
     _ => ir::NdNull
+  }
+}
+
+// Is `code` read from a `reference<T>` field?  It names a record or none (`@FR-H-RefSet`), which its type, the
+// record's own, does not tell any more once it is read.
+pub fn names_a_record(e: el::El, code: ir::Node) -> boolean {
+  !el_ex_base::reads_a_capture_whole(e, code) && match el_ir::unspan(code) {
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) == 2,
+    _ => false
   }
 }

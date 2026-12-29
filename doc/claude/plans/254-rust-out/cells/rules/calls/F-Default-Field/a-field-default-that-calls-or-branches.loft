@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @F33 — a field's default that calls, branches or builds, held by both halves of the
+// `@FR-F-Default-Field` — @F33 — a field's default that calls, branches or builds, held by both halves of the
 // compiler (@PLN254): left out of a literal, and left out of a parsed text.
 // @falsified-at: e983197e5 — loft in loft: `refused: a field default of this kind: TyEnum`; the
 //   Rust was right.
+//   CHANNEL: the assertions, on both backends.
+//   HOLDS: the loft written in Rust passes on both trees.
 struct W { x: integer, at: integer = 5 }
 struct Named { x: integer, t: text = "q" }
 enum Kind { Small { n: integer }, Plain }

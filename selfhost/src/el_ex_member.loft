@@ -5,6 +5,7 @@
 // `T.parse`) and calls — a call by name, its named arguments resolved into their slots and
 // defaults filled; a method call `x.name(args)` and the definition its receiver selects
 // (`find_fn`); and a call through a function reference.
+use el_binder_refusal;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -1320,7 +1321,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     gat = if g#index < len(args) { match e.p.nodes[args[g#index]!] { SArg { at: gsa, e: gse } => if gse != null { el_ex_null::node_start(e, gse!) } else { gsa }, _ => el_ex_null::node_start(e, args[g#index]!) } } else { e.at };
     el_diag::report_const_fnref_argument(e, vars, fnref_callee, g#index, gpt, gconst, g.code, gat);
     if el_types::base(gpt) is TyRefVar && !gconst {
-      _ = el_ex_assign::refuse_binder_link(e, vars, match el_ir::unspan(g.code) { NdVar { n: gv } => gv, _ => -1 }, "arg", -1, callee: fnref_callee);
+      _ = el_binder_refusal::refuse_binder_link(e, vars, match el_ir::unspan(g.code) { NdVar { n: gv } => gv, _ => -1 }, "arg", -1, callee: fnref_callee);
     }
   }
   // `@FR-F-ParamText` (`copy_store_text_args_to`): the function a value names may grow the

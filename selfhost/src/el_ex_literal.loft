@@ -1074,10 +1074,15 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // A comprehension item of a vector-of-vectors literal builds directly into its element.
       nested += [it];
       ncomp_inner = match el_types::base(nested_want) { TyVector { inner: nci } => nci, _ => ir::TyUnknown { n: 0 } };
+      ncomp_t = el_types::without_deps(el_types::base(nested_want));
       if e.first_pass && elm >= 0 {
-        _ = el_ex_loop::comprehension_into(e, vars, elm, it, declared: ncomp_inner, append: true);
+        // (An element nothing declares is what its comprehension makes, `tells_type`.)
+        ncomp_made = el_ex_loop::comprehension_into(e, vars, elm, it, declared: ncomp_inner, append: true, tells_type: true);
+        if el_types::is_unknown(ncomp_t) && ncomp_made.tp is TyVector { ncomp_t = el_types::without_deps(ncomp_made.tp); }
+      } else if el_types::is_unknown(ncomp_t) {
+        ncomp_t = el_ex_generic::literal_item_type(e, vars, it);
       }
-      xs += [ex(ir::NdNull, el_types::without_deps(el_types::base(nested_want)))];
+      xs += [ex(ir::NdNull, ncomp_t)];
     } else if el_ex_place::vec_lit_len(e, it) > 0 || (e.p.nodes[it] is SVecLit && (el_types::base(nested_want) is TyVector || len([for oi in items if el_ex_place::vec_lit_len(e, oi) > 0 { oi }]) > 0)) {
       // A nested vector literal is built into its element (`parse_item` with `elm`) — an empty
       // one too (`[[1], []]`): its element made and zeroed, nothing appended.

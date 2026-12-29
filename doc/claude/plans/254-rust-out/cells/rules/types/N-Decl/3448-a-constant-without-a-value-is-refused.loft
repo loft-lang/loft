@@ -2,6 +2,8 @@
 //
 // @falsified-at: b026b4078 — the Rust compiled it, and it read as nothing.
 //   CHANNEL: the expectation channel, on both backends.
+//   WITNESS: the control says nothing and exits 0.
+//   HOLDS: each refusal stands at its own place, and no other line is told.
 // @EXPECT_ERROR: Expected a value after `=`
 const NOTHING = ;
 

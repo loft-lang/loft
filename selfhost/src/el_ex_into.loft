@@ -294,7 +294,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
     } else if li < 0 && el_ex_object::unbound_literal_note(e, d) != "" {
-      if !e.first_pass {
+      if !e.first_pass && !e.lit_told {
         el::diag_error(e, lat, el_ex_object::unbound_literal_note(e, d));
       }
       return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
@@ -4335,7 +4335,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
     if li >= 0 {
       d = li;
     } else if el_ex_object::unbound_literal_note(e, d) != "" {
-      if !e.first_pass {
+      if !e.first_pass && !e.lit_told {
         el::diag_error(e, -1, el_ex_object::unbound_literal_note(e, d));
       }
       return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });

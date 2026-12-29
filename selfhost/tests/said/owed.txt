@@ -633,7 +633,8 @@ struct H { id: integer } operator drop(self: H) { print("D{self.id}"); } fn vgro
 
 fn main() { _ = test(); }
 --- run 0
-D7D2=== b_ref_reshape_rekey_a_coordinate_axis_through_amp_link_is_error
+D7D2
+=== b_ref_reshape_rekey_a_coordinate_axis_through_amp_link_is_error
 struct Pt { x: integer, y: integer, v: integer } fn test() { s: spatial<Pt[x, y]> = [Pt { x: 1, y: 2, v: 7 }]; c = &s[1, 2]; c.x = 9; print("{len(s)}\n"); }
 --- check 3
 Error: cannot write the key field `x` through `c` — `x` is one of `s`'s keys, and changing it would leave the element reachable by no key, so the write cannot reach `s`. Re-insert with `s[key] = value`, or bind without `&` to work on a copy at b_ref_reshape_rekey_a_coordinate_axis_through_amp_link_is_error.loft:1:133

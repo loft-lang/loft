@@ -1,9 +1,10 @@
-// `(Op-Eq)` — two values are equal by what they hold: each field of a record, of every type; each element of a
+// `@FR-Op-Eq` — two values are equal by what they hold: each field of a record, of every type; each element of a
 // vector in its order, one in another record too; the variant of an enum and then its fields; and a keyed
 // collection by its records, whatever the order they were put in.
 //
 // @falsified-by: with `c: 3` for `c: 2` in the second of `keyed`, all four collections differ.
 //   CHANNEL: the assertions, on both backends.
+//   HOLDS: every other assertion of this file passes on both trees.
 struct Plain { i: integer, u: u8, f: float, g: single, b: boolean, c: character, t: text }
 fn plain() -> Plain { Plain { i: 1, u: 2, f: 1.5, g: 0.25f, b: true, c: 'k', t: "x" } }
 

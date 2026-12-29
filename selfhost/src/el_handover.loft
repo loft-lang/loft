@@ -6,6 +6,8 @@
 // (@F103, @PLN105).  Each lowers to its operator with the store row of the value's type.  The host reads the bytes of
 // a record or a collection where they lie, so a number, a text or an absent value has nothing to hand over
 // (loft#3452).
+// Held by `3452-a-value-handed-to-the-host-is-a-record-or-a-collection.loft` and by
+// `3452-a-value-is-handed-to-the-host-from-every-place.loft`.
 // Part of the parser (`@I58`).
 use ir;
 use el;

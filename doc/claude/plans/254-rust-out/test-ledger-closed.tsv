@@ -1845,21 +1845,21 @@ parallel_rebase.rs	adopt_worker_excess_no_excess_returns_empty_map	leaves: The c
 parallel_rebase.rs	adopt_worker_excess_single_excess_store	leaves: The copying of a worker's stores in the Rust interpreter, by maps of its own; the rows a worker answers are held by loft-suite/rules/concurrency (C-Adopt, C-Det) on both backends.
 parallel_rebase.rs	adopt_worker_excess_multi_store	leaves: The copying of a worker's stores in the Rust interpreter, by maps of its own; the rows a worker answers are held by loft-suite/rules/concurrency (C-Adopt, C-Det) on both backends.
 parallel_rebase.rs	walk_record_visited_breaks_cycle	leaves: The copying of a worker's stores in the Rust interpreter, by maps of its own; the rows a worker answers are held by loft-suite/rules/concurrency (C-Adopt, C-Det) on both backends.
-btree.rs	small_domains_validated_after_every_operation	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
-btree.rs	growing_to_thousands_with_splits_and_merges	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
-btree.rs	a_hundred_thousand_records	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
-btree.rs	sequential_inserts_both_ways	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
-btree.rs	hand_computed_integer_index	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
-btree.rs	a_walk_by_record_survives_changes_around_it	closed: tests/scripts/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	small_domains_validated_after_every_operation	closed: loft-suite rules/collections/Col-Index/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	growing_to_thousands_with_splits_and_merges	closed: loft-suite rules/collections/Col-Index/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	a_hundred_thousand_records	closed: loft-suite rules/collections/Col-Index/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	sequential_inserts_both_ways	closed: loft-suite rules/collections/Col-Index/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	hand_computed_integer_index	closed: loft-suite rules/collections/Col-Index/an-index-answers-as-a-sorted-list-of-its-records.loft
+btree.rs	a_walk_by_record_survives_changes_around_it	closed: loft-suite rules/collections/Col-Index/an-index-answers-as-a-sorted-list-of-its-records.loft
 data_structures.rs	record	closed: tests/scripts/pln114-layout-widths.loft
-data_structures.rs	p54u_leaf_mismatch_reports_field_position	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+data_structures.rs	p54u_leaf_mismatch_reports_field_position	closed: loft-suite rules/types/N-Parse/a-value-is-read-in-the-form-loft-writes-it.loft
 data_structures.rs	hash_growth_frees_the_table_it_replaces	closed: src/c/tests/tables.c::a_hash_that_grew_gives_back_the_table_it_left
-own_format_alignment.rs	db_baseline_unquoted_keys_bare_enum	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
-own_format_alignment.rs	db_text_escapes	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
-own_format_alignment.rs	db_float_whole_number	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
-own_format_alignment.rs	db_struct_type_tag	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
-own_format_alignment.rs	db_unknown_enum_degrades_to_null	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
-own_format_alignment.rs	db_qualified_enum	closed: tests/scripts/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_baseline_unquoted_keys_bare_enum	closed: loft-suite rules/types/N-Parse/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_text_escapes	closed: loft-suite rules/types/N-Parse/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_float_whole_number	closed: loft-suite rules/types/N-Parse/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_struct_type_tag	closed: loft-suite rules/types/N-Parse/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_unknown_enum_degrades_to_null	closed: loft-suite rules/types/N-Parse/a-value-is-read-in-the-form-loft-writes-it.loft
+own_format_alignment.rs	db_qualified_enum	closed: loft-suite rules/types/N-Parse/a-value-is-read-in-the-form-loft-writes-it.loft
 own_format_alignment.rs	show_loft_round_trips_struct	leaves: `show_loft` has one reader, the prompt of the Rust, which writes a value back as source; the port keeps the session itself (selfhost/tests/repl_test.loft)
 doc_hygiene.rs	installer_and_self_update_agree_on_the_published_triples	closed: selfhost/tests/repository_test.loft::test_a_release_is_installed_and_rebuilt_for_every_machine_it_is_made_for
 doc_hygiene.rs	repro_matrix_covers_every_published_triple	closed: selfhost/tests/repository_test.loft::test_a_release_is_installed_and_rebuilt_for_every_machine_it_is_made_for
@@ -1886,11 +1886,11 @@ wrap.rs	p369_silent_runtime_fault_fails_harness	closed: selfhost/tests/test_repo
 heap_free_discipline.rs	lifo_order_is_not_a_fault	closed: src/c/tests/store.c::an_older_store_is_freed_before_a_newer_one
 store_exhaustion.rs	slot_exhaustion_is_loud	closed: src/c/tests/store.c::a_full_table_of_stores_stops_the_run
 store_exhaustion.rs	exhaustion_without_reuse_names_the_mode	closed: src/c/tests/strict.c::a_table_the_check_filled_says_so
-store_content_eq.rs	eq_content_scalars_and_text	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
-store_content_eq.rs	eq_content_nested_struct_and_vectors	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
-store_content_eq.rs	eq_content_keyed_collections_compare_by_content_not_insertion	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
-store_content_eq.rs	eq_content_enum_compares_variant_then_fields	closed: tests/scripts/two-values-are-equal-by-what-they-hold.loft
-leak.rs	dclo2_stored_short_lambda_map_no_crash	closed: tests/scripts/a-short-lambda-stored-first-is-refused-where-its-type-is-asked.loft
+store_content_eq.rs	eq_content_scalars_and_text	closed: loft-suite rules/operators/Op-Eq/two-values-are-equal-by-what-they-hold.loft
+store_content_eq.rs	eq_content_nested_struct_and_vectors	closed: loft-suite rules/operators/Op-Eq/two-values-are-equal-by-what-they-hold.loft
+store_content_eq.rs	eq_content_keyed_collections_compare_by_content_not_insertion	closed: loft-suite rules/operators/Op-Eq/two-values-are-equal-by-what-they-hold.loft
+store_content_eq.rs	eq_content_enum_compares_variant_then_fields	closed: loft-suite rules/operators/Op-Eq/two-values-are-equal-by-what-they-hold.loft
+leak.rs	dclo2_stored_short_lambda_map_no_crash	closed: loft-suite rules/closures/L-Fn/a-short-lambda-stored-first-is-refused-where-its-type-is-asked.loft
 parser_statement.rs	trailing_operator_needs_more	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
 parser_statement.rs	unterminated_string_needs_more	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
 parser_statement.rs	line_comment_does_not_confuse_brackets	closed: selfhost/tests/script_test.loft::test_a_character_a_backtick_text_and_a_comment_are_passed_whole
@@ -1925,7 +1925,7 @@ native.rs	pool_tests_declare_their_lanes_to_nextest	leaves: the settings of the 
 par_contexts.rs	no_state_is_a_thread_local	closed: scripts/source_rules.py (thread storage)
 threading.rs	purity_annotations_parsed_from_stdlib	leaves: a field of the Rust parser, read back
 plan25_e2_layout.rs	nullable_some_carries_a_dense_row_payload	leaves: a switch of the Rust for a layout that was tried (`LOFT_E2_SYNTH`)
-json_corpus.rs	corpus_matches_golden	closed: tests/scripts/what-json-parse-reads-is-the-value-and-its-kind.loft (the six in loft's own form: a-value-is-read-in-the-form-loft-writes-it.loft)
+json_corpus.rs	corpus_matches_golden	closed: loft-suite rules/types/D-Json/what-json-parse-reads-is-the-value-and-its-kind.loft (the six in loft's own form: a-value-is-read-in-the-form-loft-writes-it.loft)
 parse_str.rs	parse_str_survives_a_use_clause	leaves: a door of the Rust parser that only its tests use
 doc_hygiene.rs	no_tracked_file_carries_conflict_markers	closed: selfhost/tests/documents_test.loft::test_no_file_holds_what_a_merge_left_or_a_byte_grep_stops_at
 doc_hygiene.rs	no_source_file_is_invisible_to_grep	closed: selfhost/tests/documents_test.loft::test_no_file_holds_what_a_merge_left_or_a_byte_grep_stops_at
@@ -1976,3 +1976,6 @@ doc_hygiene.rs	quality_spellings_table_matches_the_audit	leaves: the audit count
 doc_hygiene.rs	json_stdlib_has_no_stale_stub_language	leaves: phrases of a step that was taken in one sweep, looked for in the comments of `src/native.rs`
 extraction_hygiene.rs	forbidden_library_deps_absent_from_main_cargo	leaves: the crates in Cargo.toml
 extraction_hygiene.rs	library_modules_keep_their_layers	leaves: the layers of the Rust crate
+expressions.rs	delete_on_locked_store_panics	closed: src/c/tests/replay.c (a_locked_store_refuses_a_delete)
+expressions.rs	claim_on_locked_store_panics	leaves: The Rust type `Store` guards each claim by itself; in C an operation that writes is refused where it begins, before anything is claimed (`LOFT_WRITE_REFUSED`), and that is held by loft-suite/rules/heap/H-WriteLocked and selfhost/tests/exposed_write_test.loft
+store_exhaustion.rs	exhaustion_in_a_par_worker_names_the_loop	leaves: The count of store numbers that the workers of the Rust share does not exist in C, where each worker has a table of its own; a table that is full is told by src/c/tests/store.c (never_freed) and src/c/tests/strict.c (each_freed_after_the_next)

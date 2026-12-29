@@ -177,7 +177,7 @@ fn settled_element(e: el::El, vars: el_vars::Vars, node: integer, want: ir::Type
 
 // The type a literal's item reads as.  An item whose syntax does not name it is read on a copy of
 // the variables, which is dropped with whatever the read reported: the build reads it again.
-fn literal_item_type(e: el::El, vars: el_vars::Vars, it: integer) -> ir::TypeT {
+pub fn literal_item_type(e: el::El, vars: el_vars::Vars, it: integer) -> ir::TypeT {
   if e.p.nodes[it] is SInt {
     return ir::TyInteger { spec: i32_spec() };
   }

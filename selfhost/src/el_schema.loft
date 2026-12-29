@@ -1287,7 +1287,7 @@ fn value_cycles(e: el::El, start_def: integer) -> boolean {
         continue;
       }
       noun = if dt == el::DT_ENUM { "Enum" } else { "Struct" };
-      el::diag_error(e, -1, "{noun} '{dname}' contains itself (directly or indirectly) — use reference<{dname}> to break the cycle");
+      el::error_of_def(e, d, "{noun} '{dname}' contains itself (directly or indirectly) — use reference<{dname}> to break the cycle");
     }
   }
   found
@@ -1320,7 +1320,7 @@ fn recursive_structs(e: el::El, start_def: integer) -> boolean {
       found = true;
       tn = e.b.data.definitions[target]!.name;
       an = e.b.data.definitions[d]!.attributes[ai]!.name;
-      el::diag_error(e, -1, "`{dname}.{an}: {tn}` makes every {dname} contain another {dname} — make it `{tn}?`");
+      el::error_of_def(e, d, "`{dname}.{an}: {tn}` makes every {dname} contain another {dname} — make it `{tn}?`");
     }
   }
   found

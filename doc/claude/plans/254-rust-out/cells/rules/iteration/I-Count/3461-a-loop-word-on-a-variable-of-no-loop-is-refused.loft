@@ -1,9 +1,10 @@
-// `(I-Count)` — `x#count` is the number of passes of the loop of `x`: on a variable no loop binds it is refused,
+// `@FR-I-Count` — `x#count` is the number of passes of the loop of `x`: on a variable no loop binds it is refused,
 // inside the loop of another variable as well (loft#3461).
 //
 // @falsified-at: 73fd3a8f4 — the Rust answered the passes of the loop over `y`, and stopped with a panic outside
 //   a loop.
 //   CHANNEL: the expectation channel, on both backends.
+//   HOLDS: each refusal stands at its own place, and no other line is told.
 // @EXPECT_ERROR: `x#count` is only available on an active `for` loop variable
 // @EXPECT_ERROR: `x#first` is only available on an active `for` loop variable
 // @EXPECT_ERROR: `z#count` is only available on an active `for` loop variable

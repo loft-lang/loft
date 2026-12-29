@@ -148,8 +148,8 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   vars.lit_hint_node = -1;
   ordering_of_a_nullable(e, at, op, a.tp, b.tp);
   if !e.first_pass && (op == "==" || op == "!=") {
-    nn_lhs = if (b.tp is TyNull) && !(a.tp is TyOptional) { el_ex_null::not_null_field_name(e, l, a.tp) } else { "" };
-    nn_rhs = if (a.tp is TyNull) && !(b.tp is TyOptional) { el_ex_null::not_null_field_name(e, r, b.tp) } else { "" };
+    nn_lhs = if (b.tp is TyNull) && !(a.tp is TyOptional) { el_ex_null::not_null_field_name(e, l, a) } else { "" };
+    nn_rhs = if (a.tp is TyNull) && !(b.tp is TyOptional) { el_ex_null::not_null_field_name(e, r, b) } else { "" };
     nn_name = if nn_lhs != "" { nn_lhs } else { nn_rhs };
     if nn_name != "" {
       always = if op == "==" { "false" } else { "true" };
@@ -528,7 +528,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     el::diag_warn(e, "coalesce-of-a-test", e.p.nodes[r].at, "the left side of this `??` is a whole test — a comparison, `&&` or `||` — which is never null, so its default never runs; `??` binds looser than all three, so parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`");
   } else if !e.first_pass && !(e.p.nodes[l] is SAs) && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyFunction) && !(el_types::base(x.tp) is TyTuple) {
     // loft#2302: only this `??`'s own left operand, a not-null field read, makes the coalesce redundant.
-    nn_fld = el_ex_null::not_null_field_name(e, l, x.tp);
+    nn_fld = el_ex_null::not_null_field_name(e, l, x);
     there = if nn_fld != "" { "" } else { always_there(e, l, x.code) };
     if nn_fld != "" || there != "" {
       warned_diag = len(e.diags.entries);

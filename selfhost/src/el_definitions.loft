@@ -2124,7 +2124,7 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
         if (name == "loft" || name == "builtin") && !e.default {
           if name == "builtin" {
             if !e.first_pass {
-              el::error_past(e, at + 2, "#builtin marks a standard-library declaration the compiler lowers itself; a program's function is its own body");
+              el::diag_error(e, at, "#builtin marks a standard-library declaration the compiler lowers itself; a program's function is its own body");
             }
             continue;
           }

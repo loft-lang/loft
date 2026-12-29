@@ -717,6 +717,8 @@ pub struct El {
   // The type variable the last generic literal's fields left unbound (`literal_instance`), or
   // -1: the variable its "cannot tell what T is" error names.
   pub lit_unbound: integer,
+  // A field's value has a mistake of its own, which was told in place of that.
+  pub lit_told: boolean = false,
   // Why `literal_instance` refused a generic literal in other words than "no field names it": a field
   // that binds the variable to a second type, or a short lambda that waits for the field's type.
   pub lit_why: text,
@@ -1514,6 +1516,12 @@ pub fn mistake(el: El, at: integer, msg: text) { if !el.first_pass { diag_error(
 
 pub fn diag_error_pos(el: El, file: text, line: integer, pos: integer, msg: text) {
   diagnostics::add_at_coded(el.diags, diagnostics::DG_ERROR, "", msg, file, line, pos);
+}
+
+// A mistake in definition `d` as a whole, told where it is declared.
+pub fn error_of_def(el: El, d: integer, msg: text) {
+  at = def(el, d).position;
+  diag_error_pos(el, at.file, at.line, at.pos, msg);
 }
 
 // @FR-F-Mark (@C199) — the reason a deviation marker carries is its point,

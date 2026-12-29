@@ -6,6 +6,8 @@
 // for the word that was missing, and stored null (loft#3438).
 // @falsified-at: ba163d5d2 — `--interpret`: all four tests fail (`{x:1,w:null}` in the first, and
 //   `handed(3) != null` is false in the last); `--native` was right.
+//   CHANNEL: the assertions, on the interpreter.
+//   HOLDS: `--native` passes on both trees, and so does a run with LOFT_NO_IR_VALUE_RECORD=1.
 // @ARMED: default
 // @ARMED: LOFT_NO_IR_VALUE_RECORD=1
 struct W { x: integer, at: integer = 5 }

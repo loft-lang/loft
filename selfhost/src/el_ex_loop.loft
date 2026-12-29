@@ -1763,7 +1763,7 @@ fn nested_constant_range(e: el::El, vars: el_vars::Vars, v: integer, source: int
 }
 
 #long "inherited"
-pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT = ir::TyUnknown { n: 0 }, as_value: boolean = false, append: boolean = false, field_deps: vector<integer>? = null) -> Ex {
+pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT = ir::TyUnknown { n: 0 }, as_value: boolean = false, append: boolean = false, tells_type: boolean = false, field_deps: vector<integer>? = null) -> Ex {
   binds: vector<text> = [];
   source = 0;
   filter: integer? = null;
@@ -2361,7 +2361,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   rows = if v >= 0 && made_tup { el_ex_base::tuple_vector_rows(e, in_t, n, vars.annotated.contains(v)) } else if v >= 0 { vector_rows(e, in_t, n, false) } else { field_rows(dest) };
   if e.first_pass {
-    return ex(ir::NdNull, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
+    return ex(ir::NdNull, if v >= 0 && (as_value || tells_type) { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }
   if v >= 0 && !made_tup {
     el_ex_literal::vector_of(e, in_t);

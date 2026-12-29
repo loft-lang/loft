@@ -5,6 +5,7 @@
 // a closure stored in a field, a keyed field's remove — and destructuring assignment.  Member
 // access and calls are `el_ex_member`, argument hints and generic instances `el_ex_generic`,
 // statements and the collection builtins `el_ex_store`.
+use el_binder_refusal;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -714,6 +715,7 @@ pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fi
 #long "inherited"
 pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: vector<integer>, expected: ir::TypeT = ir::TyUnknown { n: 0 }, base: integer? = null) -> integer {
   e.lit_unbound = -1;
+  e.lit_told = false;
   e.lit_why = "";
   if d_in < 0 {
     return -1;
@@ -776,6 +778,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   waiting = "";
   bound_by: vector<text> = [];
   conflicted = false;
+  told: vector<diagnostics::DiagEntry> = [];
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
@@ -783,8 +786,12 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
         if a >= 0 && fe != null {
           prev_skip = e.discovery_skipped_lambda;
           e.discovery_skipped_lambda = false;
+          before = len(e.diags.entries);
           value = el_ex_assign::expression(e, probe_vars, fe!);
           vt = value.tp;
+          if !e.first_pass && (vt is TyNever || el_types::is_unknown(vt)) {
+            told += [for de in e.diags.entries if de#index >= before && de.level >= diagnostics::DG_ERROR { de }];
+          }
           skipped_lam = e.discovery_skipped_lambda;
           e.discovery_skipped_lambda = prev_skip;
           // (An untyped `[]` names no type and contradicts none.)
@@ -853,13 +860,16 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
     return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, from_base, el::def(e, d).name) } else { from_base };
   }
   args: vector<ir::TypeT> = [];
+  in_generic = e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC;
   for v in el::def(e, template).type_params {
     bound: ir::TypeT? = null;
     for b in got {
       if bound == null {
         for bv in b.vars {
           t = b.types[bv#index] ?? ir::TyUnknown { n: 0 };
-          if bv == v && bound == null && !el_types::is_unknown(t) && !(t is TyNull) && !(t is TyVoid) && !(t is TyNever) {
+          // (An empty `[]` of the field's own type says `T` of `T`.)
+          itself = !in_generic && el_types::type_mentions(e, t, v);
+          if bv == v && bound == null && !itself && !el_types::is_unknown(t) && !(t is TyNull) && !(t is TyVoid) && !(t is TyNever) {
             bound = t;
           }
         }
@@ -868,6 +878,8 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
     if bound == null {
       // (Also where a value does not fit its field: `items: 3` names no `T` for a `vector<T>`.)
       e.lit_unbound = v;
+      e.lit_told = len(told) > 0;
+      for de in told { diagnostics::add_at_coded(e.diags, de.level, de.code, de.message, de.file, de.line, de.col); }
       if !conflicted && waiting != "" && e.lit_why == "" {
         tn = literal_type_name(e, d);
         e.lit_why = "`{el::def(e, d).name} {{ … }}` cannot tell what {el_dispatch::type_var_spelling(el::def(e, v).name)} is — the `|…|` lambda in `{waiting}` takes its types from the field; spell it `fn(…) -> <type> {{ … }}`, or give the binding its type, `x: {tn}<integer> = {el::def(e, d).name} {{ … }}`";
@@ -1081,7 +1093,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     } else if e.first_pass && d >= 0 && (el::def(e, d).def_type == el::DT_TYPE_TEMPLATE || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE)) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     } else if li < 0 && unbound_literal_note(e, d) != "" {
-      if !e.first_pass {
+      if !e.first_pass && !e.lit_told {
         // At the literal's name, as Rust reports it.
         el::diag_error(e, vis_at, unbound_literal_note(e, d));
       }
@@ -2118,7 +2130,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       pre_vars += [binding_var(e, vars, pnm)];
       // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
       if pnm != "_" {
-        el_ex_assign::refuse_binder_assign(e, vars, e.at, pl);
+        el_binder_refusal::refuse_binder_assign(e, vars, e.at, pl);
         el_vp_census::member_assignment(e, vars, e.at, pl);
       }
     }

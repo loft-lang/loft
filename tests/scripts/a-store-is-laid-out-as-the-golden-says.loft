@@ -8,6 +8,8 @@
 // which rule its entries are placed: by one this build reads, an older store is loaded as it is; by another
 // it is refused.
 // @falsified-by: a golden with one offset changed names that line; `placement=4` for `placement=9` below.
+//   CHANNEL: the assertions, on both backends.
+//   HOLDS: every other line of the golden.
 
 struct Scalars { b: boolean, c: character, s: single, f: float, i: integer, t: text }
 struct Narrow { a: i32, b: u8, c: u16 }

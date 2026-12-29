@@ -200,6 +200,7 @@ fn read_form(l: Layout, k: Kind, s: text) {
     }
     inner = rest[1..close + 1];
     args = rest[close + 2..size(rest)];
+    // (Held by `a-store-is-laid-out-as-the-golden-says.loft`.)
     k.placement = between("{args})", ",placement=", ")") ?? "";
     k.placement = k.placement[0..k.placement.find(",") ?? size(k.placement)];
     if k.form == "trie" {

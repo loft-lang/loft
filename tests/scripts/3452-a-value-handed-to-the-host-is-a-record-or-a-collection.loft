@@ -6,6 +6,8 @@
 // is judged for each type it is used with.
 // @falsified-at: ba163d5d2 — `deliver(1, 1.5)` answers `deliver tag=4294967295 type=float
 //   bytes=e8030000ffff0000`, and through `k: &K` `type=#65535 error=type 65535 not in descriptor`.
+//   CHANNEL: the expectation channel, on both backends.
+//   HOLDS: each refusal stands at its own place, and no other line is told.
 
 struct K { n: integer }
 enum Plain { Red, Green }
