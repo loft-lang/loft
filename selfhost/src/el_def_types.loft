@@ -177,6 +177,11 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
     x = el_ex_base::Ex { code: nx!, tp: declared! };
   }
   if declared != null && !el_types::is_equal(e, el_types::base(x.tp), el_types::base(declared!)) {
+    // (A text takes what formats into it elsewhere; a declared constant is the value itself.)
+    if !e.first_pass && el_types::base(declared!) is TyText && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) {
+      el::diag_error(e, -1, "constant '{el::def(e, d).name}' is declared {el_dispatch::source_type_name(e, declared!)} but its value is {el_dispatch::source_type_name(e, x.tp)} — write the value at the declared type, or change the declaration");
+      return;
+    }
     cx = el_convert::convert(e, vars, x.code, x.tp, declared!, false);
     if cx == null {
       // `constant_into_declared` (`@FR-N-Decl`): the program's error, on the second pass.
@@ -648,6 +653,11 @@ fn header_end(e: el::El, nt: integer) -> integer {
 // reference to its record (`TyEnum { is_ref }`), and its own definition a record whose first
 // field, `enum`, holds the ordinal; its fields follow as a struct's do.  Once every variant is
 // read, a reference enum's variants and attributes all take the enum's type.
+fn attribute_named(e: el::El, d: integer, name: text) -> boolean {
+  for a in el::def(e, d).attributes { if a.name == name { return true; } }
+  false
+}
+
 fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
   // `@FR-F-Order` (`Parser::parse_enum_values`): an enum's variants are its first attributes,
   // so a method the header sweep registered on it (or on a variant's stub) above its
@@ -660,6 +670,7 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
     e.b.data.definitions[d].attributes = [];
   }
   nr = 0;
+  seen: vector<text> = [];
   for vn in variants {
     // `@FR-L-Enum`: a plain enum is one byte with 0 and 255 reserved, so the 255th variant is
     // the program's error, reported at it; the variants from it on are not declared.
@@ -672,6 +683,12 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
     }
     match e.p.nodes[vn] {
       SVariant { at, name, fields } => {
+        // `@FR-L-Enum`: a variant's name stands for one variant of its enum (loft#3447).
+        if attribute_named(e, d, name) {
+          if e.first_pass { el::diag_error(e, at, "Duplicate variant `{name}` in enum `{el::def(e, d).name}`"); }
+          if e.first_pass || seen.contains(name) { continue; }
+        }
+        seen += [name];
         v = -1;
         if e.first_pass {
           // A stub a construction above the enum left for the name (`B { v: n }`, loft#1046) is

@@ -796,7 +796,7 @@ pub fn file_attr(e: el::El, vars: el_vars::Vars, fv: integer, attr: text) -> Ex 
     }
     return call_op(e, vars, "!=", [fmt, el::def(e, fmt_d).attributes[a]!.value[0]], [et, et]);
   }
-  el::refuse(e, "a variable attribute: #{attr}");
+  el::mistake(e, e.at, "Unknown # operation on File");
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
 }
 
@@ -814,7 +814,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
   }
   v0 = stored(e, vars, x, et);
   if v0 == null {
-    refuse_known(e, x.tp, "a file attribute set to a value of this type: {type_kind(x.tp)}");
+    if !el_types::is_unknown(x.tp) { el::mistake(e, rhs, "Cannot assign {el_convert::source_type_name(e, x.tp)} to a field of type {el_convert::source_type_name(e, et)}"); }
     return ex(ir::NdNull, ir::TyVoid);
   }
   v = v0!;
@@ -982,8 +982,9 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
     n_code = el_ex_assign::expression(e, vars, arg!).code;
     refuse_read_size(e, vars, fv, at, after_tp, written, rt, bytes, n_code);
   } else if rt is TyText {
+    // (Its row holds a number, no size: loft#3450.)
     if !e.first_pass {
-      el::refuse(e, "a file read of a text without its size");
+      el::diag_error(e, at, "f#read without (size) requires a fixed-width 'as <type>' cast (i32, u8, u16, integer, single, float, ...)");
     }
     return ex(ir::NdNull, rt);
   } else {
@@ -1048,6 +1049,10 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       if xt is TyInteger || xt is TyFloat || xt is TySingle {
         return file_read_as(e, vars, fv, arg, xt);
       }
+    }
+    if attr == "read" && arg == null && tp == null {
+      el::mistake(e, at, "f#read without (size) requires a fixed-width 'as <type>' cast (i32, u8, u16, integer, single, float, ...)");
+      return ex(ir::NdNull, ir::TyText { dep: [] });
     }
     if arg == null && tp == null {
       return file_attr(e, vars, fv, attr);

@@ -3245,6 +3245,26 @@ fn set_named_arg_hint(e: el::El, set_nr: integer, pos_base: integer, args: vecto
   chosen
 }
 
+// The faults a call's argument list has on its own, whatever it calls (`@FR-F-Named`): a positional
+// argument behind a named one, and a name given twice.
+fn misplaced_args(e: el::El, args: vector<integer>) {
+  if e.first_pass { return; }
+  given: vector<text> = [];
+  for a in args {
+    match e.p.nodes[a] {
+      SArg { at, name } => {
+        if name == "" {
+          if len(given) > 0 { el::diag_error(e, at, "Positional argument after named argument"); }
+        } else {
+          if given.contains(name) { el::diag_error(e, at, "Duplicate named argument '{name}'"); }
+          given += [name];
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
 // Says what is wrong with the argument `an` of `d`, the one function the call can mean: no parameter has that
 // name, or the call has given it already (`count` arguments so far).  False where that is not the fault.
 fn named_wrongly(e: el::El, d: integer, alone: boolean, an: text, np: integer, count: integer, at: integer) -> boolean {
@@ -3308,6 +3328,7 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
 }
 
 pub fn reorder_named_args(e: el::El, d: integer, pos_base: integer, args: vector<integer>) -> vector<integer> {
+  misplaced_args(e, args);
   if d < 0 || len(args) <= 1 {
     return args;
   }

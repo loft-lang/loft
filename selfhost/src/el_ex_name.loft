@@ -626,6 +626,10 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
     }
   }
   if en < 0 || (captures && (sd < 0 || len(first_caps) == 0)) {
+    if en < 0 && !el_types::is_unknown(stp) {
+      el::mistake(e, e.at, "'is' requires an enum type, got {el_convert::source_type_name(e, stp)}");
+      return ex(ir::NdNull, ir::TyBoolean);
+    }
     refuse_known(e, stp, "an `is` on this subject, or with captures: {type_kind(stp)}");
     return ex(ir::NdNull, ir::TyBoolean);
   }
@@ -1520,7 +1524,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         el::diag_error(e, e.at, "unknown variant {el::def(e, qen).name}::{member}{if near != "" { " — did you mean '{near}'?" } else { "" }}");
         return ex(ir::NdNull, el::def(e, qen).returned[0] ?? ir::TyNever);
       }
-      el::refuse(e, "a qualified name");
+      if !e.first_pass { el::refuse(e, "a qualified name"); }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     return global_name(e, vars, el::get_source(e, name), member, qual_lib: name);
@@ -1859,7 +1863,7 @@ pub fn reflect_call_evaluated(e: el::El, name: text, list: vector<ir::Node>, typ
     };
     path_form = path_stride != 0;
     if !path_form && !(el_types::peel_link(types[1]!) is TyInteger) {
-      el::refuse(e, "`field_value` position that is neither an integer nor an integer vector");
+      el::mistake(e, e.at, "field_value takes a position or a path of positions — {el_convert::source_type_name(e, types[1]!)} is neither");
       return ex(ir::NdNull, ret_fv);
     }
     fname = if path_form { "n_reflect_field_path" } else { "n_reflect_field" };
@@ -1924,7 +1928,7 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
     };
     path_form = path_stride != 0;
     if !path_form && !(el_types::peel_link(a1.tp) is TyInteger) {
-      el::refuse(e, "`field_value` position that is neither an integer nor an integer vector");
+      el::mistake(e, e.at, "field_value takes a position or a path of positions — {el_convert::source_type_name(e, a1.tp)} is neither");
       return ex(ir::NdNull, ret_fv);
     }
     fname = if path_form { "n_reflect_field_path" } else { "n_reflect_field" };

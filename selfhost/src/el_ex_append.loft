@@ -222,7 +222,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         evals: vector<Ex> = [for evx2 in ev_items { el_ex_assign::expression(e, vars, evx2) }];
         ev_rep_x = if ev_rep_n >= 0 { el_ex_assign::expression(e, vars, ev_rep_n) } else { ex(ir::NdNull, ir::TyVoid) };
         if ev_rep_n >= 0 && !(el_types::base(ev_rep_x.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(ev_rep_x.tp)) {
-          el::refuse(e, "a repeat count of this type: {type_kind(ev_rep_x.tp)}");
+          el::mistake(e, ev_rep_n, "Expect a number as the object multiplier");
           return ex(ir::NdNull, ir::TyVoid);
         }
         if e.first_pass {
@@ -1009,7 +1009,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   if fa_rep_n >= 0 {
     fa_rcx = el_ex_assign::expression(e, vars, fa_rep_n);
     if !(el_types::base(fa_rcx.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(fa_rcx.tp)) {
-      el::refuse(e, "a repeat count of this type: {type_kind(fa_rcx.tp)}");
+      el::mistake(e, -1, "Expect a number as the object multiplier");
       return ex(ir::NdNull, ir::TyVoid);
     }
     if !e.first_pass && !keyed_kind(el_types::base(p.tp)) {

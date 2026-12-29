@@ -1132,7 +1132,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           names: vector<ir::NameRef> = [];
           for k in keys {
             if starts_with(k, "-") {
-              el::refuse(e, "a descending hash key");
+              el::diag_error(e, at, "Structure doesn't support descending fields");
               return null;
             }
             el::queue_key_check(e, at, sub, k, name, false);
@@ -1443,6 +1443,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
       }
       if member == "" && (name == "hash" || name == "sorted" || name == "index" || name == "spatial" || name == "trie") && (len(args) > 1 || (len(args) == 1 && len(keys) == 0)) {
+        return ir::TyUnknown { n: 0 };
+      }
+      if len(args) > 0 && len(keys) == 0 && member == "" && assoc == "" && limit == null && len(dl) == 0 {
+        el::mistake(e, at, "Subtype only allowed on structures");
         return ir::TyUnknown { n: 0 };
       }
       if (member != "" && qual < 0) || len(args) > 0 || len(keys) > 0 || len(dl) > 0 || limit != null || assoc != "" {

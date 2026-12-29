@@ -115,6 +115,8 @@ pub struct FileReport {
   pub cov_entries: vector<CovEntry>,
   // The file is a program and no test: what is found in it is told as it is, whatever its comments expect.
   pub as_program: boolean = false,
+  // The functions its tests enter are counted: no call may be folded into its caller.
+  pub observes: boolean = false,
   pub found: vector<diagnostics::DiagEntry> = [],
   // Why its sandboxed code is not admitted, and what that code may cost.
   pub refusals: vector<text> = [],
@@ -585,7 +587,6 @@ pub fn compile_bundle_with_placed(
   file_short = base_name(f);
   fdir = parent_dir(f);
   base_pseudo = if fdir == "" { "__loft_test_base.loft" } else { "{fdir}/__loft_test_base.loft" };
-  wants_diag = len(ann.expect_errors) > 0 || len(ann.expect_errors_fn) > 0;
 
   depth = 0;
   #decreases lil_test_diag::MAX_PEEL - depth
@@ -613,11 +614,6 @@ pub fn compile_bundle_with_placed(
           depth += 1;
           continue;
         }
-      }
-      if !wants_diag {
-        rep.stop_code = 2;
-        rep.stop_reason = "stopped: {f} does not parse";
-        return null;
       }
       final_round_clean = false;
       break;
@@ -651,7 +647,7 @@ pub fn compile_bundle_with_placed(
 
     if !diagnostics::has_errors(e.diags) && len(e.refused) > 0 {
       rep.stop_code = 4;
-      rep.stop_reason = "refused: {e.refused[0] ?? ""}";
+      rep.stop_reason = "refused: {e.refused[0] ?? ""}{el::refusal_place(e, e.refused[0] ?? "")}";
       return null;
     }
 
@@ -686,7 +682,7 @@ pub fn compile_bundle_with_placed(
         if with_headers {
           header_write::write_or_check_headers(b, bodies, e.placed);
         }
-        pr = ir_passes::close_program(b, filled: scope_placed_facts::filled_elsewhere(e.placed));
+        pr = ir_passes::close_program(b, observes_entries: rep.observes, filled: scope_placed_facts::filled_elsewhere(e.placed));
         if len(pr) > 0 {
           rep.stop_code = 6;
           rep.stop_reason = "unpassed: {pr[0] ?? ""}";
@@ -798,6 +794,7 @@ fn frame_refused(out: diagnostics::Diagnostics, b: ir::Bundle, d: integer) {
 
 // Compile `f` and install its bytecode + pure-Loft tables onto `img`.
 fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, src: text, ann: lil_test_ann::Annotations, sel: lil_test_ann::Selector, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, bases: &vector<TestBaseSlot>, rep: FileReport) -> ir::Bundle? {
+  rep.observes = !rep.as_program;
   compiled = compile_bundle_with_diags(base, std, f, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep);
   if compiled == null {
     return null;
@@ -1604,10 +1601,10 @@ fn collect_dir_loft(dir: text, out: &vector<text>) {
     entries += [p];
   }
   entries.sort();
+  // (The files of a directory stand together, before its directories.)
+  for p in entries { if p.ends_with(".loft") { out += [p]; } }
   for p in entries {
-    if p.ends_with(".loft") {
-      out += [p];
-    } else if is_dir(p) {
+    if !p.ends_with(".loft") && is_dir(p) {
       nm = base_name(p);
       if nm != "target" && nm != "node_modules" {
         collect_dir_loft(p, out);
@@ -1657,6 +1654,26 @@ pub fn collect_test_specs(inputs: vector<text>) -> vector<text> {
     }
   }
   out
+}
+
+/// What the tests of one directory came to.
+pub struct DirSum { dir: text, passed: integer, failed: integer }
+
+/// Count the outcome of the file at `path` with its directory's.
+pub fn count_dir(sums: &vector<DirSum>, path: text, passed: integer, failed: integer) {
+  if passed + failed == 0 { return; }
+  p = parent_dir(path);
+  dir = if p == "" { "." } else { p };
+  for s in sums { if s.dir == dir { s.passed += passed; s.failed += failed; return; } }
+  sums += [DirSum { dir: dir, passed: passed, failed: failed }];
+}
+
+/// The line of each directory, where a run was over more than one.
+pub fn told_dirs(sums: const vector<DirSum>) {
+  println("");
+  if len(sums) < 2 { return; }
+  for s in sums { println("  {s.dir}: {if s.failed > 0 { "{s.failed} failed, " } else { "" }}{s.passed} passed"); }
+  println("");
 }
 
 fn merge_cov_entries(acc: &vector<CovEntry>, incoming: vector<CovEntry>) {
@@ -1728,6 +1745,7 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
   }
   bases: vector<TestBaseSlot> = [];
   cov_map: vector<CovEntry> = [];
+  dirs: vector<DirSum> = [];
   measured = lil_profile::totals();
   cur_dir = "";
   total_pass = 0;
@@ -1762,6 +1780,8 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
     if leaks != "" {
       println("  {leaks}");
     }
+    if rep.failed == 0 && rep.stop_code != 0 { rep.failed = 1; }
+    count_dir(dirs, rep.path, rep.passed, rep.failed);
     total_pass += rep.passed;
     total_fail += rep.failed;
     if rep.failed > 0 || rep.stop_code != 0 {
@@ -1777,6 +1797,10 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
   }
   lil_profile::report(measured);
   lil_profile::suite_notice();
+  if cli_mode || len(specs) > 1 { told_dirs(dirs); }
+  if cli_mode || len(specs) > 1 || (env_variable("LOFT_COVERAGE") ?? "") != "" {
+    print_coverage_summary(cov_map);
+  }
   if cli_mode || len(specs) > 1 {
     adm_note = if sb_files > 0 {
       "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
@@ -1788,14 +1812,11 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
     file_word = if len(specs) == 1 { "file" } else { "files" };
     scope_note = "[ran on the interpreter only — native not exercised: loft test --native{adm_note}]";
     if files_failed == 0 && total_fail == 0 {
-      println("\ntest result: ok. {total_pass} passed; {len(specs)} {file_word}  {scope_note}");
+      println("test result: ok. {total_pass} passed; {len(specs)} {file_word}  {scope_note}");
     } else {
       tot = total_pass + total_fail;
-      println("\ntest result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {file_word}  {scope_note}");
+      println("test result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {file_word}  {scope_note}");
     }
-  }
-  if cli_mode || len(specs) > 1 || (env_variable("LOFT_COVERAGE") ?? "") != "" {
-    print_coverage_summary(cov_map);
   }
   if len(specs) == 1 && first_stop >= 2 {
     return first_stop;

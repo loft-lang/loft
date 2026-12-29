@@ -174,6 +174,12 @@ selfhost_files! {
     the_selfhost_said_json_tests_pass => "said_json_test.loft",
     the_selfhost_said_parse_tests_pass => "said_parse_test.loft",
     the_selfhost_every_source_tests_pass => "every_source_test.loft",
+    the_selfhost_program_end_words_tests_pass => "program_end_words_test.loft",
+    the_selfhost_cert_store_tests_pass => "cert_store_test.loft",
+    the_selfhost_placement_tests_pass => "placement_test.loft",
+    the_selfhost_no_compiler_tests_pass => "no_compiler_test.loft",
+    the_selfhost_test_report_tests_pass => "test_report_test.loft",
+    the_selfhost_wrong_programs_tests_pass => "wrong_programs_test.loft",
     the_selfhost_scratch_tests_pass => "scratch_test.loft",
 }
 

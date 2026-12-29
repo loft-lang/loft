@@ -2080,7 +2080,7 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
       }
       return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
     }
-    el::refuse(e, "a keyed lookup with a partial key");
+    el::mistake(e, at, "Too many key fields for `{el_convert::source_type_name(e, ct)}` — {len(keys)} given, {len(names)} declared");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // `container_dep`: a lookup on a loft function's fresh collection binds it to a `__ref_p2_N`

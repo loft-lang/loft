@@ -1,0 +1,246 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F2 — what is missing where a source does not parse: `fn (`, `for 3 in`, `a.;`.  Each shape here is one no
+// source that parses holds, so the first one found is the mistake, and the message names what belongs there.
+
+use lex::*;
+use syntax;
+
+/// A mistake of this file: the token it is at, and what to say of it; `at` is -1 for none found.
+pub struct Missing { pub at: integer, pub say: text }
+
+fn tok(p: syntax::Syntax, i: integer) -> Tok { if i < 0 || i >= len(p.src) { End } else { p.src[i]! } }
+
+fn name_at(p: syntax::Syntax, i: integer) -> text { match tok(p, i) { Ident { name } => name, _ => "" } }
+
+// A token no name, type or value starts with.
+fn closes(t: Tok) -> boolean { t is Semi || t is Comma || t is RParen || t is RBrace || t is RBracket || t is Assign || t is End }
+
+fn literal(t: Tok) -> boolean { t is Int || t is Long || t is Float || t is Single || t is Str || t is StrHole || t is Char }
+
+// Is the bracket that holds token `i` the parameter list of a function?
+fn in_parameters(p: syntax::Syntax, i: integer) -> boolean {
+  depth = 0;
+  for k in rev(0..i) {
+    t = p.src[k]!;
+    if t is RParen { depth += 1; } else if t is LParen {
+      if depth == 0 { return tok(p, k - 1) is KwFn || (tok(p, k - 1) is Ident && tok(p, k - 2) is KwFn) || tok(p, k - 1) is Gt; }
+      depth -= 1;
+    } else if t is Semi || t is LBrace || t is RBrace { return false; }
+  }
+  false
+}
+
+fn keyed(name: text) -> boolean { name == "hash" || name == "sorted" || name == "index" || name == "trie" || name == "spatial" }
+
+// Is the brace at `k` a block that answers a value, with the body behind it: `if { …; ready } { … }`?
+fn block_then_body(p: syntax::Syntax, k: integer) -> boolean {
+  depth = 0;
+  for i in k..len(p.src) {
+    if p.src[i]! is LBrace { depth += 1; }
+    if p.src[i]! is RBrace {
+      depth -= 1;
+      if depth == 0 { return tok(p, i + 1) is LBrace; }
+    }
+  }
+  false
+}
+
+// Is token `i` in the header of a `for`?
+fn in_for(p: syntax::Syntax, i: integer) -> boolean {
+  for k in rev(0..i) {
+    t = p.src[k]!;
+    if t is KwFor { return true; }
+    if t is Semi || t is LBrace || t is RBrace { return false; }
+  }
+  false
+}
+
+// Between two declarations, at token `k`.
+fn declaration(p: syntax::Syntax, k: integer, defined: boolean) -> Missing {
+  t = tok(p, k);
+  n = tok(p, k + 1);
+  nm = name_at(p, k);
+  if t is KwFn && (n is LParen || n is LBrace || literal(n)) { return Missing { at: k + 1, say: "Expect name in function definition" }; }
+  if (t is KwStruct || t is KwEnum) && !(n is Ident) { return Missing { at: k + 1, say: "Expect a name after `{spell(t)}`" }; }
+  if t is KwStruct && (tok(p, k + 2) is Ident || tok(p, k + 2) is Semi) { return Missing { at: k + 2, say: "Expect token {{" }; }
+  if t is KwFn && n is Ident && !(tok(p, k + 2) is LParen) && !(tok(p, k + 2) is Lt) { return Missing { at: k + 2, say: "Expect token (" }; }
+  if t is KwFn && n is Ident && tok(p, k + 2) is LParen {
+    depth = 0;
+    i = k + 2;
+    #decreases len(p.src) - i
+    while i < len(p.src) && !(p.src[i]! is LBrace) && !(p.src[i]! is Semi) {
+      if p.src[i]! is LParen { depth += 1; } else if p.src[i]! is RParen { depth -= 1; }
+      if depth == 0 { break; }
+      i += 1;
+    }
+    if depth == 0 && tok(p, i + 1) is Ident && tok(p, i + 2) is LParen { return Missing { at: i + 1, say: "Expect token {{" }; }
+  }
+  if t is KwType && !(n is Ident) { return Missing { at: k + 1, say: "Expect name in type definition" }; }
+  if t is KwType && tok(p, k + 2) is Assign && closes(tok(p, k + 3)) { return Missing { at: k + 3, say: "Expected a type after =" }; }
+  if t is KwFn && tok(p, k + 2) is Lt {
+    if !(tok(p, k + 3) is Ident) { return Missing { at: k + 3, say: "Expected type variable name after '<'" }; }
+    if tok(p, k + 4) is Colon && !(tok(p, k + 5) is Ident) { return Missing { at: k + 5, say: "Expected interface name in type bound" }; }
+  }
+  if t is KwInterface {
+    if !(n is Ident) { return Missing { at: k + 1, say: "Expect interface name" }; }
+    if tok(p, k + 2) is Colon && !(tok(p, k + 3) is Ident) { return Missing { at: k + 3, say: "Expect an interface name after ':' in interface header" }; }
+  }
+  if nm == "value" && (n is KwEnum || n is KwFn || n is KwType || n is KwInterface) { return Missing { at: k + 1, say: "`value` must be followed by `struct`" }; }
+  if nm == "capability" && (n is Semi || literal(n)) { return Missing { at: k + 1, say: "Expect a capability name after `capability`" }; }
+  if t is KwUse {
+    if defined { return Missing { at: k, say: "use statements must appear before all definitions" }; }
+    path = "";
+    i = k + 1;
+    #decreases len(p.src) - i
+    while tok(p, i) is Ident && tok(p, i + 1) is Scope { path += "{if path == "" { "" } else { "::" }}{name_at(p, i)}"; i += 2; }
+    at = tok(p, i);
+    if path != "" && !(at is Ident) && !(at is Star) && !(at is LParen) {
+      return Missing { at: i, say: if path == "self" { "expected a module name after `use self::`" } else { "Expected name, '*', or '(' after '::'" } };
+    }
+    if path != "" && at is Ident && tok(p, i + 1) is Comma { return Missing { at: i + 1, say: "import multiple names with parentheses: `use {path}::(a, b, …)`" }; }
+  }
+  Missing { at: -1 }
+}
+
+// An item of an interface, at token `k`.
+fn interface_item(p: syntax::Syntax, k: integer) -> Missing {
+  t = tok(p, k);
+  n = tok(p, k + 1);
+  if t is RBrace || t is Hash || t is End || t is KwPub { return Missing { at: -1 }; }
+  if t is KwType {
+    if !(n is Ident) { return Missing { at: k + 1, say: "Expect an associated type name after 'type' in interface body" }; }
+    if tok(p, k + 2) is Colon && !(tok(p, k + 3) is Ident) { return Missing { at: k + 3, say: "Expect an interface name after ':' in an associated type bound" }; }
+    return Missing { at: -1 };
+  }
+  if name_at(p, k) == "op" || t is KwOperator {
+    return if n is Semi || literal(n) || (n is Ident && !(t is KwOperator)) { Missing { at: k + 1, say: "Expected operator symbol after 'op' in interface body" } } else { Missing { at: -1 } };
+  }
+  if !(t is KwFn) { return Missing { at: k, say: "Expected 'fn' in interface body" }; }
+  if n is LParen || n is Semi || literal(n) { Missing { at: k + 1, say: "Expected method name in interface" } } else { Missing { at: -1 } }
+}
+
+// The note after a `#`, at token `k`.
+fn note(p: syntax::Syntax, k: integer) -> Missing {
+  n = tok(p, k + 2);
+  match name_at(p, k + 1) {
+    "superseded" => if !(n is Str) { return Missing { at: k + 2, say: "Expect #superseded successor name string, e.g. #superseded \"write_through\"" }; },
+    "rust" => if !(n is Str) { return Missing { at: k + 2, say: "Expect rust string" }; },
+    "width" => if !(n is Int) { return Missing { at: k + 1, say: "Unknown width '#width ' (expected '#width 32' or '#width 64')" }; },
+    "impure" => {
+      if !(n is LParen) { return Missing { at: k + 2, say: "Expect '(' after #impure — use #impure(host_io|prng|io|parent_write|par_call)" }; }
+      if tok(p, k + 3) is Ident && !(tok(p, k + 4) is RParen) { return Missing { at: k + 4, say: "Expect ')' after #impure category" }; }
+    },
+    _ => {}
+  }
+  Missing { at: -1 }
+}
+
+// The header of a `for`, at token `k`.
+fn loop_header(p: syntax::Syntax, k: integer) -> Missing {
+  n = tok(p, k + 1);
+  if n is KwIn || n is LBrace || n is LBracket || literal(n) { return Missing { at: k + 1, say: "Expect variable after for" }; }
+  if n is Ident && tok(p, k + 2) is Colon {
+    return Missing { at: k + 2, say: "loop variable '{name_at(p, k + 1)}' is type-inferred from the iterable — remove the ': <type>' annotation (write `for {name_at(p, k + 1)} in …`)" };
+  }
+  if n is Ident && tok(p, k + 2) is Hash { return Missing { at: k + 2, say: "Expect token in" }; }
+  if n is LParen {
+    i = k + 2;
+    #decreases len(p.src) - i
+    while i < len(p.src) && !(p.src[i]! is RParen) {
+      if literal(p.src[i]!) { return Missing { at: i, say: "Expect identifier in for-destructure pattern" }; }
+      if p.src[i]! is KwIn { return Missing { at: i, say: "Expect ')' to close for-destructure pattern" }; }
+      i += 1;
+    }
+  }
+  Missing { at: -1 }
+}
+
+// Inside a body, at token `k`.
+fn in_body(p: syntax::Syntax, k: integer) -> Missing {
+  t = tok(p, k);
+  n = tok(p, k + 1);
+  before = tok(p, k - 1);
+  if t is KwFor { return loop_header(p, k); }
+  if t is KwWhile && n is LBrace && !block_then_body(p, k + 1) { return Missing { at: k + 1, say: "Expected condition after 'while'" }; }
+  if t is KwIf && n is LBrace && !block_then_body(p, k + 1) { return Missing { at: k + 1, say: "Expected condition after 'if'" }; }
+  if t is KwIn && n is LBrace && in_for(p, k) && !block_then_body(p, k + 1) { return Missing { at: k + 1, say: "Need an iterable expression in a for statement" }; }
+  if t is Semi && n is RBracket { return Missing { at: k + 1, say: "Expect a number as the object multiplier" }; }
+  if t is KwAs && closes(n) { return Missing { at: k + 1, say: "Expect type after as" }; }
+  if t is KwFn && (n is Semi || n is Ident) && (before is Assign || before is LParen || before is Comma) {
+    return Missing { at: k + 1, say: "Use the function name directly, without 'fn' prefix" };
+  }
+  if t is LParen && (before is LBrace || before is Comma) {
+    // A tuple pattern up to its arm's arrow.
+    i = k + 1;
+    #decreases len(p.src) - i
+    while tok(p, i) is Ident || tok(p, i) is Comma || literal(tok(p, i)) { i += 1; }
+    if tok(p, i) is FatArrow { return Missing { at: i, say: "expected ')' to close tuple pattern" }; }
+  }
+  if t is Pipe && n is FatArrow { return Missing { at: k + 1, say: "expect variant name after '|'" }; }
+  if t is Scope && closes(n) { return Missing { at: k + 1, say: "Expecting identifier after ::" }; }
+  if t is Dot && closes(n) && !(before is DotDot) { return Missing { at: k + 1, say: if in_for(p, k) { "Expect method name after '.'" } else { "Expect a field name" } }; }
+  if name_at(p, k) == "par" && n is LParen && in_for(p, k) {
+    if literal(tok(p, k + 2)) { return Missing { at: k + 2, say: "Expect result variable name after 'par('" }; }
+    if tok(p, k + 2) is Ident && !(tok(p, k + 3) is Assign) { return Missing { at: k + 3, say: "Expect '=' after result name '{name_at(p, k + 2)}' in par(...)" }; }
+  }
+  if name_at(p, k) == "vector" && n is Lt && before is Assign && tok(p, k + 2) is Ident && tok(p, k + 3) is Gt {
+    if tok(p, k + 4) is Semi || (tok(p, k + 4) is Dot && name_at(p, k + 5) != "parse") { return Missing { at: k + 4, say: "Expected '.parse(' after vector<T>" }; }
+  }
+  Missing { at: -1 }
+}
+
+/// The first such mistake of the file.
+pub fn missing(p: syntax::Syntax) -> Missing {
+  depth = 0;
+  // The depth an interface's items and a struct's fields stand at, 0 outside one.
+  items = 0;
+  fields = 0;
+  defined = false;
+  for k in 0..len(p.src) {
+    t = p.src[k]!;
+    before = tok(p, k - 1);
+    found = Missing { at: -1 };
+    if t is RBrace {
+      depth -= 1;
+      if depth < items { items = 0; }
+      if depth < fields { fields = 0; }
+    }
+    starts = k == 0 || before is Semi || before is RBrace || before is KwPub;
+    // (A declaration starts its line; a function without a name that does not is a value.)
+    if depth == 0 && starts && ((p.col[k] ?? 0) == 1 || before is KwPub) {
+      found = declaration(p, k, defined);
+      if t is KwFn || t is KwStruct || t is KwEnum || t is KwType || t is KwInterface { defined = true; }
+    }
+    if found.at < 0 && items > 0 && depth == items && (before is LBrace || before is Semi) { found = interface_item(p, k); }
+    if found.at < 0 && fields > 0 && depth == fields && (before is LBrace || before is Comma) && t is Ident && tok(p, k + 1) is Ident && (tok(p, k + 2) is Comma || tok(p, k + 2) is RBrace) {
+      found = Missing { at: k + 1, say: "Expect token :" };
+    }
+    if found.at < 0 && t is Hash { found = note(p, k); }
+    if found.at < 0 && t is Colon && in_parameters(p, k) {
+      if tok(p, k + 1) is RParen || tok(p, k + 1) is Comma { found = Missing { at: k + 1, say: "Expecting a type" }; }
+      if tok(p, k + 1) is Ident && tok(p, k + 2) is Ident && tok(p, k + 3) is Colon { found = Missing { at: k + 2, say: "Expect token )" }; }
+      if tok(p, k + 1) is LParen && tok(p, k + 2) is Ident && tok(p, k + 3) is RParen { found = Missing { at: k + 3, say: "Tuple types require at least 2 elements" }; }
+    }
+    if found.at < 0 && t is LBracket && before is Ident && tok(p, k - 2) is Lt && keyed(name_at(p, k - 3)) && literal(tok(p, k + 1)) { found = Missing { at: k + 1, say: "Expected a field name" }; }
+    if found.at < 0 && depth > 0 && items == 0 { found = in_body(p, k); }
+    if found.at >= 0 { return found; }
+    if t is LBrace {
+      depth += 1;
+      if depth == 1 && opened_by(p, k) is KwInterface { items = 1; }
+      if depth == 1 && opened_by(p, k) is KwStruct { fields = 1; }
+    }
+  }
+  Missing { at: -1 }
+}
+
+// The word of the declaration whose brace is at `k`, `End` for none.
+fn opened_by(p: syntax::Syntax, k: integer) -> Tok {
+  for i in rev(0..k) {
+    t = p.src[i]!;
+    if t is KwInterface || t is KwStruct || t is KwFn { return t; }
+    if t is Semi || t is RBrace || t is LBrace { return End; }
+  }
+  End
+}

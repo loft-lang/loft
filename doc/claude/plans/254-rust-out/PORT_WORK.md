@@ -318,8 +318,9 @@ Open, found by reading the rows that were to leave once more against R20:
 | 26 | A unit without code never stands for one with code, in a build per file (@PLN253 has that build in hand) | read |
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
 | 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
-| 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port nothing reads the key: every library runs inside, and nothing says so.  An `exit(7)` in such a library ends the whole program there; the Rust's interpreter names the call that did it and the program that called fails | measured |
-| 34 | `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error, and `LOFT_LIB_ORDER` prints each switch between libraries | read |
+| 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port every library runs inside; `LOFT_REQUIRE_PLACEMENT` refuses that and a spelling nobody knows is an error (`selfhost/tests/placement_test.loft`).  An `exit(7)` in such a library ends the whole program there; the Rust's interpreter names the call that did it and the program that called fails | measured |
+| 34 | `LOFT_LIB_ORDER` prints each switch between libraries, and `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error: both wait for compiled libraries (Part 5, 3) | read |
+| 36 | Without a C compiler `--native` interprets and says why, `LOFT_REQUIRE_NATIVE` refuses that, `--check --native` needs none (`@C102`); the port stopped, or interpreted in silence.  `--out` stays an error in the port, where the Rust runs the program | `selfhost/tests/no_compiler_test.loft` |
 
 **A program in a directory its user cannot write to does not run**, on either half (loft#3395); the port fails there
 with `LOFT_PER_FILE=0` too, which cures the Rust.
@@ -411,6 +412,11 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | 10 | 116 programs of `selfhost/tests/said/owed.txt`: ten the port accepts and the Rust refuses, five it cannot build, 24 warnings too many, and other words for the rest.  `cloud-no-rust` works on them | measured |
 | 11 | `LOFT_MEMORY_LIMIT` counts the compiler's own stores: `LOFT_MEMORY_LIMIT=1M loft --tests x.loft` stops with "store memory limit reached" while the program is still read, where the Rust runs it.  The unit of the compiler reads the variable in its own `main` (`loft_heap_read_limit`, `src/c/loft_store.h`), the program's stores stand in the runtime library beside it.  Two cells of the suite show it: H-ClearRelease and H-Removed | measured |
 | 12 | `fn f(p: H) -> H { if p.id > 0 { p } else { mk(9) } }`: the hook of `H` runs once in both, at another moment | measured |
+| 13 | A certificate of the machine's trust store that cannot be read or used was skipped in silence, by a program of either half compiled to C | `selfhost/tests/cert_store_test.loft` |
+| 14 | A program that Windows could not start for a missing DLL, or that crashed there, was told as `signal 3221225525` | `selfhost/tests/program_end_words_test.loft`; not run on Windows |
+| 15 | 149 programs with one mistake each, against the Rust: 28 stopped at `refused: … TyInteger` with no place, 7 were accepted, most syntax errors had a text of their own.  They now have the Rust's words, and a refusal that is left says where it is | `selfhost/tests/wrong_programs_test.loft` |
+| 16 | The test runner: a file with a syntax error was counted and not told, `@EXPECT_FAIL` was not run by `--native`, the counts per directory and the coverage came in another order | `selfhost/tests/test_report_test.loft` |
+| 17 | A C compiler that refuses the C of a program was told as the program's mistake; the message now names the backend and keeps the C file | read |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim

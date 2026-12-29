@@ -77,6 +77,9 @@ fn seeds_a_fn(t: ir::TypeT) -> boolean {
 // null, a call's record — is refused by name.
 #long "inherited"
 pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
+  if len(elems) < 2 {
+    el::mistake(e, vars.site, "Tuple literals require at least 2 elements");
+  }
   if e.first_pass && len(elems) > 300 {
     el::diag_error(e, e.p.nodes[vars.site].at, "a tuple holds at most 300 elements, this literal has {len(elems)} — use a struct");
   }

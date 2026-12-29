@@ -831,7 +831,7 @@ fn report_bad_worker_head(e: el::El, vars: el_vars::Vars, worker: integer, elem_
       },
       _ => {}
     }
-    el::refuse(e, "a `par` method worker on an element of this kind: {el_ex_base::type_kind(elem)}");
+    if !el_types::is_unknown(elem) { el::mistake(e, w_at, "Parallel method call (form 2) requires a struct element type, not {el_convert::source_type_name(e, elem)}"); }
     return;
   }
   match e.p.nodes[worker] {

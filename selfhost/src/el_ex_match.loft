@@ -2931,7 +2931,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
                 }
                 return void;
               }
-              el::refuse(e, "a vector match pattern of this form: {syn_kind(e, pn)}");
+              el::mistake(e, pn, "expected slice pattern '[...]', 'null' or '_' in vector match arm");
               return void;
             }
             bv = pattern_bind(vars, bn, x.tp, names);

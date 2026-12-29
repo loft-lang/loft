@@ -11,6 +11,7 @@
 use file_name;
 use ir;
 use per_file;
+use program_end_words;
 use c_args;
 use c_refusal;
 use scratch;
@@ -56,6 +57,23 @@ pub fn has_c_compiler() -> boolean {
   cc = cc_program();
   cc != "" && lil_shim::probe(cc)
 }
+
+// Why there is no C compiler to build with, and what to install, said for this system
+// (`platform::c_host_toolchain_cure`).
+pub fn no_compiler() -> text {
+  cc = cc_program();
+  cure = if crt::windows() {
+    "install Visual Studio's Build Tools (the C++ workload, whose `cl` loft finds by itself) or MinGW-w64 gcc, or name a compiler in LOFT_CC"
+  } else if lil_shim::host() == "Darwin" {
+    "install the Xcode command-line tools (`xcode-select --install`)"
+  } else {
+    "install one (Debian/Ubuntu: `apt install build-essential`), or name it in LOFT_CC"
+  };
+  "the C backend needs a C compiler and `{if cc == "" { "cc" } else { cc }}` could not be run; {cure}"
+}
+
+// `LOFT_REQUIRE_NATIVE`: a run that would be interpreted where compiled code was meant is an error.
+pub fn native_required() -> boolean { env_on("LOFT_REQUIRE_NATIVE") }
 
 // `@C102` — the native toolchain summary line printed second by `loft --version`.
 pub fn native_toolchain() -> text {
@@ -301,7 +319,7 @@ pub struct BuiltBinary {
 pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_path: text, lib_dirs: vector<text>, timeout_secs: integer, ship: boolean = false) -> BuiltBinary {
   cc = cc_program();
   if cc == "" {
-    return BuiltBinary { ok: false, exe_path: "", stderr: "loft: no C compiler found (set LOFT_CC or CC)", exit_code: 1 };
+    return BuiltBinary { ok: false, exe_path: "", stderr: "loft: {no_compiler()}\n", exit_code: 1 };
   }
   raw_c = file(c_path).content();
   if raw_c == null {
@@ -523,11 +541,19 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     _ = delete(tmp_exe);
     code = if run_res.timed_out { 124 } else { 1 };
     clash = c_refusal::binding_clash(refused_unit, run_res.stderr);
-    said = if clash != "" { clash } else if told { "" } else { run_res.stderr };
+    // (What a started compiler said is on the screen already.)
+    said = if clash != "" {
+      clash
+    } else if run_res.timed_out {
+      run_res.stderr
+    } else {
+      "loft: `{cc}` rejected the C this program was written as — a defect of the C backend (its source is {c_path}).\n{if told { "" } else { "{run_res.stderr.trim_end()}\n" }}"
+    };
     return BuiltBinary { ok: false, exe_path: "", stderr: said, exit_code: code };
   }
   _ = crt::chmod_exec(tmp_exe);
   if lint_asked() != "" { eprint(run_res.stderr); }
+  if env_on("LOFT_KEEP_NATIVE_C") { eprintln("loft: C source preserved at {c_path}"); }
   if no_cache {
     return BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0, opens: opens };
   }
@@ -579,25 +605,13 @@ pub fn execute_binary(exe_path: text, prog_path: text, has_cwd: boolean, user_ar
     eprintln("loft: cannot start {exe_path}");
     return 1;
   }
-  if rc > 256 { crashed(rc - 256, abs_prog) } else { rc }
-}
-
-// Say what ended a program that did not end itself, and the code to pass on.  One that was told to stop
-// did not crash: interrupted, hung up on, terminated, or writing to nobody.
-pub fn crashed(signal: integer, prog: text) -> integer {
-  if [1, 2, 13, 15].contains(signal) {
-    return 1;
-  }
-  bus = signal == 7;
-  what = if bus { "a bus error (SIGBUS)" } else if signal == 11 { "a segmentation fault (SIGSEGV)" } else if signal == 6 { "an abort (SIGABRT)" } else if signal == 9 { "killed (SIGKILL)" } else { "signal {signal}" };
-  eprintln("error: the program crashed: {what}");
-  if bus {
-    eprintln("  A compiled program ends this way when it reads a part of a file mapped with `file_map` that the file no longer holds: the file was shortened while the vector lived.");
-  }
-  if bus || signal == 11 {
-    eprintln("  {if bus { "It also ends this way" } else { "A compiled program ends this way" }} when a recursion goes deeper than its stack holds.\n  `loft --interpret {prog}` stops such a recursion at 10000 calls and names the line it is on.");
-  }
-  128 + signal
+  // (Which system this is is asked of one that ended with more than a code of its own.)
+  system = if crt::windows() { "Windows" } else if rc > 256 { lil_shim::host() } else { "" };
+  beside = if system == "Windows" && rc > 256 { exe.dir() } else { "" };
+  staged: vector<text> = if beside == "" { [] } else { [for f in file(beside).files() { f.path.basename() }] };
+  end = program_end_words::of(rc, system, abs_prog, beside, staged);
+  for line in end.said { eprintln(line); }
+  end.code
 }
 
 fn extract_emitted_test_fns(c_src: text) -> vector<text> {
@@ -647,7 +661,10 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
   bases: vector<lil_test_run::TestBaseSlot> = [];
   total_pass = 0;
   total_fail = 0;
-  total_skipped = 0;
+  dirs: vector<lil_test_run::DirSum> = [];
+  counted = "";
+  pass_then = 0;
+  fail_then = 0;
   files_failed = 0;
   sb_seen = false;
   sb_files = 0;
@@ -659,6 +676,11 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     spec = specs[idx]!;
     sel = lil_test_ann::parse_selector(spec);
     path_part = sel.path;
+    // (Each file is counted with its directory when the next one starts.)
+    lil_test_run::count_dir(dirs, counted, total_pass - pass_then, total_fail - fail_then);
+    counted = path_part;
+    pass_then = total_pass;
+    fail_then = total_fail;
     raw_src = file(path_part).content();
     if raw_src == null {
       eprintln("stopped: cannot read {path_part}");
@@ -724,18 +746,14 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       }
       continue;
     }
-    if len(ann.expect_fail_file) > 0 {
-      total_skipped += 1;
-      if len(specs) == 1 {
-        println("  ok    {path_part}  (0 fns)");
-      }
-      continue;
-    }
     b = compiled!;
     if b.target == ir::HOST && b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
       b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
     }
-    is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter);
+    // A `main` alone is run as the program it is: it has an exit status, and may take arguments.
+    tested = cgen::test_functions(b);
+    is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter)
+      || (len(tested) == 1 && b.data.definitions[tested[0]!]!.name == "n_main" && !lil_test_ann::is_ignored_fn(ann, "main"));
     resolve_c_library_facts(b);
     unit = if is_script {
       cgen::emit_program_placed(b, placed, rt!)
@@ -750,9 +768,14 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
         }
       }
       if len(fns) == 0 {
-        fns = cgen::test_functions(b);
+        fns = tested;
       }
       expected: vector<cgen::ExpectedFail> = [];
+      for d in fns {
+        named = b.data.definitions[d]!.name[2..];
+        subs = lil_test_ann::expect_fail_subs(ann, named);
+        if len(subs) > 0 { expected += [cgen::ExpectedFail { fn_name: named, subs: subs }]; }
+      }
       cgen::emit_tests_of_placed(b, placed, rt!, fns, expected)
     };
     if unit.refused != "" {
@@ -772,7 +795,8 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     c_path = "{tmp_base}/t_{idx}.c";
     _ = file(c_path).write(unit.code);
     built = compile_c_to_binary(c_path, runtime_dir, tier, path_part, cli_libs, timeout_secs);
-    _ = delete(c_path);
+    // (C a compiler refused stays: the message names it.)
+    if built.ok { _ = delete(c_path); }
     if !built.ok {
       if built.stderr != "" {
         eprint(built.stderr);
@@ -782,20 +806,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       total_fail += 1;
       continue;
     }
-    if is_script {
-      rc_x = execute_binary(built.exe_path, path_part, b.cwd, ann.user_args, timeout_secs);
-      if rc_x == 0 {
-        total_pass += 1;
-        println("  ok    {path_part}  (1 fn: main)");
-      } else {
-        println("  FAIL  {path_part}::main  —  exit {rc_x}");
-        println("  FAIL  {path_part}  (1 failed, 0 passed)");
-        total_fail += 1;
-        files_failed += 1;
-      }
-      continue;
-    }
-    emitted_fns = extract_emitted_test_fns(unit.code);
+    emitted_fns = if is_script { ["main"] } else { extract_emitted_test_fns(unit.code) };
     file_pass = rep.passed;
     file_fail = 0;
     file_ign = 0;
@@ -806,21 +817,17 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       if passed_names.contains(fn_nm) {
         continue;
       }
-      if sel.has_filter && !sel.names.contains(fn_nm) {
+      if !is_script && sel.has_filter && !sel.names.contains(fn_nm) {
         continue;
       }
       if lil_test_ann::is_ignored_fn(ann, fn_nm) {
         file_ign += 1;
         continue;
       }
-      if lil_test_ann::should_fail(ann, fn_nm) {
-        total_skipped += 1;
-        continue;
-      }
       made = cgen::test_fn_named(b, fn_nm);
       if made >= 0 && lil_test_leaks::asks(b.data.definitions[made]!) { crt::set_env(LEFT_ASKED, "1"); }
       held = crt::errors_to("{tmp_base}/said");
-      rc_fn = execute_binary(built.exe_path, path_part, b.cwd, [fn_nm], timeout_secs);
+      rc_fn = execute_binary(built.exe_path, path_part, b.cwd, if is_script { ann.user_args } else { [fn_nm] }, timeout_secs);
       crt::errors_back();
       if !left_asked { crt::unset_env(LEFT_ASKED); }
       errs = if held { file("{tmp_base}/said").content() ?? "" } else { "" };
@@ -831,12 +838,18 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
         errs = errs.replace("{report}\n", "");
       }
       eprint(errs);
+      // (A unit of tests judges an expected failure itself; a program cannot.)
+      if is_script && lil_test_ann::should_fail(ann, fn_nm) {
+        met = rc_fn != 0 && lil_test_ann::matches_expect_fail(ann, fn_nm, program_end_words::failure(errs, rc_fn));
+        if rc_fn == 0 { eprintln("FAIL {fn_nm} (expected to fail)"); }
+        rc_fn = if met { 0 } else { max(rc_fn, 1) };
+      }
       if rc_fn == 0 && (report == "" || !leak_gate) {
         file_pass += 1;
         passed_names += [fn_nm];
       } else {
         file_fail += 1;
-        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  {if report != "" { report } else { "exit {rc_fn}" }}"];
+        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  {if report != "" { report } else { program_end_words::failure(errs, rc_fn) }}"];
       }
     }
     total_pass += file_pass;
@@ -858,7 +871,8 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
   }
   _ = delete("{tmp_base}/said");
   _ = rmdir(tmp_base);
-  skip_note = if total_skipped > 0 { ", {total_skipped} skipped" } else { "" };
+  lil_test_run::count_dir(dirs, counted, total_pass - pass_then, total_fail - fail_then);
+  lil_test_run::told_dirs(dirs);
   adm_note = if sb_files > 0 {
     "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
   } else if sb_seen {
@@ -867,12 +881,12 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     "; no [sandbox] policy — admission not exercised"
   };
   fword = if len(specs) == 1 { "file" } else { "files" };
-  scope = "[ran on native only{skip_note} — the interpreter not exercised: loft test{adm_note}]";
+  scope = "[ran on native only — the interpreter not exercised: loft test{adm_note}]";
   if files_failed == 0 && total_fail == 0 {
-    println("\ntest result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}");
+    println("test result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}");
     return 0;
   }
   tot = total_pass + total_fail;
-  println("\ntest result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {fword}  {scope}");
+  println("test result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {fword}  {scope}");
   if worst_code > 1 { worst_code } else { 1 }
 }

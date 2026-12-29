@@ -1,0 +1,55 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-P-Atomic` — a mistake in a program is said as a diagnostic, in words about the program and at its
+// place (@I68): each program of `said/wrong_programs.txt` holds one, and the line under it is what the
+// command answers first.  A program that compiles, or is refused in words about the compiler, fails here.
+//
+// CHANNEL: the output and the exit code of `loft --check`.
+// @ARGS: --lib lib/process/src
+use process;
+
+struct Wrong { program: text, say: text }
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// A program is one line, `$` for each new line of it; a line that starts with `= ` is its answer, one
+// that starts with `## ` says something about the file.
+fn cases() -> vector<Wrong> {
+  all: vector<Wrong> = [];
+  program = "";
+  for l in file("said/wrong_programs.txt").content()!.replace("\r", "").split('\n') {
+    if l == "" || l.starts_with("## ") { continue; }
+    if l.starts_with("= ") { all += [Wrong { program: program.replace("$", "\n"), say: l[2..] }]; } else { program = l; }
+  }
+  all
+}
+
+// @falsified-at: b026b4078 — loft in loft accepted 7 of them and refused 28 in words of its own.
+#test
+fn test_every_wrong_program_is_told_its_mistake() {
+  d = "{temp_dir() ?? "."}/loft-wrong-programs-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  wrong: vector<text> = [];
+  told = cases();
+  for c in told {
+    p = "{d}/p{c#index}.loft";
+    _ = file(p).write(c.program);
+    run: process::Command = "{process::path(beside())} --check --no-warnings {process::path(p)}";
+    r = run.run(timeout: 60000);
+    out = "{r.stdout}{r.stderr}";
+    at = out.find(c.say);
+    if r.code == 0 || at == null || !out.contains("p{c#index}.loft:") { wrong += ["{c.program}\n  wants: {c.say}\n  has ({r.code}): {out[0..400]}"]; }
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+  assert(len(told) > 90, "the programs are read: {len(told)}");
+  assert(len(wrong) == 0, "{len(wrong)} of {len(told)}:\n{wrong.join("\n")}");
+}

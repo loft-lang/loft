@@ -1,0 +1,64 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A library that asks for a process of its own (`[library] placement`, `PLACEMENT.md`, @F55).  Whether
+// it gets one is invisible in what the program answers, so what cannot be had is said: a spelling
+// nobody knows is an error, and `LOFT_REQUIRE_PLACEMENT` refuses a build whose calls stay inside.
+//
+// CHANNEL: the output and the exit code of the command.
+// @ARGS: --lib lib/process/src
+use process;
+
+struct Said { out: text, code: integer }
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// A program that calls a library whose manifest says `placement`, run with `set` in its environment.
+fn run(placement: text, mode: text, set: text) -> Said {
+  d = "{temp_dir() ?? "."}/loft-placement-{now()}-{ticks()}";
+  assert(mkdir_all("{d}/lib/parity/src").ok(), d);
+  _ = file("{d}/lib/parity/loft.toml").write("[package]\nname = \"parity\"\nversion = \"0.1.0\"\nloft = \">=0.8\"\n\n[library]\nentry = \"src/parity.loft\"\nplacement = \"{placement}\"\n");
+  _ = file("{d}/lib/parity/src/parity.loft").write("pub fn add(a: integer, b: integer) -> integer {{ a + b }}\n");
+  _ = file("{d}/p.loft").write("use parity::*;\nfn main() {{ println(\"sum {{add(1, 2)}}\"); }}\n");
+  c: process::Command = "env -u LOFT_SOURCE_DIR {process::args([set])} {process::path(beside())} {process::flag(mode)} --lib {process::path("{d}/lib")} {process::path("{d}/p.loft")}";
+  r = c.run(timeout: 120000);
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+const QUIET = "LOFT_PLACEMENT_TEST=1";
+
+#test
+fn test_a_placed_library_answers_as_any_other() {
+  for p in ["inproc", "process"] {
+    s = run(p, "--native", QUIET);
+    assert(s.code == 0 && s.out.contains("sum 3"), "{p}: {s}");
+  }
+}
+
+// @falsified-at: b026b4078 — loft in loft ran the library inside and said nothing, exit 0.
+#test
+fn test_isolation_that_cannot_be_had_is_refused_when_it_is_asked() {
+  s = run("process", "--native", "LOFT_REQUIRE_PLACEMENT=1");
+  assert(s.code != 0 && !s.out.contains("sum 3"), "{s}");
+  assert(s.out.contains("LOFT_REQUIRE_PLACEMENT is set") && s.out.contains("without isolation"), "{s}");
+  s = run("inproc", "--native", "LOFT_REQUIRE_PLACEMENT=1");
+  assert(s.code == 0 && s.out.contains("sum 3"), "one that asks for nothing: {s}");
+}
+
+// @falsified-at: b026b4078 — loft in loft ran the program, exit 0.
+#test
+fn test_a_spelling_nobody_knows_is_an_error() {
+  for m in ["--interpret", "--native"] {
+    s = run("proces", m, QUIET);
+    assert(s.code != 0 && s.out.contains("unknown placement \"proces\" — expected \"inproc\", \"process\" or \"remote\""), "{m}: {s}");
+  }
+}

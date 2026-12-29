@@ -1138,7 +1138,26 @@ fn refused_by_its_floor(e: el::El, id: text, f: text) -> boolean {
       diagnostics::fix_last(e.diags, "ask its author to republish `{id}` against contract {loft_version::CONTRACT}", "you depend on behaviour a contract bump could have changed", "package management · @F55");
     }
   }
+  if why == "" { heed_placement(e, id, toml, root); }
   why != ""
+}
+
+// `Parser::record_placement` (`PLACEMENT.md`): a library may ask to run in a process of its own, or on
+// another machine.  This loft runs each one inside the program, which is the same program without that
+// isolation; `LOFT_REQUIRE_PLACEMENT` is how somebody says that will not do.  A spelling nobody knows is
+// an error, because the output of the program never shows what was meant.
+fn heed_placement(e: el::El, id: text, toml: text, root: text) {
+  asked = toml_unquote(toml_raw(toml, "[library]", 0, "placement")).trim();
+  if asked == "" || asked == "inproc" || e.ambiguity_reported.contains("placement {root}") { return; }
+  e.ambiguity_reported += ["placement {root}"];
+  if asked != "process" && asked != "remote" {
+    el::diag_error(e, -1, "`[library] placement` for `{root}`: unknown placement \"{asked}\" — expected \"inproc\", \"process\" or \"remote\"");
+    return;
+  }
+  insists = env_variable("LOFT_REQUIRE_PLACEMENT") ?? "";
+  if insists == "1" || insists == "true" {
+    el::diag_error(e, -1, "LOFT_REQUIRE_PLACEMENT is set, but this loft runs every library inside the program, so `{id}`, which declared `placement = \"{asked}\"`, would run without isolation");
+  }
 }
 
 // @C167 — what the advisories say about a published release this program loads: a critical one is an

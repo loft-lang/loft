@@ -1101,7 +1101,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return lil_test_run::emit_run_image_from_std(std!, file_name, emit_run_image, lib_dirs, project_dir, no_warnings, denied);
   }
 
-  if check_only && !native_requested {
+  // (Without a C compiler a program asked for native is still checked, as one that is not is.)
+  if check_only && (!native_requested || !lil_c_driver::has_c_compiler()) {
     placed_chk = per_file::empty_placed_state();
     rc_chk = 0;
     b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_chk, (env_variable("LOFT_CHECK_WORLD") ?? "") != "", rc_chk, true);
@@ -1139,13 +1140,22 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     ask = lil_targets::Ask { file_name: file_name, lib_dirs: lib_dirs, project_dir: project_dir, no_warnings: no_warnings, deny_warnings: denied, rt_dir: rt_dir, out: out_asked, ship: ships, names: html_names, threads: html_threads, host_provided: html_host_provided, assets: target_assets };
     return if has_native_esp { lil_targets::build_native_esp(std!, ask) } else if has_native_android { lil_targets::build_native_android(std!, ask) } else if has_native_wasm { lil_targets::build_native_wasm(std!, ask) } else { lil_targets::build_html_page(std!, ask, has_debug_flag) };
   }
-  // Native execution mode (with automatic interpreter fallback when no C compiler is present and
-  // `--native` / `--native-c` / `--out` / `--ship` was not explicitly requested).
+  // `@C102` — no C compiler never stops a run: it interprets, saying why where native was asked for or
+  // in a source checkout, and in silence from a release.  `LOFT_REQUIRE_NATIVE` makes it a refusal, and
+  // `--out` asked for a build, which nothing here can stand in for.
   use_native = native_mode;
   if use_native && !lil_c_driver::has_c_compiler() {
-    if native_requested || has_dist_dir || ship_build {
-      eprintln("loft: no C compiler found (set LOFT_CC or CC)");
+    why = lil_c_driver::no_compiler();
+    if has_dist_dir {
+      eprintln("loft: {why}");
       return 1;
+    }
+    if !check_only && lil_c_driver::native_required() {
+      eprintln("loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable ({why}); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.");
+      return 3;
+    }
+    if native_requested || ship_build || (root != "" && exists("{root}/selfhost/front/loft.loft")) {
+      eprintln("loft: {why}; running interpreted instead.");
     }
     use_native = false;
   }

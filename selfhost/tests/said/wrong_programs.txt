@@ -1,0 +1,416 @@
+## Programs with one mistake each, and what the command answers first (`wrong_programs_test.loft`).
+## `$` in a program is a new line of it.
+
+fn w(n: integer) -> integer { n }$fn main() { v=[1,2]; for a in v par(b=a.,4) { println("{b}"); } }
+= Expect method name after '.'
+
+fn main() { v=[1,2]; for a in v par(b=a.foo(),4) { println("{b}"); } }
+= Parallel method call (form 2) requires a struct element type, not integer
+
+fn w(n: integer) -> integer { n }$fn main() { v=[1,2]; for a in v par(b=w,4) { println("{b}"); } }
+= a parallel worker is one call of a function named at the call — `par(b = f(a, k), threads)` or `par(b = a.method(), threads)`; compute the rest from `b` in the loop body
+
+fn main() { v=[1,2]; for a in v par(b=5,4) { println("{b}"); } }
+= a parallel worker is one call of a function named at the call — `par(b = f(a, k), threads)` or `par(b = a.method(), threads)`; compute the rest from `b` in the loop body
+
+fn w(n: integer) -> integer { n }$fn main() { v=[1,2]; for a in v par(5=w(a),4) { println("x"); } }
+= Expect result variable name after 'par('
+
+fn w(n: integer) -> integer { n }$fn main() { v=[1,2]; for a in v par(b w(a),4) { println("x"); } }
+= Expect '=' after result name 'b' in par(...)
+
+fn f(a: integer, b: integer) -> integer { a+b }$fn main() { println("{f(a: 1, 2)}"); }
+= Positional argument after named argument
+
+fn f(a: integer, b: integer) -> integer { a+b }$fn main() { println("{f(a: 1, a: 2)}"); }
+= Duplicate named argument 'a'
+
+fn main() { x = nosuch(3); println("{x}"); }
+= Unknown function nosuch
+
+fn main() { for a#index in [1] { println("x"); } }
+= Expect token in
+
+fn main() { v=[1]; for a in v { println("{a#before}"); } }
+= Unknown loop attribute 'a#before'; use #index, #count, #first, #last, #after, #remove, or #break
+
+fn main() { x=3; println("{x#index}"); }
+= Incorrect #index variable on x
+
+fn main() { x=3; println("{x#after}"); }
+= Incorrect #after variable on x (only valid in text loops)
+
+fn main() { v=[(1,2)]; for (a,b,c) in v { println("{a}"); } }
+= for-destructure: pattern has 3 names but iterated tuple has 2 elements
+
+fn main() { v=[1]; for (a,b) in v { println("{a}"); } }
+= for-destructure requires a tuple element type, got integer
+
+fn main() { v=[(1,2)]; for (a,3) in v { println("{a}"); } }
+= Expect identifier in for-destructure pattern
+
+fn main() { v=[(1,2)]; for (a,b in v { println("{a}"); } }
+= Expect ')' to close for-destructure pattern
+
+fn main() { v=[1]; for a: integer in v { println("{a}"); } }
+= loop variable 'a' is type-inferred from the iterable — remove the ': <type>' annotation (write `for a in …`)
+
+fn main() { for a in { println("x"); } }
+= Expect token {
+
+fn main() { for in [1] { println("x"); } }
+= Expect variable after for
+
+fn main() { for 3 in [1] { println("x"); } }
+= Expect variable after for
+
+fn main() { v=[2,1]; sort(v, 3); println("{v}"); }
+= sort requires 1 argument: sort(vector)
+
+fn main() { sort(3); }
+= sort requires a vector argument
+
+fn main() { v=[2,1]; insert(v, 3); }
+= insert requires 3 arguments: insert(vector, index, element)
+
+fn main() { insert(3,1,2); }
+= insert requires a vector as first argument
+
+fn main() { v=[2,1]; reserve(v); }
+= reserve requires 2 arguments: reserve(vector, count)
+
+fn main() { v=[2,1]; reverse(v, 1); }
+= reverse requires 1 argument: reverse(vector)
+
+fn main() { reverse(1); }
+= reverse requires a vector argument
+
+enum E { A, B }$fn main() { e=A; x = match e { A 1, B => 2 }; println("{x}"); }
+= Expect token =>
+
+type = integer;$fn main() { }
+= Expect name in type definition
+
+type A = integer;$type A = text;$fn main() { }
+= type 'A' conflicts with a type of the same name already defined at
+
+struct A { x: integer }$struct A { y: integer }$fn main() { }
+= struct 'A' conflicts with a struct of the same name already defined at
+
+fn f() { }$fn f() { }$fn main() { }
+= Cannot redefine 'f' (already defined at
+
+type A = ;$fn main() { }
+= Expected a type after =
+
+fn () { }$fn main() { }
+= Expect name in function definition
+
+fn f<3>(a: integer) { }$fn main() { }
+= Expect token >
+
+fn f<T: 3>(a: T) { }$fn main() { }
+= Expect token >
+
+fn f(a: integer) -> integer;$#rust 3$fn main() { }
+= #rust is the standard library's own Rust template, not a library route; a library's native part is C: bind the function with `#c "<symbol>" "<signature>"` and list its source under `[c] shim`
+
+fn f(a: integer) -> integer { a }$#hot$fn main() { }
+= #hot and #cold set the dispatch priority of a standard-library operator
+
+fn f(a: integer) -> integer { a }$#superseded 3$fn main() { }
+= Expect #superseded successor name string, e.g. #superseded "write_through"
+
+fn f(a: integer) -> integer { a }$#impure host_io$fn main() { }
+= Expect '(' after #impure — use #impure(host_io|prng|io|parent_write|par_call)
+
+fn f(a: integer) -> integer { a }$#impure(xyz)$fn main() { }
+= Unknown #impure category "xyz" — expected host_io|prng|io|parent_write|par_call
+
+fn f(a: integer) -> integer { a }$#impure(io$fn main() { }
+= Expect ')' after #impure category
+
+fn f(a: ) { }$fn main() { }
+= Expecting a type
+
+fn f(a: (integer)) { }$fn main() { }
+= Tuple types require at least 2 elements
+
+fn f(a: hash<(integer,integer)>) { }$fn main() { }
+= hash<(...)> not supported — tuple element types only allowed on vector / iterator
+
+fn f(a: sorted<fn(integer)>) { }$fn main() { }
+= sorted<fn(...)> not supported — fn-ref element types only allowed on vector / iterator
+
+fn f(a: iterator<>) { }$fn main() { }
+= Expect token )
+
+fn f(a: integer<text>) { }$fn main() { }
+= Subtype only allowed on structures
+
+struct S { k: integer }$struct D { h: hash<S[z]> }$fn main() { }
+= Field `h`: `z` is not a field of `S`, so it cannot be a key — the fields of `S` are: k. A keyed collection names its keys as FIELDS OF ITS ELEMENT — write `hash<Element[key_field]>`, not `hash<key, Element>`
+
+struct S { k: integer }$struct D { h: hash<S[]> }$fn main() { }
+= a keyed collection needs at least one key field — `[]` names none, so every record would share one key; name the field to key on, as in `hash<Row[id]>`, or hold the records in a `vector<…>`
+
+struct S { k: integer }$struct D { h: hash<S[-k]> }$fn main() { }
+= Structure doesn't support descending fields
+
+struct S { k: integer }$struct D { h: hash<S[3]> }$fn main() { }
+= Expect token ]
+
+struct S { capability k: integer }$fn main() { }
+= Expect token :
+
+capability ;$fn main() { }
+= Expect a capability name after `capability`
+
+value enum E { A }$fn main() { }
+= `value` must be followed by `struct`
+
+interface { fn a(self: Self); }$fn main() { }
+= Expect interface name
+
+interface I { type ; }$fn main() { }
+= Expect an associated type name after 'type' in interface body
+
+interface I { type A: ; }$fn main() { }
+= Expect an interface name after ':' in an associated type bound
+
+interface I { op 3 (self: Self) -> Self; }$fn main() { }
+= Expected operator symbol after 'op' in interface body
+
+interface I { x: integer }$fn main() { }
+= Expected 'fn' in interface body
+
+interface I { fn (self: Self); }$fn main() { }
+= Expect token }
+
+interface I : { fn a(self: Self); }$fn main() { }
+= Expect an interface name after ':' in interface header
+
+fn main() { x = zork; println("{x}"); }
+= Unknown variable 'zork'
+
+fn f() -> integer { return "a"; }$fn main() { f(); }
+= expected integer, got text on return
+
+fn f() -> iterator<integer> { yield from 3; }$fn main() { for a in f() { println("{a}"); } }
+= yield from requires an iterator expression
+
+fn main() { while { println("x"); } }
+= Expect token {
+
+fn main() { (a,b) = 3; println("{a}"); }
+= Cannot destructure a non-tuple value
+
+struct S { x: integer }$fn main() { s=S{x:1}; println("{s.}"); }
+= Expect a field name
+
+struct S { x: integer }$fn main() { s=S{x:1}; println("{s.3}"); }
+= `.3` reads a TUPLE element, and `S` is not a tuple — name the field instead
+
+struct S { x: integer }$fn main() { s=S{x:1}; s.x(); }
+= Expect token ;
+
+fn main() { v=[1,2]; for a in v { v#remove(a); } }
+= Expect token ;
+
+fn main() { v=[1,2]; v.remove("a"); println("{v}"); }
+= Invalid index in remove
+
+struct P { x: float, y: float }$struct D { s: spatial<P[x,y]> }$fn main() { d=D{s:[P{x:1.0,y:2.0}]}; for p in d.s["a"..] { println("{p}"); } }
+= a spatial index interleaves integer coordinates into a Morton code, and the axis `x` is `float` — store the coordinate as an integer in a unit fine enough for it (millimetres, not metres), or key on the VALUE with `sorted` / `index`
+
+struct P { x: float, y: float }$struct D { s: spatial<P[x,y]> }$fn main() { d=D{s:[P{x:1.0,y:2.0}]}; for p in d.s[(1.0)..] { println("{p}"); } }
+= a spatial coordinate needs 2 axes, got 1
+
+struct P { x: float, y: float }$struct D { s: spatial<P[x,y]> }$fn main() { d=D{s:[P{x:1.0,y:2.0}]}; p = d.s[(1.0,2.0)]; println("{p}"); }
+= a spatial slice needs a range: `xs[(x,y)..]`, `xs[(x,y)..:n]`, or `xs[(x1,y1)..(x2,y2)]`
+
+struct P { x: float, y: float }$struct D { s: spatial<P[x,y]> }$fn main() { d=D{s:[P{x:1.0,y:2.0}]}; for p in d.s[(1.0,2.0,3.0)..] { println("{p}"); } }
+= a spatial coordinate needs 2 axes, got 3
+
+struct S { k: integer }$struct D { h: hash<S[k]> }$fn main() { d=D{h:[S{k:1}]}; println("{d.h[1,2]}"); }
+= Expect token ]
+
+use self::;$fn main() { }
+= expected a module name after `use self::`
+
+fn main() { }$use math;
+= use statements must appear before all definitions
+
+enum E { A { x: integer, y: integer }, B }$fn main() { e=A{x:1,y:2}; match e { A{x, x} => println("{x}"), B => {} } }
+= duplicate field binding 'x' in match arm
+
+enum E { A, B }$fn main() { e=A; println("{e is A | }"); }
+= Expected variant name after `|` in `is` test
+
+fn main() { e=3; println("{e is A}"); }
+= 'is' requires an enum type, got integer
+
+enum E { A, B }$fn main() { e=A; println("{e is E::}"); }
+= expect variant name after '::'
+
+enum E { A, B }$fn main() { e=A; println("{e is E.}"); }
+= expect variant name after '.'
+
+enum E { A, B }$fn main() { e=A; match e { A | => {}, B => {} } }
+= expect variant name after '|'
+
+enum E { A { x: integer }, B }$fn main() { e=A{x:1}; match e { A{z} => println("{z}"), B => {} } }
+= variant A has no field 'z'
+
+fn main() { v=[1,2]; match v { 3 => {}, _ => {} } }
+= Expect token }
+
+fn main() { v=[1,2]; match v { [+] => {}, _ => {} } }
+= the arms of a `match` are separated by a comma — write `,` after this arm
+
+fn main() { t=(1,2); match t { (a b) => {}, _ => {} } }
+= expected ',' between tuple pattern elements
+
+fn main() { t=(1,2); match t { (a, b => {}, _ => {} } }
+= expected ')' to close tuple pattern
+
+struct S { x: Nosuch }$fn main() { }
+= Undefined type Nosuch
+
+struct S { x: vector<Nosuch> }$fn main() { }
+= Undefined type Nosuch
+
+fn main() { x=3; println("{x.y}"); }
+= Unknown field integer.y
+
+struct S { x: integer }$fn main() { s=S{x:1}; s.y = 3; println("{s}"); }
+= Unknown field S.y
+
+#link foo$fn main() { }
+= Unknown link mode '#link foo' (expected '#link static' or '#link dynamic')
+
+enum E { A }$fn main() { e = E::; }
+= Expecting identifier after ::
+
+enum E { A }$fn main() { e = Q::A; }
+= Unknown variable 'Q'
+
+enum E { A }$fn main() { e = E::Z; println("{e}"); }
+= unknown variant E::Z
+
+fn main() { x = vector<integer>; }
+= Expected '.parse(' after vector<T>
+
+fn main() { x = vector<integer>.foo("a"); }
+= Expect token ;
+
+fn main() { f=file("a"); x = f#read; println("{x}"); }
+= f#read without (size) requires a fixed-width 'as <type>' cast (i32, u8, u16, integer, single, float, ...)
+
+fn main() { f=file("a"); x = f#read as text; println("{x}"); }
+= f#read without (size) requires a fixed-width 'as <type>' cast (i32, u8, u16, integer, single, float, ...)
+
+fn main() { f=file("a"); x = f#zork; println("{x}"); }
+= Expect token ;
+
+struct S { x: integer }$fn main() { s = S{ 3 }; println("{s}"); }
+= Expect token ;
+
+struct S { x: integer }$fn main() { s = S{ .. }; println("{s}"); }
+= Expected the record to copy from after `..` — write `..base`, or leave the `..` out
+
+struct S { x: integer }$fn main() { s = S{ x }; println("{s}"); }
+= Unknown variable 'x'
+
+fn main() { x = 3; x.size = 4; }
+= Unknown field integer.size
+
+fn main() { x = 3 as ; }
+= Expected a value after `as`
+
+fn main() { x = "3" as zork; println("{x}"); }
+= Undefined type zork
+
+fn main() { x = (3,); println("{x}"); }
+= Tuple literals require at least 2 elements
+
+fn main() { x = fn ; }
+= Use the function name directly, without 'fn' prefix
+
+fn main() { x = fn nosuch; x(); }
+= Use the function name directly, without 'fn' prefix
+
+struct S { x: integer }$fn main() { v = [S{x:1}; "a"]; println("{v}"); }
+= Expect a number as the object multiplier
+
+fn main() { v = [1; "a"]; println("{v}"); }
+= Expect a number as the object multiplier
+
+fn main() { v = [1; ]; println("{v}"); }
+= Expect a number as the object multiplier
+
+#width 48$fn main() { }
+= Unknown width '#width 48' (expected '#width 32' or '#width 64')
+
+#width$fn main() { }
+= Unknown width '#width ' (expected '#width 32' or '#width 64')
+
+fn f(a: integer, a: text) { }$fn main() { }
+= Double attribute 'f.a'
+
+struct S { x: integer, x: text }$fn main() { }
+= field `x` is already declared
+
+enum E { A, A }$fn main() { }
+= Duplicate variant `A` in enum `E`
+
+fn f(a: integer b: integer) { }$fn main() { }
+= Expect token )
+
+fn main() { f = file("a"); f#size = "x"; }
+= Cannot assign text to a field of type integer
+
+fn main() { x = 3; x[1] = 2; }
+= a value of type integer cannot be indexed: `[…]` belongs to vector, text and the keyed collections
+
+fn main() { x = 3; for a in x { println("{a}"); } }
+= cannot iterate over integer; expected vector, sorted, index, hash, text, or range
+
+fn main() { type_of(); }
+= Unknown function type_of
+
+struct S { x: integer }$fn main() { s=S{x:1}; println("{field_value(s, "x")}"); }
+= field_value takes a position or a path of positions — text is neither
+
+struct S { x: integer }$fn main() { s=S{x:1}; println("{field_value(s)}"); }
+= Unknown function field_value
+
+fn main() { a = 1; if a { println("x") } else if { } }
+= Expect token {
+
+fn main() { return 3; }
+= Expect no expression after return
+
+fn main() { break; }
+= Cannot break outside a loop
+
+fn main() { continue; }
+= Cannot continue outside a loop
+
+fn main() { yield 3; }
+= yield is only allowed inside generator functions (return type must be iterator<T>)
+
+fn f(a: integer = "x") { }$fn main() { f(); }
+= expected integer, got text on default value
+
+const A = ;$fn main() { }
+= Expected a value after `=`
+
+const A = zork();$fn main() { }
+= Unknown function zork
+
+const A: text = 3;$fn main() { println("{A}"); }
+= constant 'A' is declared text but its value is integer — write the value at the declared type, or change the declaration
+
+fn f(self: integer) { }$fn main() { 3.f; }
+= Expect call of method integer.f

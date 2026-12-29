@@ -1624,7 +1624,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   if rep_n >= 0 {
     cx = el_ex_assign::expression(e, vars, rep_n);
     if !(el_types::base(cx.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(cx.tp)) {
-      el::refuse(e, "a repeat count of this type: {type_kind(cx.tp)}");
+      el::mistake(e, rep_n, "Expect a number as the object multiplier");
       return refused_build();
     }
     rep_code = cx.code;

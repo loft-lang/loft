@@ -1339,8 +1339,13 @@ pub fn mark_site_unsettled(el: El, key: text, mark: integer) -> boolean {
   }
 }
 
-// What elaboration does not carry yet: recorded once, so the gate names the construct.
 // A refusal and the definition it was met in (`El::refused_in`).
+// Where the refusal `what` was met, as a diagnostic tells its place; "" for one with no line.
+pub fn refusal_place(el: El, what: text) -> text {
+  for r in el.refused_in { if r.what == what && r.line > 0 && r.file != "" { return "\n  --> {r.file}:{r.line}"; } }
+  ""
+}
+
 // `<line>:<col>` of where the elaborator is, for a `refuse` or `route` state line
 // (port-debug-output.md § 2): the expression node being elaborated, or — outside any expression
 // (a declaration) — the line being read with column 0.
@@ -1362,9 +1367,11 @@ pub struct TraceSeen {
 pub struct RefusedIn {
   pub what: text,
   pub fname: text,
-  pub line: integer
+  pub line: integer,
+  pub file: text = ""
 }
 
+// What elaboration does not carry yet: recorded once, so the gate names the construct.
 pub fn refuse(el: El, what: text) {
   // `LOFT_ELAB_SKIP=<text>`: a measurement switch — a refusal starting with that text is not
   // recorded, so a run shows whether the code built beside it already agrees with Rust's (a
@@ -1387,7 +1394,7 @@ pub fn refuse(el: El, what: text) {
     }
   }
   if !known {
-    el.refused_in += [RefusedIn { what: what, fname: fname, line: if el.decl_line > el.line { el.decl_line } else { el.line } }];
+    el.refused_in += [RefusedIn { what: what, fname: fname, line: if el.decl_line > el.line { el.decl_line } else { el.line }, file: el.file }];
   }
   for r in el.refused {
     if r == what {
@@ -1501,6 +1508,9 @@ pub fn lambda_self_use(e: El, name: text) -> text {
 pub fn diag_error(el: El, at: integer, msg: text) {
   diag_at_coded(el, diagnostics::DG_ERROR, "", at, msg);
 }
+
+// A mistake in the program, said once: the first pass reads the same line, and may not know its types yet.
+pub fn mistake(el: El, at: integer, msg: text) { if !el.first_pass { diag_error(el, at, msg); } }
 
 pub fn diag_error_pos(el: El, file: text, line: integer, pos: integer, msg: text) {
   diagnostics::add_at_coded(el.diags, diagnostics::DG_ERROR, "", msg, file, line, pos);

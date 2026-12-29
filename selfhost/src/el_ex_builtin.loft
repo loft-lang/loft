@@ -273,7 +273,7 @@ pub fn group_member(e: el::El, n: ir::Node) -> boolean {
 pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) -> Ex {
   inner = match el_types::base(x.tp) { TyVector { inner: vi } => vi, _ => ir::TyUnknown { n: 0 } };
   if !el_types::is_unknown(i.tp) && !(el_types::base(i.tp) is TyInteger) {
-    el::refuse(e, "a `remove` whose index is not an integer: {type_kind(i.tp)}");
+    el::mistake(e, at, "Invalid index in remove");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if e.first_pass {

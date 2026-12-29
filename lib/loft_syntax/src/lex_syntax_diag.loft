@@ -11,6 +11,7 @@
 use lex::*;
 use syntax;
 use diagnostics;
+use lex_expected;
 
 fn tok_at(p: syntax::Syntax, idx: integer) -> Tok {
   if idx < 0 || idx >= len(p.src) {
@@ -104,6 +105,7 @@ fn unread_hole(p: syntax::Syntax, x: LexErr, target_file: text, d: diagnostics::
   }
   missing: vector<text> = [];
   before = tok_at(p, bad - 1);
+  // (A constant too: loft#3448.)
   if is_value_expecting_op(before) { missing += ["Expected a value after `{spell(before)}`"]; }
   missing += [HOLE_OPEN];
   k = bad;
@@ -284,6 +286,16 @@ fn known_shape(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagno
     }
   }
   if known_pattern(p, f, file, d) { return true; }
+  // An arm's pattern and its answer with nothing between them.
+  if (prev is Ident || prev is Int || prev is Str) && (cur is Int || cur is Str || cur is Ident || cur is Float) && in_match(p, f) {
+    k = f - 1;
+    #decreases k
+    while k > 0 && !(p.src[k]! is LBrace) && !(p.src[k]! is Comma) && !(p.src[k]! is FatArrow) { k -= 1; }
+    if !(p.src[k]! is FatArrow) {
+      after(p, f, file, d, "Expect token =>");
+      return true;
+    }
+  }
   if cur is KwElse && prev is RBrace {
     after(p, f, file, d, "`else` after a statement belongs to a store — `place = value else {{ … }}` runs when the write did not take; this statement writes no place");
     return true;
@@ -333,6 +345,13 @@ fn known_pattern(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diag
       return true;
     }
   }
+  // A literal that ends in `..` with no record behind it (loft#3449).
+  for k in max(0, f - 2)..min(len(p.src), f + 2) {
+    if p.src[k]! is DotDot && tok_at(p, k + 1) is RBrace && (tok_at(p, k - 1) is LBrace || tok_at(p, k - 1) is Comma) && !in_match(p, k) {
+      after(p, k, file, d, "Expected the record to copy from after `..` — write `..base`, or leave the `..` out");
+      return true;
+    }
+  }
   for k in max(0, f - 3)..min(len(p.src), f + 2) {
     if !(p.src[k]! is Pipe) || !(tok_at(p, k + 1) is Ident) || !(tok_at(p, k + 2) is Colon) || ends_operand(tok_at(p, k - 1)) { continue; }
     pn = match tok_at(p, k + 1) { Ident { name } => name, _ => "" };
@@ -374,6 +393,35 @@ fn in_match(p: syntax::Syntax, i: integer) -> boolean {
       depth -= 1;
     }
     k -= 1;
+  }
+  false
+}
+
+// The bracket token `i` stands in, `End` for none.
+fn open_before(p: syntax::Syntax, i: integer) -> Tok {
+  depth = 0;
+  for k in rev(0..i) {
+    t = p.src[k]!;
+    if t is RBracket || t is RParen || t is RBrace { depth += 1; }
+    if t is LBracket || t is LParen || t is LBrace {
+      if depth == 0 { return t; }
+      depth -= 1;
+    }
+  }
+  End
+}
+
+// Does the `)` at token `i` close the parameters of a function or the condition of an `if` or a `while`?
+fn header_ends(p: syntax::Syntax, i: integer) -> boolean {
+  if !(tok_at(p, i) is RParen) { return false; }
+  depth = 0;
+  for k in rev(0..i) {
+    t = p.src[k]!;
+    if t is RParen { depth += 1; }
+    if t is LParen {
+      if depth == 0 { return tok_at(p, k - 1) is KwIf || tok_at(p, k - 1) is KwWhile || tok_at(p, k - 2) is KwFn; }
+      depth -= 1;
+    }
   }
   false
 }
@@ -440,6 +488,13 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
   }
 
   if known_shape(p, f, target_file, d) {
+    return;
+  }
+
+  gap = lex_expected::missing(p);
+  if gap.at >= 0 {
+    if gap.at >= len(p.src) { gap.at = len(p.src) - 1; }
+    after(p, gap.at, target_file, d, gap.say);
     return;
   }
 
@@ -682,6 +737,17 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
     return;
   }
 
+  if ends_operand(prev) && !(prev is KwAs) && !(cur is RBrace || cur is RParen || cur is RBracket) {
+    // Two values with nothing between them: the bracket they stand in, or the statement, ends there.
+    // (A body or a branch that has no brace stands behind the `)` of its header.)
+    held = open_before(p, f);
+    want = if held is LParen { ")" } else if held is LBracket { "]" } else if header_ends(p, f - 1) { "{{" } else if held is LBrace && !(cur is Semi) { ";" } else { "" };
+    if want != "" {
+      after(p, f, target_file, d, "Expect token {want}");
+      return;
+    }
+  }
+
   if cur is Semi {
     diagnostics::add_at(d, diagnostics::DG_ERROR, "Unexpected `;` — expected expression", target_file, ln, cl);
     return;
@@ -699,5 +765,5 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
     return;
   }
 
-  diagnostics::add_at(d, diagnostics::DG_ERROR, "Syntax error: unexpected token", target_file, ln, cl);
+  diagnostics::add_at(d, diagnostics::DG_ERROR, "Syntax error: unexpected {if cur is Ident || cur is Int || cur is Str { "" } else { "'{spell(cur)}'" }}{match cur { Ident { name } => "'{name}'", Int { v } => "{v}", Str => "a text", _ => "" }}", target_file, ln, cl);
 }

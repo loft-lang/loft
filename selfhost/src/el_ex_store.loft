@@ -353,6 +353,18 @@ pub fn reserve_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
   if coll is TyHash && len(list) == 2 && el_types::base(types[1] ?? ir::TyVoid) is TyInteger {
     return ex(el::cl(e, "OpReserveHash", [list[0]!, list[1]!, ir::NdInt { n: el_schema::keyed_type(e, coll) }]), ir::TyVoid);
   }
+  if len(list) != 2 {
+    el::diag_error(e, -1, "reserve requires 2 arguments: reserve(vector, count)");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  if !el_types::is_unknown(types[1]!) && !(el_types::base(types[1]!) is TyInteger) {
+    el::diag_error(e, -1, "reserve's count must be an integer — reserve(collection, count)");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  if !el_types::is_unknown(coll) && !(coll is TyVector) && !(coll is TyHash) {
+    el::diag_error(e, -1, "reserve takes a vector or a hash as its first argument — a sorted, index, spatial or trie collection has no capacity to set");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   stride = match coll { TyVector { inner } => el_ex_member::elem_stride(e, inner), _ => -1 };
   if len(list) != 2 || !(el_types::base(types[1] ?? ir::TyVoid) is TyInteger) || stride < 0 {
     refuse_known(e, coll, "a `reserve` of this collection or with these arguments: {type_kind(coll)}");

@@ -2523,14 +2523,16 @@ impl Parser {
                     // still require explicit `(n)`.
                     let nat_size = if self.first_pass {
                         Some(0_i64)
+                    } else if matches!(tp, Type::Text(_)) {
+                        // The four bytes `text` is declared at are its record number, not its
+                        // size (loft#3450).
+                        None
                     } else if let Some(n) = forced {
                         Some(i64::from(n))
                     } else {
                         let packed = tp.size(false);
                         if packed > 0 {
                             Some(i64::from(packed))
-                        } else if matches!(tp, Type::Text(_)) {
-                            None
                         } else {
                             // The WIRE width, not the padded store size (@C138).
                             let db_sz = self
@@ -8305,6 +8307,9 @@ impl Parser {
     fn open_update_base(&mut self, open: u32) -> Option<Value> {
         let base_pos = *self.lexer.peek_pos();
         let mut base = Value::Null;
+        if self.base_absent() {
+            return None;
+        }
         let own = self.literal_type(open);
         let outer = std::mem::replace(&mut self.expected, own);
         let base_tp = self.expression(&mut base);
@@ -9585,6 +9590,10 @@ impl Parser {
             *code = Value::Null;
             return Type::Never;
         }
+        if self.base_absent() {
+            *code = Value::Null;
+            return Type::Never;
+        }
         let base_pos = *self.lexer.peek_pos();
         let mut base = Value::Null;
         // `(E-Record)` — the base is reduced before the field values written ahead of it.
@@ -9956,9 +9965,26 @@ impl Parser {
         None
     }
 
+    /// `(E-Record)` — a `..` takes its fields from a record, and one is named: `S { x: 1, .. }`
+    /// left the whole value null (loft#3449).  Refused, and the rest of the body read past.
+    fn base_absent(&mut self) -> bool {
+        if !self.operand_absent() {
+            return false;
+        }
+        if !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "Expected the record to copy from after `..` — write `..base`, or leave the `..` out"
+            );
+        }
+        self.skip_object_body();
+        true
+    }
+
     /// Consume the rest of a `{ … }` body after an error inside it, so the parser continues at
     /// the token after the closing brace instead of cascading.
-    fn skip_object_body(&mut self) {
+    pub(crate) fn skip_object_body(&mut self) {
         let mut depth = 1;
         while depth > 0 {
             if self.lexer.has_token("{") {

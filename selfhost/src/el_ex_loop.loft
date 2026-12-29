@@ -467,9 +467,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     members = match elem { TyTuple { elems } => elems, _ => [] };
     td = el_types::tuple_def_of(e, members);
     if len(members) != len(binds) || td < 0 {
-      if !e.first_pass || !el_types::is_unknown(elem) {
-        el::refuse(e, "a `for` destructuring something other than a tuple of its arity");
-      }
+      no_such_pattern(e, elem, len(binds));
       return ex(ir::NdNull, ir::TyVoid);
     }
     var_tp = ir::TyReference { n: td, dep: [vec] };
@@ -710,6 +708,14 @@ pub fn yield_slot(t: ir::TypeT) -> integer {
   }
 }
 
+// `@FR-S-Destructure` — a `for` whose pattern of `names` names does not fit its element type.
+fn no_such_pattern(e: el::El, elem: ir::TypeT, names: integer) {
+  if e.first_pass || el_types::is_unknown(elem) { return; }
+  held = match el_types::base(elem) { TyTuple { elems } => len(elems), _ => 0 };
+  if held == names { el::refuse(e, "a `for` destructuring a tuple with no record type"); return; }
+  el::diag_error(e, -1, if held > 0 { "for-destructure: pattern has {names} names but iterated tuple has {held} elements" } else { "for-destructure requires a tuple element type, got {el_convert::source_type_name(e, elem)}" });
+}
+
 // `parse_for` over a generator (`Type::Iterator` of a call): the coroutine held in a `___gen_N`,
 // each turn its next value (`OpCoroutineNext`, the element's size), the loop left once it is
 // exhausted (`OpCoroutineExhausted`).
@@ -722,7 +728,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   if len(h.binds) > 1 {
     members = match step { TyTuple { elems } => elems, _ => [] };
     if len(members) != len(h.binds) {
-      el::refuse(e, "a `for` destructuring something other than a tuple of its arity");
+      no_such_pattern(e, step, len(h.binds));
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
@@ -1244,7 +1250,7 @@ pub fn yield_from(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   sub = el_ex_assign::expression(e, vars, n);
   if !(sub.tp is TyIterator) {
     if !e.first_pass && !cursor_vector_mismatch(e, sub, ir::TyIterator { step: match el_types::base(sub.tp) { TyVector { inner: yfi } => yfi, _ => ir::TyVoid }, inner: ir::TyNull }) {
-      el::refuse(e, "a `yield from` of something other than a generator");
+      if !el_types::is_unknown(sub.tp) { el::diag_error(e, n, "yield from requires an iterator expression"); }
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2027,9 +2033,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if destructure {
     cmembers = match elem { TyTuple { elems: dmes } => dmes, _ => [] };
     if len(cmembers) != len(binds) || (!gen && ctd < 0) {
-      if !e.first_pass || !el_types::is_unknown(elem) {
-        el::refuse(e, "a comprehension destructuring something other than a tuple of its arity");
-      }
+      no_such_pattern(e, elem, len(binds));
       return ex(ir::NdNull, ir::TyVoid);
     }
   }

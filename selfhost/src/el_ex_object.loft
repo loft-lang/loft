@@ -423,7 +423,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
   if rep_n >= 0 {
     rcx = el_ex_assign::expression(e, vars, rep_n);
     if !(el_types::base(rcx.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(rcx.tp)) {
-      el::refuse(e, "a repeat count of this type: {type_kind(rcx.tp)}");
+      el::mistake(e, rep_n, "Expect a number as the object multiplier");
       return null;
     }
     rep_code = rcx.code;
@@ -2354,7 +2354,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
   }
   elems: vector<ir::TypeT> = match x.tp { TyTuple { elems: es } => es, _ => [] };
   if len(elems) == 0 {
-    refuse_known(e, x.tp, "a destructure of this value: {type_kind(x.tp)}");
+    if !el_types::is_unknown(x.tp) { el::mistake(e, -1, "Cannot destructure a non-tuple value"); }
     return ex(ir::NdNull, ir::TyVoid);
   }
   if len(elems) != len(places) && !e.first_pass {

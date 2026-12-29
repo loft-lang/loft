@@ -101,8 +101,9 @@ static uint32_t loft_crt_cur_pc = 0;
  * the ones that stop it; a test's never do. */
 static int loft_crt_program;
 #define LOFT_LOGS_FAULTS(cx) (loft_crt_program || !(cx)->in_test)
-/* The driver tells the fault that stopped a program, with its place (`lil_fault::shown`). */
-#define LOFT_SAYS_FAULT(cx) (!(loft_crt_program && (cx)->in_test))
+/* What stopped a run is told by who runs it: a program's with its place (`lil_fault::shown`), a test's on
+ * the line that names the test, and one that was expected not at all. */
+#define LOFT_SAYS_FAULT(cx) (!(cx)->in_test)
 #define LOFT_STRICT_AT (loft_crt_cur_pc)
 #define LOFT_STRICT_TELL(cx, r) loft_crt_strict_tell((cx), (r).store_nr, (r).rec, (r).pos)
 static void loft_crt_strict_tell(struct loft_cx *cx, uint32_t store, uint32_t rec, uint32_t pos);
