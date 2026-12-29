@@ -1688,6 +1688,11 @@ impl Lexer {
         self.diagnostics.rewind(mark);
     }
 
+    /// See [`Diagnostics::rewind_to_reread`].
+    pub fn rewind_diagnostics_to_reread(&mut self, mark: (usize, Level)) {
+        self.diagnostics.rewind_to_reread(mark);
+    }
+
     /// See [`Diagnostics::drop_repeats_since`].
     pub fn drop_repeated_diagnostics(&mut self, mark: (usize, Level)) {
         self.diagnostics.drop_repeats_since(mark);
@@ -3185,11 +3190,13 @@ impl Lexer {
 
     fn err(&mut self, level: Level, error: &str) {
         diagnostic!(self, level, "{error}");
+        self.diagnostics.note_scanned();
     }
 
     /// Like [`err`], but carries a stable diagnostic `code` (@PLN102 arc-E E1).
     fn err_coded(&mut self, level: Level, code: &'static str, error: &str) {
         diagnostic!(self, level, code = code, "{error}");
+        self.diagnostics.note_scanned();
     }
 
     /// A literal `}` where a format string expects a hole to close.
