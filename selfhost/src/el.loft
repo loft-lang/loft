@@ -449,6 +449,15 @@ pub struct LateCallJoin {
   pub line: integer
 }
 
+// `@FR-F-Default-Field`: a function field whose default names a function no walk had read yet, with
+// the name in the file that wrote it.
+pub struct NamedBelow {
+  pub owner: integer,
+  pub field: text,
+  pub source: integer,
+  pub callee: text
+}
+
 pub struct LateLambdaRet {
   pub lambda: integer,
   pub callee: text,
@@ -998,6 +1007,7 @@ pub struct El {
   // name a variant (a parameter, a cast), else the keyed collection it is the element of.
   pub type_place: text = "",
   pub variant_mentions: vector<VariantMention> = [],
+  pub named_below: vector<NamedBelow> = [],
   pub late_lambda_returns: vector<LateLambdaRet> = [],
   pub late_null_lines: vector<VarNullLine> = [],
   pub union_slot_frames: vector<SlotFrame> = [],

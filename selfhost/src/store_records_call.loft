@@ -2310,7 +2310,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       // answer is a value, its variant's tag set.
       site = add_site(r, call_nid, OR_CALL, d);
       nk = fresh_store(s, site);
-      if len(args) > 2 && match binds::unspan_node(args[2]!) { NdInt { n: chk } => chk == 1, _ => false } {
+      if len(args) > 2 && match binds::unspan_node(args[2]!) { NdInt { n: chk } => chk % 2 == 1, _ => false } {
         s.tagged = iset_add(s.tagged, nk);
         Val { pts: [pt_store(nk), pt_null()], corr: [nk] }
       } else {

@@ -383,7 +383,7 @@ fn bound_dirs_beside(own: &Path, ttl: std::time::Duration, budget: u64) {
     let mut others: Vec<(std::time::Duration, PathBuf)> = crate::file_access::read_dir(all)
         .unwrap_or_default()
         .iter()
-        .filter(|d| d.file_name().is_some_and(|n| is_key(&n)))
+        .filter(|d| crate::file_access::PathText::file_name(d).is_some_and(|n| is_key(&n)))
         .map(|d| d.os_spelling())
         .filter(|d| d != own && crate::file_access::own_dir_metadata(d).is_some())
         .map(|d| (idle(&d), d))

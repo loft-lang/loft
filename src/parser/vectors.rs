@@ -12108,7 +12108,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // so vector storage uses the flat narrow-int path.  The
             // semantic difference (d_nr vs. integer) is recovered at
             // read-back time via fn-ref unbox.
-            Type::Function(..) => self.database.int(0, false),
+            Type::Function(..) => self.database.function(&self.data.function_slot_name(in_t)),
             Type::Reference(r, _) | Type::Enum(r, _, _) => self.data.def(*r).known_type(),
             Type::Hash(tp, key, _) => {
                 let r = self.database.keyed_type(&self.data, in_t);

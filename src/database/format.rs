@@ -386,6 +386,16 @@ enum TextErr {
     Misfit(Vec<super::structures::WalkErr>),
 }
 
+/// The place of a misfit in `text`, and what the value should have been where that is said.
+fn format_misfit(text: &str, e: &super::structures::WalkErr) -> String {
+    let mut out = format_walk_err(text, e.at, &e.path);
+    if let Some(why) = &e.why {
+        out.push_str(": ");
+        out.push_str(why);
+    }
+    out
+}
+
 fn format_walk_err(text: &str, at: usize, path: &[String]) -> String {
     let (line, col) = crate::json::line_col_of(text, at);
     let mut out = format!("line {line}:{col} path:");
@@ -841,7 +851,7 @@ impl Stores {
             TextErr::Malformed(msg) => msg,
             TextErr::Misfit(failed) => failed
                 .iter()
-                .map(|e| format_walk_err(text, e.at, &e.path))
+                .map(|e| format_misfit(text, e))
                 .collect::<Vec<_>>()
                 .join("|"),
         })
@@ -989,9 +999,7 @@ impl Stores {
     /// or with a value that does not fit, is null, and only `json_errors()` says why.
     pub fn record_from_text(&mut self, text: &str, tp: u16, checked: bool) -> DbRef {
         self.last_json_errors.clear();
-        self.read_record(text, tp, checked, |_, _, e| {
-            format_walk_err(text, e.at, &e.path)
-        })
+        self.read_record(text, tp, checked, |_, _, e| format_misfit(text, e))
     }
 
     /// `T.parse(JsonValue)` for a type `tp`: the tree `src` written as JSON and read as
@@ -1002,14 +1010,20 @@ impl Stores {
         let tree = crate::native::dbref_to_parsed(self, src);
         let text = crate::json::to_exact_json(&tree);
         self.read_record(&text, tp, false, |stores, tp, e| {
-            stores.json_value_misfit(&tree, tp, &e.path)
+            stores.json_value_misfit(&tree, tp, e)
         })
     }
 
     /// Why the value at `path` of the document `tree`, read as a `tp`, did not fit.  The place is
     /// named from the innermost record around it, as `Type.field` with the indexes below that.
-    fn json_value_misfit(&self, tree: &crate::json::Parsed, tp: u16, path: &[String]) -> String {
+    fn json_value_misfit(
+        &self,
+        tree: &crate::json::Parsed,
+        tp: u16,
+        e: &super::structures::WalkErr,
+    ) -> String {
         use crate::json::Parsed;
+        let path = &e.path;
         let (mut at, mut tp, mut owner) = (tree, tp, self.payload_type(tree, tp).1);
         let mut place = String::new();
         for (n, seg) in path.iter().enumerate() {
@@ -1039,6 +1053,9 @@ impl Stores {
             (at, tp) = next;
         }
         let place = format!("{}{place}", self.types[owner as usize].name);
+        if let Some(why) = &e.why {
+            return format!("{place}: {why}");
+        }
         let (value, tp) = self.payload_type(at, tp);
         let expected = match &self.types[tp as usize].parts {
             Parts::Struct(_) | Parts::EnumValue(_, _) | Parts::DbRef => "JObject",
@@ -1130,10 +1147,18 @@ impl Stores {
         self.read_slot = ReadSlot::default();
         let mut errs = match read {
             Ok(()) => Vec::new(),
-            Err(TextErr::Misfit(failed)) => failed.iter().map(|e| say(self, tp, e)).collect(),
+            Err(TextErr::Misfit(failed)) => {
+                if failed.iter().any(|e| e.path.is_empty()) {
+                    self.owed_back(0);
+                    self.owe_whole(tp, &into);
+                }
+                failed.iter().map(|e| say(self, tp, e)).collect()
+            }
             Err(TextErr::Malformed(msg)) => {
                 self.free(&into);
                 into = self.text_target(tp);
+                self.owed_back(0);
+                self.owe_whole(tp, &into);
                 vec![msg]
             }
         };
@@ -2359,6 +2384,8 @@ impl ShowDb<'_> {
                 Parts::Int(_, _) => {
                     if self.is_null_slot() {
                         s.push_str("null");
+                    } else if self.stores.types[self.known_type as usize].is_function() {
+                        self.write_function(s);
                     } else {
                         write!(s, "{}", self.store().get_i32_raw(self.rec, self.pos)).unwrap();
                     }
@@ -2480,30 +2507,44 @@ impl ShowDb<'_> {
         self.write_close(s, &close);
     }
 
+    /// `@FR-D-Function` — a stored function value is written as the name a text knows it by.  A
+    /// list keeps its length: an element without a name is `null` there
+    /// ([`Self::has_no_name`]).
+    fn write_function(&self, s: &mut String) {
+        let nr = self.store().get_u32_raw(self.rec, self.pos);
+        match self.stores.types[self.known_type as usize].function_name(nr) {
+            Some(name) if self.loft => s.push_str(name),
+            Some(name) => write_json_escaped(s, name),
+            None => s.push_str("null"),
+        }
+    }
+
+    /// `@FR-D-Function` — does field `f` hold a function without a name, a closure or a lambda?
+    /// The render of the record leaves such a field out.
+    fn has_no_name(&self, f: &Field) -> bool {
+        let row = &self.stores.types[f.content as usize];
+        if !row.is_function() {
+            return false;
+        }
+        let nr = self
+            .store()
+            .get_u32_raw(self.rec, self.pos + u32::from(f.position));
+        nr != 0 && row.function_name(nr).is_none()
+    }
+
     /// Return true iff `fields` contains at least one entry that
-    /// `write_fields` would emit — every field but the ones [`Self::is_shown_field`]
+    /// `write_fields` would emit — every field but the ones [`Field::is_shown`]
     /// leaves out.  Used by `write_struct` so the JSON-pretty open-brace newline only
     /// fires when there's something inside.
     fn has_visible_field(fields: &[Field]) -> bool {
-        (0..fields.len()).any(|i| Self::is_shown_field(fields, i))
-    }
-
-    /// `@FR-F-Render-Fields` (@C143) — a record renders EVERY field it declares, a null one as
-    /// `null` (JSON `null` under `:j`), so `{x:3,y:null}` and `{"x":3,"y":null}` say what the
-    /// record holds.  The fields left out are the ones that are not values of the record at
-    /// all: the `enum` discriminator (the variant name already says it), an internal
-    /// `#`-named field, and every member of a linked group but its first
-    /// ([`Field::group_written`]).  None of the three is about null.
-    fn is_shown_field(fields: &[Field], i: usize) -> bool {
-        let fld = &fields[i];
-        fld.name != "enum" && !fld.name.starts_with('#') && Field::group_written(fields, i)
+        (0..fields.len()).any(|i| Field::is_shown(fields, i))
     }
 
     fn write_fields(&self, s: &mut String, fields: &[Field], indent: u16, complex: bool) {
         let mut first = true;
-        let last = (0..fields.len()).rfind(|i| Self::is_shown_field(fields, *i));
+        let last = (0..fields.len()).rfind(|i| Field::is_shown(fields, *i));
         for (f_nr, fld) in fields.iter().enumerate() {
-            if !Self::is_shown_field(fields, f_nr) {
+            if !Field::is_shown(fields, f_nr) || self.has_no_name(fld) {
                 continue;
             }
             if first {

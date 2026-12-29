@@ -37,6 +37,10 @@ pub fn show_type(x: Cx, tp: integer) {
     return;
   }
   x.shows[tp] = true;
+  if ir::is_function_slot(x.b.types[tp]!) {
+    cgen_tables::name_functions(x, tp);
+    return;
+  }
   match x.b.types[tp]!.parts[0]! {
     PtEnum { values } => { for v in values { if v.nr != 65535 { show_type(x, v.nr); } } },
     PtStruct { fields } => show_fields(x, fields),
@@ -128,16 +132,31 @@ fn tagged_child_payload(b: ir::Bundle, c: integer, ptp_out: &integer, pp_out: &i
 fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -> text {
   shown: vector<ir::DbField> = [];
   for f in fields {
-    if f.name != "enum" && !f.name.starts_with("#") && types::group_written(fields, f#index) {
+    if types::shown_field(fields, f#index) {
       shown += [f];
     }
+  }
+  // A field holding a function without a name is left out (`@FR-D-Function`), so which field is
+  // the first is known only at the render.
+  may_skip = false;
+  for f in shown {
+    may_skip = may_skip || ir::is_function_slot(x.b.types[f.content]!);
   }
   any = flag(len(shown) > 0);
   fx = cgen::table_suffix(x, tp);
   out = "static void loft_showf{fx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind, int complex_type) {{\n";
   out += "    int c = loft_show_open(cx, s, fmt, ind, complex_type, {any});\n";
+  if may_skip {
+    out += "    int first = 1;\n";
+  }
   for f in shown {
-    if f#index > 0 {
+    named = ir::is_function_slot(x.b.types[f.content]!);
+    if named {
+      out += "    if (!loft_fn_nameless(cx, loft_field(cx, r, {f.position}), {cgen_tables::functions_of(x, f.content)})) {{\n";
+    }
+    if may_skip {
+      out += "    if (!first) loft_show_sep(cx, s, fmt, ind, c);\n    first = 0;\n";
+    } else if f#index > 0 {
       out += "    loft_show_sep(cx, s, fmt, ind, c);\n";
     }
     out += "    loft_show_name(cx, s, fmt, {c_string(f.name)});\n";
@@ -164,6 +183,9 @@ fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -
       out += "    {show_fn(x, f.content)}(cx, s, loft_field(cx, r, {f.position}), fmt, ind + 1);\n";
     }
     out += "    loft_rr_pop(cx);\n";
+    if named {
+      out += "    }}\n";
+    }
   }
   out + "    loft_show_close(cx, s, fmt, ind, c, {any});\n}}\n"
 }
@@ -212,6 +234,9 @@ fn show_body(x: Cx, tp: integer, chains: boolean) -> text {
   t = x.b.types[tp]!;
   sx = cgen::table_suffix(x, tp);
   complex = flag(t.complex);
+  if ir::is_function_slot(t) {
+    return "    (void) fmt; (void) ind;\n    loft_show_function(cx, s, r, {cgen_tables::functions_of(x, tp)});\n";
+  }
   match t.parts[0]! {
     PtStruct { fields: _ } => "    loft_showf{sx}(cx, s, r, fmt, ind, {complex});\n",
     PtEnumValue { value: _, fields: _ } => {
@@ -341,6 +366,10 @@ pub fn show_code(x: Cx) -> text {
     out += display_override_proto(x, overrides, tp);
   }
   for tp in tps {
+    // A split unit declares its types' numbers after these renders.
+    if x.split_units && ir::is_function_slot(x.b.types[tp]!) {
+      out += "extern const uint32_t {cgen::type_number(x, tp)};\n";
+    }
     sx = cgen::table_suffix(x, tp);
     out += "static void loft_show{sx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);\n";
     if chains {

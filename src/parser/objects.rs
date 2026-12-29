@@ -10700,6 +10700,19 @@ impl Parser {
                 // yet, so they prime here as they always did.
                 self.object_init(list, tp, at, code, &HashSet::new(), &HashSet::new());
                 continue;
+            } else if default == Value::Null && crate::data::holds_bare_function(&tp) {
+                // `@FR-D-Function` — a function type has no null (`@FR-N-Opt`) and no value of its
+                // own: the literal names one, or the field declares one.
+                if !self.first_pass {
+                    let tn = tp.source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "field `{nm}: {tn}` is a function with no default — specify it in the \
+                         constructor, or give it `= <function>`"
+                    );
+                }
+                default = to_default(&tp, &self.data);
             } else if default == Value::Null {
                 // @FR-D-Enum — a BARE (non-`Optional`) enum field takes the variant its enum
                 // defaults to, never its zero, which is its null (variants are 1-based).  Built

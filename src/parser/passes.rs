@@ -1265,6 +1265,7 @@ impl Parser {
                 self.data.definitions[d].returned = updated;
             }
         }
+        self.settle_named_defaults();
         self.declare_tagged_place_returns();
         self.promote_forward_tuple_returns(&adopted);
         self.promote_forward_ref_tuple_params(&adopted);

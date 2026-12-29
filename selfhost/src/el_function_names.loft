@@ -1,0 +1,82 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// `Parser::name_functions` (`@FR-D-Function`): which functions a text, a `JsonValue` or a store
+// file can name where a record holds a function: the program's own, and the `pub` ones of its
+// libraries, whose type is exactly the one declared there.
+// Part of the database subsystem (`@I70`).
+
+use ir;
+use binds;
+use cgen_link;
+use el;
+use el_ex_closure;
+use el_schema;
+use el_types;
+
+// Gives every slot of a function value the functions a text can name there
+// (`DbType.function_names`).
+pub fn name_functions(e: el::El) {
+  for signature in cgen_link::seeded_function_types() {
+    _ = el_schema::function_row_named(e, signature);
+  }
+  slots: vector<integer> = [];
+  for t in e.b.types {
+    if ir::is_function_slot(t) {
+      slots += [t#index];
+    }
+  }
+  if len(slots) == 0 {
+    return;
+  }
+  for s in slots {
+    e.b.types[s].function_names = [];
+    e.b.types[s].function_nrs = [];
+  }
+  for d in 0..len(e.b.data.definitions) {
+    name = text_name(e, d);
+    if name == null {
+      continue;
+    }
+    signature = el_schema::function_slot_name(e, el_types::function_value_type(e, d));
+    for s in slots {
+      if e.b.types[s].name == signature {
+        // What a slot holds of the function is the number of its value.
+        p = el::def(e, d).position;
+        at = ir::Position { file: "{p.file}", line: p.line, pos: p.pos };
+        nr = el_ex_closure::value_body(e, d, at);
+        e.b.types[s].function_names += [ir::NameRef { name: name! }];
+        e.b.types[s].function_nrs += [nr];
+      }
+    }
+  }
+}
+
+// The name a text knows function `d` by: `save` in the program's own file, `buttons::save` in
+// another.  Null for what a text cannot name: a lambda or another function the compiler wrote, a
+// method, a template, a function of the standard library, and one a library keeps to itself.
+fn text_name(e: el::El, d: integer) -> text? {
+  def = el::def(e, d);
+  if def.def_type != el::DT_FUNCTION || def.made || def.source == el::STD_SOURCE {
+    return null;
+  }
+  key = def.name;
+  // `@`: an instance made for one store or one owner of its argument.
+  if key.contains("@") {
+    return null;
+  }
+  name = if starts_with(key, "n_") {
+    key[2..]
+  } else if binds::split_key_kind(key) == binds::KEY_FREE_OVERLOAD {
+    binds::split_key_rest(key)
+  } else {
+    return null;
+  };
+  if starts_with(name, "__") {
+    return null;
+  }
+  if def.source == el::MAIN_SOURCE {
+    return name;
+  }
+  if def.pub_visible { "{el::source_label(e, def.source)}::{name}" } else { null }
+}
