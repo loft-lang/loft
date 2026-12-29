@@ -6749,6 +6749,11 @@ use a separate collection or add after the loop"
             || (ended_bind == Some(var_nr)
                 && (crate::data::is_scalar(self.vars.tp(var_nr).base())
                     || self.vars.was_loop_var(var_nr)))
+            // Nor does a list go into an ended text or record (loft#3410).
+            || (op == "="
+                && ended_any == Some(var_nr)
+                && self.lexer.peek_token("[")
+                && !crate::parser::vectors::is_collection(self.vars.tp(var_nr).base()))
         {
             if matches!(code.unspan(), Value::Var(v) if *v == var_nr) {
                 *code = Value::Null;
