@@ -41,6 +41,60 @@ COMPILED_STDLIB_NAMES = [
   "t_6vector_join"
 ];
 
+fn find_pkg_root_vm(f: text) -> text {
+  cur = lil_stage_wire::parent_dir(f);
+  steps = 0;
+  while steps < 16 {
+    steps += 1;
+    toml = if cur == "" { "loft.toml" } else if cur == "/" { "/loft.toml" } else { "{cur}/loft.toml" };
+    if exists(toml) {
+      return if cur == "" { "." } else { cur };
+    }
+    if cur == "" || cur == "/" {
+      break;
+    }
+    cur = lil_stage_wire::parent_dir(cur);
+  }
+  ""
+}
+
+fn require_native_libs_refusal_vm(b: ir::Bundle, prog_path: text) -> text {
+  rv = (env_variable("LOFT_REQUIRE_NATIVE") ?? "").to_lowercase();
+  if rv != "1" && rv != "true" {
+    return "";
+  }
+  abs_prog = lil_stage_wire::canonical_path(prog_path);
+  own_raw = find_pkg_root_vm(abs_prog);
+  own_pkg = if own_raw != "" { lil_stage_wire::canonical_path(own_raw) } else { "" };
+  first_lib = "";
+  count = 0;
+  for d in b.data.definitions {
+    if d.source <= MAIN_SOURCE || d.def_type != 1 || d.c_sig != "" || d.native != "" || d.synthetic != "" {
+      continue;
+    }
+    has_body = len(d.code) > 0 && match d.code[0]! { NdNull => false, NdSpan { inner } => !(inner is NdNull), _ => true };
+    if !has_body {
+      continue;
+    }
+    df = lil_stage_wire::canonical_path(d.position.file);
+    if own_pkg != "" && (df == own_pkg || df.starts_with("{own_pkg}/")) {
+      continue;
+    }
+    ld = find_pkg_root_vm(df);
+    lib_id = if ld != "" { lil_stage_wire::canonical_path(ld) } else { df };
+    if first_lib == "" {
+      first_lib = lib_id;
+    }
+    if lib_id == first_lib {
+      count += 1;
+    }
+  }
+  if first_lib == "" {
+    return "";
+  }
+  "loft: LOFT_REQUIRE_NATIVE is set, but library '{first_lib}' has no compiled unit ({count} function(s) would run interpreted) — refusing to silently interpret it. Run with `--native`, or unset LOFT_REQUIRE_NATIVE."
+}
+
 fn mark_compiled_stdlib(b: ir::Bundle) {
   if (env_variable("LOFT_NO_COMPILED_STDLIB") ?? "") != "" {
     return;
@@ -520,6 +574,11 @@ fn run_pure_closed(closed_path: text, prog_path: text, user_args: vector<text>) 
   if b == null {
     eprintln("stopped: cannot load closed image {closed_path}");
     return 2;
+  }
+  why_rn = require_native_libs_refusal_vm(b!, prog_path);
+  if why_rn != "" {
+    eprintln(why_rn);
+    return 1;
   }
   src = file(prog_path).content() ?? "";
   ann = lil_test_ann::parse_annotations(src);

@@ -77,6 +77,8 @@ eliminate it; indexing (`(N-Index)`) is one of the fallible operations that synt
               the variant's field directly.
               `S` is written as a type for a PARAMETER alone: a local, constant, field, answer,
               element or type argument is `E`, also where it is inferred from an `S` (loft#3383).
+              A type variable of a call is `S` while everything the call gives agrees on it, and
+              `E` as soon as something given answers another (a lambda that ends in it, loft#3433).
   (C-Int)     Integer[a,b] ⤳ Integer[c,d]   ⟸   [a,b] ⊆ [c,d]         (see I-*)
   (C-Num)     Integer ⤳ float,  Integer ⤳ single,  single ⤳ float     (a numeric WIDENING;
               the value is converted, never reinterpreted — and through (C-Tuple) a tuple

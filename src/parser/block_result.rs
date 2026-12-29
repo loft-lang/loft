@@ -91,6 +91,9 @@ impl Parser {
         // honest `xs.map(|s| { "{s}!" })` into an internal compiler error.  Pass 2 finds
         // `returned` already set from pass 1, so the adoption is a pass-1-only event and
         // the two passes lower the same signature.
+        if context == "return from block" {
+            self.note_lambda_answer(t);
+        }
         let adopted;
         let result = if context == "return from block"
             && self.context != u32::MAX
@@ -465,6 +468,7 @@ impl Parser {
                 && context == "return from block"
                 && !self.data.def(self.context).returned_ref
                 && crate::data::is_dbref(result.base())
+                && !self.answers_beside(t, result)
                 && matches!(l[last].unspan(), Value::If(_, _, _))
                 && self.unify_if_branches_work_refs(&mut l[last]).is_some();
             if if_unified {

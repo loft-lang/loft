@@ -1,0 +1,257 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-C-Var` — a type variable a call binds to a variant of a struct enum: it is the variant while
+// everything the call gives agrees on it, and the enum as soon as a function the call gives answers
+// another variant.  A lambda is read with the type its call binds, and what it answers is known when it
+// has been read: the first pass notes the answers, and the second reads the lambda by them.
+// Part of the parser (`@I58`).
+use el;
+use el_dispatch;
+use el_ex_generic;
+use el_types;
+use el_vars;
+use ir;
+
+// Is `bound` a variant, and `answer` the enum it is of or another variant of that?
+pub fn answers_another(e: el::El, bound: ir::TypeT, answer: ir::TypeT) -> boolean {
+  en = el_types::variant_parent(e, bound);
+  if en < 0 {
+    return false;
+  }
+  got = el_types::without_deps(el_types::unrewritten(answer));
+  if got == el_types::without_deps(bound) {
+    return false;
+  }
+  el_types::variant_parent(e, got) == en || match el_types::base(got) { TyEnum { n, is_ref } => is_ref && n == en, _ => false }
+}
+
+// The first pass: the function being read answers a value of type `t`.
+pub fn note_answer(e: el::El, t: ir::TypeT) {
+  if !e.first_pass || e.context < 0 || !starts_with(el::def(e, e.context).name, "n___lambda_") {
+    return;
+  }
+  got = el_types::without_deps(el_types::base(el_types::unrewritten(el_types::peel_link(t))));
+  whole = el_types::whole_element(e, got);
+  if !match whole { TyEnum { is_ref } => is_ref, _ => false } {
+    return;
+  }
+  for la in e.lambda_answers {
+    if la.fn_nr == e.context {
+      if la.tp != got {
+        e.lambda_answers[la#index].tp = whole;
+      }
+      return;
+    }
+  }
+  e.lambda_answers += [el::LambdaAnswer { fn_nr: e.context, tp: got }];
+}
+
+fn noted_answer(e: el::El, d: integer) -> ir::TypeT {
+  for la in e.lambda_answers {
+    if la.fn_nr == d {
+      return la.tp;
+    }
+  }
+  ir::TyUnknown { n: 0 }
+}
+
+// The first pass: the lambda `d` has been read.  One that its call reads as answering a variant, and
+// that answers another, is published as answering the enum.
+pub fn settle(e: el::El, d: integer) {
+  if !e.first_pass {
+    return;
+  }
+  e.last_lambda = d;
+  read = el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid);
+  if answers_another(e, read, noted_answer(e, d)) {
+    el::set_returned(e, d, el_types::whole_element(e, read));
+  }
+}
+
+// The first pass: the argument written at `node` is of type `t`.
+pub fn note_given(e: el::El, node: integer, t: ir::TypeT) {
+  if !e.first_pass {
+    return;
+  }
+  answer: ir::TypeT = ir::TyUnknown { n: 0 };
+  if match e.p.nodes[node] { SLambda { short } => short, SName { member } => member == "" && e.last_lambda >= 0, _ => false } {
+    answer = noted_answer(e, e.last_lambda);
+  } else {
+    match el_types::base(el_types::peel_link(t)) {
+      TyFunction { result } => { answer = el_types::without_deps(result); },
+      _ => {}
+    }
+  }
+  if !el_types::is_unknown(answer) {
+    e.given_functions += [el::GivenFunction { node: node, tp: answer }];
+  }
+}
+
+// What the argument written at `node` answers, as the first pass noted it; a function declared below the
+// call says it itself.
+fn given_answer(e: el::El, node: integer) -> ir::TypeT {
+  for gf in e.given_functions {
+    if gf.node == node {
+      return gf.tp;
+    }
+  }
+  match e.p.nodes[node] {
+    SName { name } => {
+      d = el::written_nr(e, "n_{name}");
+      if d >= 0 {
+        return el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid);
+      }
+    },
+    _ => {}
+  }
+  ir::TyUnknown { n: 0 }
+}
+
+// Does the parameter `declared`, a function that answers the variable `v`, make another type of it than the
+// variant `bound` where the function given answers `got`?
+fn gives_another(e: el::El, declared: ir::TypeT, v: integer, bound: ir::TypeT, got: ir::TypeT) -> boolean {
+  match el_types::base(el_types::peel_link(declared)) {
+    TyFunction { result } => {
+      if el_types::is_unknown(got) || !el_types::type_mentions(e, result, v) {
+        return false;
+      }
+      answers_another(e, bound, gives(e, result, v, got))
+    },
+    _ => false
+  }
+}
+
+// [`gives_another`] for an argument whose type is known.
+pub fn argument_gives_another(e: el::El, declared: ir::TypeT, v: integer, bound: ir::TypeT, argument: ir::TypeT) -> boolean {
+  match el_types::base(el_types::peel_link(argument)) {
+    TyFunction { result } => gives_another(e, declared, v, bound, result),
+    _ => false
+  }
+}
+
+// The types of `b`, which the arguments read so far give the variables of the template `g`: the enum of a
+// variant where a function among the arguments `args` answers another one.  `first` is the parameter that
+// `args` begins at.
+pub fn by_answers(e: el::El, g: integer, b: el_ex_generic::Binding, args: vector<integer>, first: integer) {
+  if e.first_pass {
+    return;
+  }
+  for v in b.vars {
+    bound = b.types[v#index] ?? ir::TyVoid;
+    if el_types::variant_parent(e, bound) >= 0 {
+      another = false;
+      for an in args {
+        match e.p.nodes[an] {
+          SArg { name: pname, e: ae } => {
+            at = if pname == "" { first + an#index } else {
+              found = -1;
+              for pa in el::def(e, g).attributes {
+                if pa.name == pname {
+                  found = pa#index;
+                }
+              }
+              found
+            };
+            if ae != null && at >= 0 && at < len(el::def(e, g).attributes) {
+              declared = el::def(e, g).attributes[at]!.typedef[0] ?? ir::TyVoid;
+              another = another || gives_another(e, declared, v, bound, given_answer(e, ae!));
+            }
+          },
+          _ => {}
+        }
+      }
+      if another {
+        b.types[v#index] = el_types::whole_element(e, bound);
+      }
+    }
+  }
+}
+
+// The type the argument `t` of the parameter `declared` gives the variable `v`: a function's parameters say it
+// before its answer does.
+fn gives(e: el::El, declared: ir::TypeT, v: integer, t: ir::TypeT) -> ir::TypeT {
+  match el_types::base(declared) {
+    TyFunction { args: das } => match el_types::base(el_types::peel_link(t)) {
+      TyFunction { args: gas } => {
+        for da in das {
+          if da#index < len(gas) && el_types::type_mentions(e, da, v) {
+            got = gives(e, da, v, gas[da#index]!);
+            if !el_types::is_unknown(got) {
+              return got;
+            }
+          }
+        }
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  b = el_ex_generic::Binding { vars: [], types: [], ok: true };
+  el_ex_generic::bind_type_vars(e, declared, t, b);
+  for bv in b.vars {
+    if bv == v {
+      return b.types[bv#index] ?? ir::TyUnknown { n: 0 };
+    }
+  }
+  ir::TyUnknown { n: 0 }
+}
+
+// A call of the template `g` binds a variable to an enum, and a function it gives takes one variant of that
+// alone: it could be handed another one, so the call is refused (`Parser::binding_clash`).
+pub fn report_one_variant(e: el::El, g: integer, types: vector<ir::TypeT>, b: el_ex_generic::Binding) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  visible = [for a in el::def(e, g).attributes if !a.hidden { a }];
+  for v in b.vars {
+    bound = b.types[v#index] ?? ir::TyVoid;
+    en = match el_types::base(bound) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+    first = "";
+    for p in visible {
+      declared = p.typedef[0] ?? ir::TyVoid;
+      if en >= 0 && p#index < len(types) && el_types::type_mentions(e, declared, v) {
+        other = gives(e, declared, v, types[p#index]!);
+        if first != "" && el_types::base(declared) is TyFunction && el_types::variant_parent(e, other) == en {
+          el::diag_error(e, -1, "`{el_dispatch::original_name(el::def(e, g).name)}` binds {el_dispatch::type_var_spelling(el::def(e, v).name)} to {el_dispatch::source_type_name(e, bound)} through `{first}` and to {el_dispatch::source_type_name(e, other)} through `{p.name}` — a type variable is one type at a call; pass `{p.name}` a value of the same type, or give the two parameters a variable each");
+          return true;
+        }
+        if first == "" && !el_types::is_unknown(other) {
+          first = p.name;
+        }
+      }
+    }
+  }
+  false
+}
+
+// The accumulator `bound` of a fold whose function is written at `node`.
+pub fn fold_by_answers(e: el::El, bound: ir::TypeT, node: integer) -> ir::TypeT {
+  if !e.first_pass && answers_another(e, bound, given_answer(e, node)) {
+    return el_types::whole_element(e, bound);
+  }
+  bound
+}
+
+// The second pass: the parameter `v` of the lambda being read, which has `written` of them and which the
+// first pass read as a variant, is of the enum `t` where what the call gives does not agree on that variant.
+// So is a local bound to it, one that became the buffer of the answer included.
+pub fn widen_parameter(e: el::El, vars: el_vars::Vars, v: integer, t: ir::TypeT, written: integer) {
+  read = el_types::without_deps(el_vars::tp(vars, v));
+  if el_types::variant_parent(e, read) < 0 || el_types::whole_element(e, read) != el_types::without_deps(t) {
+    return;
+  }
+  for lv in vars.vars {
+    if lv#index == v || lv#index >= written {
+      own = lv.type_def[0] ?? ir::TyVoid;
+      if el_types::without_deps(own) == read {
+        vars.vars[lv#index].type_def = [el_types::with_deps(el_types::without_deps(t), el_types::deps(own))];
+      }
+    }
+  }
+  for ha in el::def(e, e.context).attributes {
+    if ha#index >= written && el_types::without_deps(ha.typedef[0] ?? ir::TyVoid) == read {
+      e.b.data.definitions[e.context].attributes[ha#index].typedef = [el_types::without_deps(t)];
+    }
+  }
+}

@@ -107,6 +107,20 @@ the field's grant, and *append* is only meaningful on a collection (`Cap-Write`)
 with no admitting rule is rejected **at load** — deny-by-default for the write side,
 allow-by-default for reads and for argument-passing.
 
+### Whose data a write reaches
+
+A write is judged by the place it reaches, not by the name it is written with (`Cap-Own`,
+`Cap-Write`).  A parameter is the host's, and so is a local that views a part of one: an element or
+a field bound to a name, a loop's variable, a link.  A write through a link is a write to what the
+link names, whatever its type (a number, a text, a tuple, a record, a collection), whichever way it
+is spelled (`=`, `+=`, an element, a member of an unpacked tuple), and wherever in a loop the link
+was made.  `x#remove` in a loop writes the collection the loop walks; no right names a removal, so a
+script removes from its own data alone.  A copy of a parameter (`c = v`), a by-value tuple and what
+a function builds for its answer are the script's own.
+
+A right belongs to a field, and a link does not say which field it names: a granted field is written
+as `m.hp = 1`, and a write through a link to it is refused.
+
 ### Construction is unrestricted (the closed decision)
 
 There is **no** `(Cap-Construct)` rule, by decision (the @PLN86 design's "position 1").
