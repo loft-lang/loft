@@ -663,6 +663,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   unreported_void_arm = false;
   void_arm_at = -1;
   covered: vector<text> = [];
+  // `@FR-M-Total`: the unguarded patterns that test a field of their variant.
+  open_variants: vector<integer> = [];
   for an in arms {
     match e.p.nodes[an] {
       SArm { pats, guard, body } => {
@@ -730,6 +732,12 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           aliases = cap_names + va!.aliases;
           alts = va!.alts;
           fcond = va!.fcond;
+          if guard == null {
+            for vp in vpats {
+              inside = el_ex_subpattern::grouped(e, vp);
+              open_variants += if len(inside) > 0 { inside } else { [vp] };
+            }
+          }
           arm_cov = va!.covered;
           arm_discs = va!.discs;
         } else if e.first_pass && el_types::is_unknown(st) {
@@ -1168,7 +1176,13 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     for eva in el::def(e, en_chk).attributes {
       evat = el_types::base(eva.typedef[0] ?? ir::TyVoid);
       if !eva.hidden && !eva.name.starts_with("__") && !(evat is TyRoutine || evat is TyFunction) && !covered.contains(eva.name) {
-        missing += [eva.name];
+        // Arms that each test a field of the variant cover it together where they name every value
+        // of those fields.
+        tested = [for ov in open_variants if match e.p.nodes[ov] { PName { name: ovn, member: ovm } => if ovm != "" { ovm == eva.name } else { ovn == eva.name }, _ => false } { ov }];
+        left = if len(tested) > 0 { el_ex_cover::record_hole(e, tested, el::variant_of(e, en_chk, eva.name)) } else { eva.name };
+        if left != null {
+          missing += [left];
+        }
       }
     }
     if len(missing) > 0 {
@@ -2151,15 +2165,9 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
   if absent_unmatched {
     note_absent_subject_match(e, match_at);
   }
-  hole_fields = el_ex_cover::named_fields(e, open_pats);
-  hole_types = el_ex_cover::field_types(e, pd, hole_fields);
-  hole: vector<text>? = null;
-  if !total && !any_wild && !el_ex_cover::unsettled_types(hole_types) {
-    hole = el_ex_cover::left_out(e, [for op in open_pats if !pat_is_null(e, op) { el_ex_cover::struct_row(e, op, hole_fields, hole_types) }], hole_types);
-  }
+  hole: text? = if total || any_wild { null } else { el_ex_cover::record_hole(e, [for op in open_pats if !pat_is_null(e, op) { op }], pd) };
   if hole != null {
-    shown = [for hf in hole_fields { "{hf}: {hole![hf#index]!}" }];
-    el_ex_cover::advise_hole(e, match_at, if len(shown) == 0 { el::def(e, pd).name } else { "{el::def(e, pd).name} {{ {shown.join(\", \")} }}" }, result);
+    el_ex_cover::advise_hole(e, match_at, hole, result);
   }
   if (null_arm || absent_unmatched || hole != null) && match_null_widens(e, result) {
     result = ir::TyOptional { inner: result };

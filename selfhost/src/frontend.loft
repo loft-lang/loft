@@ -60,6 +60,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
     el::refuse(e, "a source file that does not parse: {f}");
     return false;
   }
+  lex_syntax_diag::emit_idle_defaults(p, f, e.diags);
   e.p = p;
   e.file = f;
   e.lines = [];

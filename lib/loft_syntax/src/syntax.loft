@@ -159,8 +159,14 @@ pub struct Syntax {
   pub ecol: vector<integer>,
   pub head: boolean,
   // What the lexer refused (`lex_syntax_diag::emit_lex_errors`).
-  pub errs: vector<LexErr> = []
+  pub errs: vector<LexErr> = [],
+  // The defaults the tree leaves out, each behind a list that is always there (`with_default`).
+  pub idle: vector<IdleDefault> = []
 }
+
+// A `??` default that never runs: the token the list before it starts at, the token after that
+// list, and the token after the default.
+pub struct IdleDefault { pub at: integer, pub past: integer, pub end: integer }
 
 // ── the cursor ───────────────────────────────────────────────────────────────────────────────
 
@@ -2030,8 +2036,8 @@ fn coalesce_expr(p: Syntax) -> integer? {
 // The list that `n` builds on the spot, a `[…]` or a comprehension, bare or in brackets; -1 for
 // any other expression.  Such a list is always there, so a `??`, a `!` or a `?` after it changes
 // nothing and the tree holds the list alone (`@FR-N-Coal`, loft#3253): what a name, a field or a
-// return does with a list written there, it does here.  The default is dropped unread: what is
-// wrong with one that can never run is reported by the Rust compiler alone.
+// return does with a list written there, it does here.  The default is dropped unread, and noted
+// in `idle` so that it is reported: what is wrong inside one that can never run is not.
 fn built_here(p: Syntax, n: integer) -> integer {
   held = in_brackets(p, n);
   at = if held < 0 { n } else { held };
@@ -2085,6 +2091,9 @@ fn chain_with(p: Syntax, n: integer, at: integer, d: integer) -> integer {
 // `n ?? d`, starting at token `at`; `n` alone where it is a list built on the spot.
 fn with_default(p: Syntax, n: integer, at: integer, d: integer) -> integer {
   built = built_here(p, n);
+  if built >= 0 && len([for i in p.idle if i.at == at { 1 }]) == 0 {
+    p.idle += [IdleDefault { at: at, past: p.ends[n] ?? at, end: p.ends[d] ?? at }];
+  }
   if built >= 0 { built } else { add(p, SBin { at: at, op: "??", l: n, r: d }) }
 }
 

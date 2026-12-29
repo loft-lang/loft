@@ -1775,7 +1775,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               if !e.first_pass {
                 list += [nullable_set_null(e, vars, sed, slot_ref)];
               }
-            } else if struct_ref(e, el_types::base(x.tp)) == nullable_payload(e, sed) {
+            } else if struct_ref(e, el_types::peel_link(x.tp)) == nullable_payload(e, sed) {
               if !e.first_pass {
                 list += nullable_slot_write(e, vars, sed, slot_ref, x.code);
               }
@@ -2921,18 +2921,9 @@ pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_re
   sd = nullable_payload(e, syn);
   src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
   write = nullable_slot_write_from(e, vars, syn, slot_ref, src, fresh);
-  // `@FR-B-View`: a stash of a projection (`s.h`, `v[i]`) views the projection's root.
   if !e.first_pass {
-    match el_ir::unspan(value) {
-      NdCall { def_nr: vd, args: va } => {
-        root = if starts_with(el::def(e, vd).name, "OpGet") && len(va) > 0 { place_root(e, va[0]) } else { -1 };
-        if root >= 0 {
-          el_vars::depend(vars, src, root);
-        }
-      },
-      NdTupleGet { var: tv } => { el_vars::depend(vars, src, tv); },
-      _ => {}
-    }
+    root = el_ex_link::stash_views(e, value);
+    if root >= 0 { el_vars::depend(vars, src, root); }
   }
   named: vector<ir::Node> = [];
   bound = name_coalesced(e, vars, value, sd, named);
@@ -2983,6 +2974,8 @@ fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, 
   named = match el_ir::unspan(value) {
     NdBlock { block: nb } => if nb[0].name == "ncc" {
       len(nb[0].operators) > 0 && arm_holders(e, nb[0].operators[-1]!, holders)
+    } else if el_vars::tested_name(vars, nb[0]!, holders) {
+      true
     } else {
       captured_arms(e, value, holders);
       len(holders) > 0
@@ -4901,7 +4894,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
             nx = el_ex_assign::expression(e, vars, fe!);
             if nx.tp is TyNull {
               out += [nullable_set_null(e, vars, sed, slot_ref)];
-            } else if struct_ref(e, el_types::base(nx.tp)) == nullable_payload(e, sed) {
+            } else if struct_ref(e, el_types::peel_link(nx.tp)) == nullable_payload(e, sed) {
               out += nullable_slot_write(e, vars, sed, slot_ref, nx.code);
             } else if el_types::struct_enum_def(el_types::base(nx.tp)) == sed {
               out += [el::cl(e, "OpCopyRecord", [nx.code, slot_ref, skt])];

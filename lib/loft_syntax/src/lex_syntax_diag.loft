@@ -395,6 +395,19 @@ fn in_bracket(p: syntax::Syntax, i: integer) -> boolean {
   false
 }
 
+// The defaults the tree left out (`@FR-N-Coal`), each reported where its list starts, with the
+// edit that takes the default away.
+pub fn emit_idle_defaults(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) {
+  for i in p.idle {
+    diagnostics::add_at_coded(d, diagnostics::DG_WARNING, "redundant-coalesce", "Redundant null coalescing — a value that is written out is always there, so the default is never used", target_file, p.line[i.at] ?? 0, p.col[i.at] ?? 0);
+    from = i.past - 1;
+    to = i.end - 1;
+    if p.eline[from] == p.eline[to] {
+      diagnostics::edit_last(d, p.eline[from] ?? 0, p.ecol[from] ?? 0, (p.ecol[to] ?? 0) - (p.ecol[from] ?? 0), "");
+    }
+  }
+}
+
 // Emit a positioned syntax error at `p.farthest` when `parse_file(p)` returned `null`.
 #long "inherited"
 pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) {

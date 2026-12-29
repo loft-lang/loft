@@ -224,7 +224,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         tx = el_ex_assign::expression(e, vars, it);
         if tx.tp is TyNull {
           steps = [];
-        } else if struct_ref(e, el_types::base(tx.tp)) == pay {
+        } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
           if !e.first_pass {
             steps = el_ex_into::nullable_slot_write(e, vars, tsyn, tat, tx.code, fresh: true);
           }

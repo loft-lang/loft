@@ -517,7 +517,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         tx = el_ex_assign::expression(e, vars, it);
         if tx.tp is TyNull {
           steps = [];
-        } else if struct_ref(e, el_types::base(tx.tp)) == pay {
+        } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
           if !e.first_pass {
             if el_ir::reads_var(tx.code, rec) {
               el::refuse(e, "a field append whose item reads the field's record");
@@ -1053,7 +1053,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     }
   }
   final_ls: vector<ir::Node> = if len(kpend_at) > 0 {
-    stage_keyed_field_items(e, vars, local, rec, pos, p.code, len(items), ls, kpend_at, kpend_flat, kpend_ends, r, elm, pkt, fnr, kstage_len)
+    stage_keyed_field_items(e, vars, local, rec, pos, p.code, len(items), ls, kpend_at, kpend_flat, kpend_ends, r, elm, pkt, fnr, inner, kstage_len)
   } else {
     ls
   };
@@ -1423,7 +1423,7 @@ fn keyed_field_elem_append(e: el::El, vars: el_vars::Vars, p: Ex, dest: ir::Type
   elm = el_vars::create_unique(vars, "elm", ir::TyReference { n: el_d, dep: elm_dep });
   el_vars::set_skip_free(vars, elm, "parse_vector_inner");
   at = ir::NdVar { n: elm };
-  if is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && struct_ref(e, el_types::base(x.tp)) == el_ex_into::nullable_payload(e, el_d) {
+  if is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && struct_ref(e, el_types::peel_link(x.tp)) == el_ex_into::nullable_payload(e, el_d) {
     steps = el_ex_into::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
     return ex(ir::NdInsert { items: [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [holder, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + steps + [el::cl(e, "OpFinishRecord", [holder, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])] }, ir::TyVoid);
   }
@@ -1652,17 +1652,20 @@ pub fn dense_senum_null_set(e: el::El, place: ir::Node, pt: ir::TypeT) -> Ex? {
   null
 }
 
-fn stage_keyed_field_items(e: el::El, vars: el_vars::Vars, local: boolean, rec: integer, pos: integer, pcode: ir::Node, n_items: integer, ls: vector<ir::Node>, pend_at: vector<integer>, pend_flat: vector<ir::Node>, pend_ends: vector<integer>, r: ir::Node, elm: integer, pkt: integer, fnr: integer, kstage_out: &integer) -> vector<ir::Node> {
+fn stage_keyed_field_items(e: el::El, vars: el_vars::Vars, local: boolean, rec: integer, pos: integer, pcode: ir::Node, n_items: integer, ls: vector<ir::Node>, pend_at: vector<integer>, pend_flat: vector<ir::Node>, pend_ends: vector<integer>, r: ir::Node, elm: integer, pkt: integer, fnr: integer, inner: ir::TypeT, kstage_out: &integer) -> vector<ir::Node> {
   if e.first_pass || len(pend_at) == 0 {
     return ls;
   }
+  // `@FR-E-Asgn-Compound`: a call that may write the list under another name runs before the
+  // first record is made, and so does every value beside it.
+  elsewhere = el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, pend_flat);
   reads: vector<boolean> = [];
   for pi in 0..len(pend_at) {
     st = if pi == 0 { 0 } else { pend_ends[pi - 1]! };
     reads += [len([for rop in pend_flat[st..pend_ends[pi]!] if (rec >= 0 && el_ir::reads_var(rop, rec)) || (local && reads_field(rop, rec, pos)) || (!local && el_place_node::contains_place_node(e, rop, pcode)) { 1 }]) > 0];
   }
-  any_reads = len([for rr in reads if rr { 1 }]) > 0;
-  stage_all = n_items > 1 && len(pend_at) == n_items && any_reads;
+  any_reads = elsewhere || len([for rr in reads if rr { 1 }]) > 0;
+  stage_all = elsewhere || (n_items > 1 && len(pend_at) == n_items && any_reads);
   head: vector<ir::Node> = [];
   out: vector<ir::Node> = [];
   li = 0;

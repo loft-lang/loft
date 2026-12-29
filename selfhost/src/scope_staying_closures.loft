@@ -97,7 +97,7 @@ pub fn stays_beside_a_leaver(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functi
 
 // Does record type `record` hold the store of `c`, and is no local of it built in a loop?
 fn captures(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, records: vector<Built>, record: integer, c: integer) -> boolean {
-  slot = scope_capture_builds::capture_slot(b, f, record, scope_fn::name(f, c));
+  slot = scope_capture_builds::local_slot(b, f, record, c, "");
   if slot < 0 || inline_value_capture(b, b.data.definitions[record]!.attributes[slot]!.typedef[0] ?? ir::TyVoid) {
     return false;
   }

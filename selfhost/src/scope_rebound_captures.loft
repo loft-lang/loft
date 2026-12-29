@@ -703,29 +703,37 @@ fn release_confined_at_end(vars: vector<ir::Variable>, code: ir::Node, rb: Rebou
     return code;
   }
   ended: vector<integer> = [];
-  scopes_of_loops(code, false, ended);
+  scopes_of_blocks(code, ended);
   wrap_outside_confined(vars, code, rb, b, ops, ended)
 }
 
-// The scopes of the blocks in a loop of `n`: behind the loop their locals have ended.
-fn scopes_of_loops(n: ir::Node, in_loop: boolean, out: vector<integer>) {
-  match n {
-    NdLoop { block } => out += [block[0]!.scope],
-    NdBlock { block } => if in_loop { out += [block[0]!.scope]; },
-    _ => {}
+// The scopes of every block of `n`.  (0 is no block's: a local of the whole function has it.)
+fn scopes_of_blocks(n: ir::Node, out: vector<integer>) {
+  sc = match n {
+    NdLoop { block } => block[0]!.scope,
+    NdBlock { block } => block[0]!.scope,
+    _ => 0
+  };
+  if sc > 0 && sc != 65535 && !scope_fn::has(out, sc) {
+    out += [sc];
   }
-  inside = in_loop || n is NdLoop;
   for c in scope_fn::children(n) {
-    scopes_of_loops(c, inside, out);
+    scopes_of_blocks(c, out);
   }
 }
 
-fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops, ended: vector<integer>) -> ir::Node {
+// `others`: the scopes of the blocks that do not enclose `n`.  A local of one of those names
+// nothing at a release in it.
+fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops, others: vector<integer>) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(vars, inner, rb, b, sops, ended) },
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(vars, inner, rb, b, sops, others) },
     NdLoop => return n,
     _ => {}
   }
+  outside = match scope_fn::unspan(n) {
+    NdBlock { block } => [for x in others if x != block[0]!.scope { x }],
+    _ => others
+  };
   m = n;
   match m {
     NdBlock { block } => {
@@ -741,7 +749,7 @@ fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b
               for entry in rb.slots {
                 for s in entry.ss {
                   if s.record == w! && has_slot(rb.confined, s) {
-                    extra += [release_unless_named(b, vars, s, entry.c, rb, ended, [])];
+                    extra += [release_unless_named(b, vars, s, entry.c, rb, outside, [])];
                   }
                 }
               }
@@ -767,7 +775,7 @@ fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b
   if len(kids) == 0 {
     return m;
   }
-  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(vars, ch, rb, b, sops, ended) }])
+  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(vars, ch, rb, b, sops, outside) }])
 }
 
 fn leaving_records(code: ir::Node, f: ir::Function, rb: Rebound) -> vector<integer> {

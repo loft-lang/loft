@@ -3057,21 +3057,21 @@ fn tuple_callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, 
 
 // A named callback's per-element call: a callee answering a heap value takes the hidden buffers an
 // ordinary call site fills, through `call_args` (loft#945).
-fn callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v: integer, elm_t: ir::TypeT) -> ir::Node? {
+fn callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, arg: Ex) -> ir::Node? {
   def = el::def(e, d);
   if def.def_type != el::DT_GENERIC && len(def.attributes) == 1 && !(def.attributes[0]!.typedef[0] is TyRefVar) {
-    return ir::NdCall { def_nr: d, args: [ir::NdVar { n: elm_v }] };
+    return ir::NdCall { def_nr: d, args: [arg.code] };
   }
   vars.call_at = at;
   vars.call_tok = at;
-  cr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: elm_v }], [elm_t], callback: true);
+  cr = el_ex_call::call_args(e, vars, d, [arg.code], [arg.tp], callback: true);
   vars.call_at = -2;
   if cr == null {
     return null;
   }
   match cr!.code {
     NdCall { def_nr: cd, args: ca } => if cd == d && len(ca) > 0 && !(el::def(e, cd).attributes[0]!.typedef[0] is TyRefVar) {
-      ca[0] = ir::NdVar { n: elm_v };
+      ca[0] = arg.code;
       return ir::NdCall { def_nr: cd, args: ca };
     },
     _ => {}
@@ -3205,7 +3205,8 @@ pub fn combinator_source_elem(e: el::El, src: ir::TypeT) -> ir::TypeT? {
     return null;
   }
   match pt {
-    TyVector { inner } => inner,
+    // (The value the element holds: one stored tagged is `S?`, `@FR-L-Null-Tag`.)
+    TyVector { inner } => el_types::element_value_type(e, inner),
     TySorted { n } => if starts_with(el::def(e, n).name, "__nullable<") { ir::TyEnum { n: n, is_ref: true, dep: [] } } else { ir::TyReference { n: n, dep: [] } },
     TyIndex { n } => if starts_with(el::def(e, n).name, "__nullable<") { ir::TyEnum { n: n, is_ref: true, dep: [] } } else { ir::TyReference { n: n, dep: [] } },
     TyHash { n } => if starts_with(el::def(e, n).name, "__nullable<") { ir::TyEnum { n: n, is_ref: true, dep: [] } } else { ir::TyReference { n: n, dep: [] } },
@@ -3401,21 +3402,23 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   }
   idx = el_vars::create_unique(vars, "reduce_idx", int_t);
   el_vars::set_defined(vars, idx);
-  in_borrow = !(in_elem is TyOptional) && ((el_types::base(in_elem) is TyText) || struct_ref(e, el_types::base(in_elem)) >= 0 || el_convert::struct_enum(el_types::base(in_elem)) || (el_types::base(in_elem) is TyVector));
+  // (What the walk reads is the element as the list stores it.)
+  slot_elem = match in_b { TyVector { inner: sle } => sle, _ => in_elem };
+  in_borrow = !(slot_elem is TyOptional) && ((el_types::base(slot_elem) is TyText) || struct_ref(e, el_types::base(slot_elem)) >= 0 || el_convert::struct_enum(el_types::base(slot_elem)) || (el_types::base(slot_elem) is TyVector));
   elm_t = if is_hash_snap {
-    el_types::with_deps(in_elem, if len(el_types::deps(in_b)) == 0 && !(el_ir::unspan(list[0]!) is NdVar) { [scratch] } else { el_types::deps(in_b) })
+    el_types::with_deps(slot_elem, if len(el_types::deps(in_b)) == 0 && !(el_ir::unspan(list[0]!) is NdVar) { [scratch] } else { el_types::deps(in_b) })
   } else if (in_b is TyVector) {
-    if !(in_elem is TyOptional) && (in_elem is TyTuple) {
-      ir::TyReference { n: el_types::tuple_def_of(e, match in_elem { TyTuple { elems: rte } => rte, _ => [] }), dep: [mv] }
+    if !(slot_elem is TyOptional) && (slot_elem is TyTuple) {
+      ir::TyReference { n: el_types::tuple_def_of(e, match slot_elem { TyTuple { elems: rte } => rte, _ => [] }), dep: [mv] }
     } else if in_borrow {
-      el_types::element_type(e, el_types::with_deps(el_types::without_deps(in_elem), [mv]))
+      el_types::element_type(e, el_types::with_deps(el_types::without_deps(slot_elem), [mv]))
     } else {
-      el_types::without_deps(in_elem)
+      el_types::without_deps(slot_elem)
     }
   } else if keyed_kind(in_b) {
-    el_types::with_deps(in_elem, [mv])
+    el_types::with_deps(slot_elem, [mv])
   } else {
-    in_elem
+    slot_elem
   };
   elm_v = el_vars::create_unique(vars, "reduce_elm", elm_t);
   el_vars::set_defined(vars, elm_v);
@@ -3428,12 +3431,12 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     vars.loop_vars += [elm_v];
   }
   vars.ord_stack = vars.ord_stack[..-1];
-  if (in_b is TyVector) && vector_step(e, mv, idx, in_elem) == null {
-    el::refuse(e, "a `reduce` over a vector of unsupported element {type_kind(in_elem)}");
+  if (in_b is TyVector) && vector_step(e, mv, idx, slot_elem) == null {
+    el::refuse(e, "a `reduce` over a vector of unsupported element {type_kind(slot_elem)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if (in_b is TyIterator) && len(step_operands(e, in_elem)) == 0 {
-    el::refuse(e, "a `reduce` over a generator of unsupported element {type_kind(in_elem)}");
+  if (in_b is TyIterator) && len(step_operands(e, slot_elem)) == 0 {
+    el::refuse(e, "a `reduce` over a generator of unsupported element {type_kind(slot_elem)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   known = if keyed_kind(in_b) { el_schema::keyed_type(e, in_b) } else { -1 };
@@ -3469,9 +3472,9 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   for_next = if keyed_kind(in_b) {
     el_ir::v_set(step_v, el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), rs_red.step], elm_t, "sorted iter next"))
   } else if (in_b is TyVector) {
-    el_ir::v_set(step_v, vector_step(e, mv, idx, in_elem)!)
+    el_ir::v_set(step_v, vector_step(e, mv, idx, slot_elem)!)
   } else {
-    el_ir::v_set(step_v, el::cl(e, "OpCoroutineNext", [ir::NdVar { n: mv }] + step_operands(e, in_elem)))
+    el_ir::v_set(step_v, el::cl(e, "OpCoroutineNext", [ir::NdVar { n: mv }] + step_operands(e, slot_elem)))
   };
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
   // The fold ends as a comprehension's loop does: a vector on its length, a generator when
@@ -3485,9 +3488,12 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     el_ir::v_if(el_ex_walk::item_absent_node(e, step_v, elm_t), brk, ir::NdNull)
   };
   // A tuple element reaches the fold unboxed, as the callee declares it by value (loft#1074).
-  is_tup_elem = (in_b is TyVector) && !(in_elem is TyOptional) && (in_elem is TyTuple);
-  rtub: Ex? = if is_tup_elem { el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, el_types::tuple_def_of(e, match in_elem { TyTuple { elems: rte2 } => rte2, _ => [] }), match in_elem { TyTuple { elems: rte3 } => rte3, _ => [] }) } else { null };
-  elem_arg = if rtub != null { rtub!.code } else { ir::NdVar { n: elm_v } };
+  is_tup_elem = (in_b is TyVector) && !(slot_elem is TyOptional) && (slot_elem is TyTuple);
+  rtub: Ex? = if is_tup_elem { el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, el_types::tuple_def_of(e, match slot_elem { TyTuple { elems: rte2 } => rte2, _ => [] }), match slot_elem { TyTuple { elems: rte3 } => rte3, _ => [] }) } else { null };
+  // `@FR-L-Null-Tag` — a callback takes the value `S?`, which the slot holds tagged.
+  whole_arg = ex(ir::NdVar { n: elm_v }, elm_t);
+  value_arg = if rtub != null { rtub! } else if (in_b is TyVector) && el_ex_base::is_nullable_wrapper(e, elm_t) { el_ex_into::read_through_tag(e, vars, whole_arg) ?? whole_arg } else { whole_arg };
+  elem_arg = value_arg.code;
   acc_arg: ir::Node = if boxed_td >= 0 {
     el_ex_tuple::read_stored_tuple_var(e, vars, acc, boxed_td, boxed_elems) ?? ir::NdVar { n: acc }
   } else {
@@ -3502,7 +3508,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     // hidden buffers an ordinary call site fills, through `call_args` — loft#945.)
     vars.call_at = at;
     vars.call_tok = at;
-    fcr = el_ex_call::call_args(e, vars, d, [acc_arg, elem_arg], [acc_type, if rtub != null { rtub!.tp } else { elm_t }], callback: true);
+    fcr = el_ex_call::call_args(e, vars, d, [acc_arg, elem_arg], [acc_type, value_arg.tp], callback: true);
     vars.call_at = -2;
     if fcr == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -4256,9 +4262,11 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
     return ex(ir::NdNull, rt);
   }
   test: ir::Node = ir::NdNull;
+  // `@FR-L-Null-Tag` — a callback takes the value `S?`, which the slot holds tagged.
+  whole = ex(ir::NdVar { n: elm }, elm_t);
+  one = if in_tup { if fv >= 0 { el_ex_tuple::unbox_tuple_dbref(e, vars, whole.code, in_tup_def, in_tup_elems) ?? whole } else { whole } } else if el_ex_base::is_nullable_wrapper(e, elm_t) { el_ex_into::read_through_tag(e, vars, whole) ?? whole } else { whole };
   if fv >= 0 {
-    pcb_arg = if in_tup { (el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm }, in_tup_def, in_tup_elems) ?? ex(ir::NdVar { n: elm }, elm_t)).code } else { ir::NdVar { n: elm } };
-    test = ir::NdCallRef { var: fv, args: [pcb_arg] };
+    test = ir::NdCallRef { var: fv, args: [one.code] };
   } else if in_tup {
     pcc_tup = tuple_callback_call(e, vars, at, d, elm, in_tup_def, in_tup_elems);
     if pcc_tup == null {
@@ -4266,7 +4274,7 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
     }
     test = pcc_tup!;
   } else {
-    cc = callback_call(e, vars, at, d, elm, elm_t);
+    cc = callback_call(e, vars, at, d, one);
     if cc == null {
       return ex(ir::NdNull, rt);
     }

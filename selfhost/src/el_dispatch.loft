@@ -3060,8 +3060,8 @@ pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::N
       ab = associated_bindings(e, selected, b!);
       fb = el_ex_generic::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
       el_types::open_instance_bindings(e, selected, fb.vars, fb.types);
-      tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
-      el_types::close_open(e, substitute_all(el::def(e, selected).returned[0] ?? ir::TyUnknown { n: 0 }, fb), tbinds)
+      // (`T := vector<T>`, a template that hands its list on, is put in once.)
+      el_ex_substitute::bind_holders(e, el::def(e, selected).returned[0] ?? ir::TyUnknown { n: 0 }, fb.vars, fb.types)
     }
   } else {
     el::def(e, selected).returned[0] ?? ir::TyUnknown { n: 0 }

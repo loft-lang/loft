@@ -1902,20 +1902,27 @@ pub fn nullable_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
 // `Parser::nullable_record_element`: the element a written `vector<S?>` stores a record value of type
 // `t` = `S?` in, where that is a form of its own (`@FR-L-Null-Tag`); `TyVoid` for every other value.
 pub fn nullable_record_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
-  match t {
-    TyOptional { inner } => match inner {
-      TyReference { n, dep } => {
-        if dep.contains(MARKER) || n < 0 || el::def(e, n).name.starts_with("__tuple<") {
-          return ir::TyVoid;
-        }
-        stored = nullable_element(e, ir::TyOptional { inner: ir::TyReference { n: n, dep: [] } });
-        return if stored is TyOptional { ir::TyVoid } else { stored };
-      },
-      _ => {}
+  if !(t is TyOptional || unlink(t) is TyOptional) {
+    return ir::TyVoid;
+  }
+  match peel_link(t) {
+    TyReference { n, dep } => {
+      if dep.contains(MARKER) || n < 0 || el::def(e, n).name.starts_with("__tuple<") {
+        return ir::TyVoid;
+      }
+      stored = nullable_element(e, ir::TyOptional { inner: ir::TyReference { n: n, dep: [] } });
+      return if stored is TyOptional { ir::TyVoid } else { stored };
     },
     _ => {}
   }
   ir::TyVoid
+}
+
+// `@FR-L-Null-Tag` — the element a list stores a value of type `t` in, `t`'s borrow kept: the tagged
+// form of a record that may be absent, the holder of a template's `T?`, `t` itself for every other.
+pub fn list_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  stored = nullable_record_element(e, t);
+  if stored is TyVoid { t } else { with_deps(stored, deps(t)) }
 }
 
 // `Parser::element_value_type`: the type of the VALUE an element of type `t` holds: `S?` for one
@@ -2534,10 +2541,15 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
       }
       t
     },
-    TyOptional { inner } => ir::TyOptional { inner: close_open(e, inner, bindings) },
+    // (`T?` at a nullable binding stays one `?`, `@FR-N-Idem`.)
+    TyOptional { inner } => {
+      closed = close_open(e, inner, bindings);
+      if (closed is TyOptional) { closed } else { ir::TyOptional { inner: closed } }
+    },
     TyRefVar { inner } => ir::TyRefVar { inner: close_open(e, inner, bindings) },
     TyRewritten { inner } => ir::TyRewritten { inner: close_open(e, inner, bindings) },
-    TyVector { inner, dep } => ir::TyVector { inner: close_open(e, inner, bindings), dep: dep },
+    // (A variable bound to `S?` is `S?` wherever a value of it stands, and tagged where a list holds it.)
+    TyVector { inner, dep } => ir::TyVector { inner: list_element(e, close_open(e, inner, bindings)), dep: dep },
     TyIterator { step, inner } => ir::TyIterator { step: close_open(e, step, bindings), inner: close_open(e, inner, bindings) },
     TyTuple { elems } => ir::TyTuple { elems: [for m in elems { close_open(e, m, bindings) }] },
     TyFunction { args, result, dep, consts } => ir::TyFunction { args: [for a in args { close_open(e, a, bindings) }], result: close_open(e, result, bindings), dep: dep, consts: consts },
