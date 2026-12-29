@@ -181,6 +181,23 @@ The reading found more of the same, cured with them:
 A key range over an element (`v[i].a[1..9]`) or over a call stays refused by name: the Rust evaluates
 its source once per step (loft-lang/loft#3281), and the port takes up what that issue decides.
 
+Found by running the programs of the Rust's own tests on the port (the programs 34 test files start, recorded),
+and still open; `cloud-no-rust` works on them:
+
+- **A collection bound to a database** (`store_bind_lazy(rows, "sqlite:…")`, `"postgres://…"`): the port
+  fills neither `Bundle.lazy_drivers` nor `Bundle.sql_plans`, so a compiled program is told to define a
+  `lazy_fetch` it has, and its interpreter takes the name for a file.  What the Rust does is `data.rs`
+  `lazy_fetch_drivers`, `database/sql_query.rs` `derive_select` and `database/lazy.rs`.  A fault inside a
+  driver ends the lookup and not the program.
+- **A returned parameter takes no lease**: `fn same(p: H) -> H { p }` with `operator copy` on `H` answers
+  the caller's own resource, which is released twice; so do a returned member, an arm of a returned `if`
+  and an enum.  What the Rust does is `return_copies_a_leasing_value` in `parser/return_copy.rs`.
+- A copy of a parameter of which one member can be leased and another not is accepted: it is
+  `copy-of-droppable` in the Rust.
+- `store_persist_copy` answers false for a record that holds a `reference<R>?`.
+- `dead-assignment` is not said of a record local that a call's answer replaces, and `avoidable-copy` not
+  of a text in a loop.
+
 Left: `lil_middle` copies a node's children at each level of such a chain
 ([README § Where the port's time goes](README.md#where-the-ports-time-goes)); and a write through
 `place!` (`r.n! += 1`) is refused, its meaning not ruled.

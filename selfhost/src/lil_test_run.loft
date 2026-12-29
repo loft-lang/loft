@@ -1279,7 +1279,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     }
     ran
   } else {
-    ran = fill_run::run_main(img, s);
+    ran = fill_run::run_main(b, img, s);
     if !ran || s.fault != "" {
       fill_run::release_halted_frames(b, s);
     }

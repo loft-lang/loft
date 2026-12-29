@@ -464,14 +464,14 @@ All 1,491 tests inside `src/` have a property and a verdict, and a check of ever
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 567 | 41 | 10 | — |
-| Not ported when it was read: the tool must still do it | 120 | 15 | 3 | 1 |
+| The port has a counterpart | 576 | 32 | 9 | — |
+| Not ported when it was read: the tool must still do it | 121 | 14 | 3 | 1 |
 | The C runtime | 247 | 3 | 1 | — |
 | A loft program can see it | 229 | — | — | 1 |
 | The Rust alone | 16 | — | — | 251 |
-| **1,491** | **1,179** | **59** | **14** | **253** |
+| **1,491** | **1,189** | **49** | **13** | **253** |
 
-- **59 tests are still to write**, most of them for what the port has already (Part 8, row 29).
+- **49 tests are still to write**, most of them for what the port has already (Part 8, row 29).
 - **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
   fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real
   count of tests to write, the latter in C (R17).

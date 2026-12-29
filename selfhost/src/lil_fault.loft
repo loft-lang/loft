@@ -19,12 +19,15 @@ pub const SOURCE_ROOT = "LOFT_SOURCE_ROOT";
 const OVERFLOW_HELP = "help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it\n";
 
 // Where a fault is told: the line the program was at.  For one call too many, the line where the function
-// that made it starts, of `defs`.
+// that made it starts, of `defs`; for an assertion, the line it names, which is its caller's in a library.
 fn told_at(s: state::State, defs: const vector<ir::Definition>) -> state_ops::Place {
   at = s.place();
   if s.overflowed >= 0 && s.overflowed < len(defs) {
     at.path = defs[s.overflowed]!.position.file;
     at.line = defs[s.overflowed]!.position.line;
+  } else if s.asked_path != "" {
+    at.path = s.asked_path;
+    at.line = s.asked_line;
   }
   at
 }

@@ -159,7 +159,6 @@ src/parser/advice.rs	not ported
 src/parser/arm_join.rs	not ported
 src/parser/call_args.rs	not ported
 src/parser/condition_facts.rs	not ported
-src/parser/exposed_write.rs	not ported
 src/parser/fit.rs	not ported
 src/parser/generic_writes.rs	not ported
 src/parser/h5_changed_source_tests.rs	host

@@ -1265,6 +1265,11 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     }
     return ex(ir::NdNull, ir::TyNever);
   }
+  if attr == "lock" && arg == null && tp == null {
+    // `@C179`: `const` makes a value read-only, and a write through it is refused when the program is built.
+    if !e.first_pass { el::error_past(e, past, lock_removed(var)); }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   if el_vars::var(vars, var) >= 0 && arg == null && tp == null && attr != "read" {
     if !e.first_pass {
       el::error_past(e, past, "Unknown loop attribute '{var}#{attr}'; use #index, #count, #first, #last, #after, #remove, or #break");
@@ -1273,6 +1278,10 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
   }
   el::refuse(e, "a variable attribute: #{attr}");
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
+pub fn lock_removed(name: text) -> text {
+  "`{name}#lock` is removed — declare the value `const` to make it read-only (a write to it is then refused when the program is built), or bind a copy (`w = {name}`) to change"
 }
 
 // `not_a_loop_variable`: `var#break` where `var` is no variable an enclosing loop binds, and what
