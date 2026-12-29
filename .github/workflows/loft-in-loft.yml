@@ -106,7 +106,11 @@ jobs:
           mkdir -p target/lil-bin
           python3 selfhost/bench/lil_check.py --build-tool ${{ matrix.tool }} --out target/lil-bin
           if [ "${{ matrix.tool }}" = "runner" ]; then
-            cp target/release/loft target/lil-bin/loft
+            # What the tests start beside `loft`: the language server, the debug adapter and the
+            # builder of the components.
+            cargo build --release --bin loft-components --bin loft-lsp --bin loft-dap
+            cp target/release/loft target/release/loft-components target/release/loft-lsp \
+              target/release/loft-dap target/lil-bin/
           fi
       - name: Upload ${{ matrix.tool }}
         uses: actions/upload-artifact@v4
@@ -137,11 +141,15 @@ jobs:
       - name: Mark binaries executable
         # The artifact drops the executable bit; `stages/` holds run_front's three stage binaries.
         run: |
-          chmod +x target/lil-bin/loft target/lil-bin/run_front target/lil-bin/cgen
+          chmod +x target/lil-bin/loft* target/lil-bin/run_front target/lil-bin/cgen
           find target/lil-bin/stages -type f -exec chmod +x {} +
-          # Where the toolchain's own tests look for the `loft` they start.
-          mkdir -p target/release
-          cp target/lil-bin/loft target/release/loft
+          # Where the toolchain's own tests look for the `loft` they start, and for the servers
+          # beside it.
+          mkdir -p target/release && cp target/lil-bin/loft* target/release/
+          # A program looks for it as `../../release`, and for the libraries as `../../../lib`, from
+          # where it lies: `target/lil-bin/stages/<tool>` here.
+          ln -s ../release target/lil-bin/release
+          ln -s ../lib target/lib
       - name: Corpus programs (shard ${{ matrix.shard }}/4) through both halves
         # The stage binaries, not the `run_front` shim: each program is elaborated once for both
         # halves (the shim elaborates it once per half, a sixth of a shard's time).

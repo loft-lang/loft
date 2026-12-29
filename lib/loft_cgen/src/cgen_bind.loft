@@ -129,14 +129,22 @@ fn fresh_unless_owned(x: Cx, w: W, f: ir::Function, var: integer, value: ir::Nod
 // displaced store, from a call whose answer may lie in that store (a variable it reads has a
 // dep chain reaching the target), copies into a fresh store and lets go of the old one; the
 // bytecode frees it after the copy (`OpFreeRefUnlessEntry`), and so does this.  Empty where
-// the slot is reset or holds the caller's entry buffer.
+// the slot is reset; the caller's entry buffer is left alone (`@FR-O-Buffer`).
 fn release_aliased_prior(x: Cx, w: W, f: ir::Function, var: integer, value: ir::Node, first: boolean, name: text, ind: integer) -> text {
-  if first || env_variable("LOFT_C_ALIASED_PRIOR_KEEP") != null || binds::owner_witness(f, var) != null || binds::entry_witness(f, var) != null || !binds::owns_displaced_store(x.b, f, var, value) || !reads_a_view_of(f, value, var) {
+  if first || env_variable("LOFT_C_ALIASED_PRIOR_KEEP") != null || binds::owner_witness(f, var) != null || !binds::owns_displaced_store(x.b, f, var, value) || !(copies_an_arm(f, var, value) || reads_a_view_of(f, value, var)) {
     return "";
   }
+  witness = binds::entry_witness(f, var);
   prior = temp(w, "ref");
   line(w, ind, "{prior} = {name};");
-  " if ({prior}.store_nr != 0xFFFF && {name}.store_nr != 0xFFFF && {prior}.store_nr != {name}.store_nr) loft_free_ref(cx, {prior});"
+  entry = if witness == null { "" } else { " && {prior}.store_nr != {w.names[witness!]!}.store_nr" };
+  " if ({prior}.store_nr != 0xFFFF && {name}.store_nr != 0xFFFF && {prior}.store_nr != {name}.store_nr{entry}) loft_free_ref(cx, {prior});"
+}
+
+// Is `var` the temp an arm of a branch is copied into (`__lift_N = <local>`)?  The binding of the
+// branch views it, and no dep says so where that binding is assigned elsewhere too.
+fn copies_an_arm(f: ir::Function, var: integer, value: ir::Node) -> boolean {
+  own::label_of(f.variables[var]!).starts_with("__lift_") && el_ir::unspan(value) is NdVar
 }
 
 // Does `value` read a variable whose dep chain reaches `var` (or `var` itself)?

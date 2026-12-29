@@ -192,10 +192,16 @@ pub fn ended_in_another_loop(vars: el_vars::Vars, name: text, known: integer) ->
   true
 }
 
-// Did a closure capture binding `v`, or did `v` hold one?  Asked on the first pass; the second finds
+// `keys::rebound_names`: `LOFT_NO_REBOUND_NAMES=1` lets a later bind take over the ended binding's
+// variable, also where a closure captured it.
+fn rebound_names() -> boolean {
+  env_variable("LOFT_NO_REBOUND_NAMES") == null
+}
+
+// `Parser::took_part_in_a_closure`: did a closure capture binding `v`, or did `v` hold one?  Asked on the first pass; the second finds
 // the split at its statement (`repoint_split_bind`).
 fn took_part_in_a_closure(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
-  e.first_pass && !vars.vars[v].argument && (vars.closure_took.contains(v) || el_types::base(el_vars::tp(vars, v)) is TyFunction)
+  e.first_pass && rebound_names() && !vars.vars[v].argument && (vars.closure_took.contains(v) || el_types::base(el_vars::tp(vars, v)) is TyFunction)
 }
 
 // `Parser::rebound_at`: pass 1 bound the ended binding `v` again and nothing asked for a variable
@@ -212,7 +218,7 @@ fn note_rebound(e: el::El, vars: el_vars::Vars, v: integer) {
 // binding took over the variable of an ended one gets a variable apart.  The bind could not know
 // that a closure would follow.
 pub fn split_rebound_names(e: el::El, vars: el_vars::Vars) {
-  if !e.first_pass || len(vars.rebound) == 0 {
+  if !e.first_pass || len(vars.rebound) == 0 || !rebound_names() {
     return;
   }
   kept: vector<el_vars::Rebound> = [];

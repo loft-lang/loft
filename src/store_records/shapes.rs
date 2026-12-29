@@ -2331,6 +2331,28 @@ impl Run<'_> {
         }
     }
 
+    /// A capture of the closure a struct's fn field holds, read through the struct
+    /// (`Run::free_field_capture`): freed where the witness `w` names another store.
+    fn free_captured_place(&mut self, st: &mut State, a: &Value, w: &Value) {
+        let what = format!("the guarded free of `{}`", self.render(a));
+        self.shapes_map(st, |run, g| {
+            let t = run.operand(&g, a);
+            if !matches!(t, Tgt::Node(h) if g.nodes[h as usize].param == u16::MAX) {
+                return vec![g];
+            }
+            let free = |run: &mut Self, mut g: Graph| {
+                let cause = format!("end({})", run.render(a));
+                run.shape_free(&mut g, t, &what, &cause);
+                g
+            };
+            match run.same_ops(&g, a, w) {
+                Some(true) => vec![g],
+                Some(false) => vec![free(run, g)],
+                None => vec![g.clone(), free(run, g)],
+            }
+        });
+    }
+
     /// A call's effect on each graph, one arm per op.
     #[expect(
         clippy::too_many_lines,
@@ -2624,6 +2646,13 @@ impl Run<'_> {
                 });
             }
             "OpFreeRefIfDistinct" => {
+                if super::field_capture_free()
+                    && let (Some(a), Some(w)) = (args.first(), args.get(1))
+                    && matches!(a.unspan(), Value::Call(..))
+                {
+                    self.free_captured_place(st, a, w);
+                    return;
+                }
                 let (Some(x), Some(w)) = (var0, args.get(1)) else {
                     return;
                 };

@@ -1186,7 +1186,7 @@ pub fn nested_literal(e: el::El, vars: el_vars::Vars, v: integer, at: ir::TypeT,
   }
   match at {
     TyReference { n: fd, dep } => {
-      if dep.contains(el_types::MARKER) || el::def(e, fd).def_type != el::DT_STRUCT || struct_literal_def(e, fe) != fd {
+      if dep.contains(el_types::MARKER) || el::def(e, fd).def_type != el::DT_STRUCT || struct_literal_def(e, fe) != fd || match e.p.nodes[fe] { SStructLit { member: nlm } => nlm != "", _ => false } {
         return -1;
       }
       fd

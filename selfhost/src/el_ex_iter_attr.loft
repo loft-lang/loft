@@ -689,7 +689,9 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   }
   idx_nm = "{el_vars::name_of(vars, lv)}#index";
   idx = el_vars::var(vars, idx_nm, el_vars::loop_kind(vars, idx_nm));
-  if e.first_pass && !(vcu is NdNull) && (vct is TyVector || el_types::is_unknown(vct) || el_types::is_unknown(elem)) {
+  // The first pass has no field positions yet, so the collection's type is not known here: the
+  // second pass judges the removal.
+  if e.first_pass {
     if idx >= 0 {
       el_vars::in_use(vars, idx, true);
     }
@@ -698,9 +700,6 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   row = el_ex_vector::append_row(e, elem);
   if !(vcu is NdNull) && (vct is TyVector) && idx >= 0 && row >= 0 {
     el_vars::in_use(vars, idx, true);
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
     vfield = match vcu { NdCall { def_nr: vfd } => el::def(e, vfd).name == "OpGetField", _ => false };
     holds_gen = el_types::holds_generator(e, elem, []);
     vgrouped = el_group::grouped(e, vars, vcu);
@@ -747,9 +746,6 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     kct = el_types::base(el_types::peel_link(lc!.coll_tp));
   }
   if !(kcu is NdNull) && (kct is TySorted || kct is TyIndex) {
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
     kst_nm = "{el_vars::name_of(vars, lv)}#iter_state";
     kst = el_vars::var(vars, kst_nm, el_vars::loop_kind(vars, kst_nm));
     krd = el_types::keyed_elem(kct);

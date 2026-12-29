@@ -3000,6 +3000,7 @@ that variable, field or element by its own name"
                     }
                 }
             } else {
+                self.widen_lambda_parameter(a_nr as u16, &a.typedef, arguments.len());
                 self.change_var_type(a_nr as u16, &a.typedef);
                 if a.constant {
                     self.vars.set_value_const(a_nr as u16);
@@ -3166,6 +3167,7 @@ that variable, field or element by its own name"
         self.relay_nested_captures(&captured);
         self.note_captured_vars(&captured);
 
+        self.settle_lambda_answer(d_nr);
         self.data.def_used(d_nr);
 
         // See the twin in `parse_lambda`: only this lambda's own emit may answer.
@@ -11677,7 +11679,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             *val.unspan_mut() = crate::data::v_block(ops, owned_tp.clone(), "tuple_member_copy");
             return Some(owned_tp);
         }
-        let Type::Vector(b, _) = tp else {
+        let Type::Vector(b, _) = tp.base() else {
             return None;
         };
         let elm = (**b).clone();
@@ -11687,13 +11689,22 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.vars.defined(o);
         let mut ops = self.vector_db(&elm, o);
-        // The clear says once, where the replace is: a no-op on a fresh store and correct on a
-        // reused one — the same reason the match-arm copy beside this one clears.
-        ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
         let elem_tp = self.append_elem_tp(&elm);
-        ops.push(self.cl("OpAppendVector", &[Value::Var(o), src, Value::Int(elem_tp)]));
+        if tp.is_optional() {
+            // A copy of an absent list is absent (`@FR-L-Null`): the replace carries the null, as
+            // it does for a plain bind, and reads the source once.
+            ops.push(self.cl(
+                "OpReplaceVector",
+                &[Value::Var(o), src, Value::Int(elem_tp)],
+            ));
+        } else {
+            // The clear says once, where the replace is: a no-op on a fresh store and correct on
+            // a reused one — the same reason the match-arm copy beside this one clears.
+            ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
+            ops.push(self.cl("OpAppendVector", &[Value::Var(o), src, Value::Int(elem_tp)]));
+        }
         ops.push(Value::Var(o));
-        let owned_tp = Type::Vector(Box::new(elm), Deps::frame1(o));
+        let owned_tp = owned_create.depending(o);
         *val.unspan_mut() = crate::data::v_block(ops, owned_tp.clone(), "tuple_member_copy");
         Some(owned_tp)
     }

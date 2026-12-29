@@ -668,6 +668,7 @@ impl Run<'_> {
             Value::Call(d, args) => {
                 self.shapes_pre_free(&st, *d, args);
                 let (mut s, val) = self.call(v, *d, args, st)?;
+                self.closures_written(&mut s, *d, args);
                 self.shapes_call(&mut s, v, *d, args);
                 // A release after a block's value leaves the value as it was (its last statement that is not a free).
                 if !self.is_void_release(v) {

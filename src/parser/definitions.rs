@@ -250,7 +250,7 @@ impl Parser {
             // and a span measured to there deletes the rest of the declaration.
             let at_null = *self.lexer.peek_pos();
             self.lexer.token("null");
-            if !self.first_pass {
+            if !self.first_pass && !crate::keys::env_set("LOFT_NO_HINT_NOT_NULL") {
                 diagnostic!(
                     self.lexer,
                     Level::Advice,

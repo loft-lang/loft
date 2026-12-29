@@ -2767,7 +2767,14 @@ impl Parser {
             &found,
             &std::collections::HashSet::new(),
         );
-        list.append(&mut fills);
+        let filled = before
+            .into_iter()
+            .filter(|f| {
+                let tp = self.data.attr_type(d, self.data.attr(d, f));
+                crate::parser::vectors::is_collection(tp.base())
+            })
+            .collect();
+        self.group_fills_owed(&mut list, &code, d, &fills, &filled);
         // The field checks a literal of the twin runs once it is built (`parse_object`).
         let assert_dnr = self.data.def_nr("n_assert");
         for a_nr in 0..self.data.def(d).attributes().len() {

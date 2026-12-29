@@ -3830,6 +3830,8 @@ impl Parser {
                 // inferred, and that refusal is already reported once; one "Unknown variable"
                 // per read of it only buried it (loft#2085, `@FR-Disp-Hint`).
                 && !self.vars.is_argument(*nr)
+                // `read-in-own-binding` named the read already.
+                && !self.starts_binding(*nr)
             {
                 // Name it, like every sibling site does (`objects.rs` reports `Unknown
                 // variable 'x' — did you mean 'y'?`).  A bare "Unknown variable" leaves

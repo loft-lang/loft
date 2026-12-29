@@ -37,6 +37,51 @@ fn owner_block_call(bl: &Block) -> Option<&Value> {
     }
 }
 
+/// Is `bl` the construction of a record: a struct literal, or a variant without fields (`Z`)?
+fn constructs(bl: &Block) -> bool {
+    bl.name == "Object"
+        || bl.name == "EnumUnitLit"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UNIT_VARIANT_SINK").is_some())
+}
+
+/// The value a branch arm copies into a buffer of its own for the value form
+/// (`Parser::materialize_view_value`: `if <X is null> null else { copy X into w; w }`), or `None`
+/// where `arm` is not that copy.  Written out, the arm binds the value itself, and that bind copies
+/// (`@FR-B-Copy`).  An arm that is a call which may hand back its argument is held first
+/// (`Parser::lift_borrowing_call_value`), and its value is the call.
+fn copied_arm_value<'a>(arm: &'a Value, data: &Data) -> Option<&'a Value> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_COPIED_ARM_SINK").is_some()) {
+        return None;
+    }
+    match arm.unspan() {
+        Value::Insert(ops) => match ops.as_slice() {
+            [held, copy] => match (held.unspan(), copied_arm_value(copy, data)?.unspan()) {
+                (Value::Set(h, call), Value::Var(x)) if h == x => Some(call),
+                _ => None,
+            },
+            _ => None,
+        },
+        Value::If(test, none, copy) => {
+            let Value::Block(bl) = copy.unspan() else {
+                return None;
+            };
+            if bl.name != "materialized_view_return" {
+                return None;
+            }
+            match (test.unspan(), none.unspan()) {
+                (Value::Call(t, args), Value::Call(n, _))
+                    if data.def(*t).name() == "OpRefIsNull"
+                        && data.def(*n).name() == "OpNullRefSentinel" =>
+                {
+                    args.first()
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// What a value-branch arm tail is rewritten into ([`Scopes::arm_bind`]).
 enum ArmBind {
     /// `{ __lift_N = <tail>; __lift_N }` — a temp of this type, bound by the single-bind
@@ -92,6 +137,55 @@ fn names_a_member(data: &Data, tail: &Value) -> bool {
         Value::TupleGet(..) => true,
         Value::Call(d, _) => crate::use_analysis::is_projection_op(data, *d),
         _ => false,
+    }
+}
+
+/// `@FR-O-Complete` — an arm that is `null` is a VALUE of the branch, not the reset of a temporary
+/// that was released (`bind_lowering::re_bind`, `null_reset_of_temp`).  So where the branch is
+/// written out per arm into the temporary `ov`, that arm releases what an earlier pass of the loop
+/// left in it: `for i in 0..n { h = H { f: if i == 1 { null } else { mk(i) } }; }`.
+/// `LOFT_NO_NULL_ARM_RELEASE=1` leaves it.
+pub(super) fn release_ahead_of_null_arms(
+    sunk: &mut Value,
+    ov: u16,
+    function: &Function,
+    data: &Data,
+) {
+    fn walk(sunk: &mut Value, ov: u16, data: &Data) {
+        let is_null = |rhs: &Value| match rhs.unspan() {
+            Value::Null => true,
+            Value::Call(d, args) => args.is_empty() && data.def(*d).name() == "OpNullRefSentinel",
+            _ => false,
+        };
+        match sunk {
+            Value::Span(b) => walk(&mut b.1, ov, data),
+            Value::If(_, t, f) => {
+                walk(t, ov, data);
+                walk(f, ov, data);
+            }
+            Value::Block(bl) => {
+                if let Some(last) = bl.operators.last_mut() {
+                    walk(last, ov, data);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    walk(last, ov, data);
+                }
+            }
+            Value::Set(x, rhs) if *x == ov && is_null(rhs) => {
+                let reset = std::mem::replace(sunk, Value::Null);
+                *sunk = Value::Insert(vec![super::call("OpFreeRef", ov, data), reset]);
+            }
+            _ => {}
+        }
+    }
+    // @FR-O-Proxy asks free — a temporary that views a place releases nothing here.
+    if function.is_compiler_generated(ov)
+        && function.proxy_says_owned(ov)
+        && !crate::keys::null_arm_leaves_temp()
+    {
+        walk(sunk, ov, data);
     }
 }
 
@@ -196,6 +290,7 @@ impl Scopes<'_> {
         }
         fn sinkable(tail: &Value, v: u16, ov: u16, function: &Function, data: &Data) -> bool {
             match tail.unspan() {
+                _ if copied_arm_value(tail, data).is_some() => true,
                 // The binding itself: written out, that arm is `v = v`, the identity (#330).
                 Value::Var(x) if *x == v || *x == ov => true,
                 Value::Var(x) => {
@@ -210,11 +305,11 @@ impl Scopes<'_> {
                 Value::Block(bl) if bl.name == crate::parser::Parser::JOIN_ARM_OWNER => {
                     owner_block_call(bl).is_some()
                 }
-                // A struct literal's construction, which ends in the work-ref holding the finished
+                // A literal's construction, which ends in the work-ref holding the finished
                 // record.  Written out, the arm binds that construction whole and the binding
                 // adopts the record, as a single bind of the literal does
                 // (`construction_work_refs`).
-                Value::Block(bl) if bl.name == "Object" => {
+                Value::Block(bl) if constructs(bl) => {
                     construction_work_ref(tail, function).is_some()
                 }
                 // loft#1612 — a `??` chain's own block, sunk as a UNIT.  Its tail is the
@@ -292,7 +387,11 @@ impl Scopes<'_> {
             walk(node, &mut owner, &mut other);
             !owner || !other
         }
-        fn sink(node: &mut Value, v: u16, ov: u16) {
+        fn sink(node: &mut Value, v: u16, ov: u16, data: &Data) {
+            if let Some(whole) = copied_arm_value(node, data).cloned() {
+                *node = Value::Set(ov, Box::new(whole));
+                return;
+            }
             // An arm that hands back the binding itself keeps the value it already holds: it
             // moves nothing, displaces nothing and releases nothing (`formal/heap.md` (H-Move)).
             if let Value::Var(x) = node.unspan()
@@ -309,7 +408,7 @@ impl Scopes<'_> {
                 return;
             }
             if let Value::Block(bl) = node
-                && bl.name == "Object"
+                && constructs(bl)
             {
                 let construction = std::mem::replace(node, Value::Null);
                 *node = Value::Set(ov, Box::new(construction));
@@ -326,22 +425,22 @@ impl Scopes<'_> {
                 return;
             }
             match node {
-                Value::Span(b) => sink(&mut b.1, v, ov),
+                Value::Span(b) => sink(&mut b.1, v, ov, data),
                 Value::If(_, t, f) => {
-                    sink(t, v, ov);
-                    sink(f, v, ov);
+                    sink(t, v, ov, data);
+                    sink(f, v, ov, data);
                     block_arm(t);
                     block_arm(f);
                 }
                 Value::Block(bl) => {
                     if let Some(last) = bl.operators.last_mut() {
-                        sink(last, v, ov);
+                        sink(last, v, ov, data);
                     }
                     bl.result = Type::Void;
                 }
                 Value::Insert(ops) => {
                     if let Some(last) = ops.last_mut() {
-                        sink(last, v, ov);
+                        sink(last, v, ov, data);
                     }
                 }
                 tail => {
@@ -352,14 +451,14 @@ impl Scopes<'_> {
         }
         // A construction is an ARM, never the branch: written out on its own it would be the
         // bind it already is, and the scan would write it out again forever.
-        if matches!(value.unspan(), Value::Block(bl) if bl.name == "Object")
+        if matches!(value.unspan(), Value::Block(bl) if constructs(bl))
             || !sinkable(value, v, ov, function, data)
             || (!beside_any && !owners_beside_locals_only(value))
         {
             return None;
         }
         let mut out = value.clone();
-        sink(&mut out, v, ov);
+        sink(&mut out, v, ov, data);
         Some(out)
     }
 

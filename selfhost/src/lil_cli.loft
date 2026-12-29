@@ -1210,7 +1210,23 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   // Native execution mode (with automatic interpreter fallback when no C compiler is present and
   // `--native` / `--native-c` / `--out` / `--ship` was not explicitly requested).
   use_native = native_mode;
+  require_native = lil_test_run::require_native_on();
+  if use_native && env_variable("LOFT_FORCE_NATIVE_BUILD_FAIL") != null {
+    if require_native {
+      eprintln("loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (LOFT_FORCE_NATIVE_BUILD_FAIL); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.");
+      return 2;
+    }
+    if native_requested || has_dist_dir || ship_build {
+      eprintln("loft: native compilation failed (LOFT_FORCE_NATIVE_BUILD_FAIL)");
+      return 1;
+    }
+    use_native = false;
+  }
   if use_native && !lil_c_driver::has_c_compiler() {
+    if require_native {
+      eprintln("loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (no C compiler found (set LOFT_CC or CC)); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.");
+      return 2;
+    }
     if native_requested || has_dist_dir || ship_build {
       eprintln("loft: no C compiler found (set LOFT_CC or CC)");
       return 1;

@@ -2934,7 +2934,7 @@ pub fn pop_loop(v: Vars) -> integer {
   }
   for ls in v.loop_spellings {
     if ls.lv == lv {
-      set_name(v, ls.name, ls.prior, if ls.name == "_" { NameKind::Made } else { loop_kind(v, ls.name) });
+      set_name(v, ls.name, ls.prior, loop_kind(v, ls.name));
     }
   }
   v.loop_spellings = [for ls2 in v.loop_spellings if ls2.lv != lv { ls2 }];

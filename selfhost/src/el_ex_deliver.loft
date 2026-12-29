@@ -40,6 +40,7 @@ use el_ex_literal;
 use el_ex_tail_view;
 use el_ex_text_return;
 use el_ex_deliver_exit;
+use el_ex_slot;
 
 // A `vector<T>?` local's type.
 fn nullable_vector(t: ir::TypeT) -> boolean {
@@ -1394,6 +1395,19 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         ptd = match ptl { NdCall { def_nr: ptdn } => ptdn, _ => -1 };
         if !was_return && ptd >= 0 && el::def(e, ptd).name == "OpGetField" && place_root(e, ptl) < 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_base::tail_answers_own_store(e, ptd) && len(el_types::deps(ob.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, ptl)) == 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
           return el_ex_deliver_exit::forward_copy_tail(e, vars, ob, ptl, rb, ba, result);
+        }
+        // (The member of a call's answer, `mk(k).ys`: copied before this frame frees the record, an
+        // absent one as absent, as `return mk(k).ys;` is.)
+        if nrow >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_slot::slot_call_def(e, ptl) >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
+          // (The answer is the caller's buffer, which the caller releases: the result says so.)
+          mbret = el::def(e, d).returned[0];
+          if ba >= 0 && !el_types::deps(mbret).contains(ba) {
+            e.b.data.definitions[d].returned = [el_types::with_deps(mbret, el_types::deps(mbret) + [ba])];
+          }
+          mbuf = ir::NdVar { n: rb };
+          ob.operators[-1] = el_ir::respan(ob.operators[-1], ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [mbuf, ptl, ir::NdInt { n: nrow }]), mbuf] });
+          ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
+          return ir::NdBlock { block: [ob] };
         }
         // `vector_view_tail_root` (loft#2644): an `OpGetField` tail viewing one local's store is
         // bound first, `__vtail = <tail>`, and copied into the buffer where present — left raw the

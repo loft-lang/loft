@@ -562,6 +562,12 @@ pub struct Parser {
     /// A sandboxed script may mutate host data only via allow-listed `*.write`
     /// ops, never a raw field/element assignment.  Keyed by def_nr (idempotent).
     pub(crate) sandbox_raw_writes: HashMap<u32, crate::lexer::Position>,
+    /// `@FR-Cap-Write` — the first call in a sandboxed def of a library function that writes the
+    /// host's list it is called on (`v.sort()`): the function's name and where.
+    pub(crate) sandbox_list_writes: HashMap<u32, (String, crate::lexer::Position)>,
+    /// `@FR-Cap-Own` — in a sandboxed def, each local bound with `&` and the variable the place
+    /// lies in, `(def, link, root)`: a write of the link is a write there (`Parser::note_link`).
+    pub(crate) sandbox_links: HashSet<(u32, u16, u16)>,
     /// @PLN86 L4 — the functions a sandboxed def references as a fn-ref VALUE
     /// (`apply(read_file)`, `let h = read_file`, `[read_file]`, a returned
     /// fn-ref), mapped `def_nr -> {referenced fn def_nrs}`.  Recorded at the
@@ -1457,6 +1463,8 @@ pub struct Parser {
     /// closure (`717-closure-struct-return.loft`).  Only a return nothing declared can have
     /// missed the earlier slot.
     adopted_ret_defs: std::collections::HashSet<u32>,
+    /// What the functions that calls are given answer ([`variant_answers`]).
+    variant_answers: variant_answers::VariantAnswers,
     /// Tuple LOCALS that are the source of a `&` link — bound by `b = &a` / `c: &(…) = a`, or
     /// passed to a `&(…)` parameter — and carry a heap element, keyed `(function, name)`.
     /// Such a local is built as a `__tuple<…>` RECORD so the link can name it (tuples.md
@@ -2748,6 +2756,7 @@ mod suggest;
 mod text_return;
 mod tuple_return;
 mod type_intrinsics;
+mod variant_answers;
 mod variant_types;
 mod vector_return;
 pub(super) mod vectors;
@@ -2913,6 +2922,8 @@ impl Parser {
             def_sandbox: HashMap::new(),
             sandbox_unbounded_loops: HashMap::new(),
             sandbox_raw_writes: HashMap::new(),
+            sandbox_list_writes: HashMap::new(),
+            sandbox_links: HashSet::new(),
             sandbox_fn_refs: HashMap::new(),
             declared_capabilities: HashSet::new(),
             member_access: HashMap::new(),
@@ -3064,6 +3075,7 @@ impl Parser {
             written_call: false,
             infer_ret_defs: std::collections::HashSet::new(),
             adopted_ret_defs: std::collections::HashSet::new(),
+            variant_answers: variant_answers::VariantAnswers::default(),
             ref_linked_tuple_locals: std::collections::HashSet::new(),
             pending_arg_pres: Vec::new(),
             pending_arg_posts: Vec::new(),

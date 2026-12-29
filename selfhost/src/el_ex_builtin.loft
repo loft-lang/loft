@@ -125,7 +125,7 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
   acc = el_types::without_deps(params[0]!);
   elem_param = el_types::without_deps(params[1]!);
   ret_bare = el_types::without_deps(ret);
-  init_bare = el_types::without_deps(init_tp);
+  init_bare = el_types::without_deps(el_types::unrewritten(init_tp));
   if is_empty_lit || el_types::is_unknown(init_bare) {
     if !el_types::is_unknown(acc) && !el_types::is_collection(el_types::base(acc)) {
       el::diag_error(e, at, "reduce: the initial value gives no type, and the fold accumulates `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
@@ -145,7 +145,8 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
     }
   }
   if !el_types::is_unknown(acc) {
-    if !el_types::is_equal(e, init_bare, acc) {
+    // (`@FR-C-Var`: a variant's record is a value of its enum as it stands.)
+    if !el_types::is_equal(e, init_bare, acc) && !(el_types::base(acc) is TyEnum && el_ex_call::takes(e, acc, init_bare)) {
       c = el_convert::convert(e, vars, out_init, init_bare, acc, false);
       if c == null {
         el::diag_error(e, at, "reduce: the initial value is `{el_convert::source_type_name(e, init_bare)}`, but the fold's accumulator parameter takes `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");

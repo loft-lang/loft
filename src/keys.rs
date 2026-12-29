@@ -4061,6 +4061,14 @@ pub fn loop_fn_names() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_LOOP_FN_NAMES").is_some())
 }
 
+/// `@FR-B-Scope` (loft#3017) — a name a closure captured, or that held a closure, is a variable
+/// apart where it is bound again after its block.  `LOFT_NO_REBOUND_NAMES=1` lets the later bind
+/// take over the ended binding's variable, as where no closure is near.
+#[must_use]
+pub fn rebound_names() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_NAMES").is_some())
+}
+
 /// `@FR-B-Scope` with `@FR-H-Drop`'s scope-end clause — a local whose type runs a hook, bound in one
 /// block and again after it, is a variable apart for each, released at its own block's end.
 /// `LOFT_NO_BLOCK_HOOK_NAMES=1` keeps the name one variable.
@@ -4152,6 +4160,24 @@ pub fn captured_copy_backing() -> bool {
 pub fn loop_return_keeps_captures() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES"))
+}
+
+/// `LOFT_NO_NULL_ARM_RELEASE=1` — an arm that is `null`, written into a compiler temporary in a
+/// loop, leaves the store an earlier pass put there to nobody
+/// (`scopes::arm_lift::release_ahead_of_null_arms`, `@FR-O-Complete`).
+#[must_use]
+pub fn null_arm_leaves_temp() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_NULL_ARM_RELEASE"))
+}
+
+/// `LOFT_NO_PASS_END_VIEW_RESET=1` — a fn-ref that holds nothing after a loop pass leaves its views
+/// `__kept_N` on the record it held (`closure_keep_pass_end`): the next hand-over reads a record
+/// the pass released (`@FR-L-CapKeep`).
+#[must_use]
+pub fn pass_end_view_reset() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_VIEW_RESET"))
 }
 
 /// `LOFT_NO_PASS_END_OWNER_GIVE_BACK=1` — a loop pass's record released at the pass end keeps

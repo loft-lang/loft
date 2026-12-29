@@ -15,6 +15,7 @@ use scope_fn;
 use fold;
 use el_vars;
 use el_types;
+use el_variant_answers;
 use binds;
 use el_schema;
 use el_default;
@@ -645,7 +646,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     }
   }
   non_place_recv = match place { NdCall { def_nr: cpd2 } => !el::def(e, cpd2).returned_ref && el::def(e, cpd2).name != "OpGetField" && el::def(e, cpd2).name != "OpGetVector" && el::def(e, cpd2).name != "OpVectorRef", _ => false };
-  if partial && !settled && !starts_with(el::def(e, ed).name, "__nullable<") && env_variable("LOFT_NO_VARIANT_FIELD_WARNING") == null {
+  if partial && !settled && !starts_with(el::def(e, ed).name, "__nullable<") && env_variable("LOFT_NO_VARIANT_FIELD") == null && env_variable("LOFT_NO_VARIANT_FIELD_WARNING") == null {
     warn_unchecked_variant_field(e, vars, ed, name, owning, total, raw_place, !non_place_recv);
   }
   if non_place_recv {
@@ -1733,7 +1734,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
             }
           }
         }
-        el_ex_generic::hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
+        el_ex_generic::hint_lambda(e, vars, hd, len(list), ae!, sofar: types, given: args);
         if ((hd >= 0 && starts_with(el::def(e, hd).name, "t_6vector_")) || vars.lambda_node < 0 || ((name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") && !el_dispatch::program_declares_fn(e, name))) && source < 0 && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
@@ -1749,7 +1750,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         }
         e.last_forward_call = "";
         e.unhinted_set = if !e.first_pass && hd < 0 && source < 0 { el_dispatch::unhinted_set_names(e, name, recv: if len(types) > 0 { types[0] } else { null }) } else { "" };
+        e.last_lambda = -1;
         x = argument_view(e, vars, el_ex_generic::hinted_argument(e, vars, ae!, eh, d: hd, i: len(list), sofar: types));
+        el_variant_answers::note_given(e, ae!, x.tp);
         e.unhinted_set = "";
         e.pending_reduce_fwd_init = prev_rfi;
         if e.first_pass && source < 0 && name == "reduce" && len(list) == 1 && el_types::is_unknown(x.tp) {
@@ -1822,6 +1825,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       if el_trace::on() {
         el_trace::route(e, "call:clear");
       }
+      el_diag::note_list_write(e, vars, "clear", list[0]!, first, at);
       return ex(ir::NdInsert { items: cops! }, ir::TyVoid);
     }
   }
@@ -1829,12 +1833,15 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return el_ex_store::reserve_call(e, list, types);
   }
   if special == "reverse" && len(list) == 1 && (el_types::base(el_types::peel_link(first)) is TyVector || el_types::is_unknown(first)) {
+    el_diag::note_list_write(e, vars, "reverse", list[0]!, types[0]!, at);
     return el_ex_store::reverse_call(e, list, types);
   }
   if special == "insert" && len(list) == 3 && (el_types::base(el_types::peel_link(first)) is TyVector || el_types::is_unknown(first)) {
+    el_diag::note_list_write(e, vars, "insert", list[0]!, types[0]!, at);
     return el_ex_store::insert_call(e, vars, list, types);
   }
   if special == "sort" && sorts_itself(types) {
+    el_diag::note_list_write(e, vars, "sort", list[0]!, types[0]!, at);
     return sort_call(e, list, types);
   }
   if special == "par_fold" {
@@ -1858,7 +1865,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   if special == "map" || special == "filter" {
     el_ex_chain::note_callback(e, at, name, list, types);
   }
-  chain_source = !(len(types) > 0 && el_types::peel_link(first) is TyIterator) && !el_ex_generic::open_types(e, types);
+  chain_source = !(len(types) > 0 && el_types::peel_link(first) is TyIterator) && el_types::type_var(e, el_types::base(el_types::peel_link(first))) < 0 && !(len(types) > 1 && match el_types::base(types[1]!) { TyFunction { result: cfr } => el_types::names_type_var(e, cfr) && special == "map", _ => false });
   if special == "map" && chain_source {
     return el_ex_chain::map_call(e, vars, at, list, types);
   }
@@ -2557,7 +2564,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         if el_trace::on() {
           el_trace::state(e, vars, "arg", aat, ae!);
         }
-        el_ex_generic::hint_lambda(e, vars, hint_nr, len(list), ae!, sofar: types);
+        el_ex_generic::hint_lambda(e, vars, hint_nr, len(list), ae!, sofar: types, given: args, first: 1);
         if ((hint_nr >= 0 && starts_with(el::def(e, hint_nr).name, "t_6vector_")) || (vars.lambda_node < 0 && hint_nr < 0 && el::written_nr(e, "n_{name}") < 0) || ((name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") && !el_dispatch::program_declares_fn(e, name))) && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
@@ -2569,7 +2576,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         }
         e.last_forward_call = "";
         e.unhinted_set = if !e.first_pass && hint_nr < 0 { el_dispatch::unhinted_set_names(e, name, recv: x.tp) } else { "" };
+        e.last_lambda = -1;
         y = el_ex_generic::hinted_argument(e, vars, ae!, eh, d: hint_nr, i: len(list), sofar: types);
+        el_variant_answers::note_given(e, ae!, y.tp);
         e.unhinted_set = "";
         e.pending_reduce_fwd_init = prev_mrfi;
         if e.first_pass && name == "reduce" && len(list) == 1 && el_types::is_unknown(y.tp) {
@@ -2594,6 +2603,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     ctp = match x.tp { TyRefVar { inner: cri2 } => el_types::base(cri2), _ => el_types::base(x.tp) };
     mcops = el_group::vector_clear_lowering(e, vars, x.code, ctp);
     if mcops != null {
+      el_diag::note_list_write(e, vars, "clear", x.code, ctp, at);
       return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ir::NdInsert { items: mcops! } }, ir::TyVoid);
     }
     if x.tp is TyOptional {
@@ -2602,11 +2612,13 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     }
   }
   if name == "remove" && len(list) == 2 && el_types::base(x.tp) is TyVector {
+    el_diag::note_list_write(e, vars, "remove", x.code, x.tp, at);
     return vector_remove(e, vars, at, x, ex(list[1], types[1]));
   }
   // (Through a link to a vector too: `v.remove(i)` on a `v: &vector<T>` removes from the vector
   // it names.)
   if name == "remove" && len(list) == 2 && match x.tp { TyRefVar { inner: ri } => el_types::base(ri) is TyVector && !(ri is TyOptional), _ => false } {
+    el_diag::note_list_write(e, vars, "remove", x.code, x.tp, at);
     return vector_remove(e, vars, at, ex(x.code, match x.tp { TyRefVar { inner: ri2 } => ri2, _ => x.tp }), ex(list[1], types[1]));
   }
   is_mspecial_name = name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if";
@@ -2616,9 +2628,11 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return el_ex_store::reserve_call(e, list, types);
   }
   if mspecial == "reverse" && len(list) == 1 && (el_types::base(el_types::peel_link(x.tp)) is TyVector || el_types::is_unknown(x.tp)) {
+    el_diag::note_list_write(e, vars, "reverse", list[0]!, types[0]!, at);
     return el_ex_store::reverse_call(e, list, types);
   }
   if mspecial == "insert" && len(list) == 3 && (el_types::base(el_types::peel_link(x.tp)) is TyVector || el_types::is_unknown(x.tp)) {
+    el_diag::note_list_write(e, vars, "insert", list[0]!, types[0]!, at);
     ic = el_ex_store::insert_call(e, vars, list, types);
     if !e.first_pass && !(ic.code is NdNull) {
       return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ic.code }, ic.tp);
@@ -2633,6 +2647,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return if e.first_pass { ibc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ibc.code }, ibc.tp) };
   }
   if mspecial == "sort" && sorts_itself(types) {
+    el_diag::note_list_write(e, vars, "sort", list[0]!, types[0]!, at);
     return sort_call(e, list, types);
   }
   // `parse_map`, `parse_filter`: a combinator source's `map` is built in place, where no program
@@ -2642,7 +2657,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if mspecial == "map" || mspecial == "filter" {
     el_ex_chain::note_callback(e, at, name, list, types);
   }
-  mchain_source = !(el_types::peel_link(x.tp) is TyIterator) && !el_ex_generic::open_types(e, types);
+  mchain_source = !(el_types::peel_link(x.tp) is TyIterator) && el_types::type_var(e, el_types::base(el_types::peel_link(x.tp))) < 0 && !(len(types) > 1 && match el_types::base(types[1]!) { TyFunction { result: mcfr } => el_types::names_type_var(e, mcfr) && mspecial == "map", _ => false });
   if mspecial == "map" && mchain_source {
     // (A step of a chain carries the position of its `.`: the collected vector too.)
     mc = el_ex_chain::map_call(e, vars, at, list, types);

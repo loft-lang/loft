@@ -301,7 +301,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         el_vars::set_skip_free(vars, evelm2, "parse_vector_inner");
         if e.first_pass {
           for evit in ev_items {
-            if ev_rd >= 0 && struct_literal_def(e, evit) == ev_rd {
+            ev_vdef1 = if ev_sen >= 0 { struct_literal_def(e, evit) } else { -1 };
+            if (ev_rd >= 0 && struct_literal_def(e, evit) == ev_rd) || (ev_vdef1 >= 0 && el::def(e, ev_vdef1).def_type == el::DT_ENUM_VALUE && el::def(e, ev_vdef1).parent == ev_sen) {
               el_ex_literal::literal_field_exprs(e, vars, evit, holder: evelm2);
             } else {
               _ = el_ex_assign::expression(e, vars, evit);
@@ -325,9 +326,12 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         evat2 = ir::NdVar { n: evelm2 };
         ev_row2 = ir::NdInt { n: el_ex_base::made_row(e, ev_rows!) };
         for evit2 in ev_items {
-          if ev_rd >= 0 && struct_literal_def(e, evit2) == ev_rd {
+          ev_vid = if ev_sen >= 0 { el_ex_literal::variant_literal_def(e, evit2) } else { -1 };
+          if (ev_rd >= 0 && struct_literal_def(e, evit2) == ev_rd) || (ev_vid >= 0 && el::def(e, ev_vid).parent == ev_sen) {
+            ev_ld = if ev_rd >= 0 { ev_rd } else { ev_vid };
             evfs = match e.p.nodes[evit2] { SStructLit { fields: lfs } => lfs, _ => [] };
-            evbody = el_ex_into::fields_at(e, vars, evelm2, evat2, ev_rd, evfs);
+            el_ex_literal::name_fields(e, ev_ld, evfs);
+            evbody = el_ex_into::fields_at(e, vars, evelm2, evat2, ev_ld, evfs);
             if evbody == null {
               return ex(ir::NdNull, ir::TyVoid);
             }

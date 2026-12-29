@@ -3016,6 +3016,29 @@ impl Parser {
         }
     }
 
+    /// `@FR-Cap-Write` — `x#remove` changes the collection behind `place`.  No right names a
+    /// removal, so a sandboxed function may make one in its own data alone (`@FR-Cap-Own`).
+    fn judge_removal(&mut self, place: &Value) {
+        if self.in_sandbox && !self.first_pass && self.place_is_the_hosts(place) {
+            let pos = *self.lexer.peek_pos();
+            self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+        }
+    }
+
+    /// [`Self::judge_removal`] for the collection the loop over `item` walks: the one it names,
+    /// or the variable that holds it.
+    fn judge_loop_removal(&mut self, item: u16) {
+        let walked = self.vars.loop_value(item).clone();
+        let coll = self.vars.loop_coll_var(item);
+        if Self::is_source_place(&walked, &self.data) {
+            self.judge_removal(&walked);
+        } else if coll != u16::MAX && self.vars.exists(coll) {
+            self.judge_removal(&Value::Var(coll));
+        } else {
+            self.judge_removal(&walked);
+        }
+    }
+
     /// `@FR-I-Remove` — validate and lower `it#remove` (or `x#remove` in `for x in it`) on cursor
     /// variable `cursor`.
     fn emit_cursor_remove_op(&mut self, written: &str, cursor: u16) -> Value {
@@ -3508,6 +3531,7 @@ use #count instead"
         {
             // `@FR-I-Remove` — `it#remove` on a CURSOR: removes the item `it` gave last.
             self.lexer.has_keyword("remove");
+            self.judge_removal(&Value::Var(cursor));
             *t = Type::Void;
             *code = self.emit_cursor_remove_op(name, cursor);
         } else if self.lexer.has_keyword("count") {
@@ -3518,12 +3542,14 @@ use #count instead"
             if *self.vars.loop_value(index_var) == Value::Null {
                 let loop_cur = self.vars.loop_cursor_of_var(index_var);
                 if loop_cur != u16::MAX {
+                    self.judge_removal(&Value::Var(loop_cur));
                     *t = Type::Void;
                     *code = self.emit_cursor_remove_op(name, loop_cur);
                     return;
                 }
                 // `@C192` — on a `&` link to a list node: the unlink of the node it names.
                 if let Some(unlink) = self.remove_through_link(name, index_var) {
+                    self.judge_removal(&Value::Var(index_var));
                     *t = Type::Void;
                     *code = unlink;
                     return;
@@ -3541,6 +3567,7 @@ use #count instead"
                 *t = Type::Void;
                 return;
             }
+            self.judge_loop_removal(index_var);
             // loft#1540 — `#remove` deletes from the collection the loop walks, so over a
             // value-const value it is a write through a read-only name, as `ps.remove(i)` is.
             // Asked of the loop variable (a view the loop marked) and of the collection

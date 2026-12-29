@@ -142,6 +142,28 @@ impl Parser {
         self.check_key_writes();
     }
 
+    /// What the last program said of its sandboxed functions.
+    fn clear_sandbox(&mut self) {
+        // @PLN86 1.2 — the def→profile side-map is keyed by def_nr, which
+        // `data.reset()` reassigns; clear it so a re-parse re-derives the
+        // designation rather than reading a stale entry.
+        self.def_sandbox.clear();
+        self.sandbox_unbounded_loops.clear();
+        self.sandbox_raw_writes.clear();
+        self.sandbox_list_writes.clear();
+        self.sandbox_links.clear();
+        self.sandbox_fn_refs.clear();
+        self.declared_capabilities.clear();
+        self.member_access.clear();
+        self.sandbox_field_reads.clear();
+        self.sandbox_field_updates.clear();
+        self.sandbox_field_appends.clear();
+        self.last_field_target = None;
+        self.param_locks.clear();
+        self.sandbox_param_overrides.clear();
+        self.pending_param_locks.clear();
+    }
+
     pub(super) fn parse_main(
         &mut self,
         filename: &str,
@@ -196,22 +218,7 @@ impl Parser {
         self.deferred_unknown.clear();
         self.deferred_import_misses.clear();
         self.resolutions.clear();
-        // @PLN86 1.2 — the def→profile side-map is keyed by def_nr, which
-        // `data.reset()` reassigns; clear it so a re-parse re-derives the
-        // designation rather than reading a stale entry.
-        self.def_sandbox.clear();
-        self.sandbox_unbounded_loops.clear();
-        self.sandbox_raw_writes.clear();
-        self.sandbox_fn_refs.clear();
-        self.declared_capabilities.clear();
-        self.member_access.clear();
-        self.sandbox_field_reads.clear();
-        self.sandbox_field_updates.clear();
-        self.sandbox_field_appends.clear();
-        self.last_field_target = None;
-        self.param_locks.clear();
-        self.sandbox_param_overrides.clear();
-        self.pending_param_locks.clear();
+        self.clear_sandbox();
         self.amp_pending = false;
         self.data.reset();
         // @PLN22 Phase 2 — the main program parses under its own source

@@ -603,6 +603,13 @@ impl Parser {
         });
     }
 
+    /// `@FR-B-Scope` — does the statement being parsed start the binding of `var`?
+    pub(crate) fn starts_binding(&self, var: u16) -> bool {
+        self.binding_starts
+            .iter()
+            .any(|(c, v, _)| (*c, *v) == (self.context, var))
+    }
+
     /// `@FR-B-Scope` — a binding starts when the statement that binds it COMPLETES, so a
     /// read of the variable on that statement's right-hand side reads nothing: on its first
     /// binding no value was ever written, and after its block ended the old one is gone.
@@ -724,10 +731,7 @@ impl Parser {
     /// closure holds that variable's value, its cell or its store, and none of the new binding's.
     /// So too where the ended binding held a closure, whose record has one name (`@FR-L-CapOnce`).
     pub(crate) fn rebind_split_unforced(&self, old: u16, tp: &Type) -> bool {
-        if self.first_pass
-            && (self.captured_vars.contains(&(self.context, old))
-                || matches!(self.vars.tp(old).base(), Type::Function(..)))
-        {
+        if self.took_part_in_a_closure(old) {
             return true;
         }
         if tp.is_unknown() || self.vars.is_declared(old) {
@@ -740,6 +744,15 @@ impl Parser {
             &self.rebind_names(old).1,
             self.vars.name_kind(old),
         )) != u16::MAX
+    }
+
+    /// Did a closure capture binding `v`, or did `v` hold one?  Asked on pass 1; pass 2 finds the
+    /// split at its statement.
+    fn took_part_in_a_closure(&self, v: u16) -> bool {
+        self.first_pass
+            && crate::keys::rebound_names()
+            && (self.captured_vars.contains(&(self.context, v))
+                || matches!(self.vars.tp(v).base(), Type::Function(..)))
     }
 
     /// The variables of this body the lambda just parsed captured, for
@@ -760,7 +773,7 @@ impl Parser {
     /// the variable of an ended one gets a variable apart (loft#3017).  The bind could not know that
     /// a closure would follow; pass 2 finds the split at its statement.
     pub(crate) fn split_rebound_names(&mut self) {
-        if !self.first_pass || self.rebound_at.is_empty() {
+        if !self.first_pass || self.rebound_at.is_empty() || !crate::keys::rebound_names() {
             return;
         }
         let mut rebound: Vec<(u16, (u32, u32))> = self
@@ -908,10 +921,8 @@ impl Parser {
     /// (loft#1145), so the name already resolves to the split.  The caller asks it only of a
     /// known value type.
     pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
-        self.first_pass
-            && (self.captured_vars.contains(&(self.context, old))
-                || matches!(self.vars.tp(old).base(), Type::Function(..))
-                || !self.vars.is_declared(old) && self.vars.tp(old).is_unknown())
+        self.took_part_in_a_closure(old)
+            || self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
     }
 
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended
@@ -4129,6 +4140,10 @@ impl Parser {
                 // inferred: that refusal is the report, so answer "reported" and let the caller
                 // poison the value rather than add an "Unknown variable" per read (loft#2085).
                 if self.vars.is_argument(*nr) && self.vars.tp(*nr).is_unknown() {
+                    return true;
+                }
+                if self.starts_binding(*nr) {
+                    // `read-in-own-binding` named the read already.
                     return true;
                 }
                 let name = self.vars.name(*nr).to_string();
@@ -9387,28 +9402,8 @@ impl Parser {
             self.advise_linked_group_fill(td_nr, &sinks.filled_collections, &literal_pos);
             let primed = std::mem::take(&mut sinks.group_primed);
             self.object_init(&mut list, td_nr, 0, code, &found_fields, &primed);
-            // loft#1266 — the linked-group maintenance a bulk vector fill skips, emitted
-            // once the whole body is read and AFTER `object_init`, which is the last thing
-            // that can write a member's header.
             let fills = std::mem::take(&mut sinks.group_fills);
-            self.group_keyed_member_writes(&mut list, code, td_nr);
-            if !fills.is_empty() {
-                let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
-                // A second member the literal gives records to has filed them in this one's
-                // views already: those forget them, and the walk of the vector finds them all.
-                let handed: HashSet<u16> = sinks
-                    .filled_collections
-                    .iter()
-                    .map(|f| self.field_position(td_nr, f))
-                    .collect();
-                for to in &fills {
-                    let holders = self.group_holders(to, Some(&parent_ty));
-                    if self.group_filled_twice(&holders, &handed) {
-                        list.extend(self.group_sibling_resets(&holders));
-                    }
-                    list.extend(self.group_sibling_fills(&holders));
-                }
-            }
+            self.group_fills_owed(&mut list, code, td_nr, &fills, &sinks.filled_collections);
             // emit all field constraint checks after construction completes.
             let assert_dnr = self.data.def_nr("n_assert");
             for a_nr in 0..self.data.def(td_nr).attributes().len() {
@@ -10485,6 +10480,35 @@ impl Parser {
         // collections and always were.
         groups.retain(|(_, m)| m.len() >= 2 && m.iter().any(|x| x.keyed));
         groups
+    }
+
+    /// loft#1266 — the linked-group maintenance that a bulk vector fill skips, for a literal of `d`
+    /// built at `code` whose body gave the fields `filled`; `fills` names the places filled in bulk.
+    /// It runs once the whole body is read and after `object_init`, which is the last thing that
+    /// can write a member's header.
+    pub(super) fn group_fills_owed(
+        &mut self,
+        list: &mut Vec<Value>,
+        code: &Value,
+        d: u32,
+        fills: &[Value],
+        filled: &HashSet<String>,
+    ) {
+        self.group_keyed_member_writes(list, code, d);
+        if fills.is_empty() {
+            return;
+        }
+        let parent_ty = Type::Reference(d, crate::data::Deps::none());
+        // A second member the literal gives records to has filed them in this one's views already:
+        // those forget them, and the walk of the vector finds them all.
+        let handed: HashSet<u16> = filled.iter().map(|f| self.field_position(d, f)).collect();
+        for to in fills {
+            let holders = self.group_holders(to, Some(&parent_ty));
+            if self.group_filled_twice(&holders, &handed) {
+                list.extend(self.group_sibling_resets(&holders));
+            }
+            list.extend(self.group_sibling_fills(&holders));
+        }
     }
 
     /// A whole KEYED value a literal (or a field default) writes into a member

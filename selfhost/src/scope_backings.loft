@@ -249,6 +249,17 @@ pub fn delivered_lift(b: ir::Bundle, rhs: ir::Node, f: ir::Function, v: integer)
   -1
 }
 
+// port: ends_in_join
+// Is `value` a join, or a spliced list that ends in one: an arm that copies the answer of a call
+// holds that answer first?
+fn ends_in_join(value: ir::Node) -> boolean {
+  match scope_fn::unspan(value) {
+    NdIf => true,
+    NdInsert { items } => len(items) > 0 && env_variable("LOFT_NO_HELD_ARM_BACKING") == null && ends_in_join(items[-1]!),
+    _ => false
+  }
+}
+
 // Every arm's construction work-ref of a join,
 // else `delivered_work_ref`'s single answer.  Each may be handed off and disarmed after the join
 // whichever arm ran: an arm that did not run left its work-ref holding nothing (`@FR-O-Complete`).
@@ -266,10 +277,11 @@ pub fn construction_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> 
     },
     NdBlock { block } => {
       k = len(block[0].operators);
-      if k > 0 && scope_fn::is_if(block[0].operators[k - 1]!) {
+      if k > 0 && ends_in_join(block[0].operators[k - 1]!) {
         return construction_work_refs(b, block[0].operators[k - 1]!, f);
       }
     },
+    NdInsert { items } => if ends_in_join(u) { return construction_work_refs(b, items[-1]!, f); },
     _ => {}
   }
   w = delivered_work_ref(b, rhs, f);

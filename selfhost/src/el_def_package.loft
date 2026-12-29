@@ -328,6 +328,9 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
     }
     return;
   }
+  if env_variable("LOFT_LIB_ORDER") != null {
+    eprintln("[liborder] switch {e.file} -> {f.basename()} (from selfhost/src/el_def_package.loft)");
+  }
   pk = package_key(f);
   eff_lbl = if forced_lbl != "" { forced_lbl } else if pk != "" { pk } else { id };
   if el_headers::try_place_library(e, id, alias, f, eff_lbl, load_library) {

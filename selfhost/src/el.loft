@@ -63,6 +63,9 @@ pub struct Capture {
   // A `&` parameter's pointee, bound here or relayed from one (`@FR-L-CapRef`): `tp` holds the
   // pointee, so the link is kept beside it.
   pub linked: boolean = false,
+  // A `const` name whose value the closure shares (loft#1540), bound here or relayed from one:
+  // the record's field is read-only.
+  pub constant: boolean = false,
   // `@FR-N-Guard`: proven present where the lambda is written, which holds for the capture.
   pub present: boolean = false,
   // `@FR-B-Scope`: the captured variable's own name (`q#300091`).
@@ -455,7 +458,9 @@ pub struct DeferredLambdaField {
 // body that builds its closure record (`Parser::lambda_frames`).
 pub struct LambdaFrame {
   pub lambda: integer,
-  pub frame: integer
+  pub frame: integer,
+  // The lambda the program wrote, where `lambda` is a generic instance's copy of it; -1 = itself.
+  pub of: integer = -1
 }
 
 pub struct LateSupers {
@@ -504,6 +509,18 @@ pub struct NamedBelow {
   pub callee: text
 }
 
+// What a lambda answers (`el_variant_answers`): the variant, or the enum where it answers more than one.
+pub struct LambdaAnswer {
+  pub fn_nr: integer,
+  pub tp: ir::TypeT
+}
+
+// What the function given as the argument at a syntax node answers.
+pub struct GivenFunction {
+  pub node: integer,
+  pub tp: ir::TypeT
+}
+
 pub struct LateLambdaRet {
   pub lambda: integer,
   pub callee: text,
@@ -548,6 +565,19 @@ pub struct ClosureArgSite {
   pub callee: integer,
   pub arg: integer,
   pub pos: ir::Position,
+}
+
+// A call of a library function that writes the list it is called on (`Parser::judge_list_write`),
+// for the admission of a sandboxed function: the list is the variable `root`, or the member `field`
+// of the record `holder` it holds, or a part further in; one no variable names lies in `held`.
+pub struct ListWrite {
+  pub d: integer,
+  pub callee: text,
+  pub root: text,
+  pub whole: boolean,
+  pub holder: text,
+  pub field: text,
+  pub held: vector<text>,
 }
 
 pub struct SubruleCallSite {
@@ -1058,9 +1088,13 @@ pub struct El {
   pub variant_mentions: vector<VariantMention> = [],
   pub named_below: vector<NamedBelow> = [],
   pub late_lambda_returns: vector<LateLambdaRet> = [],
+  pub lambda_answers: vector<LambdaAnswer> = [],
+  pub given_functions: vector<GivenFunction> = [],
+  pub last_lambda: integer = -1,
   pub late_null_lines: vector<VarNullLine> = [],
   pub union_slot_frames: vector<SlotFrame> = [],
   pub closure_args: vector<ClosureArgSite> = [],
+  pub list_writes: vector<ListWrite> = [],
   pub subrule_calls: vector<SubruleCallSite> = [],
   pub referenced_members: vector<RefMember> = [],
   pub slot_link_field: vector<integer> = [],
@@ -1651,6 +1685,16 @@ pub fn lambda_frame(el: El, lambda: integer) -> integer {
     }
   }
   -1
+}
+
+// The lambda the program wrote: what `lambda` is a generic instance's copy of, else itself.
+pub fn written_lambda(el: El, lambda: integer) -> integer {
+  for lf in el.lambda_frames {
+    if lf.lambda == lambda && lf.of >= 0 {
+      return lf.of;
+    }
+  }
+  lambda
 }
 
 // loft#2886: the frame whose lambdas fill slot `slot` of union record `rec`, -1 for none.

@@ -30,6 +30,7 @@ use el;
 use el_vars;
 use el_rebind;
 use el_types;
+use el_variant_answers;
 use scope_fn;
 use scope_capture_adoption;
 use el_retpromo;
@@ -1763,6 +1764,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         // so what it borrows is what that hint names — the element of the stage before it —
         // and never what the first pass's prediction named.)
         if a#index < len(short_names) && a#index < len(vars.vars) {
+          el_variant_answers::widen_parameter(e, vars, a#index, a.typedef, len(short_names));
           _ = el_vars::change_var_type(e, vars, a#index, a.typedef);
         }
         if a.constant {
@@ -1775,7 +1777,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           TyVector { inner } => {
             nm = el_types::elem_name(e, inner);
             bat = match e.p.nodes[body!] { SBlock { at: ba } => ba, _ => -1 };
-            el_ex_base::int4_rows(e, inner);
+            if !e.first_pass {
+              el_ex_base::int4_rows(e, inner);
+            }
             // A scalar element's row is made where the parameter's type is read (`vector<single>`).
             if inner is TyFloat || inner is TySingle || inner is TyBoolean || inner is TyCharacter {
               el_ex_literal::vector_of(e, inner);
@@ -1785,7 +1789,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             // library's own exist already.)
             library_var = match inner { TyReference { n: ivn } => el_types::type_var(e, inner) >= 0 && el::def(e, ivn).source == el::STD_SOURCE, _ => false };
             if bat >= 0 && nm != "" && !el_types::is_unknown(inner) && !library_var && el_schema::wrapper_def_of(e, inner, nm) < 0 {
-              el_schema::make_vector_def(e, inner, nm, el::pos_at(e, bat), true);
+              el_schema::make_vector_def(e, inner, nm, el::pos_at(e, bat), true, narrow_early: false);
             }
           },
           _ => {}
@@ -2043,6 +2047,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       code = el_def_place_return::finalize_place_return(e, vars, code, rt);
     }
     e.b.data.definitions[e.context].code = [code];
+    if made && starts_with(name, "__lambda_") {
+      el_variant_answers::settle(e, e.context);
+    }
     el_trace::returned(e, "body");
     el_ex_assign::refuse_unmarked_foreign_return(e, vars, code, el::after_node(e, body!));
     el_exposed_write::warn(e, vars, code);

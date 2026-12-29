@@ -331,7 +331,8 @@ trailing operands) release the answer's stores except those a reference argument
 the call, as both writers compare.  A callee that writes a fresh value through a `&` argument ends the caller's old store and binds the
 argument to a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain parameter argument reports
 `wrong-end` (`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits it); a sibling argument viewing an element of a vector that argument holds,
-read by the callee after the write, is a use after its end (`LOFT_RECORDS_NO_SIBLING_WRITE_END=1`, `@FR-B-Ref-Reshape`); a write inside a
+read by the callee after the write, is a use after its end (`LOFT_RECORDS_NO_SIBLING_WRITE_END=1`, `@FR-B-Ref-Reshape`); a closure
+written through a `&` on every run leaves the one the name held with no release (`LOFT_RECORDS_NO_WRITTEN_CLOSURE=1`); a write inside a
 branch joins the written and the kept state (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
 that may still point into a store ended on every path is a use after its end
 (`LOFT_RECORDS_NO_STALE_READS=1`); the value `OpSetDbRef` writes into a slot is handed over, not
@@ -774,6 +775,9 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS` — a staying record owns a join-bound capture rebound later.
 - `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.  `LOFT_NO_PASS_HANDOVER` — a pass fills, or frees, what a kept or returned closure took.
 - `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING`, `LOFT_NO_CAPTURED_CLOSURE_COPY`, `LOFT_NO_LOOP_FN_NAMES`, `LOFT_NO_FRAME_HOST_BORROW`, `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE`, `LOFT_NO_DISPLACED_CLOSURE_RELEASE` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one; a closure kept from a loop shares the plain closure it captures, and both release it; a closure name bound in two loops is one local, and each loop's closures release what they captured; a closure in a struct that stays in the frame releases its captures with the struct, and the frame releases them again (seen where the struct's cascade runs, `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads that cascade as ending nothing); a closure captured by one that is built on some paths only is released nowhere on the others (seen where the frame built it, not where a call answered it); a closure an assignment displaces is released by nobody (a leak, seen where the call's closure is followed, `LOFT_RECORDS_NO_DISPLACED_FN`).
+- `LOFT_RECORDS_NO_ARGUMENT_BUILD=1` — a closure built as an argument that the answer captures counts as the bound name's own.
+- `LOFT_NO_PASS_END_VIEW_RESET` — a closure is held against the record a pass released.  `LOFT_NO_NULL_ARM_RELEASE` — a null arm in a loop drops what the last pass made.
+- `LOFT_RECORDS_NO_FIELD_CAPTURE_FREE=1` — a closure released through a struct's field keeps its captures live; `LOFT_RECORDS_NO_HOST_VETO=1` — a finding on such a closure asks the graphs under its own name only.
 - `LOFT_NO_LET_GO_ENTRY_INIT` — a let-go at the end of a statement reads a lift that no path has written (an unwritten read).
 - `LOFT_NO_MIXED_NAME_BORROW` — a name given a closure built in the frame on one path and a call's on another releases the built one, and its record local releases it again (all of it with `LOFT_NO_KEEP_MOVE`).
 - `LOFT_NO_REPLACED_BUILD_LET_GO` — a closure of the frame that a call's replaces on some paths is released by its name and by its record local on the others.

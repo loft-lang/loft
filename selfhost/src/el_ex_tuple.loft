@@ -219,7 +219,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     if boxed_tagged && !e.first_pass {
       _ = el_vars::work_ref_p2(vars, el_types::with_deps(el_types::base(x.tp), []));
     }
-    if field_member && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(el_vars::tp(vars, place_root(e, el_ir::unspan(x.code))) is TyRefVar) && !(x.tp is TyOptional) && (x.tp is TyVector || keyed_kind(x.tp)) {
+    if field_member && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(el_vars::tp(vars, place_root(e, el_ir::unspan(x.code))) is TyRefVar) && (el_types::base(x.tp) is TyVector || (!(x.tp is TyOptional) && keyed_kind(x.tp))) {
       items += [x.code];
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [place_root(e, el_ir::unspan(x.code))])];
       continue;
@@ -227,7 +227,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     xb = el_types::base(x.tp);
     want_ptr = n#index < len(want_elems) && (el_types::base(want_elems[n#index]!) is TyReference) && el_types::deps(el_types::base(want_elems[n#index]!)).contains(el_types::MARKER);
     is_ptr_ref = (xb is TyReference && el_types::deps(xb).contains(el_types::MARKER)) || want_ptr;
-    copyable_local = !is_ptr_ref && (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || (!(x.tp is TyOptional) && xb is TyVector) || (xb is TyTuple && len([for tm in (match xb { TyTuple { elems: te } => te, _ => [] }) if !is_scalar(el_types::base(tm)) { 1 }]) > 0));
+    copyable_local = !is_ptr_ref && (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || xb is TyVector || (xb is TyTuple && len([for tm in (match xb { TyTuple { elems: te } => te, _ => [] }) if !is_scalar(el_types::base(tm)) { 1 }]) > 0));
     local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, NdBlock { block: tgb } => tgb[0].name == "tuple_tmp", _ => false };
     rec_d = match xb { TyReference { n: rdn } => rdn, TyEnum { n: edn, is_ref: er } => if er { edn } else { -1 }, _ => -1 };
     comp_copy_ok = !el_types::type_owns(e, x.tp, []) && (rec_d < 0 || !el_types::owns_droppable(e, rec_d, []) || leases_whole_type(e, x.tp));
@@ -779,7 +779,7 @@ pub fn unbox_cursor(e: el::El, vars: el_vars::Vars, td: integer, elem: ir::Node,
     NdCall { def_nr: bd, args: ba } => if el::def(e, bd).name == "OpGetVector" || el::def(e, bd).name == "OpGetVectorNullable" {
       match el_ir::unspan(ba[0] ?? ir::NdNull) {
         NdVar { n: bv2 } => bv2,
-        _ => place_root(e, ue)
+        _ => binds::projection_container_var(e.b, ue) ?? -1
       }
     } else { -1 },
     _ => -1
@@ -2330,8 +2330,9 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     return ex(el_ir::v_block(kops, owned_kt, "tuple_member_copy"), owned_kt);
   }
   match xb {
-    TyVector { inner } => if !is_opt {
-      vt = ir::TyVector { inner: inner, dep: [] };
+    TyVector { inner } => {
+      dvt = ir::TyVector { inner: inner, dep: [] };
+      vt = if is_opt { ir::TyOptional { inner: dvt } } else { dvt };
       // (The copy is the second pass's: the first leaves the member as it is read.)
       if e.first_pass {
         return x;
@@ -2344,7 +2345,13 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
         return null;
       }
       ops = el_ex_literal::literal_store(e, vars, tc, rows!);
-      ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: tc }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
+      // A copy of an absent list is absent (`@FR-L-Null`): the replace carries the null and
+      // reads the source once.
+      if is_opt {
+        ops += [el::cl(e, "OpReplaceVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
+      } else {
+        ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: tc }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
+      }
       t = el_types::with_deps(vt, [tc]);
       return ex(el_ir::v_block(ops, t, "tuple_member_copy"), t);
     },
@@ -2794,7 +2801,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
       // (A generic's call is, on the first pass, its predicted type over no code, `pair(40).0`,
       // loft#1365: Rust's temporary-tuple arm takes the work ref there too.)
       // (An element's member, and a member of that, has no code on the first pass.)
-      is_idx_p1 = e.first_pass && (el_ir::unspan(x.code) is NdNull) && (e.p.nodes[tuple_subject(e, te!)] is SIndex);
+      is_idx_p1 = e.first_pass && (el_ir::unspan(x.code) is NdNull) && (e.p.nodes[tuple_subject(e, te!)] is SIndex || match e.p.nodes[te!] { SPostfix { op: p1op, e: p1pe } => p1op == "!" && p1pe != null && (e.p.nodes[p1pe!] is SIndex), _ => false });
       is_tvtr = match el_ir::unspan(x.code) { NdBlock { block: tvb0 } => len(tvb0) > 0 && tvb0[0].name == "tvtupleread", _ => false };
       tcall_subj = !elem_read && !is_tvtr && !is_idx_p1;
       if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((el_types::base(mt) is TyText) || is_scalar(el_types::base(mt)) || (el_types::base(mt) is TyTuple) || (el_types::base(mt) is TyVector) || keyed_kind(el_types::base(mt)) || (el_types::base(mt) is TyFunction) || built_record(e, el_types::base(mt)) >= 0 || el_convert::struct_enum(el_types::base(mt))) {
@@ -3461,6 +3468,12 @@ pub fn member_write_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir::
   }
   mc = tuple_member_copy(e, vars, ex(code, t));
   if mc == null { null } else { mc!.code }
+}
+
+// Is `v`, a list written into a tuple member, one that something else may own or a name still reads?
+// Such a list is copied in (`@FR-B-Copy`); a call's own answer or a construction is the tuple's.
+pub fn names_anothers_list(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
+  compound_answers_place(e, vars, v) || may_answer_a_borrow(e, vars, v)
 }
 
 // port: may_answer_a_borrow

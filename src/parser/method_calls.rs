@@ -156,6 +156,7 @@ impl Parser {
                     .get(1)
                     .filter(|t| !t.is_unknown())
                     .map_or(Type::Unknown(0), |t| t.unrewritten().without_deps());
+                let acc = self.fold_by_answers(arg_idx, acc);
                 Some(Type::Function(
                     vec![acc.clone(), elem],
                     Box::new(acc),
@@ -452,7 +453,9 @@ impl Parser {
             return self.call_nr(val, md_nr, &list, &types, true, &arg_pos, None);
         }
         let mut reduce_fwd_init: Option<String> = None;
+        let given_at = Self::call_at(&arg_pos[0]);
         loop {
+            self.variant_answers.at = Some(given_at);
             if let Some(arg_name) = self.lexer.peek_named_arg() {
                 in_named = true;
                 self.lexer.has_identifier(); // consume name
@@ -471,7 +474,9 @@ impl Parser {
                     }
                 }
                 let mut p = Value::Null;
+                let opens = self.argument_opens();
                 let t = self.expression(&mut p);
+                self.note_given(given_at, usize::MAX, &arg_name, opens, &t);
                 self.expected = Type::Unknown(0);
                 let fact = std::mem::take(&mut self.operand_fact);
                 self.method_facts.1.push((arg_name.clone(), fact));
@@ -551,7 +556,9 @@ impl Parser {
                     None
                 },
             );
+            let opens = self.argument_opens();
             let t = self.expression(&mut p);
+            self.note_given(given_at, list.len(), "", opens, &t);
             self.pending_reduce_fwd_init = prev_fwd_init;
             if self.first_pass && is_reduce_method && list.len() == 1 && t.is_unknown() {
                 reduce_fwd_init = self.last_forward_call.take();

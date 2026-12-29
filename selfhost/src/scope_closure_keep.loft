@@ -1370,6 +1370,7 @@ fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Nod
   if w.minted != len(w.records) {
     return false;
   }
+  borrowed = if borrowed_params { parameters(f) } else { [] };
   moved: vector<scope_scan::VarList> = [];
   captured: vector<integer> = [];
   at = 0;
@@ -1379,7 +1380,7 @@ fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Nod
       return false;
     }
     end = w.ends[i]!;
-    m = build_moves(b, r, [for j in at..end { w.ops[j]! }], f, code, borrowed_params);
+    m = build_moves(b, r, [for j in at..end { w.ops[j]! }], f, code, borrowed);
     if !m.ok {
       return false;
     }
@@ -1400,9 +1401,9 @@ fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Nod
 struct Moves { ok: boolean, names: vector<integer>, backings: vector<integer> }
 
 // The literals the build `ops` of record `r` captures, each with its backing, where every capture
-// is one nothing reads after the build; not `ok` where one is not.  With `borrowed_params` a
-// captured parameter is passed over: its store is the caller's, and the record borrows it.
-fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function, code: ir::Node, borrowed_params: boolean) -> Moves {
+// is one nothing reads after the build; not `ok` where one is not.  A capture in `borrowed` is passed
+// over: another owns its store, and the record borrows it.
+fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function, code: ir::Node, borrowed: vector<integer>) -> Moves {
   database = scope_fn::def_nr(b, "OpDatabase");
   set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
   get_field = scope_fn::def_nr(b, "OpGetField");
@@ -1414,7 +1415,7 @@ fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function
         if x < 0 {
           return out;
         }
-        if borrowed_params && scope_fn::is_argument(f, x) {
+        if scope_fn::has(borrowed, x) {
           continue;
         }
         bk = own_literal_backing(x, f, get_field, database, code);
@@ -1439,6 +1440,15 @@ pub struct Given { ok: boolean, records: vector<scope_scan::VarList> }
 // its local: the record has one build, and nothing reads a capture after it.  No for any other
 // value: a field, an element or another name keeps the closure.
 pub fn given_by(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::Node) -> Given {
+  given_beside(b, value, f, code, parameters(f))
+}
+
+fn parameters(f: ir::Function) -> vector<integer> {
+  [for v in 0..scope_fn::count(f) if scope_fn::is_argument(f, v) { v }]
+}
+
+// `given_by`, for a record that leaves the captures in `borrowed` where they are.
+pub fn given_beside(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::Node, borrowed: vector<integer>) -> Given {
   out = Given { ok: false, records: [] };
   match scope_fn::unspan(value) {
     NdBlock { block } => {
@@ -1451,7 +1461,7 @@ pub fn given_by(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::Node)
       if len(made) == 0 || times_minted(code, made[0]!, database) != 1 {
         return out;
       }
-      m = build_moves(b, made[0]!, ops, f, code, true);
+      m = build_moves(b, made[0]!, ops, f, code, borrowed);
       if !m.ok || repeats(m.names) {
         return out;
       }
@@ -2662,6 +2672,12 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
     }
     ending += [scope_drops::free_ref(s, t)];
     ending += [scope_fn::v_set(t, ir::NdNull)];
+    // It holds nothing from here, so its views name nothing either: one left on a record this pass
+    // released, or that another name releases later, would be read as a live taker by the next
+    // hand-over (`closure_keep_handover`).
+    for key in s.closure_keep.kept_k {
+      if key / 65536 == t { ending += [scope_fn::v_set(s.closure_keep.kept_h[key#index]!, ir::NdNull)]; }
+    }
     releases += [PassRelease { at: declared_at(s, t), ops: ending }];
   }
   for at in rev(0..len(s.var_order) + 1) {

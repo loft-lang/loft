@@ -22,7 +22,7 @@ fn off() -> boolean {
 }
 
 // The parameters of `g` that the closure it answers captures.
-fn wrapped_params(b: ir::Bundle, g: integer) -> vector<integer> {
+pub fn wrapped_params(b: ir::Bundle, g: integer) -> vector<integer> {
   if g < 0 || g >= len(b.data.definitions) {
     return [];
   }
@@ -33,7 +33,7 @@ fn wrapped_params(b: ir::Bundle, g: integer) -> vector<integer> {
 }
 
 // The record the build `n` of a closure fills, -1 for any other node.
-fn build_record(b: ir::Bundle, n: ir::Node) -> integer {
+pub fn build_record(b: ir::Bundle, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdBlock { block } => {
       if block[0]!.name != "fn_ref_with_closure" {
@@ -48,36 +48,51 @@ fn build_record(b: ir::Bundle, n: ir::Node) -> integer {
 
 // Bind each closure written as an argument of such a call to a local of its own, in the statement
 // before it.  Only where everything the call reads ahead of it is a local or a constant, which the
-// build cannot change, and the record can leave its local (`scope_closure_keep::given_by`): the
+// build cannot change, and the record can leave its local (`scope_closure_keep::given_beside`): the
 // name is there to take it.  Any other call keeps the closure where it is.
 pub fn name_each(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   if off() {
     return code;
   }
   leaves: vector<integer> = [];
-  leaving(b, code, code, f, leaves);
+  leaving(b, code, [], code, f, leaves);
   if len(leaves) == 0 {
     return code;
   }
   lists(b, code, false, leaves, f)
 }
 
-// The records of the closures written in such a call that can leave their local.
-fn leaving(b: ir::Bundle, n: ir::Node, code: ir::Node, f: ir::Function, out: vector<integer>) {
+// The records of the closures written in such a call that can leave their local.  `pass` is the
+// innermost loop around `n`: what it does not make is not the record's to take.
+fn leaving(b: ir::Bundle, n: ir::Node, pass: vector<ir::Node>, code: ir::Node, f: ir::Function, out: vector<integer>) {
+  around = if n is NdLoop { [n] } else { pass };
   match n {
     NdCall { def_nr, args } => for p in wrapped_params(b, def_nr) {
       if p < len(args) {
         r = build_record(b, args[p]!);
-        if r >= 0 && scope_closure_keep::given_by(b, args[p]!, f, code).ok {
-          out += [r];
+        if r >= 0 {
+          borrowed = [for x in 0..scope_fn::count(f) if scope_fn::is_argument(f, x) || (len(around) > 0 && !sets_one(around[0]!, x)) { x }];
+          if scope_closure_keep::given_beside(b, args[p]!, f, code, borrowed).ok {
+            out += [r];
+          }
         }
       }
     },
     _ => {}
   }
   for c in scope_fn::children(n) {
-    leaving(b, c, code, f, out);
+    leaving(b, c, around, code, f, out);
   }
+}
+
+fn sets_one(n: ir::Node, x: integer) -> boolean {
+  match n { NdSet { var } if var == x => { return true; }, _ => {} }
+  for c in scope_fn::children(n) {
+    if sets_one(c, x) {
+      return true;
+    }
+  }
+  false
 }
 
 fn lists(b: ir::Bundle, n: ir::Node, looped: boolean, leaves: vector<integer>, f: ir::Function) -> ir::Node {

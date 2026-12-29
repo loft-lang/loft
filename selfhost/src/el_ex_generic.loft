@@ -17,6 +17,7 @@ use scope_fn;
 use fold;
 use el_vars;
 use el_types;
+use el_variant_answers;
 use el_ex_assign_link;
 use el_schema;
 use el_convert;
@@ -54,7 +55,7 @@ use el_ex_substitute;
 // `d` declares types a `|…|` argument there.  A template's parameter (closed over its bindings,
 // `close_open`) is not carried: the lambda then meets its refusal by name.  Only the lambda half
 // of `argument_hint` is ported; any other argument reads as it does without a hint.
-pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node: integer, sofar: vector<ir::TypeT> = []) {
+pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node: integer, sofar: vector<ir::TypeT> = [], given: vector<integer> = [], first: integer = 0) {
   // A TEMPLATE's `fn(T) -> U` parameter hints a lambda once the arguments before it bound its
   // parameter types: each bound variable replaced, a result still over a variable left for the
   // lambda's body to give (`Unknown`, loft#945).
@@ -63,6 +64,7 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
     gt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
     gb = el_ex_generic::template_binding(e, d, sofar);
     if gb != null {
+      el_variant_answers::by_answers(e, d, gb!, given, first);
       ab = el_dispatch::associated_bindings(e, d, gb!);
       fb = el_ex_generic::Binding { vars: gb!.vars + ab.vars, types: gb!.types + ab.types, ok: true };
       el_types::open_instance_bindings(e, d, fb.vars, fb.types);
@@ -636,6 +638,10 @@ pub fn template_binding(e: el::El, d: integer, types: vector<ir::TypeT>) -> Bind
     for a in el::def(e, d).attributes {
       held = held || el_types::holds_type_var(e, a.typedef[0] ?? ir::TyVoid, v);
     }
+    // …and so it is where a function the call is given answers another variant.
+    for fa in el::def(e, d).attributes {
+      held = held || fa#index < len(types) && el_variant_answers::argument_gives_another(e, fa.typedef[0] ?? ir::TyVoid, v, b.types[v#index] ?? ir::TyVoid, types[fa#index] ?? ir::TyVoid);
+    }
     if held {
       b.types[v#index] = el_types::whole_element(e, b.types[v#index] ?? ir::TyVoid);
     }
@@ -1168,6 +1174,7 @@ pub fn instantiate_template_lambda(e: el::El, vars: el_vars::Vars, owner_d: inte
     pos = ir::Position { ..el::def(e, d).position };
     inst = el::add_made_def(e, name, pos, el::DT_FUNCTION);
     e.b.data.definitions[inst].synthetic = "lambda_instance";
+    e.lambda_frames += [el::LambdaFrame { lambda: inst, frame: el::lambda_frame(e, d), of: d }];
     rec_inst = if rec >= 0 && rec != el::NONE { instantiate_closure_record(e, vars, rec, owner, hs, bounds) } else { el::NONE };
     e.b.data.definitions[inst].closure_record = rec_inst;
     for a in el::def(e, d).attributes {
@@ -1495,7 +1502,7 @@ pub fn collection_copy(e: el::El, v: integer, leaf: ir::Node, src: ir::TypeT) ->
 }
 
 // The bind of `v` to a store of its own that `replace` fills; its `first` one declares it.
-fn owning_bind(vars: el_vars::Vars, v: integer, replace: ir::Node, first: boolean) -> ir::Node {
+pub fn owning_bind(vars: el_vars::Vars, v: integer, replace: ir::Node, first: boolean) -> ir::Node {
   for dp in el_types::deps(el_vars::tp(vars, v)) {
     el_vars::make_independent(vars, v, dp);
   }

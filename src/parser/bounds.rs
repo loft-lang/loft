@@ -1437,6 +1437,7 @@ impl Parser {
         let mut known: Vec<(u32, Type)> = bindings
             .into_iter()
             .filter(|(_, b)| !b.is_unknown())
+            .map(|(v, b)| (v, self.bound_by_answers(d_nr, v, b)))
             .collect();
         let (assoc, _) = self.infer_associated(d_nr, &known);
         known.extend(assoc);
@@ -1528,6 +1529,15 @@ impl Parser {
                     } else {
                         bound
                     };
+                    // …and so it is where a function the call is given answers another variant.
+                    let bound =
+                        if params.iter().zip(types).any(|(p, t)| {
+                            Self::argument_gives_another(data, &p.typedef, v, &bound, t)
+                        }) {
+                            Self::whole_element(data, bound)
+                        } else {
+                            bound
+                        };
                     (v, bound)
                 })
                 .collect(),

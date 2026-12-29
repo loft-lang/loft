@@ -17,6 +17,7 @@
 use ir;
 use scope_fn;
 use ir_pass_tree;
+use scope_wrapped_builds;
 
 // More sets than this in one body leave the local as it is: the reaching sets are one word.
 MOST_SETS = 62;
@@ -31,6 +32,9 @@ struct Jumps { stop: integer, again: integer }
 
 struct Reach {
   f: integer,
+  b: ir::Bundle,
+  // The call that hands a record the closure of its first argument, -1 for the calls that make a
+  // closure over an argument (`scope_wrapped_builds::wrapped_params`).
   build: integer,
   sets: vector<text>,
   reads: vector<Read>,
@@ -47,10 +51,16 @@ pub fn one_name_per_value(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir:
   out = code;
   for v in 0..scope_fn::count(f) {
     if scope_fn::is_captured(f, v) && !scope_fn::is_argument(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && !depended_on(f, v) {
-      out = split(out, v, f, build);
+      out = split(b, out, v, f, build);
     }
   }
   out
+}
+
+// `code` with every value of fn local `v` in a variable of its own, where no read sees two of them
+// and one of them is what a call makes a closure over: that closure is a record too.
+pub fn one_name_per_wrapped(b: ir::Bundle, code: ir::Node, v: integer, f: ir::Function) -> ir::Node {
+  if depended_on(f, v) { code } else { split(b, code, v, f, -1) }
 }
 
 fn depended_on(f: ir::Function, v: integer) -> boolean {
@@ -62,8 +72,8 @@ fn depended_on(f: ir::Function, v: integer) -> boolean {
   false
 }
 
-fn split(code: ir::Node, v: integer, f: ir::Function, build: integer) -> ir::Node {
-  w = Reach { f: v, build: build, sets: [], reads: [], loops: [] };
+fn split(b: ir::Bundle, code: ir::Node, v: integer, f: ir::Function, build: integer) -> ir::Node {
+  w = Reach { f: v, b: b, build: build, sets: [], reads: [], loops: [] };
   note_sets(w, code, "");
   count = len(w.sets);
   if count < 2 || count > MOST_SETS {
@@ -82,6 +92,10 @@ fn split(code: ir::Node, v: integer, f: ir::Function, build: integer) -> ir::Nod
       }
     }
   }
+  every = build < 0;
+  if every && len([for r in w.reads if r.captures { 1 }]) == 0 {
+    return code;
+  }
   out = code;
   captured = 0;
   for g in 0..count {
@@ -96,14 +110,16 @@ fn split(code: ir::Node, v: integer, f: ir::Function, build: integer) -> ir::Nod
         held = held || r.captures;
       }
     }
-    if !held {
+    if !held && !every {
       continue;
     }
     // One captured value is what the name stands for already: only a second one confuses.
     captured += 1;
     if captured > 1 && begins_its_list(out, "", mentions) {
       own = scope_fn::copy_variable(f, v);
-      f.variables[own].captured = true;
+      if !every {
+        f.variables[own].captured = true;
+      }
       out = rename(out, "", mentions, own);
     }
   }
@@ -250,7 +266,13 @@ fn step(w: Reach, n: ir::Node, at: text, now: integer) -> integer {
       after
     },
     NdCall { def_nr } => {
-      if def_nr == w.build && len(kids) > 0 && names_local(kids[0]!, w.f) {
+      if w.build < 0 {
+        for p in scope_wrapped_builds::wrapped_params(w.b, def_nr) {
+          if p < len(kids) && names_local(kids[p]!, w.f) {
+            read(w, "{at}{p}.", now, true);
+          }
+        }
+      } else if def_nr == w.build && len(kids) > 0 && names_local(kids[0]!, w.f) {
         read(w, "{at}0.", now, true);
       }
       steps(w, kids, at, now)
