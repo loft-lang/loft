@@ -6,7 +6,8 @@
 //
 // `said/<name>.txt` holds the programs.  A case is `=== <name>`, the program, and then `--- run <code>` or
 // `--- check <code>` with everything that is said below it, up to the next `=== `.  `run` is
-// `loft --errors=compact <program>`; `check` is that with `--check`, for a program that is refused.
+// `loft --errors=compact <program>`; `check` is that with `--check`, for a program that is refused; `native` is
+// that with `--native`; and `both` says it interpreted and compiled.
 //
 // A place written `3:52|17` is said at either column.  The loft written in Rust names the place its reader had
 // come to, which is often behind the fault; the loft written in loft names the fault.
@@ -20,7 +21,25 @@
 // @ARGS: --lib lib/process/src
 use process;
 
-struct Case { name: text, check: boolean, code: integer, program: text, want: text }
+struct Case { name: text, how: text, code: integer, program: text, want: text }
+
+// One run of a case: its number and the words before the program.
+struct Go { at: integer, words: vector<text> }
+
+fn runs_of(how: text) -> vector<vector<text>> {
+  match how {
+    "check" => [["--check"]],
+    "native" => [["--native"]],
+    "both" => [["--interpret"], ["--native"]],
+    _ => [[]],
+  }
+}
+
+// The kind of the line that ends a program, "" for any other line.
+fn kind_of(line: text) -> text {
+  for k in ["run", "check", "native", "both"] { if line.starts_with("--- {k} ") { return k; } }
+  ""
+}
 
 fn beside() -> text {
   dir = program_directory();
@@ -32,7 +51,7 @@ fn cases_of(name: text) -> vector<Case> {
   dir = "said";
   for at in ["selfhost/tests/said", "tests/said"] { if exists(at) { dir = at; } }
   cases: vector<Case> = [];
-  now = Case { name: "", check: false, code: 0, program: "", want: "" };
+  now = Case { name: "", how: "", code: 0, program: "", want: "" };
   below = false;
   lines = (file("{dir}/{name}.txt").content() ?? "").split('\n');
   // The file ends in a line end, behind which no line follows.
@@ -40,10 +59,10 @@ fn cases_of(name: text) -> vector<Case> {
   for line in lines {
     if line.starts_with("=== ") {
       if now.name != "" { cases += [now]; }
-      now = Case { name: line[4..], check: false, code: 0, program: "", want: "" };
+      now = Case { name: line[4..], how: "", code: 0, program: "", want: "" };
       below = false;
-    } else if !below && (line.starts_with("--- run ") || line.starts_with("--- check ")) {
-      now.check = line.starts_with("--- check ");
+    } else if !below && kind_of(line) != "" {
+      now.how = kind_of(line);
       now.code = (line.split(' ')[2] ?? "") as integer? ?? -1;
       below = true;
     } else if below {
@@ -91,21 +110,25 @@ fn holds(name: text, least: integer) {
   _ = mkdir_all(d);
   wrong = "";
   many = 0;
+  all: vector<Go> = [];
+  for c in cases { for w in runs_of(c.how) { all += [Go { at: c#index, words: w }]; } }
   from = 0;
   #ends "from grows by PLACES in each round"
-  while from < len(cases) {
+  while from < len(all) {
     open: vector<process::Lines> = [];
-    for c in cases[from..min(from + PLACES, len(cases))] {
+    for g in all[from..min(from + PLACES, len(all))] {
+      c = cases[g.at]!;
       at = "{d}/{c.name}.loft";
-      _ = file(at).write(c.program);
-      words = if c.check { ["--check", "--errors=compact"] } else { ["--errors=compact"] };
+      // (Its other run may be reading it.)
+      if !exists(at) { _ = file(at).write(c.program); }
       run: process::Command = "{process::path(beside())}";
-      for w in words { run.argv += [w]; }
+      for w in g.words + ["--errors=compact"] { run.argv += [w]; }
       run.argv += [at];
       open += [run.lines()];
     }
     for p in open {
-      c = cases[from + p#index]!;
+      g = all[from + p#index]!;
+      c = cases[g.at]!;
       got = "";
       #ends "the program's output ends when it does"
       while true {
@@ -117,9 +140,8 @@ fn holds(name: text, least: integer) {
       got = "{got}{r.stderr}".replace("{d}/", "");
       if !same(got, c.want) || r.code != c.code {
         many += 1;
-        if many <= 5 { wrong += "\n== {c.name}: exit {r.code}, not {c.code}\nsaid:\n{got}not:\n{c.want}"; }
+        if many <= 5 { wrong += "\n== {c.name} {g.words.join(" ")}: exit {r.code}, not {c.code}\nsaid:\n{got}not:\n{c.want}"; }
       }
-      _ = delete("{d}/{c.name}.loft");
     }
     from += PLACES;
   }
