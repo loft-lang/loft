@@ -188,6 +188,16 @@ static uint32_t loft_crt_nptypes = 0;
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+long syscall(long number, ...);
+#endif
 #pragma GCC visibility push(protected)
 #endif
 

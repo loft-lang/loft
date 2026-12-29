@@ -154,7 +154,6 @@ void loft_crt_pl_finish_call(int64_t is_srv, int64_t stk, int64_t sp, int64_t rk
 #include <linux/futex.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
-long syscall(long number, ...);
 #endif
 
 typedef struct {
