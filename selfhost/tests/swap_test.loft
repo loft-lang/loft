@@ -1,0 +1,104 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F54 — a program that serves is swapped for its edited source (`lib/engine_host`, LIVE_UPDATE.md): it has the next
+// build made while it runs, hands its world over, and ends; the next one goes on with that world.
+//
+// CHANNEL: what the builds print, all into the first one's output.
+// WITNESS: a world that is not taken over, a run that does not end, a call that is not carried.
+// HOLDS: sockets, which `engine_host_test` in the library's own folder asks for.
+// @falsified-at: fc579552a — loft in loft stopped at `swap_world`, `rebuild_status` and `swap_start` interpreted, and
+// wrote no C for `swap_world`.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use process;
+use said;
+
+fn root() -> text { source_dir().dir().dir() }
+
+fn clear(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+fn folder() -> text {
+  d = "{temp_dir() ?? "."}/loft-swap-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn run(p: text, road: text, set: vector<text>) -> process::Run {
+  c: process::Command = "env LOFT_OFFLINE=1";
+  c.argv += set + [said::beside(), "--no-warnings", road, "--lib", "{root()}/lib", p];
+  c.run(timeout: 300000)
+}
+
+// Fifty ticks a second, and up to forty seconds for the build; the one that goes on ends at its first tick.
+SERVES = `use engine_host;
+
+struct Seat {{ id: integer, name: text }}
+struct World {{ ticks: integer, gen: integer, seats: hash<Seat[id]>, log: vector<text> }}
+
+fn main() {{
+  w = World {{ ticks: 0, gen: 1 }};
+  resumed = engine_host::swap_world(w);
+  if resumed {{
+    println("RESUMED at {{w.ticks > 4}} {{w.seats[7].name}} {{w.log}}");
+    w.gen += 1;
+  }}
+  started = false;
+  swapped = false;
+  engine_host::run_local(20000,
+    fn(ev: engine_host::Event) {{}},
+    fn() {{
+      w.ticks += 1;
+      if w.ticks == 5 && !started && w.gen == 1 {{
+        w.seats += [Seat {{ id: 7, name: "seven" }}];
+        w.log += ["met"];
+        started = engine_host::rebuild_start();
+      }}
+      if started && !swapped && engine_host::rebuild_status() == 2 {{
+        swapped = engine_host::swap_start(engine_host::rebuild_artifact());
+      }}
+      if w.ticks >= 2000 || w.gen > 1 {{ engine_host::client_stop(); }}
+    }});
+  println("ended gen={{w.gen}} retired={{engine_host::swap_retired()}}");
+}}
+`;
+
+fn handed_over(road: text, set: vector<text>) {
+  if !exists("/proc/self") { return; }
+  d = folder();
+  _ = file("{d}/game.loft").write(SERVES);
+  r = run("{d}/game.loft", road, set);
+  all = "{road} {set}: {r.code}\n{r.stdout}\n{r.stderr}";
+  assert(r.stdout.contains("RESUMED at true seven [\"met\"]"), all);
+  assert(r.stdout.contains("ended gen=1 retired=true") && r.stdout.contains("ended gen=2 retired=false"), all);
+  clear(d);
+}
+
+fn test_a_world_is_handed_over() { handed_over("--native", []); }
+
+fn test_a_world_is_handed_over_by_an_interpreted_program() { handed_over("--interpret", []); }
+
+// `LOFT_NO_SWAP_IMAGE`: as JSON instead of as an image.
+fn test_a_world_is_handed_over_as_json() {
+  handed_over("--native", ["LOFT_NO_SWAP_IMAGE=1"]);
+  handed_over("--interpret", ["LOFT_NO_SWAP_IMAGE=1"]);
+}
+
+// Where nothing was handed over, each call has an answer, and none of them stops the run.
+fn test_nothing_is_asked_of_a_program_that_was_not_swapped() {
+  d = folder();
+  _ = file("{d}/still.loft").write(`use engine_host;
+struct World {{ n: integer }}
+fn main() {{
+  w = World {{ n: 0 }};
+  println("{{engine_host::swap_world(w)}} {{engine_host::rebuild_status()}} [{{engine_host::rebuild_artifact()}}] {{engine_host::swap_retired()}} {{engine_host::live_flip("none", true)}}");
+}}
+`);
+  for road in ["--interpret", "--native"] {
+    r = run("{d}/still.loft", road, []);
+    assert(r.ok && r.stdout == "false 0 [] false false\n", "{road}: {r.code} {r.stdout} {r.stderr}");
+  }
+  clear(d);
+}

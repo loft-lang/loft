@@ -5806,12 +5806,17 @@ int64_t loft_crt_kernel(int64_t which, int64_t a, int64_t b, const char *s, int6
     case 37: loft_kernel_client_frame(cx); return 0;
     case 38: return loft_kernel_swap_step(cx);
     case 39: return loft_c_library_available(cx, t);
+    case 40: return loft_rebuild_start(cx);
+    case 41: return loft_rebuild_status(cx);
+    case 42: return loft_swap_start(cx, t);
+    case 43: return loft_swap_retired(cx);
+    case 44: return 0; /* `live_flip`: what is interpreted has no other half to turn to */
     default: return LOFT_NULL;
     }
 }
 
 /* A kernel routine that answers a text (`which`: the event payload, the sync payload, the
- * client's two, the default host), its bytes into `out` (`cap` bytes): its length, which the
+ * client's two, the default host, the program a rebuild left), its bytes into `out` (`cap` bytes): its length, which the
  * caller reads again with a larger buffer when it exceeds `cap`; -1 for the null text. */
 int64_t loft_crt_kernel_text(char *out, int64_t cap, int64_t which) {
     loft_cx *cx = &loft_main_cx;
@@ -5822,6 +5827,7 @@ int64_t loft_crt_kernel_text(char *out, int64_t cap, int64_t which) {
     case 2: v = loft_kernel_client_event_payload(cx); break;
     case 3: v = loft_kernel_client_sync_payload(cx); break;
     case 4: v = loft_kernel_default_host(cx); break;
+    case 5: v = loft_kernel_rebuild_artifact(cx); break;
     default: return -1;
     }
     loft_str w = loft_view(cx, &v);
@@ -5829,6 +5835,45 @@ int64_t loft_crt_kernel_text(char *out, int64_t cap, int64_t which) {
     if (n > 0) memcpy(out, w.p, (size_t) (n < cap ? n : cap));
     loft_text_free(cx, &v);
     return n;
+}
+
+/* `swap_world(w)` with sidecar `sc` (-1: none): whether the world of the build before was restored.  A
+ * world that goes over as JSON is rendered by the interpreter, before the step that writes it. */
+static loft_text loft_crt_swap_json;
+static void loft_crt_swap_show(loft_cx *cx, loft_text *s, loft_ref r) {
+    loft_push(cx, s, loft_crt_swap_json.p ? loft_crt_swap_json.p : "", loft_crt_swap_json.len);
+}
+int64_t loft_crt_swap_world(int64_t s, int64_t r, int64_t p, int64_t sc) {
+    loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_RET(cx, 0);
+    const loft_sidecar *side = sc >= 0 && sc < loft_crt_nsidecars ? &loft_crt_sidecars[sc] : 0;
+    int64_t restored = loft_swap_world(cx, loft_crt_ref(cx, s, r, p), side, loft_crt_swap_show);
+    LOFT_CRT_END(cx);
+    return restored;
+}
+/* The world a swap that was asked for hands over at the next step, into `out`, and its type; -1 when none is. */
+int64_t loft_crt_swap_asked(int64_t *out, int64_t no) {
+    if (loft_sw.phase != LOFT_SW_REQUESTED || !loft_sw.registered) return -1;
+    loft_crt_put_ref(&loft_main_cx, out, no, loft_sw.w);
+    return loft_sw.tp;
+}
+void loft_crt_swap_text(const char *s, int64_t n) {
+    loft_crt_swap_json.len = 0;
+    loft_push(&loft_main_cx, &loft_crt_swap_json, s, (size_t) n);
+}
+
+/* `git_query(kind, a, b, n, dir, out)`, the texts in the stack's slots. */
+int64_t loft_crt_git_query(int64_t kind, int64_t stk, int64_t a, int64_t b, int64_t n, int64_t dir, int64_t os, int64_t or_, int64_t op) {
+    loft_cx *cx = &loft_main_cx;
+    loft_text dummy = { 0, 0, 0 };
+    loft_text *out = (loft_text *) loft_place(cx, loft_crt_ref(cx, os, or_, op), 0);
+    const char *before = out ? out->p : 0;
+    size_t cap = out ? out->cap : 0;
+    int64_t code = loft_git_query(cx, kind, loft_crt_view_or_empty(cx, stk, a), loft_crt_view_or_empty(cx, stk, b), n,
+                                  loft_crt_view_or_empty(cx, stk, dir), out ? out : &dummy);
+    if (out) loft_crt_tt_after(os, or_ == LOFT_ST_PRIMARY ? op - 8 : -1, out, before, cap);
+    loft_text_free(cx, &dummy);
+    return code;
 }
 
 /* The debug channel of a program this interpreter runs (`loft_eh_live`): armed, whether a command waits,

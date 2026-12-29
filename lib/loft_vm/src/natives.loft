@@ -58,6 +58,8 @@ N_STORE_PERSIST_COPY = 40;
 N_STORE_LOAD = 41;
 N_STORE_LOAD_URL = 237;
 N_STORE_LOAD_URL_TRUSTED = 238;
+N_SWAP_WORLD = 239;
+N_GIT_QUERY = 240;
 N_STORE_VERIFY = 43;
 N_UPGRADE_OWED_NEXT = 44;
 N_UPGRADE_OWED_FINISH = 45;
@@ -78,15 +80,16 @@ N_JV = 60;
 // `N_KERNEL_TEXT + which` for one that appends its text answer to a destination, and
 // `N_KERNEL_FETCH`.  Each routine's operands and answer by `KERNEL_SHAPES`: two digits per
 // routine, the operands (0 none, 1 an integer, 2 two, 3 a text, 4 an integer and a text, 5 a
-// text and two integers) then the answer (0 an integer, 1 a boolean, 2 none).
+// text and two integers, 6 a text and a boolean) then the answer (0 an integer, 1 a boolean, 2 none).
 pub N_KERNEL = 400;
 // The two that serve the sockets, a server's and a client's.
 pub N_KERNEL_PUMP = 401;
 pub N_KERNEL_CLIENT_PUMP = 424;
 pub N_KERNEL_TEXT = 450;
 pub N_KERNEL_FETCH = 460;
-KERNEL_COUNT = 40;
-KERNEL_SHAPES = [21, 0, 1, 0, 0, 0, 1, 41, 30, 12, 0, 1, 2, 2, 31, 11, 12, 12, 41, 1, 0, 0, 11, 51, 0, 1, 2, 1, 0, 0, 0, 1, 12, 31, 1, 0, 1, 2, 0, 31];
+N_KERNEL_SWAP_STEP = 438;
+KERNEL_COUNT = 45;
+KERNEL_SHAPES = [21, 0, 1, 0, 0, 0, 1, 41, 30, 12, 0, 1, 2, 2, 31, 11, 12, 12, 41, 1, 0, 0, 11, 51, 0, 1, 2, 1, 0, 0, 0, 1, 12, 31, 1, 0, 1, 2, 0, 31, 1, 0, 31, 1, 61];
 // Natives the `State` carries itself (`is_state_native`), past the `N_JV` range.
 pub N_STACK_TRACE = 200;
 pub N_C_CALL = 201;
@@ -173,7 +176,15 @@ pub fn native_handler(name: text) -> integer {
     "n_kernel_client_sync_seq" => N_KERNEL + 35,
     "n_kernel_client_udp_bound" => N_KERNEL + 36,
     "n_kernel_client_frame" => N_KERNEL + 37,
-    "n_kernel_swap_step" => N_KERNEL + 38,
+    "n_kernel_swap_step" => N_KERNEL_SWAP_STEP,
+    "n_rebuild_start" => N_KERNEL + 40,
+    "n_rebuild_status" => N_KERNEL + 41,
+    "n_swap_start" => N_KERNEL + 42,
+    "n_swap_retired" => N_KERNEL + 43,
+    "n_live_flip" => N_KERNEL + 44,
+    "n_kernel_rebuild_artifact_dest" => N_KERNEL_TEXT + 5,
+    "n_swap_world" => N_SWAP_WORLD,
+    "n_git_query" => N_GIT_QUERY,
     // Not the engine's: a text asked, a boolean answered, as those are.
     "n_c_library_available" => N_KERNEL + 39,
     "n_kernel_event_payload_dest" => N_KERNEL_TEXT + 0,
@@ -542,6 +553,8 @@ pub fn light(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: v
     return native_text_trim(nh, stk, sp, io, tb);
   } else if nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST {
     return native_to_uppercase_dest(nh, stk, sp, io, tb);
+  } else if nh == N_GIT_QUERY {
+    return native_git_query(stk, sp, io);
   } else if nh == N_PROCESS_RUN {
     return native_process_run(nh, stk, sp, io, tb);
   } else if nh == N_WRITE_TEXT_RAW {
@@ -595,7 +608,7 @@ pub fn light(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: v
     return native_exit(nh, stk, sp, io, tb);
   } else if nh == N_PANIC {
     return native_panic(nh, stk, sp, io, tb);
-  } else if (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH {
+  } else if (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 6) || nh == N_KERNEL_FETCH {
     return native_kernel(nh, stk, sp, io, tb);
   } else {
     return -1;
@@ -612,11 +625,17 @@ pub fn is_state_native(nh: integer) -> boolean {
 
 // Whether `light` carries native handler `nh`.
 pub fn is_light(nh: integer) -> boolean {
-  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_PROCESS_RUN || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_STORE_RECLAIM || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_RECORD || nh == N_UPGRADE_OWED_OLD || nh == N_UPGRADE_OWED_FROM || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_HOST_OUTPUT || nh == N_HOST_INPUT_DEST || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
+  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_PROCESS_RUN || nh == N_GIT_QUERY || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_STORE_RECLAIM || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_RECORD || nh == N_UPGRADE_OWED_OLD || nh == N_UPGRADE_OWED_FROM || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_HOST_OUTPUT || nh == N_HOST_INPUT_DEST || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT && nh != N_KERNEL_SWAP_STEP) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 6) || nh == N_KERNEL_FETCH
 }
 
 pub fn call_native(nh: integer, idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, ptold: vector<boolean>, why: vector<text>) -> integer {
   sp = sp0;
+  if nh == N_KERNEL_SWAP_STEP {
+    swap_as_json(img, io, tl);
+    return native_kernel(nh, stk, sp0, io, []);
+  } else if nh == N_SWAP_WORLD {
+    return native_swap_world(img, stk, sp0, io, tl, sidecar_ix, ptold);
+  }
   if is_light(nh) {
     return light(nh, stk, sp0, io, []);
   }
@@ -1508,6 +1527,14 @@ fn native_process_run(_nh: integer, stk: integer, sp0: integer, io: vector<integ
   sp
 }
 
+// `git_query(kind, a, b, n, dir, out)`: the exit status, what git wrote into `out`.
+fn native_git_query(stk: integer, sp0: integer, io: vector<integer>) -> integer {
+  crt::slot_ref(io, stk, sp0 - 16);
+  sp = sp0 - 80;
+  set(stk, sp, crt::git_query(get(stk, sp) ?? -1, stk, sp + 8, sp + 24, get(stk, sp + 40) ?? 0, sp + 48, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0));
+  sp + 8
+}
+
 // `light`'s branch for `nh == N_STARTS_WITH || nh == N_ENDS_WITH`.
 fn native_starts_with(nh: integer, stk: integer, sp0: integer, _io: vector<integer>, _tb: vector<u8>) -> integer {
   sp = sp0;
@@ -1833,6 +1860,34 @@ fn native_store_persist_copy(nh: integer, idx: integer, img: ir::RunImage, stk: 
   sp
 }
 
+// `swap_world(w)`: `w` is what goes over to the next build, with the layout of its store's root where the
+// image has it, and takes what the build before handed over.
+fn native_swap_world(img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, ptold: vector<boolean>) -> integer {
+  ensure_table(img.types, tl);
+  ensure_sidecars(img, sidecar_ix, ptold);
+  sp = sp0 - 16;
+  crt::slot_ref(io, stk, sp);
+  s = io[0] ?? NULL_STORE;
+  known = crt::store_known(s);
+  at = -1;
+  for sc in img.sidecars { if sc.tp == known { at = sidecar_ix[sc#index] ?? -1; } }
+  if known >= 0 && known < len(img.types) { ptypes::prepare(img.types, known, ptold); }
+  set_bool(stk, sp, crt::swap_world(s, io[1] ?? 0, io[2] ?? 0, at));
+  sp + 8
+}
+
+// A world that is not the root of its own store goes over as JSON, and so does each one under
+// `LOFT_NO_SWAP_IMAGE`: rendered before the step that writes it.
+fn swap_as_json(img: ir::RunImage, io: vector<integer>, tl: vector<boolean>) {
+  tp = crt::swap_asked(io);
+  if tp < 0 || tp >= len(img.types) { return; }
+  ensure_table(img.types, tl);
+  hits: vector<integer> = [];
+  out = "";
+  show::render_display(img.types, tp, crt::Pos { s: io[0] ?? NULL_STORE, r: io[1] ?? 0, p: io[2] ?? 0 }, 2, 0, [], hits, out);
+  crt::swap_text(out);
+}
+
 // `call_native`'s branch for `nh == N_KEYED_ENTRY_INTS`.
 fn native_keyed_entry_ints(_nh: integer, _idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, _sidecar_ix: vector<integer>, _ptold: vector<boolean>, why: vector<text>) -> integer {
   sp = sp0;
@@ -2084,6 +2139,9 @@ fn native_kernel(nh: integer, stk: integer, sp0: integer, io: vector<integer>, t
     a = get(stk, sp - 16) ?? 0;
     t = crt::stack_str_in(tb, stk, sp - 32) ?? "";
     sp -= 32;
+  } else if args == 6 {
+    t = crt::stack_str_in(tb, stk, sp - 24) ?? "";
+    sp -= 24;
   }
   v = crt::kernel(which, a, b, t);
   if answer == 0 {

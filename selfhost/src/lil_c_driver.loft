@@ -367,9 +367,8 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   timeout_ms = if timeout_secs > 0 { timeout_secs * 1000 } else { 300000 };
   mark = split_unit_mark();
   run_res = process::Run { ok: false, code: 1, stdout: "", stderr: "", timed_out: false };
-  // The unit the compiler refused, and whether what it said of it is already on the screen.
+  // The unit the compiler refused.
   refused_unit = "";
-  told = false;
 
   if c_src.starts_with(mark) {
     split_flags: vector<text> = [for f in flags if !f.starts_with("-flto") { f }];
@@ -454,7 +453,10 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
           }
         }
         to_start.remove(at);
+        // (A started compiler writes on the error stream it is given: a file of its own, read when it is done.)
+        kept_words = crt::errors_to("{todo_uo[k]!}.said");
         pr = todo_cmd[k]!.start();
+        if kept_words { crt::errors_back(); }
         act_i += [k];
         act_p += [pr];
         act_claim += [held];
@@ -484,11 +486,12 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
           act_claim.remove(ai);
           done_u += 1;
           progressed = true;
+          words = file("{todo_uo[k]!}.said").content() ?? "";
+          _ = delete("{todo_uo[k]!}.said");
+          if cd == 0 && lint_asked() != "" { eprint(words); }
           if cd != 0 {
-            // What a started compiler says goes to the screen, and is not here to read: it is asked once more.
-            run_res = todo_cmd[k]!.run(timeout: timeout_ms);
+            run_res = process::Run { ok: false, code: cd, stdout: "", stderr: words, timed_out: false };
             refused_unit = file("{todo_uo[k]![..size(todo_uo[k]!) - 2]}.c").content() ?? "";
-            told = !run_res.ok;
             failed = true;
             break;
           }
@@ -499,6 +502,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     }
     for pr in act_p {
       pr.stop();
+      _ = delete("{todo_uo[act_i[pr#index]!]!}.said");
       crt::unclaim(act_claim[pr#index]!, "{todo_cached[act_i[pr#index]!]!}.claim");
     }
     if !failed {
@@ -550,13 +554,12 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     _ = delete(tmp_exe);
     code = if run_res.timed_out { 124 } else { 1 };
     clash = c_refusal::binding_clash(refused_unit, run_res.stderr);
-    // (What a started compiler said is on the screen already.)
     said = if clash != "" {
       clash
     } else if run_res.timed_out {
       run_res.stderr
     } else {
-      "loft: `{cc}` rejected the C this program was written as — a defect of the C backend (its source is {c_path}).\n{if told { "" } else { "{run_res.stderr.trim_end()}\n" }}"
+      "loft: `{cc}` rejected the C this program was written as — a defect of the C backend (its source is {c_path}).\n{run_res.stderr.trim_end()}\n"
     };
     return BuiltBinary { ok: false, exe_path: "", stderr: said, exit_code: code };
   }
@@ -760,8 +763,9 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
     }
     // A `main` alone is run as the program it is: it has an exit status, and may take arguments.
-    tested = cgen::test_functions(b);
-    is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter)
+    // (`@ARGS`: each test that takes them is given them, as `main` is.)
+    tested = if len(ann.user_args) == 0 { cgen::test_functions(b) } else { [for d in lil_test_run::discover_tests(b, true, lil_test_ann::Selector { path: "", has_filter: false, names: [] }) if b.data.definitions[d]!.native == "" { d }] };
+    is_script = rep.is_script
       || (len(tested) == 1 && b.data.definitions[tested[0]!]!.name == "n_main" && !lil_test_ann::is_ignored_fn(ann, "main"));
     resolve_c_library_facts(b);
     unit = if is_script {
@@ -836,7 +840,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       made = cgen::test_fn_named(b, fn_nm);
       if made >= 0 && lil_test_leaks::asks(b.data.definitions[made]!) { crt::set_env(LEFT_ASKED, "1"); }
       held = crt::errors_to("{tmp_base}/said");
-      rc_fn = execute_binary(built.exe_path, path_part, b.cwd, if is_script { ann.user_args } else { [fn_nm] }, timeout_secs);
+      rc_fn = execute_binary(built.exe_path, path_part, b.cwd, if is_script { ann.user_args } else { [fn_nm] + ann.user_args }, timeout_secs);
       crt::errors_back();
       if !left_asked { crt::unset_env(LEFT_ASKED); }
       errs = if held { file("{tmp_base}/said").content() ?? "" } else { "" };

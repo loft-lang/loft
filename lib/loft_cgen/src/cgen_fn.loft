@@ -1119,6 +1119,10 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       return stored;
     }
   }
+  if def.native == "n_swap_world" && len(args) == 1 {
+    sw = cgen_store::swap_world_call(x, w, args, ind);
+    if sw != null || w.why != "" { return sw ?? none(); }
+  }
   // The element is the stdlib's `EnvVariable`, sized from this program's table.
   if route == "n_env_variables" {
     for t in x.b.types {
@@ -1127,7 +1131,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       }
     }
   }
-  if (route.starts_with("n_store_") && !route.starts_with("n_store_upgrade_") && route != "n_store_reclaim") || route == "n_spatial_range" || route == "n_trie_prefix" || route.starts_with("n_parallel_") || route.starts_with("n_keyed_entry_") || route.starts_with("n_struct_") || route.starts_with("t_9character_is_") || route == "n_hash_sorted" || route == "n_hash_unsorted" || route == "n_radix_sorted" || route == "n_env_variables" || (route == "t_6vector_len" && !plain_rules()) || def.native == "n_swap_world" {
+  if (route.starts_with("n_store_") && !route.starts_with("n_store_upgrade_") && route != "n_store_reclaim") || route == "n_spatial_range" || route == "n_trie_prefix" || route.starts_with("n_parallel_") || route.starts_with("n_keyed_entry_") || route.starts_with("n_struct_") || route.starts_with("t_9character_is_") || route == "n_hash_sorted" || route == "n_hash_unsorted" || route == "n_radix_sorted" || route == "n_env_variables" || (route == "t_6vector_len" && !plain_rules()) {
     refuse(w, "a call the runtime answers by its name: {if route == "" { def.native } else { route }}");
     return none();
   }

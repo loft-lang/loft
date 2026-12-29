@@ -221,6 +221,8 @@ pub struct Cx {
   pub fn_values: vector<boolean>,
   // The types the unit renders (`Cx::show_types`), per type number: one `loft_show{tp}` each.
   pub shows: vector<boolean>,
+  // The world types a `swap_world` call names: each gets the JSON render the runtime hands it over with.
+  pub swap_worlds: vector<boolean>,
   // The Unicode tables the unit carries (`Cx::unicode`), in name order: `lower`, `upper`.
   pub unicode: vector<text>,
   // The constants the unit's bodies read (`Cx::consts`), per definition number.
@@ -322,6 +324,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     tables: cgen_tables::new_tables(b),
     fn_values: [for _ in 0..len(b.data.definitions) { false }],
     shows: [for _ in 0..len(b.types) { false }],
+    swap_worlds: [for _ in 0..len(b.types) { false }],
     unicode: [],
     consts: [for _ in 0..len(b.data.definitions) { false }],
     eqs: [for _ in 0..len(b.types) { false }],

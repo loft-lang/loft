@@ -1,0 +1,2118 @@
+=== a_c_build_builds_no_rust_native_crate
+--- file libs/rustlib/loft.toml
+[package]
+name = "rustlib"
+version = "0.1.0"
+loft = ">=2026.10.0"
+
+[library]
+entry = "src/rustlib.loft"
+
+[native]
+crate = "rustlib-native"
+--- file libs/rustlib/native/Cargo.toml
+[package]
+name = "rustlib-native"
+version = "0.1.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib"]
+--- file libs/rustlib/native/src/lib.rs
+this is not rust
+--- file libs/rustlib/src/rustlib.loft
+pub fn twice(x: integer) -> integer { x * 2 }
+--- file p.loft
+use rustlib;
+fn main() { println("{rustlib::twice(21)}"); }
+--- loft 3 LOFT_NO_CACHE=1 --emit-c <d>/p.c --lib <d>/libs <d>/p.loft
+error: a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = "c/<file>.c"` and bind each function with a `#c` declaration in the package's loft source
+  --> libs/rustlib/loft.toml:10:1
+   |
+10 | crate = "rustlib-native"
+   | ^
+
+error: aborting due to 1 previous error
+=== a_c_shim_compiled_into_the_unit_answers_what_the_interpreter_answers
+--- file shim.loft
+use lcshim::*;
+fn main() {
+v = [10, 20, 30];
+out: vector<float> = [0.0, 0.0, 0.0];
+shim_fill(out, 1500);
+px = [Px { r: 1, g: 2, b: 3 }, Px { r: 0, g: 0, b: 255 }];
+println("{shim_mod(17, 5)} {wrapped_owned(7)} {shim_sum(v)} {out} {shim_rgb_sum(px)} {shim_half(9)}");
+}
+--- loft 0 --interpret --lib <loft>/tests/fixtures/c_abi/pkg <d>/shim.loft
+2 <shim-7> 140 [1.5,1.501,1.502] 66306 4
+--- loft 0 --emit-c <d>/shim.c --lib <loft>/tests/fixtures/c_abi/pkg <d>/shim.loft
+--- has shim.c
+lcshim_shim_
+--- lacks shim.c
+lc_shim.c"
+=== a_generic_loop_at_text_takes_no_step_copy
+--- file keep.loft
+fn keep<T>(v: vector<T>, f: fn(T) -> boolean) -> vector<T> { v.filter(f) }
+fn main() {
+t = ["p", "qq"];
+println("{keep(t, |x| { len(x) > 1 })}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --emit-c <d>/keep.c <d>/keep.loft
+--- lacks keep.c i_4text_n_keep__fr(
+__cur_
+=== a_halted_c_test_releases_the_stores_its_frames_made
+--- file halt_stores.loft
+
+struct Big { v: vector<integer> }
+// @EXPECT_FAIL: halts holding
+fn test_halts_holding_a_store() {
+  b = Big { v: [for i in 0..100 { i }] };
+  t = "text {len(b.v)}";
+  assert(false, "halts holding {t}");
+}
+fn test_after() {
+  c = Big { v: [1, 2, 3] };
+  assert(len(c.v) == 3, "after");
+}
+--- loft 0 --emit-c <d>/halt_stores.c <d>/halt_stores.loft
+=== a_held_file_cursor_gives_its_position_back_on_every_exit
+--- file hold.loft
+// The k-th little-endian i16 of bytes 0, 1, 2, ... is 514k + 256; big-endian 514k + 1.
+fn one(f: File) -> integer { f#read(2) as i16 as integer }
+
+fn first_over(f: File, limit: integer) -> integer {
+  k = 0;
+  while k < 100 {
+    v = f#read(2) as i16 as integer;
+    if v > limit { return k; }
+    k += 1;
+  }
+  -1
+}
+
+fn main() {
+  dir = "{temp_dir() ?? "/tmp"}/loft_fh_{ticks()}";
+  assert(mkdir(dir) == FileResult.Ok, "mkdir");
+  p = "{dir}/b.bin";
+  bytes: vector<u8> = [];
+  for i in 0..40 { bytes += [(i & 255) as u8]; }
+  assert(write_bytes(p, bytes), "write");
+
+  // 1. A whole loop, then a read through the record: positions 0..4, then 5.
+  f1 = file(p);
+  f1#format = LittleEndian;
+  s1 = 0;
+  for _k in 0..5 { s1 += f1#read(2) as i16 as integer; }
+  assert(s1 == 514 * 10 + 256 * 5, "1 loop: {s1}");
+  assert(one(f1) == 514 * 5 + 256, "1 after: {one(f1)}");
+
+  // 2. A break after three: the record goes on at the fourth.
+  f2 = file(p);
+  f2#format = LittleEndian;
+  n2 = 0;
+  for _k in 0..10 { _x = f2#read(2) as i16 as integer; n2 += 1; if n2 == 3 { break; } }
+  assert(one(f2) == 514 * 3 + 256, "2 after a break");
+
+  // 3. A return from inside the loop: values 256, 770, 1284, ... the first over 1500 is k = 3
+  //    (1798), and the caller reads on at the fifth.
+  f3 = file(p);
+  f3#format = LittleEndian;
+  assert(first_over(f3, 1500) == 3, "3 return");
+  assert(one(f3) == 514 * 4 + 256, "3 after a return");
+
+  // 4. A break of the OUTER loop from the inner one, which alone holds the file (the outer
+  //    loop names the file outside a read): two rounds of two reads, the third round's first
+  //    read breaks out — five reads, and the record goes on at the sixth.
+  f4 = file(p);
+  f4#format = LittleEndian;
+  rounds = 0;
+  for r in 0..5 {
+    rounds += 1;
+    if f4#format != LittleEndian { break; }
+    for k in 0..2 {
+      _y = f4#read(2) as i16 as integer;
+      if r == 2 && k == 0 { r#break; }
+    }
+  }
+  assert(rounds == 3, "4 rounds: {rounds}");
+  assert(one(f4) == 514 * 5 + 256, "4 after an outer break");
+
+  // 5. Past the end: 20 values, the 21st read answers null and the cursor stays.
+  f5 = file(p);
+  f5#format = LittleEndian;
+  got = 0;
+  nulls = 0;
+  for _k in 0..22 { v = f5#read(2) as i16; if v == null { nulls += 1; } else { got += 1; } }
+  assert(got == 20 && nulls == 2, "5 end: {got} {nulls}");
+
+  // 6. Big-endian, the file's default.
+  f6 = file(p);
+  s6 = 0;
+  for _k in 0..4 { s6 += f6#read(2) as i16 as integer; }
+  assert(s6 == 514 * 6 + 4, "6 big-endian: {s6}");
+
+  // 7. Across the cursor's 4096-byte block: one byte, then 2499 i16s at odd offsets, one of
+  //    them straddling byte 4096; the expected sum is taken from the byte vector itself.
+  p7 = "{dir}/c.bin";
+  big: vector<u8> = [];
+  for i in 0..5000 { big += [((i * 7) & 255) as u8]; }
+  assert(write_bytes(p7, big), "write 7");
+  want = 0;
+  for k in 0..2499 {
+    lo = (big[1 + 2 * k] ?? 0) as integer;
+    hi = (big[2 + 2 * k] ?? 0) as integer;
+    v = lo + hi * 256;
+    if v >= 32768 { v = v - 65536; }
+    want += v;
+  }
+  f7 = file(p7);
+  f7#format = LittleEndian;
+  first = f7#read(1) as u8 as integer;
+  s7 = 0;
+  for _k in 0..2499 { s7 += f7#read(2) as i16 as integer; }
+  assert(first == 0 && s7 == want, "7 across the block: {first} {s7} {want}");
+  assert(delete(p7) == FileResult.Ok, "cleanup 7");
+
+  assert(delete(p) == FileResult.Ok && rmdir(dir) == FileResult.Ok, "cleanup");
+  println("ok");
+}
+--- dir tmp
+--- loft 0 --interpret <d>/hold.loft
+ok
+--- loft 0 --emit-c <d>/hold.c <d>/hold.loft
+=== a_keyed_verify_c_build_names_a_fast_path_that_answers_wrong
+--- file kv.loft
+struct K { k: integer, v: integer }
+fn main() {
+  h: hash<K[k]> = [];
+  for i in 0..300 { h += [K { k: i, v: i * 10 }]; }
+  h += [K { k: 7, v: 777 }];
+  ix: index<K[k]> = [];
+  for i in 0..20 { ix += [K { k: i * 3, v: i }]; }
+  println("{h[7].v} {len(h)} {ix[12].v}");
+}
+--- loft 0 --emit-c <d>/kv.c <d>/kv.loft
+=== a_leaf_over_narrow_elements_gets_its_fast_twin
+--- file narrow.loft
+struct C { w: integer, h: integer, d: vector<u32>, m: vector<u8> }
+fn bl(self: C, x: integer, y: integer, k: integer) {
+if x >= 0 and x < self.w and y >= 0 and y < self.h {
+i = y * self.w + x;
+d = &self.d;
+if i < len(d) { d[i] = ((d[i] ?? 0) + (self.m[i] ?? 0) + k) & 4294967295; }
+}
+}
+fn sweep(c: C, k: integer) { for y in 0..2 { for x in 0..16 { c.bl(x, y, k); } } }
+fn main() {
+mm: vector<u8> = [];
+for i in 0..32 { mm += [(i & 255) as u8]; }
+c = C { w: 16, h: 2, d: [4294967290 as u32; 32], m: mm };
+sweep(c, 1);
+println("{c.d[0]} {c.d[4]} {c.d[5]} {c.d[31]} {len(c.d)}");
+}
+--- loft 0 --emit-c <d>/narrow.c <d>/narrow.loft
+--- has narrow.c __vf__fr(
+loft_vh_put_u32(
+loft_vh_at_addr(
+--- loft 0 --native <d>/narrow.loft
+4294967291 4294967295 0 26 32
+=== a_leak_site_c_build_names_where_a_kept_store_was_made
+--- file p.loft
+struct P { x: integer }
+fn main() {
+  p = P { x: 1 };
+  println("{p.x}");
+}
+--- loft 0 --emit-c <d>/p.c <d>/p.loft
+=== a_library_artifact_lists_only_its_own_packages_c_libraries
+--- file app.loft
+use lctab;
+use lctab_b;
+fn main() {
+  println("{lctab::use_backend(lctab_b::table())} {lctab::apply(4)}");
+}
+--- file pkg/lctab/c/lctab.c
+/* Copyright (c) 2026 Jurjen Stellingwerff
+ * SPDX-License-Identifier: LGPL-3.0-or-later */
+/* The neutral layer's C: it holds the table it was handed and passes calls on. */
+#include "lctab_backend.h"
+static const lyr_backend *lyr_table;
+int64_t lyr_use(int64_t table) {
+    const lyr_backend *t = (const lyr_backend *) (intptr_t) table;
+    if (!t || t->version != 1) { return 0; }
+    lyr_table = t;
+    return 1;
+}
+int64_t lyr_apply(int64_t x) { return lyr_table ? lyr_table->apply(x) : -1; }
+const char *lyr_name(void) { return lyr_table ? lyr_table->name : "none"; }
+--- file pkg/lctab/c/lctab_backend.h
+/* Copyright (c) 2026 Jurjen Stellingwerff
+ * SPDX-License-Identifier: LGPL-3.0-or-later */
+/* The table a backend exports and the layer calls through. */
+#ifndef LYR_BACKEND_H
+#define LYR_BACKEND_H
+#include <stdint.h>
+typedef struct {
+    int64_t version;              /* 1 */
+    int64_t (*apply)(int64_t x);  /* the backend's own arithmetic */
+    const char *name;
+} lyr_backend;
+#endif
+--- file pkg/lctab/loft.toml
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+[package]
+name = "lctab"
+version = "0.1.0"
+loft = ">=2026.11.0"
+description = "A fixture of the backend-table guard (tests/c_emit.rs)"
+
+[library]
+entry = "src/lctab.loft"
+
+[c]
+shim = "c/lctab.c"
+--- file pkg/lctab/src/lctab.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The neutral layer: names no backend, depends on none.
+fn lyr_use(table: integer) -> integer;
+#c "lyr_use" "int64_t(int64_t)"
+fn lyr_apply(x: integer) -> integer;
+#c "lyr_apply" "int64_t(int64_t)"
+fn lyr_name() -> text;
+#c "lyr_name" "const char*()"
+
+/// Hand the layer a backend's table; false for a null table or one of another version.
+pub fn use_backend(table: integer) -> boolean { lyr_use(table) != 0 }
+/// The call the layer passes on; -1 with no backend.
+pub fn apply(x: integer) -> integer { lyr_apply(x) }
+pub fn name() -> text { lyr_name() }
+--- file pkg/lctab_b/c/lctab_b.c
+/* Copyright (c) 2026 Jurjen Stellingwerff
+ * SPDX-License-Identifier: LGPL-3.0-or-later */
+#include "lctab/lctab_backend.h"
+static int64_t bb_apply(int64_t x) { return x * 5 + 11; }
+static const lyr_backend bb_tab = {1, bb_apply, "lctab_b"};
+int64_t bb_table(void) { return (int64_t) (intptr_t) &bb_tab; }
+--- file pkg/lctab_b/loft.toml
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+[package]
+name = "lctab_b"
+version = "0.1.0"
+loft = ">=2026.11.0"
+description = "A fixture of the backend-table guard (tests/c_emit.rs)"
+
+[library]
+entry = "src/lctab_b.loft"
+
+[c]
+shim = "c/lctab_b.c"
+
+[dependencies]
+lctab = ">=0.1.0"
+--- file pkg/lctab_b/src/lctab_b.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+fn bb_table() -> integer;
+#c "bb_table" "int64_t()"
+/// This backend's table, 0 where its stack is absent.
+pub fn table() -> integer { bb_table() }
+--- loft 0 LOFT_REQUIRE_NATIVE=1 --interpret --lib <d>/pkg <d>/app.loft
+true 31
+=== a_library_declares_no_c_flags_and_none_reach_the_build
+--- file flags.loft
+use lcshim::*;
+fn main() {
+  println("{shim_half(9)} {shim_mod(17, 5)}");
+}
+--- file pkg/lcshim/loft.toml
+[package]
+name = "lcshim"
+version = "0.1.0"
+
+# @PLN24 arc D — C source loft compiles ITSELF, with `cc` and no rustc. The
+# built library is then registered exactly like a `[c] libs` entry, so nothing
+# downstream can tell a shim from any other C library.
+[c]
+shim = "src/lc_shim.c, src/lc_shim_two.c"
+cflags = "-DLOFT_C158_FLAG_REACHED"
+ldflags = "-lloft_c158_no_such_library"
+--- file pkg/lcshim/src/lc_shim.c
+/* Copyright (c) 2026 Jurjen Stellingwerff
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ *
+ * @PLN24 arc D — the ANSI-C shim, at its real size.
+ *
+ * One wrapper per shape the fixed integer-class trampolines cannot express.
+ * The plan's whole trade is "complexity in the shim, not in loft-core", and
+ * these are the lines that trade costs: if they were not small, the trade
+ * would not be one anyone should take.
+ */
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+
+/* A double travels in an SSE register, not the integer registers the caller
+ * uses — a different register file, so no cast reaches it.  It crosses as its
+ * bit pattern instead.
+ *
+ * `int64_t`, never `long`: a bit pattern is 64 bits and C `long` is 32 of them
+ * on Windows (LLP64).  With `long` the `memcpy(&v, &bits, 8)` below read FOUR
+ * BYTES PAST the argument, and the Windows leg reported `scale 0` — the low half
+ * of 10.0's pattern, which is all zeroes. */
+static double lcs_scale(double v, double by) { return v * by; }
+
+int64_t lcs_shim_scale(int64_t bits, int64_t by_bits);
+int64_t lcs_shim_scale(int64_t bits, int64_t by_bits) {
+  double v, by, r;
+  memcpy(&v, &bits, 8);
+  memcpy(&by, &by_bits, 8);
+  r = lcs_scale(v, by);
+  memcpy(&bits, &r, 8);
+  return bits;
+}
+
+/* An out-parameter: two answers, one return slot. */
+static int64_t lcs_divmod(int64_t a, int64_t b, int64_t *rem) {
+  if (b == 0) { *rem = 0; return 0; }
+  *rem = a % b;
+  return a / b;
+}
+
+int64_t lcs_shim_mod(int64_t a, int64_t b);
+int64_t lcs_shim_mod(int64_t a, int64_t b) { int64_t r; lcs_divmod(a, b, &r); return r; }
+
+/* A caller-frees return.  loft never frees a `char *` it is handed, so this is
+ * the shape that has to go through a shim: the owned buffer is copied into
+ * storage the caller must NOT free, and released here. */
+const char *lcs_shim_owned(int64_t n);
+const char *lcs_shim_owned(int64_t n) {
+  static char buf[32];
+  char *owned = (char *)malloc(16);
+  if (owned == 0) { return "?"; }
+  memcpy(owned, "shim-", 6);
+  buf[0] = '\0';
+  strcat(buf, owned);
+  free(owned);
+  buf[5] = (char)('0' + (n % 10));
+  buf[6] = '\0';
+  return buf;
+}
+
+/* A vector read through its element pointer and count (@C107), and one WRITTEN through it:
+ * the two crossings the C backend must carry as the interpreter does (`loft_cvec_ptr`). */
+int64_t lcs_shim_sum(const int64_t *p, int64_t n);
+int64_t lcs_shim_sum(const int64_t *p, int64_t n) {
+  int64_t i, s = 0;
+  for (i = 0; i < n; i++) { s += p[i] * (i + 1); }
+  return s;
+}
+void lcs_shim_fill(double *out, int64_t n, int64_t start_milli);
+void lcs_shim_fill(double *out, int64_t n, int64_t start_milli) {
+  int64_t i;
+  for (i = 0; i < n; i++) { out[i] = (double) (start_milli + i) / 1000.0; }
+}
+
+/* A vector of RECORDS as bytes (`void *`): three one-byte fields per element, the stride the
+ * record's layout — summed as 65536 r + 256 g + b over the elements. */
+int64_t lcs_shim_rgb_sum(const void *p, int64_t n);
+int64_t lcs_shim_rgb_sum(const void *p, int64_t n) {
+  const unsigned char *b = (const unsigned char *) p;
+  int64_t i, s = 0;
+  for (i = 0; i < n; i++) { s += 65536 * b[3 * i] + 256 * b[3 * i + 1] + b[3 * i + 2]; }
+  return s;
+}
+
+/* `#c_twin` routines: the C versions of `twin_weigh` and `twin_scale`, answering what their loft
+ * bodies answer. */
+int64_t lcs_twin_weigh(const int64_t *p, int64_t n, int64_t k);
+int64_t lcs_twin_weigh(const int64_t *p, int64_t n, int64_t k) {
+  int64_t i, s = 0;
+  for (i = 0; i < n; i++) { s += p[i] * (i + k); }
+  return s;
+}
+double lcs_twin_scale(double x, int64_t by);
+double lcs_twin_scale(double x, int64_t by) {
+  return x * (double) by;
+}
+--- file pkg/lcshim/src/lc_shim_two.c
+#ifdef LOFT_C158_FLAG_REACHED
+#error a [c] cflags value reached the shim
+#endif
+/* Copyright (c) 2026 Jurjen Stellingwerff
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ *
+ * A SECOND shim source: a shim of several files is built into a static archive and named in
+ * the C backend's unit by a `link:` line, where one file is `#include`d (`src/c/mod.rs`
+ * `c_libraries`).  Its `static` helper deliberately shares a name with one in lc_shim.c:
+ * two sources can never share a translation unit. */
+#include <stdint.h>
+
+static int64_t lcs_divmod(int64_t a, int64_t b) { return b == 0 ? 0 : a / b; }
+
+int64_t lcs_shim_half(int64_t a);
+int64_t lcs_shim_half(int64_t a) { return lcs_divmod(a, 2); }
+
+/* Fourteen arguments, the ones past the eighth of four widths: where a convention passes them on
+ * the stack at their own size (Apple's AArch64), each must still be read from its own place.
+ * The answer weights argument i by i, so two arguments swapped or one read from another's bytes
+ * change it. */
+int64_t lcs_shim_wide(int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6,
+                      int64_t a7, int64_t a8, int32_t b9, int8_t b10, int64_t b11, int16_t b12,
+                      int32_t b13, int32_t b14);
+int64_t lcs_shim_wide(int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6,
+                      int64_t a7, int64_t a8, int32_t b9, int8_t b10, int64_t b11, int16_t b12,
+                      int32_t b13, int32_t b14) {
+    return a1 + 2 * a2 + 3 * a3 + 4 * a4 + 5 * a5 + 6 * a6 + 7 * a7 + 8 * a8 + 9 * (int64_t) b9 +
+           10 * (int64_t) b10 + 11 * b11 + 12 * (int64_t) b12 + 13 * (int64_t) b13 + 14 * (int64_t) b14;
+}
+--- file pkg/lcshim/src/lcshim.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN24 arc D — bound to the SHIM, never to the shape it wraps. Each of these
+// is a signature the fixed trampolines cannot call directly.
+//
+// `int64_t` matches `lc_shim.c` verbatim. It said `long` on both sides, which is
+// 32 bits on Windows — see the note beside `lcs_shim_scale`.
+
+pub fn shim_scale(bits: integer, by_bits: integer) -> integer; #c "lcs_shim_scale" "int64_t(int64_t, int64_t)"
+pub fn shim_mod(a: integer, b: integer) -> integer;            #c "lcs_shim_mod" "int64_t(int64_t, int64_t)"
+pub fn shim_owned(n: integer) -> text;                         #c "lcs_shim_owned" "const char*(int64_t)"
+
+// @PLN199 B2 — loft functions over the bindings.  They compile into the library's cdylib,
+// which reaches each C symbol at its first call (`tests/native.rs`
+// `a_loft_wrapper_over_a_c_binding_compiles`).
+pub fn wrapped_mod(a: integer, b: integer) -> integer { shim_mod(a, b) + 100 }
+pub fn wrapped_owned(n: integer) -> text { "<{shim_owned(n)}>" }
+
+// A vector in by pointer and count, and one the C writes back through — the crossings the C
+// backend carries by `loft_cvec_ptr` (`tests/c_emit.rs`).
+pub fn shim_sum(v: vector<integer>) -> integer;                #c "lcs_shim_sum" "int64_t(const int64_t*, int64_t)"
+pub fn shim_fill(out: vector<float>, start_milli: integer);    #c "lcs_shim_fill" "void(double*, int64_t, int64_t)"
+
+// A vector of records crosses as its element bytes, against `void *` only.
+pub struct Px { pub const r: integer limit(0, 255), pub const g: integer limit(0, 255), pub const b: integer limit(0, 255) }
+pub fn shim_rgb_sum(v: vector<Px>) -> integer;                  #c "lcs_shim_rgb_sum" "int64_t(const void*, int64_t)"
+
+// From the shim's SECOND source file (`lc_shim_two.c`).
+pub fn shim_half(a: integer) -> integer;                       #c "lcs_shim_half" "int64_t(int64_t)"
+
+// Fourteen arguments, the ones past the eighth of four widths (`tests/c_emit.rs`).
+pub fn shim_wide(a1: integer, a2: integer, a3: integer, a4: integer, a5: integer, a6: integer,
+                 a7: integer, a8: integer, b9: integer, b10: integer, b11: integer, b12: integer,
+                 b13: integer, b14: integer) -> integer;
+#c "lcs_shim_wide" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int32_t, int8_t, int64_t, int16_t, int32_t, int32_t)"
+
+// `#c_twin` — a loft body and the C version the C backend calls in its place; the other backends
+// run the body, and the two answer the same (`tests/c_emit.rs`).  A twin may take a float: only
+// the C backend calls the routine, through its prototype.
+pub fn twin_weigh(v: vector<integer>, k: integer) -> integer {
+  t = 0;
+  for i in 0..len(v) {
+    t += (v[i] ?? 0) * (i + k);
+  }
+  t
+}
+#c_twin "lcs_twin_weigh" "int64_t(const int64_t*, int64_t, int64_t)"
+
+pub fn twin_scale(x: float, by: integer) -> float {
+  x * (by as float)
+}
+#c_twin "lcs_twin_scale" "double(double, int64_t)"
+--- loft 0 --emit-c <d>/flags.c --lib <d>/pkg <d>/flags.loft
+=== a_local_bound_to_a_work_buffer_parks_it_at_its_release
+--- file bind.loft
+fn body(n: integer) -> text {
+out = "";
+for i in 0..n { out = out + "{i}"; }
+out
+}
+fn count_of(n: integer) -> integer {
+out = body(n);
+size(out)
+}
+fn main() { println("{count_of(5)} {count_of(12)} {count_of(3)}"); }
+--- loft 0 --emit-c <d>/bind.c <d>/bind.loft
+--- has bind.c n_count_of__fr(
+loft_wpark_put(cx, &loft_wp_n_count_of_
+--- lacks bind.c n_count_of__fr(
+loft_text_free(
+--- loft 0 --native <d>/bind.loft
+5 14 3
+=== a_main_taking_texts_gets_the_programs_arguments
+--- file m.loft
+fn main(args: vector<text>) {
+  n = 0;
+  for a in args { n += len(a); }
+  println("{len(args)} {n} {args[len(args) - 1]}");
+}
+--- loft 0 --emit-c <d>/m.c <d>/m.loft
+--- loft 0 --native <d>/m.loft alpha b%20c
+2 8 b c
+--- loft 0 --native <d>/m.loft
+0 0 null
+--- loft 0 --native <d>/m.loft alpha b%20c
+2 8 b c
+--- loft 0 --native <d>/m.loft
+0 0 null
+=== a_par_loops_text_results_outlive_a_nested_loop_and_its_parts_are_kept
+--- file slab/par-slab.loft
+fn word(i: integer, salt: integer) -> text {
+  if i % 5 == 0 { return ""; }
+  if i % 3 == 0 {
+    r = "";
+    for _ in 0..(4100 + i) { r += "x"; }
+    return r;
+  }
+  "w{i + salt}"
+}
+fn inner(i: integer) -> integer {
+  v = [1, 2, 3, 4];
+  acc = 0;
+  for x in v par(s = word(x, i), 2) { acc += len(s); }
+  acc
+}
+fn nested(i: integer, salt: integer) -> text { "n{inner(i)}:{word(i, salt)}" }
+fn main() {
+  vals: vector<integer> = [];
+  for k in 0..40 { vals += [k]; }
+  for round in 0..3 {
+    total = 0;
+    seen = 0;
+    firsts = "";
+    for x in vals par(t = word(x, round), 4) {
+      total += len(t);
+      if seen < 3 { firsts += "{t}|"; }
+      seen += 1;
+      if seen == 10 { for y in vals par(w = word(y, 100), 3) { total += len(w) * 2; } }
+    }
+    for x in vals par(t = nested(x, round), 4) { total += len(t); }
+    one = 0;
+    for x in vals par(t = word(x, round), 1) { one += len(t); }
+    println("{round} {total} {one} {firsts}");
+  }
+}
+--- loft 0 --emit-c <d>/slab/par-slab.c <d>/slab/par-slab.loft
+--- file slab-poison/par-slab-poison.loft
+fn word(i: integer, salt: integer) -> text {
+  if i % 5 == 0 { return ""; }
+  if i % 3 == 0 {
+    r = "";
+    for _ in 0..(4100 + i) { r += "x"; }
+    return r;
+  }
+  "w{i + salt}"
+}
+fn inner(i: integer) -> integer {
+  v = [1, 2, 3, 4];
+  acc = 0;
+  for x in v par(s = word(x, i), 2) { acc += len(s); }
+  acc
+}
+fn nested(i: integer, salt: integer) -> text { "n{inner(i)}:{word(i, salt)}" }
+fn main() {
+  vals: vector<integer> = [];
+  for k in 0..40 { vals += [k]; }
+  for round in 0..3 {
+    total = 0;
+    seen = 0;
+    firsts = "";
+    for x in vals par(t = word(x, round), 4) {
+      total += len(t);
+      if seen < 3 { firsts += "{t}|"; }
+      seen += 1;
+      if seen == 10 { for y in vals par(w = word(y, 100), 3) { total += len(w) * 2; } }
+    }
+    for x in vals par(t = nested(x, round), 4) { total += len(t); }
+    one = 0;
+    for x in vals par(t = word(x, round), 1) { one += len(t); }
+    println("{round} {total} {one} {firsts}");
+  }
+}
+--- loft 0 --emit-c <d>/slab-poison/par-slab-poison.c <d>/slab-poison/par-slab-poison.loft
+--- file slab-asan/par-slab-asan.loft
+fn word(i: integer, salt: integer) -> text {
+  if i % 5 == 0 { return ""; }
+  if i % 3 == 0 {
+    r = "";
+    for _ in 0..(4100 + i) { r += "x"; }
+    return r;
+  }
+  "w{i + salt}"
+}
+fn inner(i: integer) -> integer {
+  v = [1, 2, 3, 4];
+  acc = 0;
+  for x in v par(s = word(x, i), 2) { acc += len(s); }
+  acc
+}
+fn nested(i: integer, salt: integer) -> text { "n{inner(i)}:{word(i, salt)}" }
+fn main() {
+  vals: vector<integer> = [];
+  for k in 0..40 { vals += [k]; }
+  for round in 0..3 {
+    total = 0;
+    seen = 0;
+    firsts = "";
+    for x in vals par(t = word(x, round), 4) {
+      total += len(t);
+      if seen < 3 { firsts += "{t}|"; }
+      seen += 1;
+      if seen == 10 { for y in vals par(w = word(y, 100), 3) { total += len(w) * 2; } }
+    }
+    for x in vals par(t = nested(x, round), 4) { total += len(t); }
+    one = 0;
+    for x in vals par(t = word(x, round), 1) { one += len(t); }
+    println("{round} {total} {one} {firsts}");
+  }
+}
+--- loft 0 --emit-c <d>/slab-asan/par-slab-asan.c <d>/slab-asan/par-slab-asan.loft
+--- file slab-tsan/par-slab-tsan.loft
+fn word(i: integer, salt: integer) -> text {
+  if i % 5 == 0 { return ""; }
+  if i % 3 == 0 {
+    r = "";
+    for _ in 0..(4100 + i) { r += "x"; }
+    return r;
+  }
+  "w{i + salt}"
+}
+fn inner(i: integer) -> integer {
+  v = [1, 2, 3, 4];
+  acc = 0;
+  for x in v par(s = word(x, i), 2) { acc += len(s); }
+  acc
+}
+fn nested(i: integer, salt: integer) -> text { "n{inner(i)}:{word(i, salt)}" }
+fn main() {
+  vals: vector<integer> = [];
+  for k in 0..40 { vals += [k]; }
+  for round in 0..3 {
+    total = 0;
+    seen = 0;
+    firsts = "";
+    for x in vals par(t = word(x, round), 4) {
+      total += len(t);
+      if seen < 3 { firsts += "{t}|"; }
+      seen += 1;
+      if seen == 10 { for y in vals par(w = word(y, 100), 3) { total += len(w) * 2; } }
+    }
+    for x in vals par(t = nested(x, round), 4) { total += len(t); }
+    one = 0;
+    for x in vals par(t = word(x, round), 1) { one += len(t); }
+    println("{round} {total} {one} {firsts}");
+  }
+}
+--- loft 0 --emit-c <d>/slab-tsan/par-slab-tsan.c <d>/slab-tsan/par-slab-tsan.loft
+=== a_part_reaches_the_closure_release_and_the_context_a_macro_names
+--- file closure.loft
+struct E73 { a: integer }
+fn in_frame(p: boolean) -> integer {
+  e: E73 = E73 { a: 2 };
+  g: fn() -> integer = if p { fn() -> integer { 3 + e.a } } else { fn() -> integer { 5 + e.a } };
+  g()
+}
+fn main() {
+  println("{in_frame(true)} {in_frame(false)}");
+}
+--- loft 0 LOFT_C_SPLIT=12 LOFT_NO_CACHE=1 --native-c <d>/closure.loft
+5 7
+--- file keyed.loft
+struct E { key: integer, val: integer, name: text, link: reference<E>? }
+struct F { key: integer, val: integer }
+struct H { es: hash<E[key]>, other: hash<F[key]> }
+fn main() {
+  f = H { };
+  q = 41;
+  f.es += [E { key: q, val: 1, name: "a" }];
+  m = f.es[q];
+  if m != null { m.val = 77; }
+  r = 40;
+  f.es += [E { key: 42, val: 2, name: "b" }];
+  m2 = f.es[r];
+  f.es += [E { key: 41, val: 3, name: "c" }];
+  m3 = f.es[q];
+  f.es += [E { key: 50, val: 4, name: "d" }];
+  f.es[50] = null;
+  w = 50;
+  m4 = f.es[w];
+  m5 = f.other[q];
+  println("{m3!.val} {len(f.es)} {m2 == null} {m4 == null} {m5 == null}");
+}
+--- loft 0 LOFT_C_SPLIT=12 LOFT_NO_CACHE=1 --native-c <d>/keyed.loft
+3 2 true true true
+warning[lost-write]: 'm' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`m = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> keyed.loft:9
+  |
+9 |   if m != null { m.val = 77; }
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_record_returned_from_a_discharged_view_travels_as_a_struct
+--- file vd.loft
+struct Hex { h: integer, m: integer, i: integer, r: integer, n: integer, e: integer, s: integer }
+struct Chunk { cx: integer, hexes: vector<Hex> }
+struct Map { chunks: vector<Chunk> }
+fn get_hex(m: Map, cx: integer, idx: integer) -> Hex {
+  for c in m.chunks {
+    if c.cx == cx && idx >= 0 && idx < len(c.hexes) { return c.hexes[idx]?; }
+  }
+  Hex {}
+}
+fn main() {
+  m = Map { chunks: [Chunk { cx: 1, hexes: [Hex { h: 5, m: 0, i: 0, r: 0, n: 0, e: 0, s: 2 }] }] };
+  a = get_hex(m, 1, 0);
+  b = get_hex(m, 2, 0);
+  println("{a.h} {a.s} {b.h}");
+}
+--- loft 0 --interpret <d>/vd.loft
+5 2 0
+--- loft 0 --emit-c <d>/vd.c <d>/vd.loft
+=== a_resolved_paths_scratch_and_block_answer_as_the_heap_did
+--- file room/path-room.loft
+fn rep(s: text, n: integer) -> text { r = ""; for _ in 0..n { r += s; } r }
+fn main() {
+  d = "a4p";
+  deep = "{d}/{rep("abcdefghi/", 30)}z";
+  huge = rep("q/", 2100);
+  for round in 0..3 {
+    m = mkdir_all(deep).ok();
+    f = file("{deep}/x.txt");
+    f.write("r{round}");
+    g = file("{d}/./{rep("abcdefghi/", 30)}z/y/../x.txt");
+    s = file("{deep}/x.txt").size;
+    println("{round} {m} {g.content()} {s} {exists(deep)} {is_dir(deep)} {exists(huge)} {exists("{d}/{huge}")} {exists("{d}/Abcdefghi")}");
+    mp = file_map("{deep}/x.txt");
+    ml = -1;
+    if mp != null { ml = len(mp); }
+    println("  {ml} {exists("{d}/a<b")}");
+    delete("{deep}/x.txt");
+  }
+}
+--- loft 0 --emit-c <d>/room/path-room.c <d>/room/path-room.loft
+warning[dropped-result]: the result of `write` is dropped: nothing reads it
+  --> room/path-room.loft:9:5
+  |
+9 |     f.write("r{round}");
+  |     ^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> room/path-room.loft:17:5
+   |
+17 |     delete("{deep}/x.txt");
+   |     ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- file room-poison/path-room-poison.loft
+fn rep(s: text, n: integer) -> text { r = ""; for _ in 0..n { r += s; } r }
+fn main() {
+  d = "a4p";
+  deep = "{d}/{rep("abcdefghi/", 30)}z";
+  huge = rep("q/", 2100);
+  for round in 0..3 {
+    m = mkdir_all(deep).ok();
+    f = file("{deep}/x.txt");
+    f.write("r{round}");
+    g = file("{d}/./{rep("abcdefghi/", 30)}z/y/../x.txt");
+    s = file("{deep}/x.txt").size;
+    println("{round} {m} {g.content()} {s} {exists(deep)} {is_dir(deep)} {exists(huge)} {exists("{d}/{huge}")} {exists("{d}/Abcdefghi")}");
+    mp = file_map("{deep}/x.txt");
+    ml = -1;
+    if mp != null { ml = len(mp); }
+    println("  {ml} {exists("{d}/a<b")}");
+    delete("{deep}/x.txt");
+  }
+}
+--- loft 0 --emit-c <d>/room-poison/path-room-poison.c <d>/room-poison/path-room-poison.loft
+warning[dropped-result]: the result of `write` is dropped: nothing reads it
+  --> room-poison/path-room-poison.loft:9:5
+  |
+9 |     f.write("r{round}");
+  |     ^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> room-poison/path-room-poison.loft:17:5
+   |
+17 |     delete("{deep}/x.txt");
+   |     ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- file room-asan/path-room-asan.loft
+fn rep(s: text, n: integer) -> text { r = ""; for _ in 0..n { r += s; } r }
+fn main() {
+  d = "a4p";
+  deep = "{d}/{rep("abcdefghi/", 30)}z";
+  huge = rep("q/", 2100);
+  for round in 0..3 {
+    m = mkdir_all(deep).ok();
+    f = file("{deep}/x.txt");
+    f.write("r{round}");
+    g = file("{d}/./{rep("abcdefghi/", 30)}z/y/../x.txt");
+    s = file("{deep}/x.txt").size;
+    println("{round} {m} {g.content()} {s} {exists(deep)} {is_dir(deep)} {exists(huge)} {exists("{d}/{huge}")} {exists("{d}/Abcdefghi")}");
+    mp = file_map("{deep}/x.txt");
+    ml = -1;
+    if mp != null { ml = len(mp); }
+    println("  {ml} {exists("{d}/a<b")}");
+    delete("{deep}/x.txt");
+  }
+}
+--- loft 0 --emit-c <d>/room-asan/path-room-asan.c <d>/room-asan/path-room-asan.loft
+warning[dropped-result]: the result of `write` is dropped: nothing reads it
+  --> room-asan/path-room-asan.loft:9:5
+  |
+9 |     f.write("r{round}");
+  |     ^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> room-asan/path-room-asan.loft:17:5
+   |
+17 |     delete("{deep}/x.txt");
+   |     ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_rust_crate_native_is_named_as_such_on_the_c
+--- file libs/rustlib/loft.toml
+[package]
+name = "rustlib"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/rustlib.loft"
+native = "loft_rustlib"
+
+[native]
+crate = "loft-rustlib"
+--- file libs/rustlib/native/Cargo.toml
+[package]
+name = "loft-rustlib"
+version = "0.1.0"
+edition = "2021"
+[lib]
+name = "loft_rustlib"
+crate-type = ["cdylib"]
+--- file libs/rustlib/native/src/lib.rs
+--- file libs/rustlib/src/rustlib.loft
+pub fn twice(x: integer) -> integer;
+#native "n_rustlib_twice"
+--- file p.loft
+use rustlib;
+fn main() { println("{rustlib::twice(21)}"); }
+--- loft 3 --native-c --no-warnings --lib <d>/libs <d>/p.loft
+error: a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = "c/<file>.c"` and bind each function with a `#c` declaration in the package's loft source
+  --> libs/rustlib/loft.toml:8:1
+  |
+8 | native = "loft_rustlib"
+  | ^
+
+=== a_scalar_program_written_as_c_answers_what_the_interpreter_answers
+--- file cases.loft
+
+fn fib(n: integer) -> integer {
+  if n <= 1 { n } else { fib(n - 1) + fib(n - 2) }
+}
+fn gcd(a: integer, b: integer) -> integer {
+  x = a;
+  y = b;
+  while y != 0 { t = x % y; x = y; y = t; }
+  x
+}
+fn sum_sq(n: integer) -> integer {
+  s = 0;
+  for i in 1..=n { s += i * i; }
+  s
+}
+fn collatz(n: integer) -> integer {
+  steps = 0;
+  x = n;
+  while x != 1 {
+    if x % 2 == 0 { x = x / 2; } else { x = 3 * x + 1; }
+    steps += 1;
+  }
+  steps
+}
+fn pairs(n: integer) -> integer {
+  c = 0;
+  for i in 0..n {
+    if i == 7 { break; }
+    for j in 0..n {
+      if j <= i { continue; }
+      if (i * j) % 3 == 0 { c += 1; }
+    }
+  }
+  c
+}
+fn div(a: integer, b: integer) -> integer { a / b }
+fn rem(a: integer, b: integer) -> integer { a % b }
+fn square(x: integer) -> integer { x * x }
+fn main() {
+  println("{fib(0)}");
+  println("{fib(1)}");
+  println("{fib(20)}");
+  println("{gcd(1071, 462)}");
+  println("{gcd(17, 5)}");
+  println("{sum_sq(10)}");
+  println("{sum_sq(0)}");
+  println("{collatz(27)}");
+  println("{collatz(1)}");
+  println("{pairs(10)}");
+  println("{div(-7, 2)}");
+  println("{rem(-7, 2)}");
+  println("{square(3037000499)}");
+  println("{square(3037000500)}");
+}
+--- loft 0 --interpret <d>/cases.loft
+0
+1
+6765
+21
+1
+385
+0
+111
+0
+28
+-3
+-1
+9223372030926249001
+null
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> cases.loft:8:3
+  |
+8 |   while y != 0 { t = x % y; x = y; y = t; }
+  |   ^
+
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> cases.loft:19:3
+   |
+19 |   while x != 1 {
+   |   ^
+
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> cases.loft:36:48
+   |
+36 | fn div(a: integer, b: integer) -> integer { a / b }
+   |                                                ^
+
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> cases.loft:37:48
+   |
+37 | fn rem(a: integer, b: integer) -> integer { a % b }
+   |                                                ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_shipped_page_takes_no_switch_from_its_url
+--- file page.loft
+fn main() {
+  println("page");
+}
+--- loft 0 --native-c --html <d>/dev.html <d>/page.loft
+wrote dev.html (%% KB, WASM %% KB · full engine shell)
+--- loft 0 --ship --native-c --html <d>/ship.html <d>/page.loft
+wrote ship.html (%% KB, WASM %% KB · full engine shell)
+=== a_single_element_write_is_a_held_store
+--- file single.loft
+fn scale(v: vector<single>, a: single, b: single) { for i in 0..len(v) { v[i] = v[i] * a + b; } }
+fn other(v: vector<single>, w: vector<single>) { for i in 0..len(w) { v[i] = 7.5f; } }
+fn main() {
+v: vector<single> = [1.0f, 2.0f, 3.0f, 4.0f]; scale(v, 0.5f, 0.25f);
+u: vector<single> = [1.0f, 2.0f]; w: vector<single> = [0.0f; 4]; other(u, w);
+println("{v} {u} {len(u)}");
+}
+--- loft 0 --emit-c <d>/single.c <d>/single.loft
+--- has single.c
+loft_vh_put_single(cx, h
+loft_vh_set_single
+--- lacks single.c
+loft_set_single_at(cx, t
+--- loft 0 --native <d>/single.loft
+[0.75,1.25,1.75,2.25] [7.5,7.5] 2
+=== a_site_gives_its_arena_back_when_it_returns
+--- file arena-back.loft
+struct Run { str: text, style: integer }
+fn runs(k: integer) -> vector<Run> {
+  out: vector<Run> = [];
+  for i in 0..k { out += [Run { str: "r{i}", style: i }]; }
+  return out;
+}
+fn straight(k: integer) -> integer {
+  r = runs(k);
+  return len(r);
+}
+fn in_if(k: integer) -> integer {
+  t = 0;
+  if k > 0 {
+    r = runs(k);
+    t = len(r) + (r[k - 1]?).style;
+  }
+  return t;
+}
+fn main(args: vector<text>) {
+  n = (args[0] as integer?) ?? 0;
+  s = 0;
+  for _ in 0..n { s += straight(3000) + in_if(3000); }
+  println("{s}");
+}
+--- loft 0 --emit-c <d>/arena-back.c <d>/arena-back.loft
+=== a_small_integer_in_a_narrow_vector_is_not_a_function
+--- file narrow_vec.loft
+
+fn main() {
+  v: vector<i32> = [30, 10, 20];
+  t = 0;
+  for e in v { t += e; }
+  println("{v} {t}");
+}
+--- loft 0 --interpret <d>/narrow_vec.loft
+[30,10,20] 60
+--- loft 0 --emit-c <d>/narrow_vec.c <d>/narrow_vec.loft
+=== a_split_build_answers_as_one_unit_with_a_sidecar_and_no_parse
+--- loft 0 LOFT_NO_CACHE=1 --native-c <loft>/tests/scripts/1064-load-keys-text.loft
+--- loft 0 LOFT_C_UNITS=1 LOFT_NO_CACHE=1 --native-c <loft>/tests/scripts/1064-load-keys-text.loft
+--- loft 0 LOFT_NO_CACHE=1 --native-c <loft>/tests/scripts/a-json-value-formats-as-its-json-on-every-backend.loft
+--- loft 0 LOFT_C_UNITS=1 LOFT_NO_CACHE=1 --native-c <loft>/tests/scripts/a-json-value-formats-as-its-json-on-every-backend.loft
+--- loft 0 LOFT_NO_CACHE=1 --native-c <loft>/tests/docs/33-features.loft
+the feature catalogue is generated from the issue tracker
+--- loft 0 LOFT_C_UNITS=1 LOFT_NO_CACHE=1 --native-c <loft>/tests/docs/33-features.loft
+the feature catalogue is generated from the issue tracker
+=== a_split_build_compiles_only_the_units_a_change_reaches
+--- file lib/geo.loft
+pub struct P { pub a: integer, pub b: integer }
+pub fn mk(x: integer) -> P { P { a: x * 10, b: x + 7 } }
+pub fn label(x: integer) -> text { "geo{x}" }
+--- file main.loft
+use geo;
+fn show(p: geo::P) -> text { "{p.a} {p.b}" }
+fn main() {
+  p = geo::mk(3);
+  println("{show(p)} {geo::label(5)}");
+}
+--- loft 0 LOFT_C_UNITS=1 --native-c <d>/main.loft
+30 10 geo5
+--- file lib/geo.loft
+pub struct P { pub a: integer, pub b: integer }
+pub fn mk(x: integer) -> P { P { a: x * 10, b: x + 7 } }
+pub fn label(x: integer) -> text { "geo-{x}!" }
+--- loft 0 LOFT_C_UNITS=1 --native-c <d>/main.loft
+30 10 geo-5!
+--- file lib/geo.loft
+pub struct P { pub z: float, pub a: integer, pub b: integer }
+pub fn mk(x: integer) -> P { P { z: 1.5, a: x * 10, b: x + 7 } }
+pub fn label(x: integer) -> text { "geo-{x}!" }
+--- loft 0 LOFT_C_UNITS=1 --native-c <d>/main.loft
+30 10 geo-5!
+=== a_strict_store_c_build_names_the_free_that_killed_a_store_and_the_census_its_sites
+--- file sites.loft
+struct P { x: integer, name: text }
+fn main() {
+  p = P { x: 41, name: "a" };
+  println("{p.x} {p.name}");
+}
+--- loft 0 --emit-c <d>/sites.c <d>/sites.loft
+=== a_test_run_on_the_c_leaves_no_store_behind
+--- file leaves.loft
+struct K { k: integer, v: integer }
+struct Calls { n: integer }
+fn f(a: integer, b: hash<K[k]> = []) -> integer { a + len(b) }
+fn made() -> hash<K[k]> { h: hash<K[k]> = [K { k: 1, v: 2 }]; h }
+fn test() { assert(f(1) == 1, "default"); }
+// @EXPECT_FAIL: below zero
+fn failing() { c = Calls { n: 3 }; assert(c.n < 0, "below zero {c.n}"); }
+--- loft 0 --tests <d>/leaves.loft
+  ok    leaves.loft  (3 fns: made, test, failing)
+
+test result: ok. 3 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 --emit-c <d>/leaves.c <d>/leaves.loft
+=== a_text_call_result_is_read_from_its_work_buffer
+--- file br.loft
+fn built(s: text) -> text { s + "!" }
+fn keep(s: text) -> integer { t = built(s); len(t) }
+fn pass(s: text) -> integer { len(built(s)) }
+fn main() { println("{keep("ab")} {pass("abc")} {built("x")}"); }
+--- loft 0 --emit-c <d>/br.c <d>/br.loft
+--- has br.c n_keep__fr(
+n_built__wr(
+loft_text_move(cx, &v1_t, &
+--- has br.c n_pass__fr(
+n_built__wr(
+--- lacks br.c n_pass__fr(
+= n_built(
+--- loft 0 --native <d>/br.loft
+3 4 x!
+=== a_tuple_struct_is_named_from_its_members_not_its_first_use
+--- file alone.loft
+fn pair(n: integer) -> (integer, float) { (n * 2, n as float / 4.0) }
+fn main() {
+  (a, b) = pair(21);
+  println("{a} {b}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --native-emit <d>/alone.c <d>/alone.loft
+--- file after.loft
+fn other(x: float) -> (float, boolean) { (x / 2.0, x > 1.0) }
+fn pair(n: integer) -> (integer, float) { (n * 2, n as float / 4.0) }
+fn main() {
+  (c, d) = other(3.0);
+  (a, b) = pair(21);
+  println("{a} {b} {c} {d}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --native-emit <d>/after.c <d>/after.loft
+--- has alone.c
+loft_tup_ld
+--- has after.c
+loft_tup_ld
+loft_tup_db
+--- lacks alone.c
+loft_tup0
+loft_tup1
+loft_tup2
+loft_tup3
+loft_tup4
+loft_tup5
+loft_tup6
+loft_tup7
+loft_tup8
+loft_tup9
+--- lacks after.c
+loft_tup0
+loft_tup1
+loft_tup2
+loft_tup3
+loft_tup4
+loft_tup5
+loft_tup6
+loft_tup7
+loft_tup8
+loft_tup9
+=== a_typed_hash_lookup_compares_the_key_on_a_tag_collision
+--- file tk.loft
+
+struct W { word: text, count: integer }
+struct I { id: integer, v: integer }
+struct P { q: integer, r: integer, v: integer }
+struct Db { words: hash<W[word]>, ids: hash<I[id]>, pairs: hash<P[q, r]> }
+fn main() {
+  db = Db { words: [], ids: [], pairs: [] };
+  db.words += [W { word: "k0016413", count: 7 }];
+  db.ids += [I { id: 31541, v: 8 }];
+  db.pairs += [P { q: 612, r: 23, v: 9 }];
+  println("{db.words["k0016413"]?.count} {db.words["k0039727"] == null}");
+  println("{db.ids[31541]?.v} {db.ids[69084] == null}");
+  println("{db.pairs[612, 23]?.v} {db.pairs[48, 51] == null}");
+}
+--- loft 0 LOFT_HASH_SEED=12345 --interpret <d>/tk.loft
+7 true
+8 true
+9 true
+--- loft 0 --emit-c <d>/tk.c <d>/tk.loft
+=== a_u32_element_write_is_a_held_store_and_a_run_of_them_is_one_fill
+--- file u32.loft
+fn span(v: vector<u32>, lo: integer, hi: integer, c: integer) {
+n = len(v); cc: u32 = c & 4294967295;
+for x in lo..hi { t = x; if t < n { v[t] = cc; } }
+}
+fn ramp(v: vector<u32>, k: integer) { for i in 0..len(v) { v[i] = (i * k) & 4294967295; } }
+fn main() {
+v: vector<u32> = [0 as u32; 12]; span(v, 2, 30, 4294967295);
+w: vector<u32> = [0 as u32; 4]; ramp(w, 1500000000);
+println("{v[1]} {v[2]} {v[11]} {len(v)} {w}");
+}
+--- loft 0 --emit-c <d>/u32.c <d>/u32.loft
+--- has u32.c n_span__fr(
+loft_vh_fill_u32(
+--- has u32.c n_ramp__fr(
+loft_vh_put_u32(
+--- loft 0 --native <d>/u32.loft
+0 4294967295 4294967295 12 [0,1500000000,3000000000,205032704]
+=== a_unit_that_starts_no_thread_keeps_no_thread_locals
+--- file plain.loft
+fn main() {
+  s = 0;
+  for x in [1, 2, 3, 4] { s += 2 * x; }
+  println("{s}");
+}
+--- loft 0 --emit-c <d>/plain.c <d>/plain.loft
+--- loft 0 --native-c <d>/plain.loft
+20
+--- file plain-off.loft
+fn main() {
+  s = 0;
+  for x in [1, 2, 3, 4] { s += 2 * x; }
+  println("{s}");
+}
+--- loft 0 LOFT_NO_THREAD_FACT=1 --emit-c <d>/plain-off.c <d>/plain-off.loft
+--- loft 0 --native-c <d>/plain-off.loft
+20
+--- file par.loft
+fn dbl(x: integer) -> integer { 2 * x }
+fn main() {
+  v = [1, 2, 3, 4];
+  s = 0;
+  for x in v par(d = dbl(x), 2) { s += d; }
+  println("{s}");
+}
+--- loft 0 --emit-c <d>/par.c <d>/par.loft
+--- loft 0 --native-c <d>/par.loft
+20
+--- has plain.c
+#define LOFT_NO_THREADS 1
+--- lacks plain-off.c
+#define LOFT_NO_THREADS 1
+--- lacks par.c
+#define LOFT_NO_THREADS 1
+=== a_unit_with_loft_lines_is_the_plain_unit_plus_its_line_markers
+--- file lines.loft
+fn twice(t: text) -> text {
+  "{t}{t}"
+}
+fn main() {
+  v = [for i in 0..3 { twice("{i}") }];
+  for s in v {
+    println(s);
+  }
+}
+--- loft 0 --emit-c <d>/plain.c <d>/lines.loft
+--- loft 0 --emit-c <d>/marked.c --emit-c-lines <d>/lines.loft
+--- loft 2 --emit-c-lines <d>/lines.loft
+loft: --emit-c-lines marks the unit --emit-c writes; give --emit-c <out.c> too
+--- has marked.c
+lines.loft
+#line 2 
+--- lacks plain.c
+#line 2 
+#line 3 
+=== a_width32_loop_is_written_in_int32
+--- file width32_loop.loft
+#width 32
+fn sum_to(n: integer) -> integer {
+  t = 0;
+  for i in 0..n { t += i; }
+  t
+}
+fn main() {
+  println("{sum_to(4)} {sum_to(70000)}");
+}
+--- loft 0 --interpret <d>/width32_loop.loft
+6 null
+--- loft 0 --emit-c <d>/width32_loop.c <d>/width32_loop.loft
+=== an_early_exit_that_builds_a_text_is_a_cold_helper
+--- file cold.loft
+struct S { pos: integer, fault: text }
+fn has(s: S, n: integer) -> boolean {
+if s.pos < 0 || s.pos + n > 10 {
+if s.fault == "" { s.fault = "position {s.pos} past 10"; }
+return false;
+}
+true
+}
+fn main() { s = S { pos: 4, fault: "" }; a = has(s, 2); s.pos = 9;
+println("{a} {has(s, 3)} {s.fault}"); }
+--- loft 0 --emit-c <d>/cold.c <d>/cold.loft
+--- has cold.c n_has__fr(
+n_has__cold0(
+--- lacks cold.c n_has__fr(
+loft_wpark_take
+--- has cold.c
+static LOFT_NOINLINE LOFT_COLD void n_has__cold0(
+--- loft 0 --native <d>/cold.loft
+true false position 9 past 10
+=== an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path
+--- file cold.loft
+fn isum(v: vector<integer>) -> integer { s = 0; for i in 0..4 { s += v[i] ?? 0; } s }
+fn fsum(v: vector<float>) -> float { s = 0.0; for i in 0..2 { s += v[i] ?? 0.0; } s }
+fn fpick(v: vector<float>) -> float { s = 0.0; for i in 0..2 { x = v[i] ?? 0.0; if x > 1.0 { s += x; } } s }
+fn main() { println("{isum([10, 20, 30])} {fsum([1.5])} {fpick([1.5])}"); }
+--- loft 0 --emit-c <d>/cold.c <d>/cold.loft
+--- lacks cold.c n_isum__fr(
+LOFT_COLD_PATH
+--- has cold.c n_fsum__fr(
+loft_nn_or_float(
+--- lacks cold.c n_fsum__fr(
+LOFT_COLD_PATH
+--- has cold.c n_fpick__fr(
+LOFT_COLD_PATH
+--- loft 0 --native <d>/cold.loft
+60 1.5 1.5
+=== every_function_beside_a_main_has_its_own_verdict_on_the_c
+--- file beside.loft
+fn wrong() { assert(1 == 2, "must fail"); }
+fn right() { assert(1 == 1, "fine"); }
+fn main() { println("main"); }
+--- loft 1 --tests <d>/beside.loft
+main
+  FAIL  beside.loft::wrong  —  assertion failed: must fail
+  FAIL  beside.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file args.loft
+// @ARGS: one two
+fn takes(v: vector<text>) { assert(len(v) == 2, "the file's arguments"); }
+fn main(v: vector<text>) { assert(v[1] == "two", "main's arguments"); }
+--- loft 0 --tests <d>/args.loft
+  ok    args.loft  (2 fns: takes, main)
+
+test result: ok. 2 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file par.loft
+fn twice(a: integer) -> integer { a * 2 }
+fn main() { t = 0; for a in [1, 2, 3] par(b = twice(a), 2) { t += b; } assert(t == 12, "the sum"); }
+--- loft 0 --tests <d>/par.loft
+  ok    par.loft  (1 fn: main)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 1 --tests --native <d>/beside.loft
+main
+  FAIL  beside.loft::wrong  —  assertion failed: must fail
+  FAIL  beside.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+error: assertion failed: must fail
+FAIL wrong
+--- loft 0 --tests --native <d>/args.loft
+  ok    args.loft  (2 fns: takes, main)
+
+test result: ok. 2 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- loft 0 --tests --native <d>/par.loft
+  ok    par.loft  (1 fn: main)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+=== files_written_as_c_answer_the_hand_computed_values
+--- file posix/files.loft
+
+struct P { x: integer, y: i32 }
+fn main() {
+  f = file("c_emit_files.bin");
+  f#format = LittleEndian;
+  f += P { x: 5, y: -6 };
+  f += (513 as u16);
+  f += "hi";
+  g = file("c_emit_files.bin");
+  g#format = LittleEndian;
+  q = g#read as P;
+  u = g#read as u16;
+  t = g#read(2) as text;
+  println("{q.x} {q.y} {u} {t} {g.size}");
+  h = file("c_emit_files.txt");
+  h.write("a\nb\n");
+  println("{file(\"c_emit_files.txt\").lines()}");
+  delete("c_emit_files.bin");
+  delete("c_emit_files.txt");
+  println("{exists(\"c_emit_files.bin\")}");
+}
+--- loft 0 --interpret <d>/posix/files.loft
+5 -6 513 hi 16
+["a","b"]
+false
+warning[dropped-result]: the result of `write` is dropped: nothing reads it
+  --> posix/files.loft:16:3
+   |
+16 |   h.write("a\nb\n");
+   |   ^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> posix/files.loft:18:3
+   |
+18 |   delete("c_emit_files.bin");
+   |   ^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> posix/files.loft:19:3
+   |
+19 |   delete("c_emit_files.txt");
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 --emit-c <d>/posix/files.c <d>/posix/files.loft
+warning[dropped-result]: the result of `write` is dropped: nothing reads it
+  --> posix/files.loft:16:3
+   |
+16 |   h.write("a\nb\n");
+   |   ^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> posix/files.loft:18:3
+   |
+18 |   delete("c_emit_files.bin");
+   |   ^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> posix/files.loft:19:3
+   |
+19 |   delete("c_emit_files.txt");
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- file iso/files.loft
+
+struct P { x: integer, y: i32 }
+fn main() {
+  f = file("c_emit_files.bin");
+  f#format = LittleEndian;
+  f += P { x: 5, y: -6 };
+  f += (513 as u16);
+  f += "hi";
+  g = file("c_emit_files.bin");
+  g#format = LittleEndian;
+  q = g#read as P;
+  u = g#read as u16;
+  t = g#read(2) as text;
+  println("{q.x} {q.y} {u} {t} {g.size}");
+  h = file("c_emit_files.txt");
+  h.write("a\nb\n");
+  println("{file(\"c_emit_files.txt\").lines()}");
+  delete("c_emit_files.bin");
+  delete("c_emit_files.txt");
+  println("{exists(\"c_emit_files.bin\")}");
+}
+--- loft 0 --emit-c <d>/iso/files.c <d>/iso/files.loft
+warning[dropped-result]: the result of `write` is dropped: nothing reads it
+  --> iso/files.loft:16:3
+   |
+16 |   h.write("a\nb\n");
+   |   ^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> iso/files.loft:18:3
+   |
+18 |   delete("c_emit_files.bin");
+   |   ^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> iso/files.loft:19:3
+   |
+19 |   delete("c_emit_files.txt");
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+=== float_text_rounds_ties_to_even_on_every_path
+--- file float.loft
+
+fn main() {
+  s: single = 1549.40625f;
+  println("{s} {-s}");
+  println("{0.125:.2} {2.5:.0} {3.5:.0} {2.675:.2} {-0.0004:.2} {-0.0:.1}");
+  x = 1.0;
+  for i in 0..89 { x = x * 2.0; }
+  println("{x}");
+  println("{("2.5" as float?) ?? 0.0} {(".5" as float?) ?? 0.0} {("5." as float?) ?? 0.0} {("1e23" as float?) ?? 0.0} {("x" as float?) ?? -1.0}");
+}
+--- loft 0 --interpret <d>/float.loft
+1549.4062 -1549.4062
+0.12 2 4 2.67 -0.00 -0.0
+618970019642690200000000000
+2.5 0.5 5 100000000000000000000000 -1
+warning[never-read]: Variable i is never read
+  --> float.loft:7:19
+  |
+7 |   for i in 0..89 { x = x * 2.0; }
+  |                   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 --emit-c <d>/float.c <d>/float.loft
+warning[never-read]: Variable i is never read
+  --> float.loft:7:19
+  |
+7 |   for i in 0..89 { x = x * 2.0; }
+  |                   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== generators_written_as_c_answer_the_hand_computed_values
+--- file generators.loft
+
+fn words(prefix: text, n: integer) -> iterator<text> {
+  for i in 0..n {
+    if i == 3 { break; }
+    yield "{prefix}-{i}";
+  }
+}
+fn grid(w: integer, h: integer) -> iterator<integer> {
+  for y in 0..h { for x in 0..w { if x == y { continue; } yield y * 10 + x; } }
+}
+fn main() {
+  t = "";
+  for w in words("ab", 9) { t += w + ","; }
+  println(t);
+  s = 0;
+  for v in grid(3, 3) { s += v; }
+  println("{s}");
+  it = words("x", 5);
+  a = it#next;
+  b = it#next;
+  println("{a} {b}");
+}
+--- loft 0 --interpret <d>/generators.loft
+ab-0,ab-1,ab-2,
+66
+x-0 x-1
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> generators.loft:13:3
+   |
+13 |   for w in words("ab", 9) { t += w + ","; }
+   |   ^
+
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> generators.loft:16:3
+   |
+16 |   for v in grid(3, 3) { s += v; }
+   |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 --emit-c <d>/generators.c <d>/generators.loft
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> generators.loft:13:3
+   |
+13 |   for w in words("ab", 9) { t += w + ","; }
+   |   ^
+
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> generators.loft:16:3
+   |
+16 |   for v in grid(3, 3) { s += v; }
+   |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== in_binary_natives_run_on_the_c_as_on_the_interpreter
+--- file p.loft
+use process::*;
+fn main() {
+  both: Command = "sh -c 'echo out; echo err >&2; exit 3'";
+  b = both.run();
+  println("run {b.ok} {b.code} [{b.stdout.trim()}] [{b.stderr.trim()}]");
+  killed: Command = "sh -c 'kill -TERM $$'";
+  println("signal {killed.run().code}");
+  missing: Command = "no-such-program-for-loft";
+  m = missing.run();
+  println("missing {m.code} {m.stderr.starts_with(\"no-such-program-for-loft: \")}");
+  slow: Command = "sleep 5";
+  t = slow.run("", 100);
+  println("timeout {t.code} {t.timed_out}");
+  three: Command = "sh -c 'echo a; echo b >&2; echo c'";
+  n = 0;
+  for l in three.lines() { n += 1; println("line {n} {l}"); }
+}
+--- loft 0 --native-c --lib <loft>/lib <d>/p.loft
+run false 3 [out] [err]
+signal 143
+missing -1 true
+timeout -2 true
+line 1 a
+line 2 c
+warning[loop-without-end]: this `for` over the program's own iterator has no end of its own and does not say what ends it
+  --> p.loft:16:3
+   |
+16 |   for l in three.lines() { n += 1; println("line {n} {l}"); }
+   |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 --interpret --lib <loft>/lib <d>/p.loft
+run false 3 [out] [err]
+signal 143
+missing -1 true
+timeout -2 true
+line 1 a
+line 2 c
+warning[loop-without-end]: this `for` over the program's own iterator has no end of its own and does not say what ends it
+  --> p.loft:16:3
+   |
+16 |   for l in three.lines() { n += 1; println("line {n} {l}"); }
+   |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file h.loft
+use engine_host;
+fn main() { println("{engine_host::rebuild_status()}"); }
+--- loft 0 --native-c --lib <loft>/lib <d>/h.loft
+0
+--- loft 0 --interpret --lib <loft>/lib <d>/h.loft
+0
+=== keyed_collections_written_as_c_answer_the_hand_computed_values
+--- file keyed.loft
+
+struct P { k: integer, v: text }
+struct F { k: integer, t: text }
+struct G { es: vector<F>, byk: hash<F[k]> }
+fn main() {
+  h: hash<P[v]> = [P { k: 1, v: "b" }, P { k: 2, v: "a" }, P { k: 3, v: "b" }];
+  t = "";
+  for p in h { t += "{p.v}{p.k},"; }
+  println("{len(h)} {t}");
+  s: sorted<P[-k]> = [P { k: 1, v: "x" }, P { k: 5, v: "y" }, P { k: 3, v: "z" }];
+  u = "";
+  for p in s[4..=1] { u += "{p.k},"; }
+  println(u);
+  ix: index<P[k]> = [P { k: 10, v: "p" }, P { k: 20, v: "q" }, P { k: 30, v: "r" }];
+  w = "";
+  for p in rev(ix[15..]) { w += "{p.v},"; }
+  println("{w} {ix[20].v}");
+  g = G {};
+  g.es += [F { k: 1, t: "a" }, F { k: 2, t: "b" }, F { k: 1, t: "c" }];
+  println("{len(g.es)} {len(g.byk)} {g.byk[1].t}");
+}
+--- loft 0 --interpret <d>/keyed.loft
+2 a2,b3,
+3,1,
+r,q, q
+3 2 c
+--- loft 0 --emit-c <d>/keyed.c <d>/keyed.loft
+=== native_c_builds_caches_and_runs_the_program_under_the_run_bounds
+--- file drive.loft
+fn main() {
+  s = 0;
+  for i in 1..=10 { s += i * i; }
+  a = arguments();
+  println("sum {s} args {len(a)} {a[0]}{a[1]}");
+  exit(len(a) + 4);
+}
+--- loft 6 --native-c <d>/drive.loft x y
+sum 385 args 2 xy
+--- loft 6 --native-c <d>/drive.loft x y
+sum 385 args 2 xy
+--- file grow.loft
+fn main() {
+  v: vector<integer> = [];
+  for i in 0..1048576 { v += [i]; }
+  println("{len(v)}");
+}
+--- loft 101 LOFT_MEMORY_LIMIT=1M --native-c <d>/grow.loft
+loft: store memory limit reached — 800 B in use, limit 1.0 MiB
+
+  the growth that crossed it
+    a store of type `main_vector<integer>` (kt=%%) growing 800 B → 8.0 MiB
+
+  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
+--- loft 0 --native-c <d>/grow.loft
+1048576
+--- file spin.loft
+fn main() {
+  x = 1;
+  n = 0;
+  while x != -1 { x = (x * 1103515245 + 12345) % 2147483648; n += 1; }
+  println("{n}");
+}
+--- loft 0 --check --native-c <d>/spin.loft
+ok
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> spin.loft:4:3
+  |
+4 |   while x != -1 { x = (x * 1103515245 + 12345) % 2147483648; n += 1; }
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 124 LOFT_TIMEOUT=1 --native-c <d>/spin.loft
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> spin.loft:4:3
+  |
+4 |   while x != -1 { x = (x * 1103515245 + 12345) % 2147483648; n += 1; }
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+[timeout] deadline reached after 1s (graceful)
+=== native_c_html_page_runs_its_program
+--- file page.loft
+struct P { k: integer, v: text }
+fn main() {
+  s = 0;
+  for i in 1..=10 { s += i * i; }
+  t = "";
+  for i in 0..4 { t += "{i}-"; }
+  h: hash<P[k]> = [P { k: 7, v: "seven" }];
+  println("{s} {t} {h[7].v}");
+  exit(3);
+}
+--- loft 0 --native-c --html <d>/page.html <d>/page.loft
+wrote page.html (%% KB, WASM %% KB · full engine shell)
+=== native_c_runs_a_files_tests_one_process_each
+--- file t.loft
+fn sq(x: integer) -> integer { x * x }
+fn fills() { v: vector<integer> = [1, 2, 3]; assert(len(v) == 3, "three"); }
+fn sq_bad() { assert(sq(3) == 10, "ten"); }
+fn counts() { w: vector<integer> = []; assert(len(w) == 0, "empty"); }
+--- loft 1 LOFT_LEAK_CHECK=1 --tests --native-c <d>/t.loft
+  FAIL  t.loft::sq_bad  —  assertion failed: ten
+  FAIL  t.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+error: assertion failed: ten
+FAIL sq_bad
+--- loft 1 LOFT_LEAK_CHECK=1 --tests --interpret <d>/t.loft
+  FAIL  t.loft::sq_bad  —  assertion failed: ten
+  FAIL  t.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== par_loops_written_as_c_answer_the_hand_computed_values
+--- file par.loft
+
+struct It { name: text, n: integer }
+fn sq(x: integer) -> integer { x * x }
+fn label(it: const It) -> text { "{it.name}{it.n}" }
+fn scaled(x: integer, k: integer) -> integer { x * k }
+fn main() {
+  v = [1, 2, 3, 4];
+  s = 0;
+  for x in v par(r = sq(x), 2) { s += r; }
+  items = [It { name: "a", n: 1 }, It { name: "b", n: 2 }];
+  t = "";
+  for it in items par(l = label(it), 2) { t += l + ","; }
+  k = 10;
+  u = 0;
+  for x in v par(m = scaled(x, k), 3) { u += m; }
+  println("{s} {t} {u}");
+}
+--- loft 0 --interpret <d>/par.loft
+30 a1,b2, 100
+--- loft 0 --emit-c <d>/par.c <d>/par.loft
+=== par_returns_records_from_threads_in_the_c
+--- file p.loft
+struct P { a: integer, b: integer }
+struct Q { name: text, xs: vector<integer>, k: integer }
+enum Shape { Dot { at: integer }, Bar { lo: integer, hi: integer } }
+struct It { n: integer }
+fn pair(x: integer) -> P { P { a: x, b: x * 2 } }
+fn owned(x: integer) -> Q { Q { name: "q{x}", xs: [x, x + 1, x + 2], k: x * 3 } }
+fn shape(x: integer) -> Shape { if x % 2 == 0 { Dot { at: x } } else { Bar { lo: x, hi: x + 10 } } }
+fn same(it: const It) -> It { it }
+fn main() {
+  v: vector<integer> = [];
+  for i in 0..1000 { v += [i]; }
+  // 1. scalars only: sum of a + b = 3 * sum(0..1000) = 3 * 499500 = 1498500
+  s1 = 0;
+  for x in v par(r = pair(x), 4) { s1 += r.a + r.b; }
+  // 2. owned text and vector: names q0..q999 are 10*2 + 90*3 + 900*4 = 3890 characters;
+  //    each xs sums to 3x + 3 -> 3 * 499500 + 3000 = 1501500; k sums to 1498500.
+  c2 = 0; x2 = 0; k2 = 0;
+  for x in v par(q = owned(x), 4) { c2 += len(q.name); for e in q.xs { x2 += e; } k2 += q.k; }
+  // 3. a struct-enum: even x a Dot at x (sum 249500), odd a Bar of width 10 (500 * 10)
+  d3 = 0; w3 = 0;
+  for x in v par(sh = shape(x), 4) {
+    match sh { Dot { at } => { d3 += at; }, Bar { lo, hi } => { w3 += hi - lo; } }
+  }
+  // 4. a pass-through of the input element: sum of n = 499500
+  items: vector<It> = [];
+  for i in 0..1000 { items += [It { n: i }]; }
+  s4 = 0;
+  for it in items par(r = same(it), 4) { s4 += r.n; }
+  // 5. one thread
+  s5 = 0;
+  for x in v par(r = pair(x), 1) { s5 += r.a + r.b; }
+  println("{s1} {c2} {x2} {k2} {d3} {w3} {s4} {s5}");
+}
+--- loft 0 --interpret <d>/p.loft
+1498500 3890 1501500 1498500 249500 5000 499500 1498500
+--- loft 0 LOFT_TRACE_PAR_WORKERS=1 --native-c <d>/p.loft
+1498500 3890 1501500 1498500 249500 5000 499500 1498500
+loft: LOFT_TRACE_PAR_WORKERS c n_rows=1000 threads=4 distinct_workers=4
+loft: LOFT_TRACE_PAR_WORKERS c n_rows=1000 threads=4 distinct_workers=4
+loft: LOFT_TRACE_PAR_WORKERS c n_rows=1000 threads=4 distinct_workers=4
+loft: LOFT_TRACE_PAR_WORKERS c n_rows=1000 threads=4 distinct_workers=4
+loft: LOFT_TRACE_PAR_WORKERS c n_rows=1000 threads=1 distinct_workers=1
+=== par_runs_on_threads_in_the_c_and_answers_as_in_order
+--- file p.loft
+
+struct It { name: text, n: integer }
+fn sq(x: integer) -> integer { x * x }
+fn label(it: const It) -> text { "{it.name}{it.n}" }
+fn scaled(x: integer, k: integer) -> integer { x * k }
+fn main() {
+  v: vector<integer> = [];
+  for i in 0..10000 { v += [i]; }
+  s = 0;
+  for x in v par(r = sq(x), 4) { s += r; }
+  k = 3;
+  u = 0;
+  for x in v par(m = scaled(x, k), 4) { u += m; }
+  items: vector<It> = [];
+  for i in 0..100 { items += [It { name: "n", n: i }]; }
+  t = 0;
+  for it in items par(l = label(it), 4) { t += len(l); }
+  one = 0;
+  for x in v par(r = sq(x), 1) { one += r; }
+  println("{s} {u} {t} {one}");
+}
+--- loft 0 --interpret <d>/p.loft
+333283335000 149985000 290 333283335000
+--- loft 0 LOFT_TRACE_PAR_WORKERS=1 --native-c <d>/p.loft
+333283335000 149985000 290 333283335000
+loft: LOFT_TRACE_PAR_WORKERS c n_rows=10000 threads=4 distinct_workers=4
+loft: LOFT_TRACE_PAR_WORKERS c n_rows=10000 threads=4 distinct_workers=4
+loft: LOFT_TRACE_PAR_WORKERS c n_rows=100 threads=4 distinct_workers=4
+loft: LOFT_TRACE_PAR_WORKERS c n_rows=10000 threads=1 distinct_workers=1
+=== stack_arguments_of_every_width_arrive_on_both_backends
+--- file wide.loft
+use lcshim::*;
+fn main() {
+println("{shim_wide(1, 2, 3, 4, 5, 6, 7, 8, -9, 10, 11000000000, -12, 13, 14)}");
+}
+--- loft 0 --interpret --lib <loft>/tests/fixtures/c_abi/pkg <d>/wide.loft
+121000000444
+--- loft 0 --native-c --lib <loft>/tests/fixtures/c_abi/pkg <d>/wide.loft
+121000000444
+=== the_c_case_mapping_crosses_ascii_and_the_table_as_rust_does
+--- file case.loft
+fn main() {
+println("{\"HeLLo ΣΑΣ wOrLd\".to_lowercase()}");
+println("{\"àbç straße\".to_uppercase()}");
+println("[{\"\".to_lowercase()}]");
+}
+--- loft 0 --emit-c <d>/case.c <d>/case.loft
+--- loft 0 --native <d>/case.loft
+hello σας world
+ÀBÇ STRASSE
+[]
+--- loft 0 --native <d>/case.loft
+hello σας world
+ÀBÇ STRASSE
+[]
+=== the_c_debug_build_names_loft_lines_in_its_line_table
+--- file total.loft
+fn total(xs: vector<integer>) -> integer {
+  s = 0;
+  for x in xs { s += x; }
+  s
+}
+fn main() {
+  println("{total([1, 2, 3, 4])}");
+}
+--- loft 0 --emit-c <d>/plain.c <d>/total.loft
+--- loft 0 LOFT_KEEP_NATIVE_C=1 LOFT_NATIVE_BACKEND=c --native-debug <d>/total.loft
+10
+loft: C source preserved at %%
+=== the_c_logs_what_the_interpreter_logs
+--- file loginterpret/log.conf
+[log]
+file = out.log
+level = info
+production = true
+
+[rate_limit]
+per_site = 2
+--- file loginterpret/p.loft
+fn main() {
+  for i in 0..4 { log_info("tick {i}"); }
+  log_warn("warned");
+  assert(1 == 2, "one is two");
+  panic("gone");
+  println("after");
+}
+--- loft 1 --interpret <d>/loginterpret/p.loft
+after
+--- file lognative-c/log.conf
+[log]
+file = out.log
+level = info
+production = true
+
+[rate_limit]
+per_site = 2
+--- file lognative-c/p.loft
+fn main() {
+  for i in 0..4 { log_info("tick {i}"); }
+  log_warn("warned");
+  assert(1 == 2, "one is two");
+  panic("gone");
+  println("after");
+}
+--- loft 1 --native-c <d>/lognative-c/p.loft
+after
+=== the_clocks_read_milliseconds_on_the_c_and_the_interpreter
+--- file clocks.loft
+fn main() {
+  a = now();
+  b = a;
+  while b == a { b = now(); }
+  t = ticks();
+  u = t;
+  while u == t { u = ticks(); }
+  println("now step {b - a < 50} ticks step {u - t < 50000}");
+}
+--- loft 0 --native-c <d>/clocks.loft
+now step true ticks step true
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> clocks.loft:4:3
+  |
+4 |   while b == a { b = now(); }
+  |   ^
+
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> clocks.loft:7:3
+  |
+7 |   while u == t { u = ticks(); }
+  |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 --interpret <d>/clocks.loft
+now step true ticks step true
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> clocks.loft:4:3
+  |
+4 |   while b == a { b = now(); }
+  |   ^
+
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> clocks.loft:7:3
+  |
+7 |   while u == t { u = ticks(); }
+  |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== the_native_live_tier_inlines_a_lambda_literal_into_its_function
+--- file lam.loft
+fn main() {
+v: vector<integer> = [1, 2, 3, 4];
+w = v.map(|x| { x * 2 });
+f = v.filter(|x| { x % 2 == 0 });
+println("{w} {f}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --native-emit <d>/lam.c <d>/lam.loft
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_INLINE_OPEN_LAMBDA=1 --native-c --native-emit <d>/lam_off.c <d>/lam.loft
+--- lacks lam.c n_main__fr(
+n___lambda_main_
+--- has lam_off.c n_main__fr(
+n___lambda_main_
+=== the_sum_kernel_sums_in_blocks_with_integer_rules
+--- file sum.loft
+
+fn main() {
+  v: vector<integer> = [];
+  for i in 0..3000 { v += [i]; }
+  println("a {sum(v)}");
+  w: vector<integer> = [];
+  for i in 0..3000 { if i == 1500 { w += [2199023255552]; } else { w += [i]; } }
+  println("b {sum(w)}");
+  n: integer = null;
+  x: vector<integer> = [1, 2];
+  x += [n];
+  x += [4];
+  println("c {sum(x)}");
+  o: vector<integer> = [9223372036854775807, 1];
+  println("d {sum(o)}");
+  println("e {sum([1, 2, 3], 9223372036854775800)}");
+  m: vector<integer> = [];
+  for i in 0..2050 { m += [0 - i * 1000000]; }
+  println("f {sum(m)}");
+}
+--- loft 0 --interpret <d>/sum.loft
+a 4498500
+b 2199027752552
+c null
+d null
+e 9223372036854775806
+f -2100225000000
+warning: `null` is stored into the local `n` of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit
+  --> sum.loft:9:16
+  |
+9 |   n: integer = null;
+  |                ^
+--- loft 0 --emit-c <d>/sum.c <d>/sum.loft
+warning: `null` is stored into the local `n` of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit
+  --> sum.loft:9:16
+  |
+9 |   n: integer = null;
+  |                ^
+=== the_text_walks_answer_as_the_interpreter_does
+--- file walks.loft
+
+fn pieces(t: text, label: text) {
+  out = "";
+  n = 0;
+  for p in t.split(',') { out += "[{p}]"; n += 1; }
+  println("{label}: {n} {out}");
+}
+fn multi(t: text) {
+  a = ""; for p in t.split('é') { a += "<{p}>"; }
+  b = ""; for p in t.split('€') { b += "<{p}>"; }
+  c = ""; for p in t.split('😀') { c += "<{p}>"; }
+  println("{a} {b} {c}");
+}
+fn walk(t: text) -> text {
+  r = "";
+  for c in t { if c >= 'a' && c <= 'z' { r += "{c}"; } else { r += "_"; } }
+  r
+}
+fn main() {
+  pieces("", "empty");
+  pieces("a", "one");
+  pieces("a,", "trailing");
+  pieces(",a", "leading");
+  pieces("a,,b", "double");
+  pieces(",,,", "only");
+  n: text = null;
+  pieces(n, "null");
+  multi("xéy€z😀w");
+  multi("é€😀");
+  s = "p,q,r";
+  got = "";
+  for p in s.split(',') { s += ",x"; got += p; }
+  println("written: {got} {s}");
+  nest = "";
+  for row in "a b,c d".split(',') { for w in row.split(' ') { nest += "({w})"; } }
+  println("nested: {nest}");
+  firsts = "";
+  for p in "1,2,3,4".split(',') { if p == "3" { break; } firsts += p; }
+  println("break: {firsts}");
+  println("walk: {walk("héllo wörld ABC xyz")}");
+  words: vector<text> = ["alpha", "βeta", "", "gamma"];
+  total = 0;
+  for w in words { total += len(w) * 10 + size(w); }
+  words += ["late"];
+  println("borrow: {total} {len(words)} {words.join("|")}");
+}
+--- loft 0 --interpret <d>/walks.loft
+empty: 0 
+one: 1 [a]
+trailing: 2 [a][]
+leading: 2 [][a]
+double: 3 [a][][b]
+only: 4 [][][][]
+null: 0 
+<x><y€z😀w> <xéy><z😀w> <xéy€z><w>
+<><€😀> <é><😀> <é€><>
+written: pqr p,q,r,x,x,x
+nested: (a)(b)(c)(d)
+break: 12
+walk: h_llo_w_rld_____xyz
+borrow: 155 5 alpha|βeta||gamma|late
+warning: `null` is stored into the local `n` of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit
+  --> walks.loft:26:13
+   |
+26 |   n: text = null;
+   |             ^
+--- loft 0 --emit-c <d>/walks.c <d>/walks.loft
+warning: `null` is stored into the local `n` of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit
+  --> walks.loft:26:13
+   |
+26 |   n: text = null;
+   |             ^
+=== the_written_c_compiles_without_a_lint_warning
+--- file upgrade.loft
+struct T { k: integer, n: text, m: integer = len($.n) }
+struct W { a: integer, items: vector<T>, h: hash<T[k]> }
+fn main() {
+  w = W {};
+  if !store_load(w, "a.store") { println("not loaded"); return; }
+  println("{len(w.items)} {store_persist_copy(w, \"b.store\")}");
+}
+--- loft 0 LOFT_C_LINT=strict --no-warnings --check --native-c --lib <loft>/lib <d>/upgrade.loft
+ok
+--- file swap.loft
+use engine_host;
+struct W { n: integer }
+fn main() {
+  w = W { n: 0 };
+  r = engine_host::swap_world(w);
+  println("{r} {engine_host::rebuild_status()} {engine_host::rebuild_artifact()} {engine_host::swap_retired()}");
+  if r { println("{engine_host::rebuild_start()} {engine_host::swap_start(\"x\")}"); }
+}
+--- loft 0 LOFT_C_LINT=strict --no-warnings --check --native-c --lib <loft>/lib <d>/swap.loft
+ok
+--- file par.loft
+fn sq(x: integer) -> integer { x * x }
+fn main() {
+  v = [1, 2, 3, 4, 5];
+  s = 0;
+  for x in v par(r = sq(x), 2) { s += r; }
+  w = v[1..-1];
+  println("{s} {len(w)} {v[-2..]}");
+}
+--- loft 0 LOFT_C_LINT=strict --no-warnings --check --native-c --lib <loft>/lib <d>/par.loft
+ok

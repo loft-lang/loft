@@ -3067,7 +3067,7 @@ fn c_kernel_text(out: vector<u8>, cap: integer, which: integer) -> integer;
 #c "loft_crt_kernel_text" "int64_t(char*, int64_t, int64_t)"
 
 // A kernel routine's text answer (`which`: 0 the event payload, 1 the sync payload, 2 and 3 the
-// client's, 4 the default host), read through the kept buffer `buf`; null for the null text.
+// client's, 4 the default host, 5 the program a rebuild left), read through the kept buffer `buf`; null for the null text.
 pub fn kernel_text(buf: vector<u8>, which: integer) -> text? {
   n = c_kernel_text(buf, len(buf), which);
   if n < 0 {
@@ -3112,6 +3112,33 @@ pub fn live_send(cid: integer, t: text) { c_live_send(cid, t, t.size()); }
 
 fn c_kernel_fetch(m: text, ml: integer, u: text, ul: integer, b: text, bl: integer, h: text, hl: integer) -> integer;
 #c "loft_crt_kernel_fetch" "int64_t(const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
+
+fn c_swap_world(s: integer, r: integer, p: integer, sc: integer) -> integer;
+#c "loft_crt_swap_world" "int64_t(int64_t, int64_t, int64_t, int64_t)"
+
+// `swap_world(w)` with sidecar `sc` (-1: none): whether the world of the build before was restored.
+pub fn swap_world(s: integer, r: integer, p: integer, sc: integer) -> boolean {
+  c_swap_world(s, r, p, sc) != 0
+}
+
+// The type of the world that goes over at the next step, its place in `out`; -1 when none was asked for.
+fn c_swap_asked(out: vector<integer>) -> integer;
+#c "loft_crt_swap_asked" "int64_t(int64_t*, int64_t)"
+pub fn swap_asked(out: vector<integer>) -> integer { c_swap_asked(out) }
+
+fn c_swap_text(s: text, n: integer);
+#c "loft_crt_swap_text" "void(const char*, int64_t)"
+
+// That world as JSON, for one that goes over so.
+pub fn swap_text(json: text) { c_swap_text(json, json.size()); }
+
+fn c_git_query(kind: integer, stk: integer, a: integer, b: integer, n: integer, dir: integer, os: integer, or_: integer, op: integer) -> integer;
+#c "loft_crt_git_query" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+// `git_query(kind, a, b, n, dir, out)`, the texts at their slots in the stack.
+pub fn git_query(kind: integer, stk: integer, a: integer, b: integer, n: integer, dir: integer, os: integer, or_: integer, op: integer) -> integer {
+  c_git_query(kind, stk, a, b, n, dir, os, or_, op)
+}
 
 // `http_fetch(method, url, body, headers)`: the request's id.
 pub fn kernel_fetch(m: text, u: text, b: text, h: text) -> integer {

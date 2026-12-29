@@ -10,6 +10,8 @@
 //   `--- dir <path>`    a folder with nothing in it.
 //   `--- gone <path>`   that file is not there any more.
 //   `--- holds <path>`  the calls before it left that file with the lines below it.
+//   `--- has <path> [<function>]`, `--- lacks <path> [<function>]`  each line below it stands somewhere in that file,
+//                       or in none of its lines; of a file of C in the body of that function alone.
 //   `--- loft <code> [@<path>] [NAME=value…] <word…>`  the call, with its exit code; below it all it writes, first what
 //                       goes to its output and then the rest.  `--- root <code> …` calls it from the root of
 //                       the repository, and `@<path>` in that folder of the case.  The call after it finds what this one left.
@@ -28,7 +30,7 @@ struct Step { what: text, path: text, code: integer, words: vector<text>, body: 
 struct Case { name: text, steps: vector<Step> }
 
 fn step_of(line: text) -> Step? {
-  for what in ["file", "file-", "dir", "gone", "holds", "loft", "root"] {
+  for what in ["file", "file-", "dir", "gone", "holds", "has", "lacks", "loft", "root"] {
     if line.starts_with("--- {what} ") {
       rest = line[5 + size(what)..];
       if what != "loft" && what != "root" { return Step { what: what, path: rest, code: 0, words: [], body: "", also: "" }; }
@@ -100,6 +102,29 @@ fn holds_text(got: text, want: text) -> boolean {
   if len(a) != len(b) { return false; }
   for line in a { if !line_holds(line, b[line#index]!) { return false; } }
   true
+}
+
+// The body of the C function whose name begins as `name`: from its opening line to the `}}` that begins a line.
+fn c_body(c: text, name: text) -> text? {
+  body = "";
+  open = false;
+  for l in c.split('\n') {
+    if !open && !l.starts_with(" ") && l.contains(name) && l.trim_end().ends_with("{{") { open = true; }
+    if open { body += "{l}\n"; }
+    if open && l == "}}" { return body; }
+  }
+  null
+}
+
+// What the step `has` or `lacks` finds wrong with the file under `d`, "" for nothing.
+fn misses(s: Step, d: text) -> text {
+  named = s.path.split(' ');
+  whole = file("{d}/{named[0]!}").content() ?? return "it is not there";
+  within = if len(named) > 1 { c_body(whole, named[1]!) ?? return "it has no function {named[1]!}" } else { whole };
+  for l in s.body.split('\n') {
+    if l != "" && within.contains(l) != (s.what == "has") { return "`{l}` is {if s.what == "has" { "not there" } else { "there" }}"; }
+  }
+  ""
 }
 
 // `said` with the folder `d` left out of its paths, however the system spells it.
@@ -196,6 +221,14 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
           p = "{d}/{s.path}";
           if s.what == "gone" { _ = delete(p); continue; }
           if s.what == "dir" { _ = mkdir_all(p); continue; }
+          if s.what == "has" || s.what == "lacks" {
+            why = misses(s, d);
+            if why != "" {
+              many += 1;
+              if many <= 5 { wrong += "\n== {c.name}: {s.path}: {why}"; }
+            }
+            continue;
+          }
           if s.what == "holds" {
             left = file(p).content();
             if left == null || !holds_text(plain("{left!}{if left!.ends_with("\n") { "" } else { "\n" }}", d), s.body) {
