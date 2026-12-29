@@ -776,8 +776,9 @@ fn named_by_load(data: &Data, held: &HashSet<u32>) -> Vec<u32> {
             .chain([def.returned()])
         {
             t.any_node(&mut |n| {
-                if matches!(n, Type::Function(..)) {
-                    types.insert(data.function_slot_name(n));
+                let held = n.base();
+                if matches!(held, Type::Function(..)) {
+                    types.insert(data.function_slot_name(held));
                 }
                 false
             });

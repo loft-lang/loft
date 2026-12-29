@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! `@FR-F-Default-Field` — the computed defaults of a value read from a text.
+//! `@FR-F-Default-Field` — the computed defaults of a value read from a text (@I70).
 //!
 //! The reader has no way to run loft code, so a field the text gives no value and whose default
 //! the program computes is listed in [`Owed`], as a converting load lists the fields it added.

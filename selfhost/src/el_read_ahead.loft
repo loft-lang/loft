@@ -6,6 +6,8 @@
 // (`el_upgrade`), as a `store_load` is, and the cast answers the record it made:
 //
 //   OpCastVectorFromText(if store_parse_ahead(t, <T>, checked) { "" } else { "" }, <T>, checked + 2)
+//
+// Part of the parser (@I58).
 use ir;
 use el;
 use el_ir;
