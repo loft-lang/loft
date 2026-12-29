@@ -5351,8 +5351,15 @@ impl Parser {
                             .unwrap_or_else(|| {
                                 // (A reading that met an error stopped there: more may be named.)
                                 let all: Vec<u16> = injected.iter().map(|(_, _, i)| *i).collect();
-                                let named = if stopped { &all } else { &named_params };
-                                Self::default_fn_params(&t, arguments, &injected, named)
+                                let mut named = if stopped { all } else { named_params };
+                                // (A value of type `vector<T>` names its `T` through them.)
+                                if !self.type_vars_in(&typedef).is_empty() {
+                                    named.extend((0..arguments.len() as u16).filter(|i| {
+                                        let own = &arguments[usize::from(*i)].typedef;
+                                        !self.type_vars_in(own).is_empty()
+                                    }));
+                                }
+                                Self::default_fn_params(&t, arguments, &injected, &named)
                             });
                         self.lexer.revert(value_start);
                         t = self.default_value_fn(&dflt_fn, &params, &typedef, call_args);
@@ -9744,7 +9751,14 @@ impl Parser {
         let said = self.lexer.diagnostics().mark();
         let null_literal = self.lexer.peek_token("null");
         let start = *self.lexer.pos();
-        let dflt_fn = format!("__dflt_{}_{a_name}", self.data.def(d_nr).name());
+        let dflt_fn = match self.data.def(d_nr) {
+            // Two enums may each have a variant of this name.
+            v if v.def_type() == DefType::EnumValue && v.parent != u32::MAX => {
+                let owner = self.data.def(v.parent).name();
+                format!("__dflt_{owner}_{}_{a_name}", v.name())
+            }
+            s => format!("__dflt_{}_{a_name}", s.name()),
+        };
         // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
         // OF THE RECORD: its one parameter is what `$` names inside it.  In a generic
         // struct that is `G<T>`, and the function is a generic one: each instance's default
@@ -9874,9 +9888,7 @@ impl Parser {
         // over.  Lowered, it is a variable of the default's own function.
         let calls_below = forward_reference && !matches!(a_type.base(), Type::Unknown(0));
         // (A value of type `vector<T>` names its `T` through the record.)
-        let takes_record = reads_record
-            || (self.data.def_type(d_nr) == DefType::TypeTemplate
-                && self.shape_mentions_type_var(a_type));
+        let takes_record = reads_record || !self.type_vars_in(a_type).is_empty();
         let params = if takes_record {
             std::slice::from_ref(&record)
         } else {
@@ -10354,6 +10366,9 @@ impl Parser {
                 // (The delivery below converts what is not the result's type yet: a number once.)
                 if matches!(result.base(), Type::Float | Type::Single) {
                     tp = result.clone();
+                } else if !result.is_optional() {
+                    // (What a null means in this slot is said; the delivery would say it again.)
+                    tp = tp.base().clone();
                 }
             } else if !tp.is_unknown()
                 && !matches!(expr, Value::Null)
