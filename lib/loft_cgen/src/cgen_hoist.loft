@@ -29,6 +29,7 @@ use cgen_fn;
 use cgen_ref;
 use cgen_names;
 use cgen_w::*;
+use cgen_scalar;
 
 fn enabled() -> boolean {
   (env_variable("LOFT_NO_VECTOR_HOIST") ?? "0") == "0"
@@ -321,7 +322,7 @@ fn push_bits(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, put:
     put = "loft_ph_put1";
     return "(uint8_t) {as_enum(w, val)}";
   }
-  min = cgen_fn::literal(w, args[1], "byte minimum") ?? return "";
+  min = cgen_scalar::literal(w, args[1], "byte minimum") ?? return "";
   put = "loft_ph_put1";
   "loft_byte_raw(cx, {min}, {as_int(w, val)})"
 }
@@ -409,8 +410,8 @@ pub fn pushed_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, 
       refuse(w, "OpPreAllocVector without its count and size");
       return none();
     }
-    n = cgen_fn::literal(w, args[1], "count") ?? return none();
-    size = cgen_fn::literal(w, args[2], "element size") ?? return none();
+    n = cgen_scalar::literal(w, args[1], "count") ?? return none();
+    size = cgen_scalar::literal(w, args[2], "element size") ?? return none();
     return E { code: "loft_ph_prealloc(cx, &{w.push_heads[at].name}, {n}, {size})", kind: K_VOID };
   }
   path = "";
@@ -445,7 +446,7 @@ pub fn pushed_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, 
       PtVector { content } => content,
       _ => -1,
     };
-    ptp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    ptp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     msite = "{cgen_names::original_name(x.b.data.definitions[w.index]!)}:{mh}";
     made = temp(w, "ref");
     line(w, ind, "{made} = (LOFT_PROVED(loft_ph_same(cx, {mh}, {w.push_heads[minting].size}), {c_string(msite)}), loft_ph_new(cx, &{mh}, {w.push_heads[minting].size}));");
@@ -905,7 +906,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    size = cgen_fn::literal(w, args[1], "element size") ?? return none();
+    size = cgen_scalar::literal(w, args[1], "element size") ?? return none();
     counted = counter_index(x, w, args[2], h);
     if counted != "" {
       return E { code: "({held_proof(x, w, args[0], h)}, loft_vh_at_ref(cx, {h}, {size}, {counted}))", kind: K_REF };
@@ -941,8 +942,8 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    size = cgen_fn::literal(w, el.size, "element size") ?? return none();
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    size = cgen_scalar::literal(w, el.size, "element size") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     k = if name == "OpGetInt" { K_INT } else { K_FLOAT };
     counted = if vf_raw { "" } else { counter_index(x, w, el.idx, held) };
     if counted != "" {
@@ -991,8 +992,8 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    size = cgen_fn::literal(w, el.size, "element size") ?? return none();
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    size = cgen_scalar::literal(w, el.size, "element size") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     proof = held_proof(x, w, el.vec, held);
     counted = counter_index(x, w, el.idx, held);
     i = if counted != "" { "" } else { as_int(w, cgen_fn::expr(x, w, el.idx, ind)) };
@@ -1007,7 +1008,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       "loft_vh_at_addr(cx, {held}, {size}, {index})"
     } else if el.report { "loft_vh_addr_at{nn}(cx, {held}, {size}, {index}, {cgen_fn::site(w)})" } else { "loft_vh_addr{nn}(cx, {held}, {size}, {index})" };
     if count == 3 {
-      min = cgen_fn::literal(w, args[2], "minimum") ?? return none();
+      min = cgen_scalar::literal(w, args[2], "minimum") ?? return none();
       return E { code: "({proof}, {reader}(cx, {addr}, {fld}, {c_long(min)}))", kind: kind };
     }
     return E { code: "({proof}, {reader}(cx, {addr}, {fld}))", kind: kind };
@@ -1024,8 +1025,8 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    size = cgen_fn::literal(w, el.size, "element size") ?? return none();
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    size = cgen_scalar::literal(w, el.size, "element size") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [el.idx, args[2]];
     i = as_int(w, cgen_fn::arg(x, w, pair, 0, ind));
     value = as_bool(w, cgen_fn::arg(x, w, pair, 1, ind));
@@ -1041,8 +1042,8 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    size = cgen_fn::literal(w, el.size, "element size") ?? return none();
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    size = cgen_scalar::literal(w, el.size, "element size") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [el.idx, args[2]];
     i = as_int(w, cgen_fn::arg(x, w, pair, 0, ind));
     value = cgen_fn::arg(x, w, pair, 1, ind);

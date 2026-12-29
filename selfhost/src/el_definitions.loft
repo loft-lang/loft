@@ -1478,6 +1478,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   }
   if e.context < 0 {
+    // An operator whose first parameter is not `self` has no key of its own where the standard
+    // library overloads the form: `@FR-Op-Def` refuses it here, before its body.
+    if is_op && !e.first_pass && !(len(arguments) > 0 && arguments[0].name == "self") {
+      el_op_def::check_operator_definition(e, after, name_in, arguments, ir::TyVoid);
+    }
     return "";
   }
   if e.first_pass {
@@ -1943,6 +1948,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       code = el_def_place_return::finalize_place_return(e, vars, code, rt);
     }
     e.b.data.definitions[e.context].code = [code];
+    el_ex_assign::refuse_unmarked_foreign_return(e, vars, code, el::after_node(e, body!));
     // The return-promotion verdicts Rust's `ref_return` takes on this body, for the route gate.
     el_retpromo::report(e, vars, code, body!, el_retpromo::body_end(e, body!), inferred: infers && e.first_pass);
     if e.first_pass {

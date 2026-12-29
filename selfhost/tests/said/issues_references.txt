@@ -1,0 +1,299 @@
+=== a_keyed_link_whole_write_is_not_a_dead_store
+struct Ek { k: integer }
+fn check() -> integer { h: hash<Ek[k]> = [Ek { k: 1 }]; c = &h; c = [Ek { k: 2 }, Ek { k: 3 }]; len(h) }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln114_mixed_width_tuple_round_trip
+fn test() {
+    v: vector<(u8, u32, u16)> = [(1,2,3), (4,5,6)];
+    assert(v[0].0 == 1 && v[0].1 == 2 && v[0].2 == 3, "element 0 round-trips");
+    assert(v[1].0 == 4 && v[1].1 == 5 && v[1].2 == 6, "element 1 round-trips");
+    w: vector<(u8, u16)> = [(1,2)];
+    assert(w[0].1 == 2, "u16 after u8 round-trips");
+}
+
+fn main() { test(); }
+--- run 0
+=== pln114_tuple_stride_matches_record
+struct M { a: u8, b: u32, c: u16 }
+fn test() {
+    vs: vector<M> = [M{a:1,b:2,c:3}, M{a:4,b:5,c:6}];
+    vt: vector<(u8, u32, u16)> = [(1,2,3), (4,5,6)];
+    assert(sizeof(M) == 8, "struct stride {sizeof(M)}");
+    assert(sizeof((u8, u32, u16)) == 8, "tuple stride {sizeof((u8, u32, u16))}");
+    assert(vs[1].b == 5 && vt[1].1 == 5 && vt[1].2 == 6, "element 1 of each");
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_amp_rhs_link_is_not_rejected
+fn check() -> integer { v = [10, 20]; c = &v[0]; c }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 10,
+        "Test failed {test_value} != 10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_amp_writeback_from_call_writes_back
+struct Obj { x: integer } fn mk() -> Obj { Obj { x: 9 } } fn f(o: &Obj) { o = mk(); } fn check() -> integer { a = Obj { x: 1 }; f(a); a.x }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 9,
+        "Test failed {test_value} != 9"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_l7_heap_reference_live_across_reassign
+struct S { x: integer } fn check() -> integer { o = S { x: 1 }; p = &o; o = S { x: 9 }; p.x }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 9,
+        "Test failed {test_value} != 9"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_l7_inner_scope_reference_to_outer
+fn check() -> integer { a = 3; if true { b = &a; b = 5; } a }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_l7_ref_to_ref_scalar
+fn check() -> integer { a = 3; b = &a; c = &b; c = 5; a }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_l7_ref_to_ref_struct
+struct S { x: integer } fn check() -> integer { o = S { x: 1 }; p = &o; q = &p; q.x = 7; o.x }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_link_l1_scalar_live_read
+fn check() -> integer { a = 3; b = &a; a = 5; b }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_link_l2_scalar_write_through
+fn check() -> integer { a = 3; b = &a; b = 4; a }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_link_l3_field_live_read
+struct S { a: integer, b: integer } fn check() -> integer { s = S { a: 3, b: 7 }; r = &s.b; s.b = 5; r }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_link_l3_field_write_through
+struct S { x: integer } fn check() -> integer { s = S { x: 3 }; b = &s.x; b = 4; s.x }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_link_l4_element_live_read
+fn check() -> integer { v = [10, 20]; c = &v[0]; v[0] = 5; c }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_link_l4_element_write_through
+fn check() -> integer { v = [10, 20]; c = &v[0]; c = 99; v[0] }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_link_l5_heap_reference_live_read
+struct S { x: integer } fn check() -> integer { o = S { x: 1 }; p = &o; o.x = 7; p.x }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_link_l5_heap_whole_value_ref
+struct S { x: integer } fn check() -> integer { o = S { x: 1 }; p = &o; p.x = 5; o.x }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_link_l6_param_write_through
+fn f(b: &integer) { b = 4 } fn check() -> integer { a = 3; f(a); a }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_link_l6_struct_param_field_writes_back
+struct S { x: integer } fn g(obj: S) { obj.x = 5; } fn check() -> integer { s = S { x: 1 }; g(s); s.x }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_plain_heap_assign_still_copies
+struct S { x: integer } fn check() -> integer { o = S { x: 1 }; p = o; p.x = 5; o.x }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+Warning[lost-write]: 'p' is mutated but its value is never read — the write is LOST. A whole-value bind (`p = …`) COPIES the heap value, so the mutation lands in the copy, not the source. at pln87_plain_heap_assign_still_copies.loft:1:68|38
+=== pln87_typed_local_reference_write_through
+fn check() -> integer { c = 10; d: &integer = c; d = 4; c }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_typed_local_scalar_reference_live_read
+fn check() -> integer { a = 3; b: &integer = a; a = 5; b }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pln87_vector_param_amp_writes_back
+fn vamp(v: &vector<integer>) { v = [7, 8, 9]; }
+fn check() -> integer { a = [1, 2, 3]; vamp(a); a[0] }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0

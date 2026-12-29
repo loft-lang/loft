@@ -60,6 +60,7 @@ use ir_pass_tree;
 use scope_displaced_closure;
 use scope_variants;
 use el_ex_substitute;
+use el_ex_slot;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -199,7 +200,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       }
     }
     if fv < 0 && fd < 0 && field_path_of_local(e, vars, re!) {
-      fpx = el_ex_into::read_through_tag(e, vars, el_ex_assign::expression(e, vars, re!));
+      fpx = el_ex_slot::read_through_tag(e, vars, el_ex_assign::expression(e, vars, re!));
       fd = if fpx == null { -1 } else { struct_ref(e, el_types::base(fpx!.tp)) };
     }
     // (…and of a struct-enum local, the field of the first variant declaring it, `e.f()`; the
@@ -243,7 +244,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       _ => el_ex_assign::expression(e, vars, re!)
     };
     if is_idx_recv && is_nullable_wrapper(e, hx.tp) {
-      rth = el_ex_into::read_through_tag(e, vars, hx);
+      rth = el_ex_slot::read_through_tag(e, vars, hx);
       if rth != null {
         hx = rth!;
       }
@@ -332,7 +333,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // (A guard's proof is of the slot — the receiver as it was written, before the tag's read.)
   slot_code = x.code;
   if is_nullable_wrapper(e, x.tp) {
-    rx = el_ex_into::read_through_tag(e, vars, x);
+    rx = el_ex_slot::read_through_tag(e, vars, x);
     if rx == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -614,7 +615,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   }
   raw_place = place;
   if x.tp is TyOptional {
-    place = el_ex_into::enum_slot_read(e, place, x.tp, vars);
+    place = el_ex_slot::enum_slot_read(e, place, x.tp, vars);
   }
   // The declaring variants by offset, in declaration order.
   offsets: vector<integer> = [];
@@ -1250,7 +1251,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     }
     // A list slot or a field of `S?` handed to an `S?` parameter is read through its tag, as a
     // named function's argument is (`@FR-L-Null-Which`).
-    x = el_ex_into::dense_read(e, vars, x, if pt is TyOptional && !e.first_pass { el_types::base(pt) } else { pt });
+    x = el_ex_slot::dense_read(e, vars, x, if pt is TyOptional && !e.first_pass { el_types::base(pt) } else { pt });
     c = stored(e, vars, x, pt);
     if c == null && fn_value_arg_refused(e, vars, x, pt, len(list), v) {
       list += [x.code];
@@ -2397,7 +2398,7 @@ fn host_statements(host: ir::Node, first: &vector<ir::Node>) -> ir::Node {
 pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: integer, name: text, args: vector<integer>) -> Ex {
   // (A tagged `__nullable<S>` slot receiver — a `vector<S?>` element, an `S?` field — is read as
   // the `S?` it holds (`read_through_tag`): the overload set selects on that.)
-  rx = el_ex_into::read_through_tag(e, vars, x0);
+  rx = el_ex_slot::read_through_tag(e, vars, x0);
   if rx == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -2695,7 +2696,8 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       } else if !(el_types::base(x.tp) is TyNever) {
         tname = el_convert::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
         lcure = el_auto_use::unloaded_method(e, tname, name);
-        el::diag_error(e, at, if lcure != "" { lcure } else { "Unknown field {tname}.{name}" });
+        free = if lcure == "" { free_function_hint(e, x.tp, name) } else { "" };
+        el::diag_error(e, at, if lcure != "" { lcure } else { "Unknown field {tname}.{name}{free}" });
       }
       return ex(ir::NdNull, ir::TyNever);
     }
@@ -3301,6 +3303,16 @@ pub fn reorder_named_args(e: el::El, d: integer, pos_base: integer, args: vector
 
 // `Parser::foreign_member_cure`: the loft spelling of a member another language gives a vector
 // or a text (`v.push(x)` is `v += [x]`, `s.length` is `len(s)`), or "".
+// The advice for `v.sum_of()` where `sum_of` is a free function that takes such a receiver first; "" for none.
+fn free_function_hint(e: el::El, recv: ir::TypeT, name: text) -> text {
+  d = el::def_nr(e, "n_{name}");
+  if d < 0 || len(el::def(e, d).attributes) == 0 { return ""; }
+  first = el::def(e, d).attributes[0]!.typedef[0] ?? ir::TyVoid;
+  if !el_types::is_equal(e, first, recv) { return ""; }
+  said = if el::def(e, d).source == el::STD_SOURCE { "stdlib declared `{name}` as free-only" } else { "`{name}` is declared as a free function, not as a method" };
+  " — did you mean the free function `{name}(…)` ? ({said}; see LOFT_DATA.md § Methods and function calls)"
+}
+
 pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
   b = el_types::peel_link(t);
   vector = b is TyVector;

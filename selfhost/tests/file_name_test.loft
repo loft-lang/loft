@@ -16,3 +16,13 @@ fn test_the_directory_and_the_name() {
   assert("b".dir() == "" && "b".basename() == "b", "a lone name");
   assert("/a/b.loft".dir() == "/a" && "/a/b.loft".basename() == "b.loft", "both");
 }
+
+// A program built in a directory that is not whole is started by a bare name, and not found.
+#test
+fn test_the_place_for_what_is_made_for_a_moment_is_never_empty_or_relative() {
+  assert(scratch_from("/x/y", "/sys") == "/x/y", "as asked");
+  assert(scratch_from("", "/sys") == "/sys", "an empty setting is none");
+  assert(scratch_from("", "") == "/tmp", "and so is an empty system one");
+  rel = scratch_from("rel/dir", "/sys");
+  assert((rel.starts_with("/") || rel.contains(":")) && rel.ends_with("/rel/dir"), rel);
+}

@@ -1,0 +1,867 @@
+=== par_empty_input
+struct Score { value: integer }
+fn dbl(s: const Score) -> integer { s.value * 2 }
+fn run() -> integer {
+    sl: vector<Score> = [];
+    sum = 0;
+    for s in sl par(r = dbl(s), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_enum_input_t4
+enum Color { Red, Green, Blue }
+fn idx(c: Color) -> integer { if c == Red { 1 } else if c == Green { 2 } else { 3 } }
+fn run() -> integer {
+    items: vector<Color> = [Red, Green, Blue, Red];
+    sum = 0;
+    for c in items par(r = idx(c), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_float_input_t4
+fn dbl(x: float) -> float { x * 2.0 }
+fn run() -> integer {
+    items: vector<float> = [1.0, 2.0, 3.0, 4.0];
+    total = 0.0;
+    for x in items par(r = dbl(x), 4) { total += r; }
+    total as integer
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 20,
+        "Test failed {test_value} != 20"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_form2_method
+struct Score { value: integer }
+fn dbl(self: const Score) -> integer { self.value * 2 }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }];
+    sum = 0;
+    for s in sl par(r = s.dbl(), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 12,
+        "Test failed {test_value} != 12"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_hash_input_t4
+struct Score { name: text, value: integer }
+fn dbl(s: const Score) -> integer { s.value * 2 }
+fn run() -> integer {
+    h: hash<Score[name]> = [];
+    h += Score { name: "a", value: 10 };
+    h += Score { name: "b", value: 20 };
+    h += Score { name: "c", value: 30 };
+    sum = 0;
+    for s in h par(r = dbl(s), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 120,
+        "Test failed {test_value} != 120"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_i32_input_t4
+fn dbl(x: i32) -> integer { (x as integer) * 2 }
+fn run() -> integer {
+    items: vector<i32> = [10 as i32, 20 as i32, 30 as i32, 40 as i32];
+    sum = 0;
+    for x in items par(r = dbl(x), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 200,
+        "Test failed {test_value} != 200"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_index_input_t4
+struct Score { name: text, value: integer }
+fn dbl(s: const Score) -> integer { s.value * 2 }
+fn run() -> integer {
+    ix: index<Score[name]> = [];
+    ix += Score { name: "a", value: 10 };
+    ix += Score { name: "b", value: 20 };
+    sum = 0;
+    for s in ix par(r = dbl(s), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 60,
+        "Test failed {test_value} != 60"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_int_to_int_t4_primitive_input
+fn dbl(x: integer) -> integer { x * 2 }
+fn run() -> integer {
+    items: vector<integer> = [10, 20, 30, 40, 50, 60, 70, 80];
+    sum = 0;
+    for x in items par(r = dbl(x), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 720,
+        "Test failed {test_value} != 720"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_max_threads_overprovisioned
+struct Score { value: integer }
+fn dbl(s: const Score) -> integer { s.value * 2 }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }, Score { value: 4 }, Score { value: 5 }];
+    sum = 0;
+    for s in sl par(r = dbl(s), 16) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 30,
+        "Test failed {test_value} != 30"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_nested_vector_input_t4
+struct Bag { items: vector<integer> }
+fn sum_bag(b: const Bag) -> integer {
+    s = 0;
+    for x in b.items { s += x; }
+    s
+}
+fn run() -> integer {
+    bags: vector<Bag> = [
+        Bag { items: [1, 2, 3] },
+        Bag { items: [10, 20] },
+        Bag { items: [100] }
+    ];
+    total = 0;
+    for b in bags par(r = sum_bag(b), 4) { total += r; }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 136,
+        "Test failed {test_value} != 136"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_pure_arithmetic_worker_runs_clean
+struct Score { value: integer }
+fn cube(s: const Score) -> integer { s.value * s.value * s.value }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }, Score { value: 4 }];
+    sum = 0;
+    for s in sl par(r = cube(s), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 100,
+        "Test failed {test_value} != 100"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_results_pair_with_inputs_in_order
+struct Score { value: integer }
+fn dbl(s: const Score) -> integer { s.value * 2 }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 10 }, Score { value: 20 }, Score { value: 30 }, Score { value: 40 }];
+    weighted = 0;
+    pos = 1;
+    for s in sl par(r = dbl(s), 4) {
+        weighted += pos * r;
+        pos += 1;
+    }
+    weighted
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 600,
+        "Test failed {test_value} != 600"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_single_element_t4
+struct Score { value: integer }
+fn dbl(s: const Score) -> integer { s.value * 2 }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 42 }];
+    sum = 0;
+    for s in sl par(r = dbl(s), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 84,
+        "Test failed {test_value} != 84"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_sorted_input_t4
+struct Score { value: integer }
+fn dbl(s: const Score) -> integer { s.value * 2 }
+fn run() -> integer {
+    sorted_items: sorted<Score[value]> = [];
+    sorted_items += Score { value: 30 };
+    sorted_items += Score { value: 10 };
+    sorted_items += Score { value: 20 };
+    sum = 0;
+    for s in sorted_items par(r = dbl(s), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 120,
+        "Test failed {test_value} != 120"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_bool_t4
+struct Score { value: integer }
+fn pos(s: const Score) -> boolean { s.value > 0 }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: -2 }, Score { value: -1 }, Score { value: 0 }, Score { value: 1 }, Score { value: 2 }];
+    count = 0;
+    for s in sl par(r = pos(s), 4) { if r { count += 1; } }
+    count
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_byte_t4
+struct Score { value: integer }
+fn small(s: const Score) -> u8 { (s.value & 255) as u8 }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }, Score { value: 4 }, Score { value: 5 }];
+    sum = 0;
+    for s in sl par(r = small(s), 4) { sum += r as integer; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 15,
+        "Test failed {test_value} != 15"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_enum_t4
+struct Score { value: integer }
+enum Sign { Neg, Zero, Pos }
+fn classify(s: const Score) -> Sign {
+    if s.value < 0 { Neg } else if s.value == 0 { Zero } else { Pos }
+}
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: -2 }, Score { value: -1 }, Score { value: 0 }, Score { value: 1 }, Score { value: 2 }];
+    pos_count = 0;
+    for s in sl par(g = classify(s), 4) { if g == Pos { pos_count += 1; } }
+    pos_count
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_float_t4
+struct Score { value: integer }
+fn half(s: const Score) -> float { s.value as float / 2.0 }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 10 }, Score { value: 20 }, Score { value: 30 }, Score { value: 40 }];
+    total = 0.0;
+    for s in sl par(r = half(s), 4) { total += r; }
+    total as integer
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 50,
+        "Test failed {test_value} != 50"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_fn_t4
+struct Score { value: integer }
+fn dbl(x: integer) -> integer { x * 2 }
+fn triple(x: integer) -> integer { x * 3 }
+fn pick(s: const Score) -> fn(integer) -> integer {
+    if s.value > 0 { dbl } else { triple }
+}
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: -1 }, Score { value: 2 }];
+    sum = 0;
+    for s in sl par(f = pick(s), 4) { sum += f(10); }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 70,
+        "Test failed {test_value} != 70"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_i32_t4
+struct Score { value: integer }
+fn neg(s: const Score) -> i32 { (-s.value) as i32 }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }, Score { value: 4 }];
+    sum = 0;
+    for s in sl par(r = neg(s), 4) { sum += r as integer; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == -10,
+        "Test failed {test_value} != -10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_int_t1
+struct Score { value: integer }
+fn dbl(s: const Score) -> integer { s.value * 2 }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 10 }, Score { value: 20 }, Score { value: 30 }];
+    sum = 0;
+    for s in sl par(r = dbl(s), 1) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 120,
+        "Test failed {test_value} != 120"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_int_t4
+struct Score { value: integer }
+fn dbl(s: const Score) -> integer { s.value * 2 }
+fn run() -> integer {
+    sl: vector<Score> = [
+        Score { value: 10 }, Score { value: 20 }, Score { value: 30 }, Score { value: 40 },
+        Score { value: 50 }, Score { value: 60 }, Score { value: 70 }, Score { value: 80 }
+    ];
+    sum = 0;
+    for s in sl par(r = dbl(s), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 720,
+        "Test failed {test_value} != 720"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_keyed_collection_t4
+struct Score { value: integer }
+struct Tag { id: integer, label: text }
+fn build_tags(s: const Score) -> sorted<Tag[id]> {
+    out: sorted<Tag[id]> = [];
+    out += Tag { id: s.value, label: "v{s.value}" };
+    out += Tag { id: s.value + 100, label: "hi" };
+    out
+}
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }];
+    total_len = 0;
+    for s in sl par(t = build_tags(s), 4) { total_len += len(t); }
+    total_len
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_large_struct_t4
+struct Score { value: integer }
+struct Wide { a: integer, b: integer, c: integer }
+fn make_wide(s: const Score) -> Wide { Wide { a: s.value, b: s.value * 2, c: s.value * 3 } }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }];
+    sum = 0;
+    for s in sl par(w = make_wide(s), 4) { sum += w.a + w.b + w.c; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 36,
+        "Test failed {test_value} != 36"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_single_t4
+struct Score { value: integer }
+fn quad(s: const Score) -> single { (s.value * 4) as single }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }, Score { value: 4 }];
+    sum = 0;
+    for s in sl par(r = quad(s), 4) { sum += r as integer; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 40,
+        "Test failed {test_value} != 40"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_struct_enum_t4
+struct Score { value: integer }
+enum Verdict {
+    Pass { score: integer },
+    Fail { reason: text }
+}
+fn classify(s: const Score) -> Verdict {
+    v: Verdict = Pass { score: s.value };
+    if s.value < 0 { v = Fail { reason: "negative" }; }
+    v
+}
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 10 }, Score { value: -5 }, Score { value: 20 }];
+    pass_sum = 0;
+    for s in sl par(v = classify(s), 4) {
+        if v is Pass { score } { pass_sum += score; }
+    }
+    pass_sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 30,
+        "Test failed {test_value} != 30"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_struct_t4
+struct Score { value: integer }
+struct Point { x: integer, y: integer }
+fn make_point(s: const Score) -> Point { Point { x: s.value, y: s.value + 1 } }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }, Score { value: 4 }];
+    sum = 0;
+    for s in sl par(p = make_point(s), 4) { sum += p.x + p.y; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 24,
+        "Test failed {test_value} != 24"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_text_t4
+struct Score { value: integer }
+fn label(s: const Score) -> text { "v{s.value}" }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }, Score { value: 4 }];
+    total_len = 0;
+    for s in sl par(r = label(s), 4) { total_len += len(r); }
+    total_len
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 8,
+        "Test failed {test_value} != 8"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_struct_to_vector_t4
+struct Score { value: integer }
+fn replicate(s: const Score) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..s.value { out += [i]; }
+    out
+}
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 2 }, Score { value: 3 }];
+    total_len = 0;
+    for s in sl par(v = replicate(s), 4) { total_len += len(v); }
+    total_len
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_text_input_t4
+fn count_chars(s: text) -> integer { len(s) }
+fn run() -> integer {
+    items: vector<text> = ["hi", "hello", "x", "abc"];
+    sum = 0;
+    for x in items par(r = count_chars(x), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 11,
+        "Test failed {test_value} != 11"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_tuple_destructure_in_for
+fn add(a: integer, b: integer) -> integer { a + b }
+fn run() -> integer {
+    pairs: vector<(integer, integer)> = [(1, 2), (3, 4), (5, 6), (7, 8)];
+    sum = 0;
+    for (a, b) in pairs par(r = add(a, b), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 36,
+        "Test failed {test_value} != 36"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_tuple_input_int_int
+fn first(p: const (integer, integer)) -> integer { p.0 }
+fn run() -> integer {
+    pairs: vector<(integer, integer)> = [(1, 10), (2, 20), (3, 30), (4, 40)];
+    sum = 0;
+    for p in pairs par(r = first(p), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 10,
+        "Test failed {test_value} != 10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_tuple_input_int_text
+fn label_len(p: const (integer, text)) -> integer { len(p.1) }
+fn run() -> integer {
+    pairs: vector<(integer, text)> = [(1, "one"), (2, "two"), (3, "three")];
+    sum = 0;
+    for p in pairs par(r = label_len(p), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 11,
+        "Test failed {test_value} != 11"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_tuple_return_int_int
+struct Score { value: integer }
+fn split(s: const Score) -> (integer, integer) { (s.value, s.value * 2) }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }];
+    sum = 0;
+    for s in sl par(r = split(s), 4) { sum += r.0 + r.1; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 18,
+        "Test failed {test_value} != 18"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_tuple_return_int_text
+struct Score { value: integer }
+fn tag(s: const Score) -> (integer, text) { (s.value, "v{s.value}") }
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }];
+    total_len = 0;
+    for s in sl par(r = tag(s), 4) { total_len += len(r.1); }
+    total_len
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_tuple_return_nested
+struct Score { value: integer }
+fn pair_and_double(s: const Score) -> ((integer, integer), integer) {
+    ((s.value, s.value + 1), s.value * 2)
+}
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }];
+    sum = 0;
+    for s in sl par(r = pair_and_double(s), 4) { sum += r.0.0 + r.0.1 + r.1; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 14,
+        "Test failed {test_value} != 14"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_tuple_return_struct_text
+struct Point { x: integer, y: integer }
+struct Score { value: integer }
+fn make(s: const Score) -> (Point, text) {
+    (Point { x: s.value, y: s.value + 1 }, "p{s.value}")
+}
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }];
+    sum = 0;
+    for s in sl par(r = make(s), 4) { sum += r.0.x + r.0.y + len(r.1); }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 12,
+        "Test failed {test_value} != 12"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_tuple_return_three_arity
+struct Score { value: integer }
+fn triple(s: const Score) -> (integer, integer, integer) {
+    (s.value, s.value * 2, s.value * 3)
+}
+fn run() -> integer {
+    sl: vector<Score> = [Score { value: 1 }, Score { value: 2 }];
+    sum = 0;
+    for s in sl par(r = triple(s), 4) { sum += r.0 + r.1 + r.2; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 18,
+        "Test failed {test_value} != 18"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_u8_input_t4
+fn dbl(x: u8) -> integer { (x as integer) * 2 }
+fn run() -> integer {
+    items: vector<u8> = [1 as u8, 2 as u8, 3 as u8, 4 as u8];
+    sum = 0;
+    for x in items par(r = dbl(x), 4) { sum += r; }
+    sum
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 20,
+        "Test failed {test_value} != 20"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_vec_of_capturing_fns_t4
+fn apply(f: fn(integer) -> integer) -> integer { f(10) }
+fn run() -> integer {
+    a = 2;
+    fs: vector<fn(integer) -> integer> = [
+        |x| { x * 2 },
+        |x| { x * a }
+    ];
+    total = 0;
+    for f in fs par(r = apply(f), 4) { total += r; }
+    total
+}
+--- check 3
+Error: a capturing closure cannot be stored in a collection: a collection has one element layout and each capture set is its own record shape — hold it in a struct field, or store a non-capturing fn that reads the state from a struct field at par_vec_of_capturing_fns_t4.loft:6:22|9
+=== par_vec_of_fns_input_t4
+fn dbl(x: integer) -> integer { x * 2 }
+fn triple(x: integer) -> integer { x * 3 }
+fn quad(x: integer) -> integer { x * 4 }
+fn apply(f: fn(integer) -> integer) -> integer { f(10) }
+fn run() -> integer {
+    fs: vector<fn(integer) -> integer> = [dbl, triple, quad];
+    total = 0;
+    for f in fs par(r = apply(f), 4) { total += r; }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 90,
+        "Test failed {test_value} != 90"
+    );
+}
+
+fn main() { test(); }
+--- run 0

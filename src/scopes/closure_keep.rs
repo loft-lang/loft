@@ -428,6 +428,10 @@ impl Scopes<'_> {
         }
         releases.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         out.extend(releases.into_iter().map(|(_, release)| release));
+        // The second reset of these names: see `made_over_dead`.
+        for t in made_over_dead(&dead, bl, data) {
+            out.push(v_set(t, Value::Null));
+        }
         out.extend(link_post);
         out
     }
@@ -1194,6 +1198,46 @@ pub(crate) struct ClosureKeep {
     /// `@PLN239` P1c — each build's class ([`closure_classes`]), read off the body before the
     /// scope pass: a release that only one holder can reach takes the plain path.
     pub(super) classes: Vec<(u16, ClosureClass)>,
+}
+
+/// The names of `dead` that the pass `bl` gives a closure a call made over the closure of another of
+/// them, by number: `b` of `b = wrap(f)`.
+///
+/// `b` is released ahead of `f` (`@FR-H-Drop`).  Where a name from outside the loop keeps `b`'s
+/// closure, that one is not released, and it takes `f`'s over (`@FR-L-CapOwn`): the release of `f`
+/// reads so through the name `b`, which therefore names its closure until all of them had their turn.
+/// The pass resets it twice, and `capture_takeover` moves the first reset to where `b`'s closure is
+/// freed.  `LOFT_NO_WRAPPER_NAMED_TO_END=1` resets it once.
+fn made_over_dead(dead: &[u16], bl: &Block, data: &Data) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::new();
+    if dead.len() < 2 || crate::env_once!(crate::keys::env_set("LOFT_NO_WRAPPER_NAMED_TO_END")) {
+        return out;
+    }
+    let over_another = |b: u16, call: &Value| {
+        let Value::Call(g, args) = call else {
+            return false;
+        };
+        matches!(data.def(*g).returned().base(), Type::Function(..))
+            && crate::capture_takeover::captured_params(data, *g)
+                .into_iter()
+                .any(|p| {
+                    matches!(args.get(p).map(Value::unspan), Some(Value::Var(f))
+                        if *f != b && dead.contains(f))
+                })
+    };
+    for op in &bl.operators {
+        op.walk(&mut |n| {
+            if let Value::Set(b, value) = n
+                && dead.contains(b)
+                && !out.contains(b)
+                && value.any_node(&mut |c| over_another(*b, c))
+            {
+                out.push(*b);
+            }
+        });
+    }
+    out.sort_unstable();
+    out
 }
 
 impl ClosureKeep {

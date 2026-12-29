@@ -50,6 +50,7 @@ use el_ex_tail_view;
 use el_ex_text_return;
 use el_ex_deliver_exit;
 use el_ex_substitute;
+use el_ex_slot;
 
 // `Parser::parse_code`: the body of the current definition, its result its declared return.
 
@@ -322,7 +323,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       } else {
         nslot = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
         nmval = if um2 is NdNull { el::cl(e, "OpNullRefSentinel", []) } else { raw_m };
-        ops += el_ex_into::nullable_slot_write(e, vars, syn, nslot, nmval);
+        ops += el_ex_slot::nullable_slot_write(e, vars, syn, nslot, nmval);
       }
       continue;
     }
@@ -731,7 +732,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         sbl = sbk[0];
         if len(sbl.operators) > 0 {
           stail = sbl.operators[len(sbl.operators) - 1]!;
-          sread = el_ex_into::enum_slot_read(e, stail, result);
+          sread = el_ex_slot::enum_slot_read(e, stail, result);
           if !(sread == stail) {
             sbl.operators = sbl.operators[0..len(sbl.operators) - 1] + [sread];
             b = ex(ir::NdBlock { block: [sbl] }, b.tp);

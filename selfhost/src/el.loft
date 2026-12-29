@@ -689,6 +689,8 @@ pub struct El {
   // The type variable the last generic literal's fields left unbound (`literal_instance`), or
   // -1: the variable its "cannot tell what T is" error names.
   pub lit_unbound: integer,
+  // The last literal bound one of its type variables to two types, which was refused.
+  pub lit_clashed: boolean = false,
   // Why `literal_instance` refused a generic literal in other words than "no field names it": a field
   // that binds the variable to a second type, or a short lambda that waits for the field's type.
   pub lit_why: text,
@@ -1099,6 +1101,8 @@ pub struct LoftOp {
 }
 
 pub const STD_SOURCE = 0;
+// `El.line` while a body the compiler made is read: no statement in it opens a line.
+pub const PAST_EVERY_LINE = 1073741824;
 // The function a debugger compiles beside a stopped program, to ask or to write.
 pub const ASKED = "dbg_at_a_stop__";
 pub const MAIN_SOURCE = 1;
@@ -1405,6 +1409,7 @@ pub fn after_node(el: El, n: integer) -> integer {
 pub fn start_pos_at(el: El, i: integer) -> ir::Position {
   if len(el.p.src) == 0 || i < 0 {
     ln = if el.decl_line > el.line { el.decl_line } else { el.line };
+    if ln == PAST_EVERY_LINE && el.context >= 0 { return def(el, el.context).position; }
     return ir::Position { file: el.file, line: ln, pos: 0 };
   }
   j = if i >= len(el.p.src) { len(el.p.src) - 1 } else { i };
@@ -1412,10 +1417,7 @@ pub fn start_pos_at(el: El, i: integer) -> ir::Position {
 }
 
 pub fn diag_at_coded(el: El, lvl: integer, code: text, at: integer, msg: text) {
-  pos = if at >= 0 { start_pos_at(el, at) } else if el.at >= 0 { start_pos_at(el, el.at) } else {
-    ln = if el.decl_line > el.line { el.decl_line } else { el.line };
-    ir::Position { file: el.file, line: ln, pos: 0 }
-  };
+  pos = start_pos_at(el, if at >= 0 { at } else { el.at });
   diagnostics::add_at_coded(el.diags, lvl, code, msg, pos.file, pos.line, pos.pos);
 }
 

@@ -156,6 +156,8 @@ pub struct LoopLast {
 pub struct LoopColl {
   pub lv: integer,
   pub coll_var: integer = -1,
+  // The place the loop walks, as the program reads it.
+  pub place: ir::Node = ir::NdNull,
   pub scratch_var: integer = -1,
   pub db_tp: integer = -1,
   // Is it an `index<T[…]>`, whose cursor is an internal record number?
@@ -308,6 +310,7 @@ pub struct Vars {
   // An `if` test is being read, whose `is` may capture fields (`Parser::is_capture_*`): the
   // captures' bindings for the then-block, and each captured name with what it named before.
   pub capture_ok: boolean = false,
+  pub last_is_vd: integer = -1,
   pub is_bindings: vector<ir::Node>,
   pub is_aliases: vector<CaptureAlias>,
   pub is_neg_bindings: vector<ir::Node> = [],
