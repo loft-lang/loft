@@ -134,7 +134,7 @@ fn test_the_nearest_package_judges_a_program() {
     _ = file(prog).write("fn f() -> integer {{ mtime(\"x\") }}\nfn main() {{ println(\"{{f()}}\"); }}\n");
     c: process::Command = "{process::path(beside())} sandbox-check {process::path(prog)}";
     r = c.run(timeout: 60000);
-    said = "{r.stdout}{r.stderr}";
+    said = "{r.stdout}{r.stderr}".replace("\\", "/");
     if place.starts_with("own") {
       assert(r.code == 0 && said.contains("own/loft.toml has no [sandbox] policy"), "{place}: {said}");
     } else {

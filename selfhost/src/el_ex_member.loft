@@ -1679,8 +1679,14 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           nhd = if hd >= 0 && fset < 0 { hd } else { named_set_hd };
           np = if nhd >= 0 { attr_nr(el::def(e, nhd), an) } else { -1 };
           if !fill_named_gap(e, vars, nhd, np, list, types, built) {
-            el::refuse(e, "a named argument");
-            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+            if named_wrongly(e, nhd, fset < 0, an, np, len(list), aat) {
+              _ = el_ex_assign::expression(e, vars, ae!);
+              continue;
+            }
+            if nhd >= 0 || fset >= 0 || known_name(e, name) {
+              el::refuse(e, "a named argument");
+              return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+            }
           }
         }
         el_ex_generic::hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
@@ -2494,8 +2500,14 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         if an != "" {
           mnp = if mnamed_hd >= 0 { attr_nr(el::def(e, mnamed_hd), an) } else { -1 };
           if !fill_named_gap(e, vars, mnamed_hd, mnp, list, types, built) {
-            el::refuse(e, "a named argument");
-            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+            if named_wrongly(e, mnamed_hd, mset < 0, an, mnp, len(list), aat) {
+              _ = el_ex_assign::expression(e, vars, ae!);
+              continue;
+            }
+            if mnamed_hd >= 0 || mset >= 0 || known_name(e, name) {
+              el::refuse(e, "a named argument");
+              return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+            }
           }
         }
         if el_trace::on() {
@@ -3229,6 +3241,25 @@ fn set_named_arg_hint(e: el::El, set_nr: integer, pos_base: integer, args: vecto
     }
   }
   chosen
+}
+
+// Says what is wrong with the argument `an` of `d`, the one function the call can mean: no parameter has that
+// name, or the call has given it already (`count` arguments so far).  False where that is not the fault.
+fn named_wrongly(e: el::El, d: integer, alone: boolean, an: text, np: integer, count: integer, at: integer) -> boolean {
+  if d < 0 || !alone || np >= count { return false; }
+  if !e.first_pass {
+    el::diag_error(e, at, if np < 0 { "Unknown parameter '{an}'" } else { "Parameter '{an}' already provided as positional argument {np}" });
+  }
+  true
+}
+
+// Does any definition go by `name`?  A call of none is told as such where it is made, its arguments read as
+// they stand.
+fn known_name(e: el::El, name: text) -> boolean {
+  for d in e.b.data.definitions {
+    if d.name == name || d.name.ends_with("_{name}") { return true; }
+  }
+  false
 }
 
 pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, list: &vector<ir::Node>, types: &vector<ir::TypeT>, built: &vector<ir::TypeT>) -> boolean {

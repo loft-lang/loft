@@ -111,16 +111,84 @@ fn test_the_least_used_go() {
   for n in names + others { _ = file("{d}/{n}").write(n); }
   _ = file("{d}/{names[1]!}.dschema").write("beside");
   for n in names {
-    old: process::Command = "touch -d 2020-01-0{n#index + 1} {process::path("{d}/{n}")}";
+    old: process::Command = "touch -t 2020010{n#index + 1}0000 {process::path("{d}/{n}")}";
     assert(old.run().ok, "a time of its own");
   }
   mode("{d}/{names[0]!}", "700");
   assert(lil_kept_file::take("{d}/{names[0]!}", "{d}/to"), "the oldest is used again");
-  lil_kept_file::bound(d, "native-c-", "", 3, [names[2]!]);
+  lil_kept_file::bound(d, "native-c-", "", 3, false, [names[2]!]);
   got = list_dir(d) ?? [];
   assert(got.contains(names[0]!) && !got.contains(names[1]!) && got.contains(names[2]!) && got.contains(names[3]!), "{got}");
   assert(!got.contains("{names[1]!}.dschema"), "with what lay beside it");
   for n in others { assert(got.contains(n), n); }
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// What a run keeps goes when nobody asked for it in a day, however little there is; an image of the standard
+// library, which costs more to make, does not.  A sidecar without its image goes, one of another name stays.
+#test
+fn test_what_lies_unused_goes_and_a_sidecar_with_its_image() {
+  if !has_modes() { return; }
+  d = room();
+  names = [for k in ["a", "b", "c"] { "loft-lil-std-{k}000000000000000.store" }];
+  others = ["loft-lil-std-prog.store.dschema", "loft-lil-std-eeeeeeeeeeeeeeee.dschema", "theirs.store.dschema"];
+  alone = "loft-lil-std-dddddddddddddddd.store.dschema";
+  for n in names + others + [alone, "{names[0]!}.dschema", "{names[1]!}.dschema"] { _ = file("{d}/{n}").write(n); }
+  for n in ["{names[0]!}", "{names[2]!}"] {
+    old: process::Command = "touch -t 202001010000 {process::path("{d}/{n}")}";
+    assert(old.run().ok, "unused since");
+  }
+  lil_kept_file::bound(d, "loft-lil-std-", ".store", 16, false, [names[2]!]);
+  got = list_dir(d) ?? [];
+  for n in names + others + ["{names[0]!}.dschema", "{names[1]!}.dschema"] { assert(got.contains(n), "{n} stays"); }
+  assert(!got.contains(alone), "a sidecar without its image");
+  lil_kept_file::bound(d, "loft-lil-std-", ".store", 16, true, [names[2]!]);
+  got = list_dir(d) ?? [];
+  for n in others + [names[1]!, names[2]!, "{names[1]!}.dschema"] { assert(got.contains(n), "{n}, used today, spared or another's"); }
+  assert(!got.contains(names[0]!) && !got.contains("{names[0]!}.dschema"), "unused since 2020: {got}");
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// Three of 700000 bytes where one megabyte may stay: the least used go until the rest fits.
+#test
+fn test_the_least_used_go_until_the_rest_fits() {
+  if !has_modes() { return; }
+  d = room();
+  crt::set_env("LOFT_CACHE_MAX_MB", "1");
+  crt::set_env("LOFT_CACHE_TTL_HOURS", "999999");
+  names = [for k in ["a", "b", "c"] { "native-c-{k}000000000000000" }];
+  for n in names {
+    _ = file("{d}/{n}").write([for i in 0..70000 { "0123456789" }].join(""));
+    old: process::Command = "touch -t 2020010{n#index + 1}0000 {process::path("{d}/{n}")}";
+    assert(old.run().ok, "a time of its own");
+  }
+  lil_kept_file::bound(d, "native-c-", "", 512, true, []);
+  crt::unset_env("LOFT_CACHE_MAX_MB");
+  crt::unset_env("LOFT_CACHE_TTL_HOURS");
+  got = list_dir(d) ?? [];
+  assert(!got.contains(names[0]!) && !got.contains(names[1]!) && got.contains(names[2]!), "{got}");
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// A kept file is never written again in its place, where a program may still run from it: the one of an earlier
+// build stays as it is, and one that is not to be trusted goes and leaves its room to a new file.
+#test
+fn test_a_kept_file_is_never_written_in_its_place() {
+  if !has_modes() { return; }
+  d = room();
+  for n in ["one", "two"] { _ = file("{d}/{n}").write(n); }
+  assert(lil_kept_file::keep("{d}/one", "{d}/kept", "a"), "the first");
+  held: process::Command = "ln {process::path("{d}/kept")} {process::path("{d}/runs")}";
+  assert(held.run().ok, "a program that runs");
+  assert(lil_kept_file::keep("{d}/two", "{d}/kept", "b"), "the second");
+  assert(file("{d}/kept").content() == "one" && file("{d}/runs").content() == "one", "the name stands for what is in it");
+  mode("{d}/kept", "666");
+  assert(lil_kept_file::keep("{d}/two", "{d}/kept", "c"), "one that others can write");
+  assert(file("{d}/kept").content() == "two" && file("{d}/runs").content() == "one", "{file("{d}/runs").content()}");
+  assert((list_dir(d) ?? []).filter(|n| { n.ends_with(".tmp") }).len() == 0, "nothing is left of the writing");
   c: process::Command = "rm -rf {process::path(d)}";
   _ = c.run();
 }

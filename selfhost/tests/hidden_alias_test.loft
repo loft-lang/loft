@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Visible — what a file keeps to itself with a `type` that is not `pub` stays closed wherever that type
+// stands in a result: alone, in a list, in a tuple, and in each of them within another; a plain value beside
+// it in the same tuple is open.
+//
+// CHANNEL: what the program prints, or the refusal it is given, one program for each place.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn test_a_type_kept_to_its_file_is_closed_at_every_depth() {
+  d = "{temp_dir() ?? "."}/loft-hidden-alias-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/lib/hid/src");
+  _ = file("{d}/lib/hid/loft.toml").write("[package]\nname = \"hid\"\nversion = \"0.1.0\"\n");
+  _ = file("{d}/lib/hid/src/hid.loft").write("type Id = integer;\npub fn one() -> Id {{ 5 }}\npub fn list() -> vector<Id> {{ [5] }}\npub fn deep() -> vector<vector<Id>> {{ [[5]] }}\npub fn pair() -> (Id, integer) {{ (5, 6) }}\npub fn both() -> (vector<Id>, (Id, integer)) {{ ([5], (5, 6)) }}\npub fn many() -> vector<(integer, Id, integer)> {{ [(4, 5, 6)] }}\npub fn plain() -> (integer, integer) {{ (5, 6) }}\n");
+  for c in [("one()", ""), ("list()[0]!", ""), ("deep()[0]![0]!", ""), ("pair().0", ""), ("pair().1", "7"), ("both().0[0]!", ""), ("both().1.0", ""), ("both().1.1", "7"),
+            ("many()[0]!.0", "5"), ("many()[0]!.1", ""), ("many()[0]!.2", "7"), ("plain().0", "6")] {
+    _ = file("{d}/p.loft").write("use hid;\nfn main() {{\n  v = hid::{c.0};\n  println(\"{{v + 1}}\");\n}}\n");
+    p: process::Command = "{process::path(beside())} --no-warnings --interpret --lib {process::path("{d}/lib")} {process::path("{d}/p.loft")}";
+    r = p.run(timeout: 120000);
+    if c.1 == "" {
+      assert(r.code != 0 && r.stdout == "" && r.stderr.contains("`Id` is abstract outside `hid`"), "{c.0}: {r.code} {r.stdout}{r.stderr}");
+    } else {
+      assert(r.code == 0 && r.stdout == "{c.1}\n", "{c.0}: {r.code} {r.stdout}{r.stderr}");
+    }
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}

@@ -81,6 +81,19 @@ fn test_where_loft_is_started_decides_nothing() {
 
 // What was decided at one run is decided again at the next (loft#3173).
 // @falsified-at: 7a55ad76c — the interpreter kept the release of its first run in all three.
+// A home that is reached through a link is the same home (a temporary directory of macOS is).
+// @falsified-at: fcdd3d2c5 — the program that had run before said "release 0.9.0".
+fn test_a_newer_release_is_seen_through_a_link() {
+  if !exists("/bin/sh") { return; }
+  d = room();
+  link: process::Command = "ln -s {process::path(d)} {process::path("{d}-link")}";
+  if !link.run().ok { return; }
+  script("{d}/bare/s.loft");
+  gets("{d}-link", "{d}-link/bare/s.loft", d, "0.9.0", "the newest");
+  release(d, "0.10.0");
+  gets("{d}-link", "{d}-link/bare/s.loft", d, "0.10.0", "a newer one has come");
+}
+
 fn test_a_lock_that_changes_is_followed() {
   d = room();
   package("{d}/pkg", ">=0.1");
