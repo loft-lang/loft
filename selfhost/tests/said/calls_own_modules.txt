@@ -1,0 +1,421 @@
+=== a_package_and_a_file_of_its_name
+--- file selfpkg/loft.toml
+[package]
+name = "selfpkg"
+version = "0.1.0"
+[library]
+entry = "src/selfpkg.loft"
+--- file selfpkg/src/selfpkg.loft
+pub fn from_the_entry() -> integer { 42 }
+--- file selfpkg/tests/selfpkg.loft
+use selfpkg::*;
+fn main() { assert(selfpkg::from_the_entry() == 42, "entry surface"); println("{from_the_entry()}"); }
+--- loft 0 --interpret selfpkg/tests/selfpkg.loft
+42
+=== its_own_module_before_that_of_another_package
+--- file pkg_dep/loft.toml
+[package]
+name = "pkg_dep"
+version = "0.1.0"
+[library]
+entry = "src/pkg_dep.loft"
+--- file pkg_dep/src/catalogue.loft
+pub fn part_list() -> integer { 7 }
+--- file pkg_dep/src/pkg_dep.loft
+pub use catalogue::*;
+pub fn dep_entry() -> integer { part_list() }
+--- file pkg_top/loft.toml
+[package]
+name = "pkg_top"
+version = "0.1.0"
+[library]
+entry = "src/pkg_top.loft"
+[dependencies]
+pkg_dep = { path = "../pkg_dep" }
+--- file pkg_top/src/catalogue.loft
+pub fn top_only() -> integer { 3 }
+--- file pkg_top/src/pkg_top.loft
+pub use pkg_dep::*;
+pub use catalogue::*;
+pub fn top_entry() -> integer { pkg_dep::part_list() }
+pub fn top_two() -> integer { top_only() }
+--- loft 0 --check pkg_top/src/pkg_top.loft
+ok
+=== the_other_order_of_use
+--- file pkg_dep/loft.toml
+[package]
+name = "pkg_dep"
+version = "0.1.0"
+[library]
+entry = "src/pkg_dep.loft"
+--- file pkg_dep/src/catalogue.loft
+pub fn part_list() -> integer { 7 }
+--- file pkg_dep/src/pkg_dep.loft
+pub use catalogue::*;
+pub fn dep_entry() -> integer { part_list() }
+--- file pkg_top/loft.toml
+[package]
+name = "pkg_top"
+version = "0.1.0"
+[library]
+entry = "src/pkg_top.loft"
+[dependencies]
+pkg_dep = { path = "../pkg_dep" }
+--- file pkg_top/src/catalogue.loft
+pub fn top_only() -> integer { 3 }
+--- file pkg_top/src/pkg_top.loft
+pub use catalogue::*;
+pub use pkg_dep::*;
+pub fn top_entry() -> integer { pkg_dep::part_list() }
+pub fn top_two() -> integer { top_only() }
+--- loft 0 --check pkg_top/src/pkg_top.loft
+ok
+=== a_module_of_another_name
+--- file pkg_dep/loft.toml
+[package]
+name = "pkg_dep"
+version = "0.1.0"
+[library]
+entry = "src/pkg_dep.loft"
+--- file pkg_dep/src/catalogue.loft
+pub fn part_list() -> integer { 7 }
+--- file pkg_dep/src/pkg_dep.loft
+pub use catalogue::*;
+pub fn dep_entry() -> integer { part_list() }
+--- file pkg_top/loft.toml
+[package]
+name = "pkg_top"
+version = "0.1.0"
+[library]
+entry = "src/pkg_top.loft"
+[dependencies]
+pkg_dep = { path = "../pkg_dep" }
+--- file pkg_top/src/choices.loft
+pub fn top_only() -> integer { 3 }
+--- file pkg_top/src/pkg_top.loft
+pub use pkg_dep::*;
+pub use choices::*;
+pub fn top_entry() -> integer { pkg_dep::part_list() }
+pub fn top_two() -> integer { top_only() }
+--- loft 0 --check pkg_top/src/pkg_top.loft
+ok
+=== one_module_used_by_two_files
+--- file pkg_dep/loft.toml
+[package]
+name = "pkg_dep"
+version = "0.1.0"
+[library]
+entry = "src/pkg_dep.loft"
+--- file pkg_dep/src/catalogue.loft
+pub fn part_list() -> integer { 7 }
+--- file pkg_dep/src/pkg_dep.loft
+pub use catalogue::*;
+pub fn dep_entry() -> integer { part_list() }
+--- file pkg_top/loft.toml
+[package]
+name = "pkg_top"
+version = "0.1.0"
+[library]
+entry = "src/pkg_top.loft"
+[dependencies]
+pkg_dep = { path = "../pkg_dep" }
+--- file pkg_top/src/choices.loft
+pub fn top_only() -> integer { 3 }
+--- file pkg_top/src/extra.loft
+pub use choices::*;
+pub fn extra_fn() -> integer { top_only() + 1 }
+--- file pkg_top/src/pkg_top.loft
+pub use choices::*;
+pub use extra::*;
+pub use pkg_dep::*;
+pub fn top_entry() -> integer { pkg_dep::part_list() }
+pub fn top_two() -> integer { top_only() + extra_fn() }
+--- loft 0 --check pkg_top/src/pkg_top.loft
+ok
+=== a_file_named_like_a_dependency
+--- file pkg_dep/loft.toml
+[package]
+name = "pkg_dep"
+version = "0.1.0"
+[library]
+entry = "src/pkg_dep.loft"
+--- file pkg_dep/src/catalogue.loft
+pub fn part_list() -> integer { 7 }
+--- file pkg_dep/src/pkg_dep.loft
+pub use catalogue::*;
+pub fn dep_entry() -> integer { part_list() }
+--- file pkg_top/loft.toml
+[package]
+name = "pkg_top"
+version = "0.1.0"
+[library]
+entry = "src/pkg_top.loft"
+[dependencies]
+pkg_dep = { path = "../pkg_dep" }
+--- file pkg_top/src/pkg_dep.loft
+pub fn shadow_fn() -> integer { 99 }
+--- file pkg_top/src/pkg_top.loft
+pub use pkg_dep::*;
+pub fn top_entry() -> integer { pkg_dep::part_list() }
+--- loft 0 --check pkg_top/src/pkg_top.loft
+ok
+=== use_self_all_public
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/tools.loft
+pub fn one() -> integer { 1 }
+pub fn two() -> integer { 2 }
+--- file pkg/src/pkg.loft
+pub use self::tools::*;
+fn main() { println("{one()}|{two()}") }
+--- loft 0 --interpret pkg/src/pkg.loft
+1|2
+=== use_self_one
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/tools.loft
+pub fn one() -> integer { 1 }
+pub fn two() -> integer { 2 }
+--- file pkg/src/pkg.loft
+use self::tools::one;
+fn main() { println("{one()}") }
+--- loft 0 --interpret pkg/src/pkg.loft
+1
+=== use_self_a_group
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/tools.loft
+pub fn one() -> integer { 1 }
+pub fn two() -> integer { 2 }
+--- file pkg/src/pkg.loft
+use self::tools::(one, two);
+fn main() { println("{one()}|{two()}") }
+--- loft 0 --interpret pkg/src/pkg.loft
+1|2
+=== use_self_renamed
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/tools.loft
+pub fn one() -> integer { 1 }
+pub fn two() -> integer { 2 }
+--- file pkg/src/pkg.loft
+use self::tools::(one as first);
+fn main() { println("{first()}") }
+--- loft 0 --interpret pkg/src/pkg.loft
+1
+=== use_self_all
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/tools.loft
+pub fn one() -> integer { 1 }
+pub fn two() -> integer { 2 }
+--- file pkg/src/pkg.loft
+use self::tools::*;
+fn main() { println("{one()}|{two()}") }
+--- loft 0 --interpret pkg/src/pkg.loft
+1|2
+=== use_self_with_a_flat_list
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/tools.loft
+pub fn one() -> integer { 1 }
+pub fn two() -> integer { 2 }
+--- file pkg/src/pkg.loft
+use self::tools::one, two;
+fn main() { println("{one()}") }
+--- loft 3 --check pkg/src/pkg.loft
+error: import multiple names with parentheses: `use self::tools::(a, b, …)`
+  --> pkg/src/pkg.loft:1:27
+  |
+1 | use self::tools::one, two;
+  |                           ^
+
+error: import multiple names with parentheses: `use self::tools::(a, b, …)`
+  --> pkg/src/pkg.loft:1:27
+  |
+1 | use self::tools::one, two;
+  |                           ^
+
+error: aborting due to 2 previous errors
+=== use_self_that_binds_nothing
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/tools.loft
+pub fn one() -> integer { 1 }
+pub fn two() -> integer { 2 }
+--- file pkg/src/pkg.loft
+use self::tools;
+fn main() { println("{tools::one()}") }
+--- loft 3 --check pkg/src/pkg.loft
+error: `use self::tools;` binds nothing — a bare `use` brings in only a qualifier, and a package's own module has none.  Write `use self::tools::*;` for its names, `use self::tools::(…);` for some, or `use self::tools as <alias>;` for a qualifier
+  --> pkg/src/pkg.loft:1:17
+  |
+1 | use self::tools;
+  |                 ^
+
+error: `use self::tools;` binds nothing — a bare `use` brings in only a qualifier, and a package's own module has none.  Write `use self::tools::*;` for its names, `use self::tools::(…);` for some, or `use self::tools as <alias>;` for a qualifier
+  --> pkg/src/pkg.loft:1:17
+  |
+1 | use self::tools;
+  |                 ^
+
+error: aborting due to 2 previous errors
+=== use_self_of_a_module_that_is_not_there
+--- file pkg_solo/loft.toml
+[package]
+name = "pkg_solo"
+version = "0.1.0"
+[library]
+entry = "src/pkg_solo.loft"
+--- file pkg_solo/src/pkg_solo.loft
+pub use self::nope::*;
+pub fn solo() -> integer { 1 }
+--- loft 3 --check pkg_solo/src/pkg_solo.loft
+error: package 'pkg_solo' has no module 'nope' — expected 'nope.loft' beside this file (or in its `lib/`)
+  --> pkg_solo/src/pkg_solo.loft:1:23
+  |
+1 | pub use self::nope::*;
+  |                       ^
+
+error: aborting due to 1 previous error
+=== use_self_outside_a_package
+--- file bare/helper.loft
+pub fn helper() -> integer { 1 }
+--- file bare/bare.loft
+use self::helper::*;
+fn main() { println("{helper()}") }
+--- loft 3 --check bare/bare.loft
+error: `use self::helper` needs a package: no `loft.toml` declaring `[package] name` was found above this file. Add one, or write `use helper;` to take the module by its shared name
+  --> bare/bare.loft:1:21
+  |
+1 | use self::helper::*;
+  |                     ^
+
+error: aborting due to 1 previous error
+=== its_own_module_as_a_qualifier
+--- file qpkg/loft.toml
+[package]
+name = "qpkg"
+version = "0.1.0"
+[library]
+entry = "src/qpkg.loft"
+--- file qpkg/src/surfaces.loft
+pub fn count() -> integer { 7 }
+--- file qpkg/src/qpkg.loft
+pub use self::surfaces::*;
+pub fn n() -> integer { surfaces::count() }
+--- loft 3 --check qpkg/src/qpkg.loft
+error: `surfaces` is this package's own module, bound by `use self::surfaces;` — it has no `surfaces::` qualifier.
+  The short qualifier is ONE slot shared by every package in the graph, and staying out of it is what `use self::` is for — so it is withheld on purpose, not missing.
+  fix: drop the qualifier (`use self::surfaces;` already imports its names bare), or bind one with `use self::surfaces as <alias>;` and write `<alias>::`.
+  note: an alias DOES take the shared slot, so choose a name no other package would — `qpkg_surfaces` rather than `surfaces`.
+  --> qpkg/src/qpkg.loft:2:41
+  |
+2 | pub fn n() -> integer { surfaces::count() }
+  |                                         ^
+
+error: aborting due to 1 previous error
+=== a_library_that_is_not_there
+--- file qpkg/loft.toml
+[package]
+name = "qpkg"
+version = "0.1.0"
+[library]
+entry = "src/qpkg.loft"
+--- file qpkg/src/qpkg.loft
+pub fn n() -> integer { nosuchlib::count() }
+--- loft 3 --check qpkg/src/qpkg.loft
+error: Unknown library 'nosuchlib'
+  --> qpkg/src/qpkg.loft:1:42
+  |
+1 | pub fn n() -> integer { nosuchlib::count() }
+  |                                          ^
+
+error: aborting due to 1 previous error
+=== a_test_named_after_its_module
+--- file modpkg/loft.toml
+[package]
+name = "modpkg"
+version = "0.1.0"
+--- file modpkg/src/load.loft
+pub fn hello() -> integer { 3 }
+--- file modpkg/tests/load.loft
+use load;
+fn main() { assert(load::hello() == 3, "the module's function"); }
+--- file modpkg/tests/loader.loft
+use load;
+fn main() { assert(load::hello() == 3, "the module's function"); }
+--- loft 0 --interpret modpkg/tests/load.loft
+--- loft 0 --interpret modpkg/tests/loader.loft
+=== a_test_beside_the_test_of_that_name
+--- file modpkg/loft.toml
+[package]
+name = "modpkg"
+version = "0.1.0"
+--- file modpkg/src/load.loft
+pub fn hello() -> integer { 3 }
+--- file modpkg/tests/load.loft
+use load;
+fn main() { assert(load::hello() == 3, "the test of load"); }
+--- file modpkg/tests/helper.loft
+pub fn helped() -> integer { 41 }
+--- file modpkg/tests/lower.loft
+use load;
+fn main() { assert(load::hello() == 3, "s1"); }
+--- file modpkg/tests/uses_helper.loft
+use helper;
+fn main() { assert(helper::helped() == 41, "s2"); }
+--- file modpkg/tests/sub/deep.loft
+use load;
+fn main() { assert(load::hello() == 3, "s3"); }
+--- loft 0 --interpret modpkg/tests/lower.loft
+--- loft 0 --interpret modpkg/tests/uses_helper.loft
+--- loft 0 --interpret modpkg/tests/sub/deep.loft
+=== an_update_of_a_type_named_with_its_library
+--- file shape/loft.toml
+[package]
+name = "shape"
+version = "0.1.0"
+[library]
+entry = "src/shape.loft"
+--- file shape/src/shape.loft
+pub struct Vec2 { pub x: integer, pub y: integer }
+pub fn at(x: integer, y: integer) -> Vec2 { Vec2 { x, y } }
+--- file prog.loft
+use shape;
+fn main() {
+  v = shape::at(3, 7);
+  w = shape::Vec2 { x: 9, ..v };
+  assert(v.x == 3, "{v}");
+  println("{v} {w}");
+}
+--- loft 0 --interpret --lib . prog.loft
+{x:3,y:7} {x:9,y:7}

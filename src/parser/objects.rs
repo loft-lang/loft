@@ -10250,7 +10250,7 @@ impl Parser {
     /// the rule the vector member's fill follows (`skip`, loft#1266), and the shape
     /// `linked-group-double-fill` advises on.  Run once the body is read, because which
     /// members the literal fills is not known before.
-    fn group_keyed_member_writes(
+    pub(crate) fn group_keyed_member_writes(
         &mut self,
         list: &mut [Value],
         code: &Value,
@@ -10520,7 +10520,7 @@ impl Parser {
     ///
     /// Empty for a struct with no group, which leaves every other literal emitting
     /// exactly the ops it did before.
-    fn linked_group_offsets(&mut self, td_nr: u32) -> HashSet<u16> {
+    pub(crate) fn linked_group_offsets(&mut self, td_nr: u32) -> HashSet<u16> {
         let mut out = HashSet::new();
         let struct_tp = self.data.def(td_nr).known_type();
         if struct_tp == u16::MAX {
@@ -10602,6 +10602,19 @@ impl Parser {
         found_fields: &HashSet<String>,
         group_primed: &HashSet<u16>,
     ) {
+        // The headers of a linked group are zeroed before the first of its defaults is written,
+        // which files its records in every member: a record that lies inside another, or a
+        // literal that names no member, has no prelude that did it.
+        let mut group_primed = group_primed.clone();
+        let mut members: Vec<u16> = self.linked_group_offsets(td_nr).into_iter().collect();
+        members.sort_unstable();
+        for off in members {
+            let at = pos.wrapping_add(off);
+            if group_primed.insert(at) {
+                let zero = [code.clone(), Value::Int(i32::from(at)), Value::Int(0)];
+                list.push(self.cl("OpSetInt4", &zero));
+            }
+        }
         for aid in 0..self.data.attributes(td_nr) {
             let tp = self.data.attr_type(td_nr, aid);
             let nm = self.data.attr_name(td_nr, aid);
@@ -10840,7 +10853,8 @@ impl Parser {
                 list.extend(write);
                 continue;
             }
-            list.push(self.set_field_no_check(td_nr, aid, pos, code.clone(), default));
+            let write = self.set_field_no_check(td_nr, aid, pos, code.clone(), default);
+            list.extend(self.grouped_default(write, td_nr, aid, pos, code));
         }
     }
 

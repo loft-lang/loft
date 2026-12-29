@@ -1295,8 +1295,12 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         e.source = saved_src;
       }
       if member != "" && el::use_exists(e, name) && (qual < 0 || (!e.first_pass && el::def(e, qual).def_type == el::DT_UNKNOWN)) {
-        el::refuse(e, "a qualified type the library does not declare before its use");
-        return null;
+        // (Told once for each name, however often it is written.)
+        if qual < 0 || !e.speculative.contains(qual) {
+          el::error_past(e, el::past_node(e, n), "Undefined type {name}::{member} — `{name}` declares no type `{member}`");
+          if qual >= 0 { e.speculative += [qual]; }
+        }
+        return ir::TyUnknown { n: 0 };
       }
       // loft#1848 — `lib::Type` reaches only what `use lib::*` would (`qualified_refusal`).
       if member != "" && el::use_exists(e, name) && !e.first_pass {

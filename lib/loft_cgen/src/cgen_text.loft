@@ -734,6 +734,8 @@ pub fn expand_epilogues_in(w: W, body: text) -> text {
   }
   texts = held_texts(w);
   out = "";
+  // A line marker before the epilogue's mark stands before each free, as before every line.
+  marker = "";
   lines = body.split('\n');
   for l in lines {
     // The body ends in a newline: the piece after it is no line.
@@ -743,10 +745,12 @@ pub fn expand_epilogues_in(w: W, body: text) -> text {
     if l.trim() == EPILOGUE_MARK {
       indent = l[0..l.size() - EPILOGUE_MARK.size()];
       for t in texts {
+        if t#index > 0 { out += marker; }
         out += "{indent}loft_text_free(cx, &{t});\n";
       }
       continue;
     }
+    marker = if l.starts_with("#line ") { "{l}\n" } else { "" };
     out += "{l}\n";
   }
   out

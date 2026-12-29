@@ -579,11 +579,25 @@ fn entry(target: integer, anchor: integer, call: text, runs: boolean) -> text {
   "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n{if runs { "    loft_heap_limit = 0;\n" } else { "" }}    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n"
 }
 
+// The comment that ends a function's run of `#line` markers in a unit that marks its loft lines
+// (`PlacedState.source_lines`): `resolve_line_resets` turns each into a `#line` back to the C file.
+LINE_RESET = "/*@loft-c-line*/";
+
+// The unit `c` with each `LINE_RESET` turned into `#line <the next line> "<c_path>"`: the code
+// between the loft functions belongs to the C file it is written in, not to the last loft line
+// before it.
+pub fn resolve_line_resets(c: text, c_path: text) -> text {
+  path = cgen_w::c_string(c_path);
+  out: vector<text> = [];
+  lines = c.split('\n');
+  for l in lines {
+    out += [if l.trim() == LINE_RESET { "#line {l#index + 2} {path}" } else { l }];
+  }
+  out.join("\n")
+}
+
 // The unit of the program in `b` (`emit_program`): the runtime — whole, so the unit compiles
-// alone (`@C169`) — the program's functions and a `main` that calls the program's.  `runtime_text` is `runtime`'s answer.  The debug unit
-// (`emit_program_with_source_lines`) marks each statement with a `#line`: a function without a
-// statement has none, so what is carried today is the same text in both forms, and the form
-// becomes a parameter with the first statement written.
+// alone (`@C169`) — the program's functions and a `main` that calls the program's.  `runtime_text` is `runtime`'s answer.
 pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
   emit_program_placed(b, per_file::empty_placed_state(), runtime_text)
 }

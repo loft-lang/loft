@@ -2749,6 +2749,21 @@ impl Parser {
         let mut code = Value::Var(w);
         let found: std::collections::HashSet<String> =
             given.iter().map(|(n, _, _)| n.clone()).collect();
+        // `@FR-Col-Group` — a linked group is written here as `parse_object` writes it: its
+        // headers first, what is given, the defaults, and then what the other members are owed.
+        let primed = self.linked_group_offsets(d);
+        let mut offsets: Vec<u16> = primed.iter().copied().collect();
+        offsets.sort_unstable();
+        for off in offsets {
+            let zero = [code.clone(), Value::Int(i32::from(off)), Value::Int(0)];
+            list.push(self.cl("OpSetInt4", &zero));
+        }
+        let known_tp = self.data.def(d).known_type();
+        let own: std::collections::HashSet<u16> = found
+            .iter()
+            .map(|n| self.database.position(known_tp, n))
+            .filter(|off| primed.contains(off))
+            .collect();
         let mut fills = Vec::new();
         for (name, mut value, value_tp) in given {
             if self.data.attr(d, &name) == usize::MAX {
@@ -2760,15 +2775,13 @@ impl Parser {
                 fills.push(bulk);
             }
         }
-        self.object_init(
-            &mut list,
-            d,
-            0,
-            &code,
-            &found,
-            &std::collections::HashSet::new(),
-        );
-        list.append(&mut fills);
+        self.object_init(&mut list, d, 0, &code, &found, &primed);
+        self.group_keyed_member_writes(&mut list, &code, d, &own);
+        let parent_ty = Type::Reference(d, crate::data::Deps::none());
+        for to in &fills {
+            let ops = self.keyed_sibling_view_fills(to, &parent_ty, &own);
+            list.extend(ops);
+        }
         // The field checks a literal of the twin runs once it is built (`parse_object`).
         let assert_dnr = self.data.def_nr("n_assert");
         for a_nr in 0..self.data.def(d).attributes().len() {

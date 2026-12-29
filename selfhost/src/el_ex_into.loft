@@ -2220,17 +2220,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
       if a.constant || found.contains(a.name) {
         continue;
       }
-      // A group member's zeroed header is its whole initialisation (`object_init` skips it);
-      // a declared default beside it is not carried.
-      if group.contains(field_position(e, d, a.name)) {
-        dv = el_ir::unspan(a.value[0] ?? ir::NdNull);
-        if dv is NdNull || dv == ir::NdInsert { items: [ir::NdNull] } {
-          continue;
-        }
-        el::refuse(e, "an omitted member of a linked collection group with a declared default");
-        return null;
-      }
-      defaults = field_default(e, vars, d, a#index, r, 0);
+      defaults = if group.contains(field_position(e, d, a.name)) { grouped_default(e, vars, d, a#index, r, 0) } else { field_default(e, vars, d, a#index, r, 0) };
       if defaults == null {
         return null;
       }
@@ -3550,6 +3540,63 @@ pub fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer,
   out_of_line_set(e, vars, fk[0]!, kt, sd, fe, init: true, owner_d: d, fname: el::def(e, d).attributes[a]!.name)
 }
 
+// `Parser::grouped_default` (`@FR-Col-Group`): the declared default of a field that a literal omits, as every
+// member of the field's linked group is to have it.  The group's headers are zero already, which is all an
+// empty default is.  A vector's records are filed in the members beside it, as `x.v += rows` does, with
+// those the literal gave them, which the vector holds; a keyed default is filed record by record.
+pub fn grouped_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: ir::Node, base: integer) -> vector<ir::Node>? {
+  at = el::def(e, d).attributes[a]!;
+  given = el_ir::unspan(at.value[0] ?? ir::NdNull);
+  if given is NdNull || given == ir::NdInsert { items: [ir::NdNull] } {
+    return [];
+  }
+  writes = field_default(e, vars, d, a, r, base) ?? return null;
+  st = el::def(e, d).known_type;
+  off = field_position(e, d, at.name);
+  members = el_ex_object::keyed_group_members(e, st, off);
+  // (The first write zeroes the header, which would lose what the group holds.)
+  own = writes[1..];
+  if len(members) < 2 || len(own) != 1 {
+    return own;
+  }
+  whole = if base == 0 { r } else { el::cl(e, "OpGetField", [r, ir::NdInt { n: base }, ir::NdInt { n: st }]) };
+  filed = filed_in_group(e, d, whole, a, own[0]!);
+  if filed != own[0]! {
+    return [filed];
+  }
+  content = [for m in members if m.off == off { m.content }][0]!;
+  place = el::cl(e, "OpGetField", [whole, ir::NdInt { n: off }, ir::NdInt { n: content }]);
+  resets = [for m in members if m.off != off { el::cl(e, "OpClearKeyed", [field_at_offset(place, m.off, m.content), ir::NdInt { n: m.content + 32768 }]) }];
+  resets + own + indexed_in_group(e, d, place, off, [])
+}
+
+// `write`, which copies a whole keyed value into field `a` of the record `r`, as a fill of its linked group:
+// `OpReplaceKeyed` fills the one member and leaves the others out of step.  Any other write is answered as it is.
+pub fn filed_in_group(e: el::El, d: integer, r: ir::Node, a: integer, write: ir::Node) -> ir::Node {
+  match write {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name != "OpReplaceKeyed" { return write; }
+      kt = match el_ir::unspan(args[2]!) { NdInt { n } => n % 32768, _ => return write };
+      st = el::def(e, d).known_type;
+      off = field_position(e, d, el::def(e, d).attributes[a]!.name);
+      me = [for f in el_schema::struct_fields(e, st) if f.position == off { f#index }][0] ?? return write;
+      el::cl(e, "OpFillKeyed", [r, args[0]!, ir::NdInt { n: kt }, ir::NdInt { n: st + 32768 }, ir::NdInt { n: me }])
+    },
+    _ => write
+  }
+}
+
+// One `OpIndexGroup` for each member beside the vector at `off`, whose place is `place`, but those at the
+// offsets `skip`.
+pub fn indexed_in_group(e: el::El, d: integer, place: ir::Node, off: integer, skip: const vector<integer>) -> vector<ir::Node> {
+  st = el::def(e, d).known_type;
+  me = -1;
+  for f in el_schema::struct_fields(e, st) { if f.position == off { me = f#index; } }
+  [for m in el_ex_object::keyed_group_members(e, st, off) if m.off != off && !skip.contains(m.off) {
+    el::cl(e, "OpIndexGroup", [place, field_at_offset(place, m.off, m.content), ir::NdInt { n: m.content }, ir::NdInt { n: st }, ir::NdInt { n: me }])
+  }]
+}
+
 // `object_init` for one omitted field at `base` bytes into the record `r`: a plain field its
 // type's default; a collection field its handle zeroed, the empty collection (`@FR-D-Coll`;
 // twice: the prime, then the default's own write); a struct field each of ITS fields' defaults, inline at its offset.  A number's default
@@ -3698,7 +3745,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   }
   // (…and an omitted struct-enum `E?` field is its four-byte child slot holding no record:
   // `OpSetInt4(r, pos, 0)`.)
-  if ft is TyOptional && match el_types::base(ft) { TyEnum { is_ref } => is_ref, _ => false } && base == 0 && (at.value[0] ?? ir::NdNull) is NdNull {
+  if ft is TyOptional && match el_types::base(ft) { TyEnum { is_ref } => is_ref, _ => false } && (at.value[0] ?? ir::NdNull) is NdNull {
     return [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }])];
   }
   if el_types::is_collection(ft) {
@@ -3741,12 +3788,14 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         el::refuse(e, "an omitted nullable or out-of-line struct field");
         return null;
       }
-      out: vector<ir::Node> = [];
+      // (The headers of a linked group are zeroed before the first of its defaults is written.)
+      grouped: vector<integer> = if e.first_pass { [] } else { linked_offsets(e, fd) };
+      out: vector<ir::Node> = [for go in grouped { el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos + go }, ir::NdInt { n: 0 }]) }];
       for fa in el::def(e, fd).attributes {
         if fa.constant {
           continue;
         }
-        sub = field_default(e, vars, fd, fa#index, r, pos);
+        sub = if grouped.contains(field_position(e, fd, fa.name)) { grouped_default(e, vars, fd, fa#index, r, pos) } else { field_default(e, vars, fd, fa#index, r, pos) };
         if sub == null {
           return null;
         }

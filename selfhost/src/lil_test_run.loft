@@ -519,7 +519,9 @@ pub fn canonical_path(p: text) -> text {
 // returning the closed `ir::Bundle` when runtime execution should proceed.
 fn copy_placed_state(dst: &per_file::PlacedState, src: per_file::PlacedState) {
   if src.per_file {
+    marks = dst.source_lines;
     dst = per_file::clone_placed(src);
+    dst.source_lines = marks;
   }
 }
 
@@ -870,18 +872,12 @@ fn coverage_rel_path(src: text, test_file: text, pkg_root: text) -> text {
   if src == "" || pkg_root == "" {
     return "";
   }
-  sn = strip_dot_slash(src);
-  tn = strip_dot_slash(test_file);
-  if sn == tn {
+  // By the file each names: a dependency named `<package>/../dep` is no part of the package.
+  sn = canonical_path(src);
+  if sn == canonical_path(test_file) {
     return "";
   }
-  if pkg_root == "." {
-    if sn.starts_with("/") || sn.starts_with("../") {
-      return "";
-    }
-    return sn;
-  }
-  rn = strip_dot_slash(pkg_root);
+  rn = canonical_path(pkg_root);
   pref = if rn == "/" { "/" } else { "{rn}/" };
   if !sn.starts_with(pref) {
     return "";
@@ -998,6 +994,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     strict_viol = crt::strict_violations();
     leaked = if asked { crt::live_stores() - live_before } else { 0 };
     left_types = if leaked > 0 { lil_test_leaks::rows_since(b, mark) } else { [] };
+    left_named = if leaked > 0 { lil_test_leaks::named_since(b, mark) } else { "" };
     leaked_texts = if leak_check || strict_stores || text_tl_on { crt::live_texts() - texts_before } else { 0 };
     if text_tl_on && leaked_texts > 0 {
       crt::text_tl_summary();
@@ -1025,7 +1022,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       msg = "{strict_viol} store-lifetime violation(s)";
     } else if leaked > 0 && (leak_check || strict_stores) {
       passed = false;
-      msg = "{leaked} store(s) not freed at exit";
+      msg = "{leaked} store(s) not freed at exit: {left_named}";
     } else if leaked_texts > 0 {
       passed = false;
       msg = "{leaked_texts} text buffer(s) not freed at exit";

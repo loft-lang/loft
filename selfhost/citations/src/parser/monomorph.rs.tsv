@@ -20,3 +20,4 @@ registered	@FR-E-Asgn	An instance's whole write of a vector field is the port's 
 registered	loft#1078	The port's `lower_open_object` mints its work ref from the pass-2 sequence (`el_vars::work_ref_p2`).	selfhost/src/el_ex_name.loft
 registered	loft#1689	An instance's update of a vector field replaces it (`OpReplaceVector`) in the port's `lower_open_object`.	selfhost/src/el_ex_name.loft
 registered	@C73	a dormant completion that fires on no program (a `for` over a vector ends on its length, so no `OpConvBoolFromRef` on a type-variable local is emitted); the port needs no twin
+registered	@FR-Col-Group	A generic literal writes a linked group in the port's `lower_open_object`.	selfhost/src/el_ex_name.loft

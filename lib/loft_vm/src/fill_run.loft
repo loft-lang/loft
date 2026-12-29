@@ -146,7 +146,7 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
     if more {
       back = s.code_pos;
       s.code_pos = ctx.regs[1] ?? 0;
-      s.enter(-1, back);
+      s.enter(state::worker_at(s.code_pos), back);
     } else {
       s.par_depths.remove(len(s.par_depths) - 1);
     }

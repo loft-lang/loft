@@ -19,7 +19,8 @@ use diagnostics;
 const COPY_MOVED = 32768;
 
 struct CopyCand {
-  site_id: integer,
+  // The number of the innermost statement the copy stands in (`cgen_deferred::numbered`).
+  stmt: integer,
   src: integer,
   projection: boolean,
   into_structure: boolean,
@@ -31,7 +32,7 @@ struct CopyCand {
 
 struct SurvivalWalk {
   pos: integer,
-  site_seq: integer,
+  stmt: integer,
   in_yield: boolean,
   cur_file: text,
   cur_line: integer,
@@ -96,12 +97,15 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
       pf = w.cur_file;
       pl = w.cur_line;
       pc = w.cur_col;
+      ps = w.stmt;
+      if opt_lease::dc_id(node) > 0 { w.stmt = opt_lease::dc_id(node); }
       if pos.file != "" { w.cur_file = pos.file; }
       if pos.line > 0 { w.cur_line = pos.line; w.cur_col = pos.pos; }
       walk_survival(b, w, inner);
       w.cur_file = pf;
       w.cur_line = pl;
       w.cur_col = pc;
+      w.stmt = ps;
       return;
     }
     NdLine { n } => {
@@ -115,8 +119,6 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
   }
   pos = w.pos;
   w.pos += 1;
-  w.site_seq += 1;
-  my_site = w.site_seq;
   n = scope_fn::unspan(node);
   match n {
     NdVar { n: v } => {
@@ -176,7 +178,7 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
           if is_field && len(args) > 1 {
             src = base_var(args[1]!, w.op_get_field);
             proj = !(scope_fn::unspan(args[1]!) is NdVar);
-            w.cands += [CopyCand { site_id: my_site, src: src, projection: proj, into_structure: true, end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
+            w.cands += [CopyCand { stmt: w.stmt, src: src, projection: proj, into_structure: true, end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
           }
         }
         return;
@@ -195,7 +197,7 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
           walk_survival(b, w, a);
         }
         if !(dest >= 0 && dest == src) && !w.in_yield && !moved {
-          w.cands += [CopyCand { site_id: my_site, src: src, projection: proj, into_structure: into_struct, end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
+          w.cands += [CopyCand { stmt: w.stmt, src: src, projection: proj, into_structure: into_struct, end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
         }
         return;
       }
@@ -364,26 +366,16 @@ fn first_read_line(node: ir::Node, target: integer, cur_line: integer) -> intege
   }
 }
 
-fn holds_copy_at(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: integer, src: integer) -> boolean {
-  // Check by walking with a temp counter? Simpler: match the exact OpAppendVector / OpCopyRecord of `src`!
-  n = scope_fn::unspan(node);
-  match n {
-    NdCall { def_nr: d, args } => {
-      if d == w.op_append && len(args) > 1 && !(scope_fn::unspan(args[0]!) is NdVar) && base_var(args[1]!, w.op_get_field) == src {
-        return true;
+fn holds_statement(node: ir::Node, stmt: integer) -> boolean {
+  match node {
+    NdSpan { inner } => opt_lease::dc_id(node) == stmt || holds_statement(inner, stmt),
+    _ => {
+      for c in scope_fn::children(node) {
+        if holds_statement(c, stmt) { return true; }
       }
-      if d == w.op_copy_record && len(args) > 1 && base_var(args[0]!, w.op_get_field) == src {
-        return true;
-      }
-    }
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    if holds_copy_at(b, w, c, end_pos, src) {
-      return true;
+      false
     }
   }
-  false
 }
 
 struct StmtSpan {
@@ -393,7 +385,8 @@ struct StmtSpan {
   found: boolean
 }
 
-fn find_copy_stmts(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: integer, src: integer, out: &StmtSpan) {
+// The statement that holds the copy made in statement `stmt`, and the next one of its list that reads `src`.
+fn find_copy_stmts(w: SurvivalWalk, node: ir::Node, stmt: integer, src: integer, out: &StmtSpan) {
   n = scope_fn::unspan(node);
   ops: vector<ir::Node> = [];
   match n {
@@ -404,7 +397,7 @@ fn find_copy_stmts(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: inte
   if len(ops) > 0 {
     ci = -1;
     for op in ops {
-      if holds_copy_at(b, w, op, end_pos, src) {
+      if holds_statement(op, stmt) {
         ci = op#index;
         break;
       }
@@ -422,7 +415,7 @@ fn find_copy_stmts(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: inte
     }
   }
   for c in scope_fn::children(n) {
-    find_copy_stmts(b, w, c, end_pos, src, out);
+    find_copy_stmts(w, c, stmt, src, out);
   }
 }
 
@@ -557,19 +550,19 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
     w = SurvivalWalk {
-      pos: 0, site_seq: 0, in_yield: false,
+      pos: 0, stmt: 0, in_yield: false,
       cur_file: def_file, cur_line: def.position.line, cur_col: 0,
       op_append: op_append, op_copy_record: op_copy_record, op_database: op_database, op_get_field: op_get_field,
       null_ops: null_ops, frees: frees, drops: drops, projections: projections,
       def_count: [], database_vars: [], last_use_pos: [], mut_max_pos: [], cands: []
     };
     ensure_var(w, scope_fn::count(def.variables));
+    body = cgen_deferred::numbered(body);
     walk_survival(b, w, body);
 
     if len(w.cands) == 0 {
       continue;
     }
-    body = cgen_deferred::numbered(body);
     f = def.variables;
     seen_sites: vector<text> = [];
     for cand in w.cands {
@@ -587,7 +580,7 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
         continue;
       }
       sp = StmtSpan { ops: [], copy_i: -1, use_j: -1, found: false };
-      find_copy_stmts(b, w, body, cand.end_pos, src, sp);
+      find_copy_stmts(w, body, cand.stmt, src, sp);
       if !sp.found {
         continue;
       }

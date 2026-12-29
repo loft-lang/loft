@@ -75,8 +75,13 @@ pub fn rows_since(b: const ir::Bundle, mark: integer) -> vector<text> {
 
 // The same as a program's own report names them, five at most (`kt=7 V×2, kt=9 W×1`), after how many there are.
 pub fn report_since(b: const ir::Bundle, mark: integer) -> text {
+  "{REPORT}{named_since(b, mark)}"
+}
+
+// `kt=7 V×2, kt=9 W×1`: the types of those stores with their numbers, five at most.
+pub fn named_since(b: const ir::Bundle, mark: integer) -> text {
   rows = left_since(mark);
-  out = REPORT;
+  out = "";
   for r in rows {
     if r#index == 5 {
       out += " ... and {len(rows) - 5} more";

@@ -147,3 +147,23 @@ fn test_unresolved_libraries_read_and_ask_the_index_once_in_a_run() {
   assert(kept.index_reads == 1, "still 1 index read after 12 misses + hit + raw query, got {kept.index_reads}");
   assert(kept.refresh_asks == 1, "still 1 refresh attempt after 12 misses, got {kept.refresh_asks}");
 }
+
+// @C167 — a build that ships asks for the advisories when the copy here is old, once an hour, and only
+// on a machine with a package of the registry.
+#test
+fn test_a_shipped_build_asks_for_the_advisories() {
+  o = home_with("auto_feed", ["base-1.0.0"]);
+  marker = "{lil_registry_cache::cache_in(o.home)}/advisories.asked";
+  lil_install::refresh_feed(o);
+  assert(!exists(marker), "not offline");
+  o.offline = false;
+  lil_install::refresh_feed(o);
+  assert(exists(marker) && file(marker).size == 0, "asked");
+  _ = file(marker).write("kept");
+  lil_install::refresh_feed(o);
+  assert(file(marker).size == 4, "not asked again within the hour");
+  bare = home_with("auto_feed_bare", []);
+  bare.offline = false;
+  lil_install::refresh_feed(bare);
+  assert(!exists("{lil_registry_cache::cache_in(bare.home)}/advisories.asked"), "no package, no question");
+}

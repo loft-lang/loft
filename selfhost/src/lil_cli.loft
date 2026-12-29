@@ -1029,6 +1029,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     eprintln("loft: {file_name::absent(file_name)}");
     return 2;
   }
+  // (Before anything reads the advisories.)
+  if ship_build { lil_install::refresh_feed(lil_install::default_options(lil_install::running_version(LOFT_VERSION))); }
 
   std_rc = 0;
   std = resolve_std_bundle(path_dir, path_given, std_rc);
@@ -1102,6 +1104,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
 
   if has_emit_c || has_native_emit {
     placed_em = per_file::empty_placed_state();
+    placed_em.source_lines = emit_c_lines;
     rc_em = 0;
     b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_em, open_world, rc_em, true);
     if b_em == null {
@@ -1162,7 +1165,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   used_per_file = false;
   prog_cwd = false;
   if auto_per_file {
-    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, denied, rt_dir, root, c_tmp);
+    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, denied, rt_dir, root, c_tmp, native_debug && !ship_build && !production);
     if pf.status == 0 {
       used_per_file = true;
       prog_cwd = pf.cwd;
@@ -1172,6 +1175,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
   if !used_per_file {
     placed_nat = per_file::empty_placed_state();
+    placed_nat.source_lines = native_debug && !ship_build && !production;
     rc_nat = 0;
     b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat, check_only);
     if b_nat == null {

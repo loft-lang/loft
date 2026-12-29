@@ -266,6 +266,7 @@ From the ledger of the tests inside `src/` ([README](README.md#the-tests-inside-
 | 10 | The tool took Windows for another system: it asked whether `path_sep()` is a backslash, and that is `/` everywhere, so no `.exe` name, no Windows triple | **done**: `crt::windows()`; nothing ran on Windows |
 | 11 | The port's interpreter had no production mode: a panic, a failed assertion and a second free ended the run, and none was logged (@C66) | **done**: `selfhost/tests/production_test.loft` |
 | 12 | A default that the program computes, met by a store of an older layout: the loaders that read page by page give a stored null the type's own value where the Rust refuses the load (loft#3148), and a whole load gives a variant's new field 0 (loft#3249).  The C writer and the type rows carry the fact (`DbField.computed`); the elaborator does not set it yet, nor does it make the function for a variant's field (`el_schema.loft`, `el_upgrade.loft`) | read |
+| 13 | A whole build at 32 bits (`--width 32`) holds a plain `integer` in 64 bits in the port's C: `cgen_types.ctype` narrows a local and nothing else, where the Rust narrows a parameter, a result, a tuple member, a literal, a 4-byte field read and a loop's counter too (`width32_c` and `as_wint` in `src/c/`).  The answers are the same on both, an index past 32 bits with them; it is the size and the speed of a program on a small board, and the wide ledger names more work | open: three cases of `tests/width32.rs` compare that ledger |
 
 **Done when** the rest of row 9 has its tests, and a running program is told of a `\` in a path
 (R18; how is question 4 of [QUESTIONS.md](QUESTIONS.md)).
@@ -406,7 +407,7 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | Order | What is missing | Seen |
 |---|---|---|
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
-| 10 | 116 programs of `selfhost/tests/said/owed.txt`: ten the port accepts and the Rust refuses, five it cannot build, 24 warnings too many, and other words for the rest.  `cloud-no-rust` works on them | measured |
+| 10 | Six programs of `selfhost/tests/said/owed.txt`: a function field without a default, which the Rust fills and the port refuses (loft#3334), a parallel loop over a vector of references (loft#3388), and two messages that wait for the next build of the port.  The 111 others are in `said/two_wordings.txt`, with the words of both | measured |
 | 11 | `LOFT_MEMORY_LIMIT` counted the compiler's own stores, so a small program stopped at the bound while it was still read.  The `main` of a program that runs programs takes no bound now; the runtime library that holds the program's stores reads it | `selfhost/tests/cli_outcomes_test.loft`; the suite's H-ClearRelease and H-Removed |
 | 12 | `fn f(p: H) -> H { if p.id > 0 { p } else { mk(9) } }`: the hook of `H` runs once in both, at another moment | measured |
 | 13 | A certificate of the machine's trust store that cannot be read or used was skipped in silence, by a program of either half compiled to C | `selfhost/tests/cert_store_test.loft` |
@@ -483,6 +484,7 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 | 15 | `loft debug --serve`, the debugger in a browser (`serve.rs`) | **done**: `lil_serve.loft` over the runtime's sockets, the page in `doc/loft-debug.html.in` (one file for both), and the requests `writeFile`, `runSuite`, `launchGame`, `gameStatus`, `stopGame` in `lil_rpc.loft`; `selfhost/tests/serve_test.loft` |
 | 16 | `loft fmt` cut the spaces at a line's end and called that formatted; `--check` passed what the Rust refuses | **done**: the port takes the package `tools/fmt`, the one the Rust runs, so there is one formatter (@PLN247 works on it); `selfhost/tests/fmt_test.loft` |
 | 17 | An interpreted program that takes over an edit while it runs (`LOFT_LIVE_RELOAD`: `1` at once, `hold` when the editor says so), and what an editor asks of it over the program's own socket: a break point, a step, a value, the held edits put in (`LOFT_DEBUG_CONTROL`, the messages that begin with `D!:`) | **done**: `lil_reload.loft`, `selfhost/tests/live_reload_test.loft`, `selfhost/tests/debug_channel_test.loft`. A changed function is compiled by itself on top of the running program, as the test runner compiles a file on its base (`el::clone_base`): every definition and type keeps its number and the new ones come behind. A frame already in the old body ends there. Not carried: a break point inside a COMPILED program (`LOFT_LIVE_FLIP`, `live_dispatch.rs`); the owner decided that live editing is the interpreter's ([C_BACKEND_PARITY.md](../../C_BACKEND_PARITY.md)) |
+| 18 | `--static`, `--dynamic`, `--install-libs` and the line `#link` are read and passed over (`lil_cli.loft`): a library's C shim is always compiled into the program.  Such a program runs anywhere, so nothing is lost by default; one who asks for the library beside the program, to replace it later or to share it, gets no such file and no word | open: do it, or let the options go from the Rust first |
 
 **Done when** each row has a test that needs no Rust, or a ruling that the feature goes, taken in the
 Rust first.
@@ -685,6 +687,8 @@ interpreted program and a compiled one (`store_trace_test.loft`, `src/c/tests/to
 | A table read by the wrong layout | `LOFT_KEY_LIST_VERIFY` | Leaves: the list it checks is not cached in the C runtime |
 | One store, watched | `LOFT_WATCH_STORE`, `LOFT_LOCK_BT`, `LOFT_STORE_TAG`, `LOFT_ALLOC_REPORT` | Leave, as [C_BACKEND_PARITY.md](../../C_BACKEND_PARITY.md) decided: `LOFT_STORES=timeline` and `LOFT_LEAK_SITES` answer it |
 | The way one store went, with the jumps to its free | `LOFT_LOG=store_life:<N>` | Port: `scripts/store_why.py` asks it, and the port answers with the whole debug log |
+| Where the coding standard is not met | `LOFT_CS_CENSUS` (`src/cs_census.rs`) | Port: its sites were counted once (@PLN244) and `parse_errors.rs` holds its kinds; the lints that came of it are there |
+| Why a copy could not be a move | `LOFT_TRACE_COPY_ADVICE` | Port: [DIAGNOSTICS.md](../../DIAGNOSTICS.md) tells of it, and `place_result.rs` counts by it which copies come back to the advice |
 | What a run copies | `LOFT_TRACE_COPY`, `LOFT_TRACE_CR`, `LOFT_TRACE_VADD` | Open: receipts name them, no test does |
 | The Rust's own code | `LOFT_REFREE_BACKTRACE`, `LOFT_TIMELINE_BT`, `LOFT_REF_LEAK_WARN`, `LOFT_LIB_ORDER`, `LOFT_STORE_PROFILE` (`_EACH`), `LOFT_ALIAS_GUARDS`, `LOFT_BUFFER_GUARDS`, `LOFT_LIVE_BUFFER_MISSES` | Leave: a stack of Rust calls, or the cost and the choices of a pass, which no test and no script reads |
 

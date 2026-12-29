@@ -3317,7 +3317,13 @@ fn room_keeps(b: ir::Bundle, w: W, v: ir::Node) -> boolean {
 // frame's `line` in a stack trace (STACKTRACE.md).
 fn note_site(x: Cx, w: W, v: ir::Node, ind: integer) {
   match loop_shape::unspan(v) {
-    NdLine { n } => w.cur_line = n,
+    NdLine { n } => {
+      w.cur_line = n;
+      if x.placed.source_lines && n != 0 && n != w.marked_line {
+        if w.marked_file == "" { w.marked_file = c_string(w.file); }
+        w.marked_line = n;
+      }
+    },
     NdBlock { block: _ } => {},
     NdInsert { items: _ } => {},
     _ => {
@@ -4485,6 +4491,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   body = cgen_text::expand_epilogues(w);
   statements = statement_count(body);
   out += body;
+  if w.marked_line != 0 { out += "{cgen::LINE_RESET}\n"; }
   // The arms' functions land only with the body that calls them: a body the writer declines is
   // written again, and its arms with it.
   if len(armed) == 2 {

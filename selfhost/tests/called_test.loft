@@ -43,3 +43,35 @@ fn test_what_a_native_run_adds() { called::holds("calls_natively", 3); }
 // Programs written as C: their answers, what the checked builds tell, and what the C they became holds.  (In parts: each compiles.)
 fn test_programs_written_as_c() { called::part_holds("calls_c_programs", 56, 0, 2); }
 fn test_programs_written_as_c_too() { called::part_holds("calls_c_programs", 56, 1, 2); }
+
+// A store of an older layout: what an upgrade tells, what it refuses, and what the program reads after.  (In parts: each compiles.)
+fn test_an_older_store_is_upgraded() { called::part_holds("calls_upgrades", 74, 0, 3); }
+fn test_an_older_store_is_upgraded_too() { called::part_holds("calls_upgrades", 74, 1, 3); }
+fn test_an_older_store_is_upgraded_as_well() { called::part_holds("calls_upgrades", 74, 2, 3); }
+
+// A program or a library of 32 bits.
+fn test_a_build_of_32_bits() { called::holds("calls_width", 13); }
+
+// A name no file declares: which package has it, by the index that is kept.
+fn test_a_missing_name_and_its_package() { called::holds("calls_missing_names", 10); }
+
+// Which functions of a file are its tests, and what a test that leaves a store is told.
+fn test_which_functions_are_tests() { called::holds("calls_discovery", 9); }
+
+// The warnings of a test run are those of a plain one.
+fn test_a_test_run_warns_as_a_plain_one() { called::holds("calls_lints_in_tests", 9); }
+
+// Two files of one package that use each other, and a package file beside a dependency of its name.
+fn test_the_files_of_a_package() { called::holds("calls_package_layout", 2); }
+
+// What a changed type means for a store of the last release: what converts, what is refused and why.
+fn test_what_an_upgrade_goes_through() { called::holds("calls_upgrade_map", 24); }
+
+// What `use` finds of a package's own modules, of `use self::` and of another package's of the same name.
+fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 20); }
+
+// What a package asks of the loft that reads it, where its dependencies are, and what its files see of each other.
+fn test_what_a_package_asks_for() { called::holds("calls_packages", 16); }
+
+// Which of two copies of one value could have been a move.
+fn test_which_copy_is_named() { called::holds("calls_copies", 3); }

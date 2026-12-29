@@ -244,6 +244,12 @@ fn read_fact(l: Layout, line: text) {
   if fact == "linked" {
     return;
   }
+  // (The functions a slot holds, by their number in the program that wrote the store: a load finds them
+  // by name, so no upgrade is refused for them.)
+  if fact.starts_with("functions=") {
+    if named(l, what) < 0 { l.problem = "no type `{what}`"; }
+    return;
+  }
   dot = what.rfind(".") ?? -1;
   at = if dot < 0 { -1 } else { named(l, what[0..dot]) };
   if at < 0 {

@@ -1,0 +1,533 @@
+=== an_unchanged_layout
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct T { k: integer, n: text }
+pub struct W { items: hash<T[k]>, c: integer }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct T { k: integer, n: text }
+pub struct W { items: hash<T[k]>, c: integer }
+fn main() {}
+--- loft 0 layout check prog.loft
+=== an_added_field
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+pub struct W { a: integer }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (1 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+pub struct W { a: integer, b: text, c: float = 1.5 }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  W.b added: filled with its default
+  W.c added: filled with its default
+=== a_removed_field
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+pub struct W { a: integer, b: text }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (1 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+pub struct W { a: integer }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  W.b removed: its values are not kept
+=== one_field_for_another
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+pub struct W { a: integer, old_name: text }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (1 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+pub struct W { a: integer, new_name: text }
+fn main() {}
+--- loft 1 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  refused: W — `W` loses old_name and gains new_name in one upgrade, which looks like a rename; keep the old field, give the new one a default that reads it (`new: T = $.old`), upgrade, then remove the old one
+=== a_wider_number
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+pub struct W { a: u8, b: i16, c: single }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (1 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+pub struct W { a: integer, b: i32, c: float }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  W.a: widened from `byte` to `integer`
+  W.b: widened from `short_raw<-32768,false>` to `int<-2147483647,false>`
+  W.c: widened from single to float
+=== a_narrower_number
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+pub struct W { a: integer }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (1 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+pub struct W { a: u8 }
+fn main() {}
+--- loft 1 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  refused: W.a — narrows from `integer` to `byte`: a stored value may not fit
+=== another_range_of_the_same_width
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+pub struct W { a: u8 }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (1 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+pub struct W { a: i8 }
+fn main() {}
+--- loft 1 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  refused: W.a — narrows from `byte` to `byte<-128,false>`: a stored value may not fit
+=== a_question_mark_lost
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct S { x: integer }
+pub struct W { a: u8?, b: vector<i32?>, c: S?, d: vector<vector<integer?>>, e: (integer, i32?) }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct S { x: integer }
+pub struct W { a: integer limit(0, 255), b: vector<i32>, c: S, d: vector<vector<integer>>, e: (integer, i32) }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  W.a holds no null: a stored one becomes its default
+  W.b[] holds no null: a stored one becomes its default
+  W.c holds no null: a stored one becomes its default
+  W.d[][] holds no null: a stored one becomes its default
+  __tuple<integer,integer>._1 holds no null: a stored one becomes its default
+=== a_record_of_its_own_of_another_type
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct A { v: integer, next: A? }
+pub struct W { t: A? }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct B { v: integer, next: B? }
+pub struct W { t: B? }
+fn main() {}
+--- loft 1 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  A is gone: a store whose root is a `A` cannot be read
+  refused: W.t — holds an out-of-line record, which an upgrade does not convert
+=== a_changed_enum_that_holds_itself
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+enum Ty { Wrap { inner: Ty }, Leaf { v: integer } }
+pub struct W { t: Ty }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+enum Ty { Wrap { inner: Ty }, Leaf { v: integer, w: integer } }
+pub struct W { t: Ty }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  Leaf.w added: filled with its default
+=== a_text_that_becomes_a_number
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+pub struct W { a: text }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (1 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+pub struct W { a: integer }
+fn main() {}
+--- loft 1 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  refused: W.a — changes from text to an integer
+=== a_field_of_another_struct
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct A { x: integer }
+struct B { x: integer }
+pub struct W { f: A }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct A { x: integer }
+struct B { x: integer }
+pub struct W { f: B }
+fn main() {}
+--- loft 1 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  refused: W.f — now holds a `B` where the store holds a `A`
+=== a_type_that_holds_itself_gains_a_field
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct N { v: integer, next: N? }
+pub struct W { t: N }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct N { v: integer, next: N?, tag: text }
+pub struct W { t: N }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  N.tag added: filled with its default
+=== an_enum_starts_to_hold_itself
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+enum Ty { Leaf { v: integer } }
+struct A { t: Ty }
+pub struct W { a: A }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (3 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+enum Ty { Leaf { v: integer }, Up { a: A } }
+struct A { t: Ty }
+pub struct W { a: A }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  A.t: the `Ty` moves into a record of its own, because it can now hold itself
+  Ty.Up added
+  W.a.t: the `Ty` moves into a record of its own, because it can now hold itself
+=== an_enum_stops_holding_itself
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+enum Ty { Leaf { v: integer }, Up { a: A } }
+struct A { t: Ty }
+pub struct W { a: A }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (3 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+enum Ty { Leaf { v: integer } }
+struct A { t: Ty }
+pub struct W { a: A }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  A.t: the `Ty` moves back inline, because it can no longer hold itself
+  Ty.Up removed: such a value becomes null
+  Up is gone: a store whose root is a `Up` cannot be read
+  W.a.t: the `Ty` moves back inline, because it can no longer hold itself
+=== other_captures
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+pub struct W { f: fn(integer) -> integer, n: integer }
+fn mk(k: integer) -> W { W { f: fn(x: integer) -> integer { x + k }, n: 1 } }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (1 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+pub struct W { f: fn(integer) -> integer, n: integer }
+fn mk(k: integer, j: integer) -> W { W { f: fn(x: integer) -> integer { x + k + j }, n: 1 } }
+fn main() {}
+--- loft 1 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  refused: W.f__closure_rec — the variables this function captures changed, so it can no longer be read back
+=== a_struct_inside_another
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct In { x: integer }
+pub struct W { inner: In, items: vector<In> }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct In { x: integer, y: integer }
+pub struct W { inner: In, items: vector<In> }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  In.y added: filled with its default
+=== a_variant_more
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+enum C { Red, Green }
+pub struct W { c: C }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+enum C { Red, Green, Blue }
+pub struct W { c: C }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  C.Blue added
+=== a_variant_less
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+enum C { Red, Green, Blue }
+pub struct W { c: C? }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+enum C { Red, Blue }
+pub struct W { c: C? }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  C.Green removed: such a value becomes null
+=== another_key
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct T { a: integer, b: text }
+pub struct W { h: hash<T[a]> }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct T { a: integer, b: text }
+pub struct W { h: hash<T[b]> }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  W.h: rebuilt under the key [b] (was [a])
+=== another_collection
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct T { a: integer }
+pub struct W { h: hash<T[a]> }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct T { a: integer }
+pub struct W { h: index<T[a]> }
+fn main() {}
+--- loft 1 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  refused: W.h — changes from a hash to an index
+=== records_that_gain_an_index_elsewhere
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct T { k: integer, n: text }
+pub struct W { items: vector<T> }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct T { k: integer, n: text }
+pub struct W { items: vector<T> }
+struct X { by_k: index<T[k]> }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  W.items: each `T` moves into a record of its own, because a keyed collection over `T` now exists
+=== records_that_lose_an_index_elsewhere
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct T { k: integer, n: text }
+pub struct W { items: vector<T> }
+struct X { by_k: index<T[k]> }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct T { k: integer, n: text }
+pub struct W { items: vector<T> }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  W.items: each `T` moves back inline, because no keyed collection over `T` is left
+=== a_reference
+--- file loft.toml
+[package]
+name = "cell"
+version = "1.0"
+--- file prog.loft
+struct T { k: integer }
+pub struct W { items: vector<T>, r: reference<T>?, n: integer }
+fn main() {}
+--- loft 0 layout accept prog.loft
+loft layout: recorded baseline (2 user types)
+--- file loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file prog.loft
+struct T { k: integer }
+pub struct W { items: vector<T>, r: reference<T>?, n: integer, m: integer }
+fn main() {}
+--- loft 0 layout check prog.loft
+loft layout: a store written with the baseline layout upgrades as follows
+  W.m added: filled with its default

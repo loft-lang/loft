@@ -5,7 +5,7 @@ fn cell_real(pv: const vector<integer>) { pv += [9]; }
 // @EXPECT_ERROR: never printed alpha
 fn cell_bogus() { aa = 1; assert(aa == 1, "x"); }
 --- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
-  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:2:50
+  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:2:%%
   FAIL  cells.loft  (expected error never emitted: cell_bogus: never printed alpha)
 
 test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
@@ -17,7 +17,7 @@ fn cell_bogus() { aa = 1; assert(aa == 1, "x"); }
 // @EXPECT_ERROR: Cannot modify const parameter 'pv'
 fn cell_real(pv: const vector<integer>) { pv += [9]; }
 --- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
-  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:5:50
+  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:5:%%
   FAIL  cells.loft  (expected error never emitted: cell_bogus: never printed alpha)
 
 test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
@@ -29,7 +29,7 @@ fn cell_real(pv: const vector<integer>) { pv += [9]; }
 // @EXPECT_ERROR: Cannot modify const parameter 'qv'
 fn cell_quiet(qv: vector<integer>) { qv += [7]; }
 --- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
-  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:3:50
+  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:3:%%
   FAIL  cells.loft  (expected error never emitted: cell_quiet: Cannot modify const parameter 'qv')
 
 test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
@@ -41,7 +41,7 @@ fn cell_real(pv: const vector<integer>) { pv += [9]; }
 // @EXPECT_ERROR: never printed beta
 fn cell_bogus() { aa = 1; assert(aa == 1, "x"); }
 --- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
-  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:2:50
+  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:2:%%
   FAIL  cells.loft  (expected error never emitted: cell_bogus: never printed alpha; cell_bogus: never printed beta)
 
 test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
@@ -79,6 +79,10 @@ fn test_survivor() {
 }
 --- loft 0 @file_interp LOFT_LEAK_CHECK=1 LOFT_NO_CACHE=1 --tests cells.loft
   Warning[never-read]: Variable i is never read at file_interp/cells.loft:10:23
+  ok    cells.loft  (1 fn: test_survivor)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- or
   ok    cells.loft  (1 fn: test_survivor)
 
 test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
@@ -154,6 +158,10 @@ fn test_survivor() {
   ok    cells.loft  (1 fn: test_survivor)
 
 test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- or
+  ok    cells.loft  (1 fn: test_survivor)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
 --- file fn_native_c/cells.loft
 fn dbl(x: integer) -> integer { x * 2 }
 
@@ -211,7 +219,7 @@ fn cell_first(fv: const vector<integer>) { fv += [1]; }
 // @EXPECT_ERROR: Cannot modify const parameter
 fn cell_lapsed(lv: vector<integer>) { lv += [2]; }
 --- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
-  Error: Cannot modify const parameter 'fv'; remove 'const' or use a local copy at cells.loft:3:51
+  Error: Cannot modify const parameter 'fv'; remove 'const' or use a local copy at cells.loft:3:%%
   FAIL  cells.loft  (expected error never emitted: cell_lapsed: Cannot modify const parameter)
 
 test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]

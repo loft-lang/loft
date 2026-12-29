@@ -1,0 +1,1117 @@
+=== a_64_bit_caller_narrows_its_arguments_into_a_32_bit_library
+--- file lib/wlib.loft
+#width 32
+pub struct Box { pub v: integer }
+pub fn twice(x: integer) -> integer { x * 2 }
+pub fn half(x: float) -> float { x / 2.0 }
+pub fn get(self: const Box, k: integer) -> integer { self.v + k }
+pub fn keep(x: i64) -> i64 { x }
+pub fn alpha() -> i64 { 0xFF000000l }
+--- file main.loft
+use wlib;
+fn big() -> integer { 21 }
+fn huge() -> integer { 5000000000 }
+fn main() {
+  a = big();
+  b = wlib::Box { v: 1 };
+  println("{wlib::twice(a)} {wlib::twice(huge())} {wlib::half(3.0)} {b.get(a)} {wlib::twice(a | 1)} {wlib::keep(huge())} {wlib::alpha()}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/lib <d>/main.loft
+42 null 1.5 22 42 5000000000 4278190080
+=== a_64_bit_field_stored_in_a_32_bit_slot_is_narrowed
+--- file store32/lib/wlib.loft
+#width 64
+pub struct Big { pub v: integer }
+pub fn mk(x: i64) -> Big { Big { v: x } }
+--- file store32/main.loft
+#width 32
+use wlib::*;
+fn main() {
+  ka: integer = mk(7l).v;
+  kb: integer = mk(5000000000l).v;
+  println("{ka} {kb}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/store32/lib <d>/store32/main.loft
+7 null
+--- file store64/lib/wlib.loft
+#width 64
+pub struct Big { pub v: integer }
+pub fn mk(x: i64) -> Big { Big { v: x } }
+--- file store64/main.loft
+use wlib::*;
+fn main() {
+  kb: integer = mk(5000000000l).v;
+  println("{kb}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/store64/lib <d>/store64/main.loft
+5000000000
+--- file store-u8/lib/wlib.loft
+#width 64
+pub struct Big { pub v: integer }
+pub fn mk(x: i64) -> Big { Big { v: x } }
+--- file store-u8/main.loft
+#width 32
+use wlib::*;
+fn main() {
+  z: u8 = mk(7l).v;
+  println("{z}");
+}
+--- loft 3 LOFT_NO_CACHE=1 --interpret --lib <d>/store-u8/lib <d>/store-u8/main.loft
+error: cannot implicitly narrow integer to u8 (may lose data) — give it a fallback with `?? <value>`, or make the destination `u8?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 255`)
+  --> store-u8/main.loft:4:20|11
+  |
+4 |   z: u8 = mk(7l).v;
+%%^
+
+error: aborting due to 1 previous error
+--- file store32/lib/wlib.loft
+#width 64
+pub struct Big { pub v: integer }
+pub fn mk(x: i64) -> Big { Big { v: x } }
+--- file store32/main.loft
+#width 32
+use wlib::*;
+fn main() {
+  ka: integer = mk(7l).v;
+  kb: integer = mk(5000000000l).v;
+  println("{ka} {kb}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --lib <d>/store32/lib <d>/store32/main.loft
+7 null
+--- file store64/lib/wlib.loft
+#width 64
+pub struct Big { pub v: integer }
+pub fn mk(x: i64) -> Big { Big { v: x } }
+--- file store64/main.loft
+use wlib::*;
+fn main() {
+  kb: integer = mk(5000000000l).v;
+  println("{kb}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --lib <d>/store64/lib <d>/store64/main.loft
+5000000000
+--- file store-u8/lib/wlib.loft
+#width 64
+pub struct Big { pub v: integer }
+pub fn mk(x: i64) -> Big { Big { v: x } }
+--- file store-u8/main.loft
+#width 32
+use wlib::*;
+fn main() {
+  z: u8 = mk(7l).v;
+  println("{z}");
+}
+--- loft 3 LOFT_NO_CACHE=1 --native-c --lib <d>/store-u8/lib <d>/store-u8/main.loft
+error: cannot implicitly narrow integer to u8 (may lose data) — give it a fallback with `?? <value>`, or make the destination `u8?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 255`)
+  --> store-u8/main.loft:4:20|11
+  |
+4 |   z: u8 = mk(7l).v;
+%%^
+
+error: aborting due to 1 previous error
+=== a_cast_to_integer_is_an_i32_under_the_regime
+--- file castint32/lib/wlib.loft
+--- file castint32/main.loft
+fn turn(a: float) -> integer { round(a / 30.0) as integer ?? -1 }
+fn big(a: float) -> integer { ((a as integer) / 1000) ?? -2 }
+fn main() {
+  println("{turn(95.0)} {turn(-95.0)} {big(5000000000.0)} {big(7000.0)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --interpret --lib <d>/castint32/lib <d>/castint32/main.loft
+3 -3 -2 7
+--- file castint64/lib/wlib.loft
+--- file castint64/main.loft
+fn turn(a: float) -> integer { round(a / 30.0) as integer ?? -1 }
+fn big(a: float) -> integer { ((a as integer) / 1000) ?? -2 }
+fn main() {
+  println("{turn(95.0)} {turn(-95.0)} {big(5000000000.0)} {big(7000.0)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/castint64/lib <d>/castint64/main.loft
+3 -3 5000000 7
+--- file castnat32/lib/wlib.loft
+--- file castnat32/main.loft
+fn turn(a: float) -> integer { round(a / 30.0) as integer ?? -1 }
+fn big(a: float) -> integer { ((a as integer) / 1000) ?? -2 }
+fn main() {
+  println("{turn(95.0)} {turn(-95.0)} {big(5000000000.0)} {big(7000.0)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --native-c --lib <d>/castnat32/lib <d>/castnat32/main.loft
+3 -3 -2 7
+--- file castnat64/lib/wlib.loft
+--- file castnat64/main.loft
+fn turn(a: float) -> integer { round(a / 30.0) as integer ?? -1 }
+fn big(a: float) -> integer { ((a as integer) / 1000) ?? -2 }
+fn main() {
+  println("{turn(95.0)} {turn(-95.0)} {big(5000000000.0)} {big(7000.0)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --lib <d>/castnat64/lib <d>/castnat64/main.loft
+3 -3 5000000 7
+--- file cast-c32/main.loft
+fn turn(a: float) -> integer { round(a / 30.0) as integer ?? -1 }
+fn big(a: float) -> integer { ((a as integer) / 1000) ?? -2 }
+fn main() {
+  println("{turn(95.0)} {turn(-95.0)} {big(5000000000.0)} {big(7000.0)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/cast-c32/main.ledger LOFT_WIDTH=32 --native-c --native-emit <d>/cast-c32/main.c <d>/cast-c32/main.loft
+=== a_library_keeps_64_bits_with_its_own_width_line
+--- file lib/wlib.loft
+#width 64
+pub fn plain() -> integer { 2147483647 + 1 }
+pub fn wide() -> i64 { 2147483647 + 1 }
+--- file main.loft
+use wlib;
+fn main() {
+  p = wlib::plain();
+  w = wlib::wide();
+  println("{p} {w}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --interpret --lib <d>/lib <d>/main.loft
+null 2147483648
+=== a_library_takes_32_bits_with_its_own_width_line
+--- file lib/wlib.loft
+#width 32
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file main.loft
+use wlib;
+fn main() {
+  s = wlib::add(2147483647, 1);
+  u = 2147483647 + 1;
+  println("{s} {u}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/lib <d>/main.loft
+null 2147483648
+=== a_loop_counter_takes_the_files_width
+--- file walkint32/lib/wlib.loft
+--- file walkint32/main.loft
+struct P { a: integer }
+fn walk(ps: vector<P>) -> integer {
+  s = 0;
+  for p in ps { s += p.a + p#index; }
+  s
+}
+fn main() {
+  ps = [P { a: 3 }, P { a: 5 }, P { a: 9 }];
+  println("{walk(ps)} {sizeof(integer)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --interpret --lib <d>/walkint32/lib <d>/walkint32/main.loft
+20 4
+--- file walkint64/lib/wlib.loft
+--- file walkint64/main.loft
+struct P { a: integer }
+fn walk(ps: vector<P>) -> integer {
+  s = 0;
+  for p in ps { s += p.a + p#index; }
+  s
+}
+fn main() {
+  ps = [P { a: 3 }, P { a: 5 }, P { a: 9 }];
+  println("{walk(ps)} {sizeof(integer)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/walkint64/lib <d>/walkint64/main.loft
+20 8
+--- file walknat32/lib/wlib.loft
+--- file walknat32/main.loft
+struct P { a: integer }
+fn walk(ps: vector<P>) -> integer {
+  s = 0;
+  for p in ps { s += p.a + p#index; }
+  s
+}
+fn main() {
+  ps = [P { a: 3 }, P { a: 5 }, P { a: 9 }];
+  println("{walk(ps)} {sizeof(integer)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --native-c --lib <d>/walknat32/lib <d>/walknat32/main.loft
+20 4
+--- file walknat64/lib/wlib.loft
+--- file walknat64/main.loft
+struct P { a: integer }
+fn walk(ps: vector<P>) -> integer {
+  s = 0;
+  for p in ps { s += p.a + p#index; }
+  s
+}
+fn main() {
+  ps = [P { a: 3 }, P { a: 5 }, P { a: 9 }];
+  println("{walk(ps)} {sizeof(integer)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --lib <d>/walknat64/lib <d>/walknat64/main.loft
+20 8
+--- file walk-c32/main.loft
+struct P { a: integer }
+fn walk(ps: vector<P>) -> integer {
+  s = 0;
+  for p in ps { s += p.a + p#index; }
+  s
+}
+fn main() {
+  ps = [P { a: 3 }, P { a: 5 }, P { a: 9 }];
+  println("{walk(ps)} {sizeof(integer)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/walk-c32/main.ledger LOFT_WIDTH=32 --native-c --native-emit <d>/walk-c32/main.c <d>/walk-c32/main.loft
+--- file walk-c64/main.loft
+struct P { a: integer }
+fn walk(ps: vector<P>) -> integer {
+  s = 0;
+  for p in ps { s += p.a + p#index; }
+  s
+}
+fn main() {
+  ps = [P { a: 3 }, P { a: 5 }, P { a: 9 }];
+  println("{walk(ps)} {sizeof(integer)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/walk-c64/main.ledger --native-c --native-emit <d>/walk-c64/main.c <d>/walk-c64/main.loft
+=== a_removal_in_a_walk_steps_a_32_bit_index_back
+--- file removeint32/lib/wlib.loft
+--- file removeint32/main.loft
+struct B { n: integer }
+fn thin(bs: vector<B>) -> integer {
+  seen = 0;
+  for b in bs {
+    seen += b.n;
+    if b.n % 2 == 0 { b#remove; }
+  }
+  seen
+}
+fn main() {
+  bs = [B { n: 2 }, B { n: 4 }, B { n: 5 }, B { n: 6 }, B { n: 7 }];
+  guard = 77;
+  seen = thin(bs);
+  left = 0;
+  for b in bs { left = left * 10 + b.n; }
+  println("{seen} {len(bs)} {left} {guard}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --interpret --lib <d>/removeint32/lib <d>/removeint32/main.loft
+24 2 57 77
+--- file removeint64/lib/wlib.loft
+--- file removeint64/main.loft
+struct B { n: integer }
+fn thin(bs: vector<B>) -> integer {
+  seen = 0;
+  for b in bs {
+    seen += b.n;
+    if b.n % 2 == 0 { b#remove; }
+  }
+  seen
+}
+fn main() {
+  bs = [B { n: 2 }, B { n: 4 }, B { n: 5 }, B { n: 6 }, B { n: 7 }];
+  guard = 77;
+  seen = thin(bs);
+  left = 0;
+  for b in bs { left = left * 10 + b.n; }
+  println("{seen} {len(bs)} {left} {guard}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/removeint64/lib <d>/removeint64/main.loft
+24 2 57 77
+--- file removenat32/lib/wlib.loft
+--- file removenat32/main.loft
+struct B { n: integer }
+fn thin(bs: vector<B>) -> integer {
+  seen = 0;
+  for b in bs {
+    seen += b.n;
+    if b.n % 2 == 0 { b#remove; }
+  }
+  seen
+}
+fn main() {
+  bs = [B { n: 2 }, B { n: 4 }, B { n: 5 }, B { n: 6 }, B { n: 7 }];
+  guard = 77;
+  seen = thin(bs);
+  left = 0;
+  for b in bs { left = left * 10 + b.n; }
+  println("{seen} {len(bs)} {left} {guard}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --native-c --lib <d>/removenat32/lib <d>/removenat32/main.loft
+24 2 57 77
+--- file removenat64/lib/wlib.loft
+--- file removenat64/main.loft
+struct B { n: integer }
+fn thin(bs: vector<B>) -> integer {
+  seen = 0;
+  for b in bs {
+    seen += b.n;
+    if b.n % 2 == 0 { b#remove; }
+  }
+  seen
+}
+fn main() {
+  bs = [B { n: 2 }, B { n: 4 }, B { n: 5 }, B { n: 6 }, B { n: 7 }];
+  guard = 77;
+  seen = thin(bs);
+  left = 0;
+  for b in bs { left = left * 10 + b.n; }
+  println("{seen} {len(bs)} {left} {guard}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --lib <d>/removenat64/lib <d>/removenat64/main.loft
+24 2 57 77
+--- file remove-c32/main.loft
+struct B { n: integer }
+fn thin(bs: vector<B>) -> integer {
+  seen = 0;
+  for b in bs {
+    seen += b.n;
+    if b.n % 2 == 0 { b#remove; }
+  }
+  seen
+}
+fn main() {
+  bs = [B { n: 2 }, B { n: 4 }, B { n: 5 }, B { n: 6 }, B { n: 7 }];
+  guard = 77;
+  seen = thin(bs);
+  left = 0;
+  for b in bs { left = left * 10 + b.n; }
+  println("{seen} {len(bs)} {left} {guard}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/remove-c32/main.ledger LOFT_WIDTH=32 --native-c --native-emit <d>/remove-c32/main.c <d>/remove-c32/main.loft
+--- file remove-c64/main.loft
+struct B { n: integer }
+fn thin(bs: vector<B>) -> integer {
+  seen = 0;
+  for b in bs {
+    seen += b.n;
+    if b.n % 2 == 0 { b#remove; }
+  }
+  seen
+}
+fn main() {
+  bs = [B { n: 2 }, B { n: 4 }, B { n: 5 }, B { n: 6 }, B { n: 7 }];
+  guard = 77;
+  seen = thin(bs);
+  left = 0;
+  for b in bs { left = left * 10 + b.n; }
+  println("{seen} {len(bs)} {left} {guard}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/remove-c64/main.ledger --native-c --native-emit <d>/remove-c64/main.c <d>/remove-c64/main.loft
+=== a_vector_index_past_the_build_s_width_is_outside_the_vector
+--- file heldint32/lib/wlib.loft
+--- file heldint32/main.loft
+struct P { a: integer, b: float }
+fn wide(x: integer) -> i64? { if x == 0 { null } else { (x as i64) * 1000000000l } }
+fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+fn scan(v: vector<integer>, ps: vector<P>) -> integer? {
+  s = 0;
+  big = 4294967297l;
+  for k in 0..len(v) {
+    j = wide(k % 2);
+    s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+  }
+  s
+}
+fn main() {
+  v = [10, 20, 30, 40];
+  ps = [P { a: 3, b: 0.5 }, P { a: 5, b: 1.5 }];
+  n = wide(0);
+  m: integer? = null;
+  println("{pick(v, n)} {pick(v, 1l)} {pick(v, -1l)} {pick(v, 4l)} {pick(v, 5000000000l)} {pick(v, 4294967297l)}");
+  println("{pick32(v, m)} {pick32(v, 2)} {pick32(v, -4)} {pick32(v, -5)} {pick32(v, 4)}");
+  println("{scan(v, ps)} {len(v)} {len(ps)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --interpret --lib <d>/heldint32/lib <d>/heldint32/main.loft
+-7 20 40 -7 -7 -7
+-7 30 10 -7 -7
+6116 4 2
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> heldint32/main.loft:3:53
+  |
+3 | fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+  |                                                     ^
+
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `i32?`: test it first (`if i == null { … }` makes it `i32` after), or declare it `i32` when every caller passes one
+  --> heldint32/main.loft:4:59
+  |
+4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+  |                                                           ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+  --> heldint32/main.loft:10:13
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+   |             ^
+
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `i32?` (`?` takes the type's default — only when that default is the answer)
+  --> heldint32/main.loft:10:59|56
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+%%^
+--- file heldint64/lib/wlib.loft
+--- file heldint64/main.loft
+struct P { a: integer, b: float }
+fn wide(x: integer) -> i64? { if x == 0 { null } else { (x as i64) * 1000000000l } }
+fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+fn scan(v: vector<integer>, ps: vector<P>) -> integer? {
+  s = 0;
+  big = 4294967297l;
+  for k in 0..len(v) {
+    j = wide(k % 2);
+    s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+  }
+  s
+}
+fn main() {
+  v = [10, 20, 30, 40];
+  ps = [P { a: 3, b: 0.5 }, P { a: 5, b: 1.5 }];
+  n = wide(0);
+  m: integer? = null;
+  println("{pick(v, n)} {pick(v, 1l)} {pick(v, -1l)} {pick(v, 4l)} {pick(v, 5000000000l)} {pick(v, 4294967297l)}");
+  println("{pick32(v, m)} {pick32(v, 2)} {pick32(v, -4)} {pick32(v, -5)} {pick32(v, 4)}");
+  println("{scan(v, ps)} {len(v)} {len(ps)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/heldint64/lib <d>/heldint64/main.loft
+-7 20 40 -7 -7 -7
+-7 30 10 -7 -7
+6116 4 2
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> heldint64/main.loft:3:53
+  |
+3 | fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+  |                                                     ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> heldint64/main.loft:4:59
+  |
+4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+  |                                                           ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+  --> heldint64/main.loft:10:13
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+   |             ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> heldint64/main.loft:10:59|56
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+%%^
+--- file heldnat32/lib/wlib.loft
+--- file heldnat32/main.loft
+struct P { a: integer, b: float }
+fn wide(x: integer) -> i64? { if x == 0 { null } else { (x as i64) * 1000000000l } }
+fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+fn scan(v: vector<integer>, ps: vector<P>) -> integer? {
+  s = 0;
+  big = 4294967297l;
+  for k in 0..len(v) {
+    j = wide(k % 2);
+    s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+  }
+  s
+}
+fn main() {
+  v = [10, 20, 30, 40];
+  ps = [P { a: 3, b: 0.5 }, P { a: 5, b: 1.5 }];
+  n = wide(0);
+  m: integer? = null;
+  println("{pick(v, n)} {pick(v, 1l)} {pick(v, -1l)} {pick(v, 4l)} {pick(v, 5000000000l)} {pick(v, 4294967297l)}");
+  println("{pick32(v, m)} {pick32(v, 2)} {pick32(v, -4)} {pick32(v, -5)} {pick32(v, 4)}");
+  println("{scan(v, ps)} {len(v)} {len(ps)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --native-c --lib <d>/heldnat32/lib <d>/heldnat32/main.loft
+-7 20 40 -7 -7 -7
+-7 30 10 -7 -7
+6116 4 2
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> heldnat32/main.loft:3:53
+  |
+3 | fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+  |                                                     ^
+
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `i32?`: test it first (`if i == null { … }` makes it `i32` after), or declare it `i32` when every caller passes one
+  --> heldnat32/main.loft:4:59
+  |
+4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+  |                                                           ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+  --> heldnat32/main.loft:10:13
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+   |             ^
+
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `i32?` (`?` takes the type's default — only when that default is the answer)
+  --> heldnat32/main.loft:10:59|56
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+%%^
+--- file heldnat64/lib/wlib.loft
+--- file heldnat64/main.loft
+struct P { a: integer, b: float }
+fn wide(x: integer) -> i64? { if x == 0 { null } else { (x as i64) * 1000000000l } }
+fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+fn scan(v: vector<integer>, ps: vector<P>) -> integer? {
+  s = 0;
+  big = 4294967297l;
+  for k in 0..len(v) {
+    j = wide(k % 2);
+    s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+  }
+  s
+}
+fn main() {
+  v = [10, 20, 30, 40];
+  ps = [P { a: 3, b: 0.5 }, P { a: 5, b: 1.5 }];
+  n = wide(0);
+  m: integer? = null;
+  println("{pick(v, n)} {pick(v, 1l)} {pick(v, -1l)} {pick(v, 4l)} {pick(v, 5000000000l)} {pick(v, 4294967297l)}");
+  println("{pick32(v, m)} {pick32(v, 2)} {pick32(v, -4)} {pick32(v, -5)} {pick32(v, 4)}");
+  println("{scan(v, ps)} {len(v)} {len(ps)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --lib <d>/heldnat64/lib <d>/heldnat64/main.loft
+-7 20 40 -7 -7 -7
+-7 30 10 -7 -7
+6116 4 2
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> heldnat64/main.loft:3:53
+  |
+3 | fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+  |                                                     ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> heldnat64/main.loft:4:59
+  |
+4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+  |                                                           ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+  --> heldnat64/main.loft:10:13
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+   |             ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> heldnat64/main.loft:10:59|56
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+%%^
+--- file held-c32/main.loft
+struct P { a: integer, b: float }
+fn wide(x: integer) -> i64? { if x == 0 { null } else { (x as i64) * 1000000000l } }
+fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+fn scan(v: vector<integer>, ps: vector<P>) -> integer? {
+  s = 0;
+  big = 4294967297l;
+  for k in 0..len(v) {
+    j = wide(k % 2);
+    s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+  }
+  s
+}
+fn main() {
+  v = [10, 20, 30, 40];
+  ps = [P { a: 3, b: 0.5 }, P { a: 5, b: 1.5 }];
+  n = wide(0);
+  m: integer? = null;
+  println("{pick(v, n)} {pick(v, 1l)} {pick(v, -1l)} {pick(v, 4l)} {pick(v, 5000000000l)} {pick(v, 4294967297l)}");
+  println("{pick32(v, m)} {pick32(v, 2)} {pick32(v, -4)} {pick32(v, -5)} {pick32(v, 4)}");
+  println("{scan(v, ps)} {len(v)} {len(ps)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/held-c32/main.ledger LOFT_WIDTH=32 --native-c --native-emit <d>/held-c32/main.c <d>/held-c32/main.loft
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> held-c32/main.loft:3:53
+  |
+3 | fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+  |                                                     ^
+
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `i32?`: test it first (`if i == null { … }` makes it `i32` after), or declare it `i32` when every caller passes one
+  --> held-c32/main.loft:4:59
+  |
+4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+  |                                                           ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+  --> held-c32/main.loft:10:13
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+   |             ^
+
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `i32?` (`?` takes the type's default — only when that default is the answer)
+  --> held-c32/main.loft:10:59|56
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+%%^
+--- file held-c64/main.loft
+struct P { a: integer, b: float }
+fn wide(x: integer) -> i64? { if x == 0 { null } else { (x as i64) * 1000000000l } }
+fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+fn scan(v: vector<integer>, ps: vector<P>) -> integer? {
+  s = 0;
+  big = 4294967297l;
+  for k in 0..len(v) {
+    j = wide(k % 2);
+    s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+  }
+  s
+}
+fn main() {
+  v = [10, 20, 30, 40];
+  ps = [P { a: 3, b: 0.5 }, P { a: 5, b: 1.5 }];
+  n = wide(0);
+  m: integer? = null;
+  println("{pick(v, n)} {pick(v, 1l)} {pick(v, -1l)} {pick(v, 4l)} {pick(v, 5000000000l)} {pick(v, 4294967297l)}");
+  println("{pick32(v, m)} {pick32(v, 2)} {pick32(v, -4)} {pick32(v, -5)} {pick32(v, 4)}");
+  println("{scan(v, ps)} {len(v)} {len(ps)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/held-c64/main.ledger --native-c --native-emit <d>/held-c64/main.c <d>/held-c64/main.loft
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> held-c64/main.loft:3:53
+  |
+3 | fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+  |                                                     ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> held-c64/main.loft:4:59
+  |
+4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+  |                                                           ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+  --> held-c64/main.loft:10:13
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+   |             ^
+
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> held-c64/main.loft:10:59|56
+   |
+10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+%%^
+=== the_32_bit_regime_computes_in_32_bits
+--- file calcint32/lib/wlib.loft
+--- file calcint32/main.loft
+struct S { a: integer, b: float }
+struct W { a: i64, b: f64 }
+fn main() {
+  m = 2147483647;
+  x = 46341;
+  f = 16777216.0;
+  t = 0.1;
+  v = [1, 2, 3];
+  j = json_parse("[2.5, 400]");
+  println("sizes {sizeof(integer)} {sizeof(float)} {sizeof(i64)} {sizeof(f64)} {sizeof(1)} {sizeof(1l)} {sizeof(2.5)} {sizeof(2.5d)}");
+  println("results {sizeof(m + m)} {sizeof(m + 1l)} {sizeof(f * f)} {sizeof(f + 1.0d)} {sizeof(v[0])} {sizeof(len(v))}");
+  println("stdlib {sizeof(PI)} {sizeof(sin(f))} {sizeof(abs(-3))} {sizeof(ticks())} {sizeof(j.item(0).as_number())} {sizeof(j.item(1).as_long())}");
+  println("layout {sizeof(S)} {sizeof(W)}");
+  println("integer {m + 1} {x * x} {m + 1l} {-m - 2}");
+  println("float {f + 1.0 == f} {t + 0.2} {f + 1.0d == f as f64}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --interpret --lib <d>/calcint32/lib <d>/calcint32/main.loft
+sizes 4 4 8 8 4 8 4 8
+results 4 8 4 8 4 4
+stdlib 4 4 4 8 4 8
+layout 8 16
+integer null null 2147483648 null
+float true 0.3 false
+--- file calcint64/lib/wlib.loft
+--- file calcint64/main.loft
+struct S { a: integer, b: float }
+struct W { a: i64, b: f64 }
+fn main() {
+  m = 2147483647;
+  x = 46341;
+  f = 16777216.0;
+  t = 0.1;
+  v = [1, 2, 3];
+  j = json_parse("[2.5, 400]");
+  println("sizes {sizeof(integer)} {sizeof(float)} {sizeof(i64)} {sizeof(f64)} {sizeof(1)} {sizeof(1l)} {sizeof(2.5)} {sizeof(2.5d)}");
+  println("results {sizeof(m + m)} {sizeof(m + 1l)} {sizeof(f * f)} {sizeof(f + 1.0d)} {sizeof(v[0])} {sizeof(len(v))}");
+  println("stdlib {sizeof(PI)} {sizeof(sin(f))} {sizeof(abs(-3))} {sizeof(ticks())} {sizeof(j.item(0).as_number())} {sizeof(j.item(1).as_long())}");
+  println("layout {sizeof(S)} {sizeof(W)}");
+  println("integer {m + 1} {x * x} {m + 1l} {-m - 2}");
+  println("float {f + 1.0 == f} {t + 0.2} {f + 1.0d == f as f64}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/calcint64/lib <d>/calcint64/main.loft
+sizes 8 8 8 8 8 8 8 8
+results 8 8 8 8 8 8
+stdlib 8 8 8 8 8 8
+layout 16 16
+integer 2147483648 2147488281 2147483648 -2147483649
+float false 0.30000000000000004 false
+--- file calcnat32/lib/wlib.loft
+--- file calcnat32/main.loft
+struct S { a: integer, b: float }
+struct W { a: i64, b: f64 }
+fn main() {
+  m = 2147483647;
+  x = 46341;
+  f = 16777216.0;
+  t = 0.1;
+  v = [1, 2, 3];
+  j = json_parse("[2.5, 400]");
+  println("sizes {sizeof(integer)} {sizeof(float)} {sizeof(i64)} {sizeof(f64)} {sizeof(1)} {sizeof(1l)} {sizeof(2.5)} {sizeof(2.5d)}");
+  println("results {sizeof(m + m)} {sizeof(m + 1l)} {sizeof(f * f)} {sizeof(f + 1.0d)} {sizeof(v[0])} {sizeof(len(v))}");
+  println("stdlib {sizeof(PI)} {sizeof(sin(f))} {sizeof(abs(-3))} {sizeof(ticks())} {sizeof(j.item(0).as_number())} {sizeof(j.item(1).as_long())}");
+  println("layout {sizeof(S)} {sizeof(W)}");
+  println("integer {m + 1} {x * x} {m + 1l} {-m - 2}");
+  println("float {f + 1.0 == f} {t + 0.2} {f + 1.0d == f as f64}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --native-c --lib <d>/calcnat32/lib <d>/calcnat32/main.loft
+sizes 4 4 8 8 4 8 4 8
+results 4 8 4 8 4 4
+stdlib 4 4 4 8 4 8
+layout 8 16
+integer null null 2147483648 null
+float true 0.3 false
+--- file calcnat64/lib/wlib.loft
+--- file calcnat64/main.loft
+struct S { a: integer, b: float }
+struct W { a: i64, b: f64 }
+fn main() {
+  m = 2147483647;
+  x = 46341;
+  f = 16777216.0;
+  t = 0.1;
+  v = [1, 2, 3];
+  j = json_parse("[2.5, 400]");
+  println("sizes {sizeof(integer)} {sizeof(float)} {sizeof(i64)} {sizeof(f64)} {sizeof(1)} {sizeof(1l)} {sizeof(2.5)} {sizeof(2.5d)}");
+  println("results {sizeof(m + m)} {sizeof(m + 1l)} {sizeof(f * f)} {sizeof(f + 1.0d)} {sizeof(v[0])} {sizeof(len(v))}");
+  println("stdlib {sizeof(PI)} {sizeof(sin(f))} {sizeof(abs(-3))} {sizeof(ticks())} {sizeof(j.item(0).as_number())} {sizeof(j.item(1).as_long())}");
+  println("layout {sizeof(S)} {sizeof(W)}");
+  println("integer {m + 1} {x * x} {m + 1l} {-m - 2}");
+  println("float {f + 1.0 == f} {t + 0.2} {f + 1.0d == f as f64}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --lib <d>/calcnat64/lib <d>/calcnat64/main.loft
+sizes 8 8 8 8 8 8 8 8
+results 8 8 8 8 8 8
+stdlib 8 8 8 8 8 8
+layout 16 16
+integer 2147483648 2147488281 2147483648 -2147483649
+float false 0.30000000000000004 false
+--- file calc-c32/main.loft
+struct S { a: integer, b: float }
+struct W { a: i64, b: f64 }
+fn main() {
+  m = 2147483647;
+  x = 46341;
+  f = 16777216.0;
+  t = 0.1;
+  v = [1, 2, 3];
+  j = json_parse("[2.5, 400]");
+  println("sizes {sizeof(integer)} {sizeof(float)} {sizeof(i64)} {sizeof(f64)} {sizeof(1)} {sizeof(1l)} {sizeof(2.5)} {sizeof(2.5d)}");
+  println("results {sizeof(m + m)} {sizeof(m + 1l)} {sizeof(f * f)} {sizeof(f + 1.0d)} {sizeof(v[0])} {sizeof(len(v))}");
+  println("stdlib {sizeof(PI)} {sizeof(sin(f))} {sizeof(abs(-3))} {sizeof(ticks())} {sizeof(j.item(0).as_number())} {sizeof(j.item(1).as_long())}");
+  println("layout {sizeof(S)} {sizeof(W)}");
+  println("integer {m + 1} {x * x} {m + 1l} {-m - 2}");
+  println("float {f + 1.0 == f} {t + 0.2} {f + 1.0d == f as f64}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/calc-c32/main.ledger LOFT_WIDTH=32 --native-c --native-emit <d>/calc-c32/main.c <d>/calc-c32/main.loft
+--- holds calc-c32/main.ledger
+n_main__fr	op	LOFT_PLAIN_ADD	1
+n_main__fr	op	LOFT_PLAIN_NEG	1
+n_main__fr	op	loft_sub	1
+n_main__fr	runtime	loft_format_float	1
+n_main__fr	value		2
+n_main__fr	value	loft_w64	1
+--- file calc-c64/main.loft
+struct S { a: integer, b: float }
+struct W { a: i64, b: f64 }
+fn main() {
+  m = 2147483647;
+  x = 46341;
+  f = 16777216.0;
+  t = 0.1;
+  v = [1, 2, 3];
+  j = json_parse("[2.5, 400]");
+  println("sizes {sizeof(integer)} {sizeof(float)} {sizeof(i64)} {sizeof(f64)} {sizeof(1)} {sizeof(1l)} {sizeof(2.5)} {sizeof(2.5d)}");
+  println("results {sizeof(m + m)} {sizeof(m + 1l)} {sizeof(f * f)} {sizeof(f + 1.0d)} {sizeof(v[0])} {sizeof(len(v))}");
+  println("stdlib {sizeof(PI)} {sizeof(sin(f))} {sizeof(abs(-3))} {sizeof(ticks())} {sizeof(j.item(0).as_number())} {sizeof(j.item(1).as_long())}");
+  println("layout {sizeof(S)} {sizeof(W)}");
+  println("integer {m + 1} {x * x} {m + 1l} {-m - 2}");
+  println("float {f + 1.0 == f} {t + 0.2} {f + 1.0d == f as f64}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/calc-c64/main.ledger --native-c --native-emit <d>/calc-c64/main.c <d>/calc-c64/main.loft
+=== the_32_bit_runtime_forms_answer_as_the_64_bit_ones
+--- file edgesint32/lib/wlib.loft
+--- file edgesint32/main.loft
+struct R { a: integer, b: integer }
+fn at(v: vector<integer>, i: integer?) -> integer { v[i] ?? -9 }
+fn main() {
+  hi = 2147483647;
+  lo = -2147483647;
+  z = 0;
+  n: integer? = null;
+  println("{hi} {lo} {z} {n} {-1} {10} {-10} {1000000000}");
+  println("[{hi:12}] [{lo:<14}] [{7:05}] [{-7:05}] [{7:+}] [{z:+}] [{n:6}]");
+  println("{255:x} {255:#x} {-1:x} {5:b} {8:o} {lo:x}");
+  r = R { a: hi, b: lo };
+  r.a = lo;
+  r.b = 12345;
+  v = [hi, lo, z];
+  v += [-5];
+  v += [hi];
+  println("{r.a} {r.b} {len(v)} {v[0]} {v[1]} {v[3]} {v[-1]} {v[-5]}");
+  println("{at(v, n)} {at(v, 5)} {at(v, -6)} {at(v, 4)} {at(v, -1)} {at(v, lo)} {at(v, hi)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --interpret --lib <d>/edgesint32/lib <d>/edgesint32/main.loft
+2147483647 -2147483647 0 null -1 10 -10 1000000000
+[  2147483647] [-2147483647   ] [00007] [-0007] [+7] [+0] [  null]
+ff 0xff ffffffffffffffff 101 10 ffffffff80000001
+-2147483647 12345 5 2147483647 -2147483647 -5 2147483647 2147483647
+-9 -9 -9 2147483647 2147483647 -9 -9
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `i32?`: test it first (`if i == null { … }` makes it `i32` after), or declare it `i32` when every caller passes one
+  --> edgesint32/main.loft:2:55
+  |
+2 | fn at(v: vector<integer>, i: integer?) -> integer { v[i] ?? -9 }
+  |                                                       ^
+--- file edgesint64/lib/wlib.loft
+--- file edgesint64/main.loft
+struct R { a: integer, b: integer }
+fn at(v: vector<integer>, i: integer?) -> integer { v[i] ?? -9 }
+fn main() {
+  hi = 2147483647;
+  lo = -2147483647;
+  z = 0;
+  n: integer? = null;
+  println("{hi} {lo} {z} {n} {-1} {10} {-10} {1000000000}");
+  println("[{hi:12}] [{lo:<14}] [{7:05}] [{-7:05}] [{7:+}] [{z:+}] [{n:6}]");
+  println("{255:x} {255:#x} {-1:x} {5:b} {8:o} {lo:x}");
+  r = R { a: hi, b: lo };
+  r.a = lo;
+  r.b = 12345;
+  v = [hi, lo, z];
+  v += [-5];
+  v += [hi];
+  println("{r.a} {r.b} {len(v)} {v[0]} {v[1]} {v[3]} {v[-1]} {v[-5]}");
+  println("{at(v, n)} {at(v, 5)} {at(v, -6)} {at(v, 4)} {at(v, -1)} {at(v, lo)} {at(v, hi)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/edgesint64/lib <d>/edgesint64/main.loft
+2147483647 -2147483647 0 null -1 10 -10 1000000000
+[  2147483647] [-2147483647   ] [00007] [-0007] [+7] [+0] [  null]
+ff 0xff ffffffffffffffff 101 10 ffffffff80000001
+-2147483647 12345 5 2147483647 -2147483647 -5 2147483647 2147483647
+-9 -9 -9 2147483647 2147483647 -9 -9
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> edgesint64/main.loft:2:55
+  |
+2 | fn at(v: vector<integer>, i: integer?) -> integer { v[i] ?? -9 }
+  |                                                       ^
+--- file edgesnat32/lib/wlib.loft
+--- file edgesnat32/main.loft
+struct R { a: integer, b: integer }
+fn at(v: vector<integer>, i: integer?) -> integer { v[i] ?? -9 }
+fn main() {
+  hi = 2147483647;
+  lo = -2147483647;
+  z = 0;
+  n: integer? = null;
+  println("{hi} {lo} {z} {n} {-1} {10} {-10} {1000000000}");
+  println("[{hi:12}] [{lo:<14}] [{7:05}] [{-7:05}] [{7:+}] [{z:+}] [{n:6}]");
+  println("{255:x} {255:#x} {-1:x} {5:b} {8:o} {lo:x}");
+  r = R { a: hi, b: lo };
+  r.a = lo;
+  r.b = 12345;
+  v = [hi, lo, z];
+  v += [-5];
+  v += [hi];
+  println("{r.a} {r.b} {len(v)} {v[0]} {v[1]} {v[3]} {v[-1]} {v[-5]}");
+  println("{at(v, n)} {at(v, 5)} {at(v, -6)} {at(v, 4)} {at(v, -1)} {at(v, lo)} {at(v, hi)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --native-c --lib <d>/edgesnat32/lib <d>/edgesnat32/main.loft
+2147483647 -2147483647 0 null -1 10 -10 1000000000
+[  2147483647] [-2147483647   ] [00007] [-0007] [+7] [+0] [  null]
+ff 0xff ffffffffffffffff 101 10 ffffffff80000001
+-2147483647 12345 5 2147483647 -2147483647 -5 2147483647 2147483647
+-9 -9 -9 2147483647 2147483647 -9 -9
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `i32?`: test it first (`if i == null { … }` makes it `i32` after), or declare it `i32` when every caller passes one
+  --> edgesnat32/main.loft:2:55
+  |
+2 | fn at(v: vector<integer>, i: integer?) -> integer { v[i] ?? -9 }
+  |                                                       ^
+--- file edgesnat64/lib/wlib.loft
+--- file edgesnat64/main.loft
+struct R { a: integer, b: integer }
+fn at(v: vector<integer>, i: integer?) -> integer { v[i] ?? -9 }
+fn main() {
+  hi = 2147483647;
+  lo = -2147483647;
+  z = 0;
+  n: integer? = null;
+  println("{hi} {lo} {z} {n} {-1} {10} {-10} {1000000000}");
+  println("[{hi:12}] [{lo:<14}] [{7:05}] [{-7:05}] [{7:+}] [{z:+}] [{n:6}]");
+  println("{255:x} {255:#x} {-1:x} {5:b} {8:o} {lo:x}");
+  r = R { a: hi, b: lo };
+  r.a = lo;
+  r.b = 12345;
+  v = [hi, lo, z];
+  v += [-5];
+  v += [hi];
+  println("{r.a} {r.b} {len(v)} {v[0]} {v[1]} {v[3]} {v[-1]} {v[-5]}");
+  println("{at(v, n)} {at(v, 5)} {at(v, -6)} {at(v, 4)} {at(v, -1)} {at(v, lo)} {at(v, hi)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --lib <d>/edgesnat64/lib <d>/edgesnat64/main.loft
+2147483647 -2147483647 0 null -1 10 -10 1000000000
+[  2147483647] [-2147483647   ] [00007] [-0007] [+7] [+0] [  null]
+ff 0xff ffffffffffffffff 101 10 ffffffff80000001
+-2147483647 12345 5 2147483647 -2147483647 -5 2147483647 2147483647
+-9 -9 -9 2147483647 2147483647 -9 -9
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `integer?`: test it first (`if i == null { … }` makes it `integer` after), or declare it `integer` when every caller passes one
+  --> edgesnat64/main.loft:2:55
+  |
+2 | fn at(v: vector<integer>, i: integer?) -> integer { v[i] ?? -9 }
+  |                                                       ^
+--- file edges-c32/main.loft
+struct R { a: integer, b: integer }
+fn at(v: vector<integer>, i: integer?) -> integer { v[i] ?? -9 }
+fn main() {
+  hi = 2147483647;
+  lo = -2147483647;
+  z = 0;
+  n: integer? = null;
+  println("{hi} {lo} {z} {n} {-1} {10} {-10} {1000000000}");
+  println("[{hi:12}] [{lo:<14}] [{7:05}] [{-7:05}] [{7:+}] [{z:+}] [{n:6}]");
+  println("{255:x} {255:#x} {-1:x} {5:b} {8:o} {lo:x}");
+  r = R { a: hi, b: lo };
+  r.a = lo;
+  r.b = 12345;
+  v = [hi, lo, z];
+  v += [-5];
+  v += [hi];
+  println("{r.a} {r.b} {len(v)} {v[0]} {v[1]} {v[3]} {v[-1]} {v[-5]}");
+  println("{at(v, n)} {at(v, 5)} {at(v, -6)} {at(v, 4)} {at(v, -1)} {at(v, lo)} {at(v, hi)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/edges-c32/main.ledger LOFT_WIDTH=32 --native-c --native-emit <d>/edges-c32/main.c <d>/edges-c32/main.loft
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; `i` is a parameter declared `i32?`: test it first (`if i == null { … }` makes it `i32` after), or declare it `i32` when every caller passes one
+  --> edges-c32/main.loft:2:55
+  |
+2 | fn at(v: vector<integer>, i: integer?) -> integer { v[i] ?? -9 }
+  |                                                       ^
+=== the_standard_library_s_runtime_records_keep_their_layout
+--- file recordsint64/lib/wlib.loft
+--- file recordsint64/main.loft
+struct P { a: i64, b: i64 }
+enum E { One, Two }
+fn depth() -> i64 {
+  s = stack_trace();
+  s[len(s) - 1].line
+}
+fn main() {
+  f = file("main.loft");
+  v = json_parse("[400, 2.5, 5000000000]");
+  t = type_named("P")!;
+  e = type_named("E")!;
+  println("{f.size} {f.path} {v.item(0).as_long()} {v.item(1).as_number()} {v.item(2).as_long()} {depth()} {t.size} {t.fields[0].position} {t.fields[1].position} {e.variants[0].tag} {e.variants[1].tag}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/recordsint64/lib <d>/recordsint64/main.loft
+448 main.loft 400 2.5 5000000000 12 16 0 8 1 2
+--- file recordsint32/lib/wlib.loft
+--- file recordsint32/main.loft
+struct P { a: i64, b: i64 }
+enum E { One, Two }
+fn depth() -> i64 {
+  s = stack_trace();
+  s[len(s) - 1].line
+}
+fn main() {
+  f = file("main.loft");
+  v = json_parse("[400, 2.5, 5000000000]");
+  t = type_named("P")!;
+  e = type_named("E")!;
+  println("{f.size} {f.path} {v.item(0).as_long()} {v.item(1).as_number()} {v.item(2).as_long()} {depth()} {t.size} {t.fields[0].position} {t.fields[1].position} {e.variants[0].tag} {e.variants[1].tag}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --interpret --lib <d>/recordsint32/lib <d>/recordsint32/main.loft
+448 main.loft 400 2.5 5000000000 12 16 0 8 1 2
+--- file recordsnat64/lib/wlib.loft
+--- file recordsnat64/main.loft
+struct P { a: i64, b: i64 }
+enum E { One, Two }
+fn depth() -> i64 {
+  s = stack_trace();
+  s[len(s) - 1].line
+}
+fn main() {
+  f = file("main.loft");
+  v = json_parse("[400, 2.5, 5000000000]");
+  t = type_named("P")!;
+  e = type_named("E")!;
+  println("{f.size} {f.path} {v.item(0).as_long()} {v.item(1).as_number()} {v.item(2).as_long()} {depth()} {t.size} {t.fields[0].position} {t.fields[1].position} {e.variants[0].tag} {e.variants[1].tag}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --lib <d>/recordsnat64/lib <d>/recordsnat64/main.loft
+448 main.loft 400 2.5 5000000000 12 16 0 8 1 2
+--- file recordsnat32/lib/wlib.loft
+--- file recordsnat32/main.loft
+struct P { a: i64, b: i64 }
+enum E { One, Two }
+fn depth() -> i64 {
+  s = stack_trace();
+  s[len(s) - 1].line
+}
+fn main() {
+  f = file("main.loft");
+  v = json_parse("[400, 2.5, 5000000000]");
+  t = type_named("P")!;
+  e = type_named("E")!;
+  println("{f.size} {f.path} {v.item(0).as_long()} {v.item(1).as_number()} {v.item(2).as_long()} {depth()} {t.size} {t.fields[0].position} {t.fields[1].position} {e.variants[0].tag} {e.variants[1].tag}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --native-c --lib <d>/recordsnat32/lib <d>/recordsnat32/main.loft
+448 main.loft 400 2.5 5000000000 12 16 0 8 1 2
+=== the_whole_program_switch_reaches_a_library
+--- file all/lib/wlib.loft
+pub struct R {
+  pub w: float,
+  pub h: float,
+}
+pub fn mk() -> R { R { w: 2.5, h: 4.0 } }
+pub fn top() -> integer { 2147483647 }
+--- file all/main.loft
+use wlib;
+fn main() {
+  r = wlib::mk();
+  t = 0.0;
+  t += r.w * r.h;
+  b = wlib::top() + 1;
+  println("{t} {b}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDTH=32 --interpret --lib <d>/all/lib <d>/all/main.loft
+10 null
+--- file none/lib/wlib.loft
+pub struct R {
+  pub w: float,
+  pub h: float,
+}
+pub fn mk() -> R { R { w: 2.5, h: 4.0 } }
+pub fn top() -> integer { 2147483647 }
+--- file none/main.loft
+use wlib;
+fn main() {
+  r = wlib::mk();
+  t = 0.0;
+  t += r.w * r.h;
+  b = wlib::top() + 1;
+  println("{t} {b}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/none/lib <d>/none/main.loft
+10 2147483648
+=== the_wide_ledger_names_what_is_64_bit_and_why
+--- file ledger32/main.loft
+struct P { a: integer }
+fn key(p: P, salt: i64) -> i64 { (p.a as i64) * 1000003l + salt }
+fn walk(ps: vector<P>) -> integer {
+  s = 0;
+  for p in ps { s += p.a + p#index; }
+  s
+}
+fn main() {
+  ps = [P { a: 3 }, P { a: 5 }, P { a: 9 }];
+  println("{walk(ps)} {key(ps[1], 7l)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/ledger32/main.ledger LOFT_WIDTH=32 --native-c --native-emit <d>/ledger32/main.c <d>/ledger32/main.loft
+--- file ledger64/main.loft
+struct P { a: integer }
+fn key(p: P, salt: i64) -> i64 { (p.a as i64) * 1000003l + salt }
+fn walk(ps: vector<P>) -> integer {
+  s = 0;
+  for p in ps { s += p.a + p#index; }
+  s
+}
+fn main() {
+  ps = [P { a: 3 }, P { a: 5 }, P { a: 9 }];
+  println("{walk(ps)} {key(ps[1], 7l)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_WIDE_LEDGER=<d>/ledger64/main.ledger --native-c --native-emit <d>/ledger64/main.c <d>/ledger64/main.loft

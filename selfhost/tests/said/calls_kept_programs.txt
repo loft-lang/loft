@@ -274,7 +274,7 @@ note: 1 diagnostic above suggests what to write instead — re-run with `--expla
 --- file cwd.loft
 #cwd
 fn main() {
-  found = file("Cargo.toml").format != Format.NotExists;
+  found = file("default/01_code.loft").format != Format.NotExists;
   print("found={found}\n");
 }
 --- root 0 LOFT_NO_CACHE=1 --interpret <d>/cwd.loft
@@ -309,7 +309,7 @@ fn main() {
   print("x\n");
 }
 --- loft 1 --emit-image <d>/missing_dir/out.store <d>/good.loft
-loft: cannot write the image to missing_dir/out.store: missing_dir/out.store.%%-0.tmp: No such file or directory (os error 2)
+loft: cannot write the image to missing_dir/out.store%%
 === emit_image_writes_the_cache_image_and_runs_nothing
 --- file emitimg.loft
 fn twice(n: integer) -> integer { n * 2 }

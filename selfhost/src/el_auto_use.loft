@@ -8,6 +8,9 @@
 use el;
 use el_def_package;
 use el_triggers;
+use lil_release;
+use lil_trigger_map;
+use loft_version;
 
 // The names of the file being read that no definition in reach answers.  Asked once: on a later
 // pass the builder's own library has defined it.
@@ -128,17 +131,15 @@ fn read_packages(e: el::El) {
   el_triggers::add_step(e.auto_use.near, names, surfaces);
 }
 
-// The catalogue's names, from the small file derived beside the registry's index; one that was
-// derived from another index says nothing (the command line derives it again).
+// The catalogue's names, from the small file derived beside the registry's index.
 fn read_catalogue(e: el::El) {
   if e.auto_use.catalogue_ready {
     return;
   }
   e.auto_use.catalogue_ready = true;
-  dir = el_def_package::registry_dir();
-  index = "{dir}/index.json";
-  json = file("{dir}/triggers.json").content() ?? "";
-  if json != "" && el_triggers::is_derived_from(json, file(index).size, mtime(index)) {
+  running = loft_version::with_day(loft_version::LOFT_VERSION);
+  json = lil_trigger_map::current(el_def_package::registry_dir(), lil_release::Rules { running: running, prereleases: false });
+  if json != "" {
     e.auto_use.catalogue = el_triggers::from_sidecar(json);
   }
 }

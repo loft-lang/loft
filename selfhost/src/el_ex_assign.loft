@@ -4792,12 +4792,12 @@ fn fresh_through(e: el::El, ops: vector<ir::Node>, set_fresh: &vector<integer>) 
 fn try_fresh_local_update(e: el::El, vars: el_vars::Vars, at: integer, target: integer, rhs: integer) -> Ex? {
   match e.p.nodes[rhs] {
     SStructLit { name: un, member: um, fields: ufs, base: ub } => {
-      if um == "" && ub != null && e.p.nodes[ub!] is SName && e.p.nodes[target] is SName {
+      if ub != null && e.p.nodes[ub!] is SName && e.p.nodes[target] is SName {
         tn = match e.p.nodes[target] { SName { name: t0, member: tm } => if tm == "" { t0 } else { "" }, _ => "" };
         bn = match e.p.nodes[ub!] { SName { name: b0, member: bm } => if bm == "" { b0 } else { "" }, _ => "" };
         known = if tn == "" { -1 } else { el_vars::var(vars, tn) };
         bv = if bn == "" { -1 } else { el_vars::var(vars, bn) };
-        ud = el::def_nr(e, un);
+        ud = el::qualified_def(e, un, um);
         fresh = tn != "" && tn != bn && (known < 0 || (!el_vars::was_defined(vars, known) && !vars.vars[known].argument));
         reads_target = false;
         for ufi in ufs {
@@ -4810,6 +4810,7 @@ fn try_fresh_local_update(e: el::El, vars: el_vars::Vars, at: integer, target: i
           _ => false
         };
         if fresh && !reads_target && bv >= 0 && !(el_vars::tp(vars, bv) is TyRefVar) && !vars.amp_places.contains(bv) && ud >= 0 && (el::def(e, ud).def_type == el::DT_STRUCT || (el::def(e, ud).def_type == el::DT_ENUM_VALUE && len(el::def(e, ud).attributes) > 0)) && same_rec && !(el_vars::tp(vars, bv) is TyOptional) {
+          if um != "" && el::use_exists(e, un) { _ = el_diag::check_qualified_visibility(e, el::get_source(e, un), un, um, e.p.nodes[rhs].at); }
           // (The statement is one write, tracked where it closes.)
           earlier_writes = vars.writes;
           vars.writes = [];

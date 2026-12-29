@@ -1,0 +1,117 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-C-Det`, `@FR-C-Order`: a `par` loop answers what its worker makes of each element, in the
+// order of the source, and one worker, two, four or eight give the same.  An empty source runs
+// neither a worker nor the body, a body that reads no result still ends, and a `par_fold` counts each
+// row once however the rows are divided.
+//
+// Axes it MOVES: what the element is (a record of one, two or three fields, the fields beside the
+//   value being what the worker goes by), what the worker answers (a number, one past 32 bits, a
+//   truth value, a text, a record, the names of its own frames), the number of rows (none, fewer
+//   than the workers, more), the number of workers, whether the body reads the result.
+//
+// Cross-backend; the values are worked out by hand.
+//
+// @falsified-at: none — a conformance guard; every cell answered as worked out on both backends.
+// CHANNEL: the asserts.
+// WITNESS: each message has the number of workers and the whole row of answers.
+// HOLDS: a lost, doubled or exchanged row changes the text that is compared.
+
+struct Num { v: integer }
+struct Pair { a: integer, b: integer }
+struct Triple { a: integer, b: integer, c: integer }
+struct Score { value: integer }
+
+fn same(r: const Num) -> integer { r.v }
+fn plus(r: const Pair) -> integer { r.a + r.b }
+fn times(r: const Pair) -> integer { r.a * r.b }
+fn at_least(r: const Pair) -> integer { if r.a >= r.b { r.a } else { 0 } }
+fn all_three(r: const Triple) -> integer { r.a + r.b + r.c }
+fn far(r: const Num) -> integer { r.v * 1000000000 }
+fn even(r: const Num) -> boolean { r.v % 2 == 0 }
+fn label(r: const Num) -> text { "v{r.v}" }
+fn bump(s: const Score) -> Score { Score { value: s.value + 100 } }
+fn frames(r: const Num) -> integer { len(stack_trace()) + r.v - r.v }
+fn named(r: const Num) -> boolean {
+  f = stack_trace();
+  len(f) > 0 && f[0]!.function == "named" && r.v >= 0
+}
+
+fn add(acc: integer, row: integer) -> integer { acc + row }
+fn larger(acc: integer, row: integer) -> integer { if row > acc { row } else { acc } }
+
+fn numbers(n: integer) -> vector<Num> { [for i in 0..n { Num { v: i * 3 } }] }
+
+fn test_a_row_is_answered_in_its_place() {
+  for n in [1, 2, 4, 8] {
+    got = "";
+    for x in numbers(20) par(r = same(x), n) { got += "{r} "; }
+    assert(got == "0 3 6 9 12 15 18 21 24 27 30 33 36 39 42 45 48 51 54 57 ", "{n}: {got}");
+  }
+}
+
+fn test_the_fields_beside_the_value_reach_the_worker() {
+  for n in [1, 2, 4, 8] {
+    a = "";
+    for x in [Pair { a: 1, b: 2 }, Pair { a: 3, b: 4 }, Pair { a: 5, b: 6 }, Pair { a: 7, b: 8 }] par(r = plus(x), n) { a += "{r} "; }
+    b = "";
+    for x in [Pair { a: 3, b: 2 }, Pair { a: 5, b: 3 }, Pair { a: 7, b: 4 }, Pair { a: 2, b: 10 }, Pair { a: 1, b: 0 }] par(r = times(x), n) { b += "{r} "; }
+    c = "";
+    for x in [Pair { a: 10, b: 5 }, Pair { a: 3, b: 5 }, Pair { a: 5, b: 5 }, Pair { a: 0, b: 1 }, Pair { a: 100, b: 50 }, Pair { a: 49, b: 50 }] par(r = at_least(x), n) { c += "{r} "; }
+    d = "";
+    for x in [Triple { a: 1, b: 2, c: 3 }, Triple { a: 4, b: 5, c: 6 }, Triple { a: 7, b: 8, c: 9 }, Triple { a: 10, b: 11, c: 12 }] par(r = all_three(x), n) { d += "{r} "; }
+    got = "{a}|{b}|{c}|{d}";
+    assert(got == "3 7 11 15 |6 15 28 20 0 |10 0 5 0 100 0 |6 15 24 33 ", "{n}: {got}");
+  }
+}
+
+fn test_each_kind_of_answer() {
+  for n in [1, 2, 4, 8] {
+    a = "";
+    for x in numbers(5) par(r = far(x), n) { a += "{r} "; }
+    b = "";
+    for x in numbers(5) par(r = even(x), n) { b += "{r} "; }
+    c = "";
+    for x in numbers(5) par(r = label(x), n) { c += "{r} "; }
+    d = "";
+    for x in [for i in 0..5 { Score { value: i } }] par(r = bump(x), n) { d += "{r.value} "; }
+    got = "{a}|{b}|{c}|{d}";
+    assert(got == "0 3000000000 6000000000 9000000000 12000000000 |true false true false true |v0 v3 v6 v9 v12 |100 101 102 103 104 ", "{n}: {got}");
+  }
+}
+
+fn test_no_row_and_no_reader() {
+  for n in [1, 2, 4, 8] {
+    ran = 0;
+    for x in numbers(0) par(r = same(x), n) { ran += 1 + r; }
+    for x in numbers(0) par(r = label(x), n) { ran += 1 + len(r); }
+    for x in [for i in 0..0 { Score { value: i } }] par(r = bump(x), n) { ran += 1 + r.value; }
+    assert(ran == 0, "{n}: {ran} rows of nothing");
+    for x in numbers(10) par(_r = same(x), n) { }
+    for x in numbers(3) par(_r = label(x), n) { ran += 1; }
+    assert(ran == 3, "{n}: {ran} rounds");
+  }
+}
+
+fn test_a_worker_knows_its_own_frames() {
+  for n in [1, 2, 4] {
+    short = 0;
+    for x in numbers(4) par(r = frames(x), n) { if r < 1 { short += 1; } }
+    known = 0;
+    for x in numbers(4) par(r = named(x), n) { if r { known += 1; } }
+    assert(short == 0 && known == 4, "{n}: {short} without a frame, {known} by name");
+  }
+}
+
+fn test_a_fold_counts_each_row_once() {
+  nothing: vector<integer> = [];
+  hundred = [for i in 1..=100 { i }];
+  for n in [1, 2, 4, 8] {
+    all = par_fold(hundred, 0, add, n);
+    most = par_fold([3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3], -2147483648, larger, n);
+    none = par_fold(nothing, 42, add, n);
+    few = par_fold([7], 0, add, n);
+    assert(all == 5050 && most == 9 && none == 42 && few == 7, "{n}: {all} {most} {none} {few}");
+  }
+}

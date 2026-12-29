@@ -180,6 +180,15 @@ error: Library 'probepkg' not found — searched lib/, lib_dirs, and sibling pac
   |                 ^
 
 error: aborting due to 1 previous error
+--- or
+[registry] auto-install failed for probepkg: registry index signature is malformed — refusing to install; this is a hard failure even with --allow-unsigned (a signature exists and is not one)
+error: Library 'probepkg' not found — searched lib/, lib_dirs, and sibling packages
+  --> proj/s.loft:1:1
+  |
+1 | use probepkg::*;
+  | ^
+
+error: aborting due to 1 previous error
 === arc_a_auto_install_refuses_an_unsigned_index
 --- file- .loft/registry/index.json
 {"schema_version":1,"packages":{"probepkg":{"description":"probe",
@@ -197,6 +206,15 @@ error: Library 'probepkg' not found — searched lib/, lib_dirs, and sibling pac
   |
 1 | use probepkg::*;
   |                 ^
+
+error: aborting due to 1 previous error
+--- or
+[registry] auto-install failed for probepkg: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+error: Library 'probepkg' not found — searched lib/, lib_dirs, and sibling packages
+  --> proj/s.loft:1:1
+  |
+1 | use probepkg::*;
+  | ^
 
 error: aborting due to 1 previous error
 === arc_c1_a_declared_scope_does_not_take_the_newest_cached
@@ -652,6 +670,9 @@ fn main() { println(probe_id()); }
 probepkg-0.1.0
 [registry] auto-install failed for probepkg: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
 [registry] auto-install failed for probepkg: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for probepkg: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+--- or
+probepkg-0.1.0
 [registry] auto-install failed for probepkg: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
 === arc_e_the_off_switch_silences_it
 --- file- .loft/registry/index.json

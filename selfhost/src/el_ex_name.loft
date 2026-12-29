@@ -366,7 +366,9 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -
       if t == null {
         return ex(ir::NdNull, int_t);
       }
-      return sizeof_value(e, t!, d, int_t);
+      // (In a file of 32 bits the two bare names mean a narrower type than the definition they name.)
+      narrowed = (plain_name == "integer" || plain_name == "float") && e.width32_files.contains(e.file);
+      return sizeof_value(e, t!, if narrowed { -1 } else { d }, int_t);
     }
     value = st;
   }
@@ -2337,6 +2339,21 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
     }
   }
   found: vector<text> = [];
+  // (A linked group's headers are zeroed before the first member is written, `@FR-Col-Group`.)
+  grouped: vector<integer> = if has_base { [] } else { el_ex_into::linked_offsets(e, cd) };
+  list += [for go in grouped { el::cl(e, "OpSetInt4", [r, ir::NdInt { n: go }, ir::NdInt { n: 0 }]) }];
+  given: vector<integer> = [];
+  if len(grouped) > 0 {
+    for op in bl.operators[3..] {
+      match el_ir::unspan(op) {
+        NdBlock { block: gbk } => if gbk[0].name == "tvobjectfield" && len(gbk[0].operators) == 2 {
+          gnm = match el_ir::unspan(gbk[0].operators[0]!) { NdText { s: gs } => gs, _ => "" };
+          if attr_nr(def, gnm) >= 0 { given += [field_position(e, cd, gnm)]; }
+        },
+        _ => {}
+      }
+    }
+  }
   fills: vector<ir::Node> = [];
   for op in bl.operators[3..] {
     match el_ir::unspan(op) {
@@ -2396,7 +2413,12 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 list += [el_ex_object::set_field(e, cd, a, r, conv_s)];
               }
             } else if keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
-              list += open_keyed_field_write(e, def.known_type, r, a, fpos, at, fval, ftp, false);
+              kwrites = open_keyed_field_write(e, def.known_type, r, a, fpos, at, fval, ftp, false);
+              if grouped.contains(fpos) {
+                beside = [for gm in el_ex_object::keyed_group_members(e, def.known_type, fpos) if gm.off != fpos && given.contains(gm.off) { gm.off }];
+                kwrites = [for kw in kwrites[1..] { if len(beside) == 0 { el_ex_into::filed_in_group(e, cd, r, a, kw) } else { kw } }];
+              }
+              list += kwrites;
             } else if is_nullable_wrapper(e, at) {
               nsed1 = el_types::struct_enum_def(at);
               nkt1 = ir::NdInt { n: el::def(e, nsed1).known_type };
@@ -2451,13 +2473,17 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
       if a.constant || found.contains(a.name) {
         continue;
       }
-      dflts = el_ex_into::field_default(e, vars, cd, a#index, r, 0);
+      dflts = if grouped.contains(field_position(e, cd, a.name)) { el_ex_into::grouped_default(e, vars, cd, a#index, r, 0) } else { el_ex_into::field_default(e, vars, cd, a#index, r, 0) };
       if dflts != null {
         list += dflts!;
       }
     }
   }
-  list += fills;
+  // (A group's vector that was filled as a whole owes the members beside it its records.)
+  for fl in fills {
+    fo = match el_ir::unspan(fl) { NdCall { args: fa } => match el_ir::unspan(fa[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 }, _ => -1 };
+    if grouped.contains(fo) { list += el_ex_into::indexed_in_group(e, cd, fl, fo, given); }
+  }
   // The field checks a literal of the twin runs once it is built (`parse_object`).
   if !has_base {
     list += el_ex_into::field_checks(e, cd, r, file, line);

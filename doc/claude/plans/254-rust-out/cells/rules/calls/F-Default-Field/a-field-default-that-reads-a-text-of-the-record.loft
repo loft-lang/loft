@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// `@FR-F-Default-Field` — @F12 — a default that reads another field of the record, held by both halves
+// of the compiler (@PLN254).
+// @falsified-at: 77ac08f0e — loft in loft refuses the file (`a field default of this kind: TyText`); the
+//   Rust was right.
+//   CHANNEL: the assertions, on both backends.
+//   WITNESS: the control refuses the file.
+//   HOLDS: `$.k`, a number, and `$.label + "!"`, which is made in a function, pass on both trees.
+struct In { deep: text, n: integer }
+struct T { k: integer, label: text, i: In, name: text = $.label, far: text = $.i.deep, may: text? = $.label, twice: integer = $.k, loud: text = $.label + "!" }
+
+fn made(s: text) -> T { T { k: 3, label: "l{s}", i: In { deep: "d{s}", n: 1 } } }
+
+fn test_a_text_of_the_record_is_the_default_of_another() {
+  t = made("a");
+  assert(t.name == "la" && t.far == "da" && t.may == "la" && t.twice == 3 && t.loud == "la!", "{t}");
+  t.label = "changed";
+  assert(t.name == "la", "a copy: {t.name}");
+  v = [for i in 0..3 { made("{i}") }];
+  assert([for x in v { x.name }] == ["l0", "l1", "l2"], "{v}");
+  g = T { k: 1, label: "x", i: In { deep: "y", n: 2 }, name: "given" };
+  assert(g.name == "given" && g.far == "y", "{g}");
+}

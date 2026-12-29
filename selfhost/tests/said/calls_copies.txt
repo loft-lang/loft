@@ -1,0 +1,69 @@
+=== after_one_on_a_path_that_returns
+--- file p.loft
+struct P { c1: integer, c2: integer, spec: vector<float> }
+struct O { kind: integer, paint: P }
+struct K { ops: vector<O> }
+fn rp(s: text) -> P { P { c1: len(s), c2: 2, spec: [1.0] } }
+fn f(sc: K, s: text, c: boolean) -> integer {
+  pp = rp(s);
+  if c {
+    sc.ops += [O { kind: 1, paint: pp }];
+    return 1
+  }
+  sc.ops += [O { kind: 2, paint: pp }];
+  pp.c1 + pp.c2
+}
+fn main() { k = K { ops: [] }; println("{f(k, "ab", true)} {k}"); }
+--- loft 0 --check p.loft
+ok
+advice[avoidable-copy]: copy of P — `pp` is used again at line 12, so it could not be moved
+  --> p.loft:11
+   |
+11 |   sc.ops += [O { kind: 2, paint: pp }];
+   |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== after_one_under_a_condition
+--- file p.loft
+struct P { c1: integer, c2: integer, spec: vector<float> }
+struct O { kind: integer, paint: P }
+struct K { ops: vector<O> }
+fn rp(s: text) -> P { P { c1: len(s), c2: 2, spec: [1.0] } }
+fn f(sc: K, s: text, c: boolean) -> integer {
+  pp = rp(s);
+  if c { sc.ops += [O { kind: 1, paint: pp }]; }
+  sc.ops += [O { kind: 2, paint: pp }];
+  pp.c1
+}
+fn main() { k = K { ops: [] }; println("{f(k, "ab", true)} {k}"); }
+--- loft 0 --check p.loft
+ok
+advice[avoidable-copy]: copy of P — `pp` is used again at line 9, so it could not be moved
+  --> p.loft:8
+  |
+8 |   sc.ops += [O { kind: 2, paint: pp }];
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== after_a_read_on_a_path_that_returns
+--- file p.loft
+struct P { c1: integer, c2: integer, spec: vector<float> }
+struct O { kind: integer, paint: P }
+struct K { ops: vector<O> }
+fn rp(s: text) -> P { P { c1: len(s), c2: 2, spec: [1.0] } }
+fn f(sc: K, s: text, c: boolean) -> integer {
+  pp = rp(s);
+  if c { println("{pp.c1}"); return 1; }
+  sc.ops += [O { kind: 2, paint: pp }];
+  pp.c1
+}
+fn main() { k = K { ops: [] }; println("{f(k, "ab", true)} {k}"); }
+--- loft 0 --check p.loft
+ok
+advice[avoidable-copy]: copy of P — `pp` is used again at line 9, so it could not be moved
+  --> p.loft:8
+  |
+8 |   sc.ops += [O { kind: 2, paint: pp }];
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

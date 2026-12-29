@@ -17,6 +17,7 @@ use crt;
 use process;
 use ir;
 use per_file;
+use cgen;
 use cgen_names;
 use el;
 use lil_test_run;
@@ -1180,7 +1181,8 @@ pub fn build_program_per_file_c(
   deny_warnings: boolean,
   rt_dir: text,
   loft_root: text,
-  out_c: text
+  out_c: text,
+  source_lines: boolean = false
 ) -> PerFileResult {
   abs_file = lil_test_run::canonical_path(file_name);
   main_dir = cgen_names::program_dir(abs_file);
@@ -1218,6 +1220,7 @@ pub fn build_program_per_file_c(
   crt::set_env("LOFT_BUILD_SIG", build_sig());
 
   placed = per_file::empty_placed_state();
+  placed.source_lines = source_lines;
   rc_cmp = 0;
   b_main = lil_test_run::compile_for_cli(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed, true, rc_cmp);
   raw_main_c = "{state}/main.raw.c";
@@ -1245,7 +1248,7 @@ pub fn build_program_per_file_c(
   }
   if layouts == LAYOUTS_MOVED {
     // This build said the program's warnings already.
-    return build_program_per_file_c(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c);
+    return build_program_per_file_c(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c, source_lines);
   }
   if rc_em != 0 {
     _ = delete("{raw_main_c}.refused");
@@ -1266,7 +1269,7 @@ pub fn build_program_per_file_c(
   if out_dir != "" {
     _ = mkdir_all(out_dir);
   }
-  if !file(out_c).write(spliced).ok() {
+  if !file(out_c).write(if source_lines { cgen::resolve_line_resets(spliced, out_c) } else { spliced }).ok() {
     eprintln("loft: cannot write {out_c}");
     return PerFileResult { status: 2, err_code: 2, cwd: main_cwd, msg: "" };
   }

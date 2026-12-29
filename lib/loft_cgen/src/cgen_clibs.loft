@@ -26,6 +26,12 @@ use cgen_page;
 // not, and the sentence behind it is the whole message.
 pub const CONTRACT = "contract: ";
 
+// What a refusal of that kind tells the user, without the function it was met in; "" for another.
+pub fn contract_of(refused: text) -> text {
+  at = refused.find(CONTRACT) ?? return "";
+  refused[at + CONTRACT.size()..]
+}
+
 fn lines(t: text) -> vector<text> {
   out: vector<text> = [];
   if t != "" {

@@ -277,8 +277,9 @@ pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir
     if st.per_file {
       _ = file("{out_c}.refused").write("{unit.refused}\n");
     }
-    if unit.refused.starts_with(cgen_clibs::CONTRACT) {
-      eprintln("loft: {unit.refused[cgen_clibs::CONTRACT.size()..unit.refused.size()]}");
+    contract = cgen_clibs::contract_of(unit.refused);
+    if contract != "" {
+      eprintln("loft: {contract}");
       return 2;
     }
     eprintln("cgen: not carried: {unit.refused}");
@@ -288,7 +289,9 @@ pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir
   if out_dir != "" {
     _ = mkdir_all(out_dir);
   }
-  if !file(out_c).write(unit.code).ok() {
+  // (A per-file build puts the units together first, and then says where its C file goes on.)
+  whole = if st.source_lines && !st.per_file { cgen::resolve_line_resets(unit.code, out_c) } else { unit.code };
+  if !file(out_c).write(whole).ok() {
     eprintln("loft: cannot write {out_c}");
     return 2;
   }

@@ -3918,6 +3918,65 @@ use a separate collection or add after the loop"
         ops
     }
 
+    /// `@FR-Col-Group` — `write`, which gives a field that a literal omits its declared default,
+    /// as every member of the field's linked group is to have it.  A vector's records are filed
+    /// in the members beside it, as `x.v += rows` does, with those the literal gave them, which
+    /// the vector holds.  A keyed default is filed record by record.  The record of type `td_nr`
+    /// lies `base` bytes into the one that `code` is.
+    pub(crate) fn grouped_default(
+        &mut self,
+        write: Value,
+        td_nr: u32,
+        aid: usize,
+        base: u16,
+        code: &Value,
+    ) -> Vec<Value> {
+        let tp = self.data.attr_type(td_nr, aid);
+        if self.first_pass || !crate::parser::vectors::is_collection(&tp) {
+            return vec![write];
+        }
+        let name = self.data.attr_name(td_nr, aid);
+        let struct_tp = self.data.def(td_nr).known_type();
+        let off = self.database.position(struct_tp, &name);
+        let members = self.database.keyed_group_members(struct_tp, off);
+        let (Some((_, own_tp, _)), Some(field), true) = (
+            members.iter().find(|(o, _, _)| *o == off),
+            self.database.field_index_at(struct_tp, off),
+            members.len() > 1,
+        ) else {
+            return vec![write];
+        };
+        let parent = if base == 0 {
+            code.clone()
+        } else {
+            let at = Value::Int(i32::from(base));
+            let whole = Value::Int(i32::from(struct_tp));
+            self.cl("OpGetField", &[code.clone(), at, whole])
+        };
+        if !matches!(tp.base(), Type::Vector(_, _)) {
+            let Value::Call(d, args) = write.unspan() else {
+                return vec![write];
+            };
+            let ([src, _, Value::Int(kt)], true) =
+                (args.as_slice(), *d == self.data.def_nr("OpReplaceKeyed"))
+            else {
+                return vec![write];
+            };
+            let flagged = i32::from(struct_tp | crate::database::FILL_KEYED_SOURCE);
+            let (src, kt) = (src.clone(), Value::Int(*kt & 0x7FFF));
+            let (flagged, field) = (Value::Int(flagged), Value::Int(i32::from(field)));
+            return vec![self.cl("OpFillKeyed", &[parent, src, kt, flagged, field])];
+        }
+        let own_tp = Value::Int(i32::from(own_tp & !crate::database::CLEAR_KEYED_VIEW));
+        let to = self.cl("OpGetField", &[parent, Value::Int(i32::from(off)), own_tp]);
+        let site = Some((struct_tp, off));
+        let none = std::collections::HashSet::new();
+        let mut ops = self.keyed_sibling_view_resets_at(&to, site);
+        ops.push(write);
+        ops.extend(self.keyed_sibling_view_fills_at(&to, site, &none));
+        ops
+    }
+
     /// The group re-index that must FOLLOW a whole-vector write into a struct
     /// field: one `OpIndexGroup` per VIEW member.
     ///
@@ -3949,7 +4008,18 @@ use a separate collection or add after the loop"
         parent_tp: &Type,
         skip: &std::collections::HashSet<u16>,
     ) -> Vec<Value> {
-        let Some((struct_tp, byte_off)) = self.field_site(to, parent_tp) else {
+        let site = self.field_site(to, parent_tp);
+        self.keyed_sibling_view_fills_at(to, site, skip)
+    }
+
+    /// [`Self::keyed_sibling_view_fills`] for a field site already resolved.
+    fn keyed_sibling_view_fills_at(
+        &mut self,
+        to: &Value,
+        site: Option<(u16, u16)>,
+        skip: &std::collections::HashSet<u16>,
+    ) -> Vec<Value> {
+        let Some((struct_tp, byte_off)) = site else {
             return Vec::new();
         };
         let members = self.database.keyed_group_members(struct_tp, byte_off);

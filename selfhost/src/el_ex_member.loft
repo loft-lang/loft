@@ -1496,6 +1496,14 @@ pub fn call_expression(e: el::El, vars: el_vars::Vars, at: integer, f: integer?,
       }
       return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
     }
+    // `hash<Row[id]>()`, a constructor the language does not have: point at the form that does work.
+    keyed_ta = cnm_ta == "hash" || cnm_ta == "sorted" || cnm_ta == "index" || cnm_ta == "spatial" || cnm_ta == "trie";
+    if keyed_ta && el::def_nr(e, "n_{cnm_ta}") < 0 {
+      if !e.first_pass {
+        el::diag_error(e, at, "keyed collections (hash/sorted/index/spatial/trie) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: {cnm_ta}<Row[id]> = [Row {{ id: 1 }}];` (a struct field `struct Db {{ h: {cnm_ta}<Row[id]> }}` works too)");
+      }
+      return ex(ir::NdNull, ir::TyNever);
+    }
     if !e.first_pass {
       shown_ta = if cnm_ta != "" { cnm_ta } else { "f" };
       el::diag_error(e, at, "a call does not take type arguments — `{shown_ta}(…)` infers them from its arguments; where an argument does not fix one, give the value a declared type (`a: vector<integer> = []`)");

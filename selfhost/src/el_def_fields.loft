@@ -1141,6 +1141,22 @@ fn null_literal(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// A text read as it lies in the record `$` (`$.label`, `$.inner.label`): replayed in place, as a number is.
+fn read_text(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetText" { in_record(e, args[0] ?? ir::NdNull) } else { false },
+    _ => false
+  }
+}
+
+fn in_record(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v == 0,
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && in_record(e, args[0] ?? ir::NdNull),
+    _ => false
+  }
+}
+
 // `parse_stored_default`: a field's `= expr`, read against the field's declared type
 // (`argument_hint`, `@FR-T-Chk`) — a bare variant resolves in the field's enum first (@PLN22
 // Phase 1), and a short lambda is typed by the field's `fn(…)` as the same lambda passed as an
@@ -1179,7 +1195,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   // (A lambda with no capture is the function itself — its definition's number, `Int(d)` — a
   // value replayed in place.)
   fn_value = el_types::base(x.tp) is TyFunction && el_ir::unspan(x.code) is NdInt;
-  plain = el_convert::plain_scalar(el_types::base(x.tp)) || plain_enum || unit_variant || fn_value || (el_types::base(x.tp) is TyText && el_ir::unspan(x.code) is NdText);
+  plain = el_convert::plain_scalar(el_types::base(x.tp)) || plain_enum || unit_variant || fn_value || (el_types::base(x.tp) is TyText && (el_ir::unspan(x.code) is NdText || read_text(e, x.code)));
   // (`Var(0)` is the record `$` reads, which the construction site supplies.)
   slot = false;
   for v in 1..len(vars.vars) {

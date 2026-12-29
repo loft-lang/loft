@@ -46,7 +46,7 @@ println("{shim_mod(17, 5)} {wrapped_owned(7)} {shim_sum(v)} {out} {shim_rgb_sum(
 2 <shim-7> 140 [1.5,1.501,1.502] 66306 4
 --- loft 0 --emit-c <d>/shim.c --lib <loft>/tests/fixtures/c_abi/pkg <d>/shim.loft
 --- has shim.c
-lcshim_shim_
+lcshim_shim
 --- lacks shim.c
 lc_shim.c"
 === a_generic_loop_at_text_takes_no_step_copy
@@ -1010,9 +1010,9 @@ fn main() {
   println("page");
 }
 --- loft 0 --native-c --html <d>/dev.html <d>/page.loft
-wrote dev.html (%% KB, WASM %% KB · full engine shell)
+wrote dev.html (%% KB, WASM %% KB%%)
 --- loft 0 --ship --native-c --html <d>/ship.html <d>/page.loft
-wrote ship.html (%% KB, WASM %% KB · full engine shell)
+wrote ship.html (%% KB, WASM %% KB%%)
 === a_single_element_write_is_a_held_store
 --- file single.loft
 fn scale(v: vector<single>, a: single, b: single) { for i in 0..len(v) { v[i] = v[i] * a + b; } }
@@ -1721,7 +1721,7 @@ fn main() {
   exit(3);
 }
 --- loft 0 --native-c --html <d>/page.html <d>/page.loft
-wrote page.html (%% KB, WASM %% KB · full engine shell)
+wrote page.html (%% KB, WASM %% KB%%)
 === native_c_runs_a_files_tests_one_process_each
 --- file t.loft
 fn sq(x: integer) -> integer { x * x }
