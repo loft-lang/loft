@@ -27,6 +27,12 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A designated function's write through a link is judged as a write to what the link names.**  Under a `[sandbox]`
+policy, `n = 9` for a parameter `n: &integer`, `r = &e.hp; r = 9`, `(e.hp, m) = (9, 2)` and `x#remove` in a loop over
+a parameter's list need what `e.hp = 9` needs, and are refused at load without it.  What the function built or copied
+itself it writes freely, also what it answers.  A grant for a field holds for a write of the field itself, not for one
+through a link to it.
+
 **A function field needs a function.**  `Button { label: "Save" }` for a record with `click: fn() -> text` is an
 error now, and so are `text as Button` and `Button.parse(…)`: nothing said which function an absent field holds,
 and calling it stopped the interpreter.  Name one in the literal, or give the field a default,
@@ -944,6 +950,13 @@ a struct with no list prints as it did (loft#3203).
 `by: hash<Bid[item]>`, `Shop { by: x, all: y }` gave each field its own records where they came from a name or
 a call; written out they went to both, and now they always do.  Fill one of the two:
 `Shop { by: rows(), all: rows() }` has every record twice in `all` (loft#3203).
+
+**A lambda given to a generic may answer another variant.**  With `enum S { Empty, Hold { sum: integer } }`,
+`v.reduce(Hold { sum: 0 }, |acc, e| { if e > 3 { Empty } else { Hold { sum: e } } })` answered a `Hold` of zeros where
+the lambda gave `Empty`; other spellings of it were refused.  Everything the call hands on is now an `S`.  Where the
+`Empty` arm never ran such a program was right, and may need a change: a function that takes a `Hold` alone, given
+beside such a lambda or handed the answer, is refused (let it take an `S`), and `acc.sum` warns until the lambda tests
+`acc is Hold` (loft#3433).
 
 ### New
 

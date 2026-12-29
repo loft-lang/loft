@@ -824,6 +824,46 @@ pub fn find_pkg_root(f: text) -> text {
   ""
 }
 
+pub fn require_native_on() -> boolean {
+  rv = (env_variable("LOFT_REQUIRE_NATIVE") ?? "").to_lowercase();
+  rv == "1" || rv == "true"
+}
+
+pub fn require_native_libs_refusal(b: ir::Bundle, prog_path: text) -> text {
+  if !require_native_on() {
+    return "";
+  }
+  abs_prog = canonical_path(prog_path);
+  own_raw = find_pkg_root(abs_prog);
+  own_pkg = if own_raw != "" { canonical_path(own_raw) } else { "" };
+  first_lib = "";
+  count = 0;
+  for d in b.data.definitions {
+    if d.source <= el::MAIN_SOURCE || d.def_type != el::DT_FUNCTION || d.c_sig != "" || d.native != "" || d.synthetic != "" {
+      continue;
+    }
+    if el_ir::unspan(d.code[0] ?? ir::NdNull) is NdNull {
+      continue;
+    }
+    df = canonical_path(d.position.file);
+    if own_pkg != "" && (df == own_pkg || df.starts_with("{own_pkg}/")) {
+      continue;
+    }
+    ld = find_pkg_root(df);
+    lib_id = if ld != "" { canonical_path(ld) } else { df };
+    if first_lib == "" {
+      first_lib = lib_id;
+    }
+    if lib_id == first_lib {
+      count += 1;
+    }
+  }
+  if first_lib == "" {
+    return "";
+  }
+  "loft: LOFT_REQUIRE_NATIVE is set, but library '{first_lib}' has no compiled unit ({count} function(s) would run interpreted) — refusing to silently interpret it. Run with `--native`, or unset LOFT_REQUIRE_NATIVE."
+}
+
 fn coverage_rel_path(src: text, test_file: text, pkg_root: text) -> text {
   if src == "" || pkg_root == "" {
     return "";
@@ -1224,6 +1264,11 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     return if rc != 0 { rc } else { 3 };
   }
   b = compiled!;
+  why_rn = require_native_libs_refusal(b, prog_path);
+  if why_rn != "" {
+    eprintln(why_rn);
+    return 1;
+  }
   if start != "" {
     for d in b.data.definitions { if d.name == "n_{start}" { img.main = d#index; } }
   }
