@@ -299,3 +299,5 @@ selfhost/src/type_key.loft	what is asked of a type alone, taken out of the front
 src/database/owed.rs	runtime
 selfhost/src/program_end_words.loft	what is said of a program that did not end by itself, taken out of the driver so that it is tested alone
 lib/loft_syntax/src/lex_expected.loft	the shapes no parsing source holds, each with the words that name the gap; the rules are cited where the shape is parsed
+selfhost/src/lil_dep_tests.loft	the tests of what a project depends on (`loft test --deps`), a host module of the Rust
+selfhost/src/name_view.loft	which names each source sees, for `loft introspect`; DEBUG_INTROSPECT.md tells what it shows

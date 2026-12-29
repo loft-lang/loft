@@ -13,6 +13,7 @@
 //   `--- loft <code> [@<path>] [NAME=value…] <word…>`  the call, with its exit code; below it all it writes, first what
 //                       goes to its output and then the rest.  `--- root <code> …` calls it from the root of
 //                       the repository, and `@<path>` in that folder of the case.  The call after it finds what this one left.
+// A line of a file or of what is said that begins as a step, a case or with `\` stands behind a `\`.
 // In a word of a call `%20` is a space, `%00` is no word at all but an empty one, , `<d>` is the folder and `<loft>`
 // the root of the repository; in the text both are left out of every path.
 // In what is said `%%` stands for what differs each time (a duration, a number of a process), a place written
@@ -46,10 +47,12 @@ fn cases_of(name: text) -> vector<Case> {
   other = false;
   lines = (file("{dir}/{name}.txt").content() ?? "").split('\n');
   if len(lines) > 0 && lines[len(lines) - 1] == "" { lines.remove(len(lines) - 1); }
-  for line in lines {
-    step = step_of(line);
+  for written in lines {
+    line = if written.starts_with("\\") { written[1..] } else { written };
+    plain_line = line != written;
+    step = if plain_line { null } else { step_of(line) };
     last = len(now.steps) - 1;
-    if line.starts_with("=== ") {
+    if !plain_line && line.starts_with("=== ") {
       if now.name != "" { cases += [now]; }
       now = Case { name: line[4..], steps: [] };
       other = false;
@@ -58,7 +61,7 @@ fn cases_of(name: text) -> vector<Case> {
       other = false;
     } else if last < 0 {
       continue;
-    } else if line == "--- or" {
+    } else if !plain_line && line == "--- or" {
       other = true;
     } else if other {
       now.steps[last].also += "{line}\n";
@@ -121,6 +124,9 @@ fn command(s: Step, d: text) -> process::Command {
   c.argv += ["-c", "mkdir -p \"$1\" && cd \"$1\" && shift && exec env \"$@\"", "sh", dir];
   // (What the call names stands before the program, as `env` reads it.)
   given = leading_settings(words, d);
+  // (A case with a home of its own would compile the standard library's C once more.)
+  units = "{env_variable("HOME") ?? ""}/.cache/loft/stdlib-units";
+  if env_variable("LOFT_STDLIB_UNIT_DIR") == null && is_dir(units) { c.argv += ["LOFT_STDLIB_UNIT_DIR={units}"]; }
   c.argv += given;
   c.argv += [said::beside()];
   for w in words {

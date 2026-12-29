@@ -803,7 +803,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     }
     c_path = "{tmp_base}/t_{idx}.c";
     _ = file(c_path).write(unit.code);
-    built = compile_c_to_binary(c_path, runtime_dir, tier, path_part, cli_libs, timeout_secs);
+    built = compile_c_to_binary(c_path, runtime_dir, tier, path_part, lil_test_run::named_libs(cli_libs), timeout_secs);
     // (C a compiler refused stays: the message names it.)
     if built.ok { _ = delete(c_path); }
     if !built.ok {

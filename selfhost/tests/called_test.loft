@@ -11,6 +11,28 @@
 use called;
 
 // A bare call of a function a library declares as a builder loads that library.
-// @falsified-at: 47ce70281 — by a replay on loft in loft, which looked for a dependency with an absolute `path`
-// below the package that names it.
 fn test_builders_load_their_library() { called::holds("calls_builders", 11); }
+
+// `loft test --deps`: which copy of a dependency is tested, what a lock and `--skip` do, and whose warnings count.
+fn test_the_tests_of_a_dependency() { called::holds("calls_deps", 8); }
+
+// `@EXPECT_ERROR` and `@EXPECT_WARNING`: each needs a report of its own, and what is refused is left out.
+fn test_what_a_test_file_expects() { called::holds("calls_expected", 9); }
+
+// A library a program names without a manifest: which installed version answers, what a lock pins, what is told.
+fn test_a_library_without_a_manifest() { called::holds("calls_resolution", 17); }
+
+// Modules of one name in two packages: whose is meant, and what is told where a name could be either.
+fn test_two_modules_of_one_name() { called::holds("calls_module_names", 7); }
+
+// `loft.toml` tells where a program logs and from which level.
+fn test_what_is_logged() { called::holds("calls_logging", 10); }
+
+// A library that is compiled answers as it does interpreted.
+fn test_a_library_compiled_or_not() { called::holds("calls_native_parity", 10); }
+
+// What a program and a compiled library hand each other.
+fn test_a_compiled_library() { called::holds("calls_native_libraries", 18); }
+
+// A program that is kept compiled answers as it did cold, until something it was made from changes.
+fn test_a_kept_program() { called::holds("calls_kept_programs", 15); }

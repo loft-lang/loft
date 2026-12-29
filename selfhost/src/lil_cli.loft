@@ -28,6 +28,7 @@ use run;
 use lil_test;
 use lil_test_run;
 use lil_test_armed;
+use lil_dep_tests;
 use lil_profile;
 use lil_c_driver;
 use lil_fmt;
@@ -341,6 +342,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   introspect_fns: vector<text> = [];
   introspect_all_fns = false;
   introspect_json = false;
+  introspect_why = "";
+  introspect_against = "";
   introspect_bc_out = "";
   introspect_slots_out = "";
   introspect_types_out = "";
@@ -522,7 +525,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       if !introspect_sections.contains("resolution") { introspect_sections += ["resolution"]; }
     } else if a == "--why" {
       if !introspect_sections.contains("resolution") { introspect_sections += ["resolution"]; }
-      if i < len(raw_args) { i += 1; }
+      if i < len(raw_args) { introspect_why = raw_args[i]!; i += 1; }
     } else if a == "--json" {
       introspect_json = true;
     } else if a == "--bytecode-out" {
@@ -532,7 +535,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     } else if a == "--types-out" {
       if i < len(raw_args) { introspect_types_out = raw_args[i]!; i += 1; }
     } else if a == "--diff" {
-      if i < len(raw_args) { i += 1; }
+      if i < len(raw_args) { introspect_against = raw_args[i]!; i += 1; }
     } else if a == "--trace" {
       crt::set_env("LOFT_LOG", "full");
     } else if a == "--fn" {
@@ -675,8 +678,10 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
         eprintln("--lock= requires a path to a lockfile");
         return 2;
       }
-      if !exists(v) {
-        eprintln("--lock: no lockfile at {v}");
+      // (Here, and not after the project's own tests: a mistyped path would cost their time.)
+      refused = lil_dep_tests::refused_lock(v);
+      if refused != "" {
+        eprintln(refused);
         return 2;
       }
       deps_lock = v;
@@ -750,20 +755,13 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
           return 1;
         }
       }
+      // The project's own `src/`, and for what it depends on the directory it lies in.
+      own = lil_test_run::OWN_DIR;
       if exists("loft.toml") {
-        m = lil_project::read_project_manifest(".");
-        if exists("src") && is_dir("src") && !lib_dirs.contains("src") {
-          lib_dirs += ["src"];
-        }
-        for dp in m.dep_paths {
-          if exists("{dp}/src") && !lib_dirs.contains("{dp}/src") {
-            lib_dirs += ["{dp}/src"];
-          } else if exists(dp) && !lib_dirs.contains(dp) {
-            lib_dirs += [dp];
-          }
-        }
-      } else if exists("src") && is_dir("src") && !lib_dirs.contains("src") {
-        lib_dirs += ["src"];
+        lib_dirs += ["{own}{lil_test_run::canonical_path(lil_project::source_dir("."))}"];
+        if lil_project::depends(".") { lib_dirs += ["{own}{lil_test_run::canonical_path("..")}"]; }
+      } else if is_dir("src") {
+        lib_dirs += ["{own}{lil_test_run::canonical_path("src")}"];
       }
       has_tests = true;
       tests_dir = ttarget;
@@ -968,24 +966,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       eprintln("  note: {fl} has no effect without --deps");
     }
     if test_deps != "" {
-      dep_dirs = lil_project::collect_dep_dirs(".", test_deps == "transitive", deps_skip);
-      dep_warn_deny = strict_deps && deny_warnings;
-      for dd in dep_dirs {
-        println("\n=== dependency: {dd} ===");
-        dlibs = lib_dirs;
-        if exists("{dd}/src") && !dlibs.contains("{dd}/src") {
-          dlibs += ["{dd}/src"];
-        }
-        dtarget = if exists("{dd}/tests") { "{dd}/tests" } else { dd };
-        drc = if native_mode {
-          lil_c_driver::run_native_tests(std!, [dtarget], rt_dir, tier, dlibs, dd, !strict_deps, dep_warn_deny, eff_timeout)
-        } else {
-          lil_test_run::run_pure_batch_from_std(std!, [dtarget], dlibs, dd, leak_check, !strict_deps, dep_warn_deny, true)
-        };
-        if drc != 0 {
-          host_rc = lil_exit::worst(host_rc, 1);
-        }
-      }
+      asked = lil_dep_tests::Asked { transitive: test_deps == "transitive", native: native_mode, lock: deps_lock, skip: deps_skip, strict: strict_deps };
+      if lil_dep_tests::run(lil_test_run::canonical_path(own_tool()), asked) != 0 { host_rc = lil_exit::worst(host_rc, 1); }
     }
     return host_rc;
   }
@@ -1081,7 +1063,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       introspect_slots_out,
       introspect_types_out,
       no_warnings,
-      denied
+      denied,
+      introspect_why,
+      introspect_against
     );
   }
   open_world = if has_html {

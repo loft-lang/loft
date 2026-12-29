@@ -176,6 +176,7 @@ selfhost_files! {
     the_selfhost_soft_halt_tests_pass => "soft_halt_test.loft",
     the_selfhost_store_guard_tests_pass => "store_guard_test.loft",
     the_selfhost_called_tests_pass => "called_test.loft",
+    the_selfhost_introspect_tests_pass => "introspect_test.loft",
     the_selfhost_images_tests_pass => "images_test.loft",
     the_selfhost_image_reads_tests_pass => "image_reads_test.loft",
     the_selfhost_hidden_alias_tests_pass => "hidden_alias_test.loft",

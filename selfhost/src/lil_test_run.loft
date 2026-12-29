@@ -78,6 +78,7 @@ use lil_reload;
 use lil_auto_install;
 use lil_layout;
 use lil_layout_base;
+use name_view;
 
 pub struct TestOutcome {
   pub fn_name: text,
@@ -126,6 +127,10 @@ pub struct FileReport {
   pub overlays: vector<el::Overlay> = [],
   // What its passed tests left behind (`lil_test_leaks`).
   pub left: vector<lil_test_leaks::Left> = [],
+  // What each source can see (`name_view`), where it was asked for; `names_why` narrows it to one name.
+  pub names_asked: boolean = false,
+  pub names_why: text = "",
+  pub names_seen: text = "",
 }
 
 pub struct TestBaseSlot {
@@ -207,6 +212,12 @@ struct ResolvedLibs {
   flag_lib_dirs: vector<text>,
 }
 
+// A directory `loft test` looks in by itself, which no `--lib` named: the copy a program declares goes before it.
+pub const OWN_DIR = "own:";
+
+/// The directories a `--lib` named, of a command line's.
+pub fn named_libs(cli_libs: const vector<text>) -> vector<text> { [for l in cli_libs if !l.starts_with(OWN_DIR) { l }] }
+
 fn resolve_libs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_test_ann::Annotations) -> ResolvedLibs {
   lib_dirs: vector<text> = [];
   flag_dirs: vector<text> = [];
@@ -222,6 +233,11 @@ fn resolve_libs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_tes
     }
   }
   for cl in cli_libs {
+    if cl.starts_with(OWN_DIR) {
+      own = cl[size(OWN_DIR)..];
+      if !lib_dirs.contains(own) { lib_dirs += [own]; }
+      continue;
+    }
     r = resolve_dir_for(f, cl);
     if r != "" {
       if !flag_dirs.contains(r) {
@@ -720,6 +736,7 @@ pub fn compile_bundle_with_placed(
       diagnostics::remap_lines(e.diags, f, des.line_map);
     }
     if rep.as_program {
+      if rep.names_asked { rep.names_seen = name_view::shown(e, rep.names_why); }
       rep.found = diagnostics::by_walk(e.diags);
       return if diagnostics::has_errors(e.diags) || len(rep.refusals) > 0 { null } else { cur_bundle };
     }
@@ -1234,7 +1251,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   live = lil_reload::asked() || lil_reload::controlled();
   at = canonical_path(prog_path);
   rep.open_calls = live;
-  libs = if live { [for l in cli_libs { canonical_path(l) }] } else { cli_libs };
+  libs = if live { [for l in cli_libs { if l.starts_with(OWN_DIR) { l } else { canonical_path(l) } }] } else { cli_libs };
   project = if live && cli_project != "" { canonical_path(cli_project) } else { cli_project };
   compiled = compile_into(img, std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), libs, project, no_warn, deny_warn, bases, rep);
   rc = told(rep, no_warn);
@@ -1434,7 +1451,9 @@ pub fn run_pure_introspect_from_std(
   slots_out: text,
   types_out: text,
   no_warn: boolean,
-  deny_warn: boolean
+  deny_warn: boolean,
+  why: text = "",
+  against: text = ""
 ) -> integer {
   raw_src = file(prog_path).content();
   if raw_src == null {
@@ -1444,6 +1463,8 @@ pub fn run_pure_introspect_from_std(
   src = raw_src ?? "";
   ann = lil_test_ann::parse_annotations(src);
   rep = program_report(prog_path);
+  rep.names_asked = sections.contains("resolution");
+  rep.names_why = why;
   bases: vector<TestBaseSlot> = [];
   compiled = compile_bundle_with_diags(std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep, true);
   rc = told(rep, no_warn);
@@ -1467,9 +1488,28 @@ pub fn run_pure_introspect_from_std(
     }
   }
   if !has_file_out || len(sections) > 0 || as_json {
-    print(debug_log::introspect_report(b, img, st, sections, fn_filter, all_fns, as_json));
+    shown = debug_log::introspect_report(b, img, st, sections, fn_filter, all_fns, as_json, names: rep.names_seen);
+    if against != "" && !as_json { return differs(against, shown); }
+    print(shown);
   }
   0
+}
+
+// `--diff <baseline>`: what `diff -u` says of the kept text and this one, with its exit code.
+fn differs(baseline: text, shown: text) -> integer {
+  if !exists(baseline) {
+    eprintln("loft: introspect failed: baseline file '{baseline}' not found");
+    return 1;
+  }
+  beside = "{temp_dir() ?? "."}/loft-introspect-{now()}-{ticks()}.txt";
+  _ = file(beside).write(shown);
+  rc = crt::foreground(["diff", "-u", baseline, beside], 0);
+  _ = delete(beside);
+  if rc < 0 {
+    eprintln("loft: --diff requires `diff` on PATH; fall back to redirecting --introspect output and diffing manually.");
+    return 2;
+  }
+  rc
 }
 
 pub fn run_pure_introspect(std_path: text, prog_path: text, cli_libs: vector<text>, cli_project: text, sections: vector<text>, fn_filter: vector<text>, all_fns: boolean, as_json: boolean) -> integer {

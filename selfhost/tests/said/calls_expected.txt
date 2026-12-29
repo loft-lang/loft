@@ -1,0 +1,239 @@
+=== a_bogus_expectation_after_a_firing_cell_is_refused
+--- file cells.loft
+// @EXPECT_ERROR: Cannot modify const parameter 'pv'
+fn cell_real(pv: const vector<integer>) { pv += [9]; }
+// @EXPECT_ERROR: never printed alpha
+fn cell_bogus() { aa = 1; assert(aa == 1, "x"); }
+--- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
+  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:2:50
+  FAIL  cells.loft  (expected error never emitted: cell_bogus: never printed alpha)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_bogus_expectation_before_a_firing_cell_is_refused_too
+--- file cells.loft
+fn cell_plain() { z = 1; assert(z == 1, "z"); }
+// @EXPECT_ERROR: never printed alpha
+fn cell_bogus() { aa = 1; assert(aa == 1, "x"); }
+// @EXPECT_ERROR: Cannot modify const parameter 'pv'
+fn cell_real(pv: const vector<integer>) { pv += [9]; }
+--- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
+  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:5:50
+  FAIL  cells.loft  (expected error never emitted: cell_bogus: never printed alpha)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_refusal_that_stopped_firing_is_caught
+--- file cells.loft
+fn cell_plain() { z = 1; assert(z == 1, "z"); }
+// @EXPECT_ERROR: Cannot modify const parameter 'pv'
+fn cell_real(pv: const vector<integer>) { pv += [9]; }
+// @EXPECT_ERROR: Cannot modify const parameter 'qv'
+fn cell_quiet(qv: vector<integer>) { qv += [7]; }
+--- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
+  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:3:50
+  FAIL  cells.loft  (expected error never emitted: cell_quiet: Cannot modify const parameter 'qv')
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== each_unmatched_substring_is_named
+--- file cells.loft
+// @EXPECT_ERROR: Cannot modify const parameter 'pv'
+fn cell_real(pv: const vector<integer>) { pv += [9]; }
+// @EXPECT_ERROR: never printed alpha
+// @EXPECT_ERROR: never printed beta
+fn cell_bogus() { aa = 1; assert(aa == 1, "x"); }
+--- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
+  Error: Cannot modify const parameter 'pv'; remove 'const' or use a local copy at cells.loft:2:50
+  FAIL  cells.loft  (expected error never emitted: cell_bogus: never printed alpha; cell_bogus: never printed beta)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== genuine_expectations_still_pass
+--- file cells.loft
+fn cell_plain() { z = 1; assert(z == 1, "z"); }
+// @EXPECT_ERROR: Cannot modify const parameter 'pv'
+fn cell_real(pv: const vector<integer>) { pv += [9]; }
+// @EXPECT_ERROR: Cannot modify const parameter 'sv'
+fn cell_second(sv: const vector<integer>) { sv += [1]; }
+--- loft 0 LOFT_NO_CACHE=1 --tests cells.loft
+  ok    cells.loft  (3 fns: cell_real, cell_second, cell_plain)
+
+test result: ok. 3 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== pass_1_refusal_peels_to_unmask_pass_2_and_runs_survivor
+--- file file_interp/cells.loft
+// @EXPECT_ERROR: Misplaced '_' in number literal
+// @EXPECT_ERROR: comprehension body must produce a value
+
+fn test_pass_1() {
+  x = 1__0;
+  assert(x == 10, "unreachable");
+}
+
+fn test_pass_2() {
+  v = [for i in 0..3 { }];
+  assert(len(v) == 3, "unreachable");
+}
+
+fn test_survivor() {
+  w: vector<integer> = [];
+  w += [5];
+  w += [6];
+  assert(len(w) == 2, "survivor ran");
+}
+--- loft 0 @file_interp LOFT_LEAK_CHECK=1 LOFT_NO_CACHE=1 --tests cells.loft
+  Warning[never-read]: Variable i is never read at file_interp/cells.loft:10:23
+  ok    cells.loft  (1 fn: test_survivor)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file fn_interp/cells.loft
+fn dbl(x: integer) -> integer { x * 2 }
+
+// @EXPECT_ERROR: without 'fn' prefix
+fn bad_fn_prefix() {
+  g = fn dbl;
+  assert(g(2) == 4, "unreachable");
+}
+
+// @EXPECT_ERROR: Cannot modify const parameter
+fn bad_const(a: const integer) -> integer {
+  a += 1;
+  a
+}
+
+fn surviving_cell() {
+  g = dbl;
+  assert(g(21) == 42, "bare fn-ref works");
+}
+--- loft 0 @fn_interp LOFT_LEAK_CHECK=1 LOFT_NO_CACHE=1 --tests cells.loft
+  ok    cells.loft  (3 fns: bad_const, bad_fn_prefix, surviving_cell)
+
+test result: ok. 3 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file broken_interp/cells.loft
+fn dbl(x: integer) -> integer { x * 2 }
+
+// @EXPECT_ERROR: without 'fn' prefix
+fn bad_fn_prefix() {
+  g = fn dbl;
+  assert(g(2) == 4, "unreachable");
+}
+
+// @EXPECT_ERROR: Cannot modify const parameter
+fn bad_const(a: const integer) -> integer {
+  a += 1;
+  a
+}
+
+fn surviving_cell() {
+  g = dbl;
+  assert(g(21) == 99, "bare fn-ref works");
+}
+--- loft 1 @broken_interp LOFT_LEAK_CHECK=1 LOFT_NO_CACHE=1 --tests cells.loft
+  FAIL  cells.loft::surviving_cell  —  assertion failed: bare fn-ref works
+  FAIL  cells.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file file_native_c/cells.loft
+// @EXPECT_ERROR: Misplaced '_' in number literal
+// @EXPECT_ERROR: comprehension body must produce a value
+
+fn test_pass_1() {
+  x = 1__0;
+  assert(x == 10, "unreachable");
+}
+
+fn test_pass_2() {
+  v = [for i in 0..3 { }];
+  assert(len(v) == 3, "unreachable");
+}
+
+fn test_survivor() {
+  w: vector<integer> = [];
+  w += [5];
+  w += [6];
+  assert(len(w) == 2, "survivor ran");
+}
+--- loft 0 @file_native_c LOFT_LEAK_CHECK=1 LOFT_NO_CACHE=1 --tests --native-c cells.loft
+  Warning[never-read]: Variable i is never read at file_native_c/cells.loft:10:23
+  ok    cells.loft  (1 fn: test_survivor)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- file fn_native_c/cells.loft
+fn dbl(x: integer) -> integer { x * 2 }
+
+// @EXPECT_ERROR: without 'fn' prefix
+fn bad_fn_prefix() {
+  g = fn dbl;
+  assert(g(2) == 4, "unreachable");
+}
+
+// @EXPECT_ERROR: Cannot modify const parameter
+fn bad_const(a: const integer) -> integer {
+  a += 1;
+  a
+}
+
+fn surviving_cell() {
+  g = dbl;
+  assert(g(21) == 42, "bare fn-ref works");
+}
+--- loft 0 @fn_native_c LOFT_LEAK_CHECK=1 LOFT_NO_CACHE=1 --tests --native-c cells.loft
+  ok    cells.loft  (3 fns: bad_const, bad_fn_prefix, surviving_cell)
+
+test result: ok. 3 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- file broken_native_c/cells.loft
+fn dbl(x: integer) -> integer { x * 2 }
+
+// @EXPECT_ERROR: without 'fn' prefix
+fn bad_fn_prefix() {
+  g = fn dbl;
+  assert(g(2) == 4, "unreachable");
+}
+
+// @EXPECT_ERROR: Cannot modify const parameter
+fn bad_const(a: const integer) -> integer {
+  a += 1;
+  a
+}
+
+fn surviving_cell() {
+  g = dbl;
+  assert(g(21) == 99, "bare fn-ref works");
+}
+--- loft 1 @broken_native_c LOFT_LEAK_CHECK=1 LOFT_NO_CACHE=1 --tests --native-c cells.loft
+  FAIL  cells.loft::surviving_cell  —  assertion failed: bare fn-ref works
+  FAIL  cells.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+error: assertion failed: bare fn-ref works
+FAIL surviving_cell
+=== two_cells_sharing_a_message_each_need_their_own_report
+--- file cells.loft
+fn cell_plain() { z = 1; assert(z == 1, "z"); }
+// @EXPECT_ERROR: Cannot modify const parameter
+fn cell_first(fv: const vector<integer>) { fv += [1]; }
+// @EXPECT_ERROR: Cannot modify const parameter
+fn cell_lapsed(lv: vector<integer>) { lv += [2]; }
+--- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
+  Error: Cannot modify const parameter 'fv'; remove 'const' or use a local copy at cells.loft:3:51
+  FAIL  cells.loft  (expected error never emitted: cell_lapsed: Cannot modify const parameter)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== two_cells_sharing_a_message_pass_when_both_report
+--- file cells.loft
+fn cell_plain() { z = 1; assert(z == 1, "z"); }
+// @EXPECT_ERROR: Cannot modify const parameter
+fn cell_first(fv: const vector<integer>) { fv += [1]; }
+// @EXPECT_ERROR: Cannot modify const parameter
+fn cell_second(sv: const vector<integer>) { sv += [2]; }
+--- loft 0 LOFT_NO_CACHE=1 --tests cells.loft
+  ok    cells.loft  (3 fns: cell_first, cell_second, cell_plain)
+
+test result: ok. 3 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== two_cells_sharing_a_warning_each_need_their_own_report
+--- file cells.loft
+fn cell_plain() { z = 1; assert(z == 1, "z"); }
+// @EXPECT_WARNING: Parameter a is never read
+fn cell_warns(a: integer) { }
+// @EXPECT_WARNING: Parameter a is never read
+fn cell_reads(a: integer) -> integer { a }
+--- loft 1 LOFT_NO_CACHE=1 --tests cells.loft
+  FAIL  cells.loft  (expected warnings not found for: cell_reads)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]

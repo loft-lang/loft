@@ -325,7 +325,7 @@ fn run_one_special_file(
       if no_warnings && !strict_idx {
         script += " '--no-warnings'";
       }
-      for lb in cli_libs {
+      for lb in lil_test_run::named_libs(cli_libs) {
         script += " '--lib' {sh_quote(lil_test_run::canonical_path(lb))}";
       }
       if cli_project != "" {
@@ -348,7 +348,7 @@ fn run_one_special_file(
       } else if no_warnings && !strict_idx {
         script += " '--no-warnings'";
       }
-      for lb in cli_libs {
+      for lb in lil_test_run::named_libs(cli_libs) {
         script += " '--lib' {sh_quote(lil_test_run::canonical_path(lb))}";
       }
       if cli_project != "" {
@@ -471,7 +471,7 @@ fn run_one_special_file(
     if fdeny {
       fscript += " '--deny-warnings'";
     }
-    for lb in cli_libs {
+    for lb in lil_test_run::named_libs(cli_libs) {
       fscript += " '--lib' {sh_quote(lil_test_run::canonical_path(lb))}";
     }
     if cli_project != "" {

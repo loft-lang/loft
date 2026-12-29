@@ -274,6 +274,8 @@ fn use_decl(e: el::El, it: integer) {
     if !el::use_exists(e, lib) {
       return;
     }
+    // (Beside this file, or in its package, may lie one of that name which this `use` does not bind.)
+    module_name_clash(e, lib, root, use_at);
   }
   src = el::get_source(e, lib);
   if alias != "" {

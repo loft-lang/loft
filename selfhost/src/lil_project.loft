@@ -2,12 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I77, @PLN91 — Project, scaffolding, cache, documentation, and dependency-test workflow subcommands
+// @I77, @PLN91 — Project, scaffolding, cache, and documentation workflow subcommands
 // for the unified self-hosted `loft` executable (`doc/claude/plans/91-self-host/cli-driver.md`
-// Step 12): `cache`, `develop`, `build`, project `check`, and
-// `loft test --deps`.
+// Step 12): `cache`, `develop`, `build` and project `check`.
 
-use el;
 use lil_c_driver;
 use lil_manifest;
 use lil_develop;
@@ -23,65 +21,22 @@ pub fn run_develop(args: vector<text>) -> integer {
   lil_develop::run_develop(args)
 }
 
-pub struct ManifestInfo {
-  // "" where the manifest does not say.
-  pub name: text,
-  pub version: text,
-  // The program's file.
-  pub entry: text,
-  // The dependencies that lie on this machine: by their `path`, or as a directory beside the project.
-  pub dep_paths: vector<text>,
-  pub dep_names: vector<text>,
+fn manifest_in(dir: text) -> lil_manifest::Manifest { lil_manifest::read(file("{dir}/loft.toml").content() ?? "") }
+
+// The program's file, as the manifest in `dir` names it or as it is without one.
+fn entry_in(dir: text) -> text {
+  m = manifest_in(dir);
+  if m.entry != "" { m.entry } else if m.name != "" { "src/{m.name}.loft" } else { "src/main.loft" }
 }
 
-pub fn read_project_manifest(dir: text) -> ManifestInfo {
-  here = if dir == "" { "." } else { dir };
-  m = lil_manifest::read(file("{here}/loft.toml").content() ?? "");
-  entry = if m.entry != "" { m.entry } else if m.name != "" { "src/{m.name}.loft" } else { "src/main.loft" };
-  info = ManifestInfo { name: m.name, version: m.version, entry: entry, dep_paths: [], dep_names: [] };
-  for d in m.dependencies {
-    path = lil_manifest::path_of(d.value);
-    at = if path == "" { "../{d.name}" } else { path };
-    full = if here == "." { at } else { el::from_dir(here, at) };
-    if path != "" || is_dir(full) {
-      info.dep_names += [d.name];
-      info.dep_paths += [full];
-    }
-  }
-  info
+/// Where the modules of the package in `dir` lie.
+pub fn source_dir(dir: text) -> text {
+  entry = manifest_in(dir).entry;
+  "{dir}/{if entry == "" { "src" } else { entry.dir() }}"
 }
 
-// Collect dependency directories for `loft test --deps[=direct|=transitive]`.
-pub fn collect_dep_dirs(root_dir: text, transitive: boolean, skips: vector<text>) -> vector<text> {
-  visited: vector<text> = [];
-  out: vector<text> = [];
-  queue: vector<text> = [root_dir];
-  qi = 0;
-  #decreases 128 - qi
-  while qi < len(queue) && qi < 128 {
-    cur = queue[qi]!;
-    qi += 1;
-    m = read_project_manifest(cur);
-    for idx in 0..len(m.dep_paths) {
-      dp = m.dep_paths[idx]!;
-      dn = m.dep_names[idx]!;
-      if visited.contains(dp) || !exists(dp) {
-        continue;
-      }
-      visited += [dp];
-      if !skips.contains(dn) {
-        out += [dp];
-      }
-      if transitive {
-        queue += [dp];
-      }
-    }
-    if !transitive {
-      break;
-    }
-  }
-  out
-}
+/// Does the package in `dir` depend on another?
+pub fn depends(dir: text) -> boolean { len(manifest_in(dir).dependencies) > 0 }
 
 // `loft build [target…] [entry.loft]` and a project's `loft check [target…]` (`gate`): `lil_build_plan`.
 // `tool` is the loft that makes the targets, this one.
@@ -97,7 +52,7 @@ pub fn run_project_build(args: vector<text>, gate: boolean, tool: text) -> integ
     else if !gate && a.to_lowercase().ends_with(".loft") { entry = a; }
     else { asked += [a]; }
   }
-  if entry == "" { entry = read_project_manifest(".").entry; }
+  if entry == "" { entry = entry_in("."); }
   if !gate && !exists(entry) {
     eprintln("loft build: entry `{entry}` not found — run in a project dir (with a loft.toml declaring [library] entry or [package] name), or pass a .loft file.");
     return 1;

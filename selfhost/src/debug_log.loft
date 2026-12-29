@@ -1447,12 +1447,13 @@ fn emit_introspect_types(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
   r
 }
 
-pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, sections: vector<text>, fn_filter: vector<text>, all_fns: boolean, as_json: boolean, live_sidecar: text = "") -> text {
+pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, sections: vector<text>, fn_filter: vector<text>, all_fns: boolean, as_json: boolean, live_sidecar: text = "", names: text = "") -> text {
   want_all = len(sections) == 0;
   want_bc = want_all || sections.contains("bytecode");
   want_slots = want_all || sections.contains("slots");
   want_types = want_all || sections.contains("types");
   want_own = sections.contains("ownership");
+  want_names = sections.contains("resolution");
 
   bc_txt = "";
   if want_bc {
@@ -1498,6 +1499,9 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
     if want_own {
       jparts += ["\"ownership\":{json_escape_str(own_txt)}"];
     }
+    if want_names {
+      jparts += ["\"resolution\":{json_escape_str(names)}"];
+    }
     return "{{{jparts.join(",")}}}\n";
   }
 
@@ -1513,6 +1517,9 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
   }
   if want_own {
     out += "\n=== ownership ===\n{own_txt}";
+  }
+  if want_names {
+    out += "\n=== resolution ===\n{names}";
   }
   out
 }

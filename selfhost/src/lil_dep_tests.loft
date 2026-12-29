@@ -1,0 +1,133 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft test --deps`: the tests of the packages a project depends on, each run where it lies by a loft of
+// its own.  A dependency is found, in this order, by its `path`, by a lock that was asked for (`--lock=`), as the
+// directory beside the project (the working copy), and by the project's own `loft.lock`.
+
+use crt;
+use el;
+use lil_install;
+use lil_lock;
+use lil_manifest;
+use lil_registry_cache;
+use lil_test_run;
+
+pub struct Asked {
+  pub transitive: boolean,
+  pub native: boolean,
+  // "" when no `--lock=` was given.
+  pub lock: text,
+  pub skip: vector<text>,
+  pub strict: boolean,
+}
+
+/// Why the lock at `path` cannot be used, or "".
+pub fn refused_lock(path: text) -> text {
+  if !exists(path) { return "--lock: no lockfile at {path}"; }
+  lock = lil_install::read_lock(path);
+  if lock.problem != "" { "--lock: cannot read {path} — {lock.problem}" } else { "" }
+}
+
+fn is_package(dir: text) -> boolean { dir != "" && exists("{dir}/loft.toml") }
+
+// Where the version the lock names lies once it is installed; "" when the lock does not name it.
+fn locked_at(lock: const lil_lock::Lock, name: text) -> text {
+  for p in lock.packages {
+    if p.name == name { return "{lil_registry_cache::cache_in(lil_registry_cache::home())}/{name}-{p.version}"; }
+  }
+  ""
+}
+
+// The directory of the dependency `name = value` of the package in `from`, or "".
+fn found(name: text, value: text, from: text, locked: text, lock_first: boolean) -> text {
+  by_path = lil_manifest::path_of(value);
+  tries: vector<text> = [];
+  if by_path != "" { tries += [el::from_dir(from, by_path)]; }
+  if lock_first { tries += [locked]; }
+  tries += ["{from}/../{name}"];
+  if !lock_first { tries += [locked]; }
+  for at in tries { if is_package(at) { return lil_test_run::canonical_path(at); } }
+  ""
+}
+
+/// Tests what the project in the working directory depends on, with the loft `tool`: 0 when every one holds.
+pub fn run(tool: text, asked: const Asked) -> integer {
+  here = lil_test_run::canonical_path(".");
+  asked_for = asked.lock != "";
+  lock = lil_install::read_lock(if asked_for { asked.lock } else { "loft.lock" });
+  if lock.problem != "" {
+    eprintln("  --deps: ignoring unreadable loft.lock — {lock.problem}");
+    lock.packages = [];
+  }
+  unused = [for s in asked.skip { s }];
+  queue: vector<text> = [here];
+  visited: vector<text> = [];
+  tested = 0;
+  failed = 0;
+  at = 0;
+  #ends "each package is walked once"
+  while at < len(queue) {
+    pkg = queue[at]!;
+    at += 1;
+    if visited.contains(pkg) { continue; }
+    visited += [pkg];
+    content = file("{pkg}/loft.toml").content();
+    if content == null { continue; }
+    for d in lil_manifest::read(content!).dependencies {
+      locked = locked_at(lock, d.name);
+      dir = found(d.name, d.value, pkg, locked, asked_for);
+      if dir == "" {
+        // (What a dependency itself cannot find is not the project's to install.)
+        if pkg == here {
+          // One the lock names is a `loft install` away; no install finds one it does not.
+          eprintln(if locked != "" {
+            "  --deps: skipping {d.name} (locked, but not installed at {locked}) — run `loft install`"
+          } else {
+            "  --deps: skipping {d.name} (no path-dep and no lockfile pin — `loft install` writes one)"
+          });
+        }
+        continue;
+      }
+      if visited.contains(dir) { continue; }
+      // A package that is skipped is still walked: it is broken here, what it depends on is not.
+      if asked.skip.contains(d.name) {
+        unused = [for s in unused if s != d.name { s }];
+        println("  --deps: skipping {d.name} (--skip)");
+      } else if is_dir("{dir}/tests") {
+        tested += 1;
+        label = dir.basename();
+        println("  --deps: testing {label}");
+        if !holds(tool, dir, asked) {
+          eprintln("  --deps: FAILED {label}");
+          failed += 1;
+        }
+      }
+      if asked.transitive { queue += [dir]; }
+    }
+  }
+  println(if tested > 0 { "  --deps: {tested} dep(s) tested, {failed} failed" } else { "  --deps: no deps with tests/ directory found" });
+  // (A name nothing has is a misspelling, and the package it was to leave out has run.)
+  if len(unused) > 0 {
+    unused.sort();
+    eprintln("  --deps: --skip named {unused.join(", ")} which no dependency matched — check the spelling");
+  }
+  if failed > 0 { 1 } else { 0 }
+}
+
+fn holds(tool: text, dir: text, asked: const Asked) -> boolean {
+  args = [tool, "test"];
+  if asked.native { args += ["--native"]; }
+  denied = env_variable("LOFT_DENY_WARNINGS");
+  // What a package its user does not own is warned of stops no one's build.
+  if !asked.strict {
+    args += ["--no-warnings"];
+    crt::set_env("LOFT_DENY_WARNINGS", "0");
+  }
+  crt::enter_source_dir(dir, true);
+  rc = crt::foreground(args, 0);
+  crt::leave_source_dir();
+  if !asked.strict { crt::set_env("LOFT_DENY_WARNINGS", denied ?? ""); }
+  rc == 0
+}
