@@ -4,7 +4,8 @@
 // @FR-F-Default-Field — A DEFAULT READS A FIELD DECLARED FURTHER DOWN THAT HAS NO DEFAULT OF ITS OWN
 // as it reads one above it: a number, a text, a list, an `|x|` lambda whose result is that field's
 // type, a loop, a block, a call; in a struct, in a variant, in a generic struct; as the first field
-// and after others; beside defaults that read nothing.
+// and after others; beside defaults that read nothing.  A record of the declaration's own kind is
+// built with such a field too: in a list, as a field that may be absent, in a variant.
 //
 // @falsified-at: ba163d5d2 — interpret exit 3 -> 0, native-c exit 3 -> 0
 // CHANNEL: the exit code; each assert compares the whole record.
@@ -44,8 +45,14 @@ struct Texts { c: text = $.t, d: text? = $.u, e: (text, integer) = ($.t, 2), f: 
 struct Inner { m: integer = $.n * 3, n: integer }
 struct Outer { q: integer = $.o.n, o: Inner, z: integer = $.o.n + 1 }
 
+struct Node { kids: vector<Node> = [Node { n: 2, kids: [] }], n: integer, z: integer = 7 }
+struct Link { next: Link? = Link { n: 2, next: null }, n: integer }
+struct Bare { kids: vector<Bare> = [], n: integer }
+enum Tree { Fork { kids: vector<Tree> = [Fork { n: 2, kids: [] }], n: integer }, Leaf }
+
 enum Shape {
   Many { l: vector<integer> = [1, 2].map(|x| { x * $.n }), k: integer = $.n + 1, n: integer },
+  May { a: Shape? = Said { t: "x", w: "y" }, b: Shape? = null, n: integer },
   Said { t: text = "{$.w}!", w: text }
 }
 
@@ -93,6 +100,7 @@ fn test_a_field_of_a_record_further_down() {
 #test
 fn test_in_a_variant() {
   assert("{Many { n: 3 }}" == "Many {{l:[3,6],k:4,n:3}}", "{Many { n: 3 }}");
+  assert("{May { n: 3 }}" == "May {{a:Said {{t:\"x\",w:\"y\"}},b:null,n:3}}", "{May { n: 3 }}");
   assert("{Said { w: "z" }}" == "Said {{t:\"z!\",w:\"z\"}}", "{Said { w: "z" }}");
 }
 
@@ -102,4 +110,22 @@ fn test_in_a_generic_struct() {
   assert("{a}" == "{{l:[1,2],s:[3,6],m:\"3<1>\",v:1,w:2,n:3}}", "{a}");
   b = Of { v: "a", w: "b", n: 4 };
   assert(b.l == ["a", "b"] and b.s == [4, 8] and b.m == "4<a>" and b.n == 4, "{b}");
+}
+
+#test
+fn test_a_record_of_its_own_kind() {
+  a = Node { n: 4 };
+  assert("{a}" == "{{kids:[{{kids:[],n:2,z:7}}],n:4,z:7}}", "{a}");
+  a.kids[0]!.n = 9;
+  b = Node { n: 1 };
+  assert(a.kids[0]!.n == 9 and b.kids[0]!.n == 2 and b.n == 1, "{a} {b}");
+  l = Link { n: 4 };
+  assert("{l}" == "{{next:{{next:null,n:2}},n:4}}", "{l}");
+  o = l;
+  o.next!.n = 9;
+  assert(l.next!.n == 2 and o.next!.n == 9, "{l} {o}");
+  c = Bare { n: 4 };
+  assert(len(c.kids) == 0 and c.n == 4, "{c}");
+  t = Fork { n: 4 };
+  assert("{t}" == "Fork {{kids:[Fork {{kids:[],n:2}}],n:4}}", "{t}");
 }

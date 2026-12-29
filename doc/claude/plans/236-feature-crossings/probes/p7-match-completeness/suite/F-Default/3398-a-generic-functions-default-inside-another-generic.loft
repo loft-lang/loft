@@ -6,8 +6,10 @@
 // one that reads another default, a method's on its own receiver, one a call gives itself; and a
 // generic struct built in a generic function has its own defaults at each type.
 //
+// @falsified-at: ba163d5d2 — interpret exit 3 -> 0, native-c exit 3 -> 0
 // CHANNEL: the exit code; each assert compares the values.
 // ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: `a-default-reads-the-earlier-arguments-of-its-call`, no generic, passes on that build too.
 
 fn pair<T>(v: T, w: vector<T> = [v, v]) -> integer { len(w) }
 fn pair_of<U>(u: U) -> integer { pair(u) }

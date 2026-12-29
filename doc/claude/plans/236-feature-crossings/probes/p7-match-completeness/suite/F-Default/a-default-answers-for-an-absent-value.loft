@@ -5,6 +5,9 @@
 // as any expression does: an element of an earlier parameter's list, an earlier parameter that is
 // null, and the same off the record in a field's default.
 //
+// @falsified-at: none — every build that takes these defaults answers right; it holds a default that
+//   is calculated by a function of its own to what the default read in place answers.
+//
 // CHANNEL: the exit code; each assert compares the values.
 // ARMED: LOFT_LEAK_CHECK=1.
 

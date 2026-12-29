@@ -10,6 +10,7 @@
 // @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0
 // CHANNEL: the exit code; the control reads the wrong place, or stops.
 // ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: `test_a_tuple_of_the_variables`, in a file of its own, passes on that build too.
 
 struct P { n: integer }
 

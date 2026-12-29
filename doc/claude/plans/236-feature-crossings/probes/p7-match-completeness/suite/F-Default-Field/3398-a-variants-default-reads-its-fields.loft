@@ -8,6 +8,7 @@
 // @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0
 // CHANNEL: the exit code; the control knows no `$` in a variant.
 // ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: `a-field-default-reads-the-record-it-fills`, the same in a struct, passes on that build too.
 
 enum Left {
   First { n: integer = 2, more: integer = $.n + 1, hole: text = "l{$.n}", list: vector<integer> = [$.n, 1], last: integer = 7 },

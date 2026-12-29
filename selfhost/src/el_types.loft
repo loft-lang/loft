@@ -1917,6 +1917,17 @@ pub fn any_names_type_var(e: el::El, ts: vector<ir::TypeT>) -> boolean {
   false
 }
 
+// `names_type_var` in a field of struct `d`, which is being read: before its first field is known
+// `d` has none, as a type variable has none.
+pub fn field_names_type_var(e: el::El, d: integer, t: ir::TypeT) -> boolean {
+  for r in named_defs(e, t) {
+    if r != d && (is_type_var_placeholder(e, r) || is_open_instance(e, r)) {
+      return true;
+    }
+  }
+  false
+}
+
 // `Parser::shape_mentions_type_var`: does `t`'s SHAPE name a type variable a later instantiation
 // substitutes?  Structural, read off the type alone: an open instance (`Box<T>`) is a record
 // whatever `T` becomes, and an interface's associated type is no variable here.

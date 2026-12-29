@@ -3614,8 +3614,9 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         }
         return [el_ir::v_block([el::cl(e, "OpCopyRecord", [default_call(e, vars, hd, pre_c, ir::TyReference { n: btd, dep: [] }), el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])], ir::TyVoid, "tuple_field_set")];
       }
-      // (A nullable one, `hint: Ty? = TyInt { n: 4 }`, is written as the dense one is.)
-      hft = if el_types::base(ft) is TyEnum { el_types::base(ft) } else { ft };
+      // (A nullable one, `hint: Ty? = TyInt { n: 4 }`, is written as the dense one is, and so is a
+      // child, `next: H? = H { n: 2, next: null }`.)
+      hft = if el_types::base(ft) is TyEnum || (el_types::base(ft) is TyReference && el_schema::out_of_line(e, d, a)) { el_types::base(ft) } else { ft };
       if is_dflt && (hft is TyReference || match hft { TyEnum { is_ref } => is_ref, _ => false }) {
         rkt = el::def(e, match hft { TyReference { n: rsd } => rsd, TyEnum { n: red } => red, _ => 0 }).known_type;
         hcall = default_call(e, vars, hd, pre_c, el_types::without_deps(hft));
@@ -3682,7 +3683,13 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           return [el::cl(e, "OpSetChildRec", [fk[0]!, rehome_variant_default(at.value[0]!, cown, cfresh), fk[1]!])];
         }
       },
-      _ => {}
+      NdNull => {},
+      _ => {
+        if !e.first_pass {
+          el::refuse(e, "the default of a child field: {type_kind(ft)}");
+          return null;
+        }
+      }
     }
     return [el::cl(e, "OpSetChildRec", [fk[0]!, el::cl(e, "OpNullRefSentinel", []), fk[1]!])];
   }

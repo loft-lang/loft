@@ -226,9 +226,9 @@ fn stored_default(e: el::El, d: integer, fname: text, tn: integer, t: ir::TypeT,
   of_record = reads_dollar(e, init) || (dflt_nr >= 0 && el::def(e, dflt_nr).attributes[0]?.name == el::RECORD_PARAM);
   // Each instance of a generic enum lays its variants out for itself.
   laid_out_apart = of_record && rec != d && el::def(e, d).def_type == el::DT_ENUM_VALUE;
-  if below || laid_out_apart || (of_record && dollar_hoists(e, init, t)) || (!of_record && (hoists_field_default(e, init, t) || builds_nullable_record(e, init, t))) {
+  if below || laid_out_apart || (of_record && dollar_hoists(e, init, t)) || (!of_record && (hoists_field_default(e, d, init, t) || builds_nullable_record(e, init, t))) {
     // (A value of type `vector<T>` names its `T` through the record.)
-    if of_record || el_types::names_type_var(e, t) {
+    if of_record || el_types::field_names_type_var(e, d, t) {
       dollar_as_param(e, init, false);
       prev_dr = e.dollar_record;
       e.dollar_record = rec;
@@ -896,11 +896,12 @@ fn names_type_below(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
-// A nullable record field (`p: P? = P { n: 6 }`, `p: P? = mk(6)`) takes the record its default
+// A nullable record field (`p: P? = P { n: 6 }`, `p: P? = mk(6)`, a variant's as well) takes the record its default
 // builds or a call answers, through the slot's tagged write (`@FR-F-Default-Field`).
 fn builds_nullable_record(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   t is TyOptional && match el_types::base(t) {
     TyReference { n: sd } => el::def(e, sd).def_type == el::DT_STRUCT && (e.p.nodes[init] is SStructLit || e.p.nodes[init] is SCall),
+    TyEnum { is_ref } => is_ref && (e.p.nodes[init] is SStructLit || e.p.nodes[init] is SCall),
     _ => false
   }
 }
@@ -984,9 +985,9 @@ pub fn instance_default(e: el::El, dflt: ir::Node, own: vector<ir::TypeT>) -> ir
   }
 }
 
-// `hoists_default` for a field: an empty list of a type variable is a constant, replayed in place.
-fn hoists_field_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
-  if !(t is TyOptional) && el_types::names_type_var(e, t) && match e.p.nodes[init] { SVecLit { items } => len(items) == 0, _ => false } {
+// `hoists_default` for a field of `d`: an empty list of a type variable is a constant, replayed in place.
+fn hoists_field_default(e: el::El, d: integer, init: integer, t: ir::TypeT) -> boolean {
+  if !(t is TyOptional) && el_types::field_names_type_var(e, d, t) && match e.p.nodes[init] { SVecLit { items } => len(items) == 0, _ => false } {
     return false;
   }
   hoists_default(e, init, t)

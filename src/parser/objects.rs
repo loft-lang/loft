@@ -7425,7 +7425,9 @@ impl Parser {
             self.check_visibility("literal-field", td_nr, nr);
         }
         if nr == usize::MAX {
-            if let Some(s) = self.suggest_field_name(td_nr, &field) {
+            if self.default_awaits_field_of(td_nr) {
+                self.default_reads_later = true;
+            } else if let Some(s) = self.suggest_field_name(td_nr, &field) {
                 diagnostic!(
                     self.lexer,
                     Level::Error,

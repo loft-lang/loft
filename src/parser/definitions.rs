@@ -9408,6 +9408,17 @@ impl Parser {
         self.field_table = FieldTable::Built(Box::new(std::mem::replace(&mut self.vars, table)));
     }
 
+    /// Is the default of a field of `d_nr` being read while more of its fields may follow?  A name
+    /// `d_nr` does not have is then one declared further down, or none (`@FR-F-Default-Field`):
+    /// the reading once every field is known tells.
+    pub(super) fn default_awaits_field_of(&self, d_nr: u32) -> bool {
+        self.first_pass
+            && self.init_field_tracking
+            && !self.reading_late_defaults
+            && matches!(self.field_table, FieldTable::Built(_))
+            && matches!(self.vars.tp(0).base(), Type::Reference(d, _) if *d == d_nr)
+    }
+
     // <field> ::= { <field_limit> | 'not' 'null' | <field_default> | 'check' '(' <expr> ')' | <type-id> [ '[' ['-'] <field> { ',' ['-'] <field> } ']' ] } }
     #[expect(clippy::too_many_lines, reason = "inherited")]
     fn parse_field_in(&mut self, d_nr: u32, a_name: &String) {
