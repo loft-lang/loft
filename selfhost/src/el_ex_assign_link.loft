@@ -579,6 +579,98 @@ pub fn names_no_fresh_record(e: el::El, code: ir::Node) -> boolean {
   }
 }
 
+// `Parser::may_answer_an_argument`: a call of a function that names an argument in what it answers.
+pub fn lent_call(e: el::El, code: ir::Node) -> boolean {
+  if env_variable("LOFT_NO_LINK_LENT_CALL_COPY") != null {
+    return false;
+  }
+  match el_ir::unspan(code) {
+    NdCall { def_nr } => {
+      def = el::def(e, def_nr);
+      if starts_with(def.name, "Op") {
+        return false;
+      }
+      for a in el_types::deps(def.returned[0] ?? ir::TyVoid) {
+        attr = def.attributes[a];
+        if attr != null && !attr!.hidden {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// `Parser::assign_refvar_reference`'s copy: the value into a record of its own, the work ref `tmp`.
+// Where the place may be null (`nullable`) and the value absent, `tmp` stays null
+// (`@FR-B-Ref-Write`); a value that runs code is held first, and what a call answers may be a fresh
+// record, so its local owns it as any bind would.
+pub fn materialized_view(e: el::El, vars: el_vars::Vars, tmp: integer, rec_tp: ir::TypeT, rd: integer, x: Ex, nullable: boolean, lent: boolean) -> ir::Node {
+  kt = ir::NdInt { n: el::def(e, rd).known_type };
+  absent = nullable && (x.tp is TyOptional) && env_variable("LOFT_NO_LINK_ABSENT_WRITE") == null;
+  ops: vector<ir::Node> = [];
+  source = x.code;
+  if absent && !el_ex_name::reads_only_value(e, x.code) {
+    held = el_vars::create_unique(vars, "amp_src", if lent { el_types::without_deps(x.tp) } else { x.tp });
+    el_vars::set_defined(vars, held);
+    if !lent {
+      el_vars::set_skip_free(vars, held, "assign_refvar_reference");
+    }
+    ops += [el_ir::v_set(held, x.code)];
+    source = ir::NdVar { n: held };
+  }
+  ops += [el_ir::v_set(tmp, ir::NdNull)];
+  make = [
+    el::cl(e, "OpDatabase", [ir::NdVar { n: tmp }, kt]),
+    el::cl(e, "OpCopyRecord", [source, ir::NdVar { n: tmp }, kt])
+  ];
+  if absent {
+    ops += [el_ir::v_if(el_ex_null::enum_null_test(e, vars, source, el_types::base(x.tp)) ?? el::cl(e, "OpRefIsNull", [source]), ir::NdNull, el_ir::v_block(make, ir::TyVoid, "materialized_amp_fill"))];
+  } else {
+    ops += make;
+  }
+  ops += [ir::NdVar { n: tmp }];
+  el_ir::v_block(ops, el_types::with_deps(rec_tp, [tmp]), "materialized_amp_field")
+}
+
+// `Parser::peel_amp_materialise`: the work ref of such a copy and the value it copies; empty where
+// `bl` is none.
+pub fn peel_materialized(e: el::El, bl: ir::Block) -> vector<ir::Node> {
+  if bl.name != "materialized_amp_field" || !(el_ir::unspan(bl.operators[-1] ?? ir::NdNull) is NdVar) {
+    return [];
+  }
+  source: ir::Node? = null;
+  for op in bl.operators {
+    source = source ?? match el_ir::unspan(op) {
+      NdIf { cond: _, t: _, f } => match el_ir::unspan(f) {
+        NdBlock { block: fill } => if fill[0]!.name == "materialized_amp_fill" { copied_value(e, fill[0]!.operators[-1] ?? ir::NdNull) } else { null },
+        _ => null
+      },
+      _ => copied_value(e, op)
+    };
+  }
+  if source == null {
+    return [];
+  }
+  if len(bl.operators) == 4 {
+    match el_ir::unspan(bl.operators[0]!) {
+      NdSet { var: h, inner: view } => if !(el_ir::unspan(view) is NdNull) && el_ir::unspan(source!) == ir::NdVar { n: h } {
+        source = view;
+      },
+      _ => {}
+    }
+  }
+  [el_ir::unspan(bl.operators[-1]!), source!]
+}
+
+fn copied_value(e: el::El, op: ir::Node) -> ir::Node? {
+  match el_ir::unspan(op) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpCopyRecord" && len(args) == 3 { args[0]! } else { null },
+    _ => null
+  }
+}
+
 // `Parser::write_into_link`: the whole write of `x` through the `&` variable `v` (its type
 // `link_inner` inside the link) where it is made INTO the place `v` names, or null where the
 // value becomes the place's record as it is.
@@ -689,6 +781,8 @@ pub fn write_arms(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) 
       }
     },
     NdBlock => { return write_into(e, vars, p, code); },
+    // The answer of a call through a function value is this frame's own.
+    NdCallRef => { return el_ir::v_set(p.v, code); },
     _ => {}
   }
   // A value that may be absent is read once, into a view.

@@ -9,14 +9,15 @@
 use ir;
 use cgen;
 use crt;
-use file_name;
 use lil_build_times;
 use lil_c_driver;
 use lil_per_file;
 use lil_test_ann;
+use lil_test_leaks;
 use lil_test_run;
 use lil_tls;
 use per_file;
+use scratch;
 use sidecars;
 
 // A test file built file by file: its prepared state, and the claim on it (`hold_state`).
@@ -69,6 +70,9 @@ fn extract_emitted_test_fns(c_src: text) -> vector<text> {
   out
 }
 
+// Set, a compiled program reports the stores it leaves behind.
+const LEFT_ASKED = "LOFT_NATIVE_LEAK_CHECK";
+
 // In-process `loft test --native` / `--tests --native` runner.
 #long "inherited"
 pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text, tier: integer, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, timeout_secs: integer, loft_root: text) -> integer {
@@ -83,7 +87,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
     return 2;
   }
-  tmp_base = "{file_name::scratch_dir()}/loft-lil-native-tests-{crt::scratch_tag()}";
+  tmp_base = scratch::place("native-tests");
   _ = mkdir_all(tmp_base);
   bases: vector<lil_test_run::TestBaseSlot> = [];
   total_pass = 0;
@@ -93,6 +97,8 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
   sb_seen = false;
   sb_files = 0;
   worst_code = 0;
+  left_asked = env_variable(LEFT_ASKED) != null;
+  leak_gate = left_asked || env_variable("LOFT_LEAK_CHECK") != null;
 
   // The next file is built as one unit: its library files answered apart from it.
   whole_next = false;
@@ -291,6 +297,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     file_ign = 0;
     passed_names: vector<text> = [for o in rep.outcomes if o.passed && !o.ignored { o.fn_name }];
     fail_lines: vector<text> = [];
+    left: vector<lil_test_leaks::Left> = [];
     for fn_nm in emitted_fns {
       if passed_names.contains(fn_nm) {
         continue;
@@ -306,13 +313,26 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
         total_skipped += 1;
         continue;
       }
+      made = cgen::test_fn_named(b, fn_nm);
+      if made >= 0 && lil_test_leaks::asks(b.data.definitions[made]!) { crt::set_env(LEFT_ASKED, "1"); }
+      held = crt::errors_to("{tmp_base}/said");
       rc_fn = lil_c_driver::execute_binary(built.exe_path, path_part, b.cwd, [fn_nm], timeout_secs);
-      if rc_fn == 0 {
+      crt::errors_back();
+      if !left_asked { crt::unset_env(LEFT_ASKED); }
+      errs = if held { file("{tmp_base}/said").content() ?? "" } else { "" };
+      // What a test left is loft's defect: told, and its failure only where that was asked.
+      report = if rc_fn == 0 { lil_test_leaks::report_in(errs) } else { "" };
+      if report != "" && !leak_gate {
+        left += [lil_test_leaks::of_report(fn_nm, report)];
+        errs = errs.replace("{report}\n", "");
+      }
+      eprint(errs);
+      if rc_fn == 0 && (report == "" || !leak_gate) {
         file_pass += 1;
         passed_names += [fn_nm];
       } else {
         file_fail += 1;
-        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  exit {rc_fn}"];
+        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  {if report != "" { report } else { "exit {rc_fn}" }}"];
       }
     }
     total_pass += file_pass;
@@ -329,7 +349,10 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       }
       println("  FAIL  {path_part}  ({file_fail} failed, {file_pass} passed)");
     }
+    leaks = if no_warnings { "" } else { lil_test_leaks::line(path_part, left) };
+    if leaks != "" { println("  {leaks}"); }
   }
+  _ = delete("{tmp_base}/said");
   _ = rmdir(tmp_base);
   skip_note = if total_skipped > 0 { ", {total_skipped} skipped" } else { "" };
   adm_note = if sb_files > 0 {

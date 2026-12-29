@@ -1280,9 +1280,8 @@ impl Parser {
         get_rec: &Value,
         f_type: &Type,
     ) -> Option<Value> {
-        let (struct_tp, byte_off) = self.keyed_field_site(coll)?;
-        let members = self.database.keyed_group_members(struct_tp, byte_off);
-        if members.len() < 2 {
+        let holders = self.group_holders(coll, None);
+        if !self.in_group(&holders) {
             return None;
         }
         // The record is a BORROW of the collection — `f_type` is the type the
@@ -1299,7 +1298,7 @@ impl Parser {
         // freed once; this is the flag that makes that true.
         self.vars.set_skip_free(found);
         let mut ops = vec![Value::Set(found, Box::new(get_rec.clone()))];
-        ops.extend(self.group_sibling_unlinks(coll, byte_off, &members, &Value::Var(found)));
+        ops.extend(self.group_sibling_unlinks(&holders, &Value::Var(found)));
         ops.push(self.cl(
             "OpHashRemove",
             &[coll.clone(), Value::Var(found), Value::Int(db_tp)],
@@ -1325,85 +1324,13 @@ impl Parser {
     /// linked `array` yield the record a slot names). An inline `vector`/`sorted`
     /// element is not a record and never joins a group, so it never reaches here.
     fn loop_group_remove(&mut self, coll: &Value, elem_var: u16, remove: Value) -> Value {
-        let Some((struct_tp, byte_off)) = self.keyed_field_site(coll) else {
-            return remove;
-        };
-        let members = self.database.keyed_group_members(struct_tp, byte_off);
-        if members.len() < 2 {
+        let holders = self.group_holders(coll, None);
+        let mut ops = self.group_sibling_unlinks(&holders, &Value::Var(elem_var));
+        if ops.is_empty() {
             return remove;
         }
-        let mut ops = self.group_sibling_unlinks(coll, byte_off, &members, &Value::Var(elem_var));
         ops.push(remove);
         Value::Insert(ops)
-    }
-
-    /// The unlinks that let a record LEAVE every other member of its linked group — one
-    /// `OpHashRemove` with the [`crate::database::CLEAR_KEYED_VIEW`] bit per sibling, which
-    /// unlinks and never frees, because the member the operation is spelled through (or the
-    /// write that follows) owns what happens to the record.
-    ///
-    /// The one home for that loop (`@FR-Col-Group`: a record leaving through any member
-    /// leaves every member).  Every removal spelling and every element-level write through
-    /// the vector member emits it: `coll[key] = null`, `e#remove`, `v.remove(i)`, `v[i] = e`
-    /// and `v[i] = null`.  Each unlink reads the record's KEY out of the record, so the caller
-    /// runs these before anything changes or frees it.
-    fn group_sibling_unlinks(
-        &mut self,
-        coll: &Value,
-        byte_off: u16,
-        members: &[(u16, u16, bool)],
-        rec: &Value,
-    ) -> Vec<Value> {
-        let mut ops = Vec::with_capacity(members.len());
-        for (off, coll_tp, _) in members {
-            if *off == byte_off {
-                continue;
-            }
-            let field = Self::field_at(coll, *off, *coll_tp);
-            let tp = i32::from(coll_tp | crate::database::CLEAR_KEYED_VIEW);
-            ops.push(self.cl("OpHashRemove", &[field, rec.clone(), Value::Int(tp)]));
-        }
-        ops
-    }
-
-    /// An element place of a linked group's VECTOR member — `w.es[i]` as the
-    /// `OpVectorRef(OpGetField(base, off), i)` it resolved to — with the facts every
-    /// element-level write through it needs.  `None` when the vector is not a group member.
-    fn vector_group_elem_site(&self, to: &Value) -> Option<GroupElemSite> {
-        let Value::Call(nr, args) = to.unspan() else {
-            return None;
-        };
-        if !matches!(
-            self.data.def(*nr).name(),
-            "OpVectorRef" | "OpVectorRefNullable"
-        ) {
-            return None;
-        }
-        self.vector_group_site(args.first()?.unspan())
-    }
-
-    /// The linked-group facts of a VECTOR member named as a collection — `w.es` as the
-    /// `OpGetField(base, off)` it resolved to.  The one derivation both an element write
-    /// ([`Self::vector_group_elem_site`]) and a whole-vector `insert` ask.  `None` when the
-    /// vector is not a group member.
-    fn vector_group_site(&self, coll: &Value) -> Option<GroupElemSite> {
-        let coll = coll.clone();
-        let (struct_tp, byte_off) = self.keyed_field_site(&coll)?;
-        let members = self.database.keyed_group_members(struct_tp, byte_off);
-        if members.len() < 2 {
-            return None;
-        }
-        let Value::Call(_, gf_args) = &coll else {
-            return None;
-        };
-        let base = gf_args.first()?.clone();
-        Some(GroupElemSite {
-            coll,
-            base,
-            struct_tp,
-            byte_off,
-            members,
-        })
     }
 
     /// An element-level write through the vector member of a linked group, made to act on
@@ -1430,7 +1357,19 @@ impl Parser {
         relink: bool,
         build: impl FnOnce(&mut Self, Value, &Value) -> Value,
     ) -> Option<Vec<Value>> {
-        let site = self.vector_group_elem_site(to)?;
+        let Value::Call(nr, args) = to.unspan() else {
+            return None;
+        };
+        if !matches!(
+            self.data.def(*nr).name(),
+            "OpVectorRef" | "OpVectorRefNullable"
+        ) {
+            return None;
+        }
+        let holders = self.group_holders(args.first()?, None);
+        if !self.in_group(&holders) {
+            return None;
+        }
         let (to, mut ops) = self.hoist_index_arg(to.clone());
         // The element is a BORROW of the vector, exactly as `keyed_group_remove`'s temporary
         // is a borrow of the collection: it must not be freed at scope exit.
@@ -1439,23 +1378,10 @@ impl Parser {
         self.vars.mark_inline_ref(found);
         self.vars.set_skip_free(found);
         ops.push(Value::Set(found, Box::new(to.clone())));
-        ops.extend(self.group_sibling_unlinks(
-            &site.coll,
-            site.byte_off,
-            &site.members,
-            &Value::Var(found),
-        ));
+        ops.extend(self.group_sibling_unlinks(&holders, &Value::Var(found)));
         ops.push(build(self, Value::Var(found), &to));
-        if relink && let Some(fld) = self.database.field_index_at(site.struct_tp, site.byte_off) {
-            ops.push(self.cl(
-                "OpLinkRecord",
-                &[
-                    site.base.clone(),
-                    Value::Var(found),
-                    Value::Int(i32::from(site.struct_tp)),
-                    Value::Int(i32::from(fld)),
-                ],
-            ));
+        if relink {
+            ops.extend(self.group_relink(&holders, &Value::Var(found)));
         }
         Some(ops)
     }
@@ -1477,7 +1403,7 @@ impl Parser {
     /// `len(by_k)` still 2), which is what
     /// `a-write-through-any-member-of-a-linked-group-reaches-every-member` catches.
     ///
-    /// Asked over BOTH element spellings, unlike [`Self::vector_group_elem_site`], which serves
+    /// Asked over BOTH element spellings, unlike [`Self::group_elem_write`], which serves
     /// a site that only ever sees `OpVectorRef`: an admission test that recognised one spelling
     /// would let the other through, and here that costs the group's agreement rather than an
     /// optimisation.
@@ -1491,13 +1417,8 @@ impl Parser {
         ) {
             return false;
         }
-        let Some(coll) = args.first().map(|a| a.unspan().clone()) else {
-            return false;
-        };
-        let Some((struct_tp, byte_off)) = self.keyed_field_site(&coll) else {
-            return false;
-        };
-        self.database.keyed_group_members(struct_tp, byte_off).len() >= 2
+        args.first()
+            .is_some_and(|coll| self.in_group(&self.group_holders(coll, None)))
     }
 
     pub(crate) fn keyed_field_site(&self, coll: &Value) -> Option<(u16, u16)> {
@@ -1521,7 +1442,7 @@ impl Parser {
     }
 
     /// The database type of the struct a field-access BASE evaluates to.
-    fn holder_type(&self, vars: &Function, base: &Value) -> Option<u16> {
+    pub(super) fn holder_type(&self, vars: &Function, base: &Value) -> Option<u16> {
         // An element of a `vector<S?>` is READ as `if <present> { payload } else { nullref }`
         // (loft#1367), so the walk meets an `If` where the schema names a record.  The read
         // answers as its present arm — `use_analysis::through_null_arm` is that question's one
@@ -10141,19 +10062,8 @@ use #count instead"
         // reaches no such point, so the new element is handed to them here, once its fields
         // (and so its key) are written — the relink an element write through the group does
         // (`group_elem_write`, loft#1670).
-        if let Some(site) = self.vector_group_site(list[0].unspan())
-            && let Some(fld) = self.database.field_index_at(site.struct_tp, site.byte_off)
-        {
-            steps.push(self.cl(
-                "OpLinkRecord",
-                &[
-                    site.base.clone(),
-                    Value::Var(tmp),
-                    Value::Int(i32::from(site.struct_tp)),
-                    Value::Int(i32::from(fld)),
-                ],
-            ));
-        }
+        let holders = self.group_holders(&list[0], None);
+        steps.extend(self.group_relink(&holders, &Value::Var(tmp)));
         *val = v_block(steps, Type::Void, "insert");
         Type::Void
     }
@@ -11049,17 +10959,6 @@ pub(crate) fn replace_var_in_ir(val: &mut Value, target: u16, replacement: &Valu
         // synthetic value; the parser walker never produces or sees it.
         Value::RawExpr(_) => {}
     }
-}
-
-/// One element place of a linked group's VECTOR member, as [`Parser::group_elem_write`]
-/// needs it: the member (`coll`, an `OpGetField` read), the struct it is read from (`base`),
-/// that struct's type and the member's byte offset, and the whole group.
-struct GroupElemSite {
-    coll: Value,
-    base: Value,
-    struct_tp: u16,
-    byte_off: u16,
-    members: Vec<(u16, u16, bool)>,
 }
 
 /// `@FR-R-LiteralWalk` — the element types a literal walk carries as scalar temps.

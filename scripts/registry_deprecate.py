@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Mark the registry releases this loft cannot build as DEPRECATED.
+"""Mark the registry releases this loft cannot build: DEPRECATED, or LIMITED to the lofts that can.
 
 A deprecated release is held — an exact pin or a lock still resolves it, and it stays
 downloadable — but no range lands on it, and building it is refused with the cure
-(`registry_index::Version::deprecated`; PKG_REGISTRY.md § Deprecation).  The reasons this script
-reads from the release itself:
+(`registry_index::Version::deprecated`; PKG_REGISTRY.md § Deprecation).  That holds for every
+loft, so it is for a release no supported loft builds.  One that a numbered release still builds
+gets an upper limit on its `loft` range instead: it installs there, and a newer loft skips it.
+What this script reads from the release itself:
 
 - its native part is Rust only (`[native] crate` and no C part: no `[c]` shim, no prebuilt
-  library, no component), which loft does not build;
-- its source writes a drop hook as `fn OpDrop`, which loft refuses (`hook-written-as-fn`): no
-  program that uses the release compiles.  Only the sources a dependant compiles are read
-  (`src/`), not the release's tests.
+  library, no component), which no supported loft builds: deprecated;
+- its source writes a drop hook as `fn OpDrop`, which loft refuses (`hook-written-as-fn`) from
+  `HOOK_REFUSED_FROM` on, so there no program that uses the release compiles: limited to the
+  lofts before it, or deprecated where the release asks for a newer one.  Only the sources a
+  dependant compiles are read (`src/`), not the release's tests.
 
 A DEPENDANT of a deprecated release is not inferred deprecated: when nothing in its range's API
 line is left, the range resolves to the newest release (@C166), and whether it works there is a
@@ -24,7 +27,7 @@ Usage:  registry_deprecate.py <index.json> [--write] [--manifests DIR] [--only P
 
 Reads each release's `loft.toml` and sources from the local registry cache (`~/.loft/registry`) or from
 its tarball (downloaded once into `--manifests`, default a temp directory), prints what it
-would deprecate and why, and with `--write` writes the `deprecated` reasons into `index.json`
+would mark and why, and with `--write` writes the `deprecated` reasons and the limits into `index.json`
 (two-space JSON, as the registry keeps it).  The registry PR it becomes is signed by the
 maintainer: `scripts/registry-sign.sh --pr <N>`.
 """
@@ -41,6 +44,8 @@ import zipfile
 
 RUST_ONLY = "its native part is Rust only, which loft does not build"
 HOOK_AS_FN = "it writes a drop hook as `fn OpDrop`, which loft refuses"
+# The first loft that refuses `fn OpDrop`.
+HOOK_REFUSED_FROM = "2026.12.20261210"
 UNREAD = []  # releases whose files could not be read: reported, never deprecated
 
 
@@ -161,6 +166,30 @@ def deprecations(packages, files):
     return out
 
 
+def limited(entry):
+    """The `loft` range of a release whose hook a newer loft refuses, with its upper limit; `None`
+    where it asks for a loft from `HOOK_REFUSED_FROM` on, so that no loft builds it."""
+    have = (entry.get("loft") or "").strip()
+    floor = line_floor(have)
+    if floor is not None and floor >= _key(HOOK_REFUSED_FROM):
+        return None
+    return have if "<" in have else ", ".join(filter(None, [have, f"<{HOOK_REFUSED_FROM}"]))
+
+
+def split(packages, found):
+    """`(deprecated, limits)`: the reasons to write, and the new `loft` ranges.  A release that is
+    limited already is in neither."""
+    dead, limits = {}, {}
+    for (n, v), why in found.items():
+        entry = packages[n]["versions"][v]
+        to = limited(entry) if why == HOOK_AS_FN else None
+        if to is None:
+            dead[(n, v)] = why
+        elif to != entry.get("loft"):
+            limits[(n, v)] = to
+    return dead, limits
+
+
 def _self_test():
     pkgs = {
         "g": {"yanked": [], "versions": {
@@ -195,6 +224,13 @@ def _self_test():
         ("a crate beside a [c] shim is not Rust only",
          not rust_only('[native]\ncrate = "x"\n[c]\nshim = "s.c"\n')),
         ("a [native] table with no crate is not Rust only", not rust_only('[native]\n')),
+        ("a hook as a function limits a release", limited({"loft": ">=2026.10.0"}) == ">=2026.10.0, <2026.12.20261210"),
+        ("also one that names no loft", limited({}) == "<2026.12.20261210"),
+        ("one that asks for a loft that refuses it is deprecated", limited({"loft": ">=2026.12.20261210"}) is None),
+        ("a Rust-only release is deprecated, one with a hook limited",
+         split(pkgs, got) == ({k: RUST_ONLY for k in [("g", "0.9.0"), ("g", "0.9.12")]}, {("a", "0.2.0"): "<2026.12.20261210"})),
+        ("a limited release is left as it is",
+         split({"g": {"versions": {"1.0.0": {"loft": ">=2026.10.0, <2026.12.20261210"}}}}, {("g", "1.0.0"): HOOK_AS_FN}) == ({}, {})),
         ("^ bounds the minor", satisfies("0.1.9", "^0.1") and not satisfies("0.2.0", "^0.1")),
     ]
     bad = [label for label, ok in cases if not ok]
@@ -226,26 +262,32 @@ def main(argv):
     if "--only" in argv:
         only = argv[argv.index("--only") + 1]
         found = {k: why for k, why in found.items() if k[0] == only}
+    dead, limits = split(packages, found)
     by_reason = {}
-    for (n, v), why in sorted(found.items(), key=lambda kv: (kv[0][0], _key(kv[0][1]))):
+    for (n, v), why in sorted(dead.items(), key=lambda kv: (kv[0][0], _key(kv[0][1]))):
         by_reason.setdefault(why, []).append(f"{n}@{v}")
     for why, rels in by_reason.items():
         print(f"{len(rels)} deprecated — {why}:")
         print("  " + ", ".join(rels))
+    if limits:
+        print(f"{len(limits)} limited to a loft before {HOOK_REFUSED_FROM} — {HOOK_AS_FN}:")
+        print("  " + ", ".join(f"{n}@{v}" for n, v in sorted(limits, key=lambda k: (k[0], _key(k[1])))))
     if UNREAD:
-        print(f"{len(UNREAD)} release(s) that could not be read (not deprecated): "
+        print(f"{len(UNREAD)} release(s) that could not be read (not marked): "
               + ", ".join(UNREAD))
     for n, pkg in sorted(packages.items()):
         live = [v for v in pkg["versions"] if "-" not in v and (n, v) not in found]
         if pkg["versions"] and not live:
-            print(f"warning: every release of {n} would be deprecated — it has nothing to install")
+            print(f"warning: every release of {n} would be marked — a newer loft has nothing to install")
     if write:
-        for (n, v), why in found.items():
+        for (n, v), why in dead.items():
             packages[n]["versions"][v]["deprecated"] = why
+        for (n, v), to in limits.items():
+            packages[n]["versions"][v]["loft"] = to
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
-        print(f"wrote {len(found)} deprecation(s) into {path}")
-        expects = " ".join(f"--expect {n}@{v}" for n, v in sorted(found, key=lambda k: (k[0], _key(k[1]))))
+        print(f"wrote {len(dead)} deprecation(s) and {len(limits)} limit(s) into {path}")
+        expects = " ".join(f"--expect {n}@{v}" for n, v in sorted({**dead, **limits}, key=lambda k: (k[0], _key(k[1]))))
         print(f"sign it, once it is a registry PR: scripts/registry-sign.sh --pr <N> {expects}")
     return 0
 

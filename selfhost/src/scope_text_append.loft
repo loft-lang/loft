@@ -232,8 +232,23 @@ fn walk(b: ir::Bundle, n: ir::Node, at: Ask, quiet: &vector<boolean>, out: &vect
     NdInsert { items } => list(b, items, at, quiet, out),
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    walk(b, c, at, quiet, out);
+  match n {
+    NdSpan { inner: sub } => { walk(b, sub, at, quiet, out); },
+    NdCall { args: kids } => for kid in kids { walk(b, kid, at, quiet, out); },
+    NdCallRef { args: kids } => for kid in kids { walk(b, kid, at, quiet, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk(b, kid, at, quiet, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk(b, kid, at, quiet, out); },
+    NdInsert { items: kids } => for kid in kids { walk(b, kid, at, quiet, out); },
+    NdTuple { items: kids } => for kid in kids { walk(b, kid, at, quiet, out); },
+    NdParallel { arms: kids } => for kid in kids { walk(b, kid, at, quiet, out); },
+    NdSet { inner: sub } => { walk(b, sub, at, quiet, out); },
+    NdReturn { inner: sub } => { walk(b, sub, at, quiet, out); },
+    NdDrop { inner: sub } => { walk(b, sub, at, quiet, out); },
+    NdYield { inner: sub } => { walk(b, sub, at, quiet, out); },
+    NdTuplePut { inner: sub } => { walk(b, sub, at, quiet, out); },
+    NdIf { cond: when, t: yes, f: no } => { walk(b, when, at, quiet, out); walk(b, yes, at, quiet, out); walk(b, no, at, quiet, out); },
+    NdIter { create: made, next: walked, init: start } => { walk(b, made, at, quiet, out); walk(b, walked, at, quiet, out); walk(b, start, at, quiet, out); },
+    _ => {}
   }
 }
 

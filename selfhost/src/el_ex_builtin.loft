@@ -15,6 +15,7 @@ use el_convert;
 use el_dispatch;
 use el_trace;
 use el_ex_assign;
+use el_group;
 use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
@@ -296,9 +297,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
   // `@FR-Col-Group` (`group_elem_remove`, loft#1669): a vector member of a linked collection
   // group unlinks the removed element from every keyed sibling before `OpRemoveVector`.
   coll = el_ir::unspan(x.code);
-  site = if match coll { NdCall { def_nr: fd } => el::def(e, fd).name == "OpGetField", _ => false } { el_ex_object::keyed_field_site(e, vars, coll) } else { null };
-  members = if site != null { el_ex_object::keyed_group_members(e, site!.tp, site!.off) } else { [] };
-  if len(members) >= 2 {
+  if el_group::grouped(e, vars, coll) {
     ops: vector<ir::Node> = [];
     idx_val = i.code;
     if !(el_ir::unspan(i.code) is NdVar || el_ir::unspan(i.code) is NdInt) {
@@ -313,11 +312,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
     el_vars::mark_inline(vars, found, "group_elem_write");
     el_vars::set_skip_free(vars, found, "group_elem_write");
     ops += [el_ir::v_set(found, el::cl(e, "OpVectorRef", [coll, idx_val]))];
-    for m in members {
-      if m.off != site!.off {
-        ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off, m.content), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
-      }
-    }
+    ops += el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
     ops += [el::cl(e, "OpRemoveVector", [coll, ir::NdInt { n: et }, idx_val])];
     return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el_ir::v_block(ops, ir::TyBoolean, "group_elem_remove") }, ir::TyBoolean);
   }

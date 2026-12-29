@@ -25,6 +25,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
+use el_group;
 use el_ex_call;
 use el_ex_chain;
 use el_ex_format;
@@ -502,7 +503,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   }
   el_vars::push_loop(vars, lv);
   vars.active_values += [x.code];
-  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: vec, place: orig_x_code }];
+  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: vec, coll_tp: in_type, place: orig_x_code }];
   if par == null && is_loop_source_place(e, orig_x_code) {
     record_loop_source_places(e, vars, orig_x_code);
   }
@@ -1611,7 +1612,12 @@ pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir
   knr = el_schema::keyed_type(e, kt);
   // (An append is the `+=` of the value built: the fill's own operand, `in_place`.)
   src = if in_place { built.code } else { ir::NdVar { n: out } };
-  fill = el::cl(e, "OpFillKeyed", [parent, src, ir::NdInt { n: knr }, ir::NdInt { n: if parent_kt < 0 { knr } else { parent_kt } }, ir::NdInt { n: field }]);
+  fill = if parent_kt < 0 {
+    el::cl(e, "OpFillKeyed", [parent, src, ir::NdInt { n: knr }, ir::NdInt { n: knr }, ir::NdInt { n: field }])
+  } else {
+    fplace = el::cl(e, "OpGetField", [parent, ir::NdInt { n: el_schema::struct_fields(e, parent_kt)[field]!.position }, ir::NdInt { n: knr }]);
+    el_group::fill_field(e, vars, fplace, parent, src, knr, parent_kt, field, 0)
+  };
   if in_place {
     return ex(fill, ir::TyVoid);
   }
@@ -3001,7 +3007,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
   }
   el_vars::push_loop(vars, lv);
   vars.active_values += [orig_kx_code];
-  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: held_src, scratch_var: scratch, index: ct is TyIndex, db_tp: if !e.first_pass { el_schema::keyed_type(e, ct) } else { -1 } }];
+  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: held_src, coll_tp: ct, scratch_var: scratch, index: ct is TyIndex, db_tp: if !e.first_pass { el_schema::keyed_type(e, ct) } else { -1 } }];
   if is_loop_source_place(e, orig_kx_code) {
     record_loop_source_places(e, vars, orig_kx_code);
   }
@@ -4300,7 +4306,8 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   in_tup = !(in_elem is TyOptional) && in_tup_def >= 0;
   in_text = el_types::base(in_elem) is TyText && !(in_elem is TyOptional);
   in_rec = !(in_elem is TyOptional) && struct_ref(e, el_types::base(in_elem)) >= 0 && el::def(e, struct_ref(e, el_types::base(in_elem))).def_type == el::DT_STRUCT;
-  in_enum = !(in_elem is TyOptional) && el_convert::struct_enum(el_types::base(in_elem));
+  // (`S?` of an enum with fields holds its own tag, and an absent one is a tag of nothing.)
+  in_enum = el_convert::struct_enum(el_types::base(in_elem));
   in_vec = !(in_elem is TyOptional) && el_types::base(in_elem) is TyVector && element_vector_known(e, in_elem) >= 0;
   in_fn = !(in_elem is TyOptional) && (el_types::base(in_elem) is TyFunction);
   opt_scalar_in = in_elem is TyOptional && el_convert::plain_scalar(el_types::base(in_elem));

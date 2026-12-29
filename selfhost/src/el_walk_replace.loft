@@ -815,8 +815,23 @@ fn handed_fn_refs(n: ir::Node, out: &vector<el_walk_places::FnRefPair>) {
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    handed_fn_refs(c, out);
+  match n {
+    NdSpan { inner: sub } => { handed_fn_refs(sub, out); },
+    NdCall { args: kids } => for kid in kids { handed_fn_refs(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { handed_fn_refs(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { handed_fn_refs(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { handed_fn_refs(kid, out); },
+    NdInsert { items: kids } => for kid in kids { handed_fn_refs(kid, out); },
+    NdTuple { items: kids } => for kid in kids { handed_fn_refs(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { handed_fn_refs(kid, out); },
+    NdSet { inner: sub } => { handed_fn_refs(sub, out); },
+    NdReturn { inner: sub } => { handed_fn_refs(sub, out); },
+    NdDrop { inner: sub } => { handed_fn_refs(sub, out); },
+    NdYield { inner: sub } => { handed_fn_refs(sub, out); },
+    NdTuplePut { inner: sub } => { handed_fn_refs(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { handed_fn_refs(when, out); handed_fn_refs(yes, out); handed_fn_refs(no, out); },
+    NdIter { create: made, next: walked, init: start } => { handed_fn_refs(made, out); handed_fn_refs(walked, out); handed_fn_refs(start, out); },
+    _ => {}
   }
 }
 

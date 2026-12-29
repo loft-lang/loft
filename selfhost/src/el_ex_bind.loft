@@ -481,6 +481,10 @@ pub fn linked_tuple_record_member(e: el::El, vars: el_vars::Vars, target: intege
       if tpe == null {
         return false;
       }
+      // (A member of a tuple member, `p.0.0 = 5`, lies in the same record.)
+      if e.p.nodes[tpe!] is STupleGet {
+        return linked_tuple_record_member(e, vars, tpe!);
+      }
       v = match e.p.nodes[tpe!] { SName { name, member, made: nmade } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(nmade)) } else { -1 }, _ => -1 };
       if v < 0 {
         return false;

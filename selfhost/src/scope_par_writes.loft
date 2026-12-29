@@ -233,8 +233,23 @@ fn collect_mentioned_vars(n: ir::Node, out: &vector<integer>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_mentioned_vars(c, out);
+  match n {
+    NdSpan { inner: sub } => { collect_mentioned_vars(sub, out); },
+    NdCall { args: kids } => for kid in kids { collect_mentioned_vars(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_mentioned_vars(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_mentioned_vars(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_mentioned_vars(kid, out); },
+    NdInsert { items: kids } => for kid in kids { collect_mentioned_vars(kid, out); },
+    NdTuple { items: kids } => for kid in kids { collect_mentioned_vars(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_mentioned_vars(kid, out); },
+    NdSet { inner: sub } => { collect_mentioned_vars(sub, out); },
+    NdReturn { inner: sub } => { collect_mentioned_vars(sub, out); },
+    NdDrop { inner: sub } => { collect_mentioned_vars(sub, out); },
+    NdYield { inner: sub } => { collect_mentioned_vars(sub, out); },
+    NdTuplePut { inner: sub } => { collect_mentioned_vars(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_mentioned_vars(when, out); collect_mentioned_vars(yes, out); collect_mentioned_vars(no, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_mentioned_vars(made, out); collect_mentioned_vars(walked, out); collect_mentioned_vars(start, out); },
+    _ => {}
   }
 }
 
@@ -293,8 +308,23 @@ fn par_link_repoints(b: ir::Bundle, f: ir::Function, v: integer, rhs: ir::Node) 
 
 // collect_refvar_links (`@FR-B-Ref-Intro`, `@FR-B-Ref-Repoint`)
 fn walk_collect_links(node: ir::Node, def: ir::Definition, b: ir::Bundle, links: &vector<LinkRow>) {
-  for c in scope_fn::children(node) {
-    walk_collect_links(c, def, b, links);
+  match node {
+    NdSpan { inner: sub } => { walk_collect_links(sub, def, b, links); },
+    NdCall { args: kids } => for kid in kids { walk_collect_links(kid, def, b, links); },
+    NdCallRef { args: kids } => for kid in kids { walk_collect_links(kid, def, b, links); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_collect_links(kid, def, b, links); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_collect_links(kid, def, b, links); },
+    NdInsert { items: kids } => for kid in kids { walk_collect_links(kid, def, b, links); },
+    NdTuple { items: kids } => for kid in kids { walk_collect_links(kid, def, b, links); },
+    NdParallel { arms: kids } => for kid in kids { walk_collect_links(kid, def, b, links); },
+    NdSet { inner: sub } => { walk_collect_links(sub, def, b, links); },
+    NdReturn { inner: sub } => { walk_collect_links(sub, def, b, links); },
+    NdDrop { inner: sub } => { walk_collect_links(sub, def, b, links); },
+    NdYield { inner: sub } => { walk_collect_links(sub, def, b, links); },
+    NdTuplePut { inner: sub } => { walk_collect_links(sub, def, b, links); },
+    NdIf { cond: when, t: yes, f: no } => { walk_collect_links(when, def, b, links); walk_collect_links(yes, def, b, links); walk_collect_links(no, def, b, links); },
+    NdIter { create: made, next: walked, init: start } => { walk_collect_links(made, def, b, links); walk_collect_links(walked, def, b, links); walk_collect_links(start, def, b, links); },
+    _ => {}
   }
   match scope_fn::unspan(node) {
     NdSet { var: v, inner: rhs } => {
@@ -641,8 +671,23 @@ fn taken_as_values(n: ir::Node, out: &vector<integer>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    taken_as_values(c, out);
+  match n {
+    NdSpan { inner: sub } => { taken_as_values(sub, out); },
+    NdCall { args: kids } => for kid in kids { taken_as_values(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { taken_as_values(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { taken_as_values(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { taken_as_values(kid, out); },
+    NdInsert { items: kids } => for kid in kids { taken_as_values(kid, out); },
+    NdTuple { items: kids } => for kid in kids { taken_as_values(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { taken_as_values(kid, out); },
+    NdSet { inner: sub } => { taken_as_values(sub, out); },
+    NdReturn { inner: sub } => { taken_as_values(sub, out); },
+    NdDrop { inner: sub } => { taken_as_values(sub, out); },
+    NdYield { inner: sub } => { taken_as_values(sub, out); },
+    NdTuplePut { inner: sub } => { taken_as_values(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { taken_as_values(when, out); taken_as_values(yes, out); taken_as_values(no, out); },
+    NdIter { create: made, next: walked, init: start } => { taken_as_values(made, out); taken_as_values(walked, out); taken_as_values(start, out); },
+    _ => {}
   }
 }
 
@@ -705,8 +750,23 @@ fn collect_arms(n: ir::Node, out: &vector<ir::Node>) {
     NdParallel { arms } => { for a in arms { out += [a]; } },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_arms(c, out);
+  match n {
+    NdSpan { inner: sub } => { collect_arms(sub, out); },
+    NdCall { args: kids } => for kid in kids { collect_arms(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_arms(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_arms(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_arms(kid, out); },
+    NdInsert { items: kids } => for kid in kids { collect_arms(kid, out); },
+    NdTuple { items: kids } => for kid in kids { collect_arms(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_arms(kid, out); },
+    NdSet { inner: sub } => { collect_arms(sub, out); },
+    NdReturn { inner: sub } => { collect_arms(sub, out); },
+    NdDrop { inner: sub } => { collect_arms(sub, out); },
+    NdYield { inner: sub } => { collect_arms(sub, out); },
+    NdTuplePut { inner: sub } => { collect_arms(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_arms(when, out); collect_arms(yes, out); collect_arms(no, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_arms(made, out); collect_arms(walked, out); collect_arms(start, out); },
+    _ => {}
   }
 }
 
@@ -1006,7 +1066,7 @@ fn closure_written_at(b: ir::Bundle, lambda: integer, visited: DeepWalk) -> vect
   captures: vector<text> = [for ca in b.data.definitions[rec]!.attributes { ca.name }];
   clos_taint = bit_of(clos_attr);
   links = collect_refvar_links(def, b);
-  out: vector<text> = [for mc in def.mutated_captures if captures.contains(mc.name) { mc.name }];
+  out: vector<text> = [for cap in captures if len([for mc in def.mutated_captures if mc.name == cap || mc.name == scope_fn::spelled(cap) { 1 }]) > 0 { cap }];
   sc = ClosureWrittenScan { nested: [], every: false };
   if len(def.code) > 0 {
     walk_closure_written(b, def, links, clos_taint, visited, def.code[0]!, sc);

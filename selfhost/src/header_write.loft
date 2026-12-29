@@ -49,7 +49,13 @@ pub fn header_file_path(dir: text, label: text) -> text {
   "{dir}/{stem}.hdr"
 }
 
-fn is_loader_fn(nm: text) -> boolean {
+// `upgrade_names::is_loader`: the standard library's loaders, and a library's native of the name.  A
+// function of the program's own under one of the names loads nothing.
+fn is_loader_fn(d: const ir::Definition) -> boolean {
+  if d.source != 0 && d.native == "" {
+    return false;
+  }
+  nm = d.name;
   nm == "n_store_load" || nm == "n_store_load_url" || nm == "n_store_load_url_trusted" || nm == "n_swap_world" || nm.starts_with("n_store_parse_ahead")
 }
 
@@ -58,7 +64,7 @@ fn calls_loader(b: ir::Bundle, n: ir::Node) -> boolean {
   opt_non_sentinel::walk(n, fn(x: ir::Node) {
     match x {
       NdCall { def_nr, args: _ } => {
-        if def_nr >= 0 && def_nr < len(b.data.definitions) && is_loader_fn(b.data.definitions[def_nr]!.name) {
+        if def_nr >= 0 && def_nr < len(b.data.definitions) && is_loader_fn(b.data.definitions[def_nr]!) {
           hit[0] = true;
         }
       },

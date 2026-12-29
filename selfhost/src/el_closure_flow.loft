@@ -571,7 +571,7 @@ fn carriers_of(e: el::El, function: integer) -> Carriers {
     written = scope_par_writes::closure_written_captures(e.b, d);
     if len(written) > 0 && !out.vars.contains(root) {
       out.vars += [root];
-      out.names += [written[0]!];
+      out.names += [scope_fn::spelled(written[0]!)];
     }
   }
   changed = true;

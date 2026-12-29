@@ -283,7 +283,7 @@ impl Cx<'_> {
             return None;
         };
         let tp = Type::Reference(held, Deps::none());
-        let name = format!("{}__clos", self.vars.written_name(x));
+        let name = format!("{}__clos", self.vars.name(x));
         let first = self.vars.add_temp_var(&name, &tp);
         let c = self.vars.copy_variable(first);
         self.vars.set_captured(c);

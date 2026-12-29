@@ -1365,10 +1365,34 @@ fn bind_match_reads(b: ir::Bundle, f: ir::Function, block: ir::Block) -> Rewritt
 
 // The repeated reads of every statement of every block in `v`
 // bound (children first); `c` counts them.
-fn rewrite_in(b: ir::Bundle, f: ir::Function, v: ir::Node, c: Count) -> ir::Node {
-  kids = scope_fn::children(v);
-  w = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for k in kids { rewrite_in(b, f, k, c) }]) };
-  bl = match w { NdBlock { block } => block[0]!, _ => return w };
+fn rewrite_in(b: ir::Bundle, f: ir::Function, n: ir::Node, c: Count) {
+  match n {
+    NdSpan { inner: sub } => { rewrite_in(b, f, sub, c); },
+    NdCall { args: kids } => for kid in kids { rewrite_in(b, f, kid, c); },
+    NdCallRef { args: kids } => for kid in kids { rewrite_in(b, f, kid, c); },
+    NdInsert { items: kids } => for kid in kids { rewrite_in(b, f, kid, c); },
+    NdTuple { items: kids } => for kid in kids { rewrite_in(b, f, kid, c); },
+    NdParallel { arms: kids } => for kid in kids { rewrite_in(b, f, kid, c); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { rewrite_in(b, f, kid, c); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { rewrite_in(b, f, kid, c); },
+    NdSet { inner: sub } => { rewrite_in(b, f, sub, c); },
+    NdReturn { inner: sub } => { rewrite_in(b, f, sub, c); },
+    NdDrop { inner: sub } => { rewrite_in(b, f, sub, c); },
+    NdYield { inner: sub } => { rewrite_in(b, f, sub, c); },
+    NdTuplePut { inner: sub } => { rewrite_in(b, f, sub, c); },
+    NdIf { cond: when, t: yes, f: no } => { rewrite_in(b, f, when, c); rewrite_in(b, f, yes, c); rewrite_in(b, f, no, c); },
+    NdIter { create: made, next: walked, init: start } => { rewrite_in(b, f, made, c); rewrite_in(b, f, walked, c); rewrite_in(b, f, start, c); },
+    _ => {}
+  }
+  match n {
+    NdBlock { block } => settle(b, f, block[0]!, c),
+    _ => {}
+  }
+}
+
+// The statements of one block, whose children are settled.
+fn settle(b: ir::Bundle, f: ir::Function, bl: ir::Block, c: Count) {
+  found = c.n;
   out: vector<ir::Node> = [];
   for stmt in bl.operators {
     r = bind_statement(b, f, bl.scope, stmt);
@@ -1389,7 +1413,9 @@ fn rewrite_in(b: ir::Bundle, f: ir::Function, v: ir::Node, c: Count) -> ir::Node
   nb = ir_pass_tree::with_operators(bl, ops);
   m = bind_match_reads(b, f, nb);
   c.n += m.n;
-  ir::NdBlock { block: [ir_pass_tree::with_operators(bl, m.ops)] }
+  if c.n > found {
+    bl.operators = m.ops;
+  }
 }
 
 // The precheck: two discharged reads, an `if`, or two store reads.
@@ -1454,7 +1480,8 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
       continue;
     }
     c = Count { n: 0 };
-    code = rewrite_in(b, f, d.code[0]!, c);
+    code = d.code[0]!;
+    rewrite_in(b, f, code, c);
     if c.n > 0 {
       b.data.definitions[d#index].code = [code];
       ir_pass_tree::relayout(b, d#index);

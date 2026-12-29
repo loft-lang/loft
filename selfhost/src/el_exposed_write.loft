@@ -1,0 +1,111 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `exposed-write` (`@C179`, `@FR-H-WriteLocked`): a function that writes a value between `expose(tag, v)` and
+// `release(tag, v)` is told so when it is built.  A host reads an exposed value's bytes in place: a write may
+// be seen half done, and one that grows the value moves the bytes the host holds addresses into.
+//
+// The walk follows the statements in order, both arms of an `if` and a loop's body once.  It is a lint and no
+// proof: a write through a function the value was handed to earlier, or behind a `release` on one arm alone, is
+// refused only where it runs.
+// Part of the parser (`@I58`).
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use diagnostics;
+use opt_length;
+
+struct Exposed { v: integer, line: integer }
+
+struct Hit { v: integer, exposed_at: integer, at: ir::Position?, line: integer }
+
+struct Walk {
+  expose: integer,
+  release: integer,
+  exposed: vector<Exposed>,
+  // Where the statement stands that the walk is in: its own place, or else its line.
+  at: ir::Position?,
+  line: integer,
+  hits: vector<Hit>,
+  callees: opt_length::Cache,
+}
+
+fn any_call(n: ir::Node, d: integer) -> boolean {
+  match n {
+    NdCall { def_nr, args } => def_nr == d || len([for a in args if any_call(a, d) { 1 }]) > 0,
+    NdSpan { inner } => any_call(inner, d),
+    NdSet { inner } => any_call(inner, d),
+    NdReturn { inner } => any_call(inner, d),
+    NdBlock { block } => len([for o in block[0].operators if any_call(o, d) { 1 }]) > 0,
+    NdLoop { block } => len([for o in block[0].operators if any_call(o, d) { 1 }]) > 0,
+    NdInsert { items } => len([for o in items if any_call(o, d) { 1 }]) > 0,
+    NdIf { t, f } => any_call(t, d) || any_call(f, d),
+    _ => false
+  }
+}
+
+pub fn warn(e: el::El, vars: el_vars::Vars, code: ir::Node) {
+  if e.first_pass { return; }
+  expose = el::def_nr(e, "OpExpose");
+  if expose < 0 || !any_call(code, expose) { return; }
+  w = Walk { expose: expose, release: el::def_nr(e, "OpRelease"), exposed: [], at: null, line: 0, hits: [], callees: opt_length::new_cache(e.b) };
+  walk(e, vars, code, w);
+  for h in w.hits {
+    name = el_vars::written_name_of(vars, h.v);
+    file = if h.at == null { e.file } else { h.at!.file };
+    line = if h.at == null { h.line } else { h.at!.line };
+    col = if h.at == null { 0 } else { h.at!.pos };
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "exposed-write", "this writes '{name}', which is exposed to the host (`expose` on line {h.exposed_at}) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = {name}`)", file, line, col);
+    diagnostics::fix_last(e.diags, "call `release` before this write", "the host no longer reads the value here; otherwise write a copy", "a value exposed to the host · @F103");
+  }
+}
+
+fn walk(e: el::El, vars: el_vars::Vars, n: ir::Node, w: Walk) {
+  match n {
+    NdSpan { pos, inner } => {
+      outer = w.at;
+      w.at = pos;
+      walk(e, vars, inner, w);
+      w.at = outer;
+    },
+    NdLine { n: line } => {
+      w.line = line;
+      w.at = null;
+    },
+    NdBlock { block } => { for o in block[0].operators { walk(e, vars, o, w); } },
+    NdLoop { block } => { for o in block[0].operators { walk(e, vars, o, w); } },
+    NdIf { cond, t, f } => {
+      check(e, vars, cond, w);
+      walk(e, vars, t, w);
+      walk(e, vars, f, w);
+    },
+    NdSet { var, inner } => {
+      check(e, vars, inner, w);
+      w.exposed = [for x in w.exposed if x.v != var { x }];
+    },
+    NdCall { def_nr, args } => {
+      if def_nr == w.expose || def_nr == w.release {
+        v = if len(args) < 2 { -1 } else { match el_ir::unspan(args[1]!) { NdVar { n: vn } => vn, _ => -1 } };
+        if v >= 0 {
+          w.exposed = [for x in w.exposed if x.v != v { x }];
+          if def_nr == w.expose { w.exposed += [Exposed { v: v, line: w.line }]; }
+        }
+      } else {
+        check(e, vars, n, w);
+      }
+    },
+    _ => check(e, vars, n, w)
+  }
+}
+
+// The writes `n` makes through an exposed variable, once for a statement.
+fn check(e: el::El, vars: el_vars::Vars, n: ir::Node, w: Walk) {
+  if len(w.exposed) == 0 { return; }
+  written: vector<boolean> = [for _ in vars.vars { false }];
+  opt_length::written_vars(e.b, el::def(e, e.context), n, written, w.callees);
+  for x in w.exposed {
+    if written[x.v] ?? false { w.hits += [Hit { v: x.v, exposed_at: x.line, at: w.at, line: w.line }]; }
+  }
+}

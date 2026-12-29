@@ -108,7 +108,7 @@ fn refuse_rebound(b: ir::Bundle, body: Body, def: ir::Definition, out: vector<sc
       if scope_fn::name(f, g).starts_with("__") || !(scope_fn::base(scope_fn::tp(f, g)) is TyFunction) || !hands_on(s.rhs, c.record, []) {
         continue;
       }
-      given = binds_of(body, g);
+      given = binds_of(f, body, g);
       argument = scope_fn::is_argument(f, g);
       at = given[if argument { 0 } else { 1 }] ?? -1;
       if at < 0 || !first_told(told, g, body.sets[at]!.line) {
@@ -149,11 +149,23 @@ fn spelled(f: ir::Function, v: integer) -> text {
   name[..at]
 }
 
-// The assignments that give `x` a value, as their places in `body.sets`.
-fn binds_of(body: Body, x: integer) -> vector<integer> {
+// Are `a` and `b` one name to the reader of a chain of closures?  A closure bound in another block
+// has a variable of its own (`@FR-B-Scope`), and `@FR-L-CapOnce` asks for a name of its own too, but
+// not of two closures that each hold a record of their own: which one a name stands for is plain.
+fn one_name(f: ir::Function, a: integer, b: integer) -> boolean {
+  a == b || scope_fn::written_name(f, a) == scope_fn::written_name(f, b) && scope_fn::same_signature(scope_fn::tp(f, a), scope_fn::tp(f, b)) && !apart(scope_fn::deps(f, a), scope_fn::deps(f, b))
+}
+
+// Do both name a base, and none in common?
+fn apart(a: vector<integer>, b: vector<integer>) -> boolean {
+  len(a) > 0 && len(b) > 0 && len([for d in a if b.contains(d) { d }]) == 0
+}
+
+// The assignments that give the name `x` a value, as their places in `body.sets`.
+fn binds_of(f: ir::Function, body: Body, x: integer) -> vector<integer> {
   out: vector<integer> = [];
   for s in body.sets {
-    if s.var == x && !(scope_fn::is_null(s.rhs)) {
+    if one_name(f, s.var, x) && !(scope_fn::is_null(s.rhs)) {
       out += [s#index];
     }
   }
@@ -177,7 +189,7 @@ struct Given { made: boolean, answered: boolean, seen: vector<integer> }
 
 fn unowned(body: Body, x: integer, f: ir::Function) -> Unowned {
   g = Given { made: false, answered: false, seen: [] };
-  for i in binds_of(body, x) {
+  for i in binds_of(f, body, x) {
     b = body.sets[i]!;
     y = open_leaf(body, b.rhs, f, scope_fn::is_argument(f, x), g);
     if y != -1 {
@@ -212,7 +224,7 @@ fn open_leaf(body: Body, v: ir::Node, f: ir::Function, argument: boolean, g: &Gi
       }
       if !scope_fn::has(g.seen, y) {
         g.seen += [y];
-        for i in binds_of(body, y) {
+        for i in binds_of(f, body, y) {
           z = open_leaf(body, body.sets[i]!.rhs, f, argument, g);
           if z != -1 {
             return z;
@@ -262,7 +274,7 @@ fn chosen_after_capture(b: ir::Bundle, body: Body, x: integer, f: ir::Function) 
     if t == x || made_here(f, t) {
       continue;
     }
-    given = binds_of(body, t);
+    given = binds_of(f, body, t);
     if len(given) < 2 || len([for i in given if body.sets[i]!.in_arm { i }]) == 0 {
       continue;
     }
@@ -288,7 +300,7 @@ fn owns_captures(body: Body, x: integer, f: ir::Function, seen: vector<integer>)
     return false;
   }
   seen += [x];
-  for i in binds_of(body, x) {
+  for i in binds_of(f, body, x) {
     if captures_something(body, body.sets[i]!.rhs, f, seen) {
       return true;
     }
@@ -349,7 +361,7 @@ fn named_holder(body: Body, record: integer, f: ir::Function) -> integer {
 // The line of the first assignment that gives `c.x` another closure once `c` captured it: one the
 // text writes after the capture, or one a loop comes back to while the name lives on around it.
 fn rebound_after(body: Body, c: Capture, f: ir::Function) -> integer {
-  given = binds_of(body, c.x);
+  given = binds_of(f, body, c.x);
   for i in given {
     s = body.sets[i]!;
     if i >= c.after {
@@ -375,10 +387,23 @@ fn captures_in_loop(n: ir::Node, in_loop: boolean, set_op: integer, closure_op: 
     return true;
   }
   inside = in_loop || n is NdLoop;
-  for c in scope_fn::children(n) {
-    if captures_in_loop(c, inside, set_op, closure_op) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdCall { args: kids } => for kid in kids { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if captures_in_loop(kid, inside, set_op, closure_op) { return true; } },
+    NdSet { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdReturn { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdDrop { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdYield { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdTuplePut { inner: sub } => { if captures_in_loop(sub, inside, set_op, closure_op) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if captures_in_loop(when, inside, set_op, closure_op) { return true; } if captures_in_loop(yes, inside, set_op, closure_op) { return true; } if captures_in_loop(no, inside, set_op, closure_op) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if captures_in_loop(made, inside, set_op, closure_op) { return true; } if captures_in_loop(walked, inside, set_op, closure_op) { return true; } if captures_in_loop(start, inside, set_op, closure_op) { return true; } },
+    _ => {}
   }
   false
 }
@@ -402,6 +427,49 @@ pub fn kept_twice(body: Body, record: integer, loops: vector<integer>, after: in
     }
   }
   len(keepers) > 1
+}
+
+// Does a variable from outside the innermost loop around the build of `record` hold its closure past the
+// next pass: taken in a branch the build is not in, or beside its own value (`s = if c { f } else { s }`)?
+pub fn kept_past_a_pass(body: Body, record: integer, loops: vector<integer>, in_arm: boolean, after: integer, f: ir::Function) -> boolean {
+  c = Capture { record: record, x: -1, loops: loops, after: after };
+  held = holders(body, record, f);
+  for s in body.sets {
+    if scope_fn::has(s.loops, loops[-1]!) && scope_fn::has(held, s.var) && hands_on(s.rhs, record, held) && outlives(body, s.var, c, f) && ((s.in_arm && !in_arm) || mentions(s.rhs, [s.var])) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does the function of body `code` answer the closure of `record`, or a value it is in?
+pub fn answers(body: Body, record: integer, code: ir::Node, f: ir::Function) -> boolean {
+  held = holders(body, record, f);
+  match scope_fn::unspan(code) {
+    NdBlock { block } => if mentions(block[0]!.operators[-1] ?? ir::NdNull, held) { return true; },
+    _ => {}
+  }
+  for r in body.returns {
+    if mentions(r.value, held) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is a variable of `names` read anywhere below `n`?
+fn mentions(n: ir::Node, names: vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: v } => { return scope_fn::has(names, v); },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if mentions(c, names) {
+      return true;
+    }
+  }
+  false
 }
 
 fn refuse_in(b: ir::Bundle, def: ir::Definition, set_op: integer, closure_op: integer, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
@@ -494,8 +562,23 @@ fn walk(n: ir::Node, loops: vector<integer>, line: integer, body: Body, in_arm: 
   } else if u is NdBlock || u is NdInsert {
     list(scope_fn::children(u), loops, line, body, in_arm);
   } else {
-    for c in scope_fn::children(u) {
-      walk(c, loops, line, body, in_arm);
+    match u {
+      NdSpan { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdCall { args: kids } => for kid in kids { walk(kid, loops, line, body, in_arm); },
+      NdCallRef { args: kids } => for kid in kids { walk(kid, loops, line, body, in_arm); },
+      NdBlock { block: blk } => for kid in blk[0]!.operators { walk(kid, loops, line, body, in_arm); },
+      NdLoop { block: blk } => for kid in blk[0]!.operators { walk(kid, loops, line, body, in_arm); },
+      NdInsert { items: kids } => for kid in kids { walk(kid, loops, line, body, in_arm); },
+      NdTuple { items: kids } => for kid in kids { walk(kid, loops, line, body, in_arm); },
+      NdParallel { arms: kids } => for kid in kids { walk(kid, loops, line, body, in_arm); },
+      NdSet { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdReturn { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdDrop { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdYield { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdTuplePut { inner: sub } => { walk(sub, loops, line, body, in_arm); },
+      NdIf { cond: when, t: yes, f: no } => { walk(when, loops, line, body, in_arm); walk(yes, loops, line, body, in_arm); walk(no, loops, line, body, in_arm); },
+      NdIter { create: made, next: walked, init: start } => { walk(made, loops, line, body, in_arm); walk(walked, loops, line, body, in_arm); walk(start, loops, line, body, in_arm); },
+      _ => {}
     }
   }
 }

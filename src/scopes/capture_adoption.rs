@@ -849,7 +849,7 @@ fn vector_param_with_owner_slot(data: &Data, function: &Function, record: u32, a
         return false;
     }
     let name = super::capture_builds::capture_name(data, function, record, a);
-    let v = function.var(crate::variables::VarName::written(&name));
+    let v = function.var_by_own_name(&name);
     v != u16::MAX
         && function.is_argument(v)
         && matches!(function.tp(v).peel_link().base(), Type::Vector(..))
@@ -2403,7 +2403,7 @@ pub(super) fn owning_record_locals(
     // Both spellings of "the record took this local's store", the pair `CaptureBuilds` carries:
     // a STRUCT capture names the local outright, a COLLECTION capture names a view whose
     // backing local is this one.
-    let name = function.written_name(v).to_string();
+    let name = function.name(v).to_string();
     // A captured closure is held through the closure half of its fn-ref.
     let clos_half = (crate::keys::captured_fn_conditional_release()
         && matches!(function.tp(v).base(), Type::Function(..)))
@@ -2754,6 +2754,55 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
         .collect()
 }
 
+/// `@FR-L-CapOwn` — `(record type, captured local)`: a closure in a struct that stays in this frame
+/// reads the local beside a value of its own pass, and the frame names the local for as long as
+/// the struct lives.  The record releases what its pass made and borrows this one.
+pub(super) fn borrowed_beside_its_own(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+    whole: &HashSet<u32>,
+) -> Vec<(u32, u16)> {
+    let mut out = Vec::new();
+    if !crate::keys::frame_host_borrows() || !crate::keys::staying_borrows_beside_own() {
+        return out;
+    }
+    let record_of = |w: u16| match function.tp(w).base() {
+        Type::Reference(r, _) => Some(*r),
+        _ => None,
+    };
+    let builds = field_host_builds(data, function, code);
+    for b in builds.iter().filter(|b| !b.leaves) {
+        let Some(r) = record_of(b.record_local).filter(|r| !whole.contains(r)) else {
+            continue;
+        };
+        for &c in &b.outlived_by {
+            // The type's answer again: each closure of it is in a staying struct the local outlives.
+            let borrows = matches!(
+                function.tp(c).base(),
+                Type::Vector(..) | Type::Reference(..) | Type::Enum(_, true, _)
+            ) && !matches!(function.tp(c).base(), Type::Reference(cell, _)
+                    if data.def(*cell).label().starts_with("__cell_"))
+                && (0..function.next_var())
+                    .filter(|&w| {
+                        super::capture_builds::is_record_local(function, w)
+                            && record_of(w) == Some(r)
+                    })
+                    .all(|w| {
+                        builds.iter().any(|o| {
+                            o.record_local == w
+                                && !o.leaves
+                                && (o.outlived_by.contains(&c) || !o.captured.contains(&c))
+                        })
+                    });
+            if borrows {
+                out.push((r, c));
+            }
+        }
+    }
+    out
+}
+
 /// One closure record built in a fn field of a local struct.
 #[expect(
     clippy::struct_excessive_bools,
@@ -2775,6 +2824,9 @@ pub(crate) struct HandedBuild {
     /// Does the frame name what the record captured for as long as the host lives
     /// ([`Lifetimes::outlive`])?
     pub(crate) outlived: bool,
+    /// The locals the record captured, and those among them the frame names for that long.
+    captured: Vec<u16>,
+    outlived_by: Vec<u16>,
     /// Does a loop inside the host's life build the record?
     pub(crate) repeated: bool,
     /// …and the host with it, its old value going as a whole?
@@ -2861,6 +2913,22 @@ impl Lifetimes {
     /// blocks that made it enclose the holders', and nothing gives it another value from the
     /// capture on — or anywhere in a loop inside the holders' block that captures it again.
     pub(super) fn outlive(&self, record: u16, holders: &[u16]) -> bool {
+        self.outlived_by(record, holders).len() == self.captured(record).len()
+    }
+
+    /// The locals `record` captured.
+    fn captured(&self, record: u16) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        for (_, c, ..) in self.captures.iter().filter(|(w, ..)| *w == record) {
+            if !out.contains(c) {
+                out.push(*c);
+            }
+        }
+        out
+    }
+
+    /// Those among them that do.
+    fn outlived_by(&self, record: u16, holders: &[u16]) -> Vec<u16> {
         let mut life: Option<Vec<(u32, bool)>> = None;
         for (_, made) in holders.iter().filter_map(|h| self.fills.get(h)?.first()) {
             let same = life.as_ref().map_or(made.len(), |l| {
@@ -2869,28 +2937,34 @@ impl Lifetimes {
             life = Some(made[..same].to_vec());
         }
         let life = life.unwrap_or_default();
-        self.captures
-            .iter()
-            .filter(|(w, ..)| *w == record)
-            .all(|(_, c, at, around)| {
-                let Some(fills) = self.fills.get(c) else {
-                    return true;
-                };
-                let encloses = fills
-                    .first()
-                    .is_some_and(|(_, made)| life.starts_with(made));
-                encloses
-                    && !fills.iter().any(|(when, inside)| {
-                        inside.starts_with(&life)
-                            && (when > at
-                                || inside
-                                    .iter()
-                                    .zip(around)
-                                    .skip(life.len())
-                                    .take_while(|(a, b)| a == b)
-                                    .any(|((_, looped), _)| *looped))
-                    })
+        let outlives = |at: &u32, c: u16, around: &[(u32, bool)]| {
+            let Some(fills) = self.fills.get(&c) else {
+                return true;
+            };
+            let encloses = fills
+                .first()
+                .is_some_and(|(_, made)| life.starts_with(made));
+            encloses
+                && !fills.iter().any(|(when, inside)| {
+                    inside.starts_with(&life)
+                        && (when > at
+                            || inside
+                                .iter()
+                                .zip(around)
+                                .skip(life.len())
+                                .take_while(|(a, b)| a == b)
+                                .any(|((_, looped), _)| *looped))
+                })
+        };
+        self.captured(record)
+            .into_iter()
+            .filter(|&c| {
+                self.captures
+                    .iter()
+                    .filter(|(w, held, ..)| *w == record && *held == c)
+                    .all(|(_, _, at, around)| outlives(at, c, around))
             })
+            .collect()
     }
 }
 
@@ -3032,6 +3106,8 @@ pub(crate) fn field_host_builds(
             tp,
             leaves: function.is_argument(h) || leaving.contains(&h),
             outlived: lives.outlive(w, &follow_on(&held_in, h)),
+            captured: lives.captured(w),
+            outlived_by: lives.outlived_by(w, &follow_on(&held_in, h)),
             repeated: lives.rebuilt_in_a_loop(w, h),
             rebuilt: whole.contains(&w) && lives.rebuilt_in_a_loop(w, h),
             each_pass: lives.built_in_a_loop(w) && follow_on(&kept_in, h).len() == 1,
@@ -3895,8 +3971,8 @@ pub(super) fn record_adopts_capture(
     if let Type::Reference(cell, _) = data.attr_type(record, a)
         && data.def(cell).label().starts_with("__cell_")
     {
-        let bound = function.var(crate::variables::VarName::written(
-            &data.attr_name(record, a),
+        let bound = function.var_by_own_name(&super::capture_builds::capture_name(
+            data, function, record, a,
         ));
         if bound != u16::MAX
             && (builds.assigned.contains(&bound)

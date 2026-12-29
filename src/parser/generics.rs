@@ -365,13 +365,7 @@ impl Parser {
         // `-> T` looked concrete, the lambda took a return buffer, and an integer instance
         // kept a `__retbuf` no call through a function value hands it.  An interface's
         // associated type is no variable here, as in [`Self::template_vars`].
-        let mut tvs = Vec::new();
-        self.data.placeholders_in(t, &mut tvs);
-        tvs.retain(|tv| {
-            let parent = self.data.def(*tv).parent;
-            !((parent as usize) < self.data.definitions.len()
-                && self.data.def_type(parent) == DefType::Interface)
-        });
+        let tvs = self.type_vars_in(t);
         // `Type::contains_def` is the keystone-backed answer to "does this type mention
         // `d_nr`?" — `any_node` over `Type::for_each_child`, so it descends every
         // child-bearing variant and a new one extends ONE match.  The hand-rolled
@@ -384,6 +378,19 @@ impl Parser {
         // (`Box<T>`, @PLN165 D5) is a record whatever `T` becomes — the ABI its concrete twin
         // has (a `__retbuf`), so `type_mentions` would be the wrong question here.
         tvs.iter().any(|tv| t.contains_def(*tv))
+    }
+
+    /// The type variables `t` is written over, through an open instance (`Box<T>`) and an
+    /// element that may be absent (`vector<T?>`) as well.
+    pub(super) fn type_vars_in(&self, t: &Type) -> Vec<u32> {
+        let mut tvs = Vec::new();
+        self.data.placeholders_in(t, &mut tvs);
+        tvs.retain(|tv| {
+            let parent = self.data.def(*tv).parent;
+            !((parent as usize) < self.data.definitions.len()
+                && self.data.def_type(parent) == DefType::Interface)
+        });
+        tvs
     }
 
     pub(super) fn return_shape_depends_on_type_var(&self, t: &Type) -> bool {
@@ -3343,18 +3350,40 @@ impl Parser {
         let Value::Block(bl) = rhs.unspan() else {
             return None;
         };
-        if bl.name != "materialized_amp_field" || bl.operators.len() != 4 {
+        if bl.name != "materialized_amp_field" {
             return None;
         }
-        let Value::Call(d, args) = bl.operators[2].unspan() else {
+        // A `T?` source is held first where reading it twice would run it twice, and copied only
+        // where it is there.
+        let held = match bl.operators.as_slice() {
+            [first, _, _, _] => match first.unspan() {
+                Value::Set(h, view) if !matches!(view.unspan(), Value::Null) => Some((h, view)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let copy = bl.operators.iter().find_map(|op| match op.unspan() {
+            Value::If(_, _, fill) => match fill.unspan() {
+                Value::Block(f) if f.name == "materialized_amp_fill" => f.operators.last(),
+                _ => None,
+            },
+            Value::Call(d, _) if *d == copy_d => Some(op),
+            _ => None,
+        })?;
+        let Value::Call(d, args) = copy.unspan() else {
             return None;
         };
         if *d != copy_d || args.len() != 3 {
             return None;
         }
-        let Value::Var(w) = bl.operators[3].unspan() else {
+        let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan) else {
             return None;
         };
+        if let (Some((h, view)), Value::Var(read)) = (held, args[0].unspan())
+            && h == read
+        {
+            return Some((*w, (**view).clone()));
+        }
         Some((*w, args[0].clone()))
     }
 

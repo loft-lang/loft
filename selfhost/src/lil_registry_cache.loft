@@ -8,6 +8,7 @@
 // (PKG_REGISTRY_TRUST.md).  Also where a package is unpacked, in one step.
 
 use crt;
+use scratch;
 use process;
 use lil_integrity;
 
@@ -133,17 +134,6 @@ pub fn replace_file(path: text, bytes: const vector<u8>) -> boolean {
   }
   _ = delete(tmp);
   false
-}
-
-fn remove_tree(dir: text) {
-  for n in list_dir(dir) ?? [] {
-    if n == "." || n == ".." {
-      continue;
-    }
-    p = "{dir}/{n}";
-    if is_dir(p) && !is_symlink(p) { remove_tree(p); } else { _ = delete(p); }
-  }
-  _ = rmdir(dir);
 }
 
 // ---- Asking a host ---------------------------------------------------------------------------
@@ -788,13 +778,13 @@ pub fn place_package(dir: text, name: text, version: text, archive: const vector
         out.was_there = true;
       } else {
         // What an older install left when it was stopped.
-        remove_tree(dest);
+        scratch::remove_tree(dest);
         if !move(top, dest).ok() {
           if exists("{dest}/loft.toml") { out.was_there = true; } else { out.problem = "place {name} {version}: cannot write {dest}"; }
         }
       }
     }
   }
-  remove_tree(staging);
+  scratch::remove_tree(staging);
   out
 }

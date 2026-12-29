@@ -477,6 +477,7 @@ pub fn elem_row(e: el::El, t: ir::TypeT, nm: text) -> integer {
   own_def = match el_types::base(t) {
     TyReference { n } => if el_types::type_var(e, el_types::base(t)) < 0 { n } else { -1 },
     TyEnum { n } => n,
+    TyTuple { elems } => el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]),
     _ => -1
   };
   if own_def >= 0 && el::def(e, own_def).known_type != NO_TYPE {
@@ -492,6 +493,12 @@ pub fn elem_vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
     },
     TyEnum { n, is_ref } => if is_ref && n >= 0 && el::def(e, n).known_type != NO_TYPE {
       return schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
+    },
+    TyTuple { elems } => {
+      td = el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]);
+      if td >= 0 && el::def(e, td).known_type != NO_TYPE {
+        return schema_type(e, "vector<{e.b.types[el::def(e, td).known_type].name}>");
+      }
     },
     _ => {}
   }
@@ -2550,7 +2557,7 @@ pub fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
     NdFnRef { def_nr, var } => if var == 65535 { ir::DcLong { v: def_nr } } else { null },
     // A default lowered into a function of its own, because the enum is declared further down or
     // the field narrows it (`u8? = 3`), is as constant as its body.
-    NdCall { def_nr, args: _ } if starts_with(ir::def_label(el::def(e, def_nr)), "n___dflt_") => {
+    NdCall { def_nr, args: _ } if el::is_default_fn(e, def_nr) => {
       body = el::def(e, def_nr).code;
       if len(body) == 0 { null } else { fold_declared_default(e, body[0]!) }
     },

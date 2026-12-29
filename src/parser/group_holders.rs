@@ -1,0 +1,548 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
+
+//! `@FR-Col-Group` — which record a collection field is read from, and what a write through one
+//! member of a linked group owes the others.  A field of a struct has one record type; a field of a
+//! struct enum's value has one for each variant that keeps it at that place, and the variants'
+//! groups may differ, so what is owed is made for each and the value's tag picks it.
+
+use super::{DefType, Parser, Parts, Type, Value, v_if};
+use crate::use_analysis::through_null_arm;
+
+/// One record type a collection field may be read from.
+#[derive(Clone)]
+pub(crate) struct GroupHolder {
+    /// The tag `value` must bear; unused where the record is no variant.
+    tag: i32,
+    value: Value,
+    /// The field read, its guard kept: `OpGetField(base, off, ..)`.
+    place: Value,
+    pub(crate) tp: u16,
+    pub(crate) off: u16,
+}
+
+impl GroupHolder {
+    fn base(&self) -> Value {
+        match &self.place {
+            Value::Call(_, args) => args.first().cloned().unwrap_or(Value::Null),
+            _ => Value::Null,
+        }
+    }
+}
+
+impl Parser {
+    /// The record types the collection `coll` may be read from; `parent_tp`, where the caller has
+    /// it, is the type of the record the read names.  Empty for a place that is no record's field.
+    pub(crate) fn group_holders(&self, coll: &Value, parent_tp: Option<&Type>) -> Vec<GroupHolder> {
+        if self.first_pass {
+            return Vec::new();
+        }
+        let place = through_null_arm(&self.data, coll).unspan();
+        match place {
+            // A pattern's payload binding, or a `&` link: the field it was bound from.
+            Value::Var(v) => match self.vars.mv_field_origin.get(v) {
+                Some((origin, parent)) if !matches!(origin.unspan(), Value::Var(_)) => {
+                    self.group_holders(origin, Some(parent))
+                }
+                _ => Vec::new(),
+            },
+            Value::Block(bl) if bl.name == Self::VARIANT_FIELD => match bl.operators.as_slice() {
+                [chain] => self.getter_holders(chain),
+                _ => Vec::new(),
+            },
+            Value::Call(nr, args)
+                if args.len() == 3 && self.data.def(*nr).name() == "OpGetField" =>
+            {
+                let tags = self.tags_tested(&args[0]);
+                // A read that names one variant is of that one: a literal's record, whose tag is
+                // written last, or an arm's root capture.
+                if tags.is_empty()
+                    && let Some(tp) = parent_tp
+                    && matches!(tp.base(), Type::Reference(d, _)
+                        if self.data.def_type(*d) == DefType::EnumValue)
+                    && let Some((tp, off)) = self.field_owner_and_offset(place, tp)
+                {
+                    return self.field_holder(place, tp, off).into_iter().collect();
+                }
+                let value = if tags.is_empty() {
+                    args[0].unspan()
+                } else {
+                    through_null_arm(&self.data, &args[0]).unspan()
+                };
+                let variants = self.variant_holders(place, value, &tags);
+                if !variants.is_empty() {
+                    return variants;
+                }
+                parent_tp
+                    .and_then(|tp| self.field_site(place, tp))
+                    .or_else(|| self.keyed_field_site(place))
+                    .and_then(|(tp, off)| self.field_holder(place, tp, off))
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn field_holder(&self, place: &Value, tp: u16, off: u16) -> Option<GroupHolder> {
+        self.database.field_index_at(tp, off)?;
+        Some(GroupHolder {
+            tag: 0,
+            value: Value::Null,
+            place: place.clone(),
+            tp,
+            off,
+        })
+    }
+
+    /// The holders of `read` where `value` is a struct enum's: the variants that keep a field of
+    /// this type at this place, less those `tags` — or the arm the read stands in — rule out.
+    fn variant_holders(&self, read: &Value, value: &Value, tags: &[i32]) -> Vec<GroupHolder> {
+        let Value::Call(_, args) = read else {
+            return Vec::new();
+        };
+        let (Some(Value::Int(off)), Some(Value::Int(content))) = (
+            args.get(1).map(Value::unspan),
+            args.get(2).map(Value::unspan),
+        ) else {
+            return Vec::new();
+        };
+        let (off, content) = (*off as u16, *content as u16);
+        let enum_tp = match value {
+            Value::Var(v) => match self.vars.tp(*v).peel_link().base() {
+                Type::Enum(e, true, _) => self.data.def(*e).known_type(),
+                _ => return Vec::new(),
+            },
+            _ => match self.holder_type(&self.vars, value) {
+                Some(tp) => tp,
+                None => return Vec::new(),
+            },
+        };
+        let Some(row) = self.database.types.get(enum_tp as usize) else {
+            return Vec::new();
+        };
+        let Parts::Enum(variants) = &row.parts else {
+            return Vec::new();
+        };
+        if row.name.starts_with("__nullable<") {
+            return Vec::new();
+        }
+        let held: Vec<i32> = if tags.is_empty() {
+            self.known_tags(value)
+        } else {
+            tags.to_vec()
+        };
+        let mut out = Vec::new();
+        for (nr, (tp, _)) in variants.iter().enumerate() {
+            let tag = i32::try_from(nr).unwrap_or(-1) + 1;
+            if (!held.is_empty() && !held.contains(&tag))
+                || self.database.field_index_at(*tp, off).is_none()
+                || self.database.field_content_at(*tp, off) != Some(content)
+            {
+                continue;
+            }
+            out.push(GroupHolder {
+                tag,
+                value: value.clone(),
+                place: read.clone(),
+                tp: *tp,
+                off,
+            });
+        }
+        out
+    }
+
+    /// The tags `value` is proven to bear where it stands: a match arm's root capture holds the
+    /// variant its pattern fixed, and an `is` test proves its subject.  Empty where nothing is known.
+    fn known_tags(&self, value: &Value) -> Vec<i32> {
+        if let Value::Var(v) = value
+            && let Some(&variant) = self.capture_variant.get(v)
+        {
+            let e_nr = self.data.def(variant).parent();
+            return vec![self.variant_disc(e_nr, true, variant, "")];
+        }
+        self.variant_proven
+            .iter()
+            .rev()
+            .find(|(p, _)| Self::same_projection(p, value))
+            .map_or_else(Vec::new, |(_, discs)| discs.clone())
+    }
+
+    /// The holders behind the read of a field the variants keep at different places
+    /// ([`Self::VARIANT_FIELD`]): one read per place, each under its own tag test.
+    fn getter_holders(&self, chain: &Value) -> Vec<GroupHolder> {
+        let base_of = |read: &Value| match read {
+            Value::Call(_, args) => args.first().map(|a| a.unspan().clone()),
+            _ => None,
+        };
+        match chain.unspan() {
+            Value::If(cond, read, rest) => {
+                let read = read.unspan();
+                let mut out = base_of(read).map_or_else(Vec::new, |base| {
+                    self.variant_holders(read, &base, &self.tags_of(cond))
+                });
+                out.extend(self.getter_holders(rest));
+                out
+            }
+            // (The last place needs no test where every variant has the field; a place no variant
+            // fills reads the null record and holds nothing.)
+            read => base_of(read)
+                .filter(|base| !self.calls_op(base, "OpNullRefSentinel"))
+                .map_or_else(Vec::new, |base| self.variant_holders(read, &base, &[])),
+        }
+    }
+
+    fn calls_op(&self, v: &Value, op: &str) -> bool {
+        matches!(v.unspan(), Value::Call(d, _) if self.data.def(*d).name() == op)
+    }
+
+    /// The tags the guard around a variant field's receiver admits (`guard_variant_receiver`);
+    /// empty for a receiver without one.
+    fn tags_tested(&self, recv: &Value) -> Vec<i32> {
+        match recv.unspan() {
+            Value::If(cond, _, rest) if self.calls_op(rest, "OpNullRefSentinel") => {
+                self.tags_of(cond)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// `tag == a`, or a chain of them (`if tag == a { true } else { tag == b }`).
+    fn tags_of(&self, cond: &Value) -> Vec<i32> {
+        match cond.unspan() {
+            Value::If(first, _, rest) => {
+                let mut out = self.tags_of(first);
+                out.extend(self.tags_of(rest));
+                out
+            }
+            Value::Call(d, args)
+                if self.data.def(*d).name() == "OpEqInt"
+                    && args.len() == 2
+                    && self.calls_op(&args[0], "OpConvIntFromEnum") =>
+            {
+                match args[1].unspan() {
+                    Value::Int(tag) => vec![*tag],
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Is the collection a member of a group in any record it may be read from?
+    pub(crate) fn in_group(&self, holders: &[GroupHolder]) -> bool {
+        holders
+            .iter()
+            .any(|h| self.database.keyed_group_members(h.tp, h.off).len() >= 2)
+    }
+
+    /// Has a literal of `td_nr` that gave records to the fields `given` filed any in the group of
+    /// its field `field`?
+    pub(crate) fn group_given(
+        &mut self,
+        td_nr: u32,
+        field: &str,
+        given: &std::collections::HashSet<String>,
+    ) -> bool {
+        if self.first_pass || given.is_empty() {
+            return false;
+        }
+        let off = self.field_position(td_nr, field);
+        let members = self
+            .database
+            .keyed_group_members(self.data.def(td_nr).known_type(), off);
+        let before: Vec<u16> = given
+            .iter()
+            .map(|other| self.field_position(td_nr, other))
+            .collect();
+        members
+            .iter()
+            .any(|(o, _, _)| *o != off && before.contains(o))
+    }
+
+    /// Does a literal that gives records to the members at `handed` fill this group through more
+    /// than one of them?
+    pub(crate) fn group_filled_twice(
+        &self,
+        holders: &[GroupHolder],
+        handed: &std::collections::HashSet<u16>,
+    ) -> bool {
+        holders.iter().any(|h| {
+            self.database
+                .keyed_group_members(h.tp, h.off)
+                .iter()
+                .filter(|(off, _, _)| handed.contains(off))
+                .count()
+                > 1
+        })
+    }
+
+    /// What `build` makes for each record type the collection may be read from.  The types whose
+    /// field has the same group beside it take one form; where they differ, the value's tag picks
+    /// it.  Empty where every form is.
+    fn by_holder(
+        &mut self,
+        holders: &[GroupHolder],
+        mut build: impl FnMut(&mut Self, &GroupHolder) -> Vec<Value>,
+    ) -> Vec<Value> {
+        type Form<'a> = ((u16, Vec<(u16, u16, bool)>), Vec<&'a GroupHolder>);
+        let mut forms: Vec<Form> = Vec::new();
+        for h in holders {
+            let form = (h.off, self.database.keyed_group_members(h.tp, h.off));
+            match forms.iter_mut().find(|(f, _)| *f == form) {
+                Some((_, of)) => of.push(h),
+                None => forms.push((form, vec![h])),
+            }
+        }
+        if let [(_, of)] = forms.as_slice() {
+            return build(self, of[0]);
+        }
+        let mut chain = Value::Null;
+        for (_, of) in forms.iter().rev() {
+            let mut cond = Value::Null;
+            for h in of {
+                let tag = self.elem_tag_int(h.value.clone());
+                let test = self.cl("OpEqInt", &[tag, Value::Int(h.tag)]);
+                cond = if cond == Value::Null {
+                    test
+                } else {
+                    v_if(cond, Value::Boolean(true), test)
+                };
+            }
+            let ops = build(self, of[0]);
+            if !ops.is_empty() {
+                chain = v_if(cond, Value::Insert(ops), chain);
+            }
+        }
+        if chain == Value::Null {
+            Vec::new()
+        } else {
+            vec![chain]
+        }
+    }
+
+    /// `rec` leaves every other member of the group — one `OpHashRemove` with the
+    /// [`crate::database::CLEAR_KEYED_VIEW`] bit per sibling, which unlinks and never frees,
+    /// because the member the operation is spelled through (or the write that follows) owns what
+    /// happens to the record.
+    ///
+    /// The one home for that loop: every removal spelling and every element-level write through the
+    /// vector member emits it — `coll[key] = null`, `e#remove`, `v.remove(i)`, `v[i] = e` and
+    /// `v[i] = null`.  Each unlink reads the record's KEY out of the record, so the caller runs
+    /// these before anything changes or frees it.
+    pub(crate) fn group_sibling_unlinks(
+        &mut self,
+        holders: &[GroupHolder],
+        rec: &Value,
+    ) -> Vec<Value> {
+        self.each_sibling(holders, |this, _, field, tp| {
+            let view = i32::from(tp | crate::database::CLEAR_KEYED_VIEW);
+            this.cl("OpHashRemove", &[field, rec.clone(), Value::Int(view)])
+        })
+    }
+
+    /// Every other member of the group forgets its records: they accompany freeing the records
+    /// reached through this member, and a re-index from it.  The other members include the PRIMARY
+    /// when this is a second vector — it lists the same records, so its slot list goes and this one
+    /// holds them.
+    pub(crate) fn group_sibling_resets(&mut self, holders: &[GroupHolder]) -> Vec<Value> {
+        self.each_sibling(holders, |this, _, field, tp| {
+            let view = i32::from(tp | crate::database::CLEAR_KEYED_VIEW);
+            this.cl("OpClearKeyed", &[field, Value::Int(view)])
+        })
+    }
+
+    /// The re-index that must FOLLOW a whole-vector write: one `OpIndexGroup` per other member.
+    /// The struct and this member's field let the op settle a
+    /// repeated key across every keyed member.
+    pub(crate) fn group_sibling_fills(&mut self, holders: &[GroupHolder]) -> Vec<Value> {
+        self.by_holder(holders, |this, h| {
+            let fld = this
+                .database
+                .field_index_at(h.tp, h.off)
+                .unwrap_or(u16::MAX);
+            let mut ops = Vec::new();
+            for (off, tp, _) in this.database.keyed_group_members(h.tp, h.off) {
+                if off == h.off {
+                    continue;
+                }
+                let field = Self::field_at(&h.place, off, tp);
+                ops.push(this.cl(
+                    "OpIndexGroup",
+                    &[
+                        h.place.clone(),
+                        field,
+                        Value::Int(i32::from(tp)),
+                        Value::Int(i32::from(h.tp)),
+                        Value::Int(i32::from(fld)),
+                    ],
+                ));
+            }
+            ops
+        })
+    }
+
+    fn each_sibling(
+        &mut self,
+        holders: &[GroupHolder],
+        op: impl Fn(&mut Self, &GroupHolder, Value, u16) -> Value,
+    ) -> Vec<Value> {
+        self.by_holder(holders, |this, h| {
+            let mut ops = Vec::new();
+            for (off, tp, _) in this.database.keyed_group_members(h.tp, h.off) {
+                if off != h.off {
+                    ops.push(op(this, h, Self::field_at(&h.place, off, tp), tp));
+                }
+            }
+            ops
+        })
+    }
+
+    /// The record `rec`, written in this member, handed to every other member under the key it now
+    /// carries (`OpLinkRecord`).
+    pub(crate) fn group_relink(&mut self, holders: &[GroupHolder], rec: &Value) -> Vec<Value> {
+        self.by_holder(holders, |this, h| {
+            if this.database.keyed_group_members(h.tp, h.off).len() < 2 {
+                return Vec::new();
+            }
+            vec![this.on_field("OpLinkRecord", h, &[h.base(), rec.clone()], 0)]
+        })
+    }
+
+    /// `op(args…, record type, field)` for the holder's field; `flag` goes with the record type.
+    fn on_field(&mut self, op: &str, h: &GroupHolder, args: &[Value], flag: u16) -> Value {
+        let fld = self.database.field_index_at(h.tp, h.off).unwrap_or(0);
+        let mut args = args.to_vec();
+        args.push(Value::Int(i32::from(h.tp | flag)));
+        args.push(Value::Int(i32::from(fld)));
+        self.cl(op, &args)
+    }
+
+    /// The new record `rec` filed in the collection field `place` and in every other member of its
+    /// group.  `own` is the `OpFinishRecord` made for the record type the append names; it stands
+    /// unless the groups of the variants the value may hold differ.
+    pub(crate) fn finish_field_record(
+        &mut self,
+        place: &Value,
+        parent_tp: &Type,
+        rec: &Value,
+        own: Value,
+    ) -> Value {
+        let holders = self.group_holders(place, Some(parent_tp));
+        self.own_or_chosen(own, &holders, |this, h| {
+            this.on_field("OpFinishRecord", h, &[h.base(), rec.clone()], 0)
+        })
+    }
+
+    fn own_or_chosen(
+        &mut self,
+        own: Value,
+        holders: &[GroupHolder],
+        op: impl Fn(&mut Self, &GroupHolder) -> Value,
+    ) -> Value {
+        if holders.len() < 2 {
+            return own;
+        }
+        match self.by_holder(holders, |this, h| vec![op(this, h)]).pop() {
+            Some(chosen @ Value::If(..)) => chosen,
+            _ => own,
+        }
+    }
+
+    /// `OpFillKeyed` of the records of `src` into the keyed collection `to`, each filed as
+    /// [`Self::finish_field_record`] files one.  `flag` tells the op what its source is.
+    ///
+    /// The bulk fill places each record through `Stores::record_finish`, the same chokepoint the
+    /// element-wise `+= [r]` spelling reaches, and that walk maintains a linked collection group only
+    /// when it is given the field the write is spelled through — a field NUMBER, which a field ref (an
+    /// `OpGetField` naming a byte offset) does not carry.  A place that is no record's field is a
+    /// lone collection: it is its own parent, and there are no siblings to maintain.
+    pub(crate) fn fill_keyed_op(
+        &mut self,
+        to: &Value,
+        parent_tp: &Type,
+        kt: u16,
+        tp_val: i32,
+        src: &Value,
+        flag: u16,
+    ) -> Value {
+        let holders = if matches!(to.unspan(), Value::Call(..)) {
+            self.group_holders(to, Some(parent_tp))
+        } else {
+            Vec::new()
+        };
+        let own = match holders.first() {
+            Some(h) => self.on_field(
+                "OpFillKeyed",
+                h,
+                &[h.base(), src.clone(), Value::Int(tp_val)],
+                flag,
+            ),
+            None => self.cl(
+                "OpFillKeyed",
+                &[
+                    to.clone(),
+                    src.clone(),
+                    Value::Int(tp_val),
+                    Value::Int(i32::from(kt | flag)),
+                    Value::Int(i32::from(u16::MAX)),
+                ],
+            ),
+        };
+        self.own_or_chosen(own, &holders, |this, h| {
+            this.on_field(
+                "OpFillKeyed",
+                h,
+                &[h.base(), src.clone(), Value::Int(tp_val)],
+                flag,
+            )
+        })
+    }
+
+    /// Empty the collection the holders name: in a group, every VIEW's spine (its hash table,
+    /// `Ordered` slot list, or b-tree root), then the member that owns the records, whose free is the
+    /// only one that may happen.  Views first, so no step reads a spine naming records an earlier step
+    /// already freed.  Outside a group, the collection alone.
+    pub(crate) fn group_clear(&mut self, holders: &[GroupHolder]) -> Vec<Value> {
+        self.by_holder(holders, |this, h| {
+            let members = this.database.keyed_group_members(h.tp, h.off);
+            if members.is_empty() {
+                let tp = this
+                    .database
+                    .field_content_at(h.tp, h.off)
+                    .unwrap_or(u16::MAX);
+                return this.clear_owner(&h.place, tp);
+            }
+            let mut ops = Vec::new();
+            for (off, tp, _) in members.iter().filter(|(_, _, view)| *view) {
+                let view = i32::from(tp | crate::database::CLEAR_KEYED_VIEW);
+                let field = Self::field_at(&h.place, *off, *tp);
+                ops.push(this.cl("OpClearKeyed", &[field, Value::Int(view)]));
+            }
+            if let Some((off, tp, _)) = members.iter().find(|(_, _, view)| !view) {
+                ops.extend(this.clear_owner(&Self::field_at(&h.place, *off, *tp), *tp));
+            }
+            ops
+        })
+    }
+
+    /// The clear of the member that OWNS the records, by the op its kind needs: a plain `vector`
+    /// takes `OpClearVector`, one of linked records releases them first (`@FR-H-Removed`), every keyed
+    /// kind takes `OpClearKeyed` (loft#898).
+    fn clear_owner(&mut self, field: &Value, tp: u16) -> Vec<Value> {
+        match self
+            .database
+            .types
+            .get(tp as usize)
+            .map(|t| t.parts.clone())
+        {
+            Some(Parts::Array(elem)) => vec![
+                self.keep_none(field, elem),
+                self.cl("OpClearVector", std::slice::from_ref(field)),
+            ],
+            Some(Parts::Vector(_)) => vec![self.cl("OpClearVector", std::slice::from_ref(field))],
+            _ => vec![self.cl("OpClearKeyed", &[field.clone(), Value::Int(i32::from(tp))])],
+        }
+    }
+}

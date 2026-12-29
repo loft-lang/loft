@@ -30,6 +30,22 @@ fn literal_tails<'a>(code: &'a Value, out: &mut Vec<&'a [Value]>) {
     }
 }
 
+/// The stores the member copy `item` was made in, read off the copy itself: an instance of a generic
+/// carries the copies of its template, with types that name no owner (loft#3130).
+fn copy_backing(item: &Value, out: &mut Vec<u16>) {
+    let Value::Block(b) = item.unspan() else {
+        return;
+    };
+    if b.name != "tuple_member_copy" {
+        return;
+    }
+    match b.operators.last().map(Value::unspan) {
+        Some(Value::Var(o)) => out.push(*o),
+        Some(Value::Tuple(items)) => items.iter().for_each(|i| copy_backing(i, out)),
+        _ => {}
+    }
+}
+
 /// What the copy a block hands on for its own local (`{ w = (L { … }, 5); w }`,
 /// `Parser::block_result`) was made in, for member `i` of the tuple `code` answers.
 fn copied_member_owners(code: &Value, i: usize, out: &mut Vec<u16>) {
@@ -38,7 +54,15 @@ fn copied_member_owners(code: &Value, i: usize, out: &mut Vec<u16>) {
             if let Type::Tuple(elems) = b.result.base()
                 && let Some(e) = elems.get(i)
             {
-                out.extend(e.depend());
+                let named = e.depend();
+                if named.is_empty()
+                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_NESTED_MEMBER_OWNER"))
+                    && let Some(Value::Tuple(items)) = b.operators.last().map(Value::unspan)
+                    && let Some(item) = items.get(i)
+                {
+                    copy_backing(item, out);
+                }
+                out.extend(named);
             }
         }
         Value::Block(b) if b.name != "tuple_unbox" => {
@@ -569,6 +593,9 @@ impl Parser {
             self.first_pass,
         );
         if fnr == usize::MAX {
+            if self.first_pass && self.init_field_tracking && self.is_dollar(code) {
+                self.default_reads_later = true;
+            }
             // `ix.len()` — the method spelling of `len(ix)`, which no stdlib definition can
             // carry (see `index_len`).  Both passes, so first-pass inference sees `integer`.
             if field == "len"
@@ -1766,17 +1793,11 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         if self.first_pass {
             return None;
         }
-        let site = self.keyed_field_site(place);
-        let grouped =
-            site.is_some_and(|(st, off)| !self.database.keyed_group_members(st, off).is_empty());
-        if !grouped
-            && self
-                .linked_clear_release(place, site, Some(vec_tp))
-                .is_none()
-        {
+        let holders = self.group_holders(place, None);
+        if !self.in_group(&holders) && self.linked_clear_release(place, Some(vec_tp)).is_none() {
             return None;
         }
-        Some(self.clear_vector_at(place, site, Some(vec_tp)))
+        Some(self.clear_vector_at(place, &holders, Some(vec_tp)))
     }
 
     /// `v.remove(i)` — answers whether `i` named an element.  On the vector member of a

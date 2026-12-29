@@ -13446,6 +13446,10 @@ impl Data {
         if !found.is_empty() {
             return found;
         }
+        let dispatcher = self.enum_dispatcher(source, fn_name, type_nr);
+        if dispatcher != u32::MAX {
+            return vec![dispatcher];
+        }
         // I9-prim: fall back to the `possible` operator map for built-in types.
         // Built-in operators use `add_op` (e.g. `OpLtInt`) rather than the method-style
         // `t_7integer_OpLt` convention.  Search `possible[fn_name]` for an operator whose
@@ -13458,6 +13462,34 @@ impl Data {
             }
         }
         Vec::new()
+    }
+
+    /// `@FR-F-Recv` — the dispatcher enum `e_nr` carries for the method `fn_name` of its variants,
+    /// which `x.m()` reads off the enum's own table: `m(x)` reaches it wherever a variant's `m` is
+    /// in scope.  It is made after the files that import the variants have bound their names, so
+    /// no import brings it (loft#3422).  `u32::MAX` for none.
+    fn enum_dispatcher(&self, source: u16, fn_name: &str, e_nr: u32) -> u32 {
+        if self.def_type(e_nr) != DefType::Enum {
+            return u32::MAX;
+        }
+        let a_nr = self.attr(e_nr, fn_name);
+        if a_nr == usize::MAX {
+            return u32::MAX;
+        }
+        let Type::Routine(d_nr) = *self.attr_type(e_nr, a_nr).base() else {
+            return u32::MAX;
+        };
+        let in_scope = self.children_of(e_nr).any(|v| {
+            let base = self.key_type_name(v);
+            [base.clone(), format!("{base}?")]
+                .iter()
+                .any(|sp| self.source_nr(source, &Self::mangle_method(sp, fn_name)) != u32::MAX)
+        });
+        if in_scope && self.def(d_nr).synthetic == Some("enum_dispatcher") {
+            d_nr
+        } else {
+            u32::MAX
+        }
     }
 
     /// The argument types as DISPATCHED: `(F-Recv)`'s argument clause — a `both`/`self`
@@ -15128,7 +15160,11 @@ impl Data {
         };
         match self.def_names.get(key.rest, def.source) {
             Some(t) => t,
-            None => self.def_nr(key.rest),
+            // A default's own function is one the compiler made (`Self::made_nr`).
+            None => match self.def_names.get(&made_key(key.rest, true), def.source) {
+                Some(t) => t,
+                None => self.def_nr(key.rest),
+            },
         }
     }
 
@@ -15752,6 +15788,18 @@ impl Data {
         match self.def_names.get(name, STD_SOURCE) {
             Some(s) if self.definitions[s as usize].pub_visible => s,
             _ => u32::MAX,
+        }
+    }
+
+    /// `@FR-F-Std` — the function `name` a program is entered by: a test, `main`, a breakpoint, a
+    /// call from the host.  The name is the program's, so its own function answers it, also beside
+    /// a stdlib one of that name that is not `pub`.
+    #[must_use]
+    pub fn entry_nr(&self, name: &str) -> u32 {
+        let key = format!("n_{name}");
+        match self.written_nr(&key) {
+            u32::MAX => self.def_nr(&key),
+            own => own,
         }
     }
 

@@ -39,10 +39,23 @@ fn disturbs(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
     NdCall { def_nr, args } => if repoints(b, def_nr, args, v) { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if disturbs(b, c, v) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if disturbs(b, sub, v) { return true; } },
+    NdCall { args: kids } => for kid in kids { if disturbs(b, kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if disturbs(b, kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if disturbs(b, kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if disturbs(b, kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if disturbs(b, kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if disturbs(b, kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if disturbs(b, kid, v) { return true; } },
+    NdSet { inner: sub } => { if disturbs(b, sub, v) { return true; } },
+    NdReturn { inner: sub } => { if disturbs(b, sub, v) { return true; } },
+    NdDrop { inner: sub } => { if disturbs(b, sub, v) { return true; } },
+    NdYield { inner: sub } => { if disturbs(b, sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if disturbs(b, sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if disturbs(b, when, v) { return true; } if disturbs(b, yes, v) { return true; } if disturbs(b, no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if disturbs(b, made, v) { return true; } if disturbs(b, walked, v) { return true; } if disturbs(b, start, v) { return true; } },
+    _ => {}
   }
   false
 }
@@ -59,19 +72,94 @@ fn disturbed(b: ir::Bundle, code: vector<ir::Node>, from: integer, v: integer) -
 struct Count { n: integer }
 
 // `map_nodes` over one statement: each `OpReplaceVector(b, x, …)` (under its spans) dropped.
-fn drop_replace(n: ir::Node, replace: integer, bv: integer, x: integer, c: Count) -> ir::Node {
-  if ir_pass_tree::is_call(n, replace) {
-    a = ir_pass_tree::args_of(n);
-    if len(a) > 1 && (ir_pass_tree::var_of(a[0]!) ?? -1) == bv && (ir_pass_tree::var_of(a[1]!) ?? -1) == x {
-      c.n += 1;
-      return ir::NdInsert { items: [] };
-    }
+// Every such replace under `n` made an empty list, in place; answers the node that takes the place
+// of `n` itself, or null.
+fn dropped(n: ir::Node, replace: integer, bv: integer, x: integer, c: Count) -> ir::Node? {
+  if is_replace_of(n, replace, bv, x) {
+    c.n += 1;
+    return ir::NdInsert { items: [] };
   }
-  kids = scope_fn::children(n);
-  if len(kids) == 0 {
-    return n;
+  match n {
+    NdSpan { inner: sub } => {
+      r_inner = dropped(sub, replace, bv, x, c);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdCall { args: kids } => for i in 0..len(kids) {
+      r = dropped(kids[i]!, replace, bv, x, c);
+      if r != null { kids[i] = r!; }
+    },
+    NdCallRef { args: kids } => for i in 0..len(kids) {
+      r = dropped(kids[i]!, replace, bv, x, c);
+      if r != null { kids[i] = r!; }
+    },
+    NdBlock { block: blk } => for i in 0..len(blk[0]!.operators) {
+      r = dropped(blk[0]!.operators[i]!, replace, bv, x, c);
+      if r != null { blk[0]!.operators[i] = r!; }
+    },
+    NdLoop { block: blk } => for i in 0..len(blk[0]!.operators) {
+      r = dropped(blk[0]!.operators[i]!, replace, bv, x, c);
+      if r != null { blk[0]!.operators[i] = r!; }
+    },
+    NdInsert { items: kids } => for i in 0..len(kids) {
+      r = dropped(kids[i]!, replace, bv, x, c);
+      if r != null { kids[i] = r!; }
+    },
+    NdTuple { items: kids } => for i in 0..len(kids) {
+      r = dropped(kids[i]!, replace, bv, x, c);
+      if r != null { kids[i] = r!; }
+    },
+    NdParallel { arms: kids } => for i in 0..len(kids) {
+      r = dropped(kids[i]!, replace, bv, x, c);
+      if r != null { kids[i] = r!; }
+    },
+    NdSet { inner: sub } => {
+      r_inner = dropped(sub, replace, bv, x, c);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdReturn { inner: sub } => {
+      r_inner = dropped(sub, replace, bv, x, c);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdDrop { inner: sub } => {
+      r_inner = dropped(sub, replace, bv, x, c);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdYield { inner: sub } => {
+      r_inner = dropped(sub, replace, bv, x, c);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdTuplePut { inner: sub } => {
+      r_inner = dropped(sub, replace, bv, x, c);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdIf { cond: when, t: yes, f: no } => {
+      r_cond = dropped(when, replace, bv, x, c);
+      if r_cond != null { n.cond = r_cond!; }
+      r_t = dropped(yes, replace, bv, x, c);
+      if r_t != null { n.t = r_t!; }
+      r_f = dropped(no, replace, bv, x, c);
+      if r_f != null { return ir::NdIf { cond: when, t: yes, f: r_f! }; }
+    },
+    NdIter { create: made, next: walked, init: start } => {
+      r_create = dropped(made, replace, bv, x, c);
+      if r_create != null { n.create = r_create!; }
+      r_next = dropped(walked, replace, bv, x, c);
+      if r_next != null { n.next = r_next!; }
+      r_init = dropped(start, replace, bv, x, c);
+      if r_init != null { n.init = r_init!; }
+    },
+    _ => {}
   }
-  ir_pass_tree::with_children(n, [for k in kids { drop_replace(k, replace, bv, x, c) }])
+  null
+}
+
+fn is_replace_of(n: ir::Node, replace: integer, bv: integer, x: integer) -> boolean {
+  match n {
+    NdSpan { inner } => is_replace_of(inner, replace, bv, x),
+    NdCall { def_nr, args } => def_nr == replace && len(args) > 1
+      && (ir_pass_tree::var_of(args[0]!) ?? -1) == bv && (ir_pass_tree::var_of(args[1]!) ?? -1) == x,
+    _ => false
+  }
 }
 
 // The self-replaces of one body's statement list dropped.
@@ -102,7 +190,8 @@ fn drop_in(b: ir::Bundle, ops: vector<ir::Node>, replace: integer, field: intege
       continue;
     }
     for j in k + 1..len(ops) {
-      ops[j] = drop_replace(ops[j]!, replace, bv, x, c);
+      r = dropped(ops[j]!, replace, bv, x, c);
+      if r != null { ops[j] = r!; }
     }
   }
 }

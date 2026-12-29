@@ -374,12 +374,13 @@ fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<S
         .collect();
     let clos_taint = 1u64 << clos_attr.min(63);
     let links = collect_refvar_links(def, data);
-    let mut out: Vec<String> = def
-        .mutated_captures
-        .iter()
-        .filter(|n| captures.contains(n))
-        .cloned()
-        .collect();
+    // The body writes a capture by its spelling; the slot bears the variable's own name.
+    let written = |slot: &String| {
+        let spelled = crate::variables::author_spelling(slot);
+        let mutated = &def.mutated_captures;
+        mutated.contains(slot) || mutated.contains(&spelled)
+    };
+    let mut out: Vec<String> = captures.iter().filter(|c| written(c)).cloned().collect();
     let mut every = false;
     let mut nested = Vec::new();
     def.code.walk(&mut |node| match node {

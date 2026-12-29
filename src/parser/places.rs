@@ -890,7 +890,7 @@ impl Parser {
         // p += 1; }; }` reported both "Cannot modify const parameter 'p' from a closure" and
         // "'p' is const but is never modified".
         for name in self.data.def(self.context).scalars_to_box() {
-            let v = self.vars.var(crate::variables::VarName::written(name));
+            let v = self.vars.var_by_own_name(name);
             if v != u16::MAX {
                 written.insert(v);
             }

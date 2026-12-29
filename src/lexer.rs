@@ -3507,6 +3507,24 @@ impl Lexer {
         name.filter(|_| is_fn).map(|name| (name, open))
     }
 
+    /// Where the `(` stands of the `name = fn (` here, with nothing read; `None` for anything else.
+    /// Tokens read again after [`Self::nested_fn_as_bind`] are served as the bind it made.
+    pub fn fn_bind_open(&mut self) -> Option<Position> {
+        if !matches!(self.peek.has, LexItem::Identifier(_)) {
+            return None;
+        }
+        let link = self.link();
+        self.cont();
+        let mut found = self.peek_token("=");
+        self.cont();
+        found = found && self.peek_token("fn");
+        self.cont();
+        let open = self.peek.position;
+        found = found && self.peek_token("(");
+        self.revert(link);
+        found.then_some(open)
+    }
+
     /// Read the `fn name(` here ([`Self::nested_fn_name`]) as the bind it means: the tokens served
     /// next are `target = fn (`.
     pub fn nested_fn_as_bind(&mut self, target: &str) {

@@ -164,7 +164,6 @@ src/parser/advice.rs	not ported
 src/parser/arm_join.rs	not ported
 src/parser/call_args.rs	not ported
 src/parser/condition_facts.rs	not ported
-src/parser/exposed_write.rs	not ported
 src/parser/fit.rs	not ported
 src/parser/generic_writes.rs	not ported
 src/parser/h5_changed_source_tests.rs	host
@@ -297,6 +296,7 @@ selfhost/src/site_pages.loft	the site's own pages, a host module of the Rust
 selfhost/src/site_std.loft	the standard library as the reference shows it, a host module of the Rust
 selfhost/src/site_typst.loft	the reference as one Typst document, for the PDF, a host module of the Rust
 selfhost/src/c_args.loft	what the C compiler is told, taken out of the driver so that it is tested alone
+selfhost/src/scratch.loft	port only: the names of what a loft makes for a moment, and the removal of what a killed one left
 selfhost/src/c_refusal.loft	what a refusal of the C compiler means to the author, apart from the driver so that it is tested alone
 selfhost/src/loft_root.loft	where the program finds its own library, taken out of the command line so that it is tested alone
 selfhost/src/type_key.loft	what is asked of a type alone, taken out of the front end so that it is tested alone

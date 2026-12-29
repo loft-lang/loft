@@ -206,17 +206,45 @@ fn type_range(t: ir::TypeT) -> (boolean, integer, integer) {
   }
 }
 
-// The last statement of `ops` that is no line mark, or null.
-fn last_statement(ops: vector<ir::Node>) -> ir::Node? {
+// The index of the first statement of `ops` that is no line mark, or -1.
+fn first_statement_at(ops: vector<ir::Node>) -> integer {
+  for o in ops {
+    match o {
+      NdLine { n: _ } => {},
+      _ => return o#index,
+    }
+  }
+  -1
+}
+
+// The index of the last statement of `ops` that is no line mark, or -1.
+fn last_statement_at(ops: vector<ir::Node>) -> integer {
   at = len(ops) - 1;
   while at >= 0 {
     match ops[at]! {
       NdLine { n: _ } => {},
-      _ => return ops[at],
+      _ => return at,
     }
     at -= 1;
   }
-  null
+  -1
+}
+
+// The index of the single statement of `ops` that is no line mark; -1 when none, -2 when two or more.
+fn only_statement_at(ops: vector<ir::Node>) -> integer {
+  only = -1;
+  for o in ops {
+    match o {
+      NdLine { n: _ } => {},
+      _ => {
+        if only >= 0 {
+          return -2;
+        }
+        only = o#index;
+      },
+    }
+  }
+  only
 }
 
 // The statements of `ops` that are no line marks (a span around one is looked through).
@@ -267,11 +295,11 @@ fn ranged(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolea
       if typed.0 {
         return typed;
       }
-      tail = last_statement(block[0].operators);
-      if tail == null {
+      tail_at = last_statement_at(block[0].operators);
+      if tail_at < 0 {
         return no_rg();
       }
-      range_tuple(b, p, c, nn, rv, tail!, depth)
+      range_tuple(b, p, c, nn, rv, block[0].operators[tail_at]!, depth)
     },
     NdReturn { inner } => range_tuple(b, p, c, nn, rv, inner, depth),
     NdCall { def_nr, args } => {
@@ -576,6 +604,14 @@ fn returns_of(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
   mk_rg(out[0]!.lo, out[0]!.hi)
 }
 
+fn is_return_node(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => is_return_node(inner),
+    NdReturn { inner: _ } => true,
+    _ => false,
+  }
+}
+
 // `call_range`: a call of a user function evaluated over its arguments' facts — a
 // one-expression body at the call site, a longer one through its own facts under the
 // parameters' seeds, kept per callee and argument ranges.
@@ -583,8 +619,18 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
   if depth >= CALL_DEPTH || binds::out_of_home(b, c.home, d) {
     return no_rg();
   }
-  def = b.data.definitions[d]!;
+  def = &b.data.definitions[d]!;
   if !opt_non_sentinel::has_body(def) || len(def.attributes) != len(args) {
+    return no_rg();
+  }
+  only = match def.code[0]! {
+    NdBlock { block } => only_statement_at(block[0].operators),
+    _ => -1,
+  };
+  if only == -1 {
+    return no_rg();
+  }
+  if only == -2 && (env_variable("LOFT_NO_RANGED_CALLS") ?? "0") != "0" {
     return no_rg();
   }
   count = len(def.variables.variables);
@@ -611,18 +657,13 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
       }
     }
   }
-  body = match def.code[0]! {
-    NdBlock { block } => block[0].operators,
-    _ => return no_rg(),
-  };
-  stmts = statements_raw(body);
-  if len(stmts) == 0 {
-    return no_rg();
+  if only >= 0 {
+    return match def.code[0]! {
+      NdBlock { block } => answer_of(b, p, c, nn2, rv2, block[0].operators[only]!, elem, depth + 1),
+      _ => no_rg(),
+    };
   }
-  if len(stmts) == 1 {
-    return answer_of(b, p, c, nn2, rv2, stmts[0]!, elem, depth + 1);
-  }
-  if (env_variable("LOFT_NO_RANGED_CALLS") ?? "0") != "0" || !seeded {
+  if !seeded {
     return no_rg();
   }
   for a in c.answers {
@@ -649,20 +690,25 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
   out_lo = out0.1;
   out_hi = out0.2;
   if ok[0]! {
-    tail = last_statement(body);
-    falls = if tail == null { false } else { match loop_shape::unspan(tail) { NdReturn { inner: _ } => false, _ => true } };
-    if falls {
-      r = answer_of(b, p, c, callee_nn, callee_rv, tail!, elem, depth + 1);
-      if !r.0 {
-        ok[0] = false;
-      } else if !out_has {
-        out_has = true;
-        out_lo = r.1;
-        out_hi = r.2;
-      } else {
-        out_lo = least(out_lo, r.1);
-        out_hi = most(out_hi, r.2);
-      }
+    match def.code[0]! {
+      NdBlock { block } => {
+        tail_at = last_statement_at(block[0].operators);
+        falls = if tail_at < 0 { false } else { !is_return_node(block[0].operators[tail_at]!) };
+        if falls {
+          r = answer_of(b, p, c, callee_nn, callee_rv, block[0].operators[tail_at]!, elem, depth + 1);
+          if !r.0 {
+            ok[0] = false;
+          } else if !out_has {
+            out_has = true;
+            out_lo = r.1;
+            out_hi = r.2;
+          } else {
+            out_lo = least(out_lo, r.1);
+            out_hi = most(out_hi, r.2);
+          }
+        }
+      },
+      _ => {},
     }
   }
   c.depth -= 1;
@@ -673,18 +719,6 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
     return mk_rg(out_lo, out_hi);
   }
   no_rg()
-}
-
-// The statements of `ops` that are no line marks, as written (a span is a statement).
-fn statements_raw(ops: vector<ir::Node>) -> vector<ir::Node> {
-  out: vector<ir::Node> = [];
-  for o in ops {
-    match o {
-      NdLine { n: _ } => {},
-      _ => { out += [o]; },
-    }
-  }
-  out
 }
 
 // `elem_range`: the range of element `i` of a tuple value.  Recursed through this entry, as
@@ -715,11 +749,11 @@ fn elem_ranged(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<b
       union_rg(first.1, first.2, second.1, second.2)
     },
     NdBlock { block } => {
-      tail = last_statement(block[0].operators);
-      if tail == null {
+      tail_at = last_statement_at(block[0].operators);
+      if tail_at < 0 {
         return no_rg();
       }
-      elem_range(b, p, c, nn, rv, tail!, i, depth)
+      elem_range(b, p, c, nn, rv, block[0].operators[tail_at]!, i, depth)
     },
     NdReturn { inner } => elem_range(b, p, c, nn, rv, inner, i, depth),
     NdCall { def_nr, args } => {
@@ -852,11 +886,11 @@ fn seed_elems(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, s
 // lowers it — the test first, the step last, the bound not naming the counter, the counter
 // written once in the loop — or -1.
 fn while_counter_shape(defs: vector<ir::Definition>, lp: ir::Block) -> integer {
-  ops = statements_raw(lp.operators);
-  if len(ops) == 0 {
+  first_at = first_statement_at(lp.operators);
+  if first_at < 0 {
     return -1;
   }
-  cond = match loop_shape::unspan(ops[0]!) {
+  cond = match loop_shape::unspan(lp.operators[first_at]!) {
     NdIf { cond: tested, t: _, f: _ } => tested,
     _ => return -1,
   };
@@ -872,19 +906,22 @@ fn while_counter_shape(defs: vector<ir::Definition>, lp: ir::Block) -> integer {
   if i < 0 || mentions_var(lt[1]!, i) {
     return -1;
   }
-  body = match loop_shape::unspan(ops[len(ops) - 1]!) {
-    NdBlock { block } => statements_raw(block[0].operators),
-    _ => return -1,
-  };
-  if len(body) == 0 {
-    return -1;
-  }
+  last_at = last_statement_at(lp.operators);
   stepped = -1;
   step: ir::Node = NdNull;
-  match loop_shape::unspan(body[len(body) - 1]!) {
-    NdSet { var, inner } => {
-      stepped = var;
-      step = inner;
+  match loop_shape::unspan(lp.operators[last_at]!) {
+    NdBlock { block } => {
+      body_last = last_statement_at(block[0].operators);
+      if body_last < 0 {
+        return -1;
+      }
+      match loop_shape::unspan(block[0].operators[body_last]!) {
+        NdSet { var, inner } => {
+          stepped = var;
+          step = inner;
+        },
+        _ => return -1,
+      }
     },
     _ => return -1,
   }
@@ -1515,7 +1552,7 @@ pub fn range_vars(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: intege
 }
 
 pub fn range_vars_seeded(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, nn: vector<boolean>, walks: vector<Walk>, seeds: Ranges) -> Ranges {
-  def = b.data.definitions[d]!;
+  def = &b.data.definitions[d]!;
   // A definition that is no function (a constant's initialiser, a template) stores no
   // variables: it has no facts.
   if len(def.code) == 0 || def.def_type != 1 {
@@ -1527,7 +1564,7 @@ pub fn range_vars_seeded(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d:
 // `range_vars` over `code`, a part of function `d`'s body (a guarded copy's block) or all of
 // it, from `seeds`.
 pub fn range_vars_code(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, code: ir::Node, nn: vector<boolean>, walks: vector<Walk>, seeds: Ranges) -> Ranges {
-  def = b.data.definitions[d]!;
+  def = &b.data.definitions[d]!;
   vars = def.variables.variables;
   count = len(vars);
   rv = empty_ranges(count);

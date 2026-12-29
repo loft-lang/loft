@@ -17,6 +17,7 @@ use el;
 use el_ir;
 use fold;
 use el_vars;
+use el_rebind;
 use el_types;
 use el_schema;
 use el_convert;
@@ -448,6 +449,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // (`@FR-L-CapWrite`) — on the first pass a scalar that takes one, on the second the cell
       // its local became; any other written capture is refused below.
       written: vector<text> = [];
+      el_rebind::split_rebound_names(e, vars);
       raw_caps = if e.context < 0 { [] } else { captured_names(e, vars, body!, own) };
       // `Parser::capture_chosen_closures`: a fn local a branch chose brings the closures it was
       // chosen from, so the record holds each under the name it was built as (`@FR-L-CapOne`).
@@ -501,7 +503,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           p1_rec = el::def(e, p1_lam).closure_record;
         }
         if p1_rec >= 0 {
-          raw_caps = [for rc in raw_caps if len([for ra in el::def(e, p1_rec).attributes if ra.name == rc || starts_with(ra.name, "{rc}__") || ends_with(ra.name, "__{rc}") { 1 }]) > 0 { rc }];
+          p1_own: vector<text> = [for rc in raw_caps { el_rebind::own_slot(e, p1_lam, rc) }];
+          raw_caps = [for rc in raw_caps if len([for ra in el::def(e, p1_rec).attributes if ra.name == p1_own[rc#index]! || starts_with(ra.name, "{p1_own[rc#index]!}__") || ends_with(ra.name, "__{p1_own[rc#index]!}") { 1 }]) > 0 { rc }];
         } else if p1_lam >= 0 && !el_ir::is_null(el::def(e, p1_lam).code[0] ?? ir::NdNull) {
           raw_caps = [];
         }
@@ -509,6 +512,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       for c in raw_caps {
         if e.first_pass {
           el_head_cells::note_captured_local(e, c);
+          vars.closure_took += [el_vars::program_var(vars, c)];
         }
         cv = el_vars::program_var(vars, c);
         oc: el::Capture? = if cv < 0 { outer_capture(e, c) } else { null };
@@ -620,7 +624,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           if vars.vars[cv].argument && !withdrawn && !hidden_param(e, vars, cv) && !(el_vars::tp(vars, cv) is TyRefVar) && vars.vars[cv].value_const {
             if e.first_pass {
               el::diag_error(e, at, "Cannot modify const parameter '{c}' from a closure; remove 'const' or capture a local copy");
-              el_cell::box_in(e, e.context, c);
+              el_cell::box_in(e, e.context, el_rebind::own_here(vars, c));
             }
             caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
             continue;
@@ -640,7 +644,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           }
           written += [c];
           if e.first_pass {
-            el_cell::box_in(e, e.context, c);
+            el_cell::box_in(e, e.context, el_rebind::own_here(vars, c));
           }
           // (A function local the lambda writes is held by what it was assigned as well,
           // `@FR-F-Default-Held`: a call that leaves an argument out is told so.)
@@ -690,6 +694,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       for lc in caps {
         lv = el_vars::program_var(vars, lc.name);
         loc = outer_capture(e, lc.name);
+        lc.own = if lv >= 0 || loc == null { el_rebind::own_here(vars, lc.name) } else { loc!.own };
         lc.linked = if lv >= 0 { el_vars::tp(vars, lv) is TyRefVar } else { loc != null && loc!.linked };
         lc.present = !lc.linked && if lv >= 0 { vars.present.contains(lv) } else { loc != null && el_ex_proof::capture_present(e, vars, loc!) };
       }
@@ -718,7 +723,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           if (fa.typedef[0] ?? ir::TyVoid) == ir::TyUnknown { n: 0 } {
             own_fr = if own_ld >= 0 { el::lambda_frame(e, own_ld) } else { -1 };
             orig_nm = if own_ld >= 0 && fa.name.ends_with("__{own_ld}") { fa.name[0..size(fa.name) - size("__{own_ld}")] } else if own_fr >= 0 && fa.name.starts_with("f{own_fr}__") { fa.name[size("f{own_fr}__")..] } else { fa.name };
-            fcv = el_vars::var(vars, orig_nm);
+            fcv = el_rebind::var_by_own_name(vars, orig_nm);
             foc: el::Capture? = null;
             for sc in saved_caps {
               if sc.name == orig_nm {
@@ -811,7 +816,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           }
           if !written.contains(mc) && mcv >= 0 && !vars.vars[mcv].argument && mscalar && el_cell::cell_name(e, mct) != "" {
             written += [mc];
-            el_cell::box_in(e, e.context, mc);
+            el_cell::box_in(e, e.context, el_rebind::own_here(vars, mc));
           } else if !written.contains(mc) && mcv < 0 && outer_capture(e, mc) != null && mscalar && el_cell::cell_name(e, mct) != "" {
             // (A capture the enclosing lambda relays: the frame that holds it boxes it, and
             // this record shares the cell the enclosing record holds — P17-D11.  The enclosing
@@ -823,7 +828,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             }
             if rfr >= 0 {
               written += [mc];
-              el_cell::box_in(e, rfr, mc);
+              el_cell::box_in(e, rfr, el_rebind::capture_own(vars, outer_capture(e, mc)!));
             }
           }
         }
@@ -1108,11 +1113,12 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
   // (`box_captured_names_for_outer_scalars`: a capture its owner frame boxes already — a
   // closure before this one writes it, P17-G4 — shares that cell too, read or written.)
   for c in caps {
-    boxed_by_owner = el_vars::program_var(vars, c.name) >= 0 && e.context >= 0 && len([for sb in el::def(e, e.context).scalars_to_box if sb.name == c.name { 1 }]) > 0;
+    boxed_by_owner = el_vars::program_var(vars, c.name) >= 0 && e.context >= 0 && len([for sb in el::def(e, e.context).scalars_to_box if sb.name == el_rebind::own_here(vars, c.name) { 1 }]) > 0;
     cells += [if written.contains(c.name) || boxed_by_owner { el_cell::ensure_cell(e, c.tp, el::pos_at(e, end + 1)) } else { -1 }];
   }
   rd = el::add_made_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
   e.b.data.definitions[rd].returned = [ir::TyReference { n: rd, dep: [] }];
+  el_rebind::note_captured_own(e, vars, d, caps);
   for c in caps {
     ensure_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
     ft = if cells[c#index]! >= 0 { ir::TyReference { n: cells[c#index]!, dep: [el_types::MARKER] } } else { capture_storage(e, d, c.name, c.tp) };
@@ -1121,8 +1127,11 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
       raw_ft = el_vars::tp(vars, el_vars::program_var(vars, c.name));
       ft = match raw_ft { TyRefVar { inner: fri } => fri, _ => raw_ft };
     }
-    e.b.data.definitions[rd].attributes += [el::attribute(c.name, ft)];
-    note_shared_vector(e, rd, c.name, c.tp);
+    // `@FR-B-Scope`: the slot bears the variable's own name, so two variables of one spelling are
+    // two captures (loft#3017).
+    slot = el_rebind::own_slot(e, d, c.name);
+    e.b.data.definitions[rd].attributes += [el::attribute(slot, ft)];
+    note_shared_vector(e, rd, slot, c.tp);
     // (`synthesize_closure_record`, loft#1869: a captured function value keeps its closure
     // RECORD beside its number, a hidden shared pointer.)
     if el_types::base(c.tp) is TyFunction {
@@ -1141,7 +1150,7 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
       }
       held_rec = if held_d >= 0 { el::def(e, held_d).closure_record } else { -1 };
       frd = if held_rec >= 0 && held_rec != el::NONE { held_rec } else { fn_record_def(e, el::pos_at(e, end + 1)) };
-      ha = el::attribute("{c.name}__clos", ir::TyReference { n: frd, dep: [el_types::MARKER] });
+      ha = el::attribute("{slot}__clos", ir::TyReference { n: frd, dep: [el_types::MARKER] });
       ha.hidden = true;
       e.b.data.definitions[rd].attributes += [ha];
     }
@@ -1776,7 +1785,7 @@ fn forward_capture(e: el::El, vars: el_vars::Vars, c: text) -> boolean {
     return false;
   }
   for a in el::def(e, rd).attributes {
-    if a.name == c && (a.typedef[0] ?? ir::TyVoid) == ir::TyUnknown { n: 0 } {
+    if a.name == el_rebind::own_here(vars, c) && (a.typedef[0] ?? ir::TyVoid) == ir::TyUnknown { n: 0 } {
       return true;
     }
   }
@@ -1841,9 +1850,10 @@ pub fn add_field_exit_slots(e: el::El) {
 }
 
 // The attribute name of closure record `rd` that holds
-// lambda `lambda`'s capture `name` (`<name>__<lambda>` when aliased in the union closure record
+// lambda `lambda`'s capture `spelled`: the variable's own name (`<name>__<lambda>` when aliased in the union closure record
 // every lambda written into one fn field shares, loft#1874).
-pub fn capture_slot(e: el::El, lambda: integer, rd: integer, name: text) -> text {
+pub fn capture_slot(e: el::El, lambda: integer, rd: integer, spelled: text) -> text {
+  name = el_rebind::own_slot(e, lambda, spelled);
   if lambda >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "{name}__{lambda}") >= 0 {
     return "{name}__{lambda}";
   }
@@ -2361,50 +2371,6 @@ pub fn views_another_base(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::Ty
     }
   }
   true
-}
-
-// `Parser::rebind_names`: the spelling `old` is bound under …
-fn rebind_spelling(vars: el_vars::Vars, old: integer) -> text {
-  bound = el_vars::name_of(vars, old);
-  if bound.contains("#") { bound[0..bound.find("#") ?? len(bound)] } else { bound }
-}
-
-// … and the position-named variable a bind after its block ended takes at `at`.
-fn rebind_own(e: el::El, vars: el_vars::Vars, old: integer, tok: integer) -> text {
-  p = el::pos_at(e, tok);
-  col = if p.pos > 99999 { 99999 } else { p.pos };
-  "{rebind_spelling(vars, old)}#{p.line * 100000 + col}"
-}
-
-// `Parser::rebind_split_unforced` (`@FR-B-Scope`): a bind after `old`'s block ended, at the
-// KNOWN type `t`, that starts a new binding although no type refusal forces it — on the first
-// pass where the ended binding is still untyped, on the second wherever the first split (its
-// position-named variable exists), so the split is the statement's on both passes.
-pub fn rebind_split_unforced(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer) -> boolean {
-  if el_types::is_unknown(t) || vars.vars[old].argument || vars.annotated.contains(old) {
-    return false;
-  }
-  if e.first_pass {
-    return el_types::is_unknown(el_vars::tp(vars, old));
-  }
-  el_vars::var(vars, rebind_own(e, vars, old, tok), el_vars::var_kind(vars, old)) >= 0
-}
-
-// `Parser::rebind_after_block`: the new binding `name#<line * 100000 + column>` of the ended
-// `old`, named by the position after the token `tok` (the statement's end for a plain bind, the
-// `=` for a declared one: pass-stable, where a counter is not), typed
-// as its value, its spelling taken over until the enclosing block ends.
-pub fn rebind_after_block(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer) -> integer {
-  name = rebind_spelling(vars, old);
-  kind = el_vars::var_kind(vars, old);
-  nv = el_vars::add_variable(vars, rebind_own(e, vars, old, tok), el_types::unrewritten(t), kind);
-  el_vars::set_defined(vars, nv);
-  el_vars::set_name(vars, name, nv, kind);
-  if len(vars.rebind_frames) > 0 {
-    vars.rebind_frames[-1].names += [el_vars::VarName { name: name, nr: old }];
-  }
-  el_vars::record_binding(vars, nv);
-  nv
 }
 
 // Does the syntax at `n` assign to a place rooted at the name `name` (`p.a += x`)?
@@ -3005,8 +2971,8 @@ pub fn share_unchanged_value_captures(e: el::El, vars: el_vars::Vars, parent: in
   }
   pd = el::def(e, parent);
   for nm in names {
-    v = el_vars::program_var(vars, nm);
-    if v < 0 || vars.vars[v]!.argument || vars.promoted_shadows.contains(v) || capture_written(e, parent, nm) || len(el_types::deps(el_vars::tp(vars, v))) > 0 {
+    v = el_rebind::var_by_own_name(vars, nm);
+    if v < 0 || vars.vars[v]!.argument || vars.promoted_shadows.contains(v) || capture_written(e, parent, scope_fn::spelled(nm)) || len(el_types::deps(el_vars::tp(vars, v))) > 0 {
       continue;
     }
     unchanged = true;
@@ -3090,7 +3056,7 @@ pub fn box_nested_capture_attrs(e: el::El, vars: el_vars::Vars, parent: integer)
   nested = nested_lambdas(e, direct_lambdas(e, vars));
   boxed: vector<text> = [for sb in el::def(e, parent).scalars_to_box { sb.name }];
   for nm in boxed {
-    v = el_vars::program_var(vars, nm);
+    v = el_rebind::var_by_own_name(vars, nm);
     if v >= 0 && (el_vars::tp(vars, v) is TyRefVar) {
       continue;
     }
@@ -3108,7 +3074,7 @@ pub fn box_nested_capture_attrs(e: el::El, vars: el_vars::Vars, parent: integer)
       // (One that writes the name, itself or through a lambda nested in it, shares the cell.)
       cd = if el_cell::cell_of(e, nt) >= 0 || held_rec != "" { -1 } else { el::made_nr(e, el_cell::cell_name(e, nt)) };
       if cd >= 0 {
-        e.b.data.definitions[nr].attributes[na].typedef = [ir::TyReference { n: cd, dep: if el_ex_proof::writes_capture(e, nl, nm) { [el_types::MARKER] } else { [] } }];
+        e.b.data.definitions[nr].attributes[na].typedef = [ir::TyReference { n: cd, dep: if el_ex_proof::writes_capture(e, nl, scope_fn::spelled(nm)) { [el_types::MARKER] } else { [] } }];
       }
     }
   }

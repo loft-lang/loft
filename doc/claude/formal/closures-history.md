@@ -1293,6 +1293,14 @@ never carried it.
   vector out, or is refused where it reads the vector too.  An exit that builds no closure over
   `x = made(n).items`, a literal or a field of a call's answer, releases it: in a loop or not, the frame
   had left that store to a record no path had made.  Guards `L-CapOwn/3125-*`, `L-CapOwn/3125b-*`.
+* **D-clo-54, narrowed** *(2026-12-29; loft#3364, loft#3365, loft#3371)* — `(L-CapOwn)`: two closures of a
+  loop pass over one value, one of them kept past the pass, had one owner between them, so the kept one
+  read a released value or the value of a later pass.  The kept one owns a copy now
+  (`src/scopes/loop_captures.rs`), and is refused where the value is written and a later pass does not
+  take its place.  A closure in a struct that a loop builds again, over a value from before the loop
+  beside one of the pass, released both at each pass: which captures a staying struct borrows is asked
+  capture by capture (`capture_adoption::borrowed_beside_its_own`).  Guards `L-CapOwn/3365-*`,
+  `L-CapOwn/3371-*`, `L-CapOwn/3371b-*`.
 * **D-clo-54, narrowed** *(2026-12-25; loft#2961)* — `(L-CapOwn)`: the frame's name for a store a
   loop pass makes lived on after a closure took the store, so the next pass filled or freed what a
   kept closure read.  Closed: a struct holding a closure given a second name, its closure written

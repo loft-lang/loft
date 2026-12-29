@@ -360,7 +360,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
     was = e.context;
     e.context = d;
     e.machine_types = e.default;
-    t = el_types::parse_type(e, tp!);
+    t = el_types::alias_target(e, tp!);
     e.machine_types = false;
     e.context = was;
     if t != null && (e.first_pass || !el_types::is_unknown(t!)) {
@@ -989,6 +989,27 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
   }
 }
 
+fn iface_default_ret_type(e: el::El, ret: integer?, ret_amp: boolean) -> ir::TypeT? {
+  if ret == null {
+    return ir::TyVoid;
+  }
+  rt_parsed = el_types::parse_type(e, ret!);
+  if rt_parsed == null {
+    return null;
+  }
+  if ret_amp {
+    rb0 = el_types::base(rt_parsed!);
+    if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
+      return ir::TyRefVar { inner: rt_parsed! };
+    }
+    return rt_parsed!;
+  }
+  if !el_definitions::mentions_type_var(e, rt_parsed!) {
+    return el_definitions::boxed_tuple_return(e, rt_parsed!);
+  }
+  rt_parsed!
+}
+
 // `@FR-G-Default` — elaborate a default `{ … }` body on `fn <method>` inside `interface <iface_name>`
 // into the synthesised `DT_GENERIC` template `n___iface_dflt_<LEN><iface_name>_<arity>_<method>`.
 #long "inherited"
@@ -1014,48 +1035,32 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
           e.context = saved_ctx;
           return;
         }
-        t = el_types::variant_or_type(e, tp!);
-        if t == null || (amp && t! is TyTuple) {
+        pt_raw = el_types::variant_or_type(e, tp!);
+        if pt_raw == null || (amp && pt_raw! is TyTuple) {
           e.type_vars = saved_tvs;
           e.context = saved_ctx;
           return;
         }
-        if amp {
-          t = ir::TyRefVar { inner: t! };
-        }
+        pt_val: ir::TypeT = if amp { ir::TyRefVar { inner: pt_raw! } } else { pt_raw! };
         dv = ir::NdNull;
         if init != null {
-          dval = el_def_fields::param_default(e, init!, t!);
+          dval = el_def_fields::param_default(e, init!, pt_val);
           if dval != null {
             dv = dval!;
           }
         }
-        arguments += [el_definitions::Argument { name: an, typedef: t!, constant: fixed, dflt: dv }];
+        arguments += [el_definitions::Argument { name: an, typedef: pt_val, constant: fixed, dflt: dv }];
       },
       _ => {}
     }
   }
-  rt: ir::TypeT = ir::TyVoid;
-  if ret != null {
-    t = el_types::parse_type(e, ret!);
-    if t == null {
-      e.type_vars = saved_tvs;
-      e.context = saved_ctx;
-      return;
-    }
-    if ret_amp {
-      rb0 = el_types::base(t!);
-      if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
-        rt = ir::TyRefVar { inner: t! };
-      } else {
-        rt = t!;
-      }
-    } else if !el_definitions::mentions_type_var(e, t!) {
-      rt = el_definitions::boxed_tuple_return(e, t!);
-    } else {
-      rt = t!;
-    }
+  rt_opt = iface_default_ret_type(e, ret, ret_amp);
+  if rt_opt == null {
+    e.type_vars = saved_tvs;
+    e.context = saved_ctx;
+    return;
   }
+  rt: ir::TypeT = rt_opt!;
   key = el_ex_substitute::iface_default_fn_name(iface_name, len(arguments), method);
   tmpl_nr = -1;
   if e.first_pass {

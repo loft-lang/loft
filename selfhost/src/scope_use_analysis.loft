@@ -158,10 +158,13 @@ fn is_hook_release(o: Ops, v: ir::Node) -> boolean {
 
 // `other` is `ctx == Ctx::Other`.
 #long "inherited"
-fn visit(o: Ops, u: Uses, node: ir::Node, other: boolean) {
+fn visit(o: Ops, u: Uses, n: ir::Node, other: boolean) {
+  match n {
+    NdSpan { inner } => { visit(o, u, inner, other); return; },
+    _ => {}
+  }
   pos = u.pos;
   u.pos += 1;
-  n = scope_fn::unspan(node);
   match n {
     NdVar { n: v } => {
       grow(u, v);
@@ -289,8 +292,23 @@ fn visit(o: Ops, u: Uses, node: ir::Node, other: boolean) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    visit(o, u, c, true);
+  match n {
+    NdSpan { inner: sub } => { visit(o, u, sub, true); },
+    NdCall { args: kids } => for kid in kids { visit(o, u, kid, true); },
+    NdCallRef { args: kids } => for kid in kids { visit(o, u, kid, true); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { visit(o, u, kid, true); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { visit(o, u, kid, true); },
+    NdInsert { items: kids } => for kid in kids { visit(o, u, kid, true); },
+    NdTuple { items: kids } => for kid in kids { visit(o, u, kid, true); },
+    NdParallel { arms: kids } => for kid in kids { visit(o, u, kid, true); },
+    NdSet { inner: sub } => { visit(o, u, sub, true); },
+    NdReturn { inner: sub } => { visit(o, u, sub, true); },
+    NdDrop { inner: sub } => { visit(o, u, sub, true); },
+    NdYield { inner: sub } => { visit(o, u, sub, true); },
+    NdTuplePut { inner: sub } => { visit(o, u, sub, true); },
+    NdIf { cond: when, t: yes, f: no } => { visit(o, u, when, true); visit(o, u, yes, true); visit(o, u, no, true); },
+    NdIter { create: made, next: walked, init: start } => { visit(o, u, made, true); visit(o, u, walked, true); visit(o, u, start, true); },
+    _ => {}
   }
 }
 

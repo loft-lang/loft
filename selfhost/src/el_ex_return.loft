@@ -971,7 +971,10 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if result is TyVoid && v.tp is TyVoid && (e.first_pass || vars.exit_value == x) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
-    if result is TyVoid && !(e.first_pass && el_types::is_unknown(v.tp)) {
+    if (result is TyVoid || vars.inferring_short_lambda) && !(e.first_pass && el_types::is_unknown(v.tp)) {
+      if e.first_pass && vars.inferring_short_lambda && len(vars.invalid_short_return_tp) == 0 && !el_types::is_unknown(v.tp) && !(v.tp is TyVoid) && !(v.tp is TyNever) {
+        vars.invalid_short_return_tp += [v.tp];
+      }
       el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, x!), "Expect no expression after return");
       return ex(ir::NdReturn { inner: ir::NdNull }, ir::TyNever);
     }

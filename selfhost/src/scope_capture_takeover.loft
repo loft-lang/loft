@@ -223,6 +223,11 @@ fn store_owner(f: ir::Function, v: integer) -> integer {
 // (`LOFT_NO_ANSWER_PER_EXIT=1` reads the note alone).
 // A factory placed from its header (@PLN249) answers as its body did.
 pub fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
+  answer_records(b, fn_nr, env_variable("LOFT_NO_ANSWER_PER_EXIT") == null)
+}
+
+// `frame_records`, off the note alone unless `every_exit`.
+fn answer_records(b: ir::Bundle, fn_nr: integer, every_exit: boolean) -> vector<integer> {
   fact = own::placed_fact(b, fn_nr, "frame_records");
   if fact != null {
     return [for t in fact!.split(' ') if t.starts_with("#") { t[1..t.size()] as integer ?? continue }];
@@ -249,7 +254,7 @@ pub fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
       out += [record];
     }
   }
-  if env_variable("LOFT_NO_ANSWER_PER_EXIT") == null {
+  if every_exit {
     for r in scope_closure_copy::answered_records(b, fn_nr) {
       if !scope_fn::has(out, r) {
         out += [r];
@@ -261,7 +266,7 @@ pub fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
 
 // The parameters of `fn_nr` that its answered closure captures with an owner slot: what a call's
 // answer holds of its arguments, for the store records.  One it owns (a moved variant's) is no longer
-// its caller's: the answer owns that.
+// its caller's: the answer owns that.  Every exit is read whatever the compiler read.
 pub fn captured_params(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
   out: vector<integer> = [];
   if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
@@ -269,7 +274,7 @@ pub fn captured_params(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
   }
   def = b.data.definitions[fn_nr]!;
   moved = binds::moved_params(def);
-  for record in frame_records(b, fn_nr) {
+  for record in answer_records(b, fn_nr, true) {
     rdef = b.data.definitions[record]!;
     for a in def.attributes {
       p = a#index;

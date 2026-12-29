@@ -15,9 +15,11 @@ use syntax::*;
 use el;
 use el_ir;
 use el_vars;
+use el_rebind;
 use el_types;
 use el_convert;
 use el_ex_assign;
+use el_ex_closure;
 use el_ex_object;
 use el_ex_place;
 use el_ex_vector;
@@ -178,7 +180,7 @@ pub fn box_in(e: el::El, owner: integer, name: text) {
 pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
   seeds: vector<ir::Node> = [];
   for n in el::def(e, e.context).scalars_to_box {
-    v = el_vars::var(vars, n.name);
+    v = el_rebind::var_by_own_name(vars, n.name);
     if v < 0 || cell_of(e, el_vars::tp(vars, v)) >= 0 {
       continue;
     }
@@ -307,10 +309,7 @@ fn target_cell(e: el::El, vars: el_vars::Vars, target: integer) -> Place? {
       if e.closure_var < 0 || e.closure_rec < 0 {
         return if e.first_pass { Place { place: ir::NdNull, cd: -2, v: -1 } } else { null };
       }
-      // (`el_ex_closure::capture_slot`: the lambda's own alias, then its frame's own slot of a
-      // union record, `f<frame>__<name>` — `@FR-L-CapOwn`, loft#2886.)
-      cfr = if e.context >= 0 { el::lambda_frame(e, e.context) } else { -1 };
-      cslot = if e.context >= 0 && attr_nr(el::def(e, e.closure_rec), "{name}__{e.context}") >= 0 { "{name}__{e.context}" } else if cfr >= 0 && attr_nr(el::def(e, e.closure_rec), "f{cfr}__{name}") >= 0 { "f{cfr}__{name}" } else { name };
+      cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, name);
       a = attr_nr(el::def(e, e.closure_rec), cslot);
       if a < 0 {
         return null;

@@ -782,10 +782,12 @@ fn callable_from_outside(e: el::El, d_nr: integer) -> boolean {
   def.pub_visible
 }
 
+// `number`: `node` stands in a slot of type `integer` (`is_number_slot`).
 fn scan_caller_shared_pairs(
   e: el::El,
   caller: integer,
   node: ir::Node,
+  number: boolean,
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>,
   memo: PairsMemo,
@@ -794,7 +796,7 @@ fn scan_caller_shared_pairs(
   shared: &hash<SharedKeyEntry[key]>,
   needs: &vector<SharedEdge>
 ) {
-  match node { NdSpan { inner } => { scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, var_sref, called_defs, shared, needs); return; }, _ => {} }
+  match node { NdSpan { inner } => { scan_caller_shared_pairs(e, caller, inner, number, links, aliases, memo, var_sref, called_defs, shared, needs); return; }, _ => {} }
   match node {
     NdFnRef { def_nr: d } => {
       if is_user_fn_def(e, d) {
@@ -805,7 +807,7 @@ fn scan_caller_shared_pairs(
       }
     },
     NdInt { n: d } => {
-      if is_user_fn_def(e, d) {
+      if !number && is_user_fn_def(e, d) {
         ensure_pairs_memo(e, memo, d);
         for idx in memo.start[d]!..memo.end_at[d]! {
           shared_add(shared, shared_key(d, memo.pi[idx]!, memo.pj[idx]!));
@@ -838,36 +840,27 @@ fn scan_caller_shared_pairs(
         }
       }
       for ch in args {
-        if !number_argument(e, node, ch#index) {
-          scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, var_sref, called_defs, shared, needs);
-        }
+        at_number = ch#index < len(el::def(e, d).attributes) && is_number_slot(el::def(e, d).attributes[ch#index]!.typedef);
+        scan_caller_shared_pairs(e, caller, ch, at_number, links, aliases, memo, var_sref, called_defs, shared, needs);
       }
     },
-    NdSet { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, var_sref, called_defs, shared, needs), NdReturn { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, var_sref, called_defs, shared, needs),
-    NdDrop { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, var_sref, called_defs, shared, needs), NdYield { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, var_sref, called_defs, shared, needs), NdTuplePut { inner } => scan_caller_shared_pairs(e, caller, inner, links, aliases, memo, var_sref, called_defs, shared, needs),
-    NdIf { cond, t, f: fb } => { scan_caller_shared_pairs(e, caller, cond, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, t, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, fb, links, aliases, memo, var_sref, called_defs, shared, needs); },
-    NdIter { create, next, init } => { scan_caller_shared_pairs(e, caller, create, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, next, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, init, links, aliases, memo, var_sref, called_defs, shared, needs); },
-    NdCallRef { args } => { for ch in args { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, var_sref, called_defs, shared, needs); } },
-    NdInsert { items } => { for ch in items { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, var_sref, called_defs, shared, needs); } }, NdTuple { items } => { for ch in items { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, var_sref, called_defs, shared, needs); } }, NdParallel { arms } => { for ch in arms { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, var_sref, called_defs, shared, needs); } },
-    NdBlock { block } => { for ch in block[0]!.operators { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, var_sref, called_defs, shared, needs); } }, NdLoop { block } => { for ch in block[0]!.operators { scan_caller_shared_pairs(e, caller, ch, links, aliases, memo, var_sref, called_defs, shared, needs); } },
+    NdSet { var: sv, inner } => scan_caller_shared_pairs(e, caller, inner, is_number_slot(el::def(e, caller).variables.variables[sv]!.type_def), links, aliases, memo, var_sref, called_defs, shared, needs), NdReturn { inner } => scan_caller_shared_pairs(e, caller, inner, is_number_slot(el::def(e, caller).returned), links, aliases, memo, var_sref, called_defs, shared, needs),
+    NdDrop { inner } => scan_caller_shared_pairs(e, caller, inner, false, links, aliases, memo, var_sref, called_defs, shared, needs), NdYield { inner } => scan_caller_shared_pairs(e, caller, inner, false, links, aliases, memo, var_sref, called_defs, shared, needs), NdTuplePut { inner } => scan_caller_shared_pairs(e, caller, inner, false, links, aliases, memo, var_sref, called_defs, shared, needs),
+    NdIf { cond, t, f: fb } => { scan_caller_shared_pairs(e, caller, cond, false, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, t, number, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, fb, number, links, aliases, memo, var_sref, called_defs, shared, needs); },
+    NdIter { create, next, init } => { scan_caller_shared_pairs(e, caller, create, false, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, next, false, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, init, false, links, aliases, memo, var_sref, called_defs, shared, needs); },
+    NdCallRef { args } => { for ch in args { scan_caller_shared_pairs(e, caller, ch, false, links, aliases, memo, var_sref, called_defs, shared, needs); } },
+    NdInsert { items } => { for ch in items { scan_caller_shared_pairs(e, caller, ch, false, links, aliases, memo, var_sref, called_defs, shared, needs); } }, NdTuple { items } => { for ch in items { scan_caller_shared_pairs(e, caller, ch, false, links, aliases, memo, var_sref, called_defs, shared, needs); } }, NdParallel { arms } => { for ch in arms { scan_caller_shared_pairs(e, caller, ch, false, links, aliases, memo, var_sref, called_defs, shared, needs); } },
+    NdBlock { block } => { answers = number || is_number_slot(block[0]!.result); for ch in block[0]!.operators { scan_caller_shared_pairs(e, caller, ch, answers && ch#index == len(block[0]!.operators) - 1, links, aliases, memo, var_sref, called_defs, shared, needs); } }, NdLoop { block } => { for ch in block[0]!.operators { scan_caller_shared_pairs(e, caller, ch, false, links, aliases, memo, var_sref, called_defs, shared, needs); } },
     _ => {}
   }
 }
 
-// An integer argument of an `integer` parameter is a number, never a function: a function
-// value's parameter has a function type.  `x!` hands its line to `n_panic`, and a line that
-// equals a function's number would otherwise mark that function taken as a value
+// An integer in a slot of type `integer` is a number, never a function: a function value's slot
+// has a function type.  `x!` hands its line to `n_panic` and `cap = 4096` binds a size, and one
+// that equals a function's number would otherwise mark that function taken as a value
 // (`@FR-R-WalkPlain`, `param_pairs_shared_at_calls`).
-fn number_argument(e: el::El, u: ir::Node, k: integer) -> boolean {
-  match u {
-    NdCall { def_nr: d, args } => {
-      if d < 0 || d >= len(e.b.data.definitions) || k >= len(el::def(e, d).attributes) {
-        return false;
-      }
-      (el_ir::unspan(args[k]!) is NdInt) && (el_types::base(el_types::peel_link(e.b.data.definitions[d]!.attributes[k]!.typedef[0] ?? ir::TyVoid)) is TyInteger)
-    },
-    _ => false,
-  }
+fn is_number_slot(tp: vector<ir::TypeT>) -> boolean {
+  el_types::base(tp[0] ?? ir::TyVoid) is TyInteger
 }
 
 fn param_pairs_shared_at_calls(e: el::El) -> hash<SharedKeyEntry[key]> {
@@ -900,7 +893,7 @@ fn param_pairs_shared_at_calls(e: el::El) -> hash<SharedKeyEntry[key]> {
     var_sref: vector<integer> = [for _ in 0..len(caller_def.variables.variables) { -1 }];
     links = el_walk_places::collect_local_links(e, caller_def.variables, code);
     aliases = el_walk_places::collect_local_source_aliases(e, caller_def.variables, code);
-    scan_caller_shared_pairs(e, caller, code, links, aliases, memo, var_sref, called_defs, shared, needs);
+    scan_caller_shared_pairs(e, caller, code, is_number_slot(caller_def.returned), links, aliases, memo, var_sref, called_defs, shared, needs);
   }
   for d_nr in 0..nd {
     if is_user_fn_def(e, d_nr) && !called_defs.contains(d_nr) {

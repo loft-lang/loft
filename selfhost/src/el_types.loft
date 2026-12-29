@@ -573,7 +573,7 @@ pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
     TyCharacter => "character",
     // (A type variable's placeholder is registered as `__typevar_<name>`: its vector definitions
     // are the ones the library — or the first template over it — made under that name.)
-    TyReference { n } => if el::def(e, n).def_type == el::DT_STRUCT { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" },
+    TyReference { n } => if el::def(e, n).def_type == el::DT_STRUCT { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else if el::def(e, n).def_type == el::DT_ENUM_VALUE && len(el::def(e, n).attributes) > 0 { el::def(e, n).name } else { "" },
     // (A tagged `__nullable<S>` — a `vector<S?>` element — is named as the enum it is.)
     TyEnum { n } => el::def(e, n).name,
     // A nullable struct enum is named as its enum with the `?` (`Type::name`): its elements are
@@ -866,6 +866,12 @@ pub fn variant_or_type(e: el::El, n: integer) -> ir::TypeT? {
   parse_type(e, n)
 }
 
+// What a `type` declaration names: an alias of a variant is one, and is judged where it is used.
+pub fn alias_target(e: el::El, n: integer) -> ir::TypeT? {
+  e.type_place = "alias";
+  parse_type(e, n)
+}
+
 // The element of the keyed collection `kind`.
 fn keyed_element(e: el::El, n: integer, kind: text) -> ir::TypeT? {
   e.type_place = kind;
@@ -876,17 +882,22 @@ fn keyed_element(e: el::El, n: integer, kind: text) -> ir::TypeT? {
 // `Parser::whole_enum` (`@FR-C-Var`) — a variable, a field, an answer and an element are of the enum: a
 // variant written there is noted for `refuse_variant_mentions` and read on as its enum.  (The element of a
 // keyed collection stays the variant, whose fields its key names.)
-fn whole_enum(e: el::El, n: integer, t: ir::TypeT, keyed: text) -> ir::TypeT {
+fn whole_enum(e: el::El, n: integer, t: ir::TypeT, place: text) -> ir::TypeT {
+  alias = place == "alias";
+  keyed = if alias { "" } else { place };
   name = match e.p.nodes[n] { STy { name: tn } => tn, _ => "" };
   if name == "" || name == "reference" {
     return t;
   }
   d = match base(t) { TyReference { n: rn } => rn, TyUnknown { n: un } => un, _ => -1 };
-  if d <= 0 || !(el::def(e, d).def_type == el::DT_ENUM_VALUE || el::def(e, d).def_type == el::DT_UNKNOWN) {
+  if d <= 0 || !(el::def(e, d).def_type == el::DT_ENUM_VALUE || el::def(e, d).def_type == el::DT_UNKNOWN || el::def(e, d).def_type == el::DT_TYPE) {
     return t;
   }
   if e.first_pass {
-    e.variant_mentions += [el::VariantMention { d: d, at: el::start_pos_at(e, e.p.nodes[n]!.at), keyed: keyed }];
+    e.variant_mentions += [el::VariantMention { d: d, at: el::start_pos_at(e, e.p.nodes[n]!.at), keyed: keyed, alias: alias }];
+  }
+  if alias {
+    return t;
   }
   en = variant_parent(e, t);
   if en < 0 || keyed != "" {
@@ -928,6 +939,23 @@ fn plain_enum(e: el::El, en: integer) -> boolean {
   match e.b.data.definitions[en]!.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false }
 }
 
+// `Parser::behind_alias`: what definition `d` names — itself, or what the alias `d` stands for.  An alias
+// used above its declaration was noted as the alias.
+fn behind_alias(e: el::El, d: integer) -> integer {
+  at = d;
+  for _ in 0..len(e.b.data.definitions) {
+    if el::def(e, at).def_type != el::DT_TYPE {
+      break;
+    }
+    next = match base(el::def(e, at).returned[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
+    if next < 0 || next == at {
+      break;
+    }
+    at = next;
+  }
+  at
+}
+
 // `Parser::refuse_variant_mentions`: every enum is known once the first pass has read the program.
 pub fn refuse_variant_mentions(e: el::El) {
   items = e.variant_mentions;
@@ -937,8 +965,8 @@ pub fn refuse_variant_mentions(e: el::El) {
     for o in items[0..m#index] {
       if o.at.file == m.at.file && o.at.line == m.at.line && o.at.pos == m.at.pos { seen = true; }
     }
-    v = el::def(e, m.d);
-    if seen || v.def_type != el::DT_ENUM_VALUE || v.parent < 0 {
+    v = el::def(e, behind_alias(e, m.d));
+    if seen || v.def_type != el::DT_ENUM_VALUE || v.parent < 0 || (m.alias && !plain_enum(e, v.parent)) {
       continue;
     }
     en = el::def(e, v.parent).name;
@@ -1720,7 +1748,7 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     if m == "" {
       // (A type variable's placeholder is spelled as its row is registered, `__typevar_<name>`,
       // as `elem_name` spells a bare one: `vector<(__typevar_T#4, __typevar_U#1)>`.)
-      m = match t { TyReference { n } => if n >= 0 && el::def(e, n).def_type == el::DT_STRUCT && !starts_with(el::def(e, n).name, "__") { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" }, _ => "" };
+      m = match t { TyReference { n } => if n >= 0 && (el::def(e, n).def_type == el::DT_STRUCT || (el::def(e, n).def_type == el::DT_ENUM_VALUE && len(el::def(e, n).attributes) > 0)) && !starts_with(el::def(e, n).name, "__") { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" }, _ => "" };
     }
     // A narrow integer member is spelled by its range (`integer(0, 255)`), a sized integer (`i32`) as `integer`.
     if m == "" {
@@ -1912,6 +1940,17 @@ pub fn names_type_var(e: el::El, t: ir::TypeT) -> boolean {
 pub fn any_names_type_var(e: el::El, ts: vector<ir::TypeT>) -> boolean {
   for t in ts {
     if names_type_var(e, t) {
+      return true;
+    }
+  }
+  false
+}
+
+// `names_type_var` in a field of struct `d`, which is being read: before its first field is known
+// `d` has none, as a type variable has none.
+pub fn field_names_type_var(e: el::El, d: integer, t: ir::TypeT) -> boolean {
+  for r in named_defs(e, t) {
+    if r != d && (is_type_var_placeholder(e, r) || is_open_instance(e, r)) {
       return true;
     }
   }

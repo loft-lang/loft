@@ -326,9 +326,24 @@ pub fn identity_compare(e: el::El, vars: el_vars::Vars, op_at: integer, op: text
 // where it is absent the jump runs — then answered, as a `!` answers it with a panic in the
 // jump's place (`handle_present`).  The jump is the statement it is anywhere else, so a
 // `return`'s value is delivered as every return's is (loft#2551).
-pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
+pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
+  x = x_in;
+  match el_types::base(x.tp) {
+    TyTuple { elems } => {
+      ubp = el_ex_null::unbox_tuple_element(e, vars, x.code, elems);
+      if ubp != null {
+        x = ubp!;
+      }
+      at_record = el_ex_null::discharged_at_record_jump(e, vars, x, j.code);
+      if at_record != null {
+        return at_record!;
+      }
+    },
+    _ => {}
+  }
   b = el_types::base(x.tp);
-  record = struct_ref(e, b) >= 0 && !starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<");
+  record = struct_ref(e, b) >= 0;
+  boxed = if record && starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<") { struct_ref(e, b) } else { -1 };
   vec = b is TyVector || keyed_kind(b);
   // A text is tested by its own truth (`OpConvBoolFromText`), held as read.
   txt = b is TyText;
@@ -340,7 +355,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if !record && !vec && !txt && !senum && !el_convert::plain_scalar(b) {
+  if !record && !vec && !txt && !senum && !el_convert::plain_scalar(b) && !(b is TyTuple) && !(b is TyFunction) && !el_convert::plain_enum(b) {
     el::refuse(e, "a `??` that returns, breaks or continues, over this type: {display_type_name(e, b)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -351,7 +366,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
     }
     return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b, held1));
   }
-  code = if record || senum || vec { nullable_getter(e, x.code) } else if txt { x.code } else { nullable_arith(e, x.code, true) };
+  code = if record || senum || vec { nullable_getter(e, x.code) } else if txt || b is TyTuple { x.code } else { nullable_arith(e, x.code, true) };
   held = -1;
   subject = code;
   match code {
@@ -365,6 +380,9 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   if senum {
     absent = el_ex_null::enum_null_test(e, vars, subject, b);
     check = if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
+  }
+  if boxed >= 0 {
+    check = match subject { NdVar { n: btv } => el_ex_operator::record_tuple_not_null(e, vars, btv, boxed), _ => null };
   }
   if check == null {
     el::refuse(e, "a `??` that returns, breaks or continues, over this type: {display_type_name(e, b)}");

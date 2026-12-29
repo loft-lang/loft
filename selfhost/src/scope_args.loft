@@ -1599,14 +1599,30 @@ fn lift_tuple_call_members(s: scope_scan::Scopes, b: ir::Bundle, members: vector
 
 // `Value::any_node` asking for a call or a fn-ref call.
 fn any_call(n: ir::Node) -> boolean {
-  u = scope_fn::unspan(n);
-  if u is NdCall || u is NdCallRef {
+  match n {
+    NdSpan { inner } => { return any_call(inner); },
+    _ => {}
+  }
+  if n is NdCall || n is NdCallRef {
     return true;
   }
-  for c in scope_fn::children(u) {
-    if any_call(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if any_call(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if any_call(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if any_call(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if any_call(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if any_call(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if any_call(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if any_call(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if any_call(kid) { return true; } },
+    NdSet { inner: sub } => { if any_call(sub) { return true; } },
+    NdReturn { inner: sub } => { if any_call(sub) { return true; } },
+    NdDrop { inner: sub } => { if any_call(sub) { return true; } },
+    NdYield { inner: sub } => { if any_call(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if any_call(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if any_call(when) { return true; } if any_call(yes) { return true; } if any_call(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if any_call(made) { return true; } if any_call(walked) { return true; } if any_call(start) { return true; } },
+    _ => {}
   }
   false
 }
