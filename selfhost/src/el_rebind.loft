@@ -160,6 +160,37 @@ pub fn ended_binding(vars: el_vars::Vars, name: text) -> integer {
   if el_vars::was_loop_var(vars, known) || !(now >= 0 && was >= 0 && now != was) { known } else { -1 }
 }
 
+// The ended binding a plain bind of `name`, whose variable is `known`, may start one of its own
+// after, or -1.  (Asked by the SOURCE spelling: a binding split once is `o#b3`.)
+pub fn ended_bind_of(vars: el_vars::Vars, name: text, known: integer) -> integer {
+  if ended_in_another_loop(vars, name, known) {
+    return known;
+  }
+  if known < 0 || !el_vars::binding_ended(vars, known) || rebind_spelling(vars, known) != name {
+    return -1;
+  }
+  now = el_vars::current_loop(vars);
+  was = el_vars::binding_loop(vars, known);
+  if el_vars::was_loop_var(vars, known) || !(now >= 0 && was >= 0 && now != was) { known } else { -1 }
+}
+
+// Is `known`, which `name` names here, a body local ANOTHER loop bound, whose block has ended?  Then
+// a bind of it in this loop is the per-loop split's (loft#1145), noted for `split_ended_bind`.
+pub fn ended_in_another_loop(vars: el_vars::Vars, name: text, known: integer) -> boolean {
+  vars.loop_split_old = -1;
+  if known < 0 || el_vars::written_name_of(vars, known) != name || !el_vars::binding_ended(vars, known) || el_vars::was_loop_var(vars, known) {
+    return false;
+  }
+  now = el_vars::current_loop(vars);
+  was = el_vars::binding_loop(vars, known);
+  if now < 0 || was < 0 || now == was || el_vars::current_loop_ord(vars) < 0 {
+    return false;
+  }
+  vars.loop_split_old = known;
+  vars.loop_split_was = el_vars::first_binding_loop(vars, known);
+  true
+}
+
 // Did a closure capture binding `v`, or did `v` hold one?  Asked on the first pass; the second finds
 // the split at its statement (`repoint_split_bind`).
 fn took_part_in_a_closure(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {

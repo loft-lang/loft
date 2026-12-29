@@ -1398,7 +1398,7 @@ pub fn drop_use(v: Vars, nr: integer) {
     v.vars[nr].uses -= 1;
   }
   // (`towards_set`: the `=` target's own mention, taken back by its route — loft#1816.)
-  if v.assign_discounted != "" && v.vars[nr].name == v.assign_discounted {
+  if v.assign_discounted != "" && (nr == v.assign_counted_var || v.vars[nr].name == v.assign_discounted) {
     v.assign_taken = true;
   }
 }

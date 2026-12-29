@@ -4266,7 +4266,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     el::refuse(e, "a `&` or `const` declaration, or one without a value");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  ended = el_rebind::ended_binding(vars, name);
+  ended = el_rebind::ended_bind_of(vars, name, el_vars::var(vars, name));
   // (A declared bind's variable has its type before its value is built.)
   el_ex_assign::receiver_literal(e, vars, rhs!, typed: true);
   v = el_ex_object::binding_var(e, vars, name);
