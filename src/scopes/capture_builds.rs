@@ -2495,9 +2495,13 @@ pub(super) fn free_unless_leaver_holds(
 /// its own ([`capture_slot`]), so a slot of another frame names no local here.
 pub(crate) fn capture_name(data: &Data, function: &Function, record: u32, a: usize) -> String {
     let name = frame_local_name(data, function, record, a);
-    match name.strip_suffix("__clos") {
+    let name = match name.strip_suffix("__clos") {
         Some(base) if capture_slot(data, function, record, base) != usize::MAX => base.to_string(),
         _ => name,
+    };
+    match function.captured_own.get(&(record, name.clone())) {
+        Some(own) => own.clone(),
+        None => name,
     }
 }
 
@@ -2514,7 +2518,7 @@ pub(super) fn captured_local(
     a: usize,
 ) -> u16 {
     let name = capture_name(data, function, record, a);
-    let named = |n: &str| function.var(crate::variables::VarName::written(n));
+    let named = |n: &str| function.var_by_own_name(n);
     if !crate::keys::capture_by_build() {
         return named(&name);
     }
@@ -2549,6 +2553,12 @@ pub(crate) fn local_slot(
     c: u16,
     suffix: &str,
 ) -> usize {
+    let spelled = function.written_name(c);
+    if let Some(own) = function.captured_own.get(&(record, spelled.to_string()))
+        && !goes_by(function, c, own)
+    {
+        return usize::MAX;
+    }
     let of = |name: &str| capture_slot(data, function, record, &format!("{name}{suffix}"));
     match of(function.name(c)) {
         usize::MAX => of(function.written_name(c)),
@@ -2569,9 +2579,11 @@ pub(super) fn took_a_namesake(function: &Function, builds: &CaptureBuilds, w: u1
 }
 
 /// Is `name`, a capture's, the name of local `c`: its own, or the one the program wrote where a
-/// second bind of the name was given a local of its own (`q#1`)?
+/// second bind of the name was given a local of its own (`q#1`) and no closure tells them apart
+/// (`Function::captured_own`)?
 pub(super) fn goes_by(function: &Function, c: u16, name: &str) -> bool {
-    function.name(c) == name || function.written_name(c) == name
+    function.name(c) == name
+        || function.written_name(c) == name && !function.captured_own.values().any(|own| own == name)
 }
 
 /// [`captured_local`] for a caller that knows the record's type alone.

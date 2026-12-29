@@ -4301,6 +4301,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     continue;
                 }
                 let name = self.data.attr_name(rec, a);
+                let own = self.captured_own.get(&(lam, name.clone()));
+                let own = own.unwrap_or(&name).clone();
+                self.vars.captured_own.insert((rec, name.clone()), own);
                 // A captured FN-REF parameter gets one too (@C180): the capture keeps
                 // the function in `<p>` and its closure record in `<p>__clos`; the owner slot
                 // holds that record where the caller hands it over, released by the cascade's

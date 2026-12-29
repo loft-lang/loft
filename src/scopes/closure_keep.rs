@@ -2503,7 +2503,7 @@ fn captured_local(
                 && super::capture_builds::goes_by(function, c, &name)
         })
         .map_or_else(
-            || function.var(crate::variables::VarName::written(&name)),
+            || function.var_by_own_name(&name),
             |&(_, c)| c,
         )
 }
