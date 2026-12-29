@@ -12,6 +12,7 @@ port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_head_cells.loft
 port	selfhost/src/el_loop_walk.loft
+port	selfhost/src/el_loop_rounds.loft
 port	selfhost/src/scope_buffers.loft
 port	selfhost/src/scope_capture_adoption.loft
 port	selfhost/src/scope_use_analysis.loft
@@ -27,10 +28,8 @@ port	selfhost/src/lil_auto_install.loft
 port	selfhost/src/el_ex_record_answers.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
-registered	@FR-F-Bound	the port reads, type-checks and builds the #bound check in el_ex_assign (loop_marker, bound_check)	selfhost/src/el_ex_assign.loft
 registered	@C202	the port has no shipped tier, so a marker is always checked
 registered	@FR-E-Assert	the port fails a marker's check with the same `n_assert` call	selfhost/src/el_ex_assign.loft
-registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
 registered	loft#1040	A deferred `par` is kept and expanded in the port's par module (`expand_deferred_par`), which carries the issue.	selfhost/src/el_par.loft
 registered	loft#1382	The port's arm join reports a mismatch only where the `if` is a value, beside the issue.	selfhost/src/el_ex_if.loft
 registered	@PLN219	A field link handed to a callee declared later keeps its field in the port's call by name (`call_expression_inner`), which cites the plan.	selfhost/src/el_ex_member.loft

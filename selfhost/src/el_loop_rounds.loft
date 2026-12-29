@@ -1,0 +1,75 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The check a loop's marker makes each round: what `#bound` and `#decreases` lower to, before the
+// loop and where its body starts.  `el_ex_assign` reads the marker and asks for them.
+use el;
+use ir;
+use el_ir;
+use el_vars;
+use el_ex_base;
+
+// `@FR-F-Bound` — `#bound e` is checked (`Parser::loop_bound_check`): `e` is read once, before the
+// loop, into a counter's limit, and every round adds one where the body starts; past the limit
+// the round fails as `assert(false, …)` does at the loop's line.  The self-host has no shipped
+// tier, so it always checks.
+pub fn bound_check(e: el::El, vars: el_vars::Vars, at: integer, bound: ir::Node, body: integer) {
+  limit = el_vars::create_unique(vars, "bound", ir::TyInteger { spec: el_ex_base::i32_spec() });
+  rounds = el_vars::create_unique(vars, "rounds", ir::TyInteger { spec: el_ex_base::i32_spec() });
+  vars.bound_before = [el_ir::v_set(limit, bound), el_ir::v_set(rounds, ir::NdInt { n: 0 })];
+  fail = mark_fail(e, at, "this loop ran past its `#bound`");
+  step = el::cl(e, "OpAddInt", [ir::NdVar { n: rounds }, ir::NdInt { n: 1 }]);
+  past = el::cl(e, "OpLtInt", [ir::NdVar { n: limit }, ir::NdVar { n: rounds }]);
+  vars.rounds += [el_vars::LoopRound { body: body, code: el_ir::v_block([el_ir::v_set(rounds, step), el_ir::v_if(past, fail, ir::NdNull)], ir::TyVoid, "round") }];
+}
+
+// `Parser::loop_mark_fail` — a loop marker's failed check: `assert(false, …)` at the loop's line.
+fn mark_fail(e: el::El, at: integer, message: text) -> ir::Node {
+  pos = el::pos_at(e, at);
+  el::cl(e, "n___loop_check", [ir::NdBoolean { b: false }, ir::NdText { s: message }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }])
+}
+
+// `Parser::loop_mark_shipped` — a loop marker's expression in a shipped build: the assertion of
+// `0 <= e`, which the shipped build's assertion strip removes when `e` has no effect and reduces
+// to `e`'s evaluation when it has one.
+pub fn loop_mark_shipped(e: el::El, at: integer, expr: ir::Node) -> ir::Node {
+  pos = el::pos_at(e, at);
+  test = el::cl(e, "OpLeInt", [ir::NdInt { n: 0 }, expr]);
+  el::cl(e, "n___loop_check", [test, ir::NdText { s: "a loop marker" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }])
+}
+
+// `@FR-F-Decreases` (@C203), `Parser::loop_decreases_check` — `#decreases e` is checked: each round, where
+// the body starts, `e` is read; below 0, or not below its value where the round before started,
+// the round fails as `assert(false, …)` does at the loop's line.  The self-host has no shipped
+// tier, so it always checks.
+pub fn decreases_check(e: el::El, vars: el_vars::Vars, at: integer, measure: ir::Node, body: integer) {
+  tp = ir::TyInteger { spec: el_ex_base::i32_spec() };
+  before_round = el_vars::create_unique(vars, "measure", tp);
+  now = el_vars::create_unique(vars, "measured", tp);
+  started = el_vars::create_unique(vars, "measuring", ir::TyBoolean);
+  vars.bound_before = [el_ir::v_set(before_round, ir::NdInt { n: 0 }), el_ir::v_set(started, ir::NdBoolean { b: false })];
+  below = mark_fail(e, at, "this loop's `#decreases` measure is below zero");
+  stayed = mark_fail(e, at, "this loop's `#decreases` measure did not fall");
+  negative = el::cl(e, "OpLtInt", [ir::NdVar { n: now }, ir::NdInt { n: 0 }]);
+  not_less = el::cl(e, "OpLeInt", [ir::NdVar { n: before_round }, ir::NdVar { n: now }]);
+  checks = [
+    el_ir::v_set(now, measure),
+    el_ir::v_if(negative, below, ir::NdNull),
+    el_ir::v_if(ir::NdVar { n: started }, el_ir::v_if(not_less, stayed, ir::NdNull), ir::NdNull),
+    el_ir::v_set(before_round, ir::NdVar { n: now }),
+    el_ir::v_set(started, ir::NdBoolean { b: true })
+  ];
+  vars.rounds += [el_vars::LoopRound { body: body, code: el_ir::v_block(checks, ir::TyVoid, "round") }];
+}
+
+// The round check waiting for the body `n`, taken; null when no `#bound` loop has that body.
+pub fn take_round(vars: el_vars::Vars, n: integer) -> ir::Node? {
+  for i in 0..len(vars.rounds) {
+    if vars.rounds[i].body == n {
+      code = vars.rounds[i].code;
+      vars.rounds = vars.rounds[..i] + vars.rounds[i + 1..];
+      return code;
+    }
+  }
+  null
+}
