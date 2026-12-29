@@ -556,6 +556,9 @@ impl Parser {
                     || (0..n).any(|i| self.has_view_leaf(&bl.operators[i], i + 1 == n))
                 {
                     let owned = ret.without_deps();
+                    for op in &bl.operators {
+                        self.view_lent_arm_owners(op);
+                    }
                     self.fill_return_copy(&mut bl.operators, &mut bl.result, owned, &yielded, true);
                 }
             } else {
@@ -1092,10 +1095,11 @@ impl Parser {
         let mut code =
             std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
         let mut backings = Vec::new();
+        let again = self.rewritten_names(&code, true);
         code.map_nodes(&mut |v| match v {
             Value::Set(t, rhs) if matches!(self.vars.tp(*t), Type::Tuple(_)) => {
                 let tp = self.vars.tp(*t).clone();
-                self.own_handed_members(rhs, &tp, &mut backings);
+                self.own_handed_members(rhs, &tp, &again, &mut backings);
             }
             // An absence test of a value that is another's needs no holder that releases it.
             Value::Block(b) if b.name == "vec-null-workref" => {
@@ -1112,7 +1116,7 @@ impl Parser {
         });
         self.name_member_owners(&code);
         self.name_handed_parts(&code, &backings);
-        let rebound = self.rewritten_names(&code);
+        let rebound = self.rewritten_names(&code, false);
         // An answer that is lent on is copied by the caller, once: the owner an arm names for it
         // stays as it is.
         let lent_on: Vec<u16> = match &code {
@@ -1123,10 +1127,11 @@ impl Parser {
             }
             _ => Vec::new(),
         };
+        let owning = self.names_to_own(&code, &rebound);
         let mut declared = Vec::new();
         self.own_handed_binds(
             &mut code,
-            (&rebound, &lent_on),
+            (&rebound, &lent_on, &owning),
             &mut declared,
             &mut backings,
         );
@@ -1162,23 +1167,30 @@ impl Parser {
                 .any(|&i| def.attributes().get(i as usize).is_some_and(|a| !a.hidden))
     }
 
-    /// Each member of the tuple that `v` ends in which a call lends becomes a copy in a backing of
-    /// this frame.  A copy that the template made names its backing here too.
-    fn own_handed_members(&mut self, v: &mut Value, tp: &Type, backings: &mut Vec<u16>) {
+    /// Each member of the tuple that `v` ends in which a call lends, or which names a list or a text
+    /// that is written `again`, becomes a copy in a backing of this frame.  A copy that the template
+    /// made names its backing here too.
+    fn own_handed_members(
+        &mut self,
+        v: &mut Value,
+        tp: &Type,
+        again: &[u16],
+        backings: &mut Vec<u16>,
+    ) {
         match v {
-            Value::Span(b) => self.own_handed_members(&mut b.1, tp, backings),
+            Value::Span(b) => self.own_handed_members(&mut b.1, tp, again, backings),
             Value::If(_, t, e) => {
-                self.own_handed_members(t, tp, backings);
-                self.own_handed_members(e, tp, backings);
+                self.own_handed_members(t, tp, again, backings);
+                self.own_handed_members(e, tp, again, backings);
             }
             Value::Block(b) => {
                 if let Some(last) = b.operators.last_mut() {
-                    self.own_handed_members(last, tp, backings);
+                    self.own_handed_members(last, tp, again, backings);
                 }
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last_mut() {
-                    self.own_handed_members(last, tp, backings);
+                    self.own_handed_members(last, tp, again, backings);
                 }
             }
             Value::Tuple(members) => {
@@ -1187,14 +1199,18 @@ impl Parser {
                 };
                 for (m, mt) in members.iter_mut().zip(types) {
                     if matches!(mt, Type::Tuple(_)) {
-                        self.own_handed_members(m, mt, backings);
+                        self.own_handed_members(m, mt, again, backings);
                     } else if let Some(w) = Self::member_copy_owner(m) {
                         if let Value::Block(b) = m
                             && b.result.depend().is_empty()
                         {
                             b.result = b.result.clone().depending(w);
                         }
-                    } else if self.lends_its_answer(m) {
+                    } else if self.lends_its_answer(m)
+                        || matches!(m.unspan(), Value::Var(x) if again.contains(x)
+                            && (matches!(mt.base(), Type::Text(_))
+                                || crate::parser::vectors::is_collection(mt.base())))
+                    {
                         let owned = mt.without_deps();
                         let w = self.create_unique("handed", &owned);
                         self.vars.defined(w);
@@ -1374,6 +1390,25 @@ impl Parser {
         true
     }
 
+    /// The owner an arm names for its call (`join-arm-owner`) views what a call lends: the branch it
+    /// stands in is copied whole, and the lender keeps the store.
+    fn view_lent_arm_owners(&mut self, node: &Value) {
+        let mut lent = Vec::new();
+        node.walk(&mut |v| {
+            if let Value::Block(b) = v
+                && b.name == "join-arm-owner"
+                && let Some(Value::Set(w, call)) = b.operators.first().map(Value::unspan)
+                && crate::parser::vectors::is_collection(self.vars.tp(*w).base())
+                && self.lends_its_answer(call)
+            {
+                lent.extend(self.handed_views(call).into_iter().map(|root| (*w, root)));
+            }
+        });
+        for (w, root) in lent {
+            self.vars.depend(w, root);
+        }
+    }
+
     /// The bind of the list `v` to `lent`, copied into a backing made for it: `v` may be absent, and
     /// has a store then only where one is made.
     fn backed_copy(&mut self, v: u16, lent: &Value) -> Option<Value> {
@@ -1423,8 +1458,8 @@ impl Parser {
     }
 
     /// The names that `code` writes more than once: by a bind, by a copy into the name's store, or
-    /// through a link to it.
-    fn rewritten_names(&self, code: &Value) -> Vec<u16> {
+    /// through a link to it.  With `per_pass` a write in a loop counts as more than one.
+    fn rewritten_names(&self, code: &Value, per_pass: bool) -> Vec<u16> {
         let mut writes = vec![0u32; self.vars.count() as usize];
         let mut count = |v: &Value| {
             if let Value::Var(x) = v.unspan()
@@ -1433,7 +1468,7 @@ impl Parser {
                 *n += 1;
             }
         };
-        code.walk(&mut |v| match v {
+        let mut write = |v: &Value| match v {
             Value::Set(x, rhs) if !matches!(rhs.unspan(), Value::Null) => count(&Value::Var(*x)),
             Value::Call(d, args) => match (self.data.def(*d).name(), args.as_slice()) {
                 ("OpReplaceVector", [to, ..]) | ("OpReplaceKeyed", [_, to, ..]) => count(to),
@@ -1441,17 +1476,46 @@ impl Parser {
                 _ => {}
             },
             _ => {}
+        };
+        code.walk(&mut |v| {
+            write(v);
+            if per_pass && matches!(v, Value::Loop(_)) {
+                v.walk(&mut write);
+            }
         });
         (0..self.vars.count())
             .filter(|&x| writes[x as usize] > 1)
             .collect()
     }
 
+    /// The lists written more than once that some bind gives a store of their own, because a branch
+    /// or a call hands them another's: a name that owns one store takes a copy at every bind.
+    fn names_to_own(&self, code: &Value, rebound: &[u16]) -> Vec<u16> {
+        let mut sets = Vec::new();
+        ViewWalk::collect_sets(code, &mut sets);
+        let mut out = Vec::new();
+        for (v, rhs) in sets {
+            if rebound.contains(&v)
+                && !out.contains(&v)
+                && !self.vars.is_argument(v)
+                && !self.vars.is_inline_ref(v)
+                && crate::parser::vectors::is_collection(self.vars.tp(v).base())
+                && !self.has_own_backing(v)
+                && (self.lends_its_answer(rhs)
+                    || matches!(Self::handed_up(rhs), Value::If(..))
+                        && self.names_stores(rhs, &mut Vec::new()))
+            {
+                out.push(v);
+            }
+        }
+        out
+    }
+
     /// Each bind of a collection to a call that lends it becomes a copy into the name's own store.
     fn own_handed_binds(
         &mut self,
         node: &mut Value,
-        (rebound, lent_on): (&[u16], &[u16]),
+        (rebound, lent_on, owning): (&[u16], &[u16], &[u16]),
         declared: &mut Vec<u16>,
         backings: &mut Vec<u16>,
     ) {
@@ -1464,12 +1528,14 @@ impl Parser {
             let mut named = Vec::new();
             if !self.vars.is_argument(v)
                 && crate::parser::vectors::is_collection(self.vars.tp(v).base())
-                && matches!(Self::handed_up(rhs), Value::If(..))
+                && (owning.contains(&v) || matches!(Self::handed_up(rhs), Value::If(..)))
                 && self.names_stores(rhs, &mut named)
-                && self.vars.tp(v).depend().iter().all(|d| named.contains(d))
+                && (owning.contains(&v)
+                    || self.vars.tp(v).depend().iter().all(|d| named.contains(d)))
                 && (rebound.contains(&v) || named.iter().any(|n| rebound.contains(n)))
                 && let Some(replace) = self.part_copy(v, rhs)
             {
+                self.view_lent_arm_owners(rhs);
                 *node = self.owning_bind(v, replace, first);
                 return;
             }
@@ -1520,7 +1586,7 @@ impl Parser {
             }
         }
         node.for_each_child_mut(&mut |c| {
-            self.own_handed_binds(c, (rebound, lent_on), declared, backings)
+            self.own_handed_binds(c, (rebound, lent_on, owning), declared, backings)
         });
     }
 

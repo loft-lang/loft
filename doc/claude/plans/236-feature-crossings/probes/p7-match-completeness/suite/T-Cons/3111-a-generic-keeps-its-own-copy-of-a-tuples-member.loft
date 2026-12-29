@@ -12,6 +12,7 @@
 // ARMED: LOFT_LEAK_CHECK=1.
 
 struct K { n: integer }
+struct R { n: integer }
 enum E { A { q: integer }, B }
 
 fn id<T>(x: T) -> T { x }
@@ -29,8 +30,8 @@ fn kept_from_a_loop<T>(x: T, z: T, c: boolean) -> T { r = x; for _ in 0..3 { (a,
 fn a_member_per_pass<T>(x: T, z: T, c: boolean) -> T { r = x; for _ in 0..3 { t = (id(x), id(z)); if c { r = t.1; } else { r = t.0; } } r }
 
 fn test_a_record() {
-  a: K = K { n: 1 };
-  b: K = K { n: 2 };
+  a: R = R { n: 1 };
+  b: R = R { n: 2 };
   for c in [true, false, true] {
     { r = a_member(a, b, c); assert("{r}" == ("{{n:1}}"), "a_member: {r}"); r.n = 8; }
     { r = a_member_of_the_parameter(a, b, c); assert("{r}" == ("{{n:1}}"), "a_member_of_the_parameter: {r}"); r.n = 8; }

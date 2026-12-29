@@ -2768,7 +2768,22 @@ impl Parser {
             &found,
             &std::collections::HashSet::new(),
         );
-        list.append(&mut fills);
+        // The linked-group maintenance that a bulk vector fill skips, as the twin's literal owes it;
+        // a member that the literal fills itself keeps its own records.
+        let mut skip = std::collections::HashSet::new();
+        for f in &found {
+            let a_nr = self.data.attr(d, f);
+            if a_nr != usize::MAX
+                && crate::parser::vectors::is_collection(self.data.attr_type(d, a_nr).base())
+            {
+                skip.insert(self.field_position(d, f));
+            }
+        }
+        let parent_tp = Type::Reference(d, crate::data::Deps::none());
+        for to in &fills {
+            let ops = self.keyed_sibling_view_fills(to, &parent_tp, &skip);
+            list.extend(ops);
+        }
         // The field checks a literal of the twin runs once it is built (`parse_object`).
         let assert_dnr = self.data.def_nr("n_assert");
         for a_nr in 0..self.data.def(d).attributes().len() {
