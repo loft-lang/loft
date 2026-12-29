@@ -3191,26 +3191,38 @@ impl Function {
         remove: &[u16],
         to: Option<u16>,
     ) -> bool {
-        let mut tp = self.variables[var_nr as usize].type_def.clone();
-        let crate::data::Type::Tuple(elems) = &mut tp else {
-            return false;
-        };
-        let mut moved = false;
-        for e in elems.iter_mut() {
-            let Some(deps) = e.deps_mut() else { continue };
-            for d in remove {
-                while let Some(pos) = deps.iter().position(|x| x == d) {
-                    deps.remove(pos);
-                    moved = true;
+        fn retarget(tp: &mut crate::data::Type, remove: &[u16], to: Option<u16>) -> bool {
+            match tp {
+                crate::data::Type::Optional(inner) => return retarget(inner, remove, to),
+                crate::data::Type::Tuple(elems) => {
+                    let mut any = false;
+                    for e in elems.iter_mut() {
+                        any |= retarget(e, remove, to);
+                    }
+                    return any;
                 }
+                _ => {}
             }
-            if moved
-                && let Some(t) = to
+            let Some(deps) = tp.deps_mut() else {
+                return false;
+            };
+            let held = deps.len();
+            deps.retain(|x| !remove.contains(x));
+            if deps.len() == held {
+                return false;
+            }
+            if let Some(t) = to
                 && !deps.contains(&t)
             {
                 deps.push(t);
             }
+            true
         }
+        let mut tp = self.variables[var_nr as usize].type_def.clone();
+        if !matches!(tp.base(), crate::data::Type::Tuple(_)) {
+            return false;
+        }
+        let moved = retarget(&mut tp, remove, to);
         if moved {
             self.trace_type_change(var_nr, &tp, "retarget_tuple_member_deps");
             self.variables[var_nr as usize].type_def = tp;

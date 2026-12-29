@@ -518,6 +518,9 @@ impl Parser {
     pub(super) fn collapse_parametric_tuple_member_copies(&mut self, d_nr: u32) {
         let mut code = self.data.definitions[d_nr as usize].code.clone();
         let this = &*self;
+        let origins = &this.data.definitions[d_nr as usize]
+            .variables
+            .tuphold_origin;
         // (backing the element depended on, the local the member now IS a view of — if any)
         let mut dropped: Vec<(u16, Option<u16>)> = Vec::new();
         code.map_nodes(&mut |v| {
@@ -532,13 +535,21 @@ impl Parser {
             // type was given.  Unwrapped to a plain local, the member is that local's VIEW
             // (`(B-View)`): the dep moves to the local rather than vanishing, because an
             // element with no dep is read as OWNED and freed at scope exit — and here it is
-            // the caller's store.
+            // the caller's store.  A member read off a held tuple is a view of the tuple the hold
+            // was read out of, which outlives the hold.
             let backing = b.operators.last().and_then(|o| match o.unspan() {
                 Value::Var(x) => Some(*x),
                 _ => None,
             });
             let view_of = match src.unspan() {
                 Value::Var(x) => Some(*x),
+                Value::TupleGet(held, _) => {
+                    let mut place = *held;
+                    while let Some((parent, _)) = origins.get(&place) {
+                        place = *parent;
+                    }
+                    Some(place)
+                }
                 _ => None,
             };
             if let Some(backing) = backing {

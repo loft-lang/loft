@@ -1490,9 +1490,13 @@ impl Parser {
                 .map(|x| x as u16)
                 .collect()
         });
-        let val_code = match self.record_of_unbox(&val_code, tuple_d_nr) {
-            Some(record) => record.clone(),
-            None => val_code,
+        let record = self.record_of_unbox(&val_code, tuple_d_nr).cloned();
+        let read_off_a_record = record.is_some();
+        let val_code = record.unwrap_or(val_code);
+        // A field read as a value (`[h.p]`) is its members' reads behind a source position.
+        let val_code = match val_code {
+            Value::Span(b) if matches!(b.1.unspan(), Value::Tuple(_)) => b.1.unspan().clone(),
+            v => v,
         };
         if let Value::Tuple(values) = val_code {
             // Literal tuple value — recurse element-wise so nested
@@ -1534,6 +1538,8 @@ impl Parser {
         // did not compile either.
         let promoted_src_def: Option<u32> = if self.first_pass {
             None
+        } else if read_off_a_record {
+            Some(tuple_d_nr)
         } else {
             let src_tp = match val_code.unspan() {
                 Value::Call(d_nr, _) => Some(self.data.def(*d_nr).returned().clone()),
@@ -2372,8 +2378,16 @@ impl Parser {
                     "OpGetField",
                     &[ref_code, pos_val, Value::Int(i32::from(vec_tp))],
                 );
+                // A member declared `?` takes the whole-value replace, which leaves it absent
+                // where the source is (`@FR-L-Null`); an append of an absent list leaves the
+                // fresh member's empty one.
+                let whole = if self.data.attr_nullable(d_nr, f_nr) {
+                    "OpReplaceVector"
+                } else {
+                    "OpAppendVector"
+                };
                 self.cl(
-                    "OpAppendVector",
+                    whole,
                     &[field_ref, val_code, Value::Int(i32::from(elem_db_tp))],
                 )
             }

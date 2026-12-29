@@ -10708,7 +10708,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// The tuple record `val` as the written tuple a literal's member is, answering its type: its
     /// members read off the record a call filled, or off a copy of the place `val` names
     /// (`@FR-T-Cons`).  `None` for a value of any other type.
-    fn record_as_tuple(&mut self, val: &mut Value, tp: &Type) -> Option<Type> {
+    pub(crate) fn record_as_tuple(&mut self, val: &mut Value, tp: &Type) -> Option<Type> {
         let Some(Type::Tuple(elems)) = self.written_tuple(tp) else {
             return None;
         };

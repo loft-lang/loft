@@ -1190,6 +1190,21 @@ in a loop could stop with "a store was freed twice".  To write into the tuple, n
 **A tuple read off a call runs the call once.**  `m = made(4).t;`, `made(4).0` of a tuple in a tuple and
 `v[next()]!.t` ran the function once for every member of the tuple, with nothing said (#3339).
 
+**A tuple bound from a choice, a `!`, a `??` or an element is a copy.**  After `m = if c { t } else { u };`
+a write to `m` changed `t` or `u`, and so did one through `m = v[0]!` or `m = v[0] ?? d` (#3341, #3355); a
+list in `m = h.p` of a parameter was the caller's (#3342), and a record or list in a tuple's tuple was shared
+(#3386).  To write to the place, name it: `v[0]!.1 += [7]`, which now reaches the element.
+
+**The tuple a function answers fits where a written one does.**  `t = (mk(3), 5)` passed on as an argument read
+garbage, and `[mk(1), (L { n: 2 }, 5)]` was refused as `(L, integer)` beside `(L, integer)` (#3379).  Such a
+tuple bound under a wider declaration, or read as `v[0]!.0.0.n`, no longer stops with "a store was freed twice"
+(#3370, #3340), and a tuple a loop binds outward under a condition no longer leaks (#3343).  A comprehension of
+tuples with a record written out in them, `[for v in 1..3 { (P { r: v }, v) }]`, no longer stops either (#3399).
+
+**A tuple written into a field whose first member is a tuple lands where it is read.**  `o.w = r` of
+`w: ((text, integer), integer)` wrote every member at a wrong place, with nothing said (#3394).  And `null` in a
+`vector<integer>?` member of a tuple a list takes (`l += [(2, null)]`) stays null; it became an empty list (#3391).
+
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing
 said.  Listing `/` handed out `//bin` where the interpreter gives `/bin`.

@@ -12861,9 +12861,18 @@ use a separate collection or add after the loop"
                 None
             };
             let rhs_at = *self.lexer.peek_pos();
-            let rhs_tp = self.expression(&mut rhs);
+            let mut rhs_tp = self.expression(&mut rhs);
             if let Some(prev) = saved_expected {
                 self.expected = prev;
+            }
+            // The record a call answers a tuple in is the tuple a written one is (`t.0 = pair(6)`),
+            // as it is where a literal takes it (`@FR-T-Record`).
+            if member_for_null
+                .as_ref()
+                .is_some_and(|m| matches!(m.base(), Type::Tuple(_)))
+                && let Some(written) = self.record_as_tuple(&mut rhs, &rhs_tp)
+            {
+                rhs_tp = written;
             }
             if let Some(wide) = member_for_null
                 .as_ref()
