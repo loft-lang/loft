@@ -169,10 +169,17 @@ whose write reaches the captured variable.  Guards
 `B-Copy/2954-an-arm-over-a-captured-record-is-copied-by-the-bind.loft`,
 `O-Owner/2954-a-rebind-from-a-captured-record-releases-the-store-it-held.loft`.
 **`LOFT_NO_LOOP_CAPTURE_COPY=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) shares a value from
-outside the loop with every closure a pass makes and keeps, and refuses none: the frame and the
-record both release it (`src/scopes/loop_captures.rs`).  Guards
+outside the loop with every closure a pass makes and keeps, and one of the pass with every closure
+that captured it, and refuses none: two of them release it (`src/scopes/loop_captures.rs`).  Guards
 `L-CapOwn/3010-a-closure-kept-from-a-loop-owns-its-copy-of-what-it-captured-outside-the-pass.loft`,
-`L-CapOwn/3010b-a-closure-kept-from-a-loop-over-a-value-that-cannot-be-copied-is-refused.loft`.
+`L-CapOwn/3010b-a-closure-kept-from-a-loop-over-a-value-that-cannot-be-copied-is-refused.loft`,
+`L-CapOwn/3371-two-closures-of-a-pass-over-one-value-each-keep-what-they-read.loft`,
+`L-CapOwn/3371b-two-closures-of-a-pass-over-one-value-that-is-written-are-refused.loft`.
+**`LOFT_NO_STAYING_BORROWS_BESIDE_OWN=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) lets the
+closure of a struct that stays in the function borrow what outlives it only where all it captured does,
+so beside a value of its pass each record releases the outer one too
+(`capture_adoption::borrowed_beside_its_own`).  Guard
+`L-CapOwn/3365-a-struct-rebuilt-in-a-loop-borrows-what-outlives-it-beside-what-its-pass-made.loft`.
 **`LOFT_NO_JOINED_VIEW_CAPTURE=1`** (`@FR-L-CapOwn`, `@FR-B-Copy`, the scope pass, BOTH backends) leaves a
 captured local a view where a branch chose what it names (`c = w[i] ?? d`), so the closure's record and the
 container's owner both release the store (`src/scopes/joined_captures.rs`).  Guard

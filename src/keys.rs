@@ -4360,6 +4360,15 @@ pub fn frame_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_HOST_BORROW").is_some())
 }
 
+/// `LOFT_NO_STAYING_BORROWS_BESIDE_OWN=1` — a closure record in a struct that stays in the frame
+/// borrows what outlives it only where all it captured does
+/// (`scopes::capture_adoption::borrowed_beside_its_own`, loft#3365): beside a value of the pass, each
+/// pass's record releases it as well.
+#[must_use]
+pub fn staying_borrows_beside_own() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_STAYING_BORROWS_BESIDE_OWN").is_some())
+}
+
 /// `LOFT_NO_CALL_ENDS_ARGUMENT=1` — a closure written as an argument in a loop that gives one of
 /// its captures a new value adopts what it captured, though the call was the last to use it
 /// (`scopes::closure_keep::records_ended_by_call`, loft#3079): a store is left behind per pass.

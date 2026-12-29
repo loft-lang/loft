@@ -587,7 +587,7 @@ fn captured_only_by_borrowers(b: ir::Bundle, f: ir::Function, builds: CaptureBui
       TyReference { n } => n,
       _ => -1
     };
-    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") || local_slot(b, f, record, v, "") < 0 {
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") || local_slot(b, f, record, v, "") < 0 || holds_copy_of(f, builds, w, v) {
       continue;
     }
     borrows = (handed && scope_fn::has(builds.handed_host, record)) || (!cell && scope_fn::has(builds.pass_confined, record))
@@ -598,6 +598,21 @@ fn captured_only_by_borrowers(b: ir::Bundle, f: ir::Function, builds: CaptureBui
     any = true;
   }
   any
+}
+
+// Did the build of record local `w` take a pass's own copy of `v` (`scope_loop_captures`), which bears its
+// name?  Then the slot of that name holds nothing of `v`.
+fn holds_copy_of(f: ir::Function, builds: CaptureBuilds, w: integer, v: integer) -> boolean {
+  nm = scope_fn::written_name(f, v);
+  copied = false;
+  for p in scope_scan::list_of(builds.adopted, w) {
+    c = p / 65536;
+    if c == v {
+      return false;
+    }
+    copied = copied || (scope_fn::is_skip_free(f, c) && goes_by(f, c, nm));
+  }
+  copied
 }
 
 // Does a closure record that leaves the frame hold the store of local `witness`, through a
@@ -1476,6 +1491,9 @@ pub fn capture_build_backings(s: scope_scan::Scopes, b: ir::Bundle, set_dbref: i
   out.pass_hosts = scope_capture_adoption::pass_hosts(s.ops, b, f, code);
   if builds_records {
     out.branch_shared = scope_branch_shared::branch_shared_captures(b, f, set_dbref, code);
+    for p in scope_capture_adoption::borrowed_beside_its_own(s.ops, b, f, code, out.handed_host) {
+      scope_scan::set_add(out.branch_shared, p);
+    }
   }
   out
 }
