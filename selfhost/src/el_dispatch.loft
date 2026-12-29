@@ -3787,10 +3787,17 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   if key == "" {
     return;
   }
+  // `@FR-F-OneBody`: two packages may each have an enum of this name, so the second dispatcher is
+  // keyed and joined as a second function of the name is.
+  key = definition_key(e, key, name, [for a in args if !a.name_made { a.typedef }], pos);
+  if key == "" {
+    return;
+  }
   fd = el_definitions::add_fn(e, key, name, args, pos);
   if fd < 0 {
     return;
   }
+  join(e, name, fd);
   e.b.data.definitions[fd].synthetic = "enum_dispatcher";
   ret = el::def(e, from).returned[0] ?? ir::TyVoid;
   if ret_ref {

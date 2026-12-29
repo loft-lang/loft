@@ -55,7 +55,8 @@ pub(crate) struct FieldSinks {
     /// loft#926 — collection fields this literal gives RECORDS to, as opposed to the
     /// `field: []` that every construction of a linked group writes.  Only a member
     /// actually handed records can surprise the author about which set they landed in,
-    /// so this, not `found_fields`, is what the advice counts.
+    /// so this, not `found_fields`, is what the advice counts — and what a member's fill
+    /// asks for the records already in its group.
     filled_collections: HashSet<String>,
     /// loft#1266 — the VECTOR members this literal filled in bulk, each owing its linked
     /// group's other members an `OpIndexGroup`.  Deferred to the end of `parse_object`
@@ -7453,11 +7454,9 @@ impl Parser {
             // loft#926 — is this collection field being given records, or is it the
             // `field: []` that constructing a linked group writes for every member?  An
             // empty literal is exactly two tokens, so the question is answered by looking
-            // at them and putting the cursor straight back.  Scoped to a collection field
-            // with the advice enabled, so no other parse meets the lookahead.
-            if crate::keys::linked_group_lint_enabled()
-                && Self::collection_element(&td_base).is_some()
-            {
+            // at them and putting the cursor straight back.  Scoped to a collection field,
+            // so no other parse meets the lookahead.
+            if Self::collection_element(&td_base).is_some() {
                 let before = self.lexer.link();
                 let empty = self.lexer.has_token("[") && self.lexer.has_token("]");
                 self.lexer.revert(before);
@@ -7911,6 +7910,7 @@ impl Parser {
                     sinks.hoists.push(v_set(own, view));
                 }
             }
+            let shared = self.group_given(td_nr, &field, &sinks.filled_collections);
             if let Some(bulk) = self.handle_field(
                 td_nr,
                 code,
@@ -7918,7 +7918,7 @@ impl Parser {
                 &field,
                 &mut value,
                 &exp_tp,
-                Some(&value_at),
+                (Some(&value_at), shared),
             ) {
                 sinks.group_fills.push(bulk);
             }
@@ -10881,7 +10881,7 @@ impl Parser {
         field: &str,
         value: &mut Value,
         exp_tp: &Type,
-        value_at: Option<&Position>,
+        (value_at, shared): (Option<&Position>, bool),
     ) -> Option<Value> {
         let nr = self.data.attr(td_nr, field);
         let td = self.data.attr_type(td_nr, nr);
@@ -11077,7 +11077,10 @@ impl Parser {
                     // what leaves it absent.
                     // A callee one of whose exits answers a constant or a parameter is placed
                     // too, its answer copied in when it is not the field (`place_answer_copy`).
+                    // A field that holds the records another member of its group was given
+                    // (`shared`) is appended to: a callee starts its buffer empty.
                     if whole == "OpAppendVector"
+                        && !shared
                         && let Some((vr, foreign)) = self.place_buffer_of(&field_ref, value)
                     {
                         self.vars.mark_inline_ref(vr);

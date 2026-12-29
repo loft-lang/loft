@@ -2741,13 +2741,22 @@ impl Parser {
         let found: std::collections::HashSet<String> =
             given.iter().map(|(n, _, _)| n.clone()).collect();
         let mut fills = Vec::new();
+        let mut before = std::collections::HashSet::new();
         for (name, mut value, value_tp) in given {
             if self.data.attr(d, &name) == usize::MAX {
                 continue;
             }
-            if let Some(bulk) =
-                self.handle_field(d, &mut code, &mut list, &name, &mut value, &value_tp, None)
-            {
+            let shared = self.group_given(d, &name, &before);
+            before.insert(name.clone());
+            if let Some(bulk) = self.handle_field(
+                d,
+                &mut code,
+                &mut list,
+                &name,
+                &mut value,
+                &value_tp,
+                (None, shared),
+            ) {
                 fills.push(bulk);
             }
         }

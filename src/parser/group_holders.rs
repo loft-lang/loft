@@ -43,7 +43,7 @@ impl Parser {
             // A pattern's payload binding, or a `&` link: the field it was bound from.
             Value::Var(v) => match self.vars.mv_field_origin.get(v) {
                 Some((origin, parent)) if !matches!(origin.unspan(), Value::Var(_)) => {
-                    self.origin_holders(origin.unspan(), parent)
+                    self.group_holders(origin, Some(parent))
                 }
                 _ => Vec::new(),
             },
@@ -55,6 +55,16 @@ impl Parser {
                 if args.len() == 3 && self.data.def(*nr).name() == "OpGetField" =>
             {
                 let tags = self.tags_tested(&args[0]);
+                // A read that names one variant is of that one: a literal's record, whose tag is
+                // written last, or an arm's root capture.
+                if tags.is_empty()
+                    && let Some(tp) = parent_tp
+                    && matches!(tp.base(), Type::Reference(d, _)
+                        if self.data.def_type(*d) == DefType::EnumValue)
+                    && let Some((tp, off)) = self.field_owner_and_offset(place, tp)
+                {
+                    return self.field_holder(place, tp, off).into_iter().collect();
+                }
                 let value = if tags.is_empty() {
                     args[0].unspan()
                 } else {
@@ -73,17 +83,6 @@ impl Parser {
             }
             _ => Vec::new(),
         }
-    }
-
-    /// The holder a binding's origin names: the variant its pattern fixed, or the linked field's.
-    fn origin_holders(&self, origin: &Value, parent: &Type) -> Vec<GroupHolder> {
-        if let Type::Reference(d, _) = parent.base()
-            && self.data.def_type(*d) == DefType::EnumValue
-            && let Some((tp, off)) = self.field_owner_and_offset(origin, parent)
-        {
-            return self.field_holder(origin, tp, off).into_iter().collect();
-        }
-        self.group_holders(origin, Some(parent))
     }
 
     fn field_holder(&self, place: &Value, tp: u16, off: u16) -> Option<GroupHolder> {
@@ -236,6 +235,30 @@ impl Parser {
         holders
             .iter()
             .any(|h| self.database.keyed_group_members(h.tp, h.off).len() >= 2)
+    }
+
+    /// Has a literal of `td_nr` that gave records to the fields `given` filed any in the group of
+    /// its field `field`?
+    pub(crate) fn group_given(
+        &mut self,
+        td_nr: u32,
+        field: &str,
+        given: &std::collections::HashSet<String>,
+    ) -> bool {
+        if self.first_pass || given.is_empty() {
+            return false;
+        }
+        let off = self.field_position(td_nr, field);
+        let members = self
+            .database
+            .keyed_group_members(self.data.def(td_nr).known_type(), off);
+        let before: Vec<u16> = given
+            .iter()
+            .map(|other| self.field_position(td_nr, other))
+            .collect();
+        members
+            .iter()
+            .any(|(o, _, _)| *o != off && before.contains(o))
     }
 
     /// Does a literal that gives records to the members at `handed` fill this group through more

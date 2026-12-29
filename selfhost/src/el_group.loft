@@ -312,6 +312,20 @@ pub fn sibling_fills(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<i
   })
 }
 
+// Is a member at one of the offsets `before` in the group of the field of `tp` at `off`?
+// `Parser::group_given`.
+pub fn given(e: el::El, tp: integer, off: integer, before: const vector<integer>) -> boolean {
+  if e.first_pass || len(before) == 0 {
+    return false;
+  }
+  for m in el_ex_object::keyed_group_members(e, tp, off) {
+    if m.off != off && before.contains(m.off) {
+      return true;
+    }
+  }
+  false
+}
+
 // The re-index a struct literal owes: `bulk` are the byte offsets of its vector members filled in
 // bulk, `handed` those of every collection member it gives records to.  `group_filled_twice`.
 pub fn literal_fills(e: el::El, r: ir::Node, tp: integer, bulk: const vector<integer>, handed: const vector<integer>) -> vector<ir::Node> {

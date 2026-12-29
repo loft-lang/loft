@@ -1629,7 +1629,8 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               continue;
             }
             if !(e.p.nodes[fe!] is SVecLit) {
-              c = field_vector_copy(e, vars, r, d, fname, inner, fe!);
+              shared = el_group::given(e, def.known_type, field_position(e, d, fname), [for h in handed_names if found.contains(h) { field_position(e, d, h) }]);
+              c = field_vector_copy(e, vars, r, d, fname, inner, fe!, shared);
               if c == null {
                 return null;
               }
@@ -3656,7 +3657,7 @@ fn appendable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, null_ok: bool
 // the field's `vector<T>` — an element stored at another width — is refused, as the assignment of
 // the field refuses it (loft#1072).
 #long "inherited"
-pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fname: text, inner: ir::TypeT, n: integer) -> vector<ir::Node>? {
+pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fname: text, inner: ir::TypeT, n: integer, shared: boolean) -> vector<ir::Node>? {
   // A comprehension fills the field in place (`parse_vector_for` with `is_field`): its pushes
   // go to the field's place, with no store and no local of its own.
   if e.p.nodes[n] is SComprehension {
@@ -3734,7 +3735,9 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   }
   // `@FR-R-Place` — "the buffer IS the place": a non-nullable field whose call expression
   // passes `place_buffer_of` is handed the field itself (`place_answer_copy` on a foreign exit).
-  if !fnull && el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), ir::TyVector { inner: inner, dep: [] }) {
+  // A field that holds the records another member of its group was given (`shared`) is appended to:
+  // a callee starts its buffer empty.
+  if !fnull && !shared && el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), ir::TyVector { inner: inner, dep: [] }) {
     nm0 = el_types::elem_name(e, inner);
     rec0 = match el_types::base(inner) { TyReference { n: rn } => el::def(e, rn).known_type, _ => el_schema::elem_row(e, inner, nm0) };
     match inner {
@@ -4204,7 +4207,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
             }
             continue;
           }
-          vc = field_vector_copy(e, vars, r, d, fname, vin, fe!);
+          vc = field_vector_copy(e, vars, r, d, fname, vin, fe!, false);
           if vc == null {
             return null;
           }
