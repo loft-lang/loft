@@ -2322,8 +2322,11 @@ that variable, field or element by its own name"
         // reaches its names, which are numbered apart; its captures keep the proofs that hold
         // at the build.
         let outer_facts = self.enter_lambda_facts();
+        // A call named before the lambda is no tail of its body (`late_lambda_returns`).
+        let outer_forward = self.last_forward_call.take();
         let tp = self.parse_lambda_body(code);
         self.leave_lambda_facts(outer_facts);
+        self.last_forward_call = outer_forward;
         self.in_bind_rhs = outer_bind_rhs;
         self.assign_target = outer_assign_target;
         self.assign_replaces = outer_assign_replaces;
@@ -2784,8 +2787,11 @@ that variable, field or element by its own name"
         // reaches its names, which are numbered apart; its captures keep the proofs that hold
         // at the build.
         let outer_facts = self.enter_lambda_facts();
+        // A call named before the lambda is no tail of its body (`late_lambda_returns`).
+        let outer_forward = self.last_forward_call.take();
         let tp = self.parse_lambda_short_body(code, expect_close);
         self.leave_lambda_facts(outer_facts);
+        self.last_forward_call = outer_forward;
         self.in_bind_rhs = outer_bind_rhs;
         self.assign_target = outer_assign_target;
         self.assign_replaces = outer_assign_replaces;
