@@ -332,7 +332,8 @@ the call, as both writers compare.  A callee that writes a fresh value through a
 argument to a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain parameter argument reports
 `wrong-end` (`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits it); a sibling argument viewing an element of a vector that argument holds,
 read by the callee after the write, is a use after its end (`LOFT_RECORDS_NO_SIBLING_WRITE_END=1`, `@FR-B-Ref-Reshape`); a closure
-written through a `&` on every run leaves the one the name held with no release (`LOFT_RECORDS_NO_WRITTEN_CLOSURE=1`); a write inside a
+written through a `&` on every run leaves the one the name held with no release (`LOFT_RECORDS_NO_WRITTEN_CLOSURE=1`), and a
+struct a call puts a closure in reads it where it is read (`LOFT_RECORDS_NO_PUT_CLOSURE=1`, `@FR-L-CapOwn`); a write inside a
 branch joins the written and the kept state (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
 that may still point into a store ended on every path is a use after its end
 (`LOFT_RECORDS_NO_STALE_READS=1`); the value `OpSetDbRef` writes into a slot is handed over, not

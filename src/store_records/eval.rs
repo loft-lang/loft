@@ -423,6 +423,9 @@ impl Run<'_> {
                 } else {
                     val.unspan()
                 };
+                if let Value::Call(d, args) = bound {
+                    self.closures_put(&mut st, *d, args, Some(*x));
+                }
                 let carried_from: Vec<u16> = match bound {
                     Value::Var(src) => vec![*src],
                     // An answer that is the argument's store on some paths — the buffer a
@@ -669,6 +672,7 @@ impl Run<'_> {
                 self.shapes_pre_free(&st, *d, args);
                 let (mut s, val) = self.call(v, *d, args, st)?;
                 self.closures_written(&mut s, *d, args);
+                self.closures_put(&mut s, *d, args, None);
                 self.shapes_call(&mut s, v, *d, args);
                 // A release after a block's value leaves the value as it was (its last statement that is not a free).
                 if !self.is_void_release(v) {

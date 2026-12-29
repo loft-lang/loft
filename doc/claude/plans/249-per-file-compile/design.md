@@ -551,6 +551,8 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
       write for a summary closed over the call graph), carried as `@fact`, read back by
       `scopes::placed_fact`.  An answer naming a definition writes `#<nr>`, renumbered to
       the header's own;
+    - `handed_on` is the parameters a function hands to the call it answers, with that call's function and
+      parameter, and `held_by` the parameters that end up called by what another one holds after a call.
     - `hands_on` is the parameters a function hands to a call through a function value, itself
       or through a callee, as their positions (`@fact <n> hands_on 0 2`); a function that hands
       none on writes no line.  Which function such a call runs is no fact of the body, so the
