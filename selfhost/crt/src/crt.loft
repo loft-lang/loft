@@ -176,6 +176,9 @@ fn c_watch(strict: boolean, poison: boolean);
 fn c_strict_enabled() -> integer;
 #c "loft_crt_strict_enabled" "int64_t()"
 
+fn c_trace_db() -> integer;
+#c "loft_crt_trace_db" "int64_t()"
+
 fn c_watch_step(pc: integer) -> integer;
 #c "loft_crt_watch_step" "int64_t(int64_t)"
 
@@ -459,6 +462,12 @@ pub fn watch(strict: boolean, poison: boolean) {
 // Does this run ask for the strict check (`LOFT_STRICT_STORES`)?
 pub fn strict_on() -> boolean {
   c_strict_enabled() != 0
+}
+
+// Is a line written for each record store asked for and each free (`LOFT_TRACE_DB`)?  The runtime writes those of the
+// frees, the interpreter the others, for it has the types by name.
+pub fn trace_db() -> boolean {
+  c_trace_db() != 0
 }
 
 // The next operator starts at `pc`: how many uses of a freed store wait to be told.

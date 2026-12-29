@@ -172,6 +172,7 @@ selfhost_files! {
     the_selfhost_lazy_facts_tests_pass => "lazy_facts_test.loft",
     the_selfhost_crash_report_tests_pass => "crash_report_test.loft",
     the_selfhost_exposed_write_tests_pass => "exposed_write_test.loft",
+    the_selfhost_store_trace_tests_pass => "store_trace_test.loft",
     the_selfhost_hidden_alias_tests_pass => "hidden_alias_test.loft",
     the_selfhost_said_tests_pass => "said_test.loft",
     the_selfhost_said_expressions_tests_pass => "said_expressions_test.loft",

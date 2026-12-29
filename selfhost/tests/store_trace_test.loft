@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Two switches that find who freed a store, and who still held it (doc/claude/DEBUG_STORES.md): `LOFT_TRACE_DB`
+// tells of each store asked for and each one given back, `LOFT_NO_SLOT_REUSE` gives the number of a freed store to
+// no other one.  Neither changes what a program answers, so a test of the program itself cannot hold them.
+//
+// @falsified-at: 2ac7a8935, on loft in loft, which had neither switch
+// CHANNEL: the `[db]` lines on the error output of an interpreted program.
+// WITNESS: no store told of as made or given back, so `freed` and `made` are empty.
+// HOLDS: what each program prints.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// (No switch at all: a word of the command may not be empty.)
+NOTHING = "LOFT_TIMEOUT=60";
+
+struct Told { out: text, made: vector<text>, freed: vector<text>, twice: integer }
+
+// Program `src` run with the trace, and with `more` (`NAME=value`) beside it: the numbers of the stores it made and
+// gave back, in order, and how often it gave one back that was free already.
+fn told(src: text, more: text) -> Told {
+  d = "{temp_dir() ?? "."}/loft-traced-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/p.loft").write(src);
+  c: process::Command = "env LOFT_NO_CACHE=1 LOFT_TRACE_DB=1 {more} {process::path(beside())} --no-warnings --interpret {process::path("{d}/p.loft")}";
+  r = c.run(timeout: 60000);
+  // (A store given back twice ends the run with 1, after what the program printed.)
+  assert(r.code == 0 || r.stderr.contains("a store was freed twice"), "{r.code} {r.stdout}{r.stderr}");
+  t = Told { out: r.stdout, made: [], freed: [], twice: 0 };
+  for l in r.stderr.split('\n') {
+    if l.starts_with("[db]   -> var=") { t.made += [l[(l.find("#") ?? 0) + 1..]]; }
+    if l.starts_with("[db] free #") {
+      t.freed += [l[11..l.find(" name=") ?? 11]];
+      if l.contains("already_free=true") { t.twice += 1; }
+    }
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+  t
+}
+
+// A value that two names could both give back is given back once: what the second arm of a `??` made, a table it
+// made, a value it only looked at, and a collection a closure holds.  Each program says that it ran, and the
+// trace that it saw the stores of it.
+fn test_a_store_is_given_back_once() {
+  last = "";
+  for p in [
+    "fn main() {{\n  g = fn(q: vector<integer>?) -> vector<integer> {{ q ?? [7, 8] }};\n  none: vector<integer>? = null;\n  print(\"{{g(none)[1]}}\");\n}}\n",
+    "struct Row {{ k: integer, v: integer }}\nfn main() {{\n  g = fn(q: hash<Row[k]>?) -> integer {{ len(q ?? [Row {{ k: 1, v: 1 }}]) }};\n  none: hash<Row[k]>? = null;\n  print(\"{{g(none) + 7}}\");\n}}\n",
+    "fn main() {{\n  g = fn(q: vector<integer>?) -> vector<integer> {{ q ?? [7, 6] }};\n  some: vector<integer>? = [41, 8];\n  print(\"{{g(some)[1]}}\");\n}}\n",
+    "fn main() {{\n  d: vector<integer> = [8];\n  g = fn(k: integer) -> integer {{ d[0] }};\n  print(\"{{g(0)}}\");\n}}\n",
+  ] {
+    last = p;
+    t = told(p, NOTHING);
+    assert(t.out == "8", "{t.out}: {p}");
+    assert(len(t.freed) > 0 && t.twice == 0, "given back: {t.freed}, {t.twice} of them again: {p}");
+    for m in t.made { assert(len([for f in t.freed if f == m { f }]) == 1, "store {m} is given back: {t.freed}: {p}"); }
+  }
+  // The trace is able to say it: with this switch the last one, the closure, gives its collection back twice.
+  assert(told(last, "LOFT_NO_FNREF_STAND_DOWN=1").twice > 0, "a store given back twice is told of");
+}
+
+// `a` is given back while `b` lives: the next store takes its number, and with the switch it takes one that no
+// reference can name yet.
+fn test_a_freed_number_is_kept_from_the_next_store() {
+  p = "struct P {{ n: integer }}\nfn mk(i: integer) -> P {{ P {{ n: i }} }}\nfn main() {{\n  a: P? = mk(1);\n  b = mk(2);\n  a = null;\n  c = mk(3);\n  d = mk(4);\n  print(\"{{b.n}} {{c.n}} {{d.n}}\");\n}}\n";
+  shared = told(p, NOTHING);
+  assert(shared.out == "2 3 4" && shared.made == ["2", "3", "2", "4"] && shared.freed == ["2", "4", "2", "3"], "{shared}");
+  own = told(p, "LOFT_NO_SLOT_REUSE=1");
+  assert(own.out == "2 3 4" && own.made == ["2", "3", "4", "5"] && own.freed == ["2", "5", "4", "3"], "{own}");
+}

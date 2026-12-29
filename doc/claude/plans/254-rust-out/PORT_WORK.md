@@ -659,11 +659,28 @@ Open: its tests on macOS and Windows.
 **c. The profiler**: `LOFT_OP_NGRAMS`, the bytes copied in `LOFT_OP_CENSUS` and `LOFT_NET_PROFILE` are there.
 Windows has no `SIGUSR1`; `LOFT_PROFILE_EVERY=<secs>` gives a report during a run on it.
 
-Open for all three: a run on a Windows machine.  Their tests so far answer for its calls on Linux
+**d. The switches of [DEBUG_STORES.md](../../DEBUG_STORES.md)**: 26 of them were the Rust's alone.
+`LOFT_NO_SLOT_REUSE` and `LOFT_TRACE_DB` are there for an interpreted program (`store_trace_test.loft`), not yet
+for a compiled one.  The others in this order, by what is lost without them:
+
+| What it finds | Switches | Named by |
+|---|---|---|
+| A reference whose store was freed, and perhaps made again | `LOFT_UAF_GEN` (`_INJECT`), `LOFT_VERIFY_STACK` (`_INJECT`, `_TRACE`) | `uaf_gen_detector.rs`, the workflow `miri.yml` |
+| A copy, or a store kept too long, that no message tells of | `LOFT_COPY_MANIFEST`, `LOFT_DROP_COPY_CENSUS`, `LOFT_STORE_GUARD` | `ownership_drop_gate.rs`, `n3_parity.rs`, the falsification receipts |
+| What two saved images differ in | `LOFT_STORE_LIVE_DIGEST` | the comparison of images |
+| Why the compiler decided so | `LOFT_RETURN_DRIFT`, `LOFT_PASS2_REPEAT`, `LOFT_DEBUG_F8`, `LOFT_TRACE_{CLOSURE_KEEP,RETFRESH,PREAMBLE,INSTANCE_KEY,KEYS,SCHEMA,FINISH,LEX}` | `pass3_check.py` the first two, no test the others |
+| What a run copies and writes | `LOFT_TRACE_COPY`, `LOFT_TRACE_CR`, `LOFT_TRACE_VADD`, `LOFT_STACK_CENSUS` | receipts, `fast_table.rs` |
+
+Of `LOFT_DROP_COPY_CENSUS` the walk and the verdict are there (`scope_lease_calls.loft`): the line per site is
+not, nor its column `liveness`.  A trace that looks into a pass the port does not have (`LOFT_PASS2_REPEAT`) has
+its own reason to go, one by one, and leaves the Rust first.  The debug log (`LOFT_LOG`) of the port lacks the
+lines of `scope_debug`.
+
+Open for a to c: a run on a Windows machine.  Their tests so far answer for its calls on Linux
 (`src/c/tests/win_console.c`), so a red on GitHub's Windows is the first real answer.
 
 **Done when** `debug_wire_test.loft` and the tests of `tests/rpc.rs` for
-stepping back pass on Linux, macOS and Windows; and no row of QUESTIONS.md or this file calls a debugging
+stepping back pass on Linux, macOS and Windows; each switch of d answers, or has its reason; and no row of QUESTIONS.md or this file calls a debugging
 feature "not offered".  Hand over b and c each on its own.
 
 ### 12. The ledger says what is there today

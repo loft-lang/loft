@@ -1683,6 +1683,10 @@ static LOFT_COLD void loft_write_dropped(loft_cx *cx, loft_ref r, const char *fi
 #if defined(LOFT_STRICT_STORES) && !defined(LOFT_STRICT_ON)
 #define LOFT_STRICT_ON 1
 #endif
+/* A freed store's number is given to no other one: with the checks, or alone (`LOFT_NO_SLOT_REUSE`). */
+#if defined(LOFT_STRICT_STORES) && !defined(LOFT_NO_REUSE_ON)
+#define LOFT_NO_REUSE_ON LOFT_STRICT_ON
+#endif
 #if defined(LOFT_POISON) && !defined(LOFT_POISON_ON)
 #define LOFT_POISON_ON 1
 #endif
@@ -1985,21 +1989,21 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
 #endif
 #ifdef LOFT_STRICT_STORES
     /* `no_slot_reuse`: every slot below the floor was made once, and stays dead once freed. */
-    if (LOFT_STRICT_ON) nr = cx->strict_floor;
+    if (LOFT_NO_REUSE_ON) nr = cx->strict_floor;
     else
 #endif
     if (cx->hint_table == cx->stores && cx->hint <= cx->nstores) nr = cx->hint;
     while (nr < cx->nstores && (cx->stores[nr].live || LOFT_STORE_SKIP(nr))) nr++;
 #ifdef LOFT_STRICT_STORES
-    if (LOFT_STRICT_ON) cx->strict_floor = nr + 1;
-    if (LOFT_STRICT_ON && nr >= 0xFFFF) {
+    if (LOFT_NO_REUSE_ON) cx->strict_floor = nr + 1;
+    if (LOFT_NO_REUSE_ON && nr >= 0xFFFF) {
         uint32_t live = 0, i;
         for (i = 0; i < cx->nstores; i++) live += cx->stores[i].live != 0;
         fprintf(stderr, "loft: store table exhausted by the checking mode, not by a leak: this run made 65535 "
-                        "stores and %u are live.  LOFT_STRICT_STORES never reuses a freed store number, so that "
-                        "a stale reference cannot reach a newer store, and store_nr is u16.  This program frees "
-                        "and re-mints more stores than the mode can track: check it with a smaller loop count, "
-                        "or run it without the switch.\n", (unsigned) live);
+                        "stores and %u are live.  LOFT_STRICT_STORES (and LOFT_NO_SLOT_REUSE) never reuse a freed "
+                        "store number, so that a stale reference cannot reach a newer store, and store_nr is "
+                        "u16.  This program frees and re-mints more stores than the mode can track: check it "
+                        "with a smaller loop count, or run it without the switch.\n", (unsigned) live);
         abort();
     }
 #endif
@@ -2538,6 +2542,9 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
     if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores) return;
     if (cx->sp_n && loft_slice_give(cx, r.store_nr)) return;
     loft_store_t *s = &cx->stores[r.store_nr];
+#ifdef LOFT_STORE_FREE_ASKED
+    LOFT_STORE_FREE_ASKED(r.store_nr, s->live);
+#endif
 #ifdef LOFT_DOUBLE_FREE
     if (!s->pinned && !s->live) loft_note_double_free(cx, r.store_nr);
 #else
@@ -2580,7 +2587,7 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
     /* `Stores::trim_free_top`, as the interpreter's strict mode keeps it: a freed TOP slot
      * lowers the floor, down past every dead slot under it, so the next store takes that
      * number again — a run that frees and re-makes in a loop stays within the table. */
-    if (LOFT_STRICT_ON && r.store_nr + 1u == cx->strict_floor)
+    if (LOFT_NO_REUSE_ON && r.store_nr + 1u == cx->strict_floor)
         while (cx->strict_floor > 0 && !cx->stores[cx->strict_floor - 1].live) cx->strict_floor--;
 #endif
     LOFT_TRACE("F %s\n", loft_trace_name(cx, s));

@@ -93,6 +93,10 @@ static uint64_t loft_crt_op_moved[3] = { 0, 0, 0 };
 #define LOFT_OP_MOVED_RELOCATE(n) do { if (LOFT_UNLIKELY(loft_crt_op_census_on)) loft_crt_op_moved[1] += (uint64_t) (n); } while (0)
 #define LOFT_OP_MOVED_TEXT(n) do { if (LOFT_UNLIKELY(loft_crt_op_census_on)) loft_crt_op_moved[2] += (uint64_t) (n); } while (0)
 #define LOFT_STORE_SKIP(nr) loft_crt_rev_skip_slot(nr)
+static inline int loft_crt_is_strict(void);
+#define LOFT_NO_REUSE_ON (loft_crt_is_strict() || loft_crt_no_reuse_on)
+#define LOFT_STORE_FREE_ASKED(nr, live) do { if (LOFT_UNLIKELY(loft_crt_trace_db_on)) \
+        fprintf(stderr, "[db] free #%u name= pc=%u already_free=%s\n", (unsigned) (nr), (unsigned) loft_crt_cur_pc, (live) ? "false" : "true"); } while (0)
 #define LOFT_STORE_MADE(nr) (loft_crt_note_pc((nr), loft_crt_cur_pc), loft_crt_note_subject((nr), loft_crt_subject_on))
 #include "loft_store.h"
 static int loft_crt_strict_on = -1;
@@ -117,6 +121,8 @@ static void loft_crt_show_chain(void);
 static int loft_crt_keyed_verify_on = -1;
 static int loft_crt_no_one_probe_on = -1;
 static int loft_crt_no_typed_keyed_on = -1;
+static int loft_crt_no_reuse_on = 0;
+static int loft_crt_trace_db_on = 0;
 static void loft_crt_on_store_freed(loft_cx *cx, uint32_t nr);
 #define loft_store_freed(cx, nr) (loft_store_freed(cx, nr), loft_crt_on_store_freed(cx, nr))
 #include "loft_rt.h"
@@ -227,17 +233,14 @@ static LOFT_COLD void loft_crt_caught(loft_cx *cx) {
     }
 #define LOFT_CRT_END(cx) do { if (loft_crt_test_armed) { (cx)->in_test = 0; (cx)->lazy_jmp = 0; } } while (0)
 
+static void loft_crt_refresh_env(void);
+
 void loft_crt_test_arm(int64_t on) {
     loft_crt_test_armed = on ? 1 : 0;
     loft_crt_test_faulted = 0;
     loft_main_cx.in_test = 0;
     loft_main_cx.fail_msg.len = 0;
-    if (loft_crt_strict_on < 0) {
-        const char *s = getenv("LOFT_STRICT_STORES");
-        loft_crt_strict_on = (s && strcmp(s, "0") != 0) ? 1 : 0;
-        const char *p = getenv("LOFT_POISON");
-        loft_crt_poison_on = (p && strcmp(p, "0") != 0) ? 1 : 0;
-    }
+    if (loft_crt_strict_on < 0) loft_crt_refresh_env();
 }
 
 static void loft_crt_refresh_env(void) {
@@ -251,6 +254,12 @@ static void loft_crt_refresh_env(void) {
     loft_crt_no_one_probe_on = (nop && *nop && strcmp(nop, "0") != 0) ? 1 : 0;
     const char *ntk = getenv("LOFT_NO_TYPED_KEYED");
     loft_crt_no_typed_keyed_on = (ntk && *ntk && strcmp(ntk, "0") != 0) ? 1 : 0;
+    /* `LOFT_NO_SLOT_REUSE`: a freed store's number is given to no other, without the reports of
+     * `LOFT_STRICT_STORES`.  `LOFT_TRACE_DB`: a line for each record store asked for and each free. */
+    const char *nr = getenv("LOFT_NO_SLOT_REUSE");
+    loft_crt_no_reuse_on = (nr && *nr && strcmp(nr, "0") != 0) ? 1 : 0;
+    const char *td = getenv("LOFT_TRACE_DB");
+    loft_crt_trace_db_on = (td && *td && strcmp(td, "0") != 0) ? 1 : 0;
     (void) getenv("LOFT_NO_FAST_ORDER");
     (void) getenv("LOFT_NO_HALF_LOAD");
 }
@@ -812,6 +821,12 @@ int64_t loft_crt_watch_step(int64_t pc) {
 }
 
 int64_t loft_crt_strict_enabled(void) { return loft_crt_is_strict(); }
+
+/* `LOFT_TRACE_DB`: is each record store asked for told of? */
+int64_t loft_crt_trace_db(void) {
+    (void) loft_crt_is_strict();
+    return loft_crt_trace_db_on;
+}
 
 /* How many uses after free the run made so far. */
 int64_t loft_crt_strict_count(void) {
@@ -2401,6 +2416,14 @@ int64_t loft_crt_stack_str(char *out, int64_t cap, int64_t store, int64_t at) {
     return len;
 }
 
+/* A store of the interpreter itself given back: `LOFT_TRACE_DB` tells of the program's. */
+static void loft_crt_free_own(loft_cx *cx, loft_ref r) {
+    const int on = loft_crt_trace_db_on;
+    loft_crt_trace_db_on = 0;
+    loft_free_ref(cx, r);
+    loft_crt_trace_db_on = on;
+}
+
 /* The run's end: the stack store released (a pinned store keeps itself from `loft_free_ref`). */
 void loft_crt_stack_free(int64_t store) {
     loft_cx *cx = &loft_main_cx;
@@ -2416,10 +2439,10 @@ void loft_crt_stack_free(int64_t store) {
     }
     loft_store_t *s = &cx->stores[store];
     s->pinned = 0;
-    loft_free_ref(cx, loft_crt_ref(cx, store, LOFT_ST_PRIMARY, 8));
+    loft_crt_free_own(cx, loft_crt_ref(cx, store, LOFT_ST_PRIMARY, 8));
     if (loft_crt_dummy_const >= 0 && (uint32_t) loft_crt_dummy_const < cx->nstores && cx->stores[loft_crt_dummy_const].live) {
         cx->stores[loft_crt_dummy_const].pinned = 0;
-        loft_free_ref(cx, loft_crt_ref(cx, loft_crt_dummy_const, LOFT_ST_PRIMARY, 8));
+        loft_crt_free_own(cx, loft_crt_ref(cx, loft_crt_dummy_const, LOFT_ST_PRIMARY, 8));
     }
     loft_crt_dummy_const = -1;
 }
@@ -2476,7 +2499,7 @@ void loft_crt_free_constant(int64_t store) {
     s->pinned = 0;
     s->read_only = 0;
     s->defined = 0;
-    loft_free_ref(cx, loft_crt_ref(cx, store, LOFT_ST_PRIMARY, 8));
+    loft_crt_free_own(cx, loft_crt_ref(cx, store, LOFT_ST_PRIMARY, 8));
 }
 
 /* The reference a PLACE holds — a frame slot (`(stack, 1, 8 + at)`), a field, an element —

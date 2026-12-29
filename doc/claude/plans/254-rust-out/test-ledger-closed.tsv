@@ -2030,3 +2030,7 @@ c_emit.rs	the_c_parses_text_as_the_interpreter_does	closed: selfhost/tests/cross
 engine_host_kernel.rs	every_browser_kernel_native_is_registered_for_wasm	leaves: The table it reads is the wasm bundle of the Rust; what a page built from C lacks is PORT_WORK Part 8, 37 (loft#3476)
 engine_host_kernel.rs	the_shared_client_loop_calls_only_natives_the_browser_kernel_has	leaves: The table it reads is the wasm bundle of the Rust; in a page built from C the compiler names a native that is not there (PORT_WORK Part 8, 37, loft#3476)
 slot_matrix.rs	every_family_of_the_register_has_its_gate	leaves: It holds a list of the Rust test file; a loft test that asks the script for its families needs no list
+redundant_free.rs	a_default_arm_mint_is_released_once	closed: selfhost/tests/store_trace_test.loft::test_a_store_is_given_back_once (the four programs, and the switch that gives a store back twice)
+redundant_free.rs	a_keyed_default_arm_mint_is_released_once	closed: selfhost/tests/store_trace_test.loft::test_a_store_is_given_back_once (the four programs, and the switch that gives a store back twice)
+redundant_free.rs	the_borrow_arm_releases_nothing_twice	closed: selfhost/tests/store_trace_test.loft::test_a_store_is_given_back_once (the four programs, and the switch that gives a store back twice)
+redundant_free.rs	the_harness_can_see_a_redundant_free	closed: selfhost/tests/store_trace_test.loft::test_a_store_is_given_back_once (the four programs, and the switch that gives a store back twice)
