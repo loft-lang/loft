@@ -760,7 +760,14 @@ fn fields_into(ts: vector<ir::DbType>, tp: integer, fields: vector<ir::DbField>,
 // ): a struct-enum variant is claimed at its ENUM's size — the
 // largest variant's — so any variant can be written over it in place; every other type at its
 // own.  The first enum, in type order, that lists `tp` and is larger.
+// loft#1070 — every record is made at the size this answers, so here the row of a type variable is
+// refused: one that is left after the substitution would read each field at another type's place.
 pub fn enum_parent_size(ts: vector<ir::DbType>, tp: integer) -> integer {
+  name = ts[tp]?.name ?? "";
+  assert(
+    !name.starts_with("__typevar_"),
+    "internal compiler error: a record is being allocated with a generic TYPE VARIABLE's row ({name}, kt={tp}) — a template's layout escaped substitution, so its fields would be read at the wrong offsets. Please report this program at https://github.com/loft-lang/loft/issues"
+  );
   own = ts[tp]!.size;
   for t in ts {
     match t.parts[0]! {
