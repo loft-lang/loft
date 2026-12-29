@@ -778,6 +778,21 @@ impl Run<'_> {
                     let val = Self::read(&st, *t);
                     Some((st, val))
                 }
+                // So does a heap member of that hold: the tuple around it keeps the stores of
+                // its members joined, and `m = s.0` binds each one off the hold.
+                None if !self.params.contains(t)
+                    && st.vars.contains_key(t)
+                    && self.member_is_heap(*t, *i)
+                    && self
+                        .data
+                        .def(self.d_nr)
+                        .variables
+                        .tuphold_origin
+                        .contains_key(t) =>
+                {
+                    let val = Self::read(&st, *t);
+                    Some((st, val))
+                }
                 None if self.params.contains(t) && self.member_is_heap(*t, *i) => Some((
                     st,
                     Val {
