@@ -1097,7 +1097,9 @@ default that looped, `= len([for x in 0..3 { x }])`, answered 0 (loft#3351).  A 
 answers elsewhere, and a function value in it may read the record: `= { f = fn(x: integer) -> integer { x + $.k }; f(4) }`.
 In a **generic** struct a default that builds a value from `$`, such as `text = "{$.n}"`, answered garbage,
 and `fn f<T>(v: T, w: vector<T> = [v, v])` stopped the compiler; both work (loft#3398).  A variant's default
-may read the fields before it through `$`, as a struct's may.
+may read the fields before it through `$`, as a struct's may.  A field's default may build a
+record of the field's own kind, `next: Node? = Node { n: 9, next: null }`, and reads a field that is declared
+further down.
 
 **`$` in a default is the record that holds the field.**  With `struct A { c: integer = 2, l: integer = $.c + 1 }`
 in a field `b: A`, a literal that leaves `b` out filled `b.l` from the first field of the outer record.  And a
