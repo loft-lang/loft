@@ -196,6 +196,7 @@ fn captured_only_by_borrowers(
         };
         if !data.def(*record).label().starts_with("__closure_")
             || local_slot(data, function, *record, v, "") == usize::MAX
+            || took_a_namesake(function, built_with, w, v)
         {
             continue;
         }

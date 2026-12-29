@@ -3628,6 +3628,10 @@ pub(super) fn stays_beside_a_leaver(
         let over = |r: u32| {
             let slot = super::capture_builds::local_slot(data, function, r, c, "");
             slot != usize::MAX
+                // A record whose build took another variable of the name is not over this one.
+                && records.iter().any(|&(w, of)| {
+                    of == r && !super::capture_builds::took_a_namesake(function, builds, w, c)
+                })
                 && !data.inline_value_capture(&data.attr_type(r, slot))
                 && !records
                     .iter()
