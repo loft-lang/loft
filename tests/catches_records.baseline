@@ -42,13 +42,9 @@ rules/calls/F-ParamHeap/2735-a-walk-over-one-parameter-follows-a-removal-through
 rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-the-frame-releases-it.loft	LOFT_NO_ARG_BRANCH_ROOTS	MISS
 rules/calls/F-ParamTuple/a-by-value-tuple-parameter-is-the-callees-own-value.loft	LOFT_NO_TUPLE_PARAM_COPY	MISS
 rules/calls/F-Ret/2673-a-coalesce-tail-answers-the-record-its-call-answered.loft	LOFT_NO_NCC_ENTRY_GUARD	STATIC
-rules/calls/F-Ret/3077-a-vector-member-of-a-discharged-call-reaches-a-nullable-result.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
 rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/closures/L-CapHeap/a-captured-fn-local-chosen-by-a-branch-is-compared-by-its-closure.loft	LOFT_NO_CAPTURE_STORE_CLOSURE	STATIC
 rules/closures/L-CapOne/3007-a-closure-over-a-place-in-a-value-owns-the-value.loft	LOFT_NO_OWNER_WITNESS	MISS
-rules/closures/L-CapOwn/3139-a-closure-over-a-part-of-a-value-without-a-name-owns-that-part.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
-rules/closures/L-CapOwn/3139c-a-closure-over-a-view-into-a-part-without-a-name-owns-what-it-reads.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
-rules/closures/L-CapOwn/a-closure-that-writes-a-part-of-a-value-without-a-name-shares-it.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
 rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	LOFT_NO_LAZY_BUFFER	MISS
 rules/closures/L-CapWrite/a-closure-that-writes-its-capture-writes-the-copy-its-bind-made.loft	LOFT_NO_CLOSURE_WRITE_THROUGH	MISS
 rules/collections/Col-Concat/a-concatenation-is-a-new-vector-and-neither-operand-changes-wherever-it-stands.loft	LOFT_NO_SELF_SLICE_DEPS	MISS
@@ -64,8 +60,6 @@ rules/heap/H-Drop/2992-a-vector-rebound-in-an-arm-keeps-its-turn-at-the-scope-en
 rules/heap/H-Drop/a-coalesce-local-releases-in-reverse-binding-order.loft	LOFT_NO_NCC_BINDING_TURN	MISS
 rules/heap/H-Drop/a-coalesce-that-keeps-the-local-it-rebinds-drops-nothing.loft	LOFT_NO_SELF_REBIND_MAPPED	MISS
 rules/heap/H-Free/a-tail-match-answer-materialised-into-a-work-ref-is-freed-once.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
-rules/heap/H-FreeTwice/3077-a-collection-read-out-of-a-call-and-bound-again-is-the-locals-own.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
-rules/heap/H-FreeTwice/3077-a-member-read-out-of-a-discharged-call-is-released-once.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
 rules/heap/H-Handle/a-file-dying-anywhere-releases-its-handle.loft	LOFT_NO_CLEAR_RELEASE	MISS
 rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft	LOFT_NO_CLEAR_RELEASE	MISS
 rules/heap/H-Materialise/a-disturbed-keyed-view-keeps-the-value-at-its-bind.loft	LOFT_NO_CALLEE_DISTURB	MISS
