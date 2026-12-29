@@ -9,6 +9,7 @@
 // @ARGS: --lib lib/loft_syntax/src
 use process;
 use lil_self_update::*;
+use scratch;
 use lil_install;
 use lil_host;
 use lil_integrity;
@@ -175,7 +176,7 @@ fn test_a_bundle_replaces_what_it_has() {
   assert(body("{base}/root/SHA256SUMS") == body("{base}/new/SHA256SUMS"), "the manifest");
   assert(body("{base}/root/bin/othertool") == "NOT OURS" && body("{base}/root/share/unrelated.conf") == "keep", "others");
   assert(left_behind("{base}/root") == 0, "what was set aside");
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
 
 #test
@@ -187,7 +188,7 @@ fn test_a_program_can_still_be_run() {
     t: process::Command = "test -x {process::path("{base}/root/bin/loft")}";
     assert(t.run().ok, "it may run");
   }
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
 
 #test
@@ -198,7 +199,7 @@ fn test_a_bundle_that_contradicts_itself() {
   assert(done.problem == "staged bundle failed its own manifest: files: 1 changed: default/a.loft", done.problem);
   assert(held("{base}/root") == "OLD OLD", "nothing moved");
   assert(apply(base, true).problem == "" && held("{base}/root") == "NEW TAMPERED", "what its user insists on");
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
 
 #test
@@ -209,7 +210,7 @@ fn test_a_failure_half_way_puts_all_back() {
   done = apply(base, true);
   assert(done.problem == "staged bundle is missing default/a.loft — the installation was restored", done.problem);
   assert(held("{base}/root") == "OLD OLD" && left_behind("{base}/root") == 0, held("{base}/root"));
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
 
 #test
@@ -220,7 +221,7 @@ fn test_what_does_not_verify_afterwards_is_put_back() {
   done = apply(base, false);
   assert(done.problem.starts_with("updated installation failed verification: stdlib set: 1 file(s)") && done.problem.ends_with("— the installation was restored"), done.problem);
   assert(held("{base}/root") == "OLD OLD" && left_behind("{base}/root") == 0, held("{base}/root"));
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
 
 #test
@@ -232,7 +233,7 @@ fn test_a_path_outside_the_bundle() {
     // The manifest is not asked when it is forced: the path still is.
     assert(apply(base, true).problem == "staged bundle lists an unsafe path: {p}", p);
     assert(held("{base}/root") == "OLD OLD", p);
-    remove_tree(base);
+    scratch::remove_tree(base);
   }
 }
 
@@ -246,7 +247,7 @@ fn test_a_bundle_of_ones_own() {
   assert(held("{base}/root") == "NEW NEW" && body("{base}/root/bin/othertool") == "NOT OURS", "its files and no other");
   // The old manifest is not of these files.
   assert(!exists("{base}/root/SHA256SUMS"), "the old manifest");
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
 
 // ---- Fetching ----------------------------------------------------------------------------------
@@ -281,7 +282,7 @@ fn test_a_bundle_is_unpacked_when_it_is_the_one_named() {
     got = fetch_bundle("file://{zip}", hash_of(zip), "{base}/none");
     assert(got.problem.contains("does not look like a release bundle"), "{got}");
   }
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
 
 #test
@@ -295,7 +296,7 @@ fn test_an_archive_with_a_name_outside_it() {
     assert(got.dir == "" && got.problem == "the bundle has a file outside it: ../escaped.txt.  Nothing was unpacked.", "{got}");
     assert(len([for n in list_dir("{base}/stage/x") ?? [] if n != "." && n != ".." { n }]) == 0, "nothing of it is unpacked");
   }
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
 
 #test
@@ -322,7 +323,7 @@ fn test_an_archive_with_a_link() {
     _ = fetch_bundle("file://{zip}", hash_of(zip), "{base}/stage2");
     assert(body("{base}/away/canary.txt") == "untouched" && !exists("{base}/away/loft"), "nothing is written where it leads");
   }
-  remove_tree(base);
+  scratch::remove_tree(base);
   assert(!exists("{base}"), "the link is taken away and not what it leads to");
 }
 
@@ -350,7 +351,7 @@ fn test_the_command_with_a_bundle_at_hand() {
   // (Before anything moves: the dry run says it too.)
   assert(run(["--from", "{base}/new", "--dry-run"], "2026.12.0", root, "{base}/share/default", HERE, o) == 1, "shadowed, and only looking");
   assert(run(["--from", "{base}/new"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "NEW NEW", "installed");
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
 
 // loft#3353: what the command does not know is no update.
@@ -368,7 +369,7 @@ fn test_a_word_it_does_not_know_changes_nothing() {
     assert(run(["--from", "{base}/new", h], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "OLD OLD", h);
   }
   assert(run(["--force", "--from", "{base}/new"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "NEW NEW", "each it knows, in any order");
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
 
 #test
@@ -386,5 +387,5 @@ fn test_the_command_with_a_registry() {
     assert(run(["--allow-unsigned"], "2026.12.0", root, own, "sparc-sun-solaris", o) == 0 && held(root) == "OLD OLD", "not for this machine");
     assert(run(["--allow-unsigned"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "NEW NEW", "installed");
   }
-  remove_tree(base);
+  scratch::remove_tree(base);
 }
