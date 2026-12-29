@@ -50,19 +50,15 @@ fn i889_hash(n: integer) -> hash<I889Cell[q, r]> {
   for i in 0..n { h[i + 7, 0] = I889Cell { q: i + 7, r: 0 }; }
   h
 }
-fn i889_index(n: integer) -> index<I889Cell[q]> {
-  x: index<I889Cell[q]> = [];
-  for i in 0..n { x[i + 7] = I889Cell { q: i + 7, r: 0 }; }
-  x
-}
 fn i889_trie(n: integer) -> trie<I889Txt[tq]> {
   t: trie<I889Txt[tq]> = [];
   for i in 0..n { t["k{i + 7}"] = I889Txt { tq: "k{i + 7}", tr: i + 7 }; }
   t
 }
 fn i889_bag(n: integer) -> I889Bag {
-  I889Bag { b_vec: i889_vec(n), b_hash: i889_hash(n),
-            b_index: i889_index(n), b_trie: i889_trie(n) }
+  // The hash and the index are filled with the list: the three hold one set of records.
+  I889Bag { b_vec: i889_vec(n), b_hash: [],
+            b_index: [], b_trie: i889_trie(n) }
 }
 fn i889_outer(n: integer) -> I889Outer { I889Outer { o_bag: i889_bag(n), o_n: n } }
 

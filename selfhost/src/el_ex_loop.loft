@@ -15,6 +15,7 @@ use binds;
 use fold;
 use el_vars;
 use el_types;
+use el_variant_answers;
 use el_schema;
 use el_convert;
 use frame;
@@ -3297,7 +3298,7 @@ pub fn special_form_hint(e: el::El, vars: el_vars::Vars, name: text, arg_idx: in
     vars.lambda_hint = ir::TyFunction { args: [elem], result: ir::TyBoolean, dep: [], consts: if elem_const { 1 } else { 0 } };
   } else if name == "reduce" && arg_idx == 2 {
     t1 = types[1] ?? ir::TyUnknown { n: 0 };
-    acc = if el_types::is_unknown(t1) { ir::TyUnknown { n: 0 } } else { el_types::without_deps(el_types::unrewritten(t1)) };
+    acc = if el_types::is_unknown(t1) { ir::TyUnknown { n: 0 } } else { el_variant_answers::fold_by_answers(e, el_types::without_deps(el_types::unrewritten(t1)), node) };
     vars.lambda_node = node;
     vars.lambda_hint = ir::TyFunction { args: [acc, elem], result: acc, dep: [], consts: if elem_const { 2 } else { 0 } };
   }

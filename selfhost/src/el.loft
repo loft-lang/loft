@@ -478,6 +478,18 @@ pub struct NamedBelow {
   pub callee: text
 }
 
+// What a lambda answers (`el_variant_answers`): the variant, or the enum where it answers more than one.
+pub struct LambdaAnswer {
+  pub fn_nr: integer,
+  pub tp: ir::TypeT
+}
+
+// What the function given as the argument at a syntax node answers.
+pub struct GivenFunction {
+  pub node: integer,
+  pub tp: ir::TypeT
+}
+
 pub struct LateLambdaRet {
   pub lambda: integer,
   pub callee: text,
@@ -1035,6 +1047,9 @@ pub struct El {
   pub variant_mentions: vector<VariantMention> = [],
   pub named_below: vector<NamedBelow> = [],
   pub late_lambda_returns: vector<LateLambdaRet> = [],
+  pub lambda_answers: vector<LambdaAnswer> = [],
+  pub given_functions: vector<GivenFunction> = [],
+  pub last_lambda: integer = -1,
   pub late_null_lines: vector<VarNullLine> = [],
   pub union_slot_frames: vector<SlotFrame> = [],
   pub closure_args: vector<ClosureArgSite> = [],

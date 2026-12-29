@@ -29,6 +29,7 @@ use el;
 use el_vars;
 use el_rebind;
 use el_types;
+use el_variant_answers;
 use scope_fn;
 use scope_capture_adoption;
 use el_retpromo;
@@ -1695,6 +1696,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         // so what it borrows is what that hint names — the element of the stage before it —
         // and never what the first pass's prediction named.)
         if a#index < len(short_names) && a#index < len(vars.vars) {
+          el_variant_answers::widen_parameter(e, vars, a#index, a.typedef, len(short_names));
           _ = el_vars::change_var_type(e, vars, a#index, a.typedef);
         }
         if a.constant {
@@ -1970,6 +1972,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       code = el_def_place_return::finalize_place_return(e, vars, code, rt);
     }
     e.b.data.definitions[e.context].code = [code];
+    if made && starts_with(name, "__lambda_") {
+      el_variant_answers::settle(e, e.context);
+    }
     el_ex_assign::refuse_unmarked_foreign_return(e, vars, code, el::after_node(e, body!));
     el_exposed_write::warn(e, vars, code);
     // The return-promotion verdicts Rust's `ref_return` takes on this body, for the route gate.
