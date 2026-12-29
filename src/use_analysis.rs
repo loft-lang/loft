@@ -2234,7 +2234,7 @@ pub(crate) fn fnref_target_in(rhs: &Value) -> Option<u32> {
 ///
 /// Every branch is yielded, so a fn-ref genuinely chosen between two lambdas
 /// (`f = if c { a } else { b }`) still reports the ambiguity that reading is for.
-fn collect_yielded<'a>(rhs: &'a Value, out: &mut Vec<&'a Value>) {
+pub(crate) fn collect_yielded<'a>(rhs: &'a Value, out: &mut Vec<&'a Value>) {
     let tail = |ops: &'a [Value]| {
         ops.iter()
             .rev()

@@ -31,6 +31,16 @@ neither changes anything (loft#3353).
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
 and left the list without the record.  Write `by_id += [item]`, which files it in both (loft#3467).
 
+**A `reference<T>` that a function hands back is checked by every road.** `keep = made(d).h`, with `d` made in
+the loop and `keep` outside it, was refused only where `made` wrote its record literal straight in place.
+Through a call, a local, an `if`, an optional field or answer, a tuple or a function value it compiled, as did a
+copy of an enum value, `keep = h`, and `keep` read whatever record came after `d`. So did a function that put a
+record of its own in a tuple or an optional field and answered that. Both are refused now: *"the `doc` field
+inside `keep` would outlive the record it names"*. Make the record beside its holder, outside the loop, or give
+the field the record type itself, `doc: Doc`, which holds a copy. A call through a variable that may hold any
+function is judged by what such a function could keep; call the function by its name where that is too strict
+(loft#3491).
+
 **Every `match` needs an arm for every value, or a catch-all.**  An enum's always did; now a number, a
 character, a text, a boolean and a tuple do too.  Before, a value that no arm named made the match answer
 `null`, with only advice.  `match n { 1 => 10, 2 => 20 }` is refused: *"match on integer is not exhaustive —
