@@ -724,6 +724,10 @@ pub struct El {
   pub ca_callee: vector<integer>,
   pub ca_arg: vector<integer>,
   pub ca_at: vector<ir::Position>,
+  // The functions that answer a function, each with where pass 2 used it as a value
+  // (`el_given_answers`).
+  pub value_fn: vector<integer> = [],
+  pub value_at: vector<ir::Position> = [],
   // `Parser::carrier_arguments` (P17-D6): every value pass 2 handed to a `par` worker or a call
   // that may carry a closure in a field, judged once every body is final
   // (`el_closure_flow::check_worker_carriers`).

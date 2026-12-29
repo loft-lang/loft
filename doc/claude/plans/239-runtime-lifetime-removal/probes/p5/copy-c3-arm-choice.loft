@@ -3,6 +3,5 @@
 struct P { a: integer }
 fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
 fn same(f: fn() -> integer) -> fn() -> integer { f }
-fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
 fn t(c: boolean) -> integer { s = 0; fwd = made(1); for i in 0..3 { oth = made(20); oth = made(i); g = fn() -> integer { if c { fwd() } else { oth() } }; s += g(); } s }
 fn main() { println("{t(true)} {t(false)}"); }

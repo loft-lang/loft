@@ -1594,6 +1594,7 @@ impl Parser {
             };
             tp = self.wrap_refvar_place_call(code, &tp, store_text_ret, pre_ops);
         }
+        self.name_given_closure(code, d_nr, &all_types, &mut tp);
         self.wrap_arg_write_backs(code, &tp, pres, posts);
         self.warn_text_len_byte_index(d_nr, code);
         self.warn_char_slice_byte_bound(d_nr, code);

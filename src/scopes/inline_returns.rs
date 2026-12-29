@@ -152,6 +152,42 @@ impl Scopes<'_> {
         })
     }
 
+    /// The type of the store the call of a function value `val` hands its caller: a closure's
+    /// ([`Self::own_closure_return`]) or a heap value's ([`Self::callref_heap_return`]).
+    pub(super) fn callref_owned_return(
+        &self,
+        val: &Value,
+        data: &Data,
+        function: &Function,
+        outer_call: u32,
+    ) -> Option<Type> {
+        let Value::CallRef(v_nr, _) = val.unspan() else {
+            return None;
+        };
+        self.own_closure_return(val, *v_nr, data, function)
+            .or_else(|| self.callref_heap_return(val, data, function, outer_call))
+    }
+
+    /// `@FR-L-CapOwn` — the closure the function value `v_nr` answers in `val` is one of its own,
+    /// which is the caller's: its type, borrowing nothing.  `None` for any other answer.
+    fn own_closure_return(
+        &self,
+        val: &Value,
+        v_nr: u16,
+        data: &Data,
+        function: &Function,
+    ) -> Option<Type> {
+        if !super::displaced_closure::answers_own_closure(val, function, data) {
+            return None;
+        }
+        let Type::Function(_, ret, ..) = function.tp(v_nr).base() else {
+            return None;
+        };
+        self.pending_join_witness.set(u16::MAX);
+        let (returned, opt) = ret.peel_optional();
+        Some(Self::reopt(opt, returned.with_deps(&Deps::none())))
+    }
+
     /// Check whether a scanned argument at position `arg_idx` is an inline
     /// struct-returning call that needs lifting to a temporary variable.
     /// Returns the struct definition number if lifting is needed, None
@@ -178,7 +214,7 @@ impl Scopes<'_> {
     /// An unknown or ambiguous target answers `None`: the result is not lifted,
     /// which is the pre-existing behaviour (it leaks, and a leak is recoverable
     /// where a premature free is not).
-    pub(super) fn callref_owned_return(
+    fn callref_heap_return(
         &self,
         val: &Value,
         data: &Data,

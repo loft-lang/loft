@@ -699,6 +699,8 @@ pub struct Parser {
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
+    /// The functions that answer a function, used as a value on pass 2 (`given_answers`).
+    pub(crate) function_values: Vec<given_answers::FunctionValue>,
     /// P17-D6 — every value pass 2 handed to a `par` worker or a call that may carry a
     /// closure in a field, judged once every body is final (`check_worker_carriers`).
     pub(crate) carrier_arguments: Vec<closure_flow::CarrierArgument>,
@@ -2648,6 +2650,8 @@ mod function_names;
 mod generic_return;
 mod generic_writes;
 mod generics;
+mod given_answers;
+mod given_closure;
 mod head_cells;
 mod header_sweep;
 mod held_defaults;
@@ -2891,6 +2895,7 @@ impl Parser {
             compound_checks: Vec::new(),
             key_write_checks: Vec::new(),
             closure_arguments: Vec::new(),
+            function_values: Vec::new(),
             carrier_arguments: Vec::new(),
             pending_key_facts: Vec::new(),
             comprehension_fact: None,

@@ -108,7 +108,7 @@ under `LOFT_NO_CALLED_ARGUMENT_ANSWER=1` and `LOFT_NO_MOVED_VARIANT=1`.  The bis
 called through such an answer that leaks, is freed twice, or answers from a value of its own.
 Guards, in `L-CapOwn/`:
 `2929w-a-named-closure-is-copied-for-a-callee-whose-answer-nothing-names.loft`, and for what is
-never copied `tests/fixtures/2929x_closure_never_copied.loft`.
+never copied `2929x-a-closure-a-copy-would-be-told-from-is-never-copied.loft`.
 
 **`LOFT_NO_DISPLACED_CLOSURE_RELEASE=1`** (`@FR-L-CapOwn`, after the scope pass, BOTH backends)
 leaves the closure `f = made(1); f = made(2)` displaces to the scan, which declines where `f` is
@@ -218,6 +218,21 @@ may hold closures of different owners (`kept_closure::Body::unowned`).  Guard
 **`LOFT_NO_CHOSEN_CAPTURE_REFUSAL=1`** (`@FR-L-CapName`, BOTH backends) lets a choice hand out a closure that
 another closure captured (`kept_closure::Body::chosen_after_capture`).  Guard
 `L-CapName/3274-a-captured-closure-is-no-arm-of-a-choice-refused.loft`.
+
+**`LOFT_NO_GIVEN_ANSWER_REFUSAL=1`** (`@FR-L-CapOwn`, `@C219`, BOTH backends) accepts a function that answers a given
+closure at one exit and its own at another, one that hands a given closure back as a value, and a lambda that
+answers a closure it captured (`Parser::check_given_answers`); a call through a function value is then not taken to
+answer a closure of the caller's own.  Such an answer leaks, or is freed twice.  Guard
+`L-CapOwn/3031-a-function-answers-a-given-closure-or-its-own-refused.loft`.
+
+**`LOFT_NO_GIVEN_CLOSURE_NAME=1`** (`@FR-L-CapOwn`, the parser, BOTH backends) leaves the call `back(h)`, which always
+hands back `h`, a value without a name (`Parser::name_given_closure`), so an exit or another call that takes it
+releases it beside `h`.  **`LOFT_NO_OWN_ARM_KEEP=1`** gives `f` one value in `f = if c { f } else { made(2) }`
+(`Parser::keep_in_own_arm`), where each arm but `f`'s own is an assignment: the closure `f` held leaks.
+**`LOFT_NO_ANSWER_PER_EXIT=1`** reads what a function's answered closure captured off one of its exits
+(`capture_takeover::frame_records`), so an answer of another exit leaves its caller with a captured closure
+that is released too early.  Guard for the three:
+`L-CapOwn/3234-a-closure-handed-back-keeps-its-name-and-its-owner.loft`.
 
 **`LOFT_NO_TUPLE_FN_HOIST=1`** (`@FR-L-CapOwn`, `@FR-T-Ret`, BOTH backends) computes a tuple with a closure in it
 after the frame's releases, where a bare closure is computed ahead of them (`returns::answers_a_function`).

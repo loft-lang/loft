@@ -1,0 +1,190 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapOwn` — a call that always hands back the closure it was given.
+// `fn back(f: fn() -> integer) -> fn() -> integer { f }` makes no closure: `back(h)` is `h` again,
+// whoever holds it.  Every site that decides who releases a closure reads names, so the call is run
+// for what it does and its value is written as the name it was given.
+// Part of the scope and lifetime tracker (`@I60`).
+use el;
+use el_ir;
+use el_types;
+use el_vars;
+use el_fn_sources;
+use ir;
+use ir_same_read;
+use scope_closure_copy;
+
+// The block that runs such a call and yields the name.
+const GIVEN = "given closure";
+
+// What a call of `d` answers: its code and its type.
+pub struct Named {
+  pub code: ir::Node,
+  pub tp: ir::TypeT
+}
+
+// Is `n` such a block?
+pub fn is_given(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) { NdBlock { block } => block[0]!.name == GIVEN, _ => false }
+}
+
+// Is `n` the read of a closure this lambda captured?
+fn is_captured_read(n: ir::Node) -> boolean {
+  match n { NdBlock { block } => block[0]!.name == scope_closure_copy::FIELD_READ, _ => false }
+}
+
+// The call of function `d` with `args`, of types `types`, written as the name whose closure it hands
+// back, of that name's type; null where the call answers another closure.
+// `LOFT_NO_GIVEN_CLOSURE_NAME=1` leaves the call.  A call of the function being read is left as it
+// is: its own answer is not known yet.
+pub fn name_given_closure(e: el::El, vars: el_vars::Vars, d: integer, args: vector<ir::Node>, types: vector<ir::TypeT>) -> Named? {
+  if e.first_pass || d == e.context || !(el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyFunction) || env_variable("LOFT_NO_GIVEN_CLOSURE_NAME") != null {
+    return null;
+  }
+  of = scope_closure_copy::gives(e.b, d, []);
+  if of.own || len(of.params) == 0 {
+    return null;
+  }
+  deps: vector<integer> = [];
+  for p in of.params {
+    if p >= len(args) || p >= len(types) {
+      return null;
+    }
+    name = el_ir::unspan(args[p]!);
+    if name is NdFnRef || name is NdInt || !(ir_same_read::pure(e.b, name) || is_captured_read(name)) {
+      return null;
+    }
+    for x in el_types::deps(types[p]!) {
+      if !deps.contains(x) {
+        deps += [x];
+      }
+    }
+  }
+  sort(deps);
+  tp = el_types::with_deps(types[of.params[0]!]!, deps);
+  call = ir::NdCall { def_nr: d, args: args };
+  if len(of.params) > 1 {
+    return Named { code: call, tp: tp };
+  }
+  // The call's own answer is a closure one of the names holds: this name for it releases nothing.
+  lent = el_vars::add_variable(vars, "__given_{len(vars.vars)}", el_types::without_deps(tp), el_vars::Made);
+  el_vars::set_skip_free(vars, lent, "name_given_closure");
+  Named { code: el_ir::v_block([el_ir::v_set(lent, call), el_ir::unspan(args[of.params[0]!]!)], tp, GIVEN), tp: tp }
+}
+
+// `f = back(h)`: a local bound to the closure of another local keeps the call.  Its type says that
+// `f` borrows from `h`, and a closure over `f` is not one over `h`'s other name (`@FR-L-CapName`
+// refuses `f = h` there).
+fn bind_given_closure(vars: el_vars::Vars, code: ir::Node) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: bind_given_closure(vars, inner) },
+    NdSet { var, inner } => {
+      call = given_call(vars, inner);
+      if call != null { el_ir::v_set(var, call!) } else { code }
+    },
+    _ => code
+  }
+}
+
+fn given_call(vars: el_vars::Vars, value: ir::Node) -> ir::Node? {
+  match el_ir::unspan(value) {
+    NdBlock { block } => if block[0]!.name == GIVEN && len(block[0]!.operators) == 2 {
+      named = match el_ir::unspan(block[0]!.operators[1]!) { NdVar { n } => !vars.vars[n]!.argument, _ => false };
+      if named {
+        return match block[0]!.operators[0]! { NdSet { inner } => inner, _ => null };
+      }
+    },
+    _ => {}
+  }
+  null
+}
+
+// Notes what the assignment `code` gives the fn local `v`, and answers the assignment as it is run.
+//
+// `f = if c { f } else { made(2) }` is `if c { } else { f = made(2); }`: an arm that answers `f`
+// itself gives it nothing, and each other arm is an assignment of its own, which releases the
+// closure `f` held (`@FR-L-CapOwn`).  `LOFT_NO_OWN_ARM_KEEP=1` leaves the choice as one value.
+pub fn bind_closure(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) -> ir::Node {
+  given = bind_given_closure(vars, code);
+  if keeps_in_own_arm(e, vars, given, v) {
+    value = match el_ir::unspan(given) { NdSet { inner } => inner, _ => ir::NdNull };
+    out = assign_by_arm(e, vars, value, v);
+    el_vars::make_independent(vars, v, v);
+    return out;
+  }
+  named = el_fn_sources::name_arm_closures(e, vars, v, given);
+  note_assigned(e, vars, v, named);
+  named
+}
+
+fn note_assigned(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) {
+  el_fn_sources::name_displaced_closure(e, vars, v, code);
+  el_fn_sources::note_bind(e, vars, v, code);
+}
+
+// Is `code` such an assignment?  Not where `v` may hold the closure of another name: an arm's
+// release of what it held would release that one's.
+fn keeps_in_own_arm(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer) -> boolean {
+  if env_variable("LOFT_NO_OWN_ARM_KEEP") != null || vars.vars[v]!.argument {
+    return false;
+  }
+  value = match el_ir::unspan(code) { NdSet { var, inner } => if var == v { inner } else { return false }, _ => return false };
+  if !is_choice(value) || !answers_itself(value, v) || len(el_fn_sources::sources_of(e, v, value).named) > 0 {
+    return false;
+  }
+  for g in vars.fn_sources {
+    if g.v == v {
+      return len(g.named) == 0;
+    }
+  }
+  false
+}
+
+// A block whose value is its last statement's, not one the compiler built around a closure.
+fn yields_last(name: text) -> boolean {
+  name != "fn_ref_with_closure" && name != scope_closure_copy::FIELD_READ
+}
+
+// Does an arm of `n` answer `v` itself?
+fn answers_itself(n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: x } => x == v,
+    NdIf { t, f } => answers_itself(t, v) || answers_itself(f, v),
+    NdBlock { block } => yields_last(block[0]!.name) && len(block[0]!.operators) > 0 && answers_itself(block[0]!.operators[-1]!, v),
+    _ => false
+  }
+}
+
+fn is_choice(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf => true,
+    NdBlock { block } => yields_last(block[0]!.name) && len(block[0]!.operators) > 0 && is_choice(block[0]!.operators[-1]!),
+    _ => false
+  }
+}
+
+fn assign_by_arm(e: el::El, vars: el_vars::Vars, value: ir::Node, v: integer) -> ir::Node {
+  match value {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: assign_by_arm(e, vars, inner, v) },
+    NdIf { cond, t, f } => {
+      yes = assign_by_arm(e, vars, t, v);
+      no = assign_by_arm(e, vars, f, v);
+      return ir::NdIf { cond: cond, t: yes, f: no };
+    },
+    NdBlock { block } => if yields_last(block[0]!.name) {
+      ops = [for op in block[0]!.operators { op }];
+      if len(ops) > 0 {
+        ops[len(ops) - 1] = assign_by_arm(e, vars, ops[-1]!, v);
+      }
+      bl = block[0]!;
+      return ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
+    },
+    NdVar { n } => if n == v { return ir::NdNull; },
+    NdReturn => return value,
+    _ => {}
+  }
+  one = el_ir::v_set(v, value);
+  note_assigned(e, vars, v, one);
+  one
+}
