@@ -2129,6 +2129,7 @@ pub fn node_start(e: el::El, n: integer) -> integer {
     SLambda { at } => at,
     SIf { at } => at,
     SMatch { at } => at,
+    SDollar { at } => at,
     _ => 0
   }
 }
