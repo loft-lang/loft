@@ -231,9 +231,10 @@ fn selfhost_file_passes(file: &str) {
     let source =
         fa::read_to_string(root().join("selfhost/tests").join(file)).expect("the test file");
     // A file that names the directories of the modules it tests compiles those alone, not the
-    // package.
+    // package.  The C shim of `crt` is most of the package's first compile, though, and longer than the
+    // bound on a cold Windows runner, so a file that uses it waits for the shared build as well.
     let module_dirs = module_dirs(&source);
-    if module_dirs.is_empty() {
+    if module_dirs.is_empty() || source.lines().any(|l| l.trim() == "use crt;") {
         warm_libraries();
     }
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));
