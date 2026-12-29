@@ -708,7 +708,9 @@ fn run_fn(arms: text, wide_arms: text) -> text {
   out += "      match crt::peek_u8(cbase, ip) {{\n{arms}";
   out += "    255 => {{\n      match crt::peek_u8(cbase, ip + 1) {{\n{wide_arms}      _ => {{}}\n      }}\n    }}\n";
   out += "      _ => {{}}\n      }}\n    }}\n";
-  out += "    s.code_pos = ip;\n    s.stack_pos = sp;\n    s.depth = fd;\n    op = s.code_u8();\n";
+  out += "    s.code_pos = ip;\n    s.stack_pos = sp;\n    s.depth = fd;\n";
+  // (A write the runtime refused ends the run before the next operator that says or does something outside.)
+  out += "    if crt::peek_i32(fault, 0) != 0 {{ return; }}\n    op = s.code_u8();\n";
   out += "    if op == 255 {{\n      op = 255 + s.code_u8();\n    }}\n";
   out += "    if !execute(s, op) {{\n      s.unknown = op;\n      s.stop(\"not carried: slot {{op}}\");\n    }}\n";
   out += "    if s.stopped || s.native >= 0 {{\n      return;\n    }}\n";

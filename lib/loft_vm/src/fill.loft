@@ -6518,6 +6518,7 @@ pub fn run(s: state::State, end: integer) {
     s.code_pos = ip;
     s.stack_pos = sp;
     s.depth = fd;
+    if crt::peek_i32(fault, 0) != 0 { return; }
     op = s.code_u8();
     if op == 255 {
       op = 255 + s.code_u8();
