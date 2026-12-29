@@ -1706,7 +1706,7 @@ fn slot_store_kept() -> bool {
 
 /// Does function `d` write a closure through its `&` parameter `i` on every run, itself or by a
 /// call it hands that parameter to?  A write inside a branch or a loop answers no: whether it leaves
-/// a closure behind is a fact of the run (loft#3443).  `asked` are the functions being answered
+/// a closure behind is a fact of the run.  `asked` are the functions being answered
 /// already.
 fn writes_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u32>) -> bool {
     let def = data.def(d);
@@ -1739,7 +1739,7 @@ fn writes_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u3
 }
 
 impl Run<'_> {
-    /// `@FR-L-CapOwn` — a call that writes a closure through its `&` argument (loft#3403): nothing
+    /// `@FR-L-CapOwn` — a call that writes a closure through its `&` argument: nothing
     /// releases the one the caller's name held, which no other name of the frame has.
     /// `LOFT_RECORDS_NO_WRITTEN_CLOSURE=1` reads the call as writing none.
     pub(super) fn closures_written(&mut self, s: &mut State, d: u32, args: &[Value]) {

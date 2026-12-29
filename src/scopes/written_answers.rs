@@ -356,6 +356,10 @@ fn retype(code: &Value, given: &HashMap<u32, Given>, vars: &mut Function) {
         if let Value::Set(v, rhs) = n {
             last.retain(|(to, _)| to != v);
             last.push((*v, rhs.unspan()));
+            // Whatever closure the name was given elsewhere, here it holds the twin's.
+            if matches!(rhs.unspan(), Value::Call(g, _) if given.contains_key(g)) {
+                vars.note_fn_lambda(*v, None);
+            }
         }
     });
     for (to, rhs) in last {

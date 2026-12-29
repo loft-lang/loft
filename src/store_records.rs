@@ -2375,15 +2375,41 @@ fn closure_records(
             {
                 leaving.insert(*g);
             }
-            rhs.walk(&mut |m| {
-                if let Value::FnRef(_, w, _) = m
-                    && *w != u16::MAX
-                {
-                    fn_record.insert(*g, *w);
-                }
-            });
+            if let Some(w) = built_record(data, rhs) {
+                fn_record.insert(*g, w);
+            }
         }
     });
+}
+
+/// The record of the closure `rhs` builds for the name it is bound to: the last one written in it.
+/// `@FR-L-CapOwn` — one built as an argument that the call's answer captures (`a = wrap(fn() { i })`)
+/// is not the name's: the name holds the closure `wrap` made over it, and calling it reads the
+/// argument's record.  `LOFT_RECORDS_NO_ARGUMENT_BUILD=1` takes it as the name's.
+fn built_record(data: &Data, rhs: &Value) -> Option<u16> {
+    let rhs = rhs.unspan();
+    if let Value::FnRef(_, w, _) = rhs
+        && *w != u16::MAX
+    {
+        return Some(*w);
+    }
+    let captured = match rhs {
+        Value::Call(d, _)
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ARGUMENT_BUILD").is_some()) =>
+        {
+            crate::capture_takeover::captured_params(data, *d)
+        }
+        _ => Vec::new(),
+    };
+    let mut found = None;
+    let mut at = 0;
+    rhs.for_each_child(&mut |c| {
+        if !captured.contains(&at) {
+            found = built_record(data, c).or(found);
+        }
+        at += 1;
+    });
+    found
 }
 
 fn is_analysed(data: &Data, d: u32) -> bool {
