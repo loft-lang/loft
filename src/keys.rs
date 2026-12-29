@@ -845,11 +845,9 @@ pub fn omitted_field_lint_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_OMITTED_FIELD"))
 }
 
-/// `match-scalar-hole` (loft-lang/plans#202 P3): a `match` over an integer, text or character
-/// subject that names some values and has no `_` arm — a value none of them names selects no
-/// arm, so the match answers null (`(M-Total)`) or, as a statement, does nothing.  ADVICE: the
-/// null is the rule's answer and the type carries it; the hole is said at the match because
-/// a lexer's unhandled character is otherwise silent.
+/// `match-scalar-hole`: a `match` over a plain struct whose arms leave a value out — the match
+/// answers null for it (`(M-Total)`) or, as a statement, does nothing.  ADVICE: the null is the
+/// rule's answer and the type carries it.
 ///
 /// **Default ON**; `LOFT_NO_SCALAR_HOLE` opts out. One cached env read.
 #[must_use]
