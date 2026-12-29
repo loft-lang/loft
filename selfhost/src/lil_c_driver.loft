@@ -193,7 +193,11 @@ fn takes_files(dir: text) -> boolean {
 pub fn usable_dir(prog_path: text, sub: text) -> text {
   dirs = build_dirs(prog_path);
   for d in dirs {
-    if takes_files("{d}/{sub}") { return "{d}/{sub}"; }
+    if takes_files("{d}/{sub}") {
+      // One of this user's own directories, beside those of other programs.
+      if d#index > 0 { lil_kept_file::bound_dirs(d); }
+      return "{d}/{sub}";
+    }
   }
   "{dirs[0]!}/{sub}"
 }

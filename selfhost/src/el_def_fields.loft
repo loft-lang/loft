@@ -728,6 +728,10 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
       _ => true
     };
   }
+  // (A record read from a text, or picked by a branch, is built in a place of the function's own.)
+  if (el_types::base(t) is TyReference || el_types::struct_enum_def(el_types::base(t)) >= 0) && (e.p.nodes[init] is SAs || e.p.nodes[init] is SIf) {
+    return true;
+  }
   // (A nullable record field, `p: P? = mk(6)`, takes the record a call answers.)
   if el_ex_base::is_nullable_wrapper(e, t) && e.p.nodes[init] is SCall {
     return true;

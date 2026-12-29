@@ -1,0 +1,11 @@
+# The policy of the two cells beside it: `reads` may do nothing but compute, `clock` may read the clock too.
+[sandbox]
+reads = ["fn:in_struct", "fn:in_struct_or_null", "fn:in_parse", "fn:in_json", "fn:in_variant", "fn:in_list", "fn:in_member", "fn:in_member_list", "fn:in_hash", "fn:in_optional", "fn:in_enum_member", "fn:in_a_default", "fn:computes", "fn:beside"]
+clock = ["fn:c_struct", "fn:c_parse", "fn:c_json", "fn:c_variant", "fn:c_list", "fn:c_member", "fn:c_member_list", "fn:c_hash", "fn:c_optional", "fn:c_a_default"]
+
+[profile.reads]
+allow_libs = ["code"]
+
+[profile.clock]
+allow_libs = ["code"]
+allow = ["time#read"]

@@ -1,0 +1,48 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A FIELD'S DEFAULT MAY BE A RECORD THAT IS READ FROM A TEXT, OR PICKED BY A BRANCH (`@FR-F-Default-Field`):
+// a struct, a struct that may be absent, and an enum's variant.  Each record has one of its own: a write into
+// the one leaves the next as it was.
+//
+// CHANNEL: the assertions, on both backends.
+// WITNESS: loft in loft refused each of these with "a field default of this kind".
+// HOLDS: every default is built for the record at hand.
+
+struct W { x: integer, at: integer = 5 }
+enum Pick { Aa { n: integer, k: integer = 4 }, Bb }
+BIG = 3;
+
+struct Read { x: integer, w: W = "{{x: 9}}" as W }
+struct ReadMaybe { x: integer, w: W? = "{{x: 9}}" as W? }
+struct ReadPick { x: integer, e: Pick = "Aa {{n: 3}}" as Pick }
+struct Branch { x: integer, w: W = if BIG > 2 { W { x: 1 } } else { W { x: 2 } } }
+struct BranchMaybe { x: integer, w: W? = if BIG > 2 { W { x: 1 } } else { null } }
+struct BranchNone { x: integer, w: W? = if BIG > 3 { W { x: 1 } } else { null } }
+struct BranchPick { x: integer, e: Pick = if BIG > 2 { Aa { n: 1 } } else { Bb } }
+struct BranchPickMaybe { x: integer, e: Pick? = if BIG > 2 { Aa { n: 1 } } else { null } }
+
+fn test_a_default_read_from_a_text() {
+  assert("{Read { x: 1 }}" == "{{x:1,w:{{x:9,at:5}}}}", "a struct");
+  assert("{ReadMaybe { x: 1 }}" == "{{x:1,w:{{x:9,at:5}}}}", "a struct that may be absent");
+  assert("{ReadPick { x: 1 }}" == "{{x:1,e:Aa {{n:3,k:4}}}}", "a variant");
+}
+
+fn test_a_default_picked_by_a_branch() {
+  assert("{Branch { x: 1 }}" == "{{x:1,w:{{x:1,at:5}}}}", "a struct");
+  assert("{BranchMaybe { x: 1 }}" == "{{x:1,w:{{x:1,at:5}}}}", "a struct that may be absent");
+  assert(BranchNone { x: 1 }.w == null, "an absent one");
+  assert("{BranchPick { x: 1 }}" == "{{x:1,e:Aa {{n:1,k:4}}}}", "a variant");
+  assert("{BranchPickMaybe { x: 1 }}" == "{{x:1,e:Aa {{n:1,k:4}}}}", "a variant that may be absent");
+}
+
+fn test_each_record_has_its_own() {
+  all: vector<Read> = [Read { x: 1 }];
+  all += [Read { x: 2 }];
+  all[0].w.x = 30;
+  assert("{all}" == "[{{x:1,w:{{x:30,at:5}}}},{{x:2,w:{{x:9,at:5}}}}]", "{all}");
+  one = Branch { x: 1 };
+  one.w.at = 6;
+  two = Branch { x: 2 };
+  assert(one.w.at == 6 && two.w.at == 5, "{one} {two}");
+}
