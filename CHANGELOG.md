@@ -27,6 +27,12 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A designated function's write through a link is judged as a write to what the link names.**  Under a `[sandbox]`
+policy, `n = 9` for a parameter `n: &integer`, `r = &e.hp; r = 9`, `(e.hp, m) = (9, 2)` and `x#remove` in a loop over
+a parameter's list need what `e.hp = 9` needs, and are refused at load without it.  What the function built or copied
+itself it writes freely, also what it answers.  A grant for a field holds for a write of the field itself, not for one
+through a link to it.
+
 **A function field needs a function.**  `Button { label: "Save" }` for a record with `click: fn() -> text` is an
 error now, and so are `text as Button` and `Button.parse(…)`: nothing said which function an absent field holds,
 and calling it stopped the interpreter.  Name one in the literal, or give the field a default,
@@ -945,6 +951,13 @@ a struct with no list prints as it did (loft#3203).
 a call; written out they went to both, and now they always do.  Fill one of the two:
 `Shop { by: rows(), all: rows() }` has every record twice in `all` (loft#3203).
 
+**A lambda given to a generic may answer another variant.**  With `enum S { Empty, Hold { sum: integer } }`,
+`v.reduce(Hold { sum: 0 }, |acc, e| { if e > 3 { Empty } else { Hold { sum: e } } })` answered a `Hold` of zeros where
+the lambda gave `Empty`; other spellings of it were refused.  Everything the call hands on is now an `S`.  Where the
+`Empty` arm never ran such a program was right, and may need a change: a function that takes a `Hold` alone, given
+beside such a lambda or handed the answer, is refused (let it take an `S`), and `acc.sum` warns until the lambda tests
+`acc is Hold` (loft#3433).
+
 ### New
 
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
@@ -1101,6 +1114,11 @@ release refuses it and says so, rather than reading it wrong.
 do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A local given an `if` or a `match` again owns the record of the arm that ran.**
+`ft = if i == 0 { may(mk(5)) } else { ex(mk(5), mk(6)).tp }`, where `may` can answer its argument, read a record
+that was released and freed another twice; beside a local, `if c { may(a) } else { b }`, one record a program was never
+freed (loft#3128).
 
 **A tuple local answered inside another tuple is released once.**  `m = (L { n: 3 }, 2); (m, 5)` freed the
 record of `m` twice, in a plain function and in a generic one, for a record, a list, a hash or a variant (loft#3130).
@@ -2478,6 +2496,14 @@ variable came from a pattern.
 the table of 20,000, and every walk over it read that whole table.  The next row added now makes the table
 again at the size of what is left, and `store_reclaim` can then return the memory.  A hash whose rows come and
 go keeps its size, where its table used to double each time it filled up with removed rows (#3116).
+
+**A closure kept from an earlier pass of a loop can be replaced after the loop.**  With `if i == 0 { s = f; }`
+in a loop whose closures share a struct, writing another closure to `s` afterwards could stop the program ("a
+store was freed twice").
+
+**`null` in one branch no longer leaks what the pass before it made.**  In a loop, `h = H { f: if i == 1 { null }
+else { make(i) } }` kept the record of the pass ahead of the `null` until the program ended; so did a `match`, a
+field write and a list's element.
 
 ## 2026-12
 

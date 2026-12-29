@@ -590,8 +590,11 @@ impl Scopes<'_> {
                 .push((std::ptr::from_ref(value).addr(), ov));
         }
         if writes_out
-            && let Some(sunk) = Self::sink_set_into_arms(v, ov, value, function, data, false)
+            && let Some(mut sunk) = Self::sink_set_into_arms(v, ov, value, function, data, false)
         {
+            if !self.loops.is_empty() {
+                super::arm_lift::release_ahead_of_null_arms(&mut sunk, ov, function, data);
+            }
             // The written-out arms are copies the author could have spelled, so they get what
             // that spelling gets, BEFORE the first arm is scanned: a per-path flag for each source
             // a copy hands off (loft#1515 — minted here, because the pre-scan pass saw one
