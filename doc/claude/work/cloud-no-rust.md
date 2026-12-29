@@ -10,7 +10,7 @@ language suite now; merge `tuxedo-merger` before you go on.  What you finish nex
 
 | Order | Work | Done when |
 |---|---|---|
-| first | **Offer what is finished**: the widths of the two runtime headers (52352cc7b3), #3396, the eight differences and the census.  Merge `tuxedo-merger`, run the port with the cures in it, then a commit with a `Ready-to-merge:` line | it is offered |
+| first | **Offer what is finished**: the widths of the two runtime headers, #3396, the eight differences and the census.  Merge `tuxedo-merger`, run the port with the cures in it, then a commit with a `Ready-to-merge:` line | it is offered |
 | 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
 | 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
 
