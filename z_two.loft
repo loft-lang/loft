@@ -1,0 +1,5 @@
+struct Dr { n: integer }
+operator drop(self: Dr) { print("d{self.n} "); }
+fn three() -> vector<Dr> { [Dr { n: 1 }, Dr { n: 2 }, Dr { n: 3 }] }
+fn a() -> fn() -> integer { f = fn() -> integer { 0 }; for x in three() { f = fn() -> integer { x.n }; } for x in three() { if x.n == 1 { f = fn() -> integer { x.n * 10 }; } } f }
+fn main() { g = a(); r = g(); println("{r} "); }

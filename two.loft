@@ -1,0 +1,3 @@
+struct R { n: integer }
+struct O { items: vector<R>, e: integer }
+fn main() { o = O { items: [R { n: 1 }], e: 4 }; p = &o; f = fn() -> integer { o.e + p.e }; r = f(); println("{r}"); }

@@ -1,0 +1,7 @@
+struct Q { n: integer }
+struct O { n: integer, q: Q }
+struct W { k: integer, f: fn() -> integer }
+fn mk(n: integer) -> O { O { n: n, q: Q { n: n + 1 } } }
+fn total(v: vector<integer>) -> integer { s = 0; for x in v { s += x; } s }
+fn one() -> integer { t = 0; if t == 0 { b9 = mk(5); o = &b9.q; w = W { k: 1, f: fn() -> integer { o.n } }; t += w.f() * 100; } if t > 0 { o = 1; o += 8; w = W { k: 1, f: fn() -> integer { o } }; t += w.f(); } t }
+fn main() { println("{one()}"); }
