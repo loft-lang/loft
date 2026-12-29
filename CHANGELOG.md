@@ -1115,6 +1115,10 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**A local takes a part of its own value through a captured name.**  `match cur { Fork { kids } => { cur = kids[0]!; } … }`
+could release `cur` before the part was read: the program crashed or answered null, and in a loop a record was left
+behind (loft#3457).
+
 **A local given a part of its own value in a loop leaves nothing behind.**  `cur = if len(cur.kids) > 0 {
 cur.kids[0]! } else { … }` left a record for each step after the first in a compiled program (loft#3451).
 

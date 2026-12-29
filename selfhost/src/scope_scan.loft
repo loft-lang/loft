@@ -2001,6 +2001,10 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
           if hook != null {
             ops += [hook!];
           }
+          // Built in the store the local owns, not in one it views on this path (`@FR-B-View`).
+          if env_variable("LOFT_NO_OWNED_REBUILD") == null {
+            ops += [scope_witness::witness_points_at(s, v, w)];
+          }
           ops += [scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
           call_args: vector<ir::Node> = [ir::NdVar { n: v }];
           call_args += args[1..];

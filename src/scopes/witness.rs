@@ -1497,16 +1497,25 @@ fn loop_coalesce_locals(code: &Value, function: &Function) -> Vec<u16> {
 /// The locals some statement binds from a value branch (`x = if c { a } else { b }`, a `match`
 /// lowers to the same `If` chain): the arms deliver into a temp of their own, so what the local
 /// holds after the bind is the arm's.  A block whose value is such a branch counts too.
+/// So does a bind of a part read with `!` (`x = v[i]!`, [`is_checked_read`]), whose block copies the
+/// part into a temp the same way.
 fn branch_bound_locals(code: &Value) -> HashSet<u16> {
     let mut out: HashSet<u16> = HashSet::default();
     code.walk(&mut |n| {
         if let Value::Set(x, rhs) = n.unspan()
-            && is_value_branch(rhs)
+            && (is_value_branch(rhs) || is_checked_read(rhs))
         {
             out.insert(*x);
         }
     });
     out
+}
+
+/// A `!` read, `{ _ncr_N = <subject>; check; _ncr_N }` (loft#3457).
+/// `LOFT_NO_UNWRAP_COPY_WITNESS=1` answers no.
+fn is_checked_read(v: &Value) -> bool {
+    matches!(v.unspan(), Value::Block(b) if b.name == "ncr")
+        && !crate::env_once!(std::env::var_os("LOFT_NO_UNWRAP_COPY_WITNESS").is_some())
 }
 
 /// A value branch — an `If`, or a block whose value is one: what [`branch_bound_locals`] and the
