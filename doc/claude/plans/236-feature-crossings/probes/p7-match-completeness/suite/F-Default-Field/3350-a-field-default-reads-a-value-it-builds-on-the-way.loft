@@ -9,6 +9,7 @@
 // @falsified-at: ba163d5d2 — interpret exit 101 -> 0, native-c exit 101 -> 0
 // CHANNEL: the exit code; the control stops on the first record default.
 // ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: `a-default-reads-the-fields-filled-before-it` passes on that build too.
 
 struct P { n: integer }
 enum Shape { Dot, Pin { w: integer } }

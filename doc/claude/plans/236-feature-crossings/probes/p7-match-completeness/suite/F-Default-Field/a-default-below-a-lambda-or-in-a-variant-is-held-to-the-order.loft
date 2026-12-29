@@ -6,8 +6,11 @@
 // below is refused at the field whose default reads too early; the shapes that stay are in `test_…`
 // of `3398-a-variants-default-reads-its-fields.loft`.
 //
-// @falsified-at: 96ac7e869 — the control reports other errors, or none, at these lines
-// CHANNEL: the expectations.
+// @falsified-at: ba163d5d2 — interpret exit 3 -> 0, native-c exit 3 -> 0
+// CHANNEL: the expectations; the control knows no `$` at any of these places.
+// WITNESS: `Unknown variable '$'` where this build says `the default of `la` reads `lb``.
+// HOLDS: `a-default-that-reads-a-field-filled-after-it-is-refused`, the same at the top of a struct,
+//   passes on that build too.
 
 // Inside a lambda.
 // @EXPECT_ERROR: the default of `la` reads `lb`, whose own default is declared below it

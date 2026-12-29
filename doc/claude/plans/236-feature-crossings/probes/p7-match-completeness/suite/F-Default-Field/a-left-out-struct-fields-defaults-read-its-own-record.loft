@@ -6,9 +6,10 @@
 // a function; one and two records deep, inside a generic struct, in the elements of a list.  Each
 // holder starts with a field of another value or another kind than the inner one's.
 //
-// @falsified-at: 96ac7e869 — interpret exit 101 -> 0, native-c exit 101 -> 0
+// @falsified-at: ba163d5d2 — interpret exit 139 -> 0, native-c exit 139 -> 0
 // CHANNEL: the exit code; the control reads the holder's first field.
 // ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: `a-field-default-reads-the-record-it-fills`, one record alone, passes on that build too.
 
 struct Leaf { c: integer = 2, t: text = "i{$.c}", l: vector<integer> = [$.c, 1], m: integer = $.c + 1, s: integer = sum([$.c, 5]) }
 struct Mid { p: integer = 40, f: Leaf, q: text = "p{$.p}" }

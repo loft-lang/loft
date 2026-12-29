@@ -6,8 +6,11 @@
 // type, a loop, a block, a call; in a struct, in a variant, in a generic struct; as the first field
 // and after others; beside defaults that read nothing.
 //
+// @falsified-at: ba163d5d2 — interpret exit 3 -> 0, native-c exit 3 -> 0
 // CHANNEL: the exit code; each assert compares the whole record.
 // ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: `test_the_first_field` and `test_a_field_of_a_record_further_down`, each in a file of its own,
+//   pass on that build too.
 
 fn total(v: vector<integer>) -> integer { sum(v) }
 

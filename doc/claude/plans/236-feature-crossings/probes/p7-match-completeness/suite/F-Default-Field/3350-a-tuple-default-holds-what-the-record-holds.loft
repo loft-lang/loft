@@ -6,8 +6,11 @@
 // choice, an absent value with a fallback.  Each test writes the source afterwards and reads the
 // tuple and the field beside it.
 //
+// @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0
 // CHANNEL: the exit code; the control stops in the compiler.
 // ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: `test_a_choice`, in a file of its own, passes on that build too; so does `test_a_text` on
+//   the interpreter.
 
 struct K { n: integer }
 struct Row { id: integer }
