@@ -16874,6 +16874,19 @@ fn place_type(tp: &Type) -> &Type {
     }
 }
 
+/// Does the statement `op` clear a member of a linked group: an `OpClearKeyed`, or one under the
+/// tag test that picks the variant ([`Parser::group_clear`])?
+fn resets_a_member(op: &Value, clear_keyed: u32) -> bool {
+    match op.unspan() {
+        Value::Call(d, _) => *d == clear_keyed,
+        Value::If(_, then, other) => {
+            resets_a_member(then, clear_keyed) || resets_a_member(other, clear_keyed)
+        }
+        Value::Insert(ops) => ops.iter().any(|o| resets_a_member(o, clear_keyed)),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::inline_ref_set_in;
@@ -16904,18 +16917,5 @@ mod tests {
             }));
         }
         assert!(inline_ref_set_in(&w, 7), "deeply nested Set must be found");
-    }
-}
-
-/// Does the statement `op` clear a member of a linked group: an `OpClearKeyed`, or one under the
-/// tag test that picks the variant ([`Parser::group_clear`])?
-fn resets_a_member(op: &Value, clear_keyed: u32) -> bool {
-    match op.unspan() {
-        Value::Call(d, _) => *d == clear_keyed,
-        Value::If(_, then, other) => {
-            resets_a_member(then, clear_keyed) || resets_a_member(other, clear_keyed)
-        }
-        Value::Insert(ops) => ops.iter().any(|o| resets_a_member(o, clear_keyed)),
-        _ => false,
     }
 }

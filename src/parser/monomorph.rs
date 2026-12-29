@@ -2599,16 +2599,15 @@ impl Parser {
         // vector value (`q.m += src()`) is walked as the vector it is (`(Col-Insert)`).
         if matches!(op.as_str(), "+" | "+=")
             && let Some(kt) = self.keyed_type_id(&f_type)
+            && !self.group_holders(&to, Some(&parent_tp)).is_empty()
         {
-            if !self.group_holders(&to, Some(&parent_tp)).is_empty() {
-                let flag = if crate::parser::vectors::is_keyed(&src_tp) {
-                    crate::database::FILL_KEYED_SOURCE
-                } else {
-                    0
-                };
-                let tp_val = i32::from(kt) & 0x7FFF;
-                return self.fill_keyed_op(&to, &parent_tp, kt, tp_val, &value, flag);
-            }
+            let flag = if crate::parser::vectors::is_keyed(&src_tp) {
+                crate::database::FILL_KEYED_SOURCE
+            } else {
+                0
+            };
+            let tp_val = i32::from(kt) & 0x7FFF;
+            return self.fill_keyed_op(&to, &parent_tp, kt, tp_val, &value, flag);
         }
         // `@FR-H-TextReplace` — a text field's write releases the text it replaces, as the twin's
         // does (`assign_text`); `scopes::text_replace` takes back the one that cannot be proven.
