@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // loft#3452 — what `deliver` (@F103) hands over: a record, a list of each kind, a field, what a `&`
 // parameter names, what a test showed to be there, and the value of a generic function.
+// An element past the end is null, which the host is told; the program ended inside the runtime there.
 // CHANNEL: the printed lines.
 // @falsified-at: ba163d5d2 — the two lines through a `&` parameter said `type=#65535 error=type 65535 not
 //   in descriptor`; loft in loft (259ada3a6) refused every list.
@@ -11,6 +12,8 @@ struct K { n: integer }
 struct Holder { k: K, l: vector<K> }
 enum Shape { Dot { n: integer }, Gone }
 enum Plain { Red, Green }
+struct Inner { a: integer, b: single }
+struct Outer { label: text, inner: Inner, nums: vector<integer>, flag: boolean }
 
 fn by_link(k: &K) { k.n = 2; deliver(1, k); }
 fn list_by_link(l: &vector<integer>) { l += [2]; deliver(2, l); }
@@ -49,4 +52,13 @@ fn main() {
   deliver(14, singles);
   expose(1, l);
   release(1, l);
+  // An element that is not there: the type says a record, and the host is told that none came.
+  none: vector<K> = [];
+  deliver(15, none[3]);
+  expose(2, none[3]);
+  release(2, none[3]);
+  lists: vector<vector<integer>> = [];
+  deliver(16, lists[1]);
+  // The fields in the order they are written, each by its own bytes: "hi", 7, 1.5, 10 20 30, true.
+  deliver(17, Outer { label: "hi", inner: Inner { a: 7, b: 1.5f }, nums: [10, 20, 30], flag: true });
 }

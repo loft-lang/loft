@@ -51,6 +51,38 @@ fn test_a_sweep_removes_what_its_rules_allow() {
   }
 }
 
+// A directory of temporary files, as the sweep finds one: what a process that runs (the shell) and one that is gone
+// left, `$1` entries of loft a week old, a fresh one, and an old one of another program.  Each case says what must
+// be left, and ends with the difference.
+const SWEPT = `set -u
+sweep="$1/scripts/sweep_scratch.sh"; d=$(mktemp -d) || exit 9; trap 'rm -rf "$d"' EXIT
+made() {{
+  rm -rf "$d/t"; mkdir "$d/t"; (exit 0) & gone=$!; wait $gone
+  for p in $$ $gone; do : > "$d/t/loft_native_bin_$p"; : > "$d/t/loft_native_$p.rs"; done
+  t=$(date -d '7 days ago' +%Y%m%d%H%M 2>/dev/null || date -v-7d +%Y%m%d%H%M)
+  i=0; while [ $i -lt $1 ]; do mkdir -p "$d/t/loft_old_$i/inner"; i=$((i+1)); done
+  mkdir "$d/t/loft_fresh" "$d/t/other_old"
+  (cd "$d/t" && find . -maxdepth 1 '(' -name 'loft_old_*' -o -name other_old ')' -exec touch -t $t {{}} +)
+}}
+left() {{ ls "$d/t" | LC_ALL=C sort | tr '\\n' ' '; }}
+is() {{ [ "$2" = "$3" ] || {{ echo "$1: left $2, not $3"; exit 1; }}; }}
+made 600; bash "$sweep" "$d/t" || exit 2
+is 'the rules' "$(left)" "$(printf '%s\\n' loft_fresh loft_native_$$.rs loft_native_bin_$$ other_old | LC_ALL=C sort | tr '\\n' ' ')"
+for bound in '--deadline 1' '--enough-gb 1 --on .'; do
+  made 300; before=$(left); bash "$sweep" $bound "$d/t" || exit 3; is "$bound" "$(left)" "$before"
+done
+made 0; mkdir "$d/bin"; printf '#!/bin/sh\\necho 1\\n' > "$d/bin/ps"; chmod +x "$d/bin/ps"
+PATH="$d/bin:$PATH" bash "$sweep" "$d/t" || exit 4
+is 'a list made before the process began' "$(left)" "$(printf '%s\\n' loft_fresh loft_native_$$.rs loft_native_bin_$$ other_old | LC_ALL=C sort | tr '\\n' ' ')"
+echo held`;
+
+fn test_the_sweep_of_temporary_files_keeps_what_runs_and_stops_at_its_bound() {
+  if crt::windows() { return; }
+  c: process::Command = "bash {process::flag("-c")} {process::args([SWEPT])} bash {process::path(top())}";
+  r = c.run(timeout: 120000);
+  assert(r.code == 0 && r.stdout.contains("held"), "{r.code}: {r.stdout}{r.stderr}");
+}
+
 fn test_the_judge_of_a_guard_reads_each_channel() {
   if crt::windows() { return; }
   holds("bash", "scripts/falsify.sh", "--self-test");

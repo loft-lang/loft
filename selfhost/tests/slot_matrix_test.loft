@@ -1,0 +1,78 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — every operand position of the syntax with every form of expression in it (@PLN221): how often the
+// operand ran, in which order, what the statement left behind, and that no store is left or freed twice.
+//
+// `scripts/slot_matrix.py gate` makes the programs from its two tables and holds them to its baseline; the loft it
+// asks is the one this test runs on.  A family of the table without a function here is told by the last test.
+//
+// (The whole matrix is asked of the interpreter, and of the compiler every slot with a plain variable and with the
+// first form of its type; `gate --full` asks the rest.)
+//
+// CHANNEL: the exit code of the script, with its `BROKEN` and `FIXED` lines.
+// @ARGS: --lib lib/process/src --no-warnings
+use process;
+
+fn top() -> text { "{source_dir()}/../.." }
+
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// The loft and the script, for the script asks the loft that `LOFT` names; nothing where there is no `python3`, or
+// no `env`.
+fn ready() -> boolean {
+  asked: process::Command = "env LOFT={beside()} python3 {process::flag("--version")}";
+  asked.run().ok
+}
+
+fn held(what: text, r: process::Run) { assert(r.code == 0, "{what}: {r.code}\n{r.stdout}{r.stderr}"); }
+
+fn gate(family: text) {
+  if !ready() { return; }
+  c: process::Command = "env LOFT={beside()} python3 {process::path("{top()}/scripts/slot_matrix.py")} gate --family {family}";
+  held(family, c.run(timeout: 1500000));
+}
+
+fn sequences(part: text) {
+  if !ready() { return; }
+  c: process::Command = "env LOFT={beside()} python3 {process::path("{top()}/scripts/slot_matrix.py")} seq gate --part {part}";
+  held("the sequences {part}", c.run(timeout: 1500000));
+}
+
+const FAMILIES = ["iteration", "write", "read", "call", "operator", "control", "construct"];
+
+fn test_the_iteration_slots_hold_their_baseline() { gate("iteration"); }
+
+fn test_the_write_slots_hold_their_baseline() { gate("write"); }
+
+fn test_the_read_slots_hold_their_baseline() { gate("read"); }
+
+fn test_the_call_slots_hold_their_baseline() { gate("call"); }
+
+fn test_the_operator_slots_hold_their_baseline() { gate("operator"); }
+
+fn test_the_control_slots_hold_their_baseline() { gate("control"); }
+
+fn test_the_construct_slots_hold_their_baseline() { gate("construct"); }
+
+// Statements over one local, one after the other, each answer worked out by the script's own model.
+fn test_the_sequences_hold_their_baseline() { sequences("0/2"); }
+
+fn test_the_sequences_hold_their_baseline_in_the_other_half() { sequences("1/2"); }
+
+fn test_every_family_has_its_function() {
+  rows = 0;
+  for l in (file("{top()}/scripts/syntax_slots.tsv").content() ?? "").split('\n') {
+    if l == "" || l.starts_with("#") { continue; }
+    rows += 1;
+    family = l.split('\t')[1] ?? "";
+    assert(FAMILIES.contains(family), "the family `{family}` has no function here");
+  }
+  assert(rows > 200, "{rows} rows");
+}

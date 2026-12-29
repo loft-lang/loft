@@ -317,11 +317,12 @@ Open, found by reading the rows that were to leave once more against R20:
 | 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port every library runs inside; `LOFT_REQUIRE_PLACEMENT` refuses that and a spelling nobody knows is an error (`selfhost/tests/placement_test.loft`).  An `exit(7)` in such a library ends the whole program there; the Rust's interpreter names the call that did it and the program that called fails | measured |
 | 34 | `LOFT_LIB_ORDER` prints each switch between libraries, and `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error: both wait for compiled libraries (Part 5, 3) | read |
 | 36 | Without a C compiler `--native` interprets and says why, `LOFT_REQUIRE_NATIVE` refuses that, `--check --native` needs none (`@C102`); the port stopped, or interpreted in silence.  `--out` stays an error in the port, where the Rust runs the program | `selfhost/tests/no_compiler_test.loft` |
+| 37 | A game's client in a page (`run_client`, `run_local` of `lib/engine_host`): its connection, its events and its ticks are `engine_host::browser`, in the Rust's wasm bundle alone.  A page built from C, by either half, does not compile (loft#3476); without the Rust there is no page that has it | measured: `loft --html` |
 
 **A program in a directory its user cannot write to does not run**, on either half (loft#3395); the port fails there
 with `LOFT_PER_FILE=0` too, which cures the Rust.
 
-Rows 30 to 34 come from holding the Rust's commands, options, switches, codes and manifest keys against the
+Row 37 comes from the test ledger, rows 30 to 34 from holding the Rust's commands, options, switches, codes and manifest keys against the
 port's.  Of the commands, the 124 options and the codes of `DIAGNOSTICS.md` the port has each one; of the manifest
 keys it lacks `placement`.  Of the switches 557 are the Rust's alone.  Those of `C_BACKEND_PARITY.md`,
 `formal/rewrites.md` and the files on both backends' switches were judged there; 141 are in no document, and turn

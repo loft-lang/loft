@@ -3784,7 +3784,8 @@ static const char *loft_crt_dlv_walk(loft_cx *cx, loft_text *o, uint16_t tp, lof
 void loft_crt_deliver(int64_t tag, int64_t s, int64_t r, int64_t p, int64_t tp, const char *name, int64_t nlen) {
     loft_cx *cx = &loft_main_cx;
     loft_text o = { 0, 0, 0 };
-    const char *e = loft_crt_dlv_walk(cx, &o, (uint16_t) tp, loft_crt_ref(cx, s, r, p));
+    loft_ref at = loft_crt_ref(cx, s, r, p);
+    const char *e = at.store_nr == 0xFFFF || at.rec == 0 ? "the value is null" : loft_crt_dlv_walk(cx, &o, (uint16_t) tp, at);
     if (e) printf("deliver tag=%lld type=%.*s error=%s\n", (long long) tag, (int) nlen, name, e);
     else printf("deliver tag=%lld type=%.*s bytes=%.*s\n", (long long) tag, (int) nlen, name, (int) o.len, o.p ? o.p : "");
     loft_text_free(cx, &o);

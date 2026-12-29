@@ -9499,12 +9499,11 @@ use #count instead"
         self.vars.defined(loop_var);
 
         let mut body = Value::Null;
-        // `@FR-I-Count` — the walk is unrolled, not a runtime loop, so a `f#count` / `f#first` in the body
-        // registers its counter on whatever loop encloses this one: kept for that loop, and
-        // the walk sets `f#count` itself, once per field block (below).
-        let enclosing_counter = self.vars.current_loop_counter();
+        // `@FR-I-Count` — the walk is unrolled, not a runtime loop: it sets `f#count` itself, once per
+        // field block (below), and no enclosing loop counts for it.
+        self.vars.enter_field_walk(loop_var);
         self.parse_block("fields", &mut body, &Type::Void);
-        self.vars.restore_current_loop_counter(enclosing_counter);
+        self.vars.leave_field_walk();
 
         // `@FR-G-Mono` — when `struct_def_nr` is a type-variable placeholder or an open generic
         // struct (`Grid<T>`), defer field unrolling until each monomorph supplies the concrete

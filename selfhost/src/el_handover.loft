@@ -31,8 +31,9 @@ fn operator_of(name: text) -> text {
 fn row_of(e: el::El, name: text, tp: ir::TypeT, at: integer) -> integer {
   held = el_types::peel_link(tp);
   given = el_convert::source_type_name(e, held);
-  if (held is TyOptional) {
-    el::diag_error(e, at, "`{name}` takes a value that is there, and this `{given}` may be null — test it first, or read it with `!`");
+  // `peel_link` reads through a `?`, so whether the value may be absent is asked of `tp`.
+  if el_types::link_nullable(tp) {
+    el::diag_error(e, at, "`{name}` takes a value that is there, and this `{el_convert::source_type_name(e, tp)}` may be null — test it first, or read it with `!`");
     return -1;
   }
   row = match held {

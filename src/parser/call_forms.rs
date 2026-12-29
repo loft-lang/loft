@@ -786,8 +786,9 @@ impl Parser {
     /// absent value has no such place (loft#3452).
     pub(crate) fn handed_row(&mut self, name: &str, tp: &Type, at: &Position) -> Option<u16> {
         let held = tp.peel_link();
-        let given = held.source_name(&self.data);
-        if matches!(held, Type::Optional(_)) {
+        // `peel_link` reads through a `?`, so whether the value may be absent is asked of `tp`.
+        if tp.link_nullable() {
+            let given = tp.source_name(&self.data);
             diagnostic_at!(
                 self.lexer,
                 at,
@@ -796,6 +797,7 @@ impl Parser {
             );
             return None;
         }
+        let given = held.source_name(&self.data);
         if !matches!(
             held,
             Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)

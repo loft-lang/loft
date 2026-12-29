@@ -22,6 +22,8 @@ fn of_a_truth() { release(1, true); }
 fn of_a_plain_enum() { deliver(1, Red); }
 // @EXPECT_ERROR: `deliver` takes a value that is there, and this `K?` may be null — test it first, or read it with `!`
 fn of_what_may_be_absent(k: K?) { deliver(1, k); }
+// @EXPECT_ERROR: `expose` takes a value that is there, and this `vector<K>?` may be null — test it first, or read it with `!`
+fn of_a_list_that_may_be_absent(l: vector<K>?) { expose(1, l); }
 // @EXPECT_ERROR: the tag of `deliver` is an integer, not `text`
 fn under_a_text(k: K) { deliver("a", k); }
 

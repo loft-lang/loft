@@ -16,3 +16,6 @@ deliver tag=11 type=vector<boolean> bytes=01
 deliver tag=12 type=vector<vector<integer>> bytes=0100000000000000
 deliver tag=13 type=vector<text> bytes=6263
 deliver tag=14 type=vector<single> bytes=0000803f
+deliver tag=15 type=K error=the value is null
+deliver tag=16 type=vector<integer> error=the value is null
+deliver tag=17 type=Outer bytes=686907000000000000000000c03f0a0000000000000014000000000000001e0000000000000001

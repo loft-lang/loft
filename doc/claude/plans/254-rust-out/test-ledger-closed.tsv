@@ -1979,3 +1979,54 @@ extraction_hygiene.rs	library_modules_keep_their_layers	leaves: the layers of th
 expressions.rs	delete_on_locked_store_panics	closed: src/c/tests/replay.c (a_locked_store_refuses_a_delete)
 expressions.rs	claim_on_locked_store_panics	leaves: The Rust type `Store` guards each claim by itself; in C an operation that writes is refused where it begins, before anything is claimed (`LOFT_WRITE_REFUSED`), and that is held by loft-suite/rules/heap/H-WriteLocked and selfhost/tests/exposed_write_test.loft
 store_exhaustion.rs	exhaustion_in_a_par_worker_names_the_loop	leaves: The count of store numbers that the workers of the Rust share does not exist in C, where each worker has a table of its own; a table that is full is told by src/c/tests/store.c (never_freed) and src/c/tests/strict.c (each_freed_after_the_next)
+doc_hygiene.rs	every_public_stdlib_function_is_published	closed: selfhost/tests/pages_test.loft (test_each_public_function_of_the_standard_library_is_published_with_its_documentation)
+doc_hygiene.rs	every_published_stdlib_entry_carries_its_documentation	closed: selfhost/tests/pages_test.loft (test_each_public_function_of_the_standard_library_is_published_with_its_documentation)
+doc_hygiene.rs	no_stdlib_section_shows_the_reader_a_tracker_tag_or_a_private_name	closed: selfhost/tests/pages_test.loft (test_a_section_of_the_standard_library_names_nothing_private)
+doc_hygiene.rs	no_topic_renders_its_own_directives_as_prose	closed: selfhost/tests/pages_test.loft (test_a_topic_shows_none_of_its_directives)
+doc_hygiene.rs	no_worked_example_citation_is_rendered_as_prose	closed: selfhost/tests/pages_test.loft (test_no_page_shows_a_tag_only_a_maintainer_can_look_up)
+doc_hygiene.rs	the_source_browsers_still_show_the_citations_in_their_source	closed: selfhost/tests/pages_test.loft (test_no_page_shows_a_tag_only_a_maintainer_can_look_up)
+doc_hygiene.rs	no_internal_tracker_tag_reaches_the_reference_prose	closed: selfhost/tests/pages_test.loft (test_no_page_shows_a_tag_only_a_maintainer_can_look_up)
+doc_hygiene.rs	the_tag_guard_still_sees_a_leak_in_prose	closed: selfhost/tests/pages_test.loft (test_no_page_shows_a_tag_only_a_maintainer_can_look_up)
+doc_hygiene.rs	no_diagnostic_message_carries_a_tracker_tag	closed: selfhost/tests/pages_test.loft (test_no_message_of_the_compiler_names_a_tracker)
+doc_hygiene.rs	the_diagnostic_tag_test_sees_each_spelling	closed: selfhost/tests/pages_test.loft (test_no_message_of_the_compiler_names_a_tracker)
+sweep_scratch.rs	the_scratch_sweep_keeps_a_live_process_and_fresh_work	closed: selfhost/tests/scripts_test.loft (test_the_sweep_of_temporary_files_keeps_what_runs_and_stops_at_its_bound)
+sweep_scratch.rs	the_scratch_sweep_stops_at_its_callers_bound	closed: selfhost/tests/scripts_test.loft (test_the_sweep_of_temporary_files_keeps_what_runs_and_stops_at_its_bound)
+sweep_scratch.rs	the_scratch_sweep_keeps_a_process_its_list_is_too_old_for	closed: selfhost/tests/scripts_test.loft (test_the_sweep_of_temporary_files_keeps_what_runs_and_stops_at_its_bound)
+doc_hygiene.rs	diagnostics_spell_types_as_the_author_wrote_them	leaves: `scripts/diagnostic_spelling.py` reads the messages of the Rust sources; the words loft in loft tells, a type in them included, are held case by case by selfhost/tests/said_test.loft and its neighbours
+doc_hygiene.rs	ci_target_verdict_covers_every_phase_not_just_the_tests	leaves: The two recipes of the Makefile are chains of cargo (fmt, clippy, nextest), and go with it
+doc_hygiene.rs	ship_target_chains_all_required_gates	leaves: The two recipes of the Makefile are chains of cargo (fmt, clippy, nextest), and go with it
+doc_hygiene.rs	the_release_records_the_build_id_the_verifier_replays	leaves: The two scripts build a release with cargo and build it again (build.rs, `RUSTFLAGS`); how a release made of C is built twice is PORT_WORK Part 8, 28, and its tests come with it
+doc_hygiene.rs	the_release_records_the_c_toolchain_the_verifier_compares	leaves: The two scripts build a release with cargo and build it again (build.rs, `RUSTFLAGS`); how a release made of C is built twice is PORT_WORK Part 8, 28, and its tests come with it
+doc_hygiene.rs	the_release_bundle_mark_reaches_the_binary	leaves: The two scripts build a release with cargo and build it again (build.rs, `RUSTFLAGS`); how a release made of C is built twice is PORT_WORK Part 8, 28, and its tests come with it
+doc_hygiene.rs	repro_flags_make_a_windows_link_deterministic	leaves: The two scripts build a release with cargo and build it again (build.rs, `RUSTFLAGS`); how a release made of C is built twice is PORT_WORK Part 8, 28, and its tests come with it
+doc_hygiene.rs	quality_const_store_mmap_matches_const_store_md	leaves: It holds the headings of two documents of a plan that is closed to each other
+doc_hygiene.rs	nightly_gate_classes_drive_every_list_that_reads_them	leaves: It holds the classes of the jobs of `miri.yml`, and each job builds with cargo; a nightly run of loft in loft alone gets a list of jobs of its own
+doc_hygiene.rs	loft_in_loft_fails_tsv_only_shrinks	leaves: The lists hold what loft in loft answers otherwise than the Rust; without the Rust there is no other answer
+doc_hygiene.rs	loft_in_loft_attic_fails_tsv_only_shrinks	leaves: The lists hold what loft in loft answers otherwise than the Rust; without the Rust there is no other answer
+extraction_hygiene.rs	forbidden_library_symbols_absent_from_src	leaves: They keep the Rust of a library out of `src/` and its crate in one form; a library has no Rust once the crates are gone (issue 254, the sweep of the libraries)
+extraction_hygiene.rs	manifest_native_functions_cover_drained_libraries	leaves: They keep the Rust of a library out of `src/` and its crate in one form; a library has no Rust once the crates are gone (issue 254, the sweep of the libraries)
+extraction_hygiene.rs	native_libraries_follow_clean_binding_pattern	leaves: They keep the Rust of a library out of `src/` and its crate in one form; a library has no Rust once the crates are gone (issue 254, the sweep of the libraries)
+tls_trust.rs	a_ca_in_ssl_cert_file_is_trusted	closed: selfhost/tests/https_test.loft (test_a_certificate_the_machine_trusts_lets_a_load_and_a_fetch_across)
+tls_trust.rs	a_ca_the_machine_does_not_trust_is_refused	closed: selfhost/tests/https_test.loft (test_a_certificate_that_is_not_trusted_lets_nothing_across)
+c_https.rs	https_through_a_trusted_ca_answers_on_both_backends	closed: selfhost/tests/https_test.loft (test_a_certificate_the_machine_trusts_lets_a_load_and_a_fetch_across)
+c_https.rs	https_through_an_untrusted_ca_is_refused_on_both_backends	closed: selfhost/tests/https_test.loft (test_a_certificate_that_is_not_trusted_lets_nothing_across)
+c_https.rs	https_to_an_address_the_certificate_does_not_name_is_refused	closed: selfhost/tests/https_test.loft (test_a_certificate_of_another_address_lets_nothing_across)
+c_https.rs	a_paged_load_over_a_url_reads_by_range_on_both_backends	closed: selfhost/tests/https_test.loft (test_a_paged_load_reads_its_pages_by_range)
+c_https.rs	a_paged_load_over_a_url_refuses_what_it_cannot_trust_on_both_backends	closed: selfhost/tests/https_test.loft (test_a_paged_load_says_what_it_does_not_trust)
+doc_render.rs	a_doc_comment_is_paragraphs_without_its_citations	closed: selfhost/tests/catalogue_test.loft (test_a_doc_comment_is_paragraphs_without_its_citations)
+doc_render.rs	an_unclosed_backtick_stays_in_the_prose	closed: selfhost/tests/catalogue_test.loft (test_code_in_a_line_ends_or_is_prose)
+doc_render.rs	an_item_renders_the_same_facts_in_all_three_back_ends	closed: selfhost/tests/catalogue_test.loft (test_an_item_fits_the_width_it_is_shown_in, test_a_page_and_the_prompt_say_the_same_of_an_item)
+doc_render.rs	every_back_end_shows_the_same_words	closed: selfhost/tests/catalogue_test.loft (test_a_page_and_the_prompt_say_the_same_of_an_item)
+doc_render.rs	a_body_is_blocks_and_its_keys_comment_is_not_text	closed: selfhost/tests/catalogue_test.loft (test_a_body_is_blocks_and_its_keys_are_not_text)
+doc_render.rs	every_entry_is_grouped_and_every_reader_entry_says_what_it_is	closed: selfhost/tests/catalogue_test.loft (test_an_entry_has_a_group_a_key_and_says_what_it_is)
+doc_render.rs	an_entrys_example_is_the_program_its_example_test_runs	closed: selfhost/tests/catalogue_test.loft (test_the_example_of_an_entry_is_the_program_that_is_tested)
+doc_render.rs	the_embedded_catalogue_is_the_committed_mirror	leaves: The build of the Rust holds a copy of `index/features.json`; loft in loft reads the file itself (`catalogue::entries`)
+layout_descriptor.rs	read_via_descriptor_matches_read_data_and_truth	closed: tests/scripts/3452-a-value-is-handed-to-the-host-from-every-place.loft (the record of tag 17, its bytes worked out by hand)
+layout_descriptor.rs	keyed_collection_read_is_refused_not_panicked	closed: selfhost/tests/exposed_write_test.loft (test_a_host_is_told_how_to_read_what_it_is_handed)
+layout_descriptor.rs	descriptor_to_json_is_well_formed_and_faithful	closed: selfhost/tests/exposed_write_test.loft (test_a_host_is_told_how_to_read_what_it_is_handed)
+c_emit.rs	a_store_image_crosses_every_backend	closed: selfhost/tests/crossed_test.loft (test_an_image_is_read_by_the_other_that_did_not_write_it)
+c_emit.rs	the_paged_loaders_read_every_backends_image	closed: selfhost/tests/crossed_test.loft (test_a_page_of_an_image_is_read_by_the_other_that_did_not_write_it)
+c_emit.rs	the_c_parses_text_as_the_interpreter_does	closed: selfhost/tests/crossed_test.loft (test_a_text_is_read_into_a_record_alike)
+engine_host_kernel.rs	every_browser_kernel_native_is_registered_for_wasm	leaves: The table it reads is the wasm bundle of the Rust; what a page built from C lacks is PORT_WORK Part 8, 37 (loft#3476)
+engine_host_kernel.rs	the_shared_client_loop_calls_only_natives_the_browser_kernel_has	leaves: The table it reads is the wasm bundle of the Rust; in a page built from C the compiler names a native that is not there (PORT_WORK Part 8, 37, loft#3476)
+slot_matrix.rs	every_family_of_the_register_has_its_gate	leaves: It holds a list of the Rust test file; a loft test that asks the script for its families needs no list

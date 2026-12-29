@@ -7533,7 +7533,8 @@ typedef const char *(*loft_dlv_fn)(loft_cx *cx, loft_text *o, loft_ref r);
  * A page's host is `loft_deliver_page` (loft_deliver_web.h). */
 static void loft_deliver_loopback(loft_cx *cx, int64_t tag, const char *name, loft_dlv_fn f, loft_ref r) {
     loft_text o = { 0, 0, 0 };
-    const char *e = f(cx, &o, r);
+    /* An element or a call may answer null where its type says a record (loft#3452). */
+    const char *e = r.store_nr == 0xFFFF || r.rec == 0 ? "the value is null" : f(cx, &o, r);
     if (e) printf("deliver tag=%lld type=%s error=%s\n", (long long) tag, name, e);
     else printf("deliver tag=%lld type=%s bytes=%.*s\n", (long long) tag, name, (int) o.len, o.p ? o.p : "");
     loft_text_free(cx, &o);

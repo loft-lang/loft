@@ -1709,7 +1709,9 @@ pub fn new_record_at(self: State, ptp: integer, fld: integer, defaults: boolean,
   } else {
     crt::vec_append(self.lio, vs, vr, vp, t.size);
   }
-  if defaults {
+  // A record of its own is laid down whole though its fields are all written next: the bytes no field holds
+  // go into a saved image with it, and would hold what the block held before (a list's copy clears its own).
+  if defaults || t.how == T_ARRAY || t.how == T_KEYED || t.how == T_HASH {
     // The image read where it is kept: `default_of` would answer a copy.
     self.image_ready(t.elem);
     crt::fill(self.lio[0] ?? NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0, self.images[t.elem]!);
