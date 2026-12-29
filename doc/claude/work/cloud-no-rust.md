@@ -19,4 +19,5 @@ Cells that you cannot push to `loft-suite`: `doc/claude/plans/254-rust-out/cells
 `tests/selfhost.rs` lists every file of `selfhost/tests/` now; a file you add needs its line there, or its place in
 `PORT_CHECK_FILES`.
 
-Leave alone: the other lines of the lists in `tests/selfhost.rs`, the debugger and the profiler (`tuxedo-porter`).
+Leave alone: the other lines of the lists in `tests/selfhost.rs`, the debugger and the profiler (`tuxedo-porter`), and rows 18, 19, 27,
+28 and 30 to 34 of Part 8, which `tuxedo-porter` has now.
