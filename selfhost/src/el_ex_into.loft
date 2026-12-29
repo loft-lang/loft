@@ -1976,6 +1976,11 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         if el_types::is_pointer(at) && amp_operand != null && amp_addr_ok {
           el_vp_census::amp_store(e, vars, el_ir::unspan(x.code));
         }
+        // `log: &log` of a `&` parameter: the parameter names the caller's record, and that record
+        // is what the field stores (`@FR-B-Ref-StoredRef`).
+        if el_types::is_pointer(at) && amp_operand != null {
+          x = match x.tp { TyRefVar { inner: held } => if held is TyReference || match held { TyEnum { is_ref } => is_ref, _ => false } { ex(x.code, held) } else { x }, _ => x };
+        }
         vars.self_read = saved_sr;
         vars.lit_root = saved_lr;
         fc: ir::Node? = null;

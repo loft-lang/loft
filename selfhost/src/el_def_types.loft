@@ -1046,11 +1046,9 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     }
     if ret_amp {
       rb0 = el_types::base(t!);
-      if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
-        rt = ir::TyRefVar { inner: t! };
-      } else {
-        rt = t!;
-      }
+      // (One bind of the choice: as two binds `rt` kept the store of its first value, and that
+      // store was released under both names.)
+      rt = if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } { ir::TyRefVar { inner: t! } } else { t! };
     } else if !el_definitions::mentions_type_var(e, t!) {
       rt = el_definitions::boxed_tuple_return(e, t!);
     } else {

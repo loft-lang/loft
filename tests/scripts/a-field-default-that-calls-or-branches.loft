@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F33 — a field's default that calls, branches or builds, held by both halves of the
+// compiler (@PLN254): left out of a literal, and left out of a parsed text.
+// @falsified-at: e983197e5 — loft in loft: `refused: a field default of this kind: TyEnum`; the
+//   Rust was right.
+struct W { x: integer, at: integer = 5 }
+struct Named { x: integer, t: text = "q" }
+enum Kind { Small { n: integer }, Plain }
+struct Calls { x: integer, w: W? = mk(3) }
+struct Nested { x: integer, w: W? = mk(eight()) }
+struct Text { x: integer, w: Named? = named(3) }
+struct Branch { x: integer, w: W = if eight() > 3 { mk(6) } else { W { x: 1 } } }
+struct Part { x: integer, n: integer = mk(3).at }
+struct Said { x: integer, t: text? = "hi", u: text = "n{eight()}" }
+struct Items { x: integer, l: vector<integer>? = [1, 2] }
+struct Holds { x: integer, k: Kind = kind(2) }
+
+fn eight() -> integer { 8 }
+fn mk(n: integer) -> W { W { x: n } }
+fn named(n: integer) -> Named { Named { x: n } }
+fn kind(n: integer) -> Kind { if n > 1 { Small { n: n } } else { Plain } }
+
+#test
+fn a_literal_that_leaves_the_field_out() {
+  a = Calls { x: 1 };
+  assert(a.w!.x == 3 && a.w!.at == 5, "{a}");
+  b = Nested { x: 1 };
+  assert(b.w!.x == 8, "{b}");
+  c = Text { x: 1 };
+  assert(c.w!.t == "q", "{c}");
+  e = Branch { x: 1 };
+  assert(e.w.x == 6, "{e}");
+  f = Part { x: 1 };
+  assert(f.n == 5, "{f}");
+  g = Said { x: 1 };
+  assert(g.t! == "hi" && g.u == "n8", "{g}");
+  h = Items { x: 1 };
+  assert(len(h.l!) == 2, "{h}");
+  i = Holds { x: 1 };
+  assert("{i.k}" == "Small {{n:2}}", "{i}");
+}
+
+#test
+fn each_record_has_a_default_of_its_own() {
+  a = Calls { x: 1 };
+  b = Calls { x: 2 };
+  a.w!.x = 9;
+  assert(b.w!.x == 3, "{b}");
+  h = Items { x: 1 };
+  k = Items { x: 1 };
+  h.l! += [3];
+  assert(len(k.l!) == 2, "{k}");
+}
