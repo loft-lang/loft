@@ -5834,6 +5834,20 @@ use a separate collection or add after the loop"
             {
                 Some(Type::Optional(Box::new(f_type.clone())))
             }
+            // The same through a link (`@FR-B-Ref-Write`): `s = null` inside `if s != null` writes
+            // the `S?` that `s: &S?` names.
+            Value::Var(v_nr)
+                if self.vars.exists(*v_nr)
+                    && self.narrowed_non_null.contains(v_nr)
+                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_DECLARED_FACE"))
+                    && matches!(self.vars.tp(*v_nr).base(), Type::RefVar(d) if d.is_optional())
+                    && matches!(f_type.base(), Type::RefVar(n) if !n.is_optional()) =>
+            {
+                match f_type.base() {
+                    Type::RefVar(n) => Some(Type::RefVar(Box::new(Type::optional((**n).clone())))),
+                    _ => None,
+                }
+            }
             // A keyed ELEMENT place answers the element's own type, never the receiver's `?`.
             // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?`,
             // and that `?` describes the READ: `(Col-Insert-Absent)` makes the WRITE total — an
@@ -15245,6 +15259,16 @@ use a separate collection or add after the loop"
         true
     }
 
+    /// Does the call `code` name an argument in what its definition answers?
+    fn may_answer_an_argument(&self, code: &Value) -> bool {
+        matches!(code.unspan(), Value::Call(d, _) if {
+            let def = self.data.def(*d);
+            def.returned.depend().iter().any(|&a| {
+                def.attributes.get(a as usize).is_some_and(|attr| !attr.hidden)
+            })
+        })
+    }
+
     /// Is a `&` write-through's right-hand side a READ of another record — which the caller's
     /// binding must receive as a COPY (`@FR-B-Copy`, `@FR-B-Ref-Write`)?  Every spelling of one
     /// held in line or as an element: a field, a vector element (`OpGetVector`, `OpVectorRef`
@@ -15377,7 +15401,16 @@ use a separate collection or add after the loop"
         } else {
             self.amp_rhs_is_place(code)
         };
-        if op != "=" || !(place_rhs || bare_var_rhs) {
+        // A call that may answer an argument hands back a store the caller's binding names
+        // already.  Whether it does is known on the second pass, which mints the work-ref alone.
+        let call_rhs = inner.is_optional()
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_LENT_CALL_COPY"))
+            && matches!(code.unspan(), Value::Call(d, _)
+                if !self.data.def(*d).name().starts_with("Op"));
+        if op != "="
+            || !(place_rhs || bare_var_rhs || call_rhs)
+            || (call_rhs && (self.first_pass || !self.may_answer_an_argument(code)))
+        {
             return false;
         }
         // Keyed on the IR SHAPE, not on the right-hand side's deps: deps accumulate
@@ -15385,25 +15418,19 @@ use a separate collection or add after the loop"
         // and shift every later `__ref_N` — the cross-pass divergence the H5 contract
         // catches.  A field read is a field read on both passes, and so is a bare var.
         let kt = self.data.def(td).known_type();
-        let w = self
-            .vars
-            .work_refs(&record_tp(td, Deps::none()), &mut self.lexer);
+        let rec_tp = record_tp(td, Deps::none());
+        let w = if call_rhs {
+            self.vars.work_refs_p2(&rec_tp, &mut self.lexer)
+        } else {
+            self.vars.work_refs(&rec_tp, &mut self.lexer)
+        };
         self.vars.set_skip_free(w);
         if self.first_pass {
             return false;
         }
-        let copy_d = self.data.def_nr("OpCopyRecord");
         let view = std::mem::replace(code, Value::Null);
-        *code = v_block(
-            vec![
-                v_set(w, Value::Null),
-                self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]),
-                Value::Call(copy_d, vec![view, Value::Var(w), Value::Int(i32::from(kt))]),
-                Value::Var(w),
-            ],
-            record_tp(td, Deps::frame1(w)),
-            "materialized_amp_field",
-        );
+        let tp = record_tp(td, Deps::frame1(w));
+        *code = self.materialized_view(view, w, (kt, tp), s_type, inner.is_optional(), call_rhs);
         // @PLN130 — a NECESSARY copy that was nonetheless invisible: a program whose only
         // copies are these executes two record copies and `--report-copies` still answers
         // `none`. Being emitted into the IR is not the same as producing a user-facing row.
@@ -15415,6 +15442,67 @@ use a separate collection or add after the loop"
             crate::copy_manifest::Origin::ParserMaterialise,
         );
         false
+    }
+
+    /// The copy `assign_refvar_reference` hands over: `view`, of type `s_type`, in a record of its
+    /// own, the work ref `w` of the record type `tp` (`kt` in the schema).  Where the place may be
+    /// null (`nullable`) and the value is absent, `w` stays null (`@FR-B-Ref-Write`).  A value that
+    /// runs code is held first, and what a call answers (`lent`) may be a fresh record, so its
+    /// local owns it as any bind would.
+    fn materialized_view(
+        &mut self,
+        view: Value,
+        w: u16,
+        (kt, tp): (u16, Type),
+        s_type: &Type,
+        nullable: bool,
+        lent: bool,
+    ) -> Value {
+        let copy_d = self.data.def_nr("OpCopyRecord");
+        let absent = nullable
+            && s_type.is_optional()
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_ABSENT_WRITE"));
+        let mut ops = vec![v_set(w, Value::Null)];
+        let source = if absent && !Self::reads_only_value(&self.data, &view) {
+            let held = self.create_unique(
+                "amp_src",
+                &if lent {
+                    s_type.without_deps()
+                } else {
+                    s_type.clone()
+                },
+            );
+            self.vars.defined(held);
+            if !lent {
+                self.vars.set_skip_free(held);
+            }
+            ops.insert(0, v_set(held, view));
+            Value::Var(held)
+        } else {
+            view
+        };
+        let make = [
+            self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]),
+            Value::Call(
+                copy_d,
+                vec![source.clone(), Value::Var(w), Value::Int(i32::from(kt))],
+            ),
+        ];
+        let test = if absent {
+            self.null_test(source, s_type, false)
+        } else {
+            None
+        };
+        match test {
+            Some(is_null) => ops.push(v_if(
+                is_null,
+                Value::Null,
+                v_block(make.to_vec(), Type::Void, "materialized_amp_fill"),
+            )),
+            None => ops.extend(make),
+        }
+        ops.push(Value::Var(w));
+        v_block(ops, tp, "materialized_amp_field")
     }
 
     /// Materialise a `&`-KEYED-parameter write-back's right-hand side into its own store.

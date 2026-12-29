@@ -1090,6 +1090,11 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**`null` written through a `&T?` empties the place.**  `fn drop_it(s: &Tree?) { if s != null { s = null; } }`
+left the caller's record as it was, and `s = t` with an absent `t` wrote a record of zeros, for a `&` parameter
+and for a local link alike.  A call that answers its own argument, `s = same(t)`, was released twice there
+(loft#3415).
+
 **A closure kept from a loop reads its own value where another closure of the pass reads it too.**  After
 `f = fn() { a.n + i }; g = fn() { a.n + 10 + i }; s = if i % 2 == 0 { f } else { g };` in a loop, `s` read a
 value that was already released, and answered with whatever took its place.  Now it keeps its own copy

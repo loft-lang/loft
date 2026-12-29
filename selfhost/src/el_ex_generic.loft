@@ -17,6 +17,7 @@ use scope_fn;
 use fold;
 use el_vars;
 use el_types;
+use el_ex_assign_link;
 use el_schema;
 use el_convert;
 use frame;
@@ -790,13 +791,9 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         }
         return "";
       }
-      if bl.name == "materialized_amp_field" && len(bl.operators) == 4 {
-        if bl.operators[2]! is NdCall { args } {
-          if len(args) > 0 {
-            return instance_carried(e, args[0]!, h, row, tv, flags: flags);
-          }
-        }
-        return "";
+      if bl.name == "materialized_amp_field" {
+        copied = el_ex_assign_link::peel_materialized(e, bl);
+        return if len(copied) == 2 { instance_carried(e, copied[1]!, h, row, tv, flags: flags) } else { "" };
       }
       if bl.name == "yield_copy" || bl.name == "tuple_member_copy" {
         ysrc = el_ex_tuple::tuple_member_copy_source(e, n);
