@@ -4059,6 +4059,14 @@ pub fn loop_fn_names() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_LOOP_FN_NAMES").is_some())
 }
 
+/// `@FR-B-Scope` (loft#3017) — a name a closure captured, or that held a closure, is a variable
+/// apart where it is bound again after its block.  `LOFT_NO_REBOUND_NAMES=1` lets the later bind
+/// take over the ended binding's variable, as where no closure is near.
+#[must_use]
+pub fn rebound_names() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_NAMES").is_some())
+}
+
 /// `@FR-B-Scope` with `@FR-H-Drop`'s scope-end clause — a local whose type runs a hook, bound in one
 /// block and again after it, is a variable apart for each, released at its own block's end.
 /// `LOFT_NO_BLOCK_HOOK_NAMES=1` keeps the name one variable.
