@@ -108,6 +108,16 @@ function, that closure read released memory.  A choice that stayed in the functi
 rest.  Make the choice inside a closure, `s2 = fn() { if p { nine() } else { s1() } };`, or give each its own
 `return` (#3274).
 
+**A struct or closure does not keep a closure that ends before it.**  In `if c { f = made(5); o = held(f); }`, where
+`held` puts a closure that calls `f` in the struct it answers and `o` is from outside the block, `f` is released at
+the block's end and `o.h()` read released memory.  The call is refused now.  Bind `f` first beside `o`, ahead of the
+block; a function that answers such a struct takes the closure as a parameter.  A program that never took the bad
+path was right, and is refused with the rest (#3402).
+
+**A call that may give a name another closure is refused.**  `fn cput(l: &fn() -> integer, f: fn() -> integer, c: boolean)
+{ if c { l = f; } }` left the closure with one owner or two after `cput(a, f, c)`, and it was released twice.  Write the
+choice at the call, `if c { a = f; }`, or let the function answer the closure (#3402).
+
 **A link of a chain of closures is not made again while a loop keeps the chain.**  After `b = wrap(f); a = wrap(b);` in a
 loop, with `a` from outside it, `if i == 1 { b = made(9); }` is refused: give the new closure a name of its own.
 Making the chain in an inner loop, over a closure of the outer one, is refused too: make `b` once, ahead of

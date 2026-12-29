@@ -296,3 +296,7 @@ A closure kept from an earlier pass and replaced after the loop is then held aga
 loop into the branch's temporary without releasing what an earlier pass left there (`release_ahead_of_null_arms`,
 `src/scopes/arm_lift.rs`): `h = H { f: if i == 1 { null } else { mk(i) } }` leaks a record.  Guard:
 `O-Complete/3415b-a-null-arm-in-a-loop-releases-what-the-last-pass-made.loft`.
+
+**`LOFT_NO_OUTLIVED_CLOSURE_REFUSAL=1`** (`@C220`, a refusal, BOTH backends) compiles a call that puts a closure in a
+struct or a `&` closure which outlives the one it calls (`src/scopes/outlived_closures.rs`).  The program then reads a
+released store.  Guard: `L-CapOwn/3402-a-struct-that-outlives-the-closure-it-calls-refused.loft`.

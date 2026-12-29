@@ -85,6 +85,9 @@ pub(crate) const FACT_FRAME_RECORDS: &str = "frame_records";
 /// The parameters a function hands to one whose closure it answers as its own
 /// (`capture_takeover::handed_on`): `<parameter>:#<definition>:<its parameter>`.
 pub(crate) const FACT_HANDED_ON: &str = "handed_on";
+/// The parameters whose closure another parameter's one calls after a call
+/// (`outlived_closures::held_by`): `<parameter>:<the one that holds it>:<1 for the closure itself>`.
+pub(crate) const FACT_HELD_BY: &str = "held_by";
 /// The hidden return buffer a function writes as a literal on every exit
 /// (`place_result::callee_writes_buffer_at_every_exit`): its number.
 pub(crate) const FACT_WRITES_BUFFER: &str = "writes_buffer";
@@ -295,6 +298,16 @@ pub(crate) const FACTS: &[Fact] = &[
                 .map(|r| format!("#{r}"))
                 .collect();
             (!rs.is_empty()).then(|| rs.join(" "))
+        }),
+    },
+    Fact {
+        name: FACT_HELD_BY,
+        compute: Compute::One(|cx, d| {
+            let hs: Vec<String> = super::outlived_closures::held_by(cx.data, d)
+                .into_iter()
+                .map(|h| format!("{}:{}:{}", h.closure, h.holder, u8::from(h.itself)))
+                .collect();
+            (!hs.is_empty()).then(|| hs.join(" "))
         }),
     },
     Fact {
