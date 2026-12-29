@@ -320,6 +320,23 @@ pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector
   if len(pre) == 0 { cond } else { el_ir::v_block(pre + [cond], ir::TyBoolean, "ncc tuple members") }
 }
 
+// The names the test of a tuple held in a record takes for the tuples inside it, taken on the first
+// pass so that they are numbered where that pass meets them.
+pub fn record_test_names(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>) {
+  for k in rev(0..len(elems)) {
+    et = el_types::base(elems[k]!);
+    match et {
+      TyTuple { elems: sub } => {
+        inner = el_vars::create_unique(vars, "ncc_rec_inner", et);
+        el_vars::set_defined(vars, inner);
+        el_vars::set_skip_free(vars, inner, "coalesce_not_null");
+        _ = tuple_not_null(e, vars, inner, sub);
+      },
+      _ => {}
+    }
+  }
+}
+
 pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: integer) -> ir::Node? {
   attrs = el::def(e, td).attributes;
   pre: vector<ir::Node> = [];

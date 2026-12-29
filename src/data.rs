@@ -1737,6 +1737,9 @@ impl Data {
             );
             self.def_names.insert(&key, self.source, rec);
         }
+        if crate::env_once!(std::env::var_os("LOFT_TRACE_DEFS").is_some()) {
+            crate::loft_eprintln!("[def] {rec} {name}");
+        }
         let new_def = Definition {
             bound_holder: false,
             name: name.to_string(),

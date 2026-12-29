@@ -1247,7 +1247,12 @@ impl Parser {
         {
             return None;
         }
-        let elem = Self::substitute_all((**elem).clone(), bindings);
+        let mut elem = Self::substitute_all((**elem).clone(), bindings);
+        // `@FR-L-Null-Tag` — a variable bound to `S?` has its elements behind their tag, as a
+        // written `vector<S?>` has: over the bare `S?` the wrapper's row had the width of `S`.
+        if matches!(&elem, Type::Optional(_)) && matches!(elem.base(), Type::Reference(..)) {
+            elem = self.data.element_binding(&mut self.lexer, elem);
+        }
         self.refuse_closure_carrying_collection(&elem);
         let fresh = self.data.vector_def(&mut self.lexer, &elem);
         self.vector_wrapper_known_type(fresh);

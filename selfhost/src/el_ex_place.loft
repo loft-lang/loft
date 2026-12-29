@@ -978,7 +978,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       return ex(ncopy, ir::TyVoid);
     }
+    kept_node = vars.expect_node;
+    kept_tp = ex(ir::NdNull, vars.expect);
+    el_ex_if::arm_expect(e, vars, rhs, p.tp);
     x = el_ex_assign::expression(e, vars, rhs);
+    vars.expect_node = kept_node;
+    vars.expect = kept_tp.tp;
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -2491,6 +2496,34 @@ pub fn unqualify_literal(e: el::El, n: integer) {
   }
 }
 
+// `Parser::parse_object` builds what an alias names, in place wherever the type's own literal is:
+// `Round { r: 3 }` over `type Round = Dot` is written as `Dot { r: 3 }` before a body is read, so
+// every reader of the node sees the type.  Only where this source reaches the type by its name.
+pub fn name_aliased_literals(e: el::El) {
+  if len([for d in e.b.data.definitions if d.def_type == el::DT_TYPE && d.source != el::STD_SOURCE { 1 }]) == 0 {
+    return;
+  }
+  for n in 0..len(e.p.nodes) {
+    match e.p.nodes[n] {
+      SStructLit { at, name, member, via, fields, base } => {
+        if name == "" || member != "" || via != "" {
+          continue;
+        }
+        w = el::def_nr(e, name);
+        d = if w >= 0 && el::def(e, w).def_type == el::DT_TYPE { el_ex_object::follow_type_alias(e, w) } else { -1 };
+        if d < 0 || d == w || el::def(e, d).instance_of >= 0 || !el_ex_object::literal_def(e, d) {
+          continue;
+        }
+        plain = el::def(e, d).name;
+        if el::def_nr(e, plain) == d {
+          e.p.nodes[n] = SStructLit { at: at, name: plain, member: "", fields: fields, base: base };
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
 // The pattern twin: `Color::Red =>`, `Sh::Sq { s } =>` read as the plain variant — the lexer
 // resolves a qualified variant to its name for Rust — in place, through `a | b` alternatives.
 // A qualifier no enum answers yet (declared below, on the first pass) is left for the second.
@@ -3280,7 +3313,8 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
           }
         }
       }
-      ir::TyVoid
+      // (A `-> &T` call is the place its body answers, `@FR-B-RefType-Return`.)
+      if el::def(e, def_nr).returned_ref { el_types::peel_link(el::def(e, def_nr).returned[0] ?? ir::TyVoid) } else { ir::TyVoid }
     },
     _ => ir::TyVoid
   }

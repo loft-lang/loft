@@ -329,6 +329,12 @@ pub fn variant_literal(e: el::El, n: integer) -> boolean {
   d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE
 }
 
+// The definition `name` stands for, read through an alias (`type Round = Dot`), or -1.
+fn behind_name(e: el::El, name: text) -> integer {
+  d = el::def_nr(e, name);
+  if d < 0 { d } else { el_types::behind_alias(e, d) }
+}
+
 // The definition a variant literal's name resolves to, or -1 for an update.  An enum-qualified
 // spelling (`Ch::Beta`) is rewritten to the plain one first (`unqualify_literal`), as the lexer
 // resolves it for Rust — so every reader of the node after this sees `Beta`.
@@ -336,7 +342,7 @@ pub fn variant_literal(e: el::El, n: integer) -> boolean {
 fn literal_variant(e: el::El, n: integer) -> integer {
   el_ex_place::unqualify_literal(e, n);
   match e.p.nodes[n] {
-    SStructLit { name, member, via, base } => if base != null || ends_with(via, ".") { -1 } else if member == "" { el::def_nr(e, name) } else if el_ex_place::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place::qualified_enum(e, name, member), member) } else { el::qualified_def(e, name, member) },
+    SStructLit { name, member, via, base } => if base != null || ends_with(via, ".") { -1 } else if member == "" { behind_name(e, name) } else if el_ex_place::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place::qualified_enum(e, name, member), member) } else { el::qualified_def(e, name, member) },
     _ => -1
   }
 }
@@ -871,6 +877,16 @@ fn unboxed_item(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     return null;
   }
   el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, td, elems, force_p1: true)
+}
+
+// The members of a list's tuple item that is written out, `(a, 1)`: each is stored in its place of
+// the fresh element.  A tuple read out of a record or a list (`h.p`, `v[0]`) is stored whole
+// instead, and has none here.
+pub fn written_members(e: el::El, item: integer, x: Ex) -> vector<ir::Node> {
+  if item >= 0 && !(e.p.nodes[unparen(e, item)] is STupleLit) {
+    return [];
+  }
+  match el_ir::unspan(x.code) { NdTuple { items } => items, _ => [] }
 }
 
 // The writes of one tuple literal item's members into the element made for it (`at`), each at its
@@ -2422,7 +2438,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       xs = [for x in xs { unboxed_item(e, vars, x) ?? x }];
     }
     for x in xs {
-      parts = match el_ir::unspan(x.code) { NdTuple { items } => items, _ => [] };
+      parts = written_members(e, if len(xs) == len(items) { items[x#index]! } else { -1 }, x);
       if len(fs) != len(elems) {
         el::refuse(e, "a vector of tuples with an item that is no tuple literal");
         return refused_build();

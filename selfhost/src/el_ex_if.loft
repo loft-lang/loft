@@ -78,16 +78,30 @@ pub fn int_arm_union(e: el::El, a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
   }
 }
 
+// Is `n` a record literal, or a choice whose arms may be one?
+pub fn takes_slot(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] { SStructLit { base } => base == null, SIf { then: _ } => true, SMatch { arms: _ } => true, _ => false }
+}
+
 // Does an expected type say how an arm's own literal is built?  A vector and a keyed collection do, and a
 // type a template builds (`interpolation_target`).
 pub fn reads_arms(e: el::El, expected: ir::TypeT) -> boolean {
-  el_types::base(expected) is TyVector || keyed_kind(el_types::base(expected)) || el_types::base(expected) is TyFunction || el_ex_format::interpolation_target(e, expected) >= 0
+  el_types::base(expected) is TyVector || keyed_kind(el_types::base(expected)) || el_types::base(expected) is TyFunction || el_ex_format::interpolation_target(e, expected) >= 0 || is_nullable_wrapper(e, expected)
 }
 
 // An arm whose tail is a literal of records, under an expected plain vector of records: the
 // literal is read against it (Rust's `parse_vector` handed the expected type as `var_tp`, its
 // element temp typed by its content).  The caller restores `expect_node` / `expect`.
 pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::TypeT) {
+  // (`@FR-L-Null-Tag`: where the place is a tagged slot, the arm's literal is built as its `Some`.)
+  if is_nullable_wrapper(e, expected) {
+    slot_t = if e.p.nodes[arm] is SBlock { el_ex_deliver::tail_syntax(e, arm) } else { arm };
+    if slot_t >= 0 && takes_slot(e, slot_t) {
+      vars.expect_node = slot_t;
+      vars.expect = expected;
+    }
+    return;
+  }
   // (A type variable's element is no record yet: Rust's temp keeps the bare reference.)
   rec_elem = match el_types::base(expected) { TyVector { inner } => match inner { TyReference { n: rn } => rn > 0 && el::def(e, rn).def_type == el::DT_STRUCT && el_types::type_var(e, inner) < 0, TyEnum { is_ref } => is_ref, _ => false }, _ => false };
   rec = !(expected is TyOptional) && rec_elem;
