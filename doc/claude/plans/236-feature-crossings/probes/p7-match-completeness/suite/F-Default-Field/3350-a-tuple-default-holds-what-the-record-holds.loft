@@ -1,0 +1,71 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3350: A TUPLE DEFAULT HOLDS A COPY OF WHAT IT READS OFF THE RECORD (`@FR-F-Default-Field`,
+// `@FR-T-Cons`): a text, a record, a list, a keyed list, an enum with fields, a tuple in the tuple, a
+// choice, an absent value with a fallback.  Each test writes the source afterwards and reads the
+// tuple and the field beside it.
+//
+// CHANNEL: the exit code; the control stops in the compiler.
+// ARMED: LOFT_LEAK_CHECK=1.
+
+struct K { n: integer }
+struct Row { id: integer }
+enum E { A { q: integer }, B }
+
+struct Text { t: text, e: (text, integer) = ($.t, 2), z: text = "q" }
+struct Rec { k: K, e: (K, integer) = ($.k, 2), z: integer = 7 }
+struct List { k: vector<integer>, e: (integer, vector<integer>) = (2, $.k), z: integer = 7 }
+struct Keyed { k: hash<Row[id]>, e: (hash<Row[id]>, integer) = ($.k, 2), z: integer = 7 }
+struct Kind { k: E, e: (E, integer) = ($.k, 2), z: integer = 7 }
+struct Nest { t: text, k: K, e: ((text, integer), K) = (($.t, 1), $.k), z: integer = 7 }
+struct Pick { c: boolean, t: text?, e: (text, integer) = (if $.c { $.t ?? "d" } else { "zz" }, 2), z: integer = 7 }
+struct Held { x: integer = 1, p: Nest = Nest { t: "in", k: K { n: 6 } } }
+
+fn held(s: text) -> Held { Held { p: Nest { t: s, k: K { n: 5 } } } }
+
+#test
+fn test_a_text() {
+  p = Text { t: "k" };
+  p.t = "changed";
+  assert(p.e.0 == "k" and p.e.1 == 2 and p.z == "q", "{p.e.0} {p.e.1} {p.z}");
+}
+
+#test
+fn test_a_record_and_lists() {
+  r = Rec { k: K { n: 3 } };
+  r.k.n = 9;
+  assert(r.e.0.n == 3 and r.e.1 == 2 and r.z == 7, "{r.e.0} {r.e.1} {r.z}");
+  l = List { k: [3] };
+  l.k += [9];
+  assert(l.e.1 == [3] and l.e.0 == 2 and l.z == 7, "{l.e.1} {l.e.0} {l.z}");
+  h = Keyed { k: [Row { id: 3 }] };
+  h.k += [Row { id: 4 }];
+  assert(len(h.e.0) == 1 and h.e.0[3] != null and h.e.1 == 2 and h.z == 7, "{len(h.e.0)} {h.e.1} {h.z}");
+}
+
+#test
+fn test_an_enum_with_fields() {
+  p = Kind { k: A { q: 3 } };
+  p.k = B;
+  assert("{p.e.0}" == "A {{q:3}}" and p.e.1 == 2 and p.z == 7, "{p.e.0} {p.e.1} {p.z}");
+}
+
+#test
+fn test_a_tuple_in_the_tuple() {
+  p = Nest { t: "k", k: K { n: 4 } };
+  p.k.n = 8;
+  assert(p.e.0.0 == "k" and p.e.0.1 == 1 and p.e.1.n == 4 and p.z == 7, "{p.e.0.0} {p.e.0.1} {p.e.1} {p.z}");
+  o = Held {};
+  assert(o.x == 1 and o.p.e.0.0 == "in" and o.p.e.1.n == 6, "{o.x} {o.p.e.0.0} {o.p.e.1}");
+  v = [held("a"), held("b")];
+  assert(v[1].p.e.0.0 == "b" and v[0].p.e.0.0 == "a" and v[0].p.e.1.n == 5, "{v[1].p.e.0.0} {v[0].p.e.0.0}");
+}
+
+#test
+fn test_a_choice() {
+  a = Pick { c: true, t: "k" };
+  b = Pick { c: true, t: null };
+  c = Pick { c: false, t: "k" };
+  assert(a.e.0 == "k" and b.e.0 == "d" and c.e.0 == "zz" and c.e.1 == 2 and c.z == 7, "{a.e.0} {b.e.0} {c.e.0}");
+}

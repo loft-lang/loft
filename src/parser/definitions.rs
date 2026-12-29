@@ -10121,8 +10121,37 @@ impl Parser {
                 *value = self.default_value_fn(&dflt_fn, &[], a_type, Vec::new());
             }
             self.record_default_sources(d_nr, a_name);
+        } else {
+            // A tuple's member read off the record is read where the field is filled, and the
+            // write copies it: the literal's own copy has no frame to stand in.
+            self.drop_member_copies(value);
         }
         true
+    }
+
+    /// Replace each member of the tuple literal `value` that copies a value by the value it copies.
+    fn drop_member_copies(&self, value: &mut Value) {
+        let Value::Tuple(items) = value.unspan_mut() else {
+            return;
+        };
+        for item in items {
+            let source = match item.unspan() {
+                // A text is written whole into its work text: `w = source; w`.
+                Value::Block(b) if matches!(b.result.base(), Type::Text(_)) => {
+                    match b.operators.as_slice() {
+                        [Value::Set(w, source), Value::Var(read)] if w == read => {
+                            Some((**source).clone())
+                        }
+                        _ => None,
+                    }
+                }
+                _ => self.tuple_member_copy_source(item),
+            };
+            if let Some(source) = source {
+                *item = source;
+            }
+            self.drop_member_copies(item);
+        }
     }
 
     /// The record a default of `d_nr` reads through `$`: a generic struct `G<T>` names itself at
