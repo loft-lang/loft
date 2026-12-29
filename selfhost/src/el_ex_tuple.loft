@@ -1667,8 +1667,34 @@ fn named_by(tp: ir::TypeT, items: vector<ir::Node>) -> ir::TypeT {
   }
 }
 
+// Does every member of `have` go into its member of `want` with nothing lost?  An absent value into
+// a plain member, or a number into a narrower one, is a store with a check of its own, and the two
+// arms join to neither.
+fn members_go_whole(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>) -> boolean {
+  if len(have) != len(want) {
+    return false;
+  }
+  for h in have {
+    w = want[h#index]!;
+    absent = h is TyOptional || h is TyNull || is_nullable_wrapper(e, h);
+    if absent && !(w is TyOptional) && !is_nullable_wrapper(e, w) {
+      return false;
+    }
+    fits = match el_types::base(h) {
+      TyInteger { min: hl, max: hh } => match el_types::base(w) { TyInteger { min: wl, max: wh } => hl >= wl && hh <= wh, _ => true },
+      TyTuple { elems: inner } => match tuple_hint_type(e, w) { TyTuple { elems: outer } => members_go_whole(e, inner, outer), _ => false },
+      _ => true,
+    };
+    if !fits {
+      return false;
+    }
+  }
+  true
+}
+
 // `block_result`'s `arm_of_sibling` boxed-tuple conversions (loft#1350): a stack-tuple arm
-// meeting a sibling's `__tuple<…>` record is boxed into a fresh work ref (`boxed_arm_w`), and a
+// meeting a sibling's `__tuple<…>` record is boxed into a fresh work ref (`boxed_arm_w`), a member
+// that goes into its sibling's whole converted on the way (`@FR-C-Tuple`), and a
 // `__tuple<…>` arm meeting a sibling's stack tuple is unboxed (`unboxes_stored_tuple`).
 pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::TypeT, result: ir::TypeT) -> Ex? {
   match result {
@@ -1676,9 +1702,14 @@ pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::Ty
       if starts_with(el::def(e, btd).name, "__tuple<") {
         match t {
           TyTuple { elems } => {
-            if el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]) == btd {
+            same = el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]) == btd;
+            widens = !same && match tuple_hint_type(e, result) { TyTuple { elems: wants } => members_go_whole(e, elems, wants), _ => false } && !tuple_misfit(e, vars, result, t);
+            if same || widens {
               if e.first_pass {
                 return ex(tail, ir::TyReference { n: btd, dep: [] });
+              }
+              if widens {
+                tail = store_returned_members(e, vars, tail, t, result);
               }
               bw = el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] });
               nt = el_expressions::boxed_tail_into(e, vars, tail, bw, btd);

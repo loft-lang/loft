@@ -1,0 +1,140 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rule: `@FR-T-Record`, crossed with `@FR-M-Total` and `@FR-C-Tuple` (loft#3436).
+// The arms of a `match` that answer the same tuple agree, whether an arm calls a function, writes the
+// tuple, names a local or sits in braces.  A member converts as it does in a returned tuple, and what
+// an arm hands on is its own: a write to the answer leaves the local an arm named as it was.
+//
+// Axes it MOVES: which arm is the call and which is written; braces or none; two to four arms; the
+//   subject (a boolean, a number, a variant with fields, a list, a pair with a guard); where the
+//   answer goes (the function's value, a `return`, a local); the member (a record, a list, a text, a
+//   record that may be absent, a whole number into a float).
+// Axes it HOLDS: no member has a drop hook, and the first arm has no `null` member.
+//
+// @falsified-at: 8653e6f52 — "expected (Leaf, integer), got (Leaf, integer) on a match arm"
+//   CHANNEL: a refusal of a correct program; both backends.
+//   WITNESS: `match c { true => made(4), _ => (Leaf { n: 6 }, 5) }`.
+// HOLDS: `3437-an-arm-that-names-its-tuple-first-answers-it`.
+//   ARMED: LOFT_LEAK_CHECK=1
+
+struct Leaf {
+  n: integer,
+}
+
+enum Pick {
+  One,
+  Two { k: integer },
+  Three { l: Leaf, k: integer },
+}
+
+fn made(k: integer) -> (Leaf, integer) {
+  (Leaf { n: k }, k)
+}
+
+fn listed(k: integer) -> (vector<integer>, text) {
+  ([k, k + 1], "made {k}")
+}
+
+fn maybe(k: integer) -> (Leaf?, integer) {
+  (if k > 0 { Leaf { n: k } } else { null }, k)
+}
+
+fn written_last(c: boolean) -> (Leaf, integer) {
+  match c { true => made(4), _ => (Leaf { n: 6 }, 5) }
+}
+
+fn written_first(c: boolean) -> (Leaf, integer) {
+  match c { true => (Leaf { n: 6 }, 5), _ => made(4) }
+}
+
+fn between(k: integer) -> (Leaf, integer) {
+  match k { 1 => made(4), 2 => (Leaf { n: 6 }, 5), 3 => { (Leaf { n: 8 }, 7) }, _ => made(9) }
+}
+
+fn returned(c: boolean) -> (Leaf, integer) {
+  return match c { true => made(4), _ => (Leaf { n: 6 }, 5) };
+}
+
+fn bound(c: boolean) -> (Leaf, integer) {
+  r = match c { true => made(4), _ => (Leaf { n: 6 }, 5) };
+  r
+}
+
+fn of_variant(p: Pick) -> (Leaf, integer) {
+  match p { One => made(4), Two { k } => (Leaf { n: k }, k + 1), Three { l, k } => (l, k) }
+}
+
+fn of_list(v: vector<integer>) -> (Leaf, integer) {
+  match v { [] => made(4), [a] => (Leaf { n: a }, 1), [a, .., b] => (Leaf { n: a + b }, 2) }
+}
+
+fn of_pair(a: integer, b: integer) -> (Leaf, integer) {
+  match (a, b) { (0, _) => made(b), (x, y) if x > y => (Leaf { n: x }, y), _ => made(9) }
+}
+
+fn lists(c: boolean) -> (vector<integer>, text) {
+  match c { true => listed(4), _ => ([6, 7, 8], "written") }
+}
+
+fn absent(k: integer) -> (Leaf?, integer) {
+  match k { 1 => maybe(4), 2 => maybe(0), 3 => (null, 5), _ => (Leaf { n: 6 }, 5) }
+}
+
+fn test_a_call_beside_a_written_tuple() {
+  assert(written_last(true).0.n == 4 && written_last(true).1 == 4, "the call");
+  assert(written_last(false).0.n == 6 && written_last(false).1 == 5, "the written one");
+  assert(written_first(true).0.n == 6 && written_first(false).0.n == 4, "the other order");
+  a = [for k in 1..5 { t = between(k); "{t.0.n} {t.1}" }];
+  assert("{a}" == "[\"4 4\",\"6 5\",\"8 7\",\"9 9\"]", "four arms: {a}");
+}
+
+fn test_returned_and_bound() {
+  assert(returned(true).0.n == 4 && returned(false).0.n == 6 && returned(false).1 == 5, "returned");
+  assert(bound(true).0.n == 4 && bound(false).0.n == 6 && bound(false).1 == 5, "bound first");
+}
+
+fn test_every_kind_of_match() {
+  assert(of_variant(One).0.n == 4 && of_variant(Two { k: 7 }).0.n == 7 && of_variant(Two { k: 7 }).1 == 8, "a variant's fields");
+  p = Three { l: Leaf { n: 3 }, k: 2 };
+  t = of_variant(p);
+  t.0.n = 30;
+  assert(t.1 == 2 && of_variant(p).0.n == 3, "a captured record is copied");
+  assert(of_list([]).0.n == 4 && of_list([5]).0.n == 5 && of_list([5, 6, 7]).0.n == 12, "a list's shape");
+  assert(of_pair(0, 3).0.n == 3 && of_pair(5, 2).0.n == 5 && of_pair(5, 2).1 == 2 && of_pair(1, 2).0.n == 9, "a pair and a guard");
+}
+
+fn test_members_of_another_type() {
+  assert("{lists(true).0} {lists(true).1}" == "[4,5] made 4", "a list and a text from the call");
+  assert("{lists(false).0} {lists(false).1}" == "[6,7,8] written", "a list and a text written");
+  assert((absent(1).0?.n ?? 0) == 4 && absent(2).0 == null, "a member the call may leave out");
+  assert(absent(3).0 == null && absent(3).1 == 5 && (absent(4).0?.n ?? 0) == 6, "a member written, or null");
+}
+
+fn widened(c: boolean) -> (text, float) {
+  match c { true => ("a", 1.5), _ => ("b", 2) }
+}
+
+fn weighed(k: integer) -> (text, float) {
+  ("w{k}", 0.5)
+}
+
+fn beside_a_call(c: boolean) -> (text, float) {
+  match c { true => weighed(4), _ => ("b", 2) }
+}
+
+fn test_a_member_is_converted() {
+  assert("{widened(false).0} {widened(false).1}" == "b 2", "beside a written tuple");
+  assert("{beside_a_call(true).0} {beside_a_call(true).1}" == "w4 0.5", "the call");
+  assert("{beside_a_call(false).0} {beside_a_call(false).1 / 4.0}" == "b 0.5", "a whole number is a float");
+}
+
+fn test_an_arm_that_names_a_local() {
+  for c in [true, false] {
+    t = (Leaf { n: 6 }, 5);
+    r = match c { true => made(4), _ => t };
+    r.0.n += 10;
+    assert(t.0.n == 6, "the local keeps its record");
+    assert(r.0.n == (if c { 14 } else { 16 }), "the answer is written");
+  }
+}

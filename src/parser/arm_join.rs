@@ -1079,9 +1079,10 @@ impl Parser {
 
     /// `@FR-T-Record`, `@FR-M-Total` — an arm that answers a tuple on the stack beside a sibling
     /// that answers the same tuple as its record (a call's, loft#1350) is built into a record of
-    /// its own, so every arm hands on one kind of value.  Asked by an arm in braces
-    /// (`block_result`) and by one without (`parse_match_arm_body`).  Answers the work-ref that
-    /// holds the record; `None` leaves the arm as it is, a tuple of another shape above all,
+    /// its own, so every arm hands on one kind of value.  A member that goes into its sibling's
+    /// whole is converted on the way, as a returned tuple's is (`@FR-C-Tuple`).  Asked by an arm in
+    /// braces (`block_result`) and by one without (`parse_match_arm_body`).  Answers the work-ref
+    /// that holds the record; `None` leaves the arm as it is, a tuple of another shape above all,
     /// which the caller refuses.
     pub(super) fn box_sibling_tuple(
         &mut self,
@@ -1093,10 +1094,19 @@ impl Parser {
             return None;
         };
         if self.first_pass
-            || self.data.tuple_key(elems) != self.data.def(*record).name()
+            || Self::record_tuple_def(&self.data, sibling).is_none()
             || !super::control::tail_has_tuple_leaf(arm.unspan(), &self.vars)
         {
             return None;
+        }
+        if self.data.tuple_key(elems) != self.data.def(*record).name() {
+            let Some(Type::Tuple(members)) = self.tuple_hint_type(sibling) else {
+                return None;
+            };
+            if !self.members_go_whole(elems, &members) || self.tuple_misfit(sibling, tp) {
+                return None;
+            }
+            self.store_returned_members(arm, tp, sibling);
         }
         let w = self
             .vars
@@ -1104,6 +1114,28 @@ impl Parser {
         let known_type = self.data.def(*record).known_type();
         self.rewrite_tail_tuple_with_work_ref(*record, known_type, w, arm);
         Some(w)
+    }
+
+    /// Does every member of `have` go into its member of `want` with nothing lost?  An absent value
+    /// into a plain member, or a number into a narrower one, is a store with a check of its own, and
+    /// the two arms join to neither.
+    fn members_go_whole(&self, have: &[Type], want: &[Type]) -> bool {
+        let slot = |tp: &Type| matches!(tp.base(), Type::Enum(d, true, _) if self.nullable_payload_struct(*d).is_some());
+        have.len() == want.len()
+            && have.iter().zip(want).all(|(h, w)| {
+                let absent = matches!(h, Type::Optional(_)) || matches!(h, Type::Null) || slot(h);
+                if absent && !matches!(w, Type::Optional(_)) && !slot(w) {
+                    return false;
+                }
+                match (h.base(), w.base()) {
+                    (Type::Integer(a), Type::Integer(b)) => a.min >= b.min && a.max <= b.max,
+                    (Type::Tuple(h), _) => match self.tuple_hint_type(w) {
+                        Some(Type::Tuple(w)) => self.members_go_whole(h, &w),
+                        _ => false,
+                    },
+                    _ => true,
+                }
+            })
     }
 
     /// loft#1682 — one match/if arm meeting a result the arms so far left UN-PINNED (a tuple
