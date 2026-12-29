@@ -2557,10 +2557,53 @@ pub fn sink_set_into_arms(b: ir::Bundle, v: integer, ov: integer, value: ir::Nod
   if !sinkable(b, value, v, ov, f) || (!beside_any && !owners_beside_locals_only(value)) {
     return null;
   }
-  sink(value, v, ov)
+  sink(b, value, v, ov)
+}
+
+// port: copied_arm_value — the value a branch arm copies into a buffer of its own for the value form
+// (`if <X is null> null else { copy X into w; w }`), null where `arm` is no such copy.  Written out,
+// the arm binds the value itself, and that bind copies (`@FR-B-Copy`).  A call which may hand back
+// its argument is held first, and its value is the call.
+fn copied_arm_value(b: ir::Bundle, arm: ir::Node) -> ir::Node? {
+  if env_variable("LOFT_NO_COPIED_ARM_SINK") != null {
+    return null;
+  }
+  match scope_fn::unspan(arm) {
+    NdInsert { items } => {
+      if len(items) != 2 {
+        return null;
+      }
+      whole = copied_arm_value(b, items[1]!);
+      if whole == null {
+        return null;
+      }
+      match scope_fn::unspan(items[0]!) {
+        NdSet { var: held, inner: call } => match scope_fn::unspan(whole!) {
+          NdVar { n: x } => if held == x { call } else { null },
+          _ => null
+        },
+        _ => null
+      }
+    },
+    NdIf { cond, t: none, f: copy } => {
+      copies = match scope_fn::unspan(copy) { NdBlock { block } => block[0]!.name == "materialized_view_return", _ => false };
+      absent = match scope_fn::unspan(none) { NdCall { def_nr } => b.data.definitions[def_nr]!.name == "OpNullRefSentinel", _ => false };
+      if !copies || !absent {
+        return null;
+      }
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => if b.data.definitions[def_nr]!.name == "OpRefIsNull" && len(args) > 0 { args[0]! } else { null },
+        _ => null
+      }
+    },
+    _ => null
+  }
 }
 
 fn sinkable(b: ir::Bundle, tail: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
+  if copied_arm_value(b, tail) != null {
+    return true;
+  }
   match scope_fn::unspan(tail) {
     NdVar { n: x } => x == v || x == ov || (x < scope_fn::count(f) && !scope_fn::is_compiler_generated(f, x)),
     NdNull => true,
@@ -2638,7 +2681,11 @@ fn owners_walk(n: ir::Node, st: vector<boolean>) {
 }
 
 // `sink`: every arm tail written out as `Set(ov, tail)`.
-fn sink(n: ir::Node, v: integer, ov: integer) -> ir::Node {
+fn sink(b: ir::Bundle, n: ir::Node, v: integer, ov: integer) -> ir::Node {
+  whole = copied_arm_value(b, n);
+  if whole != null {
+    return scope_fn::v_set(ov, whole!);
+  }
   match scope_fn::unspan(n) {
     NdVar { n: x } => if x == v || x == ov { return ir::NdInsert { items: [] }; },
     _ => {}
@@ -2658,19 +2705,19 @@ fn sink(n: ir::Node, v: integer, ov: integer) -> ir::Node {
       k = len(bl.operators);
       ops: vector<ir::Node> = [for i in 0..k { bl.operators[i]! }];
       if k > 0 {
-        ops[k - 1] = sink(bl.operators[k - 1]!, v, ov);
+        ops[k - 1] = sink(b, bl.operators[k - 1]!, v, ov);
       }
       return ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
     },
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: sink(inner, v, ov) },
-    NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: block_arm(sink(t, v, ov)), f: block_arm(sink(f, v, ov)) },
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: sink(b, inner, v, ov) },
+    NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: block_arm(sink(b, t, v, ov)), f: block_arm(sink(b, f, v, ov)) },
     NdInsert { items } => {
       k = len(items);
       if k == 0 {
         return n;
       }
       ops: vector<ir::Node> = [for i in 0..k - 1 { items[i]! }];
-      ops += [sink(items[k - 1]!, v, ov)];
+      ops += [sink(b, items[k - 1]!, v, ov)];
       return ir::NdInsert { items: ops };
     },
     _ => {}

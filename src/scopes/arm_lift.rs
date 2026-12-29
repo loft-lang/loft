@@ -37,6 +37,44 @@ fn owner_block_call(bl: &Block) -> Option<&Value> {
     }
 }
 
+/// The value a branch arm copies into a buffer of its own for the value form
+/// (`Parser::materialize_view_value`: `if <X is null> null else { copy X into w; w }`), or `None`
+/// where `arm` is not that copy.  Written out, the arm binds the value itself, and that bind copies
+/// (`@FR-B-Copy`).  An arm that is a call which may hand back its argument is held first
+/// (`Parser::lift_borrowing_call_value`), and its value is the call.
+fn copied_arm_value<'a>(arm: &'a Value, data: &Data) -> Option<&'a Value> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_COPIED_ARM_SINK").is_some()) {
+        return None;
+    }
+    match arm.unspan() {
+        Value::Insert(ops) => match ops.as_slice() {
+            [held, copy] => match (held.unspan(), copied_arm_value(copy, data)?.unspan()) {
+                (Value::Set(h, call), Value::Var(x)) if h == x => Some(call),
+                _ => None,
+            },
+            _ => None,
+        },
+        Value::If(test, none, copy) => {
+            let Value::Block(bl) = copy.unspan() else {
+                return None;
+            };
+            if bl.name != "materialized_view_return" {
+                return None;
+            }
+            match (test.unspan(), none.unspan()) {
+                (Value::Call(t, args), Value::Call(n, _))
+                    if data.def(*t).name() == "OpRefIsNull"
+                        && data.def(*n).name() == "OpNullRefSentinel" =>
+                {
+                    args.first()
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// What a value-branch arm tail is rewritten into ([`Scopes::arm_bind`]).
 enum ArmBind {
     /// `{ __lift_N = <tail>; __lift_N }` — a temp of this type, bound by the single-bind
@@ -196,6 +234,7 @@ impl Scopes<'_> {
         }
         fn sinkable(tail: &Value, v: u16, ov: u16, function: &Function, data: &Data) -> bool {
             match tail.unspan() {
+                _ if copied_arm_value(tail, data).is_some() => true,
                 // The binding itself: written out, that arm is `v = v`, the identity (#330).
                 Value::Var(x) if *x == v || *x == ov => true,
                 Value::Var(x) => {
@@ -292,7 +331,11 @@ impl Scopes<'_> {
             walk(node, &mut owner, &mut other);
             !owner || !other
         }
-        fn sink(node: &mut Value, v: u16, ov: u16) {
+        fn sink(node: &mut Value, v: u16, ov: u16, data: &Data) {
+            if let Some(whole) = copied_arm_value(node, data).cloned() {
+                *node = Value::Set(ov, Box::new(whole));
+                return;
+            }
             // An arm that hands back the binding itself keeps the value it already holds: it
             // moves nothing, displaces nothing and releases nothing (`formal/heap.md` (H-Move)).
             if let Value::Var(x) = node.unspan()
@@ -326,22 +369,22 @@ impl Scopes<'_> {
                 return;
             }
             match node {
-                Value::Span(b) => sink(&mut b.1, v, ov),
+                Value::Span(b) => sink(&mut b.1, v, ov, data),
                 Value::If(_, t, f) => {
-                    sink(t, v, ov);
-                    sink(f, v, ov);
+                    sink(t, v, ov, data);
+                    sink(f, v, ov, data);
                     block_arm(t);
                     block_arm(f);
                 }
                 Value::Block(bl) => {
                     if let Some(last) = bl.operators.last_mut() {
-                        sink(last, v, ov);
+                        sink(last, v, ov, data);
                     }
                     bl.result = Type::Void;
                 }
                 Value::Insert(ops) => {
                     if let Some(last) = ops.last_mut() {
-                        sink(last, v, ov);
+                        sink(last, v, ov, data);
                     }
                 }
                 tail => {
@@ -359,7 +402,7 @@ impl Scopes<'_> {
             return None;
         }
         let mut out = value.clone();
-        sink(&mut out, v, ov);
+        sink(&mut out, v, ov, data);
         Some(out)
     }
 

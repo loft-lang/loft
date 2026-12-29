@@ -1090,6 +1090,11 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**A local given an `if` or a `match` again owns the record of the arm that ran.**
+`ft = if i == 0 { may(mk(5)) } else { ex(mk(5), mk(6)).tp }`, where `may` can answer its argument, read a record
+that was released and freed another twice; beside a local, `if c { may(a) } else { b }`, one record a program was never
+freed (loft#3128).
+
 **A tuple local answered inside another tuple is released once.**  `m = (L { n: 3 }, 2); (m, 5)` freed the
 record of `m` twice, in a plain function and in a generic one, for a record, a list, a hash or a variant (loft#3130).
 
