@@ -2798,6 +2798,7 @@ pub fn run(s: state::State, end: integer) {
   fbase = s.fbase;
   fd = s.depth;
   rp = -1;
+  fault = crt::fault_at();
   top = cap - 8;
   safe = len(s.code) - 32;
   #ends "the interpreted code reaches end when its entry frame returns; a stop or a native call returns from the loop"
@@ -2809,6 +2810,7 @@ pub fn run(s: state::State, end: integer) {
       if true {
         ip += 5;
         ip += ri0;
+        if ri0 < 0 && crt::peek_i32(fault, 0) != 0 { s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }
         continue;
       }
     }
@@ -2819,6 +2821,7 @@ pub fn run(s: state::State, end: integer) {
         sp -= 8;
         ip += 5;
         if ri1 != 1 { ip += ri0; }
+        if ri0 < 0 && crt::peek_i32(fault, 0) != 0 { s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }
         continue;
       }
     }
@@ -3190,6 +3193,7 @@ pub fn run(s: state::State, end: integer) {
       if ri1 >= 8 && ri1 <= sp && ri2 >= 8 && ri2 <= sp {
         ip += 10;
         if !ops::fused_cmp(ri0, crt::peek_i64(base, sp - ri1), crt::peek_i64(base, sp - ri2)) { ip += ri3; }
+        if ri3 < 0 && crt::peek_i32(fault, 0) != 0 { s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }
         continue;
       }
     }
@@ -3201,6 +3205,7 @@ pub fn run(s: state::State, end: integer) {
       if ri1 >= 8 && ri1 <= sp {
         ip += 16;
         if !ops::fused_cmp(ri0, crt::peek_i64(base, sp - ri1), ri2) { ip += ri3; }
+        if ri3 < 0 && crt::peek_i32(fault, 0) != 0 { s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }
         continue;
       }
     }
@@ -3209,6 +3214,7 @@ pub fn run(s: state::State, end: integer) {
       if true {
         ip += 2;
         ip += ri0;
+        if ri0 < 0 && crt::peek_i32(fault, 0) != 0 { s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }
         continue;
       }
     }
@@ -3219,6 +3225,7 @@ pub fn run(s: state::State, end: integer) {
         sp -= 8;
         ip += 2;
         if ri1 != 1 { ip += ri0; }
+        if ri0 < 0 && crt::peek_i32(fault, 0) != 0 { s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }
         continue;
       }
     }
@@ -5595,6 +5602,7 @@ pub fn run(s: state::State, end: integer) {
       if true {
         ip += 9;
         if !crt::local_text_null(stk, sp - ri0, ri1) { ip += ri2; }
+        if ri2 < 0 && crt::peek_i32(fault, 0) != 0 { s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }
         continue;
       }
     }
@@ -5606,6 +5614,7 @@ pub fn run(s: state::State, end: integer) {
       if ri0 >= 8 && ri0 <= sp && ri2 >= 8 && ri2 <= sp {
         ip += 11;
         if crt::local_text_len(stk, sp - ri0, ri1) > crt::peek_i64(base, sp - ri2) { ip += ri3; }
+        if ri3 < 0 && crt::peek_i32(fault, 0) != 0 { s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }
         continue;
       }
     }
@@ -5655,6 +5664,7 @@ pub fn run(s: state::State, end: integer) {
       if ri0 >= 8 && ri0 <= sp && ri1 >= 8 && ri1 <= sp {
         ip += 10;
         if ops::fused_cmp(ops::LT, crt::peek_i64(base, sp - ri1), state::rvec_len(base, sp, ri0)) { ip += ri2; }
+        if ri2 < 0 && crt::peek_i32(fault, 0) != 0 { s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }
         continue;
       }
     }
@@ -5666,6 +5676,7 @@ pub fn run(s: state::State, end: integer) {
       if ri1 >= 8 && ri1 <= sp {
         ip += 17;
         if state::rtag(stk, base, sp, ri0, ri1) != ri2 { ip += ri3; }
+        if ri3 < 0 && crt::peek_i32(fault, 0) != 0 { s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }
         continue;
       }
     }
@@ -6507,6 +6518,7 @@ pub fn run(s: state::State, end: integer) {
     s.code_pos = ip;
     s.stack_pos = sp;
     s.depth = fd;
+    if crt::peek_i32(fault, 0) != 0 { return; }
     op = s.code_u8();
     if op == 255 {
       op = 255 + s.code_u8();

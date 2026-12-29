@@ -68,6 +68,28 @@ pub fn rows_since(b: const ir::Bundle, mark: integer) -> vector<text> {
   out
 }
 
+const REPORT = " stores not freed at program exit: ";
+
+// The line of `said`, what a compiled program wrote on its error stream, that reports what it left; ""
+// when it left nothing.
+pub fn report_in(said: text) -> text {
+  for l in said.split('\n') { if l.contains(REPORT) { return l.trim(); } }
+  ""
+}
+
+// That report (`Warning: 3 stores not freed at program exit: kt=7 V×2, kt=9 W×1`) as what `test` left.
+pub fn of_report(test: text, report: text) -> Left {
+  at = report.find(REPORT) ?? return Left { test: test, count: 0, types: [] };
+  head = report[..at];
+  types: vector<text> = [];
+  for row in report[at + REPORT.size()..].replace(", ", "\n").split('\n') {
+    known = if row.contains(" ... and ") { row[..row.find(" ... and ") ?? 0] } else { row };
+    name = if known.starts_with("kt=") { known[(known.find(" ") ?? -1) + 1..] } else { known };
+    if !name.starts_with("__") && !name.starts_with("?") { types += [name.replace("main_vector<", "vector<")]; }
+  }
+  Left { test: test, count: head[(head.rfind(" ") ?? -1) + 1..] as integer? ?? 0, types: types }
+}
+
 // The one line `path` gets, or nothing when its tests left nothing.
 pub fn line(path: text, left: const vector<Left>) -> text {
   if len(left) == 0 {

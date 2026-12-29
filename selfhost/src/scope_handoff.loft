@@ -159,8 +159,11 @@ fn loop_copies_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fu
 }
 
 fn self_stopping_in(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n {
+    NdSpan { inner } => { self_stopping_in(s, b, inner, f, out); return; },
+    _ => {}
+  }
+  match n {
     NdSet { var: v, inner } => match scope_fn::unspan(inner) {
       NdVar { n: src } => if per_path_stops(s, b, f, v, src) == v {
         scope_scan::set_add(out, pair(v, src));
@@ -169,8 +172,23 @@ fn self_stopping_in(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fu
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    self_stopping_in(s, b, c, f, out);
+  match n {
+    NdSpan { inner: sub } => { self_stopping_in(s, b, sub, f, out); },
+    NdCall { args: kids } => for kid in kids { self_stopping_in(s, b, kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { self_stopping_in(s, b, kid, f, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { self_stopping_in(s, b, kid, f, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { self_stopping_in(s, b, kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { self_stopping_in(s, b, kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { self_stopping_in(s, b, kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { self_stopping_in(s, b, kid, f, out); },
+    NdSet { inner: sub } => { self_stopping_in(s, b, sub, f, out); },
+    NdReturn { inner: sub } => { self_stopping_in(s, b, sub, f, out); },
+    NdDrop { inner: sub } => { self_stopping_in(s, b, sub, f, out); },
+    NdYield { inner: sub } => { self_stopping_in(s, b, sub, f, out); },
+    NdTuplePut { inner: sub } => { self_stopping_in(s, b, sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { self_stopping_in(s, b, when, f, out); self_stopping_in(s, b, yes, f, out); self_stopping_in(s, b, no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { self_stopping_in(s, b, made, f, out); self_stopping_in(s, b, walked, f, out); self_stopping_in(s, b, start, f, out); },
+    _ => {}
   }
 }
 

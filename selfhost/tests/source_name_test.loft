@@ -34,6 +34,16 @@ fn test_a_file_outside_every_root_has_its_own_name() {
   names(named("/opt/loft/default2/m.loft"), "m.loft", "and as the standard library's");
 }
 
+// A whole path of Windows is one too, with either separator.
+fn test_a_file_on_a_drive_is_named_from_its_root() {
+  for file in ["C:/work/app/lib/shapes.loft", "C:\\work\\app\\lib\\shapes.loft", "C:/work/app/x/../lib/shapes.loft"] {
+    names(opt_names::name_from(file, "C:/work/app", "C:/loft/default"), "lib/shapes.loft", file);
+    names(opt_names::name_from(file, "C:\\work\\app", "C:\\loft\\default"), "lib/shapes.loft", "{file}, its root with the other separator");
+  }
+  names(opt_names::name_from("C:/loft/default/02_files.loft", "C:/work/app", "C:/loft/default"), "default/02_files.loft", "the standard library");
+  names(opt_names::name_from("D:/work/app/m.loft", "C:/work/app", "C:/loft/default"), "m.loft", "another drive");
+}
+
 // A separator behind a directory's name, or two, says nothing.
 fn test_a_root_is_the_same_with_a_separator_behind_it() {
   for behind in ["", "/", "//"] {

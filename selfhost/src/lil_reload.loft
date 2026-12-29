@@ -169,9 +169,9 @@ pub fn run(h: Host, b: ir::Bundle, img: ir::RunImage, s: state::State) -> boolea
   s.look_at = next_look(h);
   crt::live_arm(controlled());
   look_behind_the_sockets(s);
-  end = len(img.code);
-  s.code_pos = end;
-  s.fn_call(img.main, 0, img.starts[img.main] ?? 0);
+  entered = fill_run::prepare_def(b, img, s, img.main);
+  if !entered.ok { return false; }
+  end = entered.end_pc;
   ctx = fill_run::new_step_ctx(img);
   #ends "the program reaches its end or stops; one that never does is ended by whoever runs it"
   while s.code_pos != end && !s.stopped {
@@ -183,6 +183,8 @@ pub fn run(h: Host, b: ir::Bundle, img: ir::RunImage, s: state::State) -> boolea
     s.look_at = next_look(h);
   }
   crt::live_arm(false);
+  // (A frame of a function that was replaced holds what the new one does not say.)
+  if h.taken == 0 { fill_run::finish_def(b, s, img.main, entered); }
   s.tell_strict();
   s.fault == ""
 }

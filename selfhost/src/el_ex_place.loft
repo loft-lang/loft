@@ -13,6 +13,7 @@ use el;
 use el_ir;
 use fold;
 use el_vars;
+use el_rebind;
 use el_types;
 use el_schema;
 use el_convert;
@@ -4258,7 +4259,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     el::refuse(e, "a `&` or `const` declaration, or one without a value");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  ended = el_ex_assign::ended_binding(vars, name);
+  ended = el_rebind::ended_bind_of(vars, name, el_vars::var(vars, name));
   // (A declared bind's variable has its type before its value is built.)
   el_ex_assign::receiver_literal(e, vars, rhs!, typed: true);
   v = el_ex_object::binding_var(e, vars, name);
@@ -4277,7 +4278,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     while eq_tok < len(e.p.src) && lex::spell(e.p.src[eq_tok]) != "=" {
       eq_tok += 1;
     }
-    v = el_ex_assign::split_ended_bind(e, vars, v, declared!, if eq_tok < len(e.p.src) { eq_tok } else { el_ex_null::node_start(e, rhs!) - 1 }, false);
+    v = el_rebind::split_ended_bind(e, vars, v, declared!, if eq_tok < len(e.p.src) { eq_tok } else { el_ex_null::node_start(e, rhs!) - 1 }, false);
     ended_split = v != ended;
   }
   el_vars::record_binding(vars, v);

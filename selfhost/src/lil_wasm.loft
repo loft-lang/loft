@@ -4,7 +4,7 @@
 // @F54 — wasm32 modules: the clang and the WASI sysroot of this machine that build one, found by linking a
 // small program and not by their names, and what a built module says it needs.
 
-use file_name;
+use scratch;
 use process;
 use crt;
 use lil_shim;
@@ -26,7 +26,7 @@ fn first_there(paths: vector<text>) -> text {
 
 fn env(name: text) -> text { env_variable(name) ?? "" }
 
-fn scratch(what: text) -> text { "{file_name::scratch_dir()}/loft_{what}_{ticks()}_{now()}" }
+fn scratch(what: text) -> text { scratch::place(what) }
 
 // Does `source` link with these words?
 fn links(cc: text, flags: vector<text>, source: text) -> boolean {

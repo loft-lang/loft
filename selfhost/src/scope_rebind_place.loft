@@ -52,7 +52,8 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, re
   pos = [0];
   number(code, pos, fx);
   vpos = [0];
-  out = visit(b, code, fx, vpos);
+  out = code;
+  visit(b, out, fx, vpos);
   Rebound { code: out, why: fx.why }
 }
 
@@ -196,18 +197,17 @@ fn projected_walk(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
 }
 
 // `v` with every admitted rebind rewritten.
-fn visit(b: ir::Bundle, v: ir::Node, fx: Facts, pos: vector<integer>) -> ir::Node {
+fn visit(b: ir::Bundle, n: ir::Node, fx: Facts, pos: vector<integer>) {
   here = pos[0]!;
   pos[0] = here + 1;
-  m = v;
-  match v {
+  match n {
     NdSet { var: x, inner } => {
       call = scope_fn::unspan(inner);
       match call {
         NdCall { def_nr: g, args } => {
           at = admit(b, fx, here, x, g, args);
           if at >= 0 {
-            m = ir::NdSet { var: x, inner: set_arg(inner, at, ir::NdVar { n: x }) };
+            n.inner = set_arg(inner, at, ir::NdVar { n: x });
           }
         },
         _ => {}
@@ -215,11 +215,24 @@ fn visit(b: ir::Bundle, v: ir::Node, fx: Facts, pos: vector<integer>) -> ir::Nod
     },
     _ => {}
   }
-  kids = scope_fn::children(m);
-  if len(kids) == 0 {
-    return m;
+  match n {
+    NdSpan { inner: sub } => { visit(b, sub, fx, pos); },
+    NdCall { args: kids } => for kid in kids { visit(b, kid, fx, pos); },
+    NdCallRef { args: kids } => for kid in kids { visit(b, kid, fx, pos); },
+    NdInsert { items: kids } => for kid in kids { visit(b, kid, fx, pos); },
+    NdTuple { items: kids } => for kid in kids { visit(b, kid, fx, pos); },
+    NdParallel { arms: kids } => for kid in kids { visit(b, kid, fx, pos); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { visit(b, kid, fx, pos); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { visit(b, kid, fx, pos); },
+    NdSet { inner: sub } => { visit(b, sub, fx, pos); },
+    NdReturn { inner: sub } => { visit(b, sub, fx, pos); },
+    NdDrop { inner: sub } => { visit(b, sub, fx, pos); },
+    NdYield { inner: sub } => { visit(b, sub, fx, pos); },
+    NdTuplePut { inner: sub } => { visit(b, sub, fx, pos); },
+    NdIf { cond: when, t: yes, f: no } => { visit(b, when, fx, pos); visit(b, yes, fx, pos); visit(b, no, fx, pos); },
+    NdIter { create: made, next: walked, init: start } => { visit(b, made, fx, pos); visit(b, walked, fx, pos); visit(b, start, fx, pos); },
+    _ => {}
   }
-  ir_pass_tree::with_children(m, [for c in kids { visit(b, c, fx, pos) }])
 }
 
 // `Call(f, args)` with `args[at]` replaced, through spans.

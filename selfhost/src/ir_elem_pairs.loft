@@ -729,8 +729,23 @@ fn walk_blocks(b: ir::Bundle, cx: Cx, n: ir::Node, out_map: ElemFirstMap) {
     NdBlock { block } => pairs_in(b, cx, block[0]!.operators, out_map),
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    walk_blocks(b, cx, k, out_map);
+  match n {
+    NdSpan { inner: sub } => { walk_blocks(b, cx, sub, out_map); },
+    NdCall { args: kids } => for kid in kids { walk_blocks(b, cx, kid, out_map); },
+    NdCallRef { args: kids } => for kid in kids { walk_blocks(b, cx, kid, out_map); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_blocks(b, cx, kid, out_map); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_blocks(b, cx, kid, out_map); },
+    NdInsert { items: kids } => for kid in kids { walk_blocks(b, cx, kid, out_map); },
+    NdTuple { items: kids } => for kid in kids { walk_blocks(b, cx, kid, out_map); },
+    NdParallel { arms: kids } => for kid in kids { walk_blocks(b, cx, kid, out_map); },
+    NdSet { inner: sub } => { walk_blocks(b, cx, sub, out_map); },
+    NdReturn { inner: sub } => { walk_blocks(b, cx, sub, out_map); },
+    NdDrop { inner: sub } => { walk_blocks(b, cx, sub, out_map); },
+    NdYield { inner: sub } => { walk_blocks(b, cx, sub, out_map); },
+    NdTuplePut { inner: sub } => { walk_blocks(b, cx, sub, out_map); },
+    NdIf { cond: when, t: yes, f: no } => { walk_blocks(b, cx, when, out_map); walk_blocks(b, cx, yes, out_map); walk_blocks(b, cx, no, out_map); },
+    NdIter { create: made, next: walked, init: start } => { walk_blocks(b, cx, made, out_map); walk_blocks(b, cx, walked, out_map); walk_blocks(b, cx, start, out_map); },
+    _ => {}
   }
 }
 

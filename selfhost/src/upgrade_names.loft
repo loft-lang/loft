@@ -102,8 +102,23 @@ fn collect_calls(b: ir::Bundle, nr: integer, n: ir::Node, found: &vector<integer
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    collect_calls(b, nr, c, found);
+  match n {
+    NdSpan { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdCall { args: kids } => for kid in kids { collect_calls(b, nr, kid, found); },
+    NdCallRef { args: kids } => for kid in kids { collect_calls(b, nr, kid, found); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_calls(b, nr, kid, found); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_calls(b, nr, kid, found); },
+    NdInsert { items: kids } => for kid in kids { collect_calls(b, nr, kid, found); },
+    NdTuple { items: kids } => for kid in kids { collect_calls(b, nr, kid, found); },
+    NdParallel { arms: kids } => for kid in kids { collect_calls(b, nr, kid, found); },
+    NdSet { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdReturn { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdDrop { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdYield { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdTuplePut { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdIf { cond: when, t: yes, f: no } => { collect_calls(b, nr, when, found); collect_calls(b, nr, yes, found); collect_calls(b, nr, no, found); },
+    NdIter { create: made, next: walked, init: start } => { collect_calls(b, nr, made, found); collect_calls(b, nr, walked, found); collect_calls(b, nr, start, found); },
+    _ => {}
   }
 }
 
