@@ -410,7 +410,10 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   by_other = !e.first_pass && other_name_reads(e, vars, place, rec, inner, items);
   // (Where the literal REPLACES the field, `=`, its items are staged ahead of the clear instead:
   // built inside the append they would read the emptied field.  @FR-E-Asgn)
-  writes_fld = !e.first_pass && !replaces && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && el_ex_bind::runs_a_call(e, it_wf) && !(e.p.nodes[it_wf] is SStructLit) { 1 }]) > 0;
+  // (A record item's values are staged below.  One stored with a tag, a variant or a nullable
+  // record, has no such road, and its element would stand in the field while the call reads it.)
+  apart_kind = inner is TyOptional || el_convert::struct_enum(el_types::base(inner));
+  writes_fld = !e.first_pass && !replaces && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && el_ex_bind::runs_a_call(e, it_wf) && (apart_kind || !(e.p.nodes[it_wf] is SStructLit)) { 1 }]) > 0;
   // (…except an item that hands the field, or the record holding it, to a function VALUE: the
   // whole literal is built apart, ahead of the clear, as `literal_part_may_write_destination`
   // has it.)

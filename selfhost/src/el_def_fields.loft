@@ -222,7 +222,13 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           below = if e.first_pass { calls_undeclared(e, fi!, []) } else { el::made_nr(e, "n___dflt_{sn}_{fname}") >= 0 || el::made_nr(e, "t_{len(sn)}{sn}___dflt_{sn}_{fname}") >= 0 };
           // (Below a lambda `$` is written as the parameter by the first pass, see `dollar_as_self`.)
           of_record = reads_dollar(e, fi!) || (!e.first_pass && el::made_nr(e, "t_{len(sn)}{sn}___dflt_{sn}_{fname}") >= 0);
-          if of_record && len(e.type_vars) > 0 && (below || dollar_hoists(e, fi!, t!)) {
+          // (An instance made above the struct has read what the first pass left: nothing, where
+          // the default calls a function declared further down.)
+          unread = of_record && len(e.type_vars) > 0 && !e.first_pass && len([for ua in el::def(e, d).attributes if ua.name == fname && (ua.value[0] ?? ir::NdNull) is NdNull { 1 }]) > 0;
+          if unread && !dollar_hoists(e, fi!, t!) {
+            el::diag_error(e, leftmost_token(e, fi!), "the default of `{fname}` reads `$` and calls a function declared below the generic struct — declare that function above `{sn}`");
+            dv = ir::NdNull;
+          } else if of_record && len(e.type_vars) > 0 && (below || dollar_hoists(e, fi!, t!)) {
             // One function serves every instance, and each lays its fields out for itself.
             if !e.first_pass {
               el::diag_error(e, leftmost_token(e, fi!), "in a generic struct the default of `{fname}` cannot build a value from `$` — give `{fname}` where the struct is made");

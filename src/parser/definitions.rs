@@ -9883,6 +9883,28 @@ impl Parser {
         // One function would serve every instance of a generic struct, and each lays its fields
         // out for itself: what reads the record is read where the instance is made, or refused.
         if self.init_reads_record && self.data.def_type(d_nr) == DefType::TypeTemplate {
+            if self.first_pass && calls_below {
+                *value = Value::Null;
+            }
+            // An instance made above the struct has read what the first pass left: nothing, where
+            // the default calls a function declared further down.
+            let unread = !self.first_pass
+                && self.lexer.diagnostics().mark() == said
+                && !matches!(value, Value::Null)
+                && matches!(self.data.attr(d_nr, a_name), a if a != usize::MAX
+                    && self.data.attr_value(d_nr, a) == Value::Null);
+            if unread && !builds {
+                let g_name = self.data.def(d_nr).name().to_string();
+                self.lexer.pos_diagnostic(
+                    Level::Error,
+                    &start,
+                    &format!(
+                        "the default of `{a_name}` reads `$` and calls a function declared below \
+                         the generic struct — declare that function above `{g_name}`"
+                    ),
+                );
+                return true;
+            }
             // (A mistake in the default says so itself; a block's locals have no place here.)
             if builds && !self.first_pass && (block || self.lexer.diagnostics().mark() == said) {
                 self.lexer.rewind_diagnostics(said);
