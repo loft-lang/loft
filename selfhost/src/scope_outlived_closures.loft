@@ -509,22 +509,21 @@ fn refuse_in(b: ir::Bundle, d_nr: integer, def: ir::Definition, out: vector<scop
   p = places_of(b, d_nr, []);
   told: vector<Pair> = [];
   for q in p.puts {
-    // A closure given as it is, on some paths, ends with neither name.
-    ends = if q.by < 0 || q.itself { -1 } else { ends_at(p, q) };
+    ends = if q.by < 0 { -1 } else { ends_at(p, q) };
     if ends < 0 {
       continue;
     }
     holder = -1;
     for h in reached(p, q.holder) {
       deep = depth(p, h, q);
-      if deep >= 0 && deep < ends {
+      if deep >= 0 && (q.itself || deep < ends) {
         holder = h;
         break;
       }
     }
     if holder >= 0 && len([for t in told if t.from == holder && t.to == q.line { 1 }]) == 0 {
       told += [Pair { from: holder, to: q.line }];
-      out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: q.line, message: message(def, q, holder) }];
+      out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: q.line, message: message(b, def, q, holder) }];
     }
   }
 }
@@ -535,11 +534,16 @@ fn spelled(f: ir::Function, v: integer) -> text {
   name[..at]
 }
 
-fn message(def: ir::Definition, q: Put, holder: integer) -> text {
+fn message(b: ir::Bundle, def: ir::Definition, q: Put, holder: integer) -> text {
   f = def.variables;
   h = spelled(f, holder);
   named = q.closure.kind == NAME && !scope_fn::name(f, q.closure.v).starts_with("_");
   x = if named { spelled(f, q.closure.v) } else { "" };
+  if q.itself {
+    given = if named { x } else { "the closure" };
+    g = binds::original_name(b.data.definitions[q.by]!);
+    return "`{g}` may give `{h}` the closure it is handed, which then has one owner or two — answer the closure instead, or choose here (`if … {{ {h} = {given} }}`)";
+  }
   at = parameter(def, holder);
   if at >= 0 {
     keeps = if def.attributes[at]!.hidden { "what this function answers" } else { "`{h}`, which is the caller's," };

@@ -486,17 +486,13 @@ pub(super) fn refusals(data: &Data, d: u32) -> Vec<ReshapeRefusal> {
     let mut told: HashSet<(u16, u32)> = HashSet::default();
     let mut out = Vec::new();
     for p in &places.puts {
-        // A closure given as it is, on some paths, ends with neither name.
-        if p.itself || p.by.is_none() {
-            continue;
-        }
-        let Some(ends) = places.ends_at(p) else {
+        let (Some(by), Some(ends)) = (p.by, places.ends_at(p)) else {
             continue;
         };
         let Some(holder) = places
             .reached(p.holder)
             .into_iter()
-            .find(|h| places.depth(*h, p).is_some_and(|at| at < ends))
+            .find(|h| places.depth(*h, p).is_some_and(|at| p.itself || at < ends))
         else {
             continue;
         };
@@ -504,14 +500,14 @@ pub(super) fn refusals(data: &Data, d: u32) -> Vec<ReshapeRefusal> {
             out.push(ReshapeRefusal {
                 file: def.position.file.to_string(),
                 line: p.line,
-                message: message(def, p, holder),
+                message: message(data, def, p, holder, by),
             });
         }
     }
     out
 }
 
-fn message(def: &crate::data::Definition, p: &Put, holder: u16) -> String {
+fn message(data: &Data, def: &crate::data::Definition, p: &Put, holder: u16, by: u32) -> String {
     let vars = &def.variables;
     let spelled = |v: u16| {
         let name = vars.name(v);
@@ -521,6 +517,15 @@ fn message(def: &crate::data::Definition, p: &Put, holder: u16) -> String {
         Source::Name(x) if !vars.name(x).starts_with('_') => Some(spelled(x)),
         _ => None,
     };
+    let g = data.def(by).original_name();
+    if p.itself {
+        let f = named.unwrap_or_else(|| "the closure".to_string());
+        return format!(
+            "`{g}` may give `{h}` the closure it is handed, which then has one owner or two — answer \
+             the closure instead, or choose here (`if … {{ {h} = {f} }}`)",
+            h = spelled(holder)
+        );
+    }
     let attribute = def
         .attributes()
         .iter()
