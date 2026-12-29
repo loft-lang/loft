@@ -13428,6 +13428,10 @@ impl Data {
         if !found.is_empty() {
             return found;
         }
+        let dispatcher = self.enum_dispatcher(source, fn_name, type_nr);
+        if dispatcher != u32::MAX {
+            return vec![dispatcher];
+        }
         // I9-prim: fall back to the `possible` operator map for built-in types.
         // Built-in operators use `add_op` (e.g. `OpLtInt`) rather than the method-style
         // `t_7integer_OpLt` convention.  Search `possible[fn_name]` for an operator whose
@@ -13440,6 +13444,34 @@ impl Data {
             }
         }
         Vec::new()
+    }
+
+    /// `@FR-F-Recv` — the dispatcher enum `e_nr` carries for the method `fn_name` of its variants,
+    /// which `x.m()` reads off the enum's own table: `m(x)` reaches it wherever a variant's `m` is
+    /// in scope.  It is made after the files that import the variants have bound their names, so
+    /// no import brings it (loft#3422).  `u32::MAX` for none.
+    fn enum_dispatcher(&self, source: u16, fn_name: &str, e_nr: u32) -> u32 {
+        if self.def_type(e_nr) != DefType::Enum {
+            return u32::MAX;
+        }
+        let a_nr = self.attr(e_nr, fn_name);
+        if a_nr == usize::MAX {
+            return u32::MAX;
+        }
+        let Type::Routine(d_nr) = *self.attr_type(e_nr, a_nr).base() else {
+            return u32::MAX;
+        };
+        let in_scope = self.children_of(e_nr).any(|v| {
+            let base = self.key_type_name(v);
+            [base.clone(), format!("{base}?")]
+                .iter()
+                .any(|sp| self.source_nr(source, &Self::mangle_method(sp, fn_name)) != u32::MAX)
+        });
+        if in_scope && self.def(d_nr).synthetic == Some("enum_dispatcher") {
+            d_nr
+        } else {
+            u32::MAX
+        }
     }
 
     /// The argument types as DISPATCHED: `(F-Recv)`'s argument clause — a `both`/`self`

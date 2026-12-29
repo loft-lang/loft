@@ -33,6 +33,8 @@ fn main() {
   // writer in loft (`bgen_image.loft`) writes from the program's stored IR; the image's other
   // tables are used as they are.  A function the writer does not write yet stops the run.
   program = env_variable("LOFT_RUN_PROGRAM") ?? "";
+  // (An image without its program has no definitions, and its `main` takes nothing.)
+  b: ir::Bundle? = null;
   if program != "" {
     b = load::load(program);
     if b == null {
@@ -58,7 +60,7 @@ fn main() {
   crt::fs_anchor(false);
   s = state::new_state(img!, 1 << 16);
   t1 = ticks();
-  ok = fill_run::run_main(img!, s);
+  ok = fill_run::run_main(b ?? ir::Bundle { data: ir::Data { definitions: [], source: 1 } }, img!, s);
   t2 = ticks();
   if !ok {
     eprintln("stopped: {s.fault}");
