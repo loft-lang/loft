@@ -1535,7 +1535,7 @@ pub fn local_collection_append(e: el::El, vars: el_vars::Vars, v: integer, vt: i
       return ex(ir::NdNull, ir::TyVoid);
     }
     ops0: vector<ir::Node> = [];
-    if (vt is TyOptional) && !vars.vars[v].argument && !vars.amp_keyed.contains(v) {
+    if (vt is TyOptional) && !vars.vars[v].argument && el_link_records::mints_store(vars, v) {
       ops0 += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kkt0 }]), ir::NdNull)];
     }
     ops0 += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: v }, ir::NdInt { n: kkt0 }, ir::NdInt { n: 65535 }]))] + kcopy! + [el::cl(e, "OpFinishRecord", [ir::NdVar { n: v }, ir::NdVar { n: elm }, ir::NdInt { n: kkt0 }, ir::NdInt { n: 65535 }])];
@@ -1579,7 +1579,7 @@ pub fn local_collection_append(e: el::El, vars: el_vars::Vars, v: integer, vt: i
     }
     kkt = el_schema::keyed_type(e, el_types::without_deps(dest));
     ops: vector<ir::Node> = [];
-    if (vt is TyOptional) && !vars.vars[v].argument && !vars.amp_keyed.contains(v) {
+    if (vt is TyOptional) && !vars.vars[v].argument && el_link_records::mints_store(vars, v) {
       ops += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kkt }]), ir::NdNull)];
     }
     ops += [el::cl(e, "OpFillKeyed", [ir::NdVar { n: v }, x.code, ir::NdInt { n: kkt }, ir::NdInt { n: kkt }, ir::NdInt { n: 65535 }])];
@@ -1854,7 +1854,7 @@ pub fn keyed_subscript_write(e: el::El, vars: el_vars::Vars, gs: ir::Node, x_in:
   }
   kset = el::cl(e, "OpSetKeyed", [ir::NdVar { n: coll_v }, x.code] + args[1..]);
   // (A link owns no store: the write goes to the place it names.)
-  if !e.first_pass && (el_vars::tp(vars, coll_v) is TyOptional) && !vars.amp_keyed.contains(coll_v) {
+  if !e.first_pass && (el_vars::tp(vars, coll_v) is TyOptional) && el_link_records::mints_store(vars, coll_v) {
     kguard = el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: coll_v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: coll_v }, args[1]!]), ir::NdNull);
     return ex(ir::NdInsert { items: [kguard, kset] }, ir::TyVoid);
   }

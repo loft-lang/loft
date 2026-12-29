@@ -7171,7 +7171,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             || !self.keyed_local(vec)
             || !self.vars.tp(vec).peel_optional().1
             || self.vars.is_argument(vec)
-            || self.vars.is_amp_container_link(vec)
+            // `LOFT_NO_LINK_WITHOUT_STORE=1` (STORE_RECORDS.md § The checks) mints one for a link.
+            || (self.vars.is_amp_container_link(vec)
+                && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_WITHOUT_STORE")))
         {
             return None;
         }

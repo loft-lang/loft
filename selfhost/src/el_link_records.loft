@@ -454,3 +454,10 @@ pub fn captured_record(e: el::El, place: ir::Node) -> ir::TypeT? {
   c = slot_capture(e, place);
   if c == null || c!.link.held < 0 { null } else { record_type(e, c!) }
 }
+
+// Does a write to the absent keyed collection `v` first make it a store?  A link owns none
+// (`@FR-B-Ref-Repoint`): the write goes to the place it names.
+// `LOFT_NO_LINK_WITHOUT_STORE=1` makes one for a link.
+pub fn mints_store(vars: el_vars::Vars, v: integer) -> boolean {
+  !vars.amp_keyed.contains(v) || env_variable("LOFT_NO_LINK_WITHOUT_STORE") != null
+}

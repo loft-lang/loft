@@ -599,7 +599,9 @@ arm (`Scopes::lift_owned_coalesce_arm`), handed off where the outer call consume
 call answering a keyed collection (`f()!`) is held by a work-ref the frame releases
 (`null_coalesce_exit`); `LOFT_NO_KEYED_DISCHARGE_OWNER=1` leaves its store to no name.  A keyed member a destructure
 binds (`(a, b) = (mk(1), mk(2))`) is copied into the local's own store (`keyed_member_bind`);
-`LOFT_NO_KEYED_MEMBER_COPY=1` binds the tuple's handle, which both release.  A discharged keyed
+`LOFT_NO_KEYED_MEMBER_COPY=1` binds the tuple's handle, which both release.  A write through a link
+to an absent keyed collection makes the link no store (`keyed_local_materialise`);
+`LOFT_NO_LINK_WITHOUT_STORE=1` makes one, which nobody releases.  A discharged keyed
 answer of a call through a function value (`f(1)!`) is lifted as the call read inline is
 (`inline_struct_return`); `LOFT_NO_KEYED_VALUE_DISCHARGE_LIFT=1` leaves its store to no name.  A
 captured view that is copied (`@FR-H-Materialise`) depends on the frame's buffer, and the closure's

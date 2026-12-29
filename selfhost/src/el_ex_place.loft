@@ -3597,7 +3597,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       return ex(ir::NdNull, ir::TyVoid);
     }
     el_vars::drop_use(vars, v);
-    if opt_keyed_local && !vars.amp_keyed.contains(v) && !e.first_pass {
+    if opt_keyed_local && el_link_records::mints_store(vars, v) && !e.first_pass {
       kdb = el_schema::keyed_type(e, el_types::without_deps(el_types::base(vt)));
       return ex(ir::NdInsert { items: [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kdb }]), ir::NdNull)] + ops! }, ir::TyVoid);
     }
