@@ -688,7 +688,7 @@ impl Data {
             })
         };
         let shadows_a_method = shadowed_method.is_some();
-        // …and the other order: a `self`/`both` method declared after a plain function of its
+        // …and the other order (@C123): a `self`/`both` method declared after a plain function of its
         // name whose first parameter has the method's receiver type, as a single free
         // definition (`n_<name>`) or as a member of the name's overload set (`f_…`).  Nothing
         // asked this, so the later method took every call and the function went dead in silence.
