@@ -27,6 +27,13 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**Every `match` needs an arm for every value, or a catch-all.**  An enum's always did; now a number, a
+character, a text, a boolean and a tuple do too.  Before, a value that no arm named made the match answer
+`null`, with only advice.  `match n { 1 => 10, 2 => 20 }` is refused: *"match on integer is not exhaustive —
+missing: any value the arms do not name"*, and a boolean or a tuple names what is missing: `missing: (Green,
+false)`.  Add the arm, or say that you mean nothing there: `_ => null` where the answer may be absent, `_ => {}`
+in a statement.  A `match` over a plain struct still answers `null`, with advice (loft#3385).
+
 **A designated function's write through a link is judged as a write to what the link names.**  Under a `[sandbox]`
 policy, `n = 9` for a parameter `n: &integer`, `r = &e.hp; r = 9`, `(e.hp, m) = (9, 2)` and `x#remove` in a loop over
 a parameter's list need what `e.hp = 9` needs, and are refused at load without it.  What the function built or copied
@@ -1111,7 +1118,8 @@ release refuses it and says so, rather than reading it wrong.
 
 **Arms that split a variant by its fields count together.**  `match s { Pin { c: Red } => 1, Pin { c: Green }
 => 2, Dot => 3 }` needs no `_` where `c` has those two values: enum and boolean fields count, as they
-do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
+do in a tuple, and so do the fields and the tuples inside them, at any depth.  A value left out is named:
+`missing: Pin { c: Green }`.
 
 ### Bug fixes
 

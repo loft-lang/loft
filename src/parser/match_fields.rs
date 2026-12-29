@@ -1257,10 +1257,11 @@ impl Parser {
         }
         // `@FR-M-Bool` is stated for a `boolean`: a `boolean?` has a third value, which no `true`
         // or `false` arm takes, so its absent subject reaches the last arm only where a `null` arm
-        // has taken it (P7-D1).  The null arm tests `== null` wherever it stands (`@FR-M-Absent`).
-        let null_arm = arms.iter().any(
-            |(pat, _, _, _)| matches!(pat, Some(Value::Block(bl)) if bl.name == "null_pattern"),
-        );
+        // with no guard has taken it (P7-D1).  The null arm tests `== null` wherever it stands
+        // (`@FR-M-Absent`).
+        let null_arm = arms.iter().any(|(pat, _, _, guard)| {
+            guard.is_none() && matches!(pat, Some(Value::Block(bl)) if bl.name == "null_pattern")
+        });
         // The last arm of a boolean's is what is left once the others have failed: it becomes the
         // fallback, as a trailing `_` would, and the chain has no null of its own (loft#1343).
         let bool_exhaustive = *subject_type == Type::Boolean

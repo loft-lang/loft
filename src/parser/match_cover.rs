@@ -8,6 +8,7 @@
 //! A part of the match subject split out of `control.rs`; the others are listed there (`@F29`).
 
 use super::{DefType, Level, Parser, Type, diagnostic_format};
+use crate::data::Deps;
 use crate::diagnostics::{Fix, FixKind};
 use crate::lexer::Position;
 
@@ -260,15 +261,16 @@ impl Parser {
         }
         names
             .iter()
-            .find_map(|name| self.left_out_of(name, tp, &rows, rest))
+            .find_map(|name| self.left_out_of(name, tp, self.cover_record(tp, name), &rows, rest))
     }
 
     /// The value left out whose first column is the value `name` of `tp`: its elements or the fields
-    /// the rows name stand in the place of that column.
+    /// of its `record` the rows name stand in the place of that column.
     fn left_out_of(
         &self,
         name: &str,
         tp: &Type,
+        record: u32,
         rows: &[CoverRow],
         rest: &[Type],
     ) -> Option<Vec<String>> {
@@ -288,7 +290,6 @@ impl Parser {
                 }
             }
         }
-        let record = self.cover_record(tp, name);
         let mut types: Vec<Type> = elems.to_vec();
         types.extend(fields.iter().map(|f| self.cover_field(record, f)));
         let width = types.len();
@@ -366,8 +367,8 @@ impl Parser {
         if rows.is_empty() {
             return Some(name);
         }
-        let tp = Type::Reference(d_nr, crate::data::Deps::none());
-        let shown = self.left_out_of("_", &tp, &rows, &[])?.pop()?;
+        let tp = Type::Reference(d_nr, Deps::none());
+        let shown = self.left_out_of("_", &tp, d_nr, &rows, &[])?.pop()?;
         Some(if shown == "_" { name } else { shown })
     }
 

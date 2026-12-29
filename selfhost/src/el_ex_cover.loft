@@ -194,7 +194,7 @@ fn left_out(e: el::El, rows: vector<CoverRow>, types: vector<ir::TypeT>) -> vect
     return if rest == null { null } else { ["_"] + rest! };
   }
   for nm in names {
-    value = left_out_of(e, nm, tp, split, types[1..]);
+    value = left_out_of(e, nm, tp, record_of(e, tp, nm), split, types[1..]);
     if value != null {
       return value;
     }
@@ -202,9 +202,9 @@ fn left_out(e: el::El, rows: vector<CoverRow>, types: vector<ir::TypeT>) -> vect
   null
 }
 
-// The value left out whose first column is the value `name` of `tp`: its elements or the fields the
-// rows name stand in the place of that column.
-fn left_out_of(e: el::El, name: text, tp: ir::TypeT, rows: vector<CoverRow>, rest: vector<ir::TypeT>) -> vector<text>? {
+// The value left out whose first column is the value `name` of `tp`: its elements or the fields of
+// its `record` the rows name stand in the place of that column.
+fn left_out_of(e: el::El, name: text, tp: ir::TypeT, record: integer, rows: vector<CoverRow>, rest: vector<ir::TypeT>) -> vector<text>? {
   elems: vector<ir::TypeT> = match el_types::peel_link(tp) { TyTuple { elems: tes } => if name == "_" { tes } else { [] }, _ => [] };
   fields: vector<text> = [];
   for r in rows {
@@ -219,7 +219,6 @@ fn left_out_of(e: el::El, name: text, tp: ir::TypeT, rows: vector<CoverRow>, res
       _ => {}
     }
   }
-  record = record_of(e, tp, name);
   types = elems + [for f in fields { field_type(e, record, f) }];
   width = len(types);
   taking: vector<CoverRow> = [];
@@ -298,7 +297,7 @@ pub fn record_hole(e: el::El, pats: vector<integer>, d: integer) -> text? {
   if len(rows) == 0 {
     return el::def(e, d).name;
   }
-  value = left_out_of(e, "_", ir::TyReference { n: d, dep: [] }, rows, []);
+  value = left_out_of(e, "_", ir::TyReference { n: d, dep: [] }, d, rows, []);
   if value == null {
     return null;
   }
