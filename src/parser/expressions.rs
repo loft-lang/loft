@@ -12957,9 +12957,10 @@ use a separate collection or add after the loop"
                     let _ = self.promote_written_tuple_param(*root);
                 }
                 // @PLN167 C1 — `t = &…` BINDS the link: its target is the variable itself,
-                // not the text field every other mention of a store-kind link is spelled as.
+                // not the text field every other mention of a store-kind link is spelled as.  So
+                // does its declaration, `t: &text = o.s` (`@FR-B-Ref-Alias`).
                 if op == "="
-                    && self.lexer.peek_token("&")
+                    && (self.amp_pending || self.lexer.peek_token("&"))
                     && let Some(link) = self.store_text_link_of(&to)
                 {
                     to = Value::Var(link);
