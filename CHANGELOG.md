@@ -1065,6 +1065,9 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 the second one could write to the first one's: `if a { q = &s; } if b { q = 2; f = fn() { q = 7; }; f(); }` left
 `q` at 2 and said nothing.  With a text in the first block the program crashed, and with a closure in both it was
 refused as one variable shared by two.  Each block's `q` is a variable of its own now (loft#3017).
+A write to read-only data is refused under such a name too: after `for x in list { … }`, `x = def(b, 1); x.n = 7;`
+with `def` answering `-> const D` changed a copy in silence, where a new name was refused.  Write `w = x` and
+change `w`.
 
 **A name of an ended block takes a list.**  `if a { o = O { n: 1 }; } if b { o = [3, 4]; }` was refused as a
 change of type, also after a text.  Any other value worked already (loft#3410).

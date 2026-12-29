@@ -105,6 +105,18 @@ pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::Typ
   old
 }
 
+// The variable a list written out is built in where its name's binding `old` has ended: `old`, or one
+// of its own.  A list does not go into the text or record of an ended block (`@FR-B-Scope`,
+// loft#3410), nor into a list a closure holds (loft#3017).
+pub fn split_for_list(e: el::El, vars: el_vars::Vars, old: integer, tok: integer) -> integer {
+  held = el_vars::tp(vars, old);
+  if el_vars::was_loop_var(vars, old) || (!el_types::is_collection(el_types::base(held)) && !el_types::is_unknown(held)) || took_part_in_a_closure(e, vars, old) {
+    return rebind_after_block(e, vars, old, ir::TyUnknown { n: 0 }, tok);
+  }
+  note_rebound(e, vars, old);
+  old
+}
+
 // `Parser::loop_split_unforced` (`@FR-B-Scope`, loft#2913): the first pass splits a body local
 // bound again in another loop when the ended binding has no type yet; the second pass needs no
 // answer, since `start_loop` hands each loop the binding the first pass gave it.  One a closure
