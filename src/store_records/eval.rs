@@ -263,12 +263,19 @@ impl Run<'_> {
             {
                 let mut s = st;
                 // The release arm is the free, or the owner's drop hook then the free (a taken
-                // store whose hooks the closure runs, "owner release"): the free is last.
+                // store whose hooks the closure runs, "owner release"): the free is last, and may
+                // stand with the reset of its name behind it ("release and reset").
                 if b.name == "capture takeover"
                     && let Some(Value::If(_, _, free)) = b.operators.last().map(Value::unspan)
                     && let free = match free.unspan() {
                         Value::Block(r) if r.name == "owner release" => {
                             r.operators.last().map_or(&Value::Null, Value::unspan)
+                        }
+                        f => f,
+                    }
+                    && let free = match free {
+                        Value::Block(r) if r.name == "release and reset" => {
+                            r.operators.first().map_or(&Value::Null, Value::unspan)
                         }
                         f => f,
                     }
@@ -774,6 +781,21 @@ impl Run<'_> {
                 None if !self.params.contains(t)
                     && st.vars.contains_key(t)
                     && self.member_is_nested_tuple(*t, *i) =>
+                {
+                    let val = Self::read(&st, *t);
+                    Some((st, val))
+                }
+                // So does a heap member of that hold: the tuple around it keeps the stores of
+                // its members joined, and `m = s.0` binds each one off the hold.
+                None if !self.params.contains(t)
+                    && st.vars.contains_key(t)
+                    && self.member_is_heap(*t, *i)
+                    && self
+                        .data
+                        .def(self.d_nr)
+                        .variables
+                        .tuphold_origin
+                        .contains_key(t) =>
                 {
                     let val = Self::read(&st, *t);
                     Some((st, val))

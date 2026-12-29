@@ -24,6 +24,7 @@ use loop_shape;
 use gen_facts;
 use cgen_gen_live;
 use held;
+use cgen_scalar;
 
 // The element shape of a function returning `iterator<T>`, "" for any other function and
 // "void" for a generator of nothing.
@@ -627,8 +628,8 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
   }
   // `@FR-I-Position` — the registered vector and slice walk ops.
   if name == "OpWalkBegin" && len(args) == 5 {
-    flags = cgen_fn::literal(w, args[3]!, "walk flags") ?? return none();
-    site = cgen_fn::literal(w, args[4]!, "walk site") ?? return none();
+    flags = cgen_scalar::literal(w, args[3]!, "walk flags") ?? return none();
+    site = cgen_scalar::literal(w, args[4]!, "walk site") ?? return none();
     v = cgen_fn::expr(x, w, args[0]!, ind);
     lo = cgen_fn::expr(x, w, args[1]!, ind);
     hi = cgen_fn::expr(x, w, args[2]!, ind);

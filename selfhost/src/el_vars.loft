@@ -310,6 +310,7 @@ pub struct Vars {
   // An `if` test is being read, whose `is` may capture fields (`Parser::is_capture_*`): the
   // captures' bindings for the then-block, and each captured name with what it named before.
   pub capture_ok: boolean = false,
+  pub last_is_vd: integer = -1,
   pub is_bindings: vector<ir::Node>,
   pub is_aliases: vector<CaptureAlias>,
   pub is_neg_bindings: vector<ir::Node> = [],
