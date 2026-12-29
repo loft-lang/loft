@@ -730,7 +730,8 @@ impl Parser {
         let mut todo = HashMap::new();
         let mut members: Vec<(u32, String)> = Vec::new();
         for (d_nr, d) in self.data.definitions.iter().enumerate() {
-            if d.def_type != DefType::Function || d.attributes.is_empty() {
+            // (What the compiler made — a default's function, a lambda — is called by itself.)
+            if d.def_type != DefType::Function || d.attributes.is_empty() || d.made {
                 continue;
             }
             // @FR-F-Recv — the receiver's base type names the variant, so both `self: V` and
@@ -5273,8 +5274,7 @@ impl Parser {
                     // the read is in a body, which pass 2 reads with the layout.
                     let reads_a_field =
                         self.first_pass && self.unplaced_fields != unplaced_fields_before;
-                    let calls_a_generic =
-                        self.first_pass && self.open_calls != open_calls_before;
+                    let calls_a_generic = self.first_pass && self.open_calls != open_calls_before;
                     let names_a_fitted_function =
                         self.first_pass && self.fitted_names != fitted_names_before;
                     let hoisted_in_pass_1 =
@@ -9743,14 +9743,16 @@ impl Parser {
         let loops_before = self.vars.loops_opened();
         let said = self.lexer.diagnostics().mark();
         let null_literal = self.lexer.peek_token("null");
-        let block = self.lexer.peek_token("{");
         let start = *self.lexer.pos();
         let dflt_fn = format!("__dflt_{}_{a_name}", self.data.def(d_nr).name());
         // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
-        // OF THE RECORD: its one parameter `self` is what `$` names inside it.
+        // OF THE RECORD: its one parameter is what `$` names inside it.  In a generic
+        // struct that is `G<T>`, and the function is a generic one: each instance's default
+        // calls its own copy (`Parser::instance_default`).
+        let record_nr = self.record_in_scope(d_nr);
         let record = Argument {
-            name: "self".to_string(),
-            typedef: Type::Reference(d_nr, crate::data::Deps::none()),
+            name: Self::RECORD_PARAM.to_string(),
+            typedef: self.record_param_type(record_nr),
             default: Value::Null,
             constant: false,
             ref_pos: (0, 0),
@@ -9762,7 +9764,7 @@ impl Parser {
             self.init_field_tracking = self
                 .hoisted_default_signature(&dflt_fn, std::slice::from_ref(&record))
                 .is_none_or(|(params, _)| !params.is_empty());
-            let outer = self.dollar_record.replace(d_nr);
+            let outer = self.dollar_record.replace(record_nr);
             let again =
                 self.minted_default_again(&dflt_fn, std::slice::from_ref(&record), a_type, &start);
             self.dollar_record = outer;
@@ -9771,15 +9773,18 @@ impl Parser {
                 self.expected = Type::Unknown(0);
                 self.init_field_tracking = false;
                 self.record_default_sources(d_nr, a_name);
-                // One function serves every instance, and each lays its fields out for itself.
-                if self.init_reads_record && self.data.def_type(d_nr) == DefType::TypeTemplate {
-                    self.refuse_open_record_default(a_name, &start);
-                }
                 return true;
             }
         }
         let named_before = self.lambdas_named;
+        // (A struct is the place its fields are read in; a variant is not, and is named here.)
+        let variant = self.data.def_type(d_nr) == DefType::EnumValue;
+        let outer = self.dollar_record;
+        if variant {
+            self.dollar_record = Some(record_nr);
+        }
         let tp = self.expression(value);
+        self.dollar_record = outer;
         // A call pass 1 cannot instantiate (`= sum([1, 2])`) builds nothing it could be read off.
         let built_nothing = self.first_pass && matches!(value, Value::Null) && !null_literal;
         let calls_open = self.open_calls != open_calls_before;
@@ -9868,7 +9873,11 @@ impl Parser {
         // variable of the STRUCT's table: the construction's local of that number was written
         // over.  Lowered, it is a variable of the default's own function.
         let calls_below = forward_reference && !matches!(a_type.base(), Type::Unknown(0));
-        let params = if reads_record {
+        // (A value of type `vector<T>` names its `T` through the record.)
+        let takes_record = reads_record
+            || (self.data.def_type(d_nr) == DefType::TypeTemplate
+                && self.shape_mentions_type_var(a_type));
+        let params = if takes_record {
             std::slice::from_ref(&record)
         } else {
             &[]
@@ -9882,43 +9891,13 @@ impl Parser {
         // the declaring walk read the default made a later reading want a function nobody
         // minted, which left the struct unread from the call on (`@FR-F-Order`).
         let builds = loops
+            // Each instance of a generic enum lays its variants out for itself.
+            || (variant && self.init_reads_record && record_nr != d_nr)
             || built_nothing
             || calls_open
             || self.lexer.diagnostics().mark() != said
             || !default_replayable_in_place(value, site)
             || self.calls_an_unread_text_body(value);
-        // One function would serve every instance of a generic struct, and each lays its fields
-        // out for itself: what reads the record is read where the instance is made, or refused.
-        if self.init_reads_record && self.data.def_type(d_nr) == DefType::TypeTemplate {
-            if self.first_pass && (calls_below || calls_open) {
-                *value = Value::Null;
-            }
-            // An instance made above the struct has read what the first pass left: nothing, where
-            // the default calls a function declared further down.
-            let unread = !self.first_pass
-                && self.lexer.diagnostics().mark() == said
-                && !matches!(value, Value::Null)
-                && matches!(self.data.attr(d_nr, a_name), a if a != usize::MAX
-                    && self.data.attr_value(d_nr, a) == Value::Null);
-            if unread && !builds {
-                let g_name = self.data.def(d_nr).name().to_string();
-                self.lexer.pos_diagnostic(
-                    Level::Error,
-                    &start,
-                    &format!(
-                        "the default of `{a_name}` reads `$` and calls a function declared below \
-                         the generic struct — declare that function above `{g_name}`"
-                    ),
-                );
-                return true;
-            }
-            // (A mistake in the default says so itself; a block's locals have no place here.)
-            if builds && !self.first_pass && (block || self.lexer.diagnostics().mark() == said) {
-                self.lexer.rewind_diagnostics(said);
-                self.refuse_open_record_default(a_name, &start);
-            }
-            return true;
-        }
         let mint = if self.declares() {
             checked_narrow || calls_below || builds
         } else {
@@ -9942,14 +9921,14 @@ impl Parser {
             self.default_path_reads.clear();
             self.init_dollar_uses = 0;
             self.init_dollar_field_reads = 0;
-            if reads_record {
+            if takes_record {
                 self.init_field_tracking = true;
                 // The stored default is the call with `Var(0)` — the placeholder every
                 // construction site rewrites to the record it builds — so each construction
                 // calls it with its own record, as it stands at that moment (declaration
                 // order).  This is also the function a store upgrade calls to fill an added
                 // field (@PLN196).
-                let outer = self.dollar_record.replace(d_nr);
+                let outer = self.dollar_record.replace(record_nr);
                 *value = self.default_value_fn(&dflt_fn, &[record], a_type, vec![Value::Var(0)]);
                 self.dollar_record = outer;
                 self.init_field_tracking = false;
@@ -9961,17 +9940,66 @@ impl Parser {
         true
     }
 
-    /// `@FR-F-Default-Field` — the default of a generic struct's field reads `$` and builds a
-    /// value: the function it would become has no layout to read, each instance has its own.
-    fn refuse_open_record_default(&mut self, a_name: &str, start: &Position) {
-        self.lexer.pos_diagnostic(
-            Level::Error,
-            start,
-            &format!(
-                "in a generic struct the default of `{a_name}` cannot build a value from `$` — \
-                 give `{a_name}` where the struct is made"
-            ),
-        );
+    /// The record a default of `d_nr` reads through `$`: a generic struct `G<T>` names itself at
+    /// its own variables, as `g: G<T>` does in a function's header.
+    fn record_in_scope(&mut self, d_nr: u32) -> u32 {
+        let def = self.data.def(d_nr);
+        let variant = def.def_type() == DefType::EnumValue;
+        let template = if variant { def.parent } else { d_nr };
+        if template == u32::MAX || self.data.def_type(template) != DefType::TypeTemplate {
+            return d_nr;
+        }
+        let name = def.name().to_string();
+        let own: Vec<Type> = self
+            .data
+            .def(template)
+            .type_params
+            .iter()
+            .map(|tv| Type::Reference(*tv, crate::data::Deps::none()))
+            .collect();
+        let open = match self.instance_def(template, &own) {
+            open if variant => self.data.variant_of(open, &name),
+            open => open,
+        };
+        if open == u32::MAX { d_nr } else { open }
+    }
+
+    /// The type a default's function takes the record `d` at.  A variant of a generic enum's
+    /// instance is taken as that enum, whose arguments bind the function's type variables.
+    pub(crate) fn record_param_type(&self, d: u32) -> Type {
+        let def = self.data.def(d);
+        if def.def_type() == DefType::EnumValue
+            && def.parent != u32::MAX
+            && self.data.def(def.parent).instance_of != u32::MAX
+        {
+            return Type::Enum(def.parent, true, crate::data::Deps::none());
+        }
+        Type::Reference(d, crate::data::Deps::none())
+    }
+
+    /// `@FR-G-Mono` — the stored default of a template's field or parameter, for an instance
+    /// whose record or parameters are of the types `own`: a default that became a function is a
+    /// generic function there, and the instance calls that function at its own types.
+    pub(crate) fn instance_default(&mut self, default: Value, own: &[Type]) -> Value {
+        let Value::Call(g_nr, args) = &default else {
+            return default;
+        };
+        if self.data.def_type(*g_nr) != DefType::Generic {
+            return default;
+        }
+        let types: Vec<Type> = args
+            .iter()
+            .map(|a| match a.unspan() {
+                Value::Var(v) => own.get(usize::from(*v)).cloned(),
+                _ => None,
+            })
+            .map(|t| t.unwrap_or(Type::Unknown(0)))
+            .collect();
+        let name = self.data.def(*g_nr).label().to_string();
+        match self.instantiate_template(*g_nr, &name, &types) {
+            u32::MAX => Value::Null,
+            inst => Value::Call(inst, args.clone()),
+        }
     }
 
     pub(crate) fn parse_field_default(
@@ -10280,12 +10308,20 @@ impl Parser {
             return Value::Null;
         }
         let d_nr = self.context;
+        if self.first_pass && !Self::template_vars(&self.data, d_nr).is_empty() {
+            // `@FR-G-Gen` — over a type variable of the header it stands in.
+            self.data.definitions[d_nr as usize].def_type = DefType::Generic;
+        }
         if self.first_pass {
             // `@FR-F-Ret` — a lifetime-bearing tuple is returned BOXED, exactly as a
             // declared `-> (text, integer)` is: handed back bare, a text member viewed a record
             // the minted frame freed on exit.  The caller unboxes it where the default becomes
             // the argument (`add_defaults`), as it does for `f(k, mk(k))`.
-            let returned = self.boxed_tuple_return(a_type.clone());
+            let returned = if self.return_shape_depends_on_type_var(a_type) {
+                a_type.clone()
+            } else {
+                self.boxed_tuple_return(a_type.clone())
+            };
             self.data.set_returned(d_nr, returned);
         }
         self.vars

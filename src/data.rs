@@ -15067,7 +15067,11 @@ impl Data {
         };
         match self.def_names.get(key.rest, def.source) {
             Some(t) => t,
-            None => self.def_nr(key.rest),
+            // A default's own function is one the compiler made (`Self::made_nr`).
+            None => match self.def_names.get(&made_key(key.rest, true), def.source) {
+                Some(t) => t,
+                None => self.def_nr(key.rest),
+            },
         }
     }
 

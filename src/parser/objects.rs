@@ -845,11 +845,14 @@ impl Parser {
         if in_lambda && self.init_field_tracking {
             self.init_reads_record = true;
         }
-        let name = if in_lambda && self.dollar_record.is_some() {
-            "self"
-        } else {
-            name
-        };
+        if in_lambda && let Some(record) = self.dollar_record {
+            let tp = self.parse_var_inner(code, Self::RECORD_PARAM, parent_tp, name_pos);
+            // (Taken as its enum, a generic enum's variant is still the variant `$` names.)
+            return match tp.base() {
+                Type::Enum(_, true, deps) => Type::Reference(record, deps.clone()),
+                _ => tp,
+            };
+        }
         if name == "$"
             && let Some(record) = self.dollar_record
         {
@@ -8436,21 +8439,34 @@ impl Parser {
         inst
     }
 
-    /// Bind code a generic struct's declaration lowered — a field `assert`, a stored default
-    /// that reads the record — to its instance `d` (@PLN165): each field read the template
-    /// deferred (`Parser::TV_FIELD` naming the template, whose positions depend on the
-    /// arguments) becomes the instance's own read, as its twin's declaration lowered it.
-    /// Any other definition's code is returned as it is.
+    /// Field `a` of `d` where it was declared: an instance's is its template's, by name — a
+    /// template also holds its methods, and one may stand between two fields.
+    fn declared_field(&self, d: u32, a: usize) -> (u32, usize) {
+        let def = self.data.def(d);
+        // A variant of a generic enum's instance: the variant of that name in the template.
+        let template = if def.def_type() == DefType::EnumValue && def.parent != u32::MAX {
+            self.data
+                .variant_of(self.data.def(def.parent).instance_of, def.name())
+        } else {
+            def.instance_of
+        };
+        if template == u32::MAX {
+            return (d, a);
+        }
+        match self
+            .data
+            .attr(template, &self.data.def(d).attributes()[a].name)
+        {
+            usize::MAX => (d, a),
+            at => (template, at),
+        }
+    }
+
     /// The `assert(…)` on field `a` of `d`, bound to `d`.  An instance runs its TEMPLATE's:
     /// the copy `instance_def` took can predate the template's pass-2 parse, which is when a
     /// field check is stored.
     pub(crate) fn field_check(&mut self, d: u32, a: usize) -> Value {
-        let template = self.data.def(d).instance_of;
-        let owner = if template != u32::MAX && a < self.data.def(template).attributes().len() {
-            template
-        } else {
-            d
-        };
+        let (owner, a) = self.declared_field(d, a);
         let code = self.data.def(owner).attributes()[a].check.clone();
         self.bind_instance_code(code, d)
     }
@@ -8458,27 +8474,24 @@ impl Parser {
     /// The stored default of field `a` of `d`, bound to `d`: an instance reads its TEMPLATE's, as
     /// [`Parser::field_check`] does, since what it calls may be declared below the struct.
     pub(crate) fn field_default_code(&mut self, d: u32, a: usize) -> Value {
-        let template = self.data.def(d).instance_of;
-        let owner = if template != u32::MAX && a < self.data.def(template).attributes().len() {
-            template
-        } else {
-            d
-        };
+        let (owner, a) = self.declared_field(d, a);
         let code = self.data.attr_value(owner, a);
-        self.bind_instance_code(code, d)
+        let code = self.bind_instance_code(code, d);
+        let own = self.record_param_type(d);
+        self.instance_default(code, &[own])
     }
 
     /// The message of that check, read where [`Parser::field_check`] reads the check.
     pub(crate) fn field_check_message(&self, d: u32, a: usize) -> Value {
-        let template = self.data.def(d).instance_of;
-        let owner = if template != u32::MAX && a < self.data.def(template).attributes().len() {
-            template
-        } else {
-            d
-        };
+        let (owner, a) = self.declared_field(d, a);
         self.data.def(owner).attributes()[a].check_message.clone()
     }
 
+    /// Bind code a generic struct's declaration lowered — a field `assert`, a stored default
+    /// that reads the record — to its instance `d` (@PLN165): each field read the template
+    /// deferred (`Parser::TV_FIELD` naming the template, whose positions depend on the
+    /// arguments) becomes the instance's own read, as its twin's declaration lowered it.
+    /// Any other definition's code is returned as it is.
     pub(crate) fn bind_instance_code(&mut self, mut code: Value, d: u32) -> Value {
         let template = self.data.def(d).instance_of;
         if template == u32::MAX || code == Value::Null {
@@ -8490,7 +8503,9 @@ impl Parser {
                 && let [Value::Int(open), Value::Int(f_nr), receiver] = &bl.operators[..]
                 && *open as u32 == template
             {
-                let (f_nr, receiver) = (*f_nr as usize, receiver.clone());
+                // (By name, as `declared_field`: the template's methods stand among its fields.)
+                let name = self.data.attr_name(template, *f_nr as usize);
+                let (f_nr, receiver) = (self.data.attr(d, &name), receiver.clone());
                 *v = self.get_field(d, f_nr, receiver);
             }
         });

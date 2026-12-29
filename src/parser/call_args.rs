@@ -1386,7 +1386,11 @@ impl Parser {
                 if actual[a_nr] != Value::Null {
                     continue;
                 }
-                let default = self.data.def(d_nr).attributes()[a_nr].value.clone();
+                let mut default = self.data.def(d_nr).attributes()[a_nr].value.clone();
+                if matches!(default, Value::Call(_, _)) {
+                    let own: Vec<Type> = (0..a_nr).map(|i| self.data.attr_type(d_nr, i)).collect();
+                    default = self.instance_default(default, &own);
+                }
                 let tp = self.data.attr_type(d_nr, a_nr);
                 // Arity: a slot with NO provided argument and NO explicit default is a
                 // too-few-arguments error. loft's old "defaulted-null args" lenience (omit a trailing

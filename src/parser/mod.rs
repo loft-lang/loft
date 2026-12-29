@@ -3318,6 +3318,10 @@ impl Parser {
         Some(crate::data::I64.clone())
     }
 
+    /// The parameter a field default's function takes its record in, `$` in the default.  Not
+    /// `self`: that would make it a method, and a variant's method is dispatched on the enum.
+    pub(crate) const RECORD_PARAM: &'static str = "__record";
+
     /// The `Block` name [`build_default`](Parser::build_default) stamps on an `x?`
     /// default it could not decide — the operand's type is a type VARIABLE, so the
     /// answer belongs to the monomorph.  [`rewrite_generic_type_defaults`] finds it by
