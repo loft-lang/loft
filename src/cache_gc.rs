@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn program_dirs_are_held_to_the_caches_limits() {
         use std::time::Duration;
-        let all = std::env::temp_dir().join(format!("loft_progs_{}", std::process::id()));
+        let all = crate::platform::scratch_dir().join(format!("loft_progs_{}", std::process::id()));
         let left_of = |ttl_hours: u64, budget: u64| {
             let _ = crate::file_access::remove_dir_all(&all);
             for (name, hours) in [
