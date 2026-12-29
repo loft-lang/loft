@@ -1,5 +1,5 @@
 // Which `LOFT_*` variables a stored unit is named by (`cache::env_signature` for a unit,
-// `@FR-Art-Key`, `@FR-Art-Inert`).
+// `@FR-Art-Key`, `@FR-Art-Inert`).  Part of the startup cache (`@I86`).
 
 // The variables that change no generated unit (`cache::INERT_ENV`, both of its keys).  An allow-list:
 // a switch it does not name counts, so a new one never lets a unit serve another setting.

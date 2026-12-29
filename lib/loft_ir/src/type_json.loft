@@ -4,6 +4,7 @@
 //! @PLN249 — a type as one line of JSON, and back: how a header's key file names a type that no
 //! declaration of its file does (`@shared`, `@vector`, `@keyed`).  The text is the one
 //! `ir_schema::type_to_json` writes: a tagged object, definition numbers as they are.
+//! Part of the store-resident IR (`@I63`).
 
 use ir;
 

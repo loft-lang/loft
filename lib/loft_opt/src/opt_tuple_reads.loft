@@ -4,6 +4,7 @@
 // Which value parameters a function only READS (`@FR-R-ValueRecord`'s pointer clause): the C
 // passes such a parameter by pointer.  Asked by the C writer of every function it calls, and by
 // the header writer, which records the answer for the files that place the function.
+// Part of the C generator (`@I68`).
 
 use ir;
 use cgen_types;

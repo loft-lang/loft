@@ -4,6 +4,7 @@
 //! A program's lazy drivers (`Data::lazy_fetch_drivers`): the loft functions that fetch a missing
 //! key of a collection bound to a scheme the runtime has no driver for, each by the element type it
 //! serves.  Both backends ask here which driver a miss reaches and whether its shape is usable.
+//! Part of the IR data model (`@I62`).
 
 use ir;
 use binds;

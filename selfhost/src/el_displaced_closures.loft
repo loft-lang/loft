@@ -3,6 +3,7 @@
 //
 // The closure records a whole-record write displaces (`@FR-L-CapOwn`): found in the record type,
 // and bound to views ahead of the copy, so that what their captures own is released.
+// Part of the scope and lifetime tracker (`@I60`).
 use ir;
 use el;
 use el_ir;
