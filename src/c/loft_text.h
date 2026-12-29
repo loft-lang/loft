@@ -739,7 +739,7 @@ static inline uint64_t loft_net_prof_wall_us(void) {
 }
 
 static inline uint64_t loft_net_prof_mono_us(void) {
-    int64_t u = loft_now_us(0);
+    loft_word u = loft_now_us(0);
     return u > 0 ? (uint64_t) u : 0;
 }
 
