@@ -9803,7 +9803,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
-    fn field_owner_and_offset(&self, val: &Value, parent_tp: &Type) -> Option<(u16, u16)> {
+    pub(super) fn field_owner_and_offset(
+        &self,
+        val: &Value,
+        parent_tp: &Type,
+    ) -> Option<(u16, u16)> {
         let Value::Call(_, ps) = val.unspan() else {
             return None;
         };
@@ -10510,7 +10514,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 {
                     args[1] = Value::Var(elm);
                 }
-                finish_v
+                self.finish_field_record(val, parent_tp, &Value::Var(elm), finish_v)
             } else {
                 // Commit the new element into the container resolved above.
                 self.cl(

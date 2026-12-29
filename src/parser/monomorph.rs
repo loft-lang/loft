@@ -2600,23 +2600,14 @@ impl Parser {
         if matches!(op.as_str(), "+" | "+=")
             && let Some(kt) = self.keyed_type_id(&f_type)
         {
-            let (parent, parent_tp_id, field_nr) = self.fill_keyed_site(&to, &parent_tp, kt);
-            if field_nr != u16::MAX {
-                let flagged = i32::from(if crate::parser::vectors::is_keyed(&src_tp) {
-                    parent_tp_id | crate::database::FILL_KEYED_SOURCE
+            if !self.group_holders(&to, Some(&parent_tp)).is_empty() {
+                let flag = if crate::parser::vectors::is_keyed(&src_tp) {
+                    crate::database::FILL_KEYED_SOURCE
                 } else {
-                    parent_tp_id
-                });
-                return self.cl(
-                    "OpFillKeyed",
-                    &[
-                        parent,
-                        value,
-                        Value::Int(i32::from(kt) & 0x7FFF),
-                        Value::Int(flagged),
-                        Value::Int(i32::from(field_nr)),
-                    ],
-                );
+                    0
+                };
+                let tp_val = i32::from(kt) & 0x7FFF;
+                return self.fill_keyed_op(&to, &parent_tp, kt, tp_val, &value, flag);
             }
         }
         // `@FR-H-TextReplace` — a text field's write releases the text it replaces, as the twin's

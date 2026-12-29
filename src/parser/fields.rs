@@ -1766,17 +1766,11 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         if self.first_pass {
             return None;
         }
-        let site = self.keyed_field_site(place);
-        let grouped =
-            site.is_some_and(|(st, off)| !self.database.keyed_group_members(st, off).is_empty());
-        if !grouped
-            && self
-                .linked_clear_release(place, site, Some(vec_tp))
-                .is_none()
-        {
+        let holders = self.group_holders(place, None);
+        if !self.in_group(&holders) && self.linked_clear_release(place, Some(vec_tp)).is_none() {
             return None;
         }
-        Some(self.clear_vector_at(place, site, Some(vec_tp)))
+        Some(self.clear_vector_at(place, &holders, Some(vec_tp)))
     }
 
     /// `v.remove(i)` — answers whether `i` named an element.  On the vector member of a

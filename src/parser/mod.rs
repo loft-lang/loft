@@ -2652,6 +2652,7 @@ mod generic_writes;
 mod generics;
 mod given_answers;
 mod given_closure;
+mod group_holders;
 mod head_cells;
 mod header_sweep;
 mod held_defaults;

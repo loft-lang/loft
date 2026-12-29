@@ -9,6 +9,7 @@
 // DATABASE.md § Clearing one member.
 use el_ex_base::*;
 use el_ex_format;
+use el_group;
 use el_vp_census;
 use binds;
 use ir;
@@ -1729,9 +1730,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             if !in_group {
               list += [el::cl(e, "OpSetInt4", [r, kpos, ir::NdInt { n: 0 }])];
             }
-            gmembers = if in_group { el_ex_object::keyed_group_members(e, def.known_type, fp) } else { [] };
-            sole_group = len(gmembers) > 0 && len([for gm in gmembers if gm.off != fp && handed.contains(gm.off) { 1 }]) == 0;
-            if sole_group {
+            if in_group {
               list += [el::cl(e, "OpFillKeyed", [r, kx.code, ir::NdInt { n: knr }, ir::NdInt { n: def.known_type + 32768 }, ir::NdInt { n: a }])];
             } else {
               list += [el::cl(e, "OpReplaceKeyed", [kx.code, el::cl(e, "OpGetField", [r, kpos, ir::NdInt { n: knr }]), ir::NdInt { n: knr + kbit }])];
@@ -2220,36 +2219,10 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         list += [op];
       }
     }
-    // `keyed_sibling_view_fills` (loft#1266): after the whole body, one `OpIndexGroup` per
-    // OTHER member of a bulk-filled vector member's group that the literal did not fill itself.
-    gfs = el_schema::struct_fields(e, def.known_type);
-    for boff in bulk {
-      me = -1;
-      for gf in gfs {
-        if gf.position == boff {
-          me = gf#index;
-        }
-      }
-      if me < 0 {
-        continue;
-      }
-      nrs: vector<integer> = [me];
-      for o in gfs[me]!.other_indexes {
-        if o != el_schema::NO_TYPE && !nrs.contains(o) {
-          nrs += [o];
-        }
-      }
-      nrs.sort();
-      to_tp = ir::NdInt { n: gfs[me]!.content };
-      to = el::cl(e, "OpGetField", [r, ir::NdInt { n: boff }, to_tp]);
-      for nr in nrs {
-        mf = gfs[nr]!;
-        if mf.position == boff || handed.contains(mf.position) {
-          continue;
-        }
-        list += [el::cl(e, "OpIndexGroup", [to, el::cl(e, "OpGetField", [r, ir::NdInt { n: mf.position }, to_tp]), ir::NdInt { n: mf.content }, ir::NdInt { n: def.known_type }, ir::NdInt { n: me }])];
-      }
-    }
+    // `@FR-Col-Group`: after the whole body, every other member of a bulk-filled vector's group
+    // is filled from it.  A second member the literal gives records to has filed them in the
+    // vector's views already: those forget them first, and the walk of the vector finds them all.
+    list += el_group::literal_fills(e, r, def.known_type, bulk, handed);
   }
   // `parse_object`: every field constraint checked once the record is built.
   if !e.first_pass {
@@ -2540,195 +2513,6 @@ fn four_byte_field_rows(e: el::El, d: integer, fname: text, inner: ir::TypeT) ->
     }
   }
   []
-}
-
-// `Parser::keyed_group_clear` (loft#898): the clear before a whole-collection literal is built into
-// the keyed field `place` (`OpGetField(r, off, kt)`).  Ungrouped, the field alone; in a linked
-// group, every VIEW member's spine (`OpClearKeyed(…, kt | CLEAR_KEYED_VIEW)`), then the PRIMARY —
-// the member owning the records (a keyed one `OpClearKeyed`, a plain vector `OpClearVector`).
-// Null for a linked-vector (`array`) primary, whose release is not carried.
-pub fn keyed_group_clear(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vector<ir::Node>? {
-  args = match place { NdCall { args: pa } => pa, _ => [] };
-  if len(args) != 3 {
-    return [el::cl(e, "OpClearKeyed", [place, ir::NdNull])];
-  }
-  kt = args[2]!;
-  single = [el::cl(e, "OpClearKeyed", [place, kt])];
-  off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-  rd = el_ex_append::resolve_field_owner_def(e, vars, place, el_ir::unspan(args[0]!));
-  if off < 0 || rd < 0 || el::def(e, rd).known_type == el_schema::NO_TYPE {
-    return single;
-  }
-  fields = el_schema::struct_fields(e, el::def(e, rd).known_type);
-  me = -1;
-  for f in fields {
-    if f.position == off {
-      me = f#index;
-    }
-  }
-  if me < 0 {
-    return single;
-  }
-  if len(fields[me]!.other_indexes) == 0 {
-    return match e.b.types[fields[me]!.content]!.parts[0] ?? ir::PtBase {
-      PtArray { content: uac } => [el::cl(e, "OpKeepVectorRange", [place, ir::NdInt { n: uac }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpClearVector", [place])],
-      PtVector { content: _ } => [el::cl(e, "OpClearVector", [place])],
-      _ => single
-    };
-  }
-  nrs: vector<integer> = [me];
-  for o in fields[me]!.other_indexes {
-    if o != 65535 && !nrs.contains(o) {
-      nrs += [o];
-    }
-  }
-  nrs.sort();
-  ops: vector<ir::Node> = [];
-  primary = -1;
-  for n in nrs {
-    f = fields[n]!;
-    is_view = (f.other_indexes[0] ?? -1) == 65535;
-    if is_view {
-      ops += [el::cl(e, "OpClearKeyed", [field_at_offset(place, f.position, f.content), ir::NdInt { n: f.content + 32768 }])];
-    } else if primary < 0 {
-      primary = n;
-    }
-  }
-  if primary >= 0 {
-    pf = fields[primary]!;
-    match e.b.types[pf.content]!.parts[0] ?? ir::PtBase {
-      PtArray { content: ac } => {
-        ops += [el::cl(e, "OpKeepVectorRange", [field_at_offset(place, pf.position, pf.content), ir::NdInt { n: ac }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpClearVector", [field_at_offset(place, pf.position, pf.content)])];
-      },
-      PtVector { content: _ } => {
-        ops += [el::cl(e, "OpClearVector", [field_at_offset(place, pf.position, pf.content)])];
-      },
-      _ => {
-        ops += [el::cl(e, "OpClearKeyed", [field_at_offset(place, pf.position, pf.content), ir::NdInt { n: pf.content }])];
-      }
-    }
-  }
-  ops
-}
-
-// `Parser::clear_vector_at` (`@FR-Col-Group`, `@FR-H-Removed`): reset any keyed sibling views,
-// release linked element records (`OpKeepVectorRange(to, elem, 0, 0)`), then `OpClearVector(to)`.
-pub fn clear_vector_at(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node> {
-  uplace = el_ir::unspan(place);
-  match uplace {
-    NdCall { def_nr, args } => {
-      if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
-        off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-        rd = el_ex_append::resolve_field_owner_def(e, vars, uplace, el_ir::unspan(args[0]!));
-        if off >= 0 && rd >= 0 && el::def(e, rd).known_type != el_schema::NO_TYPE {
-          has_field = len([for f in el_schema::struct_fields(e, el::def(e, rd).known_type) if f.position == off { 1 }]) > 0;
-          if has_field {
-            gc = keyed_group_clear(e, vars, uplace);
-            if gc != null {
-              return gc!;
-            }
-          }
-        }
-      }
-    },
-    _ => {}
-  }
-  vbase = el_types::base(match vec_tp { TyRefVar { inner } => inner, _ => vec_tp });
-  elem_tp = match vbase { TyVector { inner } => inner, _ => ir::TyVoid };
-  elem = if elem_tp is TyVoid { -1 } else { el_ex_vector::append_row(e, elem_tp) };
-  if !e.first_pass && elem >= 0 && elem < len(e.b.types) && e.b.types[elem]!.linked {
-    return [el::cl(e, "OpKeepVectorRange", [uplace, ir::NdInt { n: elem }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpClearVector", [uplace])];
-  }
-  [el::cl(e, "OpClearVector", [uplace])]
-}
-
-// `Parser::keyed_sibling_view_fills` (loft#1152): after a whole-vector write to `place`, one
-// `OpIndexGroup` per OTHER member of its linked group.
-pub fn keyed_sibling_view_fills(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vector<ir::Node> {
-  uplace = el_ir::unspan(place);
-  args = match uplace { NdCall { def_nr, args: pa } => if el::def(e, def_nr).name == "OpGetField" { pa } else { [] }, _ => [] };
-  if len(args) != 3 {
-    return [];
-  }
-  off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-  rd = el_ex_append::resolve_field_owner_def(e, vars, uplace, el_ir::unspan(args[0]!));
-  if off < 0 || rd < 0 || el::def(e, rd).known_type == el_schema::NO_TYPE {
-    return [];
-  }
-  st = el::def(e, rd).known_type;
-  fields = el_schema::struct_fields(e, st);
-  me = -1;
-  for f in fields {
-    if f.position == off {
-      me = f#index;
-    }
-  }
-  if me < 0 || len(fields[me]!.other_indexes) == 0 {
-    return [];
-  }
-  nrs: vector<integer> = [me];
-  for o in fields[me]!.other_indexes {
-    if o != 65535 && !nrs.contains(o) {
-      nrs += [o];
-    }
-  }
-  nrs.sort();
-  ops: vector<ir::Node> = [];
-  for nr in nrs {
-    mf = fields[nr]!;
-    if mf.position != off {
-      ops += [el::cl(e, "OpIndexGroup", [uplace, field_at_offset(uplace, mf.position, mf.content), ir::NdInt { n: mf.content }, ir::NdInt { n: st }, ir::NdInt { n: me }])];
-    }
-  }
-  ops
-}
-
-// `Parser::group_reindex_after_vector_write` for a `+=` of a whole vector into a grouped field
-// (`o.d += rows()`): `OpAppendVector` moves the records in bulk and reaches no `record_finish`, so
-// the statement is wrapped — every OTHER member's spine reset first (`keyed_sibling_view_resets`:
-// a `+=` cleared none, and the re-index walks the whole primary), then the append, then one
-// `OpIndexGroup` per other member.  Ungrouped, the append alone.
-pub fn group_reindexed_append(e: el::El, vars: el_vars::Vars, place: ir::Node, append: ir::Node) -> vector<ir::Node> {
-  fills = keyed_sibling_view_fills(e, vars, place);
-  if len(fills) == 0 {
-    return [append];
-  }
-  uplace = el_ir::unspan(place);
-  args = match uplace { NdCall { args: pa } => pa, _ => [] };
-  off = match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
-  st = el::def(e, el_ex_place::record_place_def(e, vars, args[0] ?? ir::NdNull)).known_type;
-  fields = el_schema::struct_fields(e, st);
-  me = -1;
-  for f in fields {
-    if f.position == off {
-      me = f#index;
-    }
-  }
-  nrs: vector<integer> = [me];
-  for o in fields[me]!.other_indexes {
-    if o != 65535 && !nrs.contains(o) {
-      nrs += [o];
-    }
-  }
-  nrs.sort();
-  resets: vector<ir::Node> = [];
-  for nr in nrs {
-    mf = fields[nr]!;
-    if mf.position != off {
-      resets += [el::cl(e, "OpClearKeyed", [field_at_offset(uplace, mf.position, mf.content), ir::NdInt { n: mf.content + 32768 }])];
-    }
-  }
-  resets + [append] + fills
-}
-
-// `Parser::vector_clear_lowering`: non-null when clearing `place` resets group views
-// or releases linked records, else null so plain `t_6vector_clear` stands.
-pub fn vector_clear_lowering(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node>? {
-  if e.first_pass {
-    return null;
-  }
-  ops = clear_vector_at(e, vars, place, vec_tp);
-  if len(ops) > 1 { ops } else { null }
 }
 
 // `Parser::field_at`: the field read `to` at another offset of the same record.
@@ -4405,7 +4189,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           vin = match el_types::base(at) { TyVector { inner: vi } => vi, _ => ir::TyVoid };
           vkt = el_schema::content_type(e, el_types::base(at));
           vplace = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: vkt }]);
-          out += clear_vector_at(e, vars, vplace, at);
+          out += el_group::clear_vector_at(e, vars, vplace, at);
           if (at is TyOptional) && (e.p.nodes[fe!] is SNull) {
             out += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
             continue;

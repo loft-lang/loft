@@ -27,6 +27,7 @@ use el_trace;
 use own;
 use binds;
 use el_ex_place;
+use el_group;
 use scope_pure;
 use el_ex_object;
 use el_ex_member;
@@ -2189,7 +2190,7 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   if fb is TyVector {
     elem = match fb { TyVector { inner } => inner, _ => ir::TyVoid };
     row = el_ex_vector::append_row(e, elem);
-    vclears = el_ex_into::clear_vector_at(e, vars, el_ir::unspan(read), ft);
+    vclears = el_group::clear_vector_at(e, vars, el_ir::unspan(read), ft);
     // `null` into a `vector<T>?` field releases what it held and marks it absent, as the
     // concrete twin's write does (`OpSetInt4(r, pos, -1)`, `@FR-L-Null`).
     if ft is TyOptional && el_ir::unspan(val) is NdNull {

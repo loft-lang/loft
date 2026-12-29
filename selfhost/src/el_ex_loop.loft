@@ -25,6 +25,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
+use el_group;
 use el_ex_call;
 use el_ex_chain;
 use el_ex_format;
@@ -1606,7 +1607,12 @@ pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir
     return ex(ir::NdNull, ir::TyVoid);
   }
   knr = el_schema::keyed_type(e, kt);
-  fill = el::cl(e, "OpFillKeyed", [parent, ir::NdVar { n: out }, ir::NdInt { n: knr }, ir::NdInt { n: if parent_kt < 0 { knr } else { parent_kt } }, ir::NdInt { n: field }]);
+  fill = if parent_kt < 0 {
+    el::cl(e, "OpFillKeyed", [parent, ir::NdVar { n: out }, ir::NdInt { n: knr }, ir::NdInt { n: knr }, ir::NdInt { n: field }])
+  } else {
+    fplace = el::cl(e, "OpGetField", [parent, ir::NdInt { n: el_schema::struct_fields(e, parent_kt)[field]!.position }, ir::NdInt { n: knr }]);
+    el_group::fill_field(e, vars, fplace, parent, ir::NdVar { n: out }, knr, parent_kt, field, 0)
+  };
   ex(ir::NdInsert { items: [built.code] + clear + [fill] }, ir::TyVoid)
 }
 

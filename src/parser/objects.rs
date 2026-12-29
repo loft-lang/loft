@@ -9135,17 +9135,22 @@ impl Parser {
             // out from under the member that holds them (measured on the loft#889 shape,
             // where only `LOFT_POISON=1` shows the read landing on freed bytes).
             let fills = std::mem::take(&mut sinks.group_fills);
-            let skip: std::collections::HashSet<u16> = sinks
-                .filled_collections
-                .iter()
-                .map(|f| self.field_position(td_nr, f))
-                .collect();
-            self.group_keyed_member_writes(&mut list, code, td_nr, &skip);
+            self.group_keyed_member_writes(&mut list, code, td_nr);
             if !fills.is_empty() {
                 let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
+                // A second member the literal gives records to has filed them in this one's
+                // views already: those forget them, and the walk of the vector finds them all.
+                let handed: HashSet<u16> = sinks
+                    .filled_collections
+                    .iter()
+                    .map(|f| self.field_position(td_nr, f))
+                    .collect();
                 for to in &fills {
-                    let ops = self.keyed_sibling_view_fills(to, &parent_ty, &skip);
-                    list.extend(ops);
+                    let holders = self.group_holders(to, Some(&parent_ty));
+                    if self.group_filled_twice(&holders, &handed) {
+                        list.extend(self.group_sibling_resets(&holders));
+                    }
+                    list.extend(self.group_sibling_fills(&holders));
                 }
             }
             // emit all field constraint checks after construction completes.
@@ -10212,18 +10217,10 @@ impl Parser {
     /// of a linked group reaches the group's other members (`@FR-Col-Group`): the member's
     /// `OpReplaceKeyed` becomes the group's fill ([`Parser::keyed_group_fill`]).
     ///
-    /// Only where that member is the one the literal gives records to.  A literal filling
-    /// several members hands each its own records, and those members are left as written —
-    /// the rule the vector member's fill follows (`skip`, loft#1266), and the shape
-    /// `linked-group-double-fill` advises on.  Run once the body is read, because which
-    /// members the literal fills is not known before.
-    fn group_keyed_member_writes(
-        &mut self,
-        list: &mut [Value],
-        code: &Value,
-        td_nr: u32,
-        filled: &HashSet<u16>,
-    ) {
+    /// A literal filling several members hands each its own records, and all of them are the
+    /// group's (`linked-group-double-fill` advises on the shape).  Run once the body is read,
+    /// ahead of the vector members' re-index, which walks what these filed.
+    fn group_keyed_member_writes(&mut self, list: &mut [Value], code: &Value, td_nr: u32) {
         if self.first_pass {
             return;
         }
@@ -10249,12 +10246,7 @@ impl Parser {
                 continue;
             };
             let off = *off as u16;
-            let members = self.database.keyed_group_members(struct_tp, off);
-            if members.is_empty()
-                || members
-                    .iter()
-                    .any(|(o, _, _)| *o != off && filled.contains(o))
-            {
+            if self.database.keyed_group_members(struct_tp, off).is_empty() {
                 continue;
             }
             let kt = (*tp_val & 0x7FFF) as u16;
@@ -11182,18 +11174,8 @@ impl Parser {
                     ));
                 } else {
                     let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
-                    let (parent, parent_tp_id, field_nr) =
-                        self.fill_keyed_site(&field_ref, &parent_ty, kt);
-                    list.push(self.cl(
-                        "OpFillKeyed",
-                        &[
-                            parent,
-                            value.clone(),
-                            Value::Int(tp_val),
-                            Value::Int(i32::from(parent_tp_id)),
-                            Value::Int(i32::from(field_nr)),
-                        ],
-                    ));
+                    let fill = self.fill_keyed_op(&field_ref, &parent_ty, kt, tp_val, value, 0);
+                    list.push(fill);
                 }
             } else {
                 list.push(value.clone());
