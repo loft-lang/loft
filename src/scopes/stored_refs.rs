@@ -26,6 +26,8 @@
 //! A record reached through another stored reference (`h.r = g.r`) has a home this frame
 //! cannot see, and is not judged.
 
+mod answer;
+
 use super::reshape_refusals::ReshapeRefusal;
 use crate::data::{Data, DefType, Deps, Type, Value};
 use crate::database::{Parts, Stores};
@@ -772,8 +774,10 @@ fn run(
         replaced: None,
         made_in: HashMap::default(),
         binds: std::cell::OnceCell::new(),
+        fn_values: std::cell::OnceCell::new(),
         assignments: 0,
         holds: HashMap::default(),
+        work_buffers: answer::work_buffers(def),
         found: Vec::new(),
         writes: 0,
         home_removes: 0,
@@ -787,6 +791,7 @@ fn run(
         out,
     };
     walk.node(&def.code, def.position.line);
+    walk.answer(&def.code, def.position.line);
     walk.resolve_nulls(&def.code);
     walk.found
 }
@@ -813,6 +818,8 @@ struct Hold {
     /// For a parameter's hold: the references parameter `param` carries were copied, not a
     /// reference to its record made ([`ParamPair::carried`]).
     carried: bool,
+    /// The variable whose store the record was built in or copied into: it lasts as long as that.
+    kept_in: Option<u16>,
 }
 
 /// How long a place lasts: past this frame (a parameter's), or for a block path.
@@ -896,10 +903,15 @@ struct Walk<'a> {
     made_in: HashMap<u16, u16>,
     /// Per variable, the variables its values are places of ([`Self::viewed`]), read once.
     binds: std::cell::OnceCell<HashMap<u16, Option<Vec<u16>>>>,
+    /// What the function values of this body can hold ([`answer`]), read once.
+    fn_values: std::cell::OnceCell<answer::FnValues>,
     /// The assignments walked so far.
     assignments: usize,
     /// The references each local holder carries, for the copies made of it.
     holds: HashMap<u16, Vec<Hold>>,
+    /// The parameters that are WORK buffers, handed down through a recursive group: no part of
+    /// the answer, so what is written into one is a local's.
+    work_buffers: HashSet<u16>,
     /// This function's own summary: references it stores between its parameters.
     found: Vec<ParamPair>,
     /// The reference writes (`OpSetDbRef`) met so far: a [`Place`] names its write by this.
@@ -945,6 +957,13 @@ impl Walk<'_> {
             };
             self.log_write(v, 0, u16::MAX, vec![wrote], true);
         }
+        for arm in answer::arms(rhs) {
+            self.bring_arm(v, arm, line);
+        }
+    }
+
+    /// [`Self::bring`] for one value `rhs` may be.
+    fn bring_arm(&mut self, v: u16, rhs: &Value, line: u32) {
         // `h = t` between two records copies `t` into `h`, references and all.
         if let Value::Var(w) = rhs.unspan()
             && matches!(self.function.tp(v), Type::Reference(_, d) if d.is_empty())
@@ -973,6 +992,13 @@ impl Walk<'_> {
             if !self.data.def(*d).name().starts_with("Op"));
         // A value with no reference in it (`q = b.point`) carries none.
         if !crate::data::type_holds_stored_ref(self.data, self.function.tp(v)) {
+            return;
+        }
+        let through = self.function_value_holds(rhs);
+        if !through.is_empty()
+            && let Some(lasts) = self.holder_life(v)
+        {
+            self.carry(v, &lasts, through, "", false, None, line);
             return;
         }
         // A field read out of a record that ends here is copied: `k` has no deps to say where
@@ -1083,6 +1109,16 @@ impl Walk<'_> {
                     self.made_in.insert(*v, within);
                 }
                 self.set(*v, rhs, line);
+            }
+            Value::Return(value) => {
+                self.node(value, line);
+                self.answer(value, line);
+            }
+            Value::CallRef(f, args) => {
+                for a in args {
+                    self.node(a, line);
+                }
+                self.function_value_stores(*f, args, line);
             }
             Value::Call(d, args) => {
                 for a in args {
@@ -1680,10 +1716,14 @@ impl Walk<'_> {
     fn home(&self, value: &Value) -> Option<u16> {
         match value.unspan() {
             Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
-                args.iter().rev().find_map(|a| match a.unspan() {
+                let buffer = |a: &Value| match a.unspan() {
                     Value::Var(w) if self.function.label(*w).starts_with("__ref") => Some(*w),
                     _ => None,
-                })
+                };
+                let slot = self.data.def(*d).hidden_return_buffer_attr();
+                slot.and_then(|i| args.get(i))
+                    .and_then(buffer)
+                    .or_else(|| args.iter().rev().find_map(buffer))
             }
             // An arm with statements of its own (`xs[i] ?? { …; mk(i) }`) answers its tail.
             Value::Block(b) => b.operators.last().and_then(|t| self.home(t)),
@@ -1720,7 +1760,7 @@ impl Walk<'_> {
         let mut i = 0;
         while i < seen.len() {
             let cur = seen[i];
-            if self.function.is_argument(cur) {
+            if self.function.is_argument(cur) && !self.work_buffers.contains(&cur) {
                 return Err(cur);
             }
             let lies_in = match self.made_in.get(&cur) {
@@ -1999,12 +2039,7 @@ impl Walk<'_> {
         let direct = matches!(holder.unspan(), Value::Var(_));
         // `h.r = g.r` — the record is the one `g`'s reference names, so `h` takes `g`'s holds.
         if let Some(src) = self.reference_read(value) {
-            let mut holds = self.holds_of(src);
-            // A parameter's reference names what its caller put there, not the parameter's own
-            // record: the caller judges what its argument carries, as for a copy.
-            for hold in &mut holds {
-                hold.carried |= hold.param.is_some();
-            }
+            let holds = self.holds_of(src);
             self.carry(h, lasts, holds, "", direct, None, line);
             return;
         }
@@ -2077,6 +2112,7 @@ impl Walk<'_> {
                 at: None,
                 target: u16::MAX,
                 evacuated_from: None,
+                kept_in: None,
                 carried: false,
             });
         }
@@ -2089,6 +2125,7 @@ impl Walk<'_> {
             at: None,
             target: u16::MAX,
             evacuated_from: None,
+            kept_in: None,
             carried: false,
         })
     }
@@ -2104,7 +2141,9 @@ impl Walk<'_> {
     }
 
     /// The references `v` carries: a parameter's are its caller's, every other the walk has
-    /// recorded.
+    /// recorded.  Only here does a hold become one a parameter [carries](ParamPair::carried):
+    /// a reference made to a parameter's OWN record stays that through every copy of its holder
+    /// (`Bag { h: held(d) }`), and the call site judges the argument's record for it.
     fn holds_of(&self, v: u16) -> Vec<Hold> {
         match self.chain(v) {
             Err(p) => vec![Hold {
@@ -2116,7 +2155,8 @@ impl Walk<'_> {
                 at: None,
                 target: u16::MAX,
                 evacuated_from: None,
-                carried: false,
+                kept_in: None,
+                carried: true,
             }],
             Ok(_) => self.holds.get(&v).cloned().unwrap_or_default(),
         }
@@ -2198,6 +2238,7 @@ impl Walk<'_> {
                             continue;
                         }
                         let mut evacuated = false;
+                        let mut kept_in = hold.kept_in;
                         match self.resolve(h, lasts, &hold, site) {
                             Resolution::Refuse => {
                                 let msg = self.message(h, &hold, lasts, via, direct);
@@ -2213,6 +2254,7 @@ impl Walk<'_> {
                                     message,
                                 });
                                 self.out.places.push(place);
+                                kept_in = Some(h);
                             }
                             Resolution::Evacuate(mut ev) => {
                                 let message = self.message(h, &hold, lasts, via, direct);
@@ -2223,6 +2265,7 @@ impl Walk<'_> {
                                 });
                                 self.out.evacuations.push(ev);
                                 evacuated = true;
+                                kept_in = Some(h);
                             }
                         }
                         // The record now lasts as long as the holder.
@@ -2234,6 +2277,7 @@ impl Walk<'_> {
                         kept.push(Hold {
                             home_path,
                             evacuated_from,
+                            kept_in,
                             ..hold
                         });
                         continue;
@@ -2247,6 +2291,23 @@ impl Walk<'_> {
 
     /// A copy of a holder carries its references to wherever the copy lands.
     fn copy(&mut self, src: &Value, dst: &Value, line: u32) {
+        // Each arm of a choice may be what is copied.
+        let arms = answer::arms(src);
+        if arms.len() > 1 {
+            for arm in arms {
+                self.copy(arm, dst, line);
+            }
+            return;
+        }
+        let through = self.function_value_holds(src);
+        if !through.is_empty() {
+            if let Some(d) = self.root(dst)
+                && let Some(lasts) = self.holder_life(d)
+            {
+                self.carry(d, &lasts, through, "", false, None, line);
+            }
+            return;
+        }
         // A call answering its argument (`id(h)`) copies what that argument carries.
         let answered = self.answered_args(src);
         if !answered.is_empty() {
@@ -2324,12 +2385,6 @@ impl Walk<'_> {
         if holds.is_empty() {
             return;
         }
-        // A parameter's references are the caller's to judge: a copy of them into another
-        // parameter is summarised for the call site ([`ParamPair::carried`]), which knows
-        // what its argument carries.
-        for hold in &mut holds {
-            hold.carried |= hold.param.is_some();
-        }
         let Some(lasts) = self.holder_life(d) else {
             return;
         };
@@ -2399,12 +2454,14 @@ impl Walk<'_> {
                 .filter_map(|m| self.home(m))
                 .collect();
             let mut holds: Vec<Hold> = Vec::new();
+            if matches!(self.param_type(callee, link.home), Some(Type::Function(..))) {
+                holds = self.closure_holds(ma);
+            }
             for home in homes {
                 if link.carried {
                     // The callee copies what the argument carries: its holds, as a copy here would.
                     for mut hold in self.holds_of(home) {
                         hold.at = None;
-                        hold.carried |= hold.param.is_some();
                         holds.push(hold);
                     }
                 } else if let Some(mut hold) = self.hold_for(home, link.field.clone()) {
@@ -2428,6 +2485,26 @@ impl Walk<'_> {
                 line,
             );
             if self.out.refusals.len() > before {
+                eprintln!(
+                    "DBGRH in {} callee {} attrs {:?} pair {:?} holder {} path {:?}",
+                    self.data.def(self.d_nr).name(),
+                    self.data.def(callee).name(),
+                    self.data
+                        .def(callee)
+                        .attributes()
+                        .iter()
+                        .map(|a| a.name.clone())
+                        .collect::<Vec<_>>(),
+                    (
+                        link.holder,
+                        link.home,
+                        link.root,
+                        link.carried,
+                        link.field.clone()
+                    ),
+                    self.function.name(h),
+                    matches!(lasts, Life::Caller(_))
+                );
                 return;
             }
         }
@@ -2443,6 +2520,12 @@ impl Walk<'_> {
         }
         let at = self.function.arguments().iter().position(|&a| a == v)?;
         u16::try_from(at).ok()
+    }
+
+    /// The declared type of parameter `at` of `callee`.
+    fn param_type(&self, callee: u32, at: u16) -> Option<&Type> {
+        let attributes = self.data.def(callee).attributes();
+        attributes.get(usize::from(at)).map(|a| a.typedef.base())
     }
 
     fn callee_name(&self, d: u32) -> String {

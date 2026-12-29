@@ -1243,7 +1243,7 @@ fn yield_tail(ops: vector<ir::Node>, refs: vector<integer>, ints: vector<integer
 }
 
 // The fn-ref target a right-hand side defines, null for none, UMAX for two.
-fn fnref_target_in(rhs: ir::Node) -> integer? {
+pub fn fnref_target_in(rhs: ir::Node) -> integer? {
   refs: vector<integer> = [];
   ints: vector<integer> = [];
   collect_yielded(rhs, refs, ints);
