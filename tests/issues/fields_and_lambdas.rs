@@ -1335,34 +1335,35 @@ fn test() {
     .result(Value::Null);
 }
 
-// P193 — Default-init for a struct with a fn-ref field.  Previously
-// the native code emitted `(()) as i32` because `to_default(Type::
-// Function)` returned `Value::Null`; the fn-ref arm now returns
-// `Value::FnRef(0, u16::MAX, …)` which the downstream `set_field_check
-// ::Function` arm reduces to a `d_nr=0` 4-byte storage write.
+// P193, `@FR-D-Function` — a struct literal may leave out a function field that has a default: the
+// field holds that function and can be called.
 #[test]
 fn p4d_fn_ref_field_default_init() {
     code!(
-        "struct Holder { f: fn(integer) -> integer, n: integer }
+        "fn twice(n: integer) -> integer { n * 2 }
+struct Holder { f: fn(integer) -> integer = twice, n: integer }
 fn test() {
     h = Holder { n: 7 };
     assert(h.n == 7, \"n={h.n}\");
+    assert(h.f(4) == 8, \"the default function\");
 }"
     )
     .result(Value::Null);
 }
 
-// P193 — Default-init `Holder {}` with no fields supplied.  The
-// fn-ref field defaults via the same null-fn-ref path; the integer
-// field defaults to 0 via the existing `Value::Int(0)` arm.
+// P193, `@FR-D-Function` — `Holder {}` with a function field that has no default is refused: there
+// is no function the field could hold.
 #[test]
 fn p4d_fn_ref_field_bare_default() {
     code!(
         "struct Holder { f: fn(integer) -> integer }
 fn test() { h = Holder {}; }"
     )
-    .warning("Variable h is never read at p4d_fn_ref_field_bare_default:2:16")
-    .result(Value::Null);
+    .error(
+        "field `f: fn(integer) -> integer` is a function with no default — specify it in the \
+constructor, or give it `= <function>` at p4d_fn_ref_field_bare_default:2:27",
+    )
+    .warning("Variable h is never read at p4d_fn_ref_field_bare_default:2:16");
 }
 
 // P193 — Default-init for a tuple struct field where elements are a
@@ -1486,19 +1487,18 @@ fn p216_tuple_capture_three_elements() {
     .result(Value::Int(106)); // 1+2+3+100
 }
 
-/// P213: default-initialised fn-ref field stays at `rec=0` in the
-/// closure_rec slot — no record gets claimed; reading constructs the
-/// null sentinel correctly.  Calling such a field is undefined (the
-/// d_nr is also 0); only field READ is exercised here.
+/// P213, `@FR-D-Function`: a function field left out of a literal holds its default beside a text
+/// field, and nothing of either is lost.
 #[test]
 fn p213_struct_field_default_init() {
     code!(
-        "struct Holder { name: text, cb: fn(integer) -> integer }
+        "fn next(n: integer) -> integer { n + 1 }
+struct Holder { name: text, cb: fn(integer) -> integer = next }
 fn run() -> text {
     h = Holder { name: \"empty\" };
-    h.name
+    \"{h.name} {h.cb(1)}\"
 }"
     )
     .expr("run()")
-    .result(Value::Text("empty".to_string()));
+    .result(Value::Text("empty 2".to_string()));
 }
