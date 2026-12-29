@@ -9,6 +9,7 @@ use ir;
 use cgen_tls;
 use process;
 use lil_shim;
+use crt;
 
 fn archiver_program() -> text {
   ar = env_variable("LOFT_AR") ?? (env_variable("AR") ?? "");
@@ -44,7 +45,7 @@ pub fn ensure_archive(runtime_dir: text, cc_in: text, err: &text) -> text {
   }
   cc = if cc_in != "" { cc_in } else { env_variable("LOFT_CC") ?? (env_variable("CC") ?? "cc") };
   ar_prog = archiver_program();
-  tag = "{now()}_{ticks()}";
+  tag = crt::scratch_tag();
   stage = "{dir}/.stage-a.{tag}";
   if !mkdir_all(stage).ok() && !exists(stage) {
     err = "cannot create {stage}";
@@ -58,7 +59,8 @@ pub fn ensure_archive(runtime_dir: text, cc_in: text, err: &text) -> text {
     src = "{dir}/{sources[i]!}";
     obj = "{stage}/{i}.o";
     objs += [obj];
-    cargs: vector<text> = ["-std=c11", "-O2", "-fPIC", "-w", "-I{dir}"];
+    // No `-std`: strict C11 hides the `getentropy` the seeder calls.
+    cargs: vector<text> = ["-O2", "-fPIC", "-w", "-I{dir}"];
     if w32 {
       cargs += ["-DLOFT_WIDTH32"];
     }

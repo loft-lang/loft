@@ -354,7 +354,7 @@ pub fn library(pkg_dir: text, sources: vector<text>, all: vector<text>, runtime_
   }
   // Built under its final name in a directory of its own and moved: a linker records the name it was
   // given (WINDOWS.md), and a reader sees the whole library or none.
-  at = "{out_dir}/.stage.{ticks()}";
+  at = "{out_dir}/.stage.{crt::scratch_tag()}";
   if !mkdir_all(at).ok() {
     why = "cannot make `{at}` for the `[c] shim` of `{pkg_dir}`";
     return "";

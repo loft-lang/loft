@@ -83,15 +83,17 @@ pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::Typ
   // `body_local_binding` (loft#1145): a body local another loop bound, bound again in this loop
   // where the retype would be refused or differs only in absence, or where the first pass has no
   // type for the ended binding yet (`loop_split_unforced`, loft#2913), takes this loop's own binding.
-  link_changes = !el_vars::was_loop_var(vars, old) && (vars.amp_places.contains(old) != amp || amp && vars.closure_took.contains(old)) && (struct_ref(e, el_types::base(t)) >= 0 || el_convert::struct_enum(el_types::base(t)));
+  // (`is_amp_link` is of a record: a `&` to a scalar is a link by its type, `TyRefVar`.)
+  record_link = vars.amp_places.contains(old) && !(el_vars::tp(vars, old) is TyRefVar);
+  link_changes = !el_vars::was_loop_var(vars, old) && (record_link != amp || amp && vars.closure_took.contains(old)) && (struct_ref(e, el_types::base(t)) >= 0 || el_convert::struct_enum(el_types::base(t)));
   if link_changes {
-    if old == vars.loop_split_old {
-      vars.loop_split_old = -1;
+    if old == vars.loop_split.old {
+      vars.loop_split.old = -1;
     }
     return rebind_after_block(e, vars, old, t, tok);
   }
-  if old == vars.loop_split_old {
-    vars.loop_split_old = -1;
+  if old == vars.loop_split.old {
+    vars.loop_split.old = -1;
     if !el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::differs_in_absence(e, vars, old, t) || loop_split_unforced(e, vars, old)) {
       return loop_rebind(e, vars, old, t);
     }
@@ -132,7 +134,7 @@ fn loop_rebind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT) -> in
   bound = el_vars::name_of(vars, old);
   name = if bound.contains("#b") { bound[0..bound.find("#b") ?? len(bound)] } else { bound };
   ord = el_vars::current_loop_ord(vars);
-  old_ord = el_vars::loop_ord_of(vars, vars.loop_split_was);
+  old_ord = vars.loop_split.was;
   if old_ord >= 0 && len([for ob in e.body_binds if ob.ctx == e.context && ob.ord == old_ord && ob.name == name { 1 }]) == 0 {
     e.body_binds += [el::BodyBind { ctx: e.context, ord: old_ord, name: name, nr: old }];
   }
@@ -168,7 +170,7 @@ pub fn ended_bind_of(vars: el_vars::Vars, name: text, known: integer) -> integer
   if known < 0 || !el_vars::binding_ended(vars, known) || rebind_spelling(vars, known) != name {
     return -1;
   }
-  now = el_vars::current_loop(vars);
+  now = el_vars::current_loop_ord(vars);
   was = el_vars::binding_loop(vars, known);
   if el_vars::was_loop_var(vars, known) || !(now >= 0 && was >= 0 && now != was) { known } else { -1 }
 }
@@ -176,17 +178,17 @@ pub fn ended_bind_of(vars: el_vars::Vars, name: text, known: integer) -> integer
 // Is `known`, which `name` names here, a body local ANOTHER loop bound, whose block has ended?  Then
 // a bind of it in this loop is the per-loop split's (loft#1145), noted for `split_ended_bind`.
 pub fn ended_in_another_loop(vars: el_vars::Vars, name: text, known: integer) -> boolean {
-  vars.loop_split_old = -1;
+  vars.loop_split.old = -1;
   if known < 0 || el_vars::written_name_of(vars, known) != name || !el_vars::binding_ended(vars, known) || el_vars::was_loop_var(vars, known) {
     return false;
   }
-  now = el_vars::current_loop(vars);
+  now = el_vars::current_loop_ord(vars);
   was = el_vars::binding_loop(vars, known);
-  if now < 0 || was < 0 || now == was || el_vars::current_loop_ord(vars) < 0 {
+  if now < 0 || was < 0 || now == was {
     return false;
   }
-  vars.loop_split_old = known;
-  vars.loop_split_was = el_vars::first_binding_loop(vars, known);
+  vars.loop_split.old = known;
+  vars.loop_split.was = el_vars::first_binding_loop(vars, known);
   true
 }
 

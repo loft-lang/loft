@@ -54,6 +54,6 @@ registered	loft#1472	The port runs the value-struct copy in its own pass, which 
 registered	@FR-R-ElemFirst	The port asks which variables may view a store where it pairs the element-first rewrite's temps with their append.	selfhost/src/ir_elem_pairs.loft
 registered	loft#1333	the port asks whether a binding has a borrow arm in `has_borrow_arm`, which keeps it	selfhost/src/scope_scan_set.loft
 registered	loft#1543	The port's view walk asks only whether a view is used after its container is disturbed and keeps no link-versus-view fact; a `&` link to a whole container stays live as Rust keeps it on every shape of the attic script a-link-to-a-whole-container-survives-that-containers-growth (p3/settle/mc/p1543.loft), both halves.
-registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
+registered	@PLN253	A plan tag, which the port does not write; the port keeps the rule under `LOFT_RENUMBER_VARS` (`el_vars::work_claim`, `el_vars::reclaim_after`).
 registered	loft#2983	the port mints the backing in the pass that needs it	selfhost/src/scope_capture_binds.loft
 registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound where the assignment is read (`el_vars::LenLocal`).	selfhost/src/el_ex_assign.loft

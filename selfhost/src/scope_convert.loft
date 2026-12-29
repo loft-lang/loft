@@ -358,7 +358,14 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
   tmp = scope_fn::add_temp_var(f, "__fdisp_{s.lift_counter}", scope_fn::tp(f, v));
   scope_scan::set_scope_of(s, tmp, s.scope);
   pre += [scope_fn::v_set(tmp, ir::NdVar { n: v })];
-  post += [ir::NdCall { def_nr: s.ops.fn_ref_detach_shared, args: [ir::NdVar { n: tmp }, ir::NdVar { n: v }] }];
+  // The temp gives up a closure it shares with the new value, unless that value is another one.
+  another = match scope_fn::unspan(stmt) {
+    NdSet { inner: nrhs } => scope_closure_keep::rhs_is_another_closure(b, nrhs, v, f),
+    _ => false
+  };
+  if !another {
+    post += [ir::NdCall { def_nr: s.ops.fn_ref_detach_shared, args: [ir::NdVar { n: tmp }, ir::NdVar { n: v }] }];
+  }
   release: vector<ir::Node> = [];
   if s.ops.any_closure_drop {
     release += [ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: tmp }] }];

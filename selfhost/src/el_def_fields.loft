@@ -738,6 +738,9 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   if reads_dollar(e, init) {
     return false;
   }
+  if e.p.nodes[init] is SLambda {
+    return false;
+  }
   empty_vec = !(t is TyOptional) && match e.p.nodes[init] { SVecLit { items } => len(items) == 0, _ => false };
   if el_types::base(t) is TyVector && !(e.p.nodes[init] is SNull) {
     return true;
@@ -782,6 +785,11 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
       _ => true
     };
   }
+  // (A number read off a list, a record or a text the default builds, `len([1, 2])`: what it
+  // builds stands in a temporary of the default's own.)
+  if el_convert::plain_scalar(el_types::base(t)) && builds_temporary(e, init) {
+    return true;
+  }
   // (A nullable record field, `p: P? = mk(6)`, takes the record a call answers.)
   if el_ex_base::is_nullable_wrapper(e, t) && e.p.nodes[init] is SCall {
     return true;
@@ -815,6 +823,7 @@ fn has_declared_callable(e: el::El, cn: text) -> boolean {
 // Rust's first-pass reading of such a default lost the call — a name it could not resolve, or a
 // tree that built nothing — so it hoists the default with every earlier parameter.
 pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean {
+  known: vector<text> = [for pn in params { pn }];
   match e.p.nodes[n] {
     SCall { f, args } => {
       if f != null {
@@ -851,10 +860,34 @@ pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean 
         }
       }
     },
+    // (A loop's own names are no names declared below: `[for x in 0..4 { x }]`.)
+    SComprehension { binds } => { known += binds; },
+    SFor { binds } => { known += binds; },
+    // (A lambda is a function of its own: what its body calls is read there.)
+    SLambda { at: _ } => { return false; },
     _ => {}
   }
   for c in el_length::children(e, n) {
-    if calls_undeclared(e, c, params) {
+    if calls_undeclared(e, c, known) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does the syntax under `n` build a list, a record or a text, or run a loop?
+fn builds_temporary(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SLambda { at: _ } => { return false; },
+    SVecLit { at: _ } => { return true; },
+    SStructLit { at: _ } => { return true; },
+    SComprehension { binds: _ } => { return true; },
+    SFor { binds: _ } => { return true; },
+    SString { parts } => { if len([for p in parts if e.p.nodes[p] is SHole { 1 }]) > 0 { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if builds_temporary(e, c) {
       return true;
     }
   }
@@ -1164,7 +1197,7 @@ pub fn reads_dollar(e: el::El, n: integer) -> boolean {
 // the frame that replays it (`@FR-F-Default-Field`).
 pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<el_definitions::Argument> = [], call_args: vector<ir::Node> = []) -> ir::Node? {
   // (An `if` or a `match` default stands at its keyword.)
-  at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, _ => leftmost_token(e, init) };
+  at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, SComprehension { at: ya } => ya, _ => leftmost_token(e, init) };
   // (The default is no statement of a block in Rust, so it carries no line marker: the
   // synthetic statement stands at token 0, which gives none.)
   // (A block is the body as it stands.)

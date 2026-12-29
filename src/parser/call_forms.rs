@@ -191,9 +191,15 @@ impl Parser {
         }
     }
 
-    /// Read a single source line from a file (or VirtFS under WASM).
+    /// Read a single source line: from the text this parse read, else from a file (or VirtFS
+    /// under WASM).  The disk comes last because a name as short as `default/01_code.loft` is
+    /// found from one working directory and not from another, and the C must not tell them apart.
     fn read_source_line(&self, file: &str, line: u32) -> String {
-        if let Some(content) = self.lexer.page_file(file) {
+        if let Some(content) = self
+            .lexer
+            .source_text(file)
+            .or_else(|| self.lexer.page_file(file))
+        {
             return content
                 .lines()
                 .nth(line as usize - 1)

@@ -369,7 +369,7 @@ pub(crate) const NAMENR_MADE: u32 = 12; // boolean (C23-R7: the compiler's name)
 /// `Definition` record (element of `Data.definitions` = `vector<Definition>`).
 /// Inlines `Position` (`DEF_POSITION` base) and `Function` (`DEF_VARIABLES`
 /// base).  `def_type` / `purity` store integer codes (see `ir_store`).
-pub(crate) const DEFINITION_STRIDE: u32 = 224; // @PLN237 — +4 for store_facts, the bools up by 4, then aligned to 8; @PLN204 — +8 for width32; loft#2227 — +8 for native_answer_tp; // @PLN24 arc A — +8 for the two #c text refs; @PLN165 D2/D3 — +16 for type_params, instance_of, instance_args; arc E — +1 for builtin; @PLN182 — +1 for operator; @PLN187 — +4 for returned_fact; @FR-R-CompleteWrite — no_prefill in the 4 bytes left; @PLN91 — ref_evacuations in the 4 the bools left, which move up by 4
+pub(crate) const DEFINITION_STRIDE: u32 = 232; // @FR-B-RefType-Return — +8 for returned_ref_param; @PLN237 — +4 for store_facts, the bools up by 4, then aligned to 8; @PLN204 — +8 for width32; loft#2227 — +8 for native_answer_tp; // @PLN24 arc A — +8 for the two #c text refs; @PLN165 D2/D3 — +16 for type_params, instance_of, instance_args; arc E — +1 for builtin; @PLN182 — +1 for operator; @PLN187 — +4 for returned_fact; @FR-R-CompleteWrite — no_prefill in the 4 bytes left; @PLN91 — ref_evacuations in the 4 the bools left, which move up by 4
 pub(crate) const DEF_SOURCE: u32 = 0;
 pub(crate) const DEF_DEF_TYPE: u32 = 8;
 pub(crate) const DEF_PARENT: u32 = 16;
@@ -379,51 +379,53 @@ pub(crate) const DEF_KNOWN_TYPE: u32 = 56;
 pub(crate) const DEF_CLOSURE_RECORD: u32 = 64;
 pub(crate) const DEF_FORCED_SIZE: u32 = 72; // Option<u8>; 0 = None
 pub(crate) const DEF_PURITY: u32 = 80;
-pub(crate) const DEF_NAME: u32 = 104;
-pub(crate) const DEF_ATTRIBUTES: u32 = 108; // vector<Attribute>
-pub(crate) const DEF_CODE: u32 = 112; // vector<Node> (box-of-one)
-pub(crate) const DEF_RETURNED: u32 = 116; // vector<TypeT> (box-of-one)
-pub(crate) const DEF_RUST: u32 = 120;
-pub(crate) const DEF_NATIVE: u32 = 124;
-pub(crate) const DEF_VARIABLES: u32 = 128; // inlined Function base (20 bytes)
-pub(crate) const DEF_MUTATED_CAPTURES: u32 = 148; // vector<NameRef>
-pub(crate) const DEF_SCALARS_TO_BOX: u32 = 152; // vector<NameRef>
-pub(crate) const DEF_BOUNDS: u32 = 156; // vector<integer>
-pub(crate) const DEF_FIELD_GROUPS: u32 = 160; // vector<LinkedFieldGroup>
-pub(crate) const DEF_SYNTHETIC: u32 = 164; // Option<&str>; "" = None
-pub(crate) const DEF_CAP: u32 = 168; // @PLN86 the group#right call-gate link; "" = unlinked
-pub(crate) const DEF_SUPERSEDED: u32 = 172; // @PLN102 arc C #superseded "Y"; "" = not superseded
-pub(crate) const DEF_RETURNED_NOT_NULL: u32 = 208;
-pub(crate) const DEF_PUB_VISIBLE: u32 = 209;
-pub(crate) const DEF_NULL_SAFE: u32 = 210; // @PLN46 W2 #null_safe; false = unannotated
-pub(crate) const DEF_BUILTIN: u32 = 211; // @PLN165 arc E #builtin; false = an ordinary body
-pub(crate) const DEF_OPERATOR_FORM: u32 = 212; // @PLN182 written `operator`; false = a plain `fn`
-pub(crate) const DEF_RETURNED_CONST: u32 = 213; // @FR-Const-Foreign `-> const T`; false = writable
-pub(crate) const DEF_OP_HOT: u32 = 214; // `#hot` — an operator's first-class priority (`Data::op_code`)
-pub(crate) const DEF_OP_COLD: u32 = 215; // `#cold` — its last-class priority; neither = normal
+pub(crate) const DEF_NAME: u32 = 112;
+pub(crate) const DEF_ATTRIBUTES: u32 = 116; // vector<Attribute>
+pub(crate) const DEF_CODE: u32 = 120; // vector<Node> (box-of-one)
+pub(crate) const DEF_RETURNED: u32 = 124; // vector<TypeT> (box-of-one)
+pub(crate) const DEF_RUST: u32 = 128;
+pub(crate) const DEF_NATIVE: u32 = 132;
+pub(crate) const DEF_VARIABLES: u32 = 136; // inlined Function base (20 bytes)
+pub(crate) const DEF_MUTATED_CAPTURES: u32 = 156; // vector<NameRef>
+pub(crate) const DEF_SCALARS_TO_BOX: u32 = 160; // vector<NameRef>
+pub(crate) const DEF_BOUNDS: u32 = 164; // vector<integer>
+pub(crate) const DEF_FIELD_GROUPS: u32 = 168; // vector<LinkedFieldGroup>
+pub(crate) const DEF_SYNTHETIC: u32 = 172; // Option<&str>; "" = None
+pub(crate) const DEF_CAP: u32 = 176; // @PLN86 the group#right call-gate link; "" = unlinked
+pub(crate) const DEF_SUPERSEDED: u32 = 180; // @PLN102 arc C #superseded "Y"; "" = not superseded
+pub(crate) const DEF_RETURNED_NOT_NULL: u32 = 216;
+pub(crate) const DEF_PUB_VISIBLE: u32 = 217;
+pub(crate) const DEF_NULL_SAFE: u32 = 218; // @PLN46 W2 #null_safe; false = unannotated
+pub(crate) const DEF_BUILTIN: u32 = 219; // @PLN165 arc E #builtin; false = an ordinary body
+pub(crate) const DEF_OPERATOR_FORM: u32 = 220; // @PLN182 written `operator`; false = a plain `fn`
+pub(crate) const DEF_RETURNED_CONST: u32 = 221; // @FR-Const-Foreign `-> const T`; false = writable
+pub(crate) const DEF_OP_HOT: u32 = 222; // `#hot` — an operator's first-class priority (`Data::op_code`)
+pub(crate) const DEF_OP_COLD: u32 = 223; // `#cold` — its last-class priority; neither = normal
 pub(crate) const DEF_NATIVE_ANSWER_TP: u32 = 96; // loft#2227 a #native heap answer's copy-out type id
-pub(crate) const DEF_C_SYMBOL: u32 = 176; // @PLN24 #c "sym"; "" = not a C binding
-pub(crate) const DEF_C_SIG: u32 = 180; // @PLN24 the declared C signature; "" = none
-pub(crate) const DEF_TYPE_PARAMS: u32 = 184; // @PLN165 D2 vector<integer>, header order
+pub(crate) const DEF_C_SYMBOL: u32 = 184; // @PLN24 #c "sym"; "" = not a C binding
+pub(crate) const DEF_C_SIG: u32 = 188; // @PLN24 the declared C signature; "" = none
+pub(crate) const DEF_TYPE_PARAMS: u32 = 192; // @PLN165 D2 vector<integer>, header order
 pub(crate) const DEF_INSTANCE_OF: u32 = 88; // @PLN165 D3 the template; -1 = not an instance
-pub(crate) const DEF_RETURNED_FACT: u32 = 192; // @PLN187 text: where the declared result names an alias
-pub(crate) const DEF_NO_PREFILL: u32 = 196; // @FR-R-CompleteWrite text: `NoPrefill::encode`
-pub(crate) const DEF_INSTANCE_ARGS: u32 = 188; // @PLN165 D3 vector<TypeT>
-pub(crate) const DEF_WIDTH32: u32 = 216; // @PLN204 the body is under the 32-bit regime
-pub(crate) const DEF_VALUE_STRUCT: u32 = 217; // @PLN91 a `value struct` (`Data::is_value_struct`)
+pub(crate) const DEF_RETURNED_FACT: u32 = 200; // @PLN187 text: where the declared result names an alias
+pub(crate) const DEF_NO_PREFILL: u32 = 204; // @FR-R-CompleteWrite text: `NoPrefill::encode`
+pub(crate) const DEF_INSTANCE_ARGS: u32 = 196; // @PLN165 D3 vector<TypeT>
+pub(crate) const DEF_WIDTH32: u32 = 224; // @PLN204 the body is under the 32-bit regime
+pub(crate) const DEF_VALUE_STRUCT: u32 = 225; // @PLN91 a `value struct` (`Data::is_value_struct`)
 /// @PLN91 `Definition::literal_const != u32::MAX`: the function's constant twin
 /// (`__const_<name>`, `@FR-R-Const`) is linked; the scope pass reads it.
-pub(crate) const DEF_CONST_LINKED: u32 = 218;
+pub(crate) const DEF_CONST_LINKED: u32 = 226;
 /// `@FR-B-RefType-Return` — `Definition::returned_ref`: declared `-> &T`, returning a caller place.
-pub(crate) const DEF_RETURNED_REF: u32 = 219;
+pub(crate) const DEF_RETURNED_REF: u32 = 227;
 /// `@FR-F-Test` (C23-R10) — `Definition::test_mark`: written `#test`.
-pub(crate) const DEF_TEST_MARK: u32 = 220;
+pub(crate) const DEF_TEST_MARK: u32 = 228;
 /// C23-R7 — `Definition::made`: the compiler made it, so the name index files it apart.
-pub(crate) const DEF_MADE: u32 = 221;
+pub(crate) const DEF_MADE: u32 = 229;
 /// @PLN91 `Function::ref_evacuations` (`@FR-H-RefHome`), flattened: holder, field, owner, type.
-pub(crate) const DEF_REF_EVACUATIONS: u32 = 200;
+pub(crate) const DEF_REF_EVACUATIONS: u32 = 208;
 /// @PLN237 `Definition::store_facts`: each store's facts, one line per store (`[state]`).
-pub(crate) const DEF_STORE_FACTS: u32 = 204;
+pub(crate) const DEF_STORE_FACTS: u32 = 212;
+/// `@FR-B-RefType-Return` — `Definition::returned_ref_param`; 65535 = not settled.
+pub(crate) const DEF_RETURNED_REF_PARAM: u32 = 104;
 
 /// `Data` record (the root).
 pub(crate) const DATA_SOURCE: u32 = 0;
@@ -572,7 +574,7 @@ pub(crate) const BUNDLE_DATA: u32 = 0;
 #[cfg(test)]
 pub(crate) const BUNDLE_TARGET: u32 = DATA_STRIDE;
 pub(crate) const BUNDLE_TYPES: u32 = DATA_STRIDE + 8;
-pub(crate) const BUNDLE_CWD: u32 = DATA_STRIDE + 68;
+pub(crate) const BUNDLE_CWD: u32 = DATA_STRIDE + 84;
 /// `c_libraries: vector<ImageCLib>` (@PLN91 strand 12): the program's C libraries, for the
 /// loft-written C writer's `#c` bindings.
 pub(crate) const BUNDLE_C_LIBRARIES: u32 = DATA_STRIDE + 12;
@@ -594,15 +596,28 @@ pub(crate) const BUNDLE_LAZY_DRIVERS: u32 = DATA_STRIDE + 52;
 pub(crate) const BUNDLE_LAZY_REFUSAL: u32 = DATA_STRIDE + 56;
 /// `Data::open_world` (@PLN91 strand 12): an open program takes no whole-program rewrite, so
 /// the loft-written C writer plans no value records for it, as `Cx::value_records` plans none.
-pub(crate) const BUNDLE_OPEN_WORLD: u32 = DATA_STRIDE + 69;
+pub(crate) const BUNDLE_OPEN_WORLD: u32 = DATA_STRIDE + 85;
 /// `consts: vector<ImageConst>` (@PLN91 strand 12): each built constant's store words as the
 /// unit spells them (`c::const_words`), for the loft-written C writer.
 pub(crate) const BUNDLE_CONSTS: u32 = DATA_STRIDE + 60;
 /// `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
 /// the parser admitted, which the loft-written pass must find again in the lowered body.
 pub(crate) const BUNDLE_TAIL_SELF_ADMITTED: u32 = DATA_STRIDE + 64;
+/// `Data::per_file`, `Data::copied_callees` and the sources that share a package: what the
+/// loft-written passes ask of a build whose units are compiled apart
+/// (`binds::callable_elsewhere`).
+pub(crate) const BUNDLE_PER_FILE: u32 = DATA_STRIDE + 86;
+pub(crate) const BUNDLE_COPIED_CALLEES: u32 = DATA_STRIDE + 68;
+pub(crate) const BUNDLE_PACKAGE_SOURCES: u32 = DATA_STRIDE + 72;
+/// `Data::settled_classes` and `Data::pinned_classes`, by definition number, 0 for none, else 1 +
+/// the kind + 4 times the base (`use_analysis::own_code`): what `own::return_ownership` of the
+/// loft-written passes answers under `LOFT_PIN_RETURN_CLASS`.
+pub(crate) const BUNDLE_RETURN_CLASSES: u32 = DATA_STRIDE + 76;
+pub(crate) const BUNDLE_PARSED_CLASSES: u32 = DATA_STRIDE + 80;
+/// `Data::scoped`: which answer the loft-written passes read of a placed function's fact.
+pub(crate) const BUNDLE_SCOPED: u32 = DATA_STRIDE + 87;
 /// The bundle root's size in bytes, and its claim in words (see `DATA_ROOT_WORDS`).
-pub(crate) const BUNDLE_STRIDE: u32 = DATA_STRIDE + 72;
+pub(crate) const BUNDLE_STRIDE: u32 = DATA_STRIDE + 88;
 
 /// `ImageCLib { name, pkg_dir: text, optional: boolean, shim: text, … }` — one `c_libs::CLibrary`
 /// (the shim's sources, one path per line) and what the host resolved for the C writer.
@@ -1981,6 +1996,10 @@ mod tests {
         assert_eq!(pos(ids.definition, "returned_ref"), DEF_RETURNED_REF);
         assert_eq!(pos(ids.definition, "test_mark"), DEF_TEST_MARK);
         assert_eq!(pos(ids.definition, "made"), DEF_MADE);
+        assert_eq!(
+            pos(ids.definition, "returned_ref_param"),
+            DEF_RETURNED_REF_PARAM
+        );
         assert_eq!(pos(ids.definition, "store_facts"), DEF_STORE_FACTS);
 
         // Data record (root).
@@ -2135,6 +2154,12 @@ mod tests {
             pos(ids.bundle, "tail_self_admitted"),
             BUNDLE_TAIL_SELF_ADMITTED
         );
+        assert_eq!(pos(ids.bundle, "per_file"), BUNDLE_PER_FILE);
+        assert_eq!(pos(ids.bundle, "copied_callees"), BUNDLE_COPIED_CALLEES);
+        assert_eq!(pos(ids.bundle, "package_sources"), BUNDLE_PACKAGE_SOURCES);
+        assert_eq!(pos(ids.bundle, "return_classes"), BUNDLE_RETURN_CLASSES);
+        assert_eq!(pos(ids.bundle, "parsed_classes"), BUNDLE_PARSED_CLASSES);
+        assert_eq!(pos(ids.bundle, "scoped"), BUNDLE_SCOPED);
         assert_eq!(
             u32::from(stores.size(ids.image_sql_plan)),
             IMAGESQLPLAN_STRIDE

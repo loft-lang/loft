@@ -131,7 +131,7 @@ fn has_return(n: ir::Node) -> boolean {
 // Is `g` such a function?  `at` is -1 for no, also for one no caller may take a twin of.
 fn writer(b: ir::Bundle, from: integer, g: integer) -> Writer {
   none = Writer { of: g, at: -1 };
-  if !scope_variants::movable_callee(b, from, g) {
+  if !scope_variants::movable_callee(b, from, g, g) {
     return none;
   }
   def = b.data.definitions[g]!;

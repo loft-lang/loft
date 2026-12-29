@@ -1,0 +1,78 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker: what a header says its file's unit leaves out
+// @PLN249 — the per-file build (`headers::add_c_refusals`)
+
+// The functions a per-file unit leaves out because the C writer refused their reach
+// (`cgen_unit::emit_per_file`), carried by the header this run wrote for their file.
+
+use ir;
+use binds;
+use cgen_unit;
+use header_write;
+use per_file;
+use scope_placed_facts;
+use crt;
+
+// Each function of `left_out` as the fact `c_refuses` of its file's header, and the header's
+// `@api` stamp moved with them.  A header says what its file's unit holds: a function it calls
+// bodied and carries no refusal for is in the unit, so a file that calls it links to it, and one
+// whose reach the unit left out is refused where it is reached, as the one-unit build refuses it.
+// The moved stamp builds again every file that placed the header before.  A header that carries a
+// refusal for a function already keeps it.  Answers what it changed, one line per file.
+pub fn add_c_refusals(b: ir::Bundle, st: per_file::PlacedState, left_out: vector<cgen_unit::LeftOut>) -> vector<text> {
+  out: vector<text> = [];
+  dir = per_file::write_dir();
+  if dir == "" || len(left_out) == 0 {
+    return out;
+  }
+  answers: vector<text> = [for _ in 0..len(b.data.definitions) { "" }];
+  for l in left_out {
+    answers[l.d] = l.answer;
+  }
+  for source in header_write::written_sources(b, st) {
+    label = per_file::get_source_label(st, b, source);
+    header = header_write::header_file_path(dir, label);
+    keys = file("{header}.keys").content() ?? "";
+    if keys == "" {
+      continue;
+    }
+    lines = keys.split('\n');
+    facts = "";
+    names: vector<text> = [];
+    for d in header_write::own_of(b, source) {
+      answer = answers[d]!;
+      if answer == "" {
+        continue;
+      }
+      fact = "@fact {d#index} {scope_placed_facts::FACT_C_REFUSES} ";
+      if len([for l in lines if l.starts_with(fact) { 1 }]) == 0 {
+        facts += "{fact}{answer.replace("\n", " ").replace("\r", " ")}\n";
+        names += [binds::original_name(b.data.definitions[d]!)];
+      }
+    }
+    if len(names) == 0 {
+      continue;
+    }
+    moved = "";
+    for l in lines {
+      if l.starts_with("@api ") {
+        moved += "@api {per_file::content_hash("{l}\n{facts}")}\n";
+      } else if l != "" {
+        moved += "{l}\n";
+      }
+    }
+    tmp = "{header}.keys.{crt::scratch_tag()}.tmp";
+    if file(tmp).write("{moved}{facts}").ok() && delete("{header}.keys").ok() && move(tmp, "{header}.keys").ok() {
+      out += ["header {label}: its unit leaves out {names.join(", ")} (the C refuses their reach)"];
+      continue;
+    }
+    // A header that cannot say what its unit leaves out stands for no unit: without it the file is
+    // parsed where it is used, and built again in the next build.
+    _ = delete(tmp);
+    _ = delete(header);
+    _ = delete("{header}.keys");
+    out += ["header {label}: not written"];
+  }
+  out
+}

@@ -381,3 +381,80 @@ pub fn suggest_similar(name: text, candidates: vector<text>) -> text {
   }
   best
 }
+
+const LEVEL_LETTERS = "DAWEF";
+
+fn escaped(s: text) -> text {
+  s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
+}
+
+fn unescaped(s: text) -> text {
+  out = "";
+  after = false;
+  for c in s {
+    if after {
+      out += if c == 'n' { "\n" } else if c == 't' { "\t" } else { "{c}" };
+      after = false;
+    } else if c == '\\' {
+      after = true;
+    } else {
+      out += "{c}";
+    }
+  }
+  out
+}
+
+// `DiagEntry::encode_for_cache`: the entry as one line, its fields between tabs, its fixes with it.
+pub fn encode_for_cache(e: const DiagEntry) -> text {
+  out = "{LEVEL_LETTERS[e.level..e.level + 1]}\t{e.line}\t{e.col}\t{escaped(e.code)}\t{escaped(e.file)}\t\t{escaped(e.message)}\t{len(e.fixes)}";
+  for f in e.fixes {
+    edit = if len(f.edit) == 0 { "-" } else { "{f.edit[0]!.line},{f.edit[0]!.col},{f.edit[0]!.len},{escaped(f.edit[0]!.text)}" };
+    kind = if f.condition == "" { "M" } else { "C" };
+    out += "\t{kind}\t{escaped(f.title)}\t{escaped(f.condition)}\t{edit}\t{escaped(f.door)}\t";
+  }
+  out
+}
+
+// `DiagEntry::decode_from_cache`: the entry `line` holds, null for a malformed one.
+pub fn decode_from_cache(line: text) -> DiagEntry? {
+  parts = line.split('\t');
+  if len(parts) < 8 || parts[0]!.size() != 1 {
+    return null;
+  }
+  level = LEVEL_LETTERS.find(parts[0]!) ?? return null;
+  fixes: vector<Fix> = [];
+  for k in 0..parts[7]! as integer ?? 0 {
+    at = 8 + k * 6;
+    if at + 5 >= len(parts) {
+      return null;
+    }
+    edit: vector<Edit> = [];
+    if parts[at + 3]! != "-" {
+      nums = parts[at + 3]!.split(',');
+      if len(nums) < 4 {
+        return null;
+      }
+      written = [for w in nums if w#index > 2 { w }].join(",");
+      edit += [Edit { line: nums[0]! as integer ?? 0, col: nums[1]! as integer ?? 0, len: nums[2]! as integer ?? 0, text: unescaped(written) }];
+    }
+    fixes += [Fix { title: unescaped(parts[at + 1]!), condition: unescaped(parts[at + 2]!), door: unescaped(parts[at + 4]!), edit: edit }];
+  }
+  DiagEntry {
+    level: level,
+    code: unescaped(parts[3]!),
+    message: unescaped(parts[6]!),
+    file: unescaped(parts[4]!),
+    line: parts[1]! as integer ?? 0,
+    col: parts[2]! as integer ?? 0,
+    fixes: fixes,
+  }
+}
+
+// `Diagnostics::restore_from_cache`: an entry an earlier parse kept, said again as it was said then.
+pub fn restore_from_cache(d: Diagnostics, e: const DiagEntry) {
+  d.last_dropped = false;
+  d.entries += [DiagEntry { walk: d.walk_key, ..e }];
+  if e.level > d.max_level {
+    d.max_level = e.level;
+  }
+}

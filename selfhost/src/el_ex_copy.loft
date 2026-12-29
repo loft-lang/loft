@@ -33,6 +33,7 @@ use el_ex_into;
 use ir_same_read;
 use ir_vr_shape;
 use el_ex_tail_view;
+use el_retpromo;
 
 // A returned call copied into the return buffer `rb` builds its answer in a buffer of this
 // frame's own, never in `rb`: handed `rb`, the copy
@@ -171,7 +172,8 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
       binds = [el_ir::v_set(vr, x)];
       src = ir::NdVar { n: vr };
     } else if bare_opt_call {
-      hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
+      // (A read path of length zero, rooted at the call: named as the root is.)
+      hv = el_vars::create_unique(vars, "_ret_root", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
       el_vars::set_defined(vars, hv);
       binds = [el_ir::v_set(hv, x)];
       src = ir::NdVar { n: hv };
@@ -277,7 +279,7 @@ pub fn copy_needs_test(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 // The value a block (or an inserted group) ends in, through its nesting.
-fn arm_tail(n: ir::Node) -> ir::Node {
+pub fn arm_tail(n: ir::Node) -> ir::Node {
   match el_ir::unspan(n) {
     NdBlock { block } => if len(block[0].operators) > 0 { arm_tail(el_ir::last(block[0].operators)) } else { n },
     NdInsert { items } => if len(items) > 0 { arm_tail(items[-1]!) } else { n },
@@ -388,7 +390,7 @@ pub fn copy_source_may_be_absent(e: el::El, vars: el_vars::Vars, n: ir::Node) ->
   }
 }
 
-// The leaves of a branch tail that are locals viewing only parameters; -1 where a leaf is
+// The leaves of a branch tail that are locals viewing only parameters, or calls lent one; -1 where a leaf is
 // anything but a parameter, such a local, or a call of a function the program declares.
 pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: boolean) -> integer {
   match el_ir::unspan(n) {
@@ -443,7 +445,17 @@ pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: bo
     },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
-      if starts_with(nm, "n_") || starts_with(nm, "t_") || (len(args) == 0 && nm == "OpNullRefSentinel") { 0 } else { -1 }
+      if !starts_with(nm, "n_") && !starts_with(nm, "t_") {
+        return if len(args) == 0 && nm == "OpNullRefSentinel" { 0 } else { -1 };
+      }
+      // (A call that hands back the capture it was given, `Set { inner } => un(inner)`, answers a view
+      // of the parameter as the capture itself does.)
+      for cd in el_retpromo::call_result_deps(e, el_ir::unspan(n)) {
+        if !vars.vars[cd]!.argument && !starts_with(el_vars::label(vars, cd), "__") && views_an_argument(vars, cd) && !views_local(vars, cd) {
+          return 1;
+        }
+      }
+      0
     },
     // The first pass's `null` or unit-variant arm, before it answers its sentinel or record.
     NdNull => 0,
@@ -588,17 +600,15 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
 }
 
 // `Parser::literal_values_are_pure`: does every statement of the literal compute only pure reads
-// (`ir_same_read::pure`) — a variable, a set or a write whose operands are such reads, or the
-// buffer's guarded mint (an `if` with a `null` arm)?  Rust's `pure_or_declared` also admits a call
-// of a function declared pure; the port does not track that, so such a literal is not staged here
-// — the order it is written in is the order it runs in, which answers the same.
+// (`ir_same_read::pure_or_declared`) — a variable, a set or a write whose operands are such reads, or the
+// buffer's guarded mint (an `if` with a `null` arm)?
 fn literal_values_are_pure(e: el::El, ops: vector<ir::Node>) -> boolean {
   for op in ops {
     ok = match el_ir::unspan(op) {
       NdVar { n: _ } => true,
-      NdSet { var: _, inner } => ir_same_read::pure(e.b, inner),
-      NdReturn { inner } => ir_same_read::pure(e.b, inner),
-      NdCall { def_nr: _, args } => len([for a in args if !ir_same_read::pure(e.b, a) && !fresh_pure_vector(e, a) { 1 }]) == 0,
+      NdSet { var: _, inner } => ir_same_read::pure_or_declared(e.b, inner),
+      NdReturn { inner } => ir_same_read::pure_or_declared(e.b, inner),
+      NdCall { def_nr: _, args } => len([for a in args if !ir_same_read::pure_or_declared(e.b, a) && !fresh_pure_vector(e, a) { 1 }]) == 0,
       NdIf { cond: _, t, f } => el_ir::unspan(t) is NdNull || el_ir::unspan(f) is NdNull,
       _ => false
     };
@@ -620,10 +630,10 @@ fn fresh_pure_vector(e: el::El, n: ir::Node) -> boolean {
       }
       for op in bl.operators[..-1] {
         ok = match el_ir::unspan(op) {
-          NdSet { var: _, inner } => ir_same_read::pure(e.b, inner),
+          NdSet { var: _, inner } => ir_same_read::pure_or_declared(e.b, inner),
           NdCall { def_nr, args } => {
             name = el::def(e, def_nr).name;
-            (name == "OpDatabase" || name == "OpSetInt4" || name == "OpPreAllocVector" || starts_with(name, "OpPush")) && len([for a in args if !ir_same_read::pure(e.b, a) { 1 }]) == 0
+            (name == "OpDatabase" || name == "OpSetInt4" || name == "OpPreAllocVector" || starts_with(name, "OpPush")) && len([for a in args if !ir_same_read::pure_or_declared(e.b, a) { 1 }]) == 0
           },
           _ => false
         };
@@ -1641,6 +1651,26 @@ fn lives_in_a_temp(e: el::El, arg: ir::Node) -> boolean {
     NdCallRef { var: _, args: _ } => true,
     _ => false
   }
+}
+
+// The local of the program's own that views a parameter and is bound again in `n`, a loop's body
+// (`at = inner`); -1 none.
+pub fn stepped_view(vars: el_vars::Vars, n: ir::Node) -> integer {
+  match n {
+    NdSet { var: v, inner } => {
+      if !(el_ir::unspan(inner) is NdNull) && record_result(el_vars::tp(vars, v)) && !el_vars::is_compiler_generated(vars, v) && views_an_argument(vars, v) {
+        return v;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    s = stepped_view(vars, c);
+    if s >= 0 {
+      return s;
+    }
+  }
+  -1
 }
 
 // `Parser::var_views_an_argument` (loft#1482): a local whose own borrows name a parameter — a

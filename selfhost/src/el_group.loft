@@ -20,7 +20,7 @@ use el_ex_member;
 use el_ex_name;
 use el_ex_vector;
 use el_walk_places;
-use el_walk_position;
+use el_walk_effects;
 use el_place_node;
 use el_link_records;
 
@@ -338,7 +338,7 @@ pub fn refile_after_sort(e: el::El, vars: el_vars::Vars, call: Ex) -> Ex {
   }
   match el_ir::unspan(call.code) {
     NdCall { def_nr, args } => {
-      if !el_walk_position::is_stdlib_sort_fn(e, def_nr) || len(args) == 0 {
+      if !el_walk_effects::is_stdlib_sort_fn(e, def_nr) || len(args) == 0 {
         return call;
       }
       list_tp = match el_ir::unspan(args[0]!) {

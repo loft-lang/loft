@@ -166,7 +166,7 @@ impl Parser {
                 Type::Enum(e, true, _) => Some(self.data.def(*e).known_type()),
                 _ => None,
             },
-            _ => self.holder_type(value),
+            _ => self.holder_type(&self.vars, value),
         }
     }
 

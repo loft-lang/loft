@@ -175,6 +175,8 @@ fn unit_file(units: &Path, path: &str) -> PathBuf {
 fn unit_prefix(units: &Path, path: &str) -> String {
     let name = places(units).stored(path);
     let stem = fa::file_stem(Path::new(path)).unwrap_or_default();
+    // Source the compiler wrote itself is named `<cursor>`, which no file can be everywhere.
+    let stem = stem.trim_matches(['<', '>']);
     format!(
         "{stem}-{:016x}-",
         loft::cache::stable_hash(&[name.as_bytes()])
@@ -1051,11 +1053,11 @@ fn run_job(
             store_absent_unit(&prepared.hdr, &prepared.units, &m.path, &m.label, own)?;
         }
         rows.push((
-            m.path.clone(),
+            loft::source_name::name(&m.path, &prepared.roots()),
             crate::unit_times::Row {
                 front_ms: Some(ms),
                 front_kib: ran.peak_kib,
-                program: abs_file.to_string(),
+                program: loft::source_name::name(abs_file, &prepared.roots()),
                 ..crate::unit_times::Row::default()
             },
         ));

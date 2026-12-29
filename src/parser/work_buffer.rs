@@ -778,21 +778,25 @@ pub(crate) fn order_head_work_inits(vars: &Function, ops: &mut [Value], fn_name:
             std::panic::Location::caller(),
             refs.len(),
             ops.iter()
-                .take_while(|op| matches!(op, Value::Set(r, _) if refs.contains(r)))
+                .take_while(|op| matches!(op.unspan(), Value::Set(r, _) if refs.contains(r)))
                 .count(),
             at.join(" ")
         );
     }
+    // Only null inits: a value a body stages first (`v = A { a: one(v), b: two(v) }` on a
+    // captured `v`) stays where it was written (`@FR-F-Order`).
     let run = ops
         .iter()
-        .take_while(|op| matches!(op, Value::Set(r, _) if refs.contains(r)))
+        .take_while(
+            |op| matches!(op.unspan(), Value::Set(r, init) if refs.contains(r) && matches!(init.unspan(), Value::Null)),
+        )
         .count();
     // The preamble inserts each init at the front, so it stands in reverse claim order.
     // A ref this pass never claimed stands by where the body first names it: its number is
     // pass 1's, which follows what the build parsed before.
     let unclaimed = ops[..run]
         .iter()
-        .any(|op| matches!(op, Value::Set(r, _) if vars.work_claim(*r).is_none()));
+        .any(|op| matches!(op.unspan(), Value::Set(r, _) if vars.work_claim(*r).is_none()));
     let mut first = Vec::new();
     if unclaimed {
         let mut seen = Vec::new();
@@ -807,7 +811,7 @@ pub(crate) fn order_head_work_inits(vars: &Function, ops: &mut [Value], fn_name:
             first.iter().position(|&u| u == r).unwrap_or(usize::MAX),
         ),
     };
-    ops[..run].sort_by_key(|op| match op {
+    ops[..run].sort_by_key(|op| match op.unspan() {
         Value::Set(r, _) => std::cmp::Reverse((place(*r), *r)),
         _ => std::cmp::Reverse(((usize::MAX, usize::MAX), u16::MAX)),
     });

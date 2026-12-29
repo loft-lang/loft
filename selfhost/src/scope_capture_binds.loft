@@ -706,8 +706,10 @@ fn apart(ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut) -> Part {
   f.variables[p].captured = first_capture(ops, q, c) >= 0;
   deps = own::depend_of(scope_fn::tp(f, q));
   shared = scope_fn::tp(f, q);
-  f.variables[p].type_def = [scope_move_elide::with_deps(shared, [for d in deps if any_names(ops, d) { d }])];
-  f.variables[q].type_def = [scope_move_elide::with_deps(shared, [for d in deps if !any_names(ops, d) { d }])];
+  // (The body's head declares each backing, `__vdb_N = null`: that names no part's producer.)
+  said = [for op in ops if !(match scope_fn::unspan(op) { NdSet { inner: di } => di is NdNull, _ => false }) { op }];
+  f.variables[p].type_def = [scope_move_elide::with_deps(shared, [for d in deps if any_names(said, d) { d }])];
+  f.variables[q].type_def = [scope_move_elide::with_deps(shared, [for d in deps if !any_names(said, d) { d }])];
   // The parser's type names the producer of the last bind alone.
   lp = last_producer(ops, q, f, c);
   if lp >= 0 {

@@ -2927,14 +2927,12 @@ pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_sy
   }
 }
 
-pub fn report_scalar_or_text_constant_refusal(e: el::El, at: integer, name: text, tp: ir::TypeT, slot: boolean, kind_nm: text) {
+pub fn report_scalar_or_text_constant_refusal(e: el::El, at: integer, name: text, tp: ir::TypeT) {
   fn_name = name.to_lowercase();
-  if el_types::base(tp) is TyText && slot {
+  if el_types::base(tp) is TyText {
     el::diag_error(e, at, "text constant '{name}' is assembled in a way that cannot be pasted at a use site — a constant is inlined at every reference, and this initialiser builds its value across more than one buffer.  Use a zero-argument function instead: `fn {fn_name}() -> text {{ … }}`, then call `{fn_name}()`");
-  } else if slot {
-    el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");
   } else {
-    el::refuse(e, "a constant of this kind: {kind_nm}");
+    el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");
   }
 }
 

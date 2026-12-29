@@ -31,4 +31,5 @@ use lib_ids;
 use c_signature;
 use per_file;
 use held;
+use type_json;
 use borrow_reach;

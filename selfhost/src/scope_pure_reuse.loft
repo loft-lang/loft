@@ -86,10 +86,11 @@ fn total_op(nm: text) -> boolean {
     || nm == "OpNot" || nm == "OpRefIsNull" || nm == "OpClearVector" || nm == "OpAdoptVector" || nm == "t_6vector_len" || nm == "t_4text_len"
 }
 
-// A native whose declaration says its value is its only effect.
+// A native whose declaration says its value is its only effect.  @PLN249 — a loft function placed from its
+// header is no native: a `#pure` one is total only as its body proves, which its own unit reads.
 pub fn pure_native(b: ir::Bundle, d: integer) -> boolean {
   x = b.data.definitions[d];
-  x != null && !has_body(x!) && x!.purity == 1 && !x!.name.starts_with("Op")
+  x != null && binds::native_callee(b, d) && x!.purity == 1 && !x!.name.starts_with("Op")
 }
 
 fn body_total(b: ir::Bundle, n: ir::Node, total: vector<boolean>) -> boolean {
@@ -1019,6 +1020,7 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
   revs: vector<integer> = [for x in d.ref_evacuations { x }];
   clnk = d.const_linked;
   rref = d.returned_ref;
+  rrp = d.returned_ref_param;
   b.data.definitions += [ir::Definition {
     name: name,
     source: src,
@@ -1063,7 +1065,8 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
     value_struct: vs,
     ref_evacuations: revs,
     const_linked: clnk,
-    returned_ref: rref
+    returned_ref: rref,
+    returned_ref_param: rrp
   }];
   b.data.definitions[rec].variables = vf;
   for a in attrs {

@@ -15,6 +15,7 @@
 // call of a function and every other shape are refused by name.
 
 use ir;
+use el_ir;
 use cgen::(Cx, request_twin, source_name);
 use cgen;
 use binds;
@@ -48,9 +49,11 @@ use cgen_par;
 use cgen_store;
 use cgen_gen;
 use lower;
+use type_names;
 use cgen_file;
 use cgen_texts;
 use cgen_natives;
+use opt_native_refusal;
 use cgen_unicode;
 use opt_names;
 use opt_writes;
@@ -199,9 +202,12 @@ fn unused_texts(d: ir::Definition) -> vector<boolean> {
 // never writes (`fnref_only_texts`): the one numbering every C name of a variable takes
 // (`Cx::c_rank`, `var_name`).
 pub fn c_ranks(x: Cx, d: integer) -> vector<integer> {
+  if el_ir::renumbers_vars() {
+    return ranks_by_code(x.b, x.b.data.definitions[d]!);
+  }
   out: vector<integer> = [];
   next = 0;
-  for s in fnref_only_texts(x.b, x.b.data.definitions[d]!) {
+  for s in unwritten_vars(x.b, x.b.data.definitions[d]!) {
     if s {
       out += [-1];
     } else {
@@ -210,6 +216,76 @@ pub fn c_ranks(x: Cx, d: integer) -> vector<integer> {
     }
   }
   out
+}
+
+// The variables C never writes: `fnref_only_texts`, and the empty entry a local moved past the
+// arguments leaves behind (`Function::is_moved_from`).
+fn unwritten_vars(b: ir::Bundle, d: ir::Definition) -> vector<boolean> {
+  [for f in fnref_only_texts(b, d) {
+    v = d.variables.variables[f#index]!;
+    f || (v.made && own::label_of(v).starts_with("__moved_"))
+  }]
+}
+
+// `c_ranks` under `LOFT_RENUMBER_VARS`: the arguments, then each local where the body first uses
+// it, then those only a release or an init names, then the ones it never names.  The last two by
+// what C writes of them, their name and type: a number decides only between two that print alike.
+fn ranks_by_code(b: ir::Bundle, d: ir::Definition) -> vector<integer> {
+  vs = d.variables.variables;
+  count = len(vs);
+  o = el_ir::VarOrder { seen: [for v in vs { v.argument }], vars: [for v in vs if v.argument { v#index }] };
+  code = d.code[0] ?? ir::NdNull;
+  frees: vector<integer> = [];
+  for f in b.data.definitions {
+    if f.name == "OpFreeRef" || f.name == "OpFreeRefIfDistinct" || f.name == "OpFreeRefTag" || f.name == "OpStoreTag" || f.name == "OpDistinctStore" {
+      frees += [f#index];
+    }
+  }
+  el_ir::vars_by_use(o, code, frees);
+  el_ir::vars_by_use(o, code, []);
+  order: vector<integer> = [for v in o.vars if v < count { v }];
+  used = el_ir::places_of(order, count);
+  rest: vector<text> = [];
+  for v in vs {
+    if used[v#index]! < 0 {
+      rest += ["{trimmed_name(v.name)}\x01{type_names::type_name(b, v.type_def[0] ?? ir::TyVoid)}\x01{v#index:05}"];
+    }
+  }
+  rest.sort();
+  for key in rest {
+    order += [(key[key.size() - 5..key.size()] as integer?) ?? 0];
+  }
+  skip = unwritten_vars(b, d);
+  out: vector<integer> = [for _ in vs { -1 }];
+  next = 0;
+  for v in order {
+    if !skip[v]! {
+      out[v] = next;
+      next += 1;
+    }
+  }
+  out
+}
+
+// `name` without the digits and underscores it ends in.
+fn trimmed_name(name: text) -> text {
+  end = name.size();
+  #decreases end
+  while end > 0 && (name.byte_at(end - 1) == 95 || (name.byte_at(end - 1) >= 48 && name.byte_at(end - 1) <= 57)) {
+    end -= 1;
+  }
+  name[0..end]
+}
+
+// The variables of a function in the order C declares them (`Cx::c_order`): by number, or by rank
+// under `LOFT_RENUMBER_VARS`, those without one last.
+pub fn c_order(ranks: vector<integer>) -> vector<integer> {
+  if !el_ir::renumbers_vars() {
+    return [for r in ranks { r#index }];
+  }
+  keys: vector<integer> = [for r in ranks { (if r < 0 { 65535 } else { r }) * 65536 + r#index }];
+  keys.sort();
+  [for k in keys { k % 65536 }]
 }
 
 // The texts either set leaves undeclared.
@@ -772,7 +848,7 @@ fn divides(b: ir::Bundle, f: integer) -> boolean {
 // `nn_twin_bits`: `@FR-R-NonSentinelParam`'s twin clause — the bit set of `d`'s parameters
 // this call's arguments prove non-sentinel that the program-wide fact does not, only for a callee where the seed can buy a plain
 // operator: one that divides or takes a remainder by a literal, itself or in a function it
-// calls directly.
+// calls directly — of `d`'s own file in a split build, whose unit sees no other file's body.
 fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
   if (env_variable("LOFT_NO_NN_TWINS") ?? "0") != "0" {
     return 0;
@@ -791,7 +867,7 @@ fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
     opt_non_sentinel::walk(x.b.data.definitions[d]!.code[0]!, fn(n: ir::Node) {
       match n {
         NdCall { def_nr, args: _ } => {
-          if def_nr >= 0 && def_nr < len(x.b.data.definitions) && opt_non_sentinel::has_body(x.b.data.definitions[def_nr]!) {
+          if def_nr >= 0 && def_nr < len(x.b.data.definitions) && opt_non_sentinel::has_body(x.b.data.definitions[def_nr]!) && cgen::body_seen(x, d, def_nr) {
             callees += [def_nr];
           }
         },
@@ -833,7 +909,7 @@ fn ranged_call(x: Cx, w: W, d: integer, args: vector<ir::Node>, inv: boolean) ->
   if w.gen_elem != "" || len(args) > 63 || (env_variable("LOFT_NO_RANGED_CALLS") ?? "0") != "0" || (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {
     return false;
   }
-  if !(cgen_names::is_loft_defined(x.b, d) || x.placed.bodied_elsewhere.contains(d)) || !opt_ranged_call::variant_gains(x.b, x.p, x.c, x.gains, d, 0) {
+  if !(cgen_names::is_loft_defined(x.b, d) || x.placed.bodied_elsewhere.contains(d)) || !cgen::body_seen(x, w.index, d) || !opt_ranged_call::variant_gains(x.b, x.p, x.c, x.gains, d, 0) {
     return false;
   }
   facts = if len(w.over) > 0 { w.over[len(w.over) - 1]! } else { w.rv };
@@ -1134,7 +1210,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   native = if route == "" { "" } else { cgen_natives::native_c(route) ?? "" };
   // A synthesized function (`__frames_<collection>`, loft#1601) has a body without an `n_`
   // name: it is called as any written function.
-  if native == "" && def.c_sig == "" && !binds::is_loft_defined(def) && !binds::has_code(def) && !x.placed.bodied_elsewhere.contains(d) && !cgen_clibs::is_forwarded(x.b, d) {
+  if native == "" && def.c_sig == "" && !binds::is_loft_defined(def) && !binds::has_code(def) && !x.placed.bodied_elsewhere.contains(d) && !cgen_clibs::is_forwarded(x.b, d) && opt_native_refusal::native_refusal(x.b, d) == "" {
     refuse(w, "a call of a function without a loft body");
     return none();
   }
@@ -1302,8 +1378,13 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   t.places = places;
   // `@FR-R-Header`'s kept-twin clause: a callee handed a vector this body holds a grown
   // header for takes that header by pointer and keeps it current; no refresh follows.
+  // A transient twin takes no other twin's arguments.  In a split build a callee of another
+  // file takes none either: what a twin assumes is read off the callee's body, which a unit
+  // compiled apart from that file does not see (`cgen::body_seen`).
   tr_named = trc.name != "";
-  if places == 0 && native == "" && len(args) < 64 && !tr_named {
+  foreign = !cgen::body_seen(x, w.index, d);
+  no_twin = tr_named || foreign;
+  if places == 0 && native == "" && len(args) < 64 && !no_twin {
     kh = cgen_hoist::kept_header_arg(x, w, d, args);
     if kh != "" {
       xs += ["&{kh}"];
@@ -1315,8 +1396,8 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   // `@FR-R-Inputs`: a callee whose every header input this body holds takes them.
   // `@FR-R-Apart` instance 4: an apart value handed over goes to the callee's `__apr` twin, which
   // takes it as its buffers (`expr` answered them at that argument).
-  apr_call = !tr_named && cgen_apart::twin_call(x, w, d, args);
-  if !t.kh && native == "" && len(args) < 64 && !apr_call && !tr_named {
+  apr_call = !no_twin && cgen_apart::twin_call(x, w, d, args);
+  if !t.kh && native == "" && len(args) < 64 && !apr_call && !no_twin {
     taken = false;
     inputs = cgen_inputs::twin_inputs(x, w, d, args, ind, taken);
     if w.why != "" {
@@ -1337,17 +1418,17 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       }
     }
   }
-  if w.nk_call == d && !tr_named {
+  if w.nk_call == d && !no_twin {
     w.nk_call = -1;
     t.nk = true;
   }
-  if !tr_named && (ap_here || cgen_append::handed(x, w, d, args)) {
+  if !no_twin && (ap_here || cgen_append::handed(x, w, d, args)) {
     t.ap = true;
   }
-  if ds_here && !tr_named {
+  if ds_here && !no_twin {
     t.ds = true;
   }
-  if native == "" && !tr_named {
+  if native == "" && !no_twin {
     if len(args) <= 23 && !apr_call {
       t.nn = nn_twin_bits(x, w, d, args);
     }
@@ -1358,7 +1439,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   }
   // `@FR-R-DecodeView`: a region function called from a twin or a root is its `__dv` twin, with
   // whatever other variant this call takes.
-  if !tr_named && cgen_decode_view::dv_call(x, w, d) {
+  if !no_twin && cgen_decode_view::dv_call(x, w, d) {
     t.dv = true;
   }
   name = if native != "" { native } else { cgen_names::c_name(x.b, x.dups, d) };
@@ -1369,7 +1450,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     name = cgen_names::twin_name(x.b, x.dups, t);
   }
   // `@FR-R-Transient`'s work clause: the result is read from the caller's buffer.
-  wr = wr_here && cgen_names::is_plain(t) && !tr_named;
+  wr = wr_here && cgen_names::is_plain(t) && !tr_named && !foreign;
   if wr {
     w.wr_call = -1;
     number_pending(x, w);
@@ -1422,7 +1503,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   }
   // `@FR-R-BufferReturn`: a callee that answers its caller's `&text` work buffer fills it
   // through its `__wr` twin, and the call's value is a view of that buffer.
-  if ret == "text" && cgen_names::is_plain(t) && !tr_named && native == "" && (env_variable("LOFT_NO_BUFFER_RETURN") ?? "0") == "0" {
+  if ret == "text" && cgen_names::is_plain(t) && !tr_named && !foreign && native == "" && (env_variable("LOFT_NO_BUFFER_RETURN") ?? "0") == "0" {
     at = answers_work(x.b, d, true);
     if at >= 0 && at < len(xs) && plain_place(xs[at]!) {
       number_pending(x, w);
@@ -3310,7 +3391,8 @@ fn room_keeps(b: ir::Bundle, w: W, v: ir::Node) -> boolean {
 
 // `note_site`: a line marker sets the line the statements after it come from; a statement
 // that calls into a frame first records that line as its frame's call site, the callee
-// frame's `line` in a stack trace (STACKTRACE.md).
+// frame's `line` in a stack trace (STACKTRACE.md).  A wrapped statement leaves it to the one it
+// wraps, which is written as one of its own.
 fn note_site(x: Cx, w: W, v: ir::Node, ind: integer) {
   match loop_shape::unspan(v) {
     NdLine { n } => w.cur_line = n,
@@ -3326,10 +3408,7 @@ fn note_site(x: Cx, w: W, v: ir::Node, ind: integer) {
 
 #long "inherited"
 fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
-  // A marker span (line 0: `opt_below_len`, `opt_version`) locates nothing: the statement it
-  // wraps notes its own site.
-  marker_span = match v { NdSpan { pos, inner: _ } => pos.line == 0, _ => false };
-  if !marker_span {
+  if !(v is NdSpan) {
     note_site(x, w, v, ind);
   }
   // `@FR-R-Cold`: a variable only an outlined arm uses is the arm's own — its frees go with it.
@@ -3920,9 +3999,25 @@ pub fn write_positional(x: Cx, d: integer, mode: integer, off: integer, vtp: int
 }
 
 // The body of twin `twin` (`FnWriter::write`); with `work_ret` a `__wr` twin's — the body
-// alone, answering nothing, its result the caller's buffer `work_ret`.
-#long "inherited"
+// alone, answering nothing, its result the caller's buffer `work_ret`.  In a per-file build the
+// cross-call facts and ranges are asked for this function's file until it is written.
 fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean, helper: vector<ColdArm>, tf: cgen_transient::TrFn, ps_mode: integer, ps_off: integer, ps_vtp: integer) -> Written {
+  if !x.b.per_file {
+    return write_body_here(x, twin, work_ret, cold_on, helper, tf, ps_mode, ps_off, ps_vtp);
+  }
+  outer = x.writes.home;
+  outer_range = x.c.home;
+  home = binds::home_of(x.b, twin.d);
+  x.writes.home = home;
+  x.c.home = home;
+  out = write_body_here(x, twin, work_ret, cold_on, helper, tf, ps_mode, ps_off, ps_vtp);
+  x.writes.home = outer;
+  x.c.home = outer_range;
+  out
+}
+
+#long "inherited"
+fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean, helper: vector<ColdArm>, tf: cgen_transient::TrFn, ps_mode: integer, ps_off: integer, ps_vtp: integer) -> Written {
   index = twin.d;
   // `@FR-R-Base`'s guard clause: the guarded index slots marked in the code every body of the
   // function is written from (`opt_below_len::mark`).
@@ -3946,7 +4041,8 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   cgen_vr::mark(x, index);
   d = &x.b.data.definitions[index]!;
   if d.c_symbol != "" || len(d.code) == 0 || d.code[0] == NdNull {
-    return Written { text: "", refused: "a function without a loft body" };
+    native_why = opt_native_refusal::native_refusal(x.b, index);
+    return Written { text: "", refused: if native_why != "" { native_why } else { "a function without a loft body" } };
   }
   why = "";
   shapes = cgen_types::variable_shapes(d, why) ?? return Written { text: "", refused: why };
@@ -4159,7 +4255,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     filed_path: "",
     filed_next_path: "",
     cold: [],
-    undeclared: either_texts(unused_texts(d), fnref_only_texts(x.b, d)),
+    undeclared: either_texts(unused_texts(d), unwritten_vars(x.b, d)),
     ranks: ranks,
     frees_old_tuple: false,
     rec_ptrs: [],
@@ -4438,18 +4534,19 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     return Written { text: "", refused: w.why };
   }
   out = "";
-  for v in d.variables.variables {
+  for vn in c_order(w.ranks) {
+    v = d.variables.variables[vn]!;
     // An apart vector and its companions are no records (`@FR-R-Apart`).
-    if (!v.argument || v#index == w.tr.phantom || v#index == w.vr.phantom) && !w.undeclared[v#index]! && !cgen_apart::holds(w, v#index) {
-      shape = shapes[v#index]!;
-      if w.store_links[v#index]! {
-        out += "    loft_ref {w.raw[v#index]!} = {{ 0xFFFF, 0, 0, 0 }};\n";
-      } else if w.links[v#index]! {
-        out += "    {held(shape)} *{w.raw[v#index]!} = 0;\n";
-      } else if shape == "text" && w.borrowed[v#index]! {
-        out += "    loft_str {var_name(v.name, v#index, w.ranks[v#index]!)} = {{ 0, 0 }};\n";
+    if (!v.argument || vn == w.tr.phantom || vn == w.vr.phantom) && !w.undeclared[vn]! && !cgen_apart::holds(w, vn) {
+      shape = shapes[vn]!;
+      if w.store_links[vn]! {
+        out += "    loft_ref {w.raw[vn]!} = {{ 0xFFFF, 0, 0, 0 }};\n";
+      } else if w.links[vn]! {
+        out += "    {held(shape)} *{w.raw[vn]!} = 0;\n";
+      } else if shape == "text" && w.borrowed[vn]! {
+        out += "    loft_str {var_name(v.name, vn, w.ranks[vn]!)} = {{ 0, 0 }};\n";
       } else {
-        out += "    {held(shape)} {var_name(v.name, v#index, w.ranks[v#index]!)} = {initial(shape)};\n";
+        out += "    {held(shape)} {var_name(v.name, vn, w.ranks[vn]!)} = {initial(shape)};\n";
       }
     }
   }
@@ -4511,6 +4608,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
       }
     }
   }
+  out = cgen_text::rank_tokens(w.ranks, out);
   out = cgen_text::park_work_texts(w, d, cgen_names::c_name(x.b, x.dups, w.index), out);
   // `@FR-R-Tabulate`: a classifier of a byte reads its answer from the table the compiler
   // evaluated when its one parameter is in the table's range, and runs its body otherwise.

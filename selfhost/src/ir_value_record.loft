@@ -16,6 +16,7 @@
 // `LOFT_NO_IR_VALUE_RECORD=1` is the switch.
 
 use ir;
+use binds;
 use type_hooks;
 use scope_fn;
 use cgen_types;
@@ -125,7 +126,9 @@ fn split_public(b: ir::Bundle, vr: opt_vr_layout::ValueRecords) -> boolean {
   for p in vr.params {
     ir_vr_shape::add(public, p.d);
   }
-  public = [for d in public if b.data.definitions[d]!.pub_visible && b.data.definitions[d]!.native == "" && b.data.definitions[d]!.def_type == 1 { d }];
+  // @PLN249 B10 — in a per-file build every function another file can call keeps its record for those
+  // callers: their units are written apart from this one.
+  public = [for d in public if (b.data.definitions[d]!.pub_visible || binds::callable_elsewhere(b, d)) && b.data.definitions[d]!.native == "" && b.data.definitions[d]!.def_type == 1 { d }];
   public.sort();
   if len(public) == 0 {
     return false;

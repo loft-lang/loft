@@ -366,6 +366,17 @@ pub(crate) struct RangeCursorSpec {
     pub(crate) whole_enum: Option<(String, Type, bool)>,
 }
 
+/// `Parser::rebuild_watch`: the variables whose old value a member of a literal must not read once
+/// the literal is written over it.
+#[derive(Default)]
+pub(crate) struct RebuildWatch {
+    /// The function these are variables of: a lambda in the member numbers its own from 0 again.
+    pub(crate) context: u32,
+    pub(crate) vars: Vec<u16>,
+    /// Only a lambda that captures one counts: the member itself is read before the write.
+    pub(crate) captures_only: bool,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Parser {
     pub todo_files: Vec<(String, u16)>,
@@ -504,7 +515,7 @@ pub struct Parser {
     /// the old value through a view of the same place).  `var_usages` sets
     /// [`Self::rebuild_watch_hit`] when the author names one, and the literal is then built
     /// apart and bound instead.  Armed by `Parser::arm_rebuild_watch`.
-    pub(crate) rebuild_watch: Vec<u16>,
+    pub(crate) rebuild_watch: RebuildWatch,
     pub(crate) rebuild_watch_hit: bool,
     /// True while parsing the LHS of a tuple destructuring — `(a, b) = expr`.
     /// The names there are BINDINGS, exactly like the `x` in `x = expr`, so a
@@ -1340,7 +1351,7 @@ pub struct Parser {
     /// could not lower: pass 1 never renames one onto the return buffer, since the rename is
     /// pass 1's to make and pass 2's body may bind the local apart from it (loft#2912).
     pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
-    /// How many `=` pass 1 read into each local (function, variable) (`name_rebound_record`).
+    /// How many `=` and `+=` pass 1 read into each local (function, variable) (`name_rebound_record`).
     pub(crate) collection_binds: crate::fxhash::FxHashMap<(u32, u16), u32>,
     /// The bind of a call's record to a work-ref that the assignment being lowered reads a
     /// member of; it goes in front of that assignment (`name_rebound_record`).
@@ -1811,6 +1822,8 @@ pub struct Parser {
     forward_constants: HashSet<(u16, u32, u32)>,
     /// The constant just read was one of those (`Parser::note_swept_item` takes it).
     untyped_constant: bool,
+    /// Pass 1 read a constant that has no type yet, as the operand being parsed.
+    read_untyped_constant: bool,
     /// @PLN251 O2 — the body sweep's walk in mention order (`walk_order.rs`).
     walk: walk_order::Walk,
     /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
@@ -2890,6 +2903,7 @@ impl Parser {
             swept_items: HashMap::new(),
             forward_constants: HashSet::new(),
             untyped_constant: false,
+            read_untyped_constant: false,
             walk: walk_order::Walk::default(),
             mentions: std::collections::BTreeMap::new(),
             #[cfg(test)]
@@ -2914,7 +2928,7 @@ impl Parser {
             inplace_hint_declined: false,
             inplace_place_declined: false,
             fresh_enum_field: false,
-            rebuild_watch: Vec::new(),
+            rebuild_watch: RebuildWatch::default(),
             rebuild_watch_hit: false,
             in_tuple_lhs: false,
             preset_rhs: None,

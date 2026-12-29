@@ -31,6 +31,9 @@ const STRUCT = 5;
 pub struct Writes {
   free: vector<boolean>,
   active: vector<boolean>,
+  // @PLN249 B10 — in a per-file build, the file of the function the questions are asked for (`Facts::homes`):
+  // a callee of another file is answered as unknown, never from its body.
+  pub home: text,
   // What a split table's writer never emits (`as_emitted_by_tables`), read as nothing: the
   // binds of these variables, and the mints and frees of these buffers.  Empty: nothing.
   pub skip_sets: vector<boolean>,
@@ -51,7 +54,19 @@ pub struct Writes {
 // never walked by them (`@FR-Fact-One`).
 pub fn new_writes(b: ir::Bundle) -> Writes {
   count = len(b.data.definitions);
-  Writes { free: [for _ in 0..count { false }], active: [for _ in 0..count { false }], skip_sets: [], skip_bufs: [], in_place: [for _ in 0..count { false }], buffer_guard: [for _ in 0..count { false }], wstate: [], wsets: [], istate: [], inputs: [] }
+  Writes { free: [for _ in 0..count { false }], active: [for _ in 0..count { false }], home: "", skip_sets: [], skip_bufs: [], in_place: [for _ in 0..count { false }], buffer_guard: [for _ in 0..count { false }], wstate: [], wsets: [], istate: [], inputs: [] }
+}
+
+// The function `d` the next questions are asked for (`Facts::set_home`).
+pub fn set_home(b: ir::Bundle, w: Writes, d: integer) {
+  w.home = binds::home_of(b, d);
+}
+
+// Is `d`'s body out of sight of the function the question is asked for (`Facts::out_of_sight`)?
+// A function placed from a header has its body in another unit; in a per-file build, so does one
+// of another file.
+pub fn out_of_sight(b: ir::Bundle, w: Writes, d: integer) -> boolean {
+  (!binds::has_code(b.data.definitions[d]!) && !binds::native_callee(b, d)) || binds::out_of_home(b, w.home, d)
 }
 
 // Is the `LOFT_NO_*` switch `name` set?  Each rewrite tier is switched off on its own
@@ -276,7 +291,8 @@ fn call_blocks(b: ir::Bundle, w: Writes, vd: integer, callee: integer, args: vec
         return false;
       }
     }
-    if allowed(b, d, name, args) {
+    // (A reference put into a local's frame slot writes the frame, not a store.)
+    if allowed(b, d, name, args) || frame_put(d, name, args) {
       return false;
     }
   }
@@ -411,7 +427,7 @@ fn writes_beyond_buffer(b: ir::Bundle, w: Writes, d: integer, node: ir::Node, bu
       }
       callee = b.data.definitions[def_nr]!;
       beyond = false;
-      if !binds::has_code(callee) {
+      if binds::native_callee(b, def_nr) {
         if !native_op_is_store_free(callee) {
           into_buffer = first_var(args) == buf;
           beyond = !(into_buffer && (callee.name == "OpDatabase" || in_place_set(callee.name))) && !allowed(b, b.data.definitions[d]!, callee.name, args);
@@ -474,7 +490,7 @@ pub fn retbuf_only_writer(b: ir::Bundle, w: Writes, d: integer) -> boolean {
 // a function by its body, a recursion cycle answering yes — a MAY kind (`@FR-Fact-Kind`), so
 // only a `false` is kept.
 pub fn call_writes_store(b: ir::Bundle, w: Writes, d: integer) -> boolean {
-  if d < 0 || d >= len(b.data.definitions) {
+  if d < 0 || d >= len(b.data.definitions) || out_of_sight(b, w, d) {
     return true;
   }
   if w.free[d]! {
@@ -549,7 +565,7 @@ fn not_in_place(b: ir::Bundle, w: Writes, d: integer, node: ir::Node) -> boolean
       callee = b.data.definitions[def_nr]!;
       def = b.data.definitions[d]!;
       moves = false;
-      if !binds::has_code(callee) {
+      if binds::native_callee(b, def_nr) {
         file_read = false;
         if callee.name == "OpReadFile" && len(args) > 1 {
           match loop_shape::unspan(args[1]) {
@@ -586,7 +602,7 @@ fn not_in_place(b: ir::Bundle, w: Writes, d: integer, node: ir::Node) -> boolean
 // never a growth, a mint or a free?  A native answers no, and so does a recursion cycle; a
 // body's yes is kept — a MUST kind (`@FR-Fact-Kind`), `@FR-R-Callee`'s in-place half.
 pub fn in_place_only_writer(b: ir::Bundle, w: Writes, d: integer) -> boolean {
-  if d < 0 || d >= len(b.data.definitions) {
+  if d < 0 || d >= len(b.data.definitions) || out_of_sight(b, w, d) {
     return false;
   }
   if w.in_place[d]! {

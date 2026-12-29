@@ -321,12 +321,6 @@ fn sets_var(n: ir::Node, p: integer) -> boolean {
   false
 }
 
-// `Definition::returned_ref_param`: the image does not carry it; Rust sets it only on a
-// synthesised dispatcher or stub of a `-> &T` answer, as parameter 0.
-fn returned_ref_param(d: ir::Definition) -> integer {
-  if d.returned_ref && d.synthetic != "" { 0 } else { -1 }
-}
-
 fn no_shape(why: text) -> Shape {
   Shape { why: why, elem: 0, container: 0, template: ir::NdNull, holes: [] }
 }
@@ -369,7 +363,7 @@ fn shape_of(b: ir::Bundle, std_end: integer, callee: integer, args: vector<ir::N
   if sets_var(def.code[0]!, p) {
     return no_shape("the callee binds the element parameter again");
   }
-  rrp = returned_ref_param(def);
+  rrp = def.returned_ref_param;
   if scope_fn::depend(def.returned[0] ?? ir::TyVoid).contains(p) || rrp == p {
     return no_shape("the callee answers the element parameter");
   }
@@ -391,7 +385,7 @@ fn shape_of(b: ir::Bundle, std_end: integer, callee: integer, args: vector<ir::N
   if len(st.holes) == 0 {
     return no_shape("no element read in the projection");
   }
-  if len(st.holes) > 1 && rrp >= 0 {
+  if len(st.holes) > 1 && rrp != own::MAX {
     return no_shape("the callee answers a parameter and the projection has several indices");
   }
   Shape { why: "", elem: elem, container: container, template: template, holes: st.holes }

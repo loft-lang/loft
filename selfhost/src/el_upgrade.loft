@@ -27,6 +27,11 @@ pub fn synth_upgrade_drain(e: el::El) {
     mark_computed(e, c);
   }
   el_read_ahead::read_ahead(e);
+  // A per-file build always makes the fills: whether any file of the program loads a store is no
+  // fact of the file that declares the struct (@PLN249 B10).
+  if e.placed.per_file {
+    synth_upgrade_fills(e);
+  }
   loads: vector<integer> = [];
   for d in e.b.data.definitions {
     if d.def_type == el::DT_FUNCTION && upgrade_names::is_loader(d) {

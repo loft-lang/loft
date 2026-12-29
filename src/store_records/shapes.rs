@@ -2072,6 +2072,8 @@ impl Run<'_> {
     /// finding about `w` at this call — the callee's release of `w`'s old store (a `&R?` written
     /// null, @FR-F-ParamRef) happens where the graphs do not look, so their silence at this
     /// line is no evidence (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it, as before).
+    /// That store is maybe freed from here on, so a later free of it, by `w` or by the backing
+    /// that made it, is no evidence either (`LOFT_RECORDS_NO_WRITE_BACK_MAYBE=1` keeps it live).
     fn shapes_write_backs(&mut self, st: &mut State, d: u32, args: &[Value]) {
         let callee = self.data.def(d).name();
         let callee = callee.strip_prefix("n_").unwrap_or(callee).to_string();
@@ -2100,12 +2102,23 @@ impl Run<'_> {
                     .insert((self.line, self.var_name(w)), false);
             }
             let cause = format!("`{callee}` replaced `{}`", self.var_name(w));
+            let releases = super::call::may_write_back(self.data, d, i)
+                && !crate::env_once!(
+                    std::env::var_os("LOFT_RECORDS_NO_WRITE_BACK_MAYBE").is_some()
+                );
             self.shapes_map(st, |run, mut g| {
                 let own = g.get(w);
                 if let Tgt::Node(n) = own {
                     run.shape.lost.insert(g.nodes[n as usize].site);
                 }
                 let t = run.walk_node(&g, w);
+                if releases && let Tgt::Node(n) = t {
+                    let node = &mut g.nodes[n as usize];
+                    if node.freed == LIVE {
+                        node.freed = MAYBE;
+                    }
+                    run.shape.lost.insert(node.site);
+                }
                 if !run.below_walked(&g, w, t) {
                     run.replace_walked(&mut g, t, &cause);
                 }

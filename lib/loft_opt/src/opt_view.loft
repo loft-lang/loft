@@ -379,7 +379,7 @@ pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
           on_r = len(args) > 0 && loop_shape::unspan(args[0]) == NdVar { n: r };
           // A native op with the view as its first operand that is no read, no in-place set
           // and no comparison re-seats or releases the place.
-          native = !binds::has_code(callee) || callee.rust != "";
+          native = binds::native_callee(b, def_nr) || callee.rust != "";
           compare = name == "OpEqRef" || name == "OpNeRef" || name == "OpConvBoolFromRef" || name == "OpRefIsNull";
           if on_r && native && !name.starts_with("OpGet") && !opt_writes::in_place_set(name) && !compare && name != "OpCopyRecord" {
             state[0] = true;
@@ -464,6 +464,45 @@ pub fn param_view_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fac
   view_extent_ok(b, w, facts, vd, stmts, 0, p, false)
 }
 
+// The variable statement `stmt` binds as a record view, -1 for none: `Set(r, rhs)`, or the put-ref
+// `OpPutRef(r, place)` that `@FR-R-ValueRecord` writes after declaring `r` null, `place` an element
+// or field read of a record that already exists.  Any other put-ref — a mint, a call's fresh
+// record — is no bind here: its place is not known to exist before the statement.
+pub fn view_bound(b: ir::Bundle, stmt: ir::Node) -> integer {
+  match loop_shape::unspan(stmt) {
+    NdSet { var, inner: _ } => var,
+    NdCall { def_nr, args } => {
+      if def_name(b, def_nr) != "OpPutRef" || len(args) != 2 {
+        return -1;
+      }
+      named = match loop_shape::unspan(args[1]!) {
+        NdCall { def_nr: pd, args: _ } => ["OpGetVector", "OpGetVectorNullable", "OpGetField"].contains(def_name(b, pd)),
+        _ => false,
+      };
+      match args[0]! { NdVar { n } => if named { n } else { -1 }, _ => -1 }
+    },
+    _ => -1,
+  }
+}
+
+// Statement `at` declares a view null and the next statement put-refs a place into the same view:
+// the null `Set` binds nothing, the put-ref is the bind.
+pub fn put_ref_follows(b: ir::Bundle, stmts: vector<ir::Node>, at: integer) -> boolean {
+  r = match loop_shape::unspan(stmts[at]!) {
+    NdSet { var, inner } => if loop_shape::unspan(inner) is NdNull { var } else { -1 },
+    _ => -1,
+  };
+  if r < 0 {
+    return false;
+  }
+  for i in at + 1..len(stmts) {
+    if !(loop_shape::unspan(stmts[i]!) is NdLine) {
+      return view_bound(b, stmts[i]!) == r;
+    }
+  }
+  false
+}
+
 // `record_view_ptr`: may the address of the view statement `at` binds be taken there, for the
 // statements `stmts[at + 1..]`?  The bind fixes the view's place (`@FR-B-View`), so its first
 // byte is one address while the statements after it grow no store (`@FR-R-Base`'s promise).
@@ -475,15 +514,11 @@ pub fn record_view_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
 // The variable `op` binds as a view of a plain record or a struct enum, -1 where it binds none:
 // `record_view_ok`'s part about the bind alone.
 pub fn viewed(b: ir::Bundle, vd: integer, op: ir::Node) -> integer {
-  r = -1;
-  bound_null = false;
-  match loop_shape::unspan(op) {
-    NdSet { var, inner } => {
-      r = var;
-      bound_null = loop_shape::unspan(inner) is NdNull;
-    },
-    _ => return -1,
+  r = view_bound(b, op);
+  if r < 0 {
+    return -1;
   }
+  bound_null = match loop_shape::unspan(op) { NdSet { var: _, inner } => loop_shape::unspan(inner) is NdNull, _ => false };
   tp = b.data.definitions[vd]!.variables.variables[r]!.type_def[0]!;
   view_tp = match tp {
     TyOptional { inner } => inner,
@@ -625,7 +660,7 @@ fn apart_node(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Definition, r: inte
         if apart {
           def = b.data.definitions[def_nr]!;
           // A call into a store apart from `r`'s is its operands; a release there is nothing.
-          if binds::has_code(def) && !def.name.starts_with("Op") {
+          if !binds::native_callee(b, def_nr) && !def.name.starts_with("Op") {
             return ir::NdInsert { items: apart_all(b, facts, d, r, args) };
           }
           if def.name == "OpFreeRef" || def.name == "OpFreeRefIfDistinct" {

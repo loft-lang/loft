@@ -1186,20 +1186,29 @@ fn record_unit_times(
     let Some(dir) = crate::unit_times::table_dir(cache) else {
         return;
     };
+    // A unit's marker names its file by the path it was read by; the table names it as the
+    // headers do, so it holds in another checkout.
+    let roots = loft::source_name::program_roots();
+    let named = |file: &str| {
+        roots
+            .as_ref()
+            .map_or_else(|| file.to_string(), |r| loft::source_name::name(file, r))
+    };
     let mut rows: Vec<(String, crate::unit_times::Row)> = sizes
         .into_iter()
         .map(|(file, bytes)| {
             let row = crate::unit_times::Row {
                 unit_bytes: Some(bytes),
-                program: program.to_string(),
+                program: named(program),
                 ..crate::unit_times::Row::default()
             };
-            (file, row)
+            (named(&file), row)
         })
         .collect();
     for job in jobs {
+        let name = named(&job.file);
         if let (Some((ms, kib, _)), Some((_, row))) =
-            (job.cost, rows.iter_mut().find(|(f, _)| *f == job.file))
+            (job.cost, rows.iter_mut().find(|(f, _)| *f == name))
         {
             row.cc_ms = Some(ms);
             row.cc_kib = kib;
@@ -1207,11 +1216,8 @@ fn record_unit_times(
     }
     // Where the program's own front end spent its time, by the file it was at work on
     // (`timeout::file_samples`, taken under `LOFT_BUILD_TIMES`).
-    let roots = loft::source_name::program_roots();
     for (file, ms) in front {
-        let name = roots
-            .as_ref()
-            .map_or_else(|| file.clone(), |r| loft::source_name::name(file, r));
+        let name = named(file);
         if let Some((_, row)) = rows.iter_mut().find(|(f, _)| *f == name) {
             row.front_ms = Some(row.front_ms.unwrap_or(0) + ms);
         }
@@ -1302,7 +1308,7 @@ fn split_build(
     for (i, unit) in units.iter().enumerate() {
         let (head, body) = unit.split_once("*/\n").unwrap_or(("", unit));
         let file = head.strip_prefix("file ").unwrap_or(head).to_string();
-        if body.contains("\nint main(") {
+        if body.contains("n_main(loft_cx *cx) {") || body.contains("n_main__fr(loft_cx *cx) {") {
             program.clone_from(&file);
         }
         sizes.push((file.clone(), body.len() as u64));

@@ -221,14 +221,22 @@ fn store_owner(f: ir::Function, v: integer) -> integer {
 // callee-frame note of its returned function type names.  The note names one local at most: a
 // function that answers a lambda at one exit and another at the next is read exit by exit
 // (`LOFT_NO_ANSWER_PER_EXIT=1` reads the note alone).
-fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
+// A factory placed from its header (@PLN249) answers as its body did.
+pub fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
   answer_records(b, fn_nr, env_variable("LOFT_NO_ANSWER_PER_EXIT") == null)
 }
 
 // `frame_records`, off the note alone unless `every_exit`.
 fn answer_records(b: ir::Bundle, fn_nr: integer, every_exit: boolean) -> vector<integer> {
+  fact = own::placed_fact(b, fn_nr, "frame_records");
+  if fact != null {
+    return [for t in fact!.split(' ') if t.starts_with("#") { t[1..t.size()] as integer ?? continue }];
+  }
   def = b.data.definitions[fn_nr]!;
   out: vector<integer> = [];
+  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
+    return out;
+  }
   deps: vector<integer> = match scope_fn::base(def.returned[0] ?? ir::TyVoid) {
     TyFunction { dep } => dep,
     _ => { return out; }
@@ -300,9 +308,6 @@ fn captured_through(b: ir::Bundle, fn_nr: integer, asked: vector<integer>) -> ve
     return out;
   }
   def = b.data.definitions[fn_nr]!;
-  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
-    return out;
-  }
   moved = binds::moved_params(def);
   for record in answer_records(b, fn_nr, true) {
     rdef = b.data.definitions[record]!;
@@ -337,9 +342,6 @@ fn factory_through(b: ir::Bundle, fn_nr: integer, asked: vector<integer>) -> vec
     return out;
   }
   def = b.data.definitions[fn_nr]!;
-  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
-    return out;
-  }
   for record in frame_records(b, fn_nr) {
     lambda = -1;
     for ld in b.data.definitions {

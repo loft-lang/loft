@@ -1,0 +1,132 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Which `#native` function a compiled program cannot have, and what its refusal says
+// (`c::native_refusal`): the C writer refuses the function with it, and a header carries it for
+// every function whose calls reach one (`c_refuses`, `@PLN249`).
+// Part of the native C generator (`@I68`).
+
+use ir;
+use binds;
+
+// `in_binary_native`: loft's own `[native] in_binary = true` functions.
+pub fn in_binary(native: text) -> text {
+  match native {
+    "n_process_run" => "loft_process_run",
+    "n_pack_reset" => "loft_pack_reset",
+    "n_pack_u8" => "loft_pack_u8",
+    "n_pack_u16_le" => "loft_pack_u16_le",
+    "n_pack_u32_le" => "loft_pack_u32_le",
+    "n_pack_take" => "loft_pack_take",
+    "n_byte_at" => "loft_web_byte_at",
+    "n_git_query" => "loft_git_query",
+    "n_swap_world" => "loft_swap_world_untyped",
+    "n_swap_start" => "loft_swap_start",
+    "n_rebuild_start" => "loft_rebuild_start",
+    "n_rebuild_status" => "loft_rebuild_status",
+    "n_kernel_rebuild_artifact" => "loft_kernel_rebuild_artifact",
+    "n_kernel_listen" => "loft_kernel_listen",
+    "n_kernel_pump" => "loft_kernel_pump",
+    "n_kernel_next_event" => "loft_kernel_next_event",
+    "n_kernel_event_cid" => "loft_kernel_event_cid",
+    "n_kernel_event_kind" => "loft_kernel_event_kind",
+    "n_kernel_event_payload" => "loft_kernel_event_payload",
+    "n_kernel_event_status" => "loft_kernel_event_status",
+    "n_kernel_tick_due" => "loft_kernel_tick_due",
+    "n_kernel_send" => "loft_kernel_send",
+    "n_kernel_broadcast" => "loft_kernel_broadcast",
+    "n_kernel_http_fetch" => "loft_kernel_http_fetch",
+    "n_live_flip" => "loft_live_flip",
+    "n_kernel_swap_step" => "loft_kernel_swap_step",
+    "n_swap_retired" => "loft_swap_retired",
+    "n_kernel_idle" => "loft_kernel_idle",
+    "n_kernel_clients" => "loft_kernel_clients",
+    "n_kernel_post" => "loft_kernel_post",
+    "n_kernel_alive" => "loft_kernel_alive",
+    "n_kernel_stop" => "loft_kernel_stop",
+    "n_kernel_frame" => "loft_kernel_frame",
+    "n_kernel_udp_bound" => "loft_kernel_udp_bound",
+    "n_kernel_sync_class" => "loft_kernel_sync_class",
+    "n_kernel_sync_class_keyed" => "loft_kernel_sync_class_keyed",
+    "n_kernel_keyframe" => "loft_kernel_keyframe",
+    "n_kernel_sync_next" => "loft_kernel_sync_next",
+    "n_kernel_sync_cid" => "loft_kernel_sync_cid",
+    "n_kernel_sync_seq" => "loft_kernel_sync_seq",
+    "n_kernel_sync_payload" => "loft_kernel_sync_payload",
+    "n_kernel_connect" => "loft_kernel_connect",
+    "n_kernel_client_pump" => "loft_kernel_client_pump",
+    "n_kernel_client_alive" => "loft_kernel_client_alive",
+    "n_kernel_client_next_event" => "loft_kernel_client_next_event",
+    "n_kernel_client_event_kind" => "loft_kernel_client_event_kind",
+    "n_kernel_client_event_cid" => "loft_kernel_client_event_cid",
+    "n_kernel_client_event_payload" => "loft_kernel_client_event_payload",
+    "n_kernel_client_event_status" => "loft_kernel_client_event_status",
+    "n_kernel_client_tick_due" => "loft_kernel_client_tick_due",
+    "n_kernel_client_idle" => "loft_kernel_client_idle",
+    "n_kernel_client_send" => "loft_kernel_client_send",
+    "n_kernel_client_sync_next" => "loft_kernel_client_sync_next",
+    "n_kernel_client_sync_seq" => "loft_kernel_client_sync_seq",
+    "n_kernel_client_sync_payload" => "loft_kernel_client_sync_payload",
+    "n_kernel_client_udp_bound" => "loft_kernel_client_udp_bound",
+    "n_kernel_client_frame" => "loft_kernel_client_frame",
+    "n_kernel_client_stop" => "loft_kernel_client_stop",
+    "n_kernel_default_host" => "loft_kernel_default_host",
+    "n_kernel_local" => "loft_kernel_local",
+    _ => ""
+  }
+}
+
+// `package_identity`: the name in the `loft.toml` of `dir`, else the directory's own.
+fn package_name(dir: text) -> text {
+  within = false;
+  for raw in (file("{dir}/loft.toml").content() ?? "").split('\n') {
+    ln = raw.trim();
+    if ln.starts_with("[") {
+      within = ln == "[package]";
+      continue;
+    }
+    eq = ln.find("=") ?? -1;
+    if within && eq > 0 && ln[0..eq].trim() == "name" {
+      given = ln[eq + 1..ln.size()].trim();
+      q = if given.size() > 0 { given[0..1] } else { "" };
+      close = given[1..given.size()].find(q) ?? -1;
+      if (q == "\"" || q == "'") && close > 0 {
+        return given[1..close + 1];
+      }
+    }
+  }
+  at = dir.rfind("/") ?? -1;
+  dir[at + 1..dir.size()]
+}
+
+// The name of the package `path` lies in, "" where no directory above it holds a `loft.toml`.
+fn package_of(path: text) -> text {
+  cur = path;
+  #decreases cur.size()
+  while true {
+    at = cur.rfind("/") ?? -1;
+    if at <= 0 {
+      return "";
+    }
+    cur = cur[0..at];
+    if exists("{cur}/loft.toml") {
+      return package_name(cur);
+    }
+  }
+  ""
+}
+
+// Why a C build refuses the function `d`, "" where it carries it: a `#native` function without a
+// body that neither the runtime nor a library's C part implements.
+pub fn native_refusal(b: ir::Bundle, d: integer) -> text {
+  def = b.data.definitions[d]!;
+  if binds::has_code(def) || def.native == "" || def.c_sig != "" || in_binary(def.native) != "" {
+    return "";
+  }
+  name = binds::original_name(def);
+  package = package_of(def.position.file);
+  if package == "" {
+    return "native {name} (its library has only a Rust native part, which loft does not build — take a release of it with a C part)";
+  }
+  "native {name} (its library, {package}, has only a Rust native part, which loft does not build — that release is deprecated; take a newer {package} with a C part: loft install {package})"
+}

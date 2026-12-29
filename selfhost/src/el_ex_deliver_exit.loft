@@ -24,6 +24,7 @@ use binds;
 use el_ex_deliver;
 use el_ex_text_return;
 use el_ex_tail_view;
+use el_ex_return;
 
 // Is a body's last statement `return <vector literal or comprehension>`?
 pub fn trailing_literal_return(e: el::El, body: integer) -> boolean {
@@ -869,6 +870,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
     bt = branch_literals_into_buffer(e, vars, out, rb, result);
     if bt != null {
       out = bt!;
+      vars.tail_arms_built = true;
     }
   }
   out
@@ -983,19 +985,29 @@ pub fn fresh_opt_vec_expr(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integ
 // (`rebind_safe_literal`, `__stg_p2_N`, numbered by the variable count) follow the tail's, exit by
 // exit in source order.  `record_return` redirected each exit unstaged; this stages them.
 pub fn stage_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer) -> ir::Node {
+  out = stage_returns(e, vars, n, rb);
+  // (The arms of a branch tail built beside them come last, as `build_exit_arms` reaches them.)
+  if vars.tail_arms_built {
+    vars.tail_arms_built = false;
+    out = stage_exit(e, vars, out, rb);
+  }
+  out
+}
+
+fn stage_returns(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer) -> ir::Node {
   match n {
     NdReturn { inner } => ir::NdReturn { inner: stage_exit(e, vars, inner, rb) },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: stage_exits(e, vars, inner, rb) },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: stage_exits(e, vars, t, rb), f: stage_exits(e, vars, f, rb) },
-    NdInsert { items } => ir::NdInsert { items: [for x in items { stage_exits(e, vars, x, rb) }] },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: stage_returns(e, vars, inner, rb) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: stage_returns(e, vars, t, rb), f: stage_returns(e, vars, f, rb) },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { stage_returns(e, vars, x, rb) }] },
     NdBlock { block } => {
       b = block[0];
-      b.operators = [for x in b.operators { stage_exits(e, vars, x, rb) }];
+      b.operators = [for x in b.operators { stage_returns(e, vars, x, rb) }];
       ir::NdBlock { block: [b] }
     },
     NdLoop { block } => {
       b = block[0];
-      b.operators = [for x in b.operators { stage_exits(e, vars, x, rb) }];
+      b.operators = [for x in b.operators { stage_returns(e, vars, x, rb) }];
       ir::NdLoop { block: [b] }
     },
     _ => n
@@ -1070,4 +1082,75 @@ pub fn param_proj_returns_in(e: el::El, vars: el_vars::Vars, ops: vector<ir::Nod
     r += param_proj_returns_in(e, vars, el_ir::children(op));
   }
   r
+}
+
+// A call answering a vector, handed a temporary at a parameter it may answer a view of
+// (`led(numbers(n))`), from a `vector<T>?` function (`tail_call_filling`, `@FR-F-Ret`): the call keeps
+// the buffer of its own, and its answer is bound to a `__vtail` and copied into `rb` where present,
+// that buffer freed there.  Null for any other call.
+pub fn lent_call_delivery(e: el::El, vars: el_vars::Vars, call: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  lent = el_ex_deliver::temp_subject_any(e, vars, call);
+  lelem = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
+  lrow = el_ex_vector::append_row(e, lelem);
+  if lent < 0 || lent == rb || rb < 0 || lrow < 0 {
+    return null;
+  }
+  el_trace::retpromo(e, vars, lent, "Bind");
+  ltmp = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: lelem, dep: [lent] });
+  el_vars::set_defined(vars, ltmp);
+  lv = ir::NdVar { n: ltmp };
+  lb = ir::NdVar { n: rb };
+  copied = ir::NdInsert { items: [
+    el::cl(e, "OpClearVector", [lb]),
+    el::cl(e, "OpAppendVector", [lb, lv, ir::NdInt { n: lrow }]),
+    el::cl(e, "OpFreeRef", [ir::NdVar { n: lent }]),
+    lb
+  ] };
+  ir::NdInsert { items: [el_ir::v_set(ltmp, call), el_ir::v_if(el::cl(e, "OpVectorIsNull", [lv]), el::cl(e, "OpNullRefSentinel", []), copied)] }
+}
+
+// Is `tail` a list the lambda's own frame holds: a local that is not its buffer, or a place in
+// one (`b.v`)?  It is copied into the buffer as a literal is, and released with the frame.
+pub fn local_view_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> boolean {
+  root = match tail {
+    NdVar { n } => n,
+    NdCall { def_nr } => if projection_op(el::def(e, def_nr).name) { place_root(e, tail) } else { -1 },
+    _ => -1
+  };
+  root >= 0 && !vars.vars[root].argument && !el_types::deps(el_vars::tp(vars, root)).contains(e.closure_var)
+}
+
+// Is `tail` a list a closure captured, or a place in one?
+pub fn closure_view(e: el::El, tail: ir::Node) -> boolean {
+  e.closure_var >= 0 && closure_rooted(e, tail)
+}
+
+// `deliver_mid_vector_returns` for a lambda (`@FR-F-Ret`): a `return` of a local list before the
+// body's end answers the buffer, as every other exit does.
+pub fn lambda_early_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> ir::Node {
+  bl = match code { NdBlock { block } => block[0], _ => return code };
+  // (A closing `return x` is the body's value, delivered as a tail without the word is.)
+  match el_ir::unspan(bl.operators[-1] ?? ir::NdNull) {
+    NdReturn { inner } => if local_view_tail(e, vars, el_ir::unspan(inner)) || closure_view(e, el_ir::unspan(inner)) {
+      bl.operators[-1] = inner;
+    },
+    _ => {}
+  }
+  buf = el_ex_return::vector_buffer(e, vars);
+  row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  last = len(bl.operators) - 1;
+  if buf < 0 || row < 0 || last < 1 || el_ex_copy::local_vector_returns(vars, bl.operators[0..last]) == 0 {
+    return ir::NdBlock { block: [bl] };
+  }
+  for at in 0..last {
+    bl.operators[at] = mid_deliver(e, vars, bl.operators[at]!, buf, row);
+  }
+  ir::NdBlock { block: [bl] }
+}
+
+// Is `n` a part of the record a local of this frame holds (`d.v`)?
+pub fn part_of_a_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  part = peel_tail_blocks(n);
+  root = if calls(e, part, "OpGetField") { place_root(e, part) } else { -1 };
+  root >= 0 && !vars.vars[root]!.argument
 }

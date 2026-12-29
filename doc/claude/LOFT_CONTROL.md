@@ -519,10 +519,13 @@ match (a, b) {
 }
 ```
 
-Arms that together name every value of a tuple's or a struct's enum and boolean positions need
-no `_`: `(A, _)` with `(B, _)` covers an `(E, integer)`.  Where they leave a value out, the match
-answers `null` for it, its type is nullable, and advice at the match names the value
-(`@FR-M-Total`).
+Every value needs an arm (`@FR-M-Total`).  Arms that together name every value of a tuple's enum
+and boolean positions need no `_`: `(A, _)` with `(B, _)` covers an `(E, integer)`, and a name takes
+all its position can hold (`(Green, n) => …`).  A tuple they leave out is a compile error that names
+it, and so is the missing half of a boolean; a number, a character or a text always needs a `_` or a
+bare name as its last arm.  Where nothing is meant, say `_ => null` (the match is then nullable) or
+`_ => {}`.  Only over a plain struct does a value left out still answer `null`, with advice at the
+match that names it.
 
 An alternative may also stand inside one tuple element — `(Circle { r } | Square { r }, k) =>
 r + k` — and a plain-struct subject lists patterns the same way: `P { x: 0, y: v } | P { x: v,
