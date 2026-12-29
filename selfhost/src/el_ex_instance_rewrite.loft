@@ -415,7 +415,9 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
         match a2[0]! {
           NdVar { n: pv } => {
             match el_types::base(el_vars::tp(vars, pv)) {
-              TyVector { inner: pin } => {
+              // (Sized in the round that binds the last type variable: the width of a half-bound
+              // element is nobody's, and asking for it would lay that element out.)
+              TyVector { inner: pin } => if !el_types::names_type_var(e, pin) {
                 row = el_schema::content_type(e, el_types::without_deps(pin));
                 if row >= 0 && row < len(e.b.types) {
                   a2[2] = ir::NdInt { n: e.b.types[row]!.size };
