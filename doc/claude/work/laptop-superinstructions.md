@@ -2,6 +2,11 @@
 
 How to work, offer and claim: [README.md](README.md).
 
+**Before every row below: the next pull request is being gathered, and your cures belong in it.**
+Offer what is finished now, with `git merge origin/tuxedo-merger` first and a `Ready-to-merge:` line with the
+issue numbers: #3400 and #3404, #3436, #3437, #3479, #3480 and #3485.  What is not finished stays out and goes
+with the pull request after this one.
+
 Merge `tuxedo-merger` before you go on: it holds the merge of #3440, your #3385 with its cells in the language suite, and a second single-file cut that changes how tuples are answered and copied.  Before an offer, run the quick checks: `scripts/ir_walker_audit.py optional --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.
 
 | Order | Work | Done when |
