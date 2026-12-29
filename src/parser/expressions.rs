@@ -7004,6 +7004,9 @@ use a separate collection or add after the loop"
         // and a write through either was invisible to the other.  From an EMPTY collection
         // that reads as "the alias drops every append", which is what it was
         // filed as; `len` through the ALIAS is what says the append landed somewhere.
+        if op == "=" && self.amp_pending {
+            self.note_link(var_nr, code);
+        }
         let amp_collection_bind =
             op == "=" && self.amp_pending && crate::parser::vectors::is_collection(amp_source);
         // The VECTOR half needs one thing more, which is why it stays a separate fact: its
@@ -10484,6 +10487,177 @@ use a separate collection or add after the loop"
         self.data.nullable_element(&mut self.lexer, elem)
     }
 
+    /// `@FR-Cap-Write` — a sandboxed function writes the place `code` with `op`, by whatever form:
+    /// an assignment, a compound one, or a member of an unpacked tuple.  Who owns the place
+    /// decides (`@FR-Cap-Own`); a write to the host's is recorded for the admission, under the
+    /// field's right where one is named and as a raw write otherwise.
+    fn judge_written_place(&mut self, code: &Value, op: &str) {
+        if !self.in_sandbox || self.first_pass {
+            return;
+        }
+        if let Value::Var(v) = code.unspan() {
+            // `r = &…` names a place and writes none (`note_link`).
+            let binds_link = op == "=" && self.lexer.peek_token("&");
+            if !binds_link && self.whole_write_is_host_owned(*v, op) {
+                let pos = *self.lexer.peek_pos();
+                self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+            }
+            return;
+        }
+        // @PLN86 2.4 — a NON-`Var` LHS here is a field/index target
+        // (`e.health = v` / `v[i] = v`).  Ownership-aware: a write to the
+        // script's OWN data (a local of a script-defined struct type) is
+        // fine — a mod must manage the entities it creates; only a write to
+        // HOST data (a parameter, or any host-library struct/vector — the
+        // type catches aliasing like `x = player; x.health = …`) is the
+        // invariant-breaking raw write we reject.  Bare locals and struct
+        // construction never route here.  Keyed by def (idempotent).
+        if self.raw_write_is_host_owned(code) {
+            let pos = *self.lexer.peek_pos();
+            // @PLN86 F5 — a ONE-LEVEL struct field write whose field carries an
+            // `#update` link is gated PER-FIELD (admission admits iff the token is
+            // granted).  A write to a field with NO update link, an index write, a
+            // nested field, or a stale stash falls through to the coarse 2.4 reject
+            // (a host field is read-only by default).  Field access uses
+            // type-specific ops (not just `OpGetField`), so we identify the write by
+            // the stash `field()` set, VERIFIED against the base var's struct type —
+            // a base that is not a `Var` of the stash's struct never qualifies.
+            let target = self.last_field_target.take();
+            let resolved = target.and_then(|(sd, field, read_count)| {
+                let base_var = match code.unspan() {
+                    Value::Call(_, args) => match args.first().map(Value::unspan) {
+                        Some(Value::Var(r)) => Some(*r),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let base_ok = base_var.is_some_and(
+                    |r| matches!(self.vars.tp(r), Type::Reference(bsd, _) if *bsd == sd),
+                );
+                if !base_ok {
+                    return None;
+                }
+                let has = |right: &str| {
+                    self.member_access
+                        .get(&(sd, field.clone()))
+                        .is_some_and(|l| l.iter().any(|t| t.ends_with(right)))
+                };
+                // @PLN86 F6 — a `+=` to an `#append`-linked field is an APPEND
+                // (grow the collection); otherwise an `#update`-linked write is
+                // an UPDATE (F5).  Neither → the coarse 2.4 reject.
+                // `@FR-Cap-Write`: `r = append ⟹ m : collection` — a scalar `+=`
+                // changes the value in place, an UPDATE, whatever link it carries
+                // (`@FR-Cap-Write`: `m.sc += 1` is no append).
+                let collection = {
+                    let a = self.data.attr(sd, &field);
+                    a != usize::MAX
+                        && matches!(
+                            self.data.attr_type(sd, a).base(),
+                            Type::Vector(..)
+                                | Type::Hash(..)
+                                | Type::Sorted(..)
+                                | Type::Index(..)
+                                | Type::Radix(..)
+                                | Type::Trie(..)
+                        )
+                };
+                if op == "+=" && collection && has("#append") {
+                    Some((sd, field, read_count, true))
+                } else if has("#update") {
+                    Some((sd, field, read_count, false))
+                } else {
+                    None
+                }
+            });
+            if let Some((sd, field, read_count, is_append)) = resolved {
+                let ctx = self.context;
+                // un-record the spurious F4 read this field's LHS logged — a
+                // write is not a read (resolves the F4 read/update overlap).
+                if read_count > 0
+                    && let Some(v) = self.sandbox_field_reads.get_mut(&ctx)
+                {
+                    let n = v.len().saturating_sub(read_count);
+                    v.truncate(n);
+                }
+                let map = if is_append {
+                    &mut self.sandbox_field_appends
+                } else {
+                    &mut self.sandbox_field_updates
+                };
+                map.entry(ctx).or_default().push((sd, field, pos));
+            } else {
+                self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+            }
+        }
+    }
+
+    /// Does writing the variable `v` as a whole, or appending to it, change the host's data
+    /// (`@FR-Cap-Own`)?  A `&` parameter is the caller's variable, and a link made to a place of
+    /// the host's is that place, so every write of them is.  Any other local is the script's to
+    /// assign; an append to one goes into the collection it holds, which may be a parameter's.
+    fn whole_write_is_host_owned(&self, v: u16, op: &str) -> bool {
+        let args = self.given_params();
+        if args.contains(&v) && matches!(self.vars.tp(v).base(), Type::RefVar(_)) {
+            return true;
+        }
+        if self
+            .sandbox_links
+            .iter()
+            .any(|&(d, l, _)| d == self.context && l == v)
+        {
+            return self.root_aliases_argument(v, &args);
+        }
+        op == "+="
+            && super::vectors::is_collection(self.vars.tp(v).peel_link())
+            && self.root_aliases_argument(v, &args)
+    }
+
+    /// `v` was bound with `&` to `place`: remember the variable it lies in, `u16::MAX` where no
+    /// variable names it (`@FR-Cap-Own`), as a link to a number carries no record of what it
+    /// names.  Noted on both passes: in a loop a write through the link may stand before the
+    /// bind that makes it.
+    fn note_link(&mut self, v: u16, place: &Value) {
+        if !self.in_sandbox || v == u16::MAX {
+            return;
+        }
+        match Self::root_of_place(place) {
+            Some(root) => {
+                self.sandbox_links.insert((self.context, v, root));
+            }
+            None if !self.first_pass => {
+                self.sandbox_links.insert((self.context, v, u16::MAX));
+            }
+            None => {}
+        }
+    }
+
+    /// The variable `place` lies in.
+    fn root_of_place(place: &Value) -> Option<u16> {
+        match place.unspan() {
+            Value::TupleGet(t, _) => Some(*t),
+            other => lhs_root_var(other),
+        }
+    }
+
+    /// The parameters the function's caller hands its data in: every one but the buffer the
+    /// compiler adds for the answer, which holds what the function builds.
+    fn given_params(&self) -> Vec<u16> {
+        let attributes = &self.data.def(self.context).attributes;
+        let mut args = self.vars.arguments();
+        args.retain(|&v| {
+            let name = self.vars.name(v);
+            !attributes.iter().any(|a| a.hidden && a.name == name)
+        });
+        args
+    }
+
+    /// Does `place` lie in a parameter, or in what a link or a view of one names?  One that names
+    /// no variable counts as the host's.
+    pub(crate) fn place_is_the_hosts(&self, place: &Value) -> bool {
+        Self::root_of_place(place)
+            .is_none_or(|r| self.root_aliases_argument(r, &self.given_params()))
+    }
+
     /// @PLN86 2.4 — does this field/index write LHS target HOST data (reject) vs
     /// the script's OWN data (allow)?  HOST when the base root is a PARAMETER, or
     /// its type is anything but a script-defined struct — a host-library struct
@@ -10500,7 +10674,7 @@ use a separate collection or add after the loop"
         };
         // A PARAMETER root is host data — `v[i] = …` / `e.f = …` on a parameter mutates the
         // CALLER's value (proven: `fn f(v){ v[0]=99 }` leaves the caller's `orig[0]==99`).
-        let args = self.vars.arguments();
+        let args = self.given_params();
         if args.contains(&root) {
             return true;
         }
@@ -10534,7 +10708,9 @@ use a separate collection or add after the loop"
             // reaches an argument.  Follow the dep CHAIN: a vector whose deps reach a parameter
             // is host; a genuinely-owned one is script.
             Type::Vector(..) => self.root_aliases_argument(root, &args),
-            // A `&`/`RefVar` borrow, a scalar, or an unresolvable base → host, conservatively.
+            // A link to a place of the script's own data is that data.
+            Type::RefVar(_) => self.root_aliases_argument(root, &args),
+            // A scalar or an unresolvable base → host, conservatively.
             _ => true,
         }
     }
@@ -10551,12 +10727,16 @@ use a separate collection or add after the loop"
                 continue;
             }
             seen.push(v);
-            if args.contains(&v) {
+            if v == u16::MAX || args.contains(&v) {
                 return true;
             }
-            for d in self.vars.tp(v).depend() {
-                stack.push(d);
-            }
+            stack.extend(self.vars.tp(v).depend());
+            stack.extend(
+                self.sandbox_links
+                    .iter()
+                    .filter(|&&(d, l, _)| d == self.context && l == v)
+                    .map(|&(_, _, root)| root),
+            );
         }
         false
     }
@@ -10973,6 +11153,7 @@ use a separate collection or add after the loop"
             {
                 self.vars.defined(v);
             }
+            self.judge_written_place(&to, "=");
             let var_nr = self.assign_var_nr(&mut target, "=", &f_type, &mut parent_tp);
             self.refuse_binder_assign(&to, &member_at, alias_mark);
             self.preset_rhs = Some((read, elem_tp));
@@ -12161,6 +12342,7 @@ use a separate collection or add after the loop"
                 && !vars.iter().all(|v| matches!(v, Value::Var(_)))
                 && let Some((host_ref, first_pos)) = leaf_tuple_lhs(&vars[0])
             {
+                self.judge_written_place(&vars[0], "=");
                 if !self.first_pass {
                     self.refuse_looked_up_key_write(&vars[0]);
                 }
@@ -12223,6 +12405,7 @@ use a separate collection or add after the loop"
             }
             // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
             for nr in &var_nrs {
+                self.judge_written_place(&Value::Var(*nr), "=");
                 self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos, alias_mark);
                 if !self.first_pass
                     && crate::vp_census::on()
@@ -12671,6 +12854,8 @@ use a separate collection or add after the loop"
             // value parameter its own copy, so writing the callee's copy is exactly right
             // and the caller's tuple is untouched either way.
             let mut lhs = lhs;
+            // A by-value tuple is the callee's own copy; one behind a link is the caller's.
+            self.judge_written_place(&Value::Var(lhs.root), "=");
             if let Some(shadow) = self.promote_written_tuple_param(lhs.root) {
                 lhs.root = shadow;
             }
@@ -12842,120 +13027,7 @@ use a separate collection or add after the loop"
                 {
                     self.vars.defined(*v_nr);
                 }
-                // `@FR-Cap-Write` — an APPEND to a collection the caller owns, spelled on a
-                // bare variable: the parameter itself (`v += […]`) or a `&` alias of one of its
-                // fields (`r = &w.xs; r += […]`).  Neither reaches the field/index check below,
-                // which keys on a non-`Var` place, so both grew host data with no grant
-                // (`@FR-Cap-Write`).  No field is named here to look a grant up on, so it is the raw
-                // write the field path falls back to — append to the field itself, where its
-                // `#append` link is read.
-                if self.in_sandbox
-                    && !self.first_pass
-                    && op == "+="
-                    && let Value::Var(v) = code.unspan()
-                    && matches!(
-                        self.vars.tp(*v).base(),
-                        Type::Vector(..)
-                            | Type::Hash(..)
-                            | Type::Sorted(..)
-                            | Type::Index(..)
-                            | Type::Radix(..)
-                            | Type::Trie(..)
-                    )
-                    && self.root_aliases_argument(*v, &self.vars.arguments())
-                {
-                    let pos = *self.lexer.peek_pos();
-                    self.sandbox_raw_writes.entry(self.context).or_insert(pos);
-                }
-                // @PLN86 2.4 — a NON-`Var` LHS here is a field/index target
-                // (`e.health = v` / `v[i] = v`).  Ownership-aware: a write to the
-                // script's OWN data (a local of a script-defined struct type) is
-                // fine — a mod must manage the entities it creates; only a write to
-                // HOST data (a parameter, or any host-library struct/vector — the
-                // type catches aliasing like `x = player; x.health = …`) is the
-                // invariant-breaking raw write we reject.  Bare locals and struct
-                // construction never route here.  Keyed by def (idempotent).
-                if self.in_sandbox
-                    && !self.first_pass
-                    && !matches!(code.unspan(), Value::Var(_))
-                    && self.raw_write_is_host_owned(code)
-                {
-                    let pos = *self.lexer.peek_pos();
-                    // @PLN86 F5 — a ONE-LEVEL struct field write whose field carries an
-                    // `#update` link is gated PER-FIELD (admission admits iff the token is
-                    // granted).  A write to a field with NO update link, an index write, a
-                    // nested field, or a stale stash falls through to the coarse 2.4 reject
-                    // (a host field is read-only by default).  Field access uses
-                    // type-specific ops (not just `OpGetField`), so we identify the write by
-                    // the stash `field()` set, VERIFIED against the base var's struct type —
-                    // a base that is not a `Var` of the stash's struct never qualifies.
-                    let target = self.last_field_target.take();
-                    let resolved = target.and_then(|(sd, field, read_count)| {
-                        let base_var = match code.unspan() {
-                            Value::Call(_, args) => match args.first().map(Value::unspan) {
-                                Some(Value::Var(r)) => Some(*r),
-                                _ => None,
-                            },
-                            _ => None,
-                        };
-                        let base_ok = base_var.is_some_and(
-                            |r| matches!(self.vars.tp(r), Type::Reference(bsd, _) if *bsd == sd),
-                        );
-                        if !base_ok {
-                            return None;
-                        }
-                        let has = |right: &str| {
-                            self.member_access
-                                .get(&(sd, field.clone()))
-                                .is_some_and(|l| l.iter().any(|t| t.ends_with(right)))
-                        };
-                        // @PLN86 F6 — a `+=` to an `#append`-linked field is an APPEND
-                        // (grow the collection); otherwise an `#update`-linked write is
-                        // an UPDATE (F5).  Neither → the coarse 2.4 reject.
-                        // `@FR-Cap-Write`: `r = append ⟹ m : collection` — a scalar `+=`
-                        // changes the value in place, an UPDATE, whatever link it carries
-                        // (`@FR-Cap-Write`: `m.sc += 1` is no append).
-                        let collection = {
-                            let a = self.data.attr(sd, &field);
-                            a != usize::MAX
-                                && matches!(
-                                    self.data.attr_type(sd, a).base(),
-                                    Type::Vector(..)
-                                        | Type::Hash(..)
-                                        | Type::Sorted(..)
-                                        | Type::Index(..)
-                                        | Type::Radix(..)
-                                        | Type::Trie(..)
-                                )
-                        };
-                        if op == "+=" && collection && has("#append") {
-                            Some((sd, field, read_count, true))
-                        } else if has("#update") {
-                            Some((sd, field, read_count, false))
-                        } else {
-                            None
-                        }
-                    });
-                    if let Some((sd, field, read_count, is_append)) = resolved {
-                        let ctx = self.context;
-                        // un-record the spurious F4 read this field's LHS logged — a
-                        // write is not a read (resolves the F4 read/update overlap).
-                        if read_count > 0
-                            && let Some(v) = self.sandbox_field_reads.get_mut(&ctx)
-                        {
-                            let n = v.len().saturating_sub(read_count);
-                            v.truncate(n);
-                        }
-                        let map = if is_append {
-                            &mut self.sandbox_field_appends
-                        } else {
-                            &mut self.sandbox_field_updates
-                        };
-                        map.entry(ctx).or_default().push((sd, field, pos));
-                    } else {
-                        self.sandbox_raw_writes.entry(self.context).or_insert(pos);
-                    }
-                }
+                self.judge_written_place(code, op);
                 // loft#1205 — `P? op= e` / `P? = e`.  A `?` discharges a READ: on an
                 // assignment place it says what to read when `P` is null, it does not make
                 // the discharge itself the destination.  The LHS parse lowered it to the
