@@ -1115,6 +1115,15 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**A local given a part of its own value in a loop leaves nothing behind.**  `cur = if len(cur.kids) > 0 {
+cur.kids[0]! } else { … }` left a record for each step after the first in a compiled program (loft#3451).
+
+**A local given a variant without fields in one arm takes the value of the other.**
+`cur = match cur { C { args: a } => id(a[0]!), _ => Z }` kept its old value, without a word (loft#3439).
+
+**A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
+where `may` can answer its argument, freed a record twice (loft#3376).
+
 **A local given an `if` or a `match` again owns the record of the arm that ran.**
 `ft = if i == 0 { may(mk(5)) } else { ex(mk(5), mk(6)).tp }`, where `may` can answer its argument, read a record
 that was released and freed another twice; beside a local, `if c { may(a) } else { b }`, one record a program was never

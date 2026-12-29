@@ -2586,13 +2586,19 @@ fn release_in_last(ops: vector<ir::Node>, ov: integer, free: integer, sentinel: 
   [for i in 0..len(ops) { if i == last { release_null_arms(ops[i]!, ov, free, sentinel) } else { ops[i]! } }]
 }
 
+// port: constructs
+// Is `bl` the construction of a record: a struct literal, or a variant without fields (`Z`)?
+fn constructs(bl: ir::Block) -> boolean {
+  bl.name == "Object" || (bl.name == "EnumUnitLit" && env_variable("LOFT_NO_UNIT_VARIANT_SINK") == null)
+}
+
 // The statement form of `Set(v, <value branch>)`:
 // every arm tail `t` becomes `Set(ov, t)`, or null where an arm tail is not one a plain bind can
 // take as it is.  A `??` chain's own block is sunk as a unit, bound whole, never through its
 // hoisted `__ncc_N` temp (loft#1612).
 pub fn sink_set_into_arms(b: ir::Bundle, v: integer, ov: integer, value: ir::Node, f: ir::Function, beside_any: boolean) -> ir::Node? {
   match scope_fn::unspan(value) {
-    NdBlock { block } => if block[0]!.name == "ncc" || block[0]!.name == "Object" { return null; },
+    NdBlock { block } => if block[0]!.name == "ncc" || constructs(block[0]!) { return null; },
     _ => {}
   }
   if !sinkable(b, value, v, ov, f) || (!beside_any && !owners_beside_locals_only(value)) {
@@ -2656,7 +2662,7 @@ fn sinkable(b: ir::Bundle, tail: ir::Node, v: integer, ov: integer, f: ir::Funct
       if bl.name == "join-arm-owner" {
         return owner_block_call(bl) != null;
       }
-      if bl.name == "Object" {
+      if constructs(bl) {
         return scope_backings::construction_work_ref(tail, f) >= 0;
       }
       if bl.name == "ncc" {
@@ -2740,7 +2746,7 @@ fn sink(b: ir::Bundle, n: ir::Node, v: integer, ov: integer) -> ir::Node {
           return scope_fn::v_set(ov, c!);
         }
       }
-      if bl.name == "Object" || bl.name == "ncc" {
+      if constructs(bl) || bl.name == "ncc" {
         return scope_fn::v_set(ov, n);
       }
       k = len(bl.operators);
