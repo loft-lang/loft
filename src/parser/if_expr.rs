@@ -652,7 +652,11 @@ impl Parser {
                     // only answers whether it converted and reports nothing, so leaving it to
                     // that read `(Tri {…}, 2)` at `(Circle, integer)`'s offsets in silence.  The
                     // sibling's type is kept for recovery.
-                    let joined = if let Some(j) = self.join_tuple_arms(orig, &false_type) {
+                    let joined = if let Some(j) =
+                        self.join_record_beside_open(orig, &mut false_code, &mut false_type)
+                    {
+                        j
+                    } else if let Some(j) = self.join_tuple_arms(orig, &false_type) {
                         j
                     } else {
                         if !self.first_pass
@@ -672,10 +676,12 @@ impl Parser {
                         }
                         false_type.clone()
                     };
-                    self.convert_arm_tail(&mut true_code, orig, &joined);
-                    let false_orig = false_type.clone();
-                    self.convert_arm_tail(&mut false_code, &false_orig, &joined);
-                    false_type = joined;
+                    let first = self.convert_arm_tail(&mut true_code, orig, &joined);
+                    if Self::record_tuple_def(&self.data, &joined).is_none() {
+                        let false_orig = false_type.clone();
+                        self.convert_arm_tail(&mut false_code, &false_orig, &joined);
+                    }
+                    false_type = joined.joined_deps(&self.arm_join_type(&true_code, &first));
                 } else if let Value::Block(bl) = &mut true_code
                     // The empty arm a capture list took the place of (`never`) holds nothing
                     // to give the sibling's type.

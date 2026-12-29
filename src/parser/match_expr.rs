@@ -540,8 +540,7 @@ impl Parser {
                 } else if let Some(joined) =
                     self.join_null_tuple_arm(&result_type, &mut arm_body, &mut arm_type)
                 {
-                    self.reconvert_null_tuple_arms(&mut arms, &joined);
-                    result_type = joined;
+                    result_type = self.reconvert_null_tuple_arms(&mut arms, joined);
                 } else if !self.first_pass
                     && arm_type != Type::Void
                     && arm_type != Type::Null
@@ -709,7 +708,7 @@ impl Parser {
                     // The wildcard arm named the member or widened the join; the earlier arms
                     // follow.
                     let joined = result_type.clone();
-                    self.reconvert_null_tuple_arms(&mut arms, &joined);
+                    result_type = self.reconvert_null_tuple_arms(&mut arms, joined);
                 }
                 has_wildcard = is_exhaustive;
                 arms.push(arm);
@@ -1362,8 +1361,7 @@ impl Parser {
             } else if let Some(joined) =
                 self.join_null_tuple_arm(&result_type, &mut arm_body, &mut arm_type)
             {
-                self.reconvert_null_tuple_arms(&mut arms, &joined);
-                result_type = joined;
+                result_type = self.reconvert_null_tuple_arms(&mut arms, joined);
             } else if !self.first_pass
                 && arm_type != Type::Void
                 && arm_type != Type::Null

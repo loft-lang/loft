@@ -1194,14 +1194,10 @@ impl Parser {
                 self.join_null_tuple_arm(&result_type, &mut arm_code, &mut arm_type)
             {
                 // loft#1682 — the scalar arms hold `(pattern, code, type, guard)`.
-                for prev in &mut arms {
-                    if self.arm_takes_join(&prev.2, &joined) {
-                        let prev_orig = prev.2.clone();
-                        self.convert_arm_tail(&mut prev.1, &prev_orig, &joined);
-                        prev.2 = joined.clone();
-                    }
-                }
                 result_type = joined;
+                for prev in &mut arms {
+                    result_type = self.reconvert_arm(&mut prev.1, &mut prev.2, &result_type);
+                }
             }
             // P209 — when the arm has both a guard and pattern bindings
             // (e.g. `x if x < 0 => …`), the guard must see the bound

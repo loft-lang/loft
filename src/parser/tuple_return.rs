@@ -130,8 +130,8 @@ impl Parser {
             return None;
         }
         let (elems, declared) = (
-            self.stored_tuple_elements(t),
-            self.stored_tuple_elements(result),
+            self.declared_tuple_elements(t),
+            self.declared_tuple_elements(result),
         );
         if elems.len() != declared.len()
             || !elems
