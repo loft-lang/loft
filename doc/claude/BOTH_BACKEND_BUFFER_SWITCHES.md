@@ -56,11 +56,6 @@ delivered through is flattened by the bind itself (`scan_set`), and one that del
 2638 cell's double free (`s2_join`, which answers its second argument on an early `return`) is
 re-created by `LOFT_NO_DELIVERED_EVERY_RETURN=1` instead, which reads that callee as delivering.
 
-**`LOFT_NO_SHADOW_CELL_OWNER=1`** (`@FR-L-CapOwn`, scope pass, BOTH backends) stops naming the
-closure record that takes a mutated parameter's cell (`__bx_<name>`, whose record attribute keeps
-the parameter's name): a run that builds no closure releases the cell nowhere
-(`closures/L-CapBox/2639-…`).
-
 **`LOFT_NO_VALUE_PARAM_DECLINE=1`** (`@FR-R-ValueRecord`, both value-record passes, BOTH backends)
 admits a function whose record answer names a parameter into the tuple rewrite again (a value
 struct in the IR pass, any plain record in `opt::value_records`, `o ?? s` included): its body's
