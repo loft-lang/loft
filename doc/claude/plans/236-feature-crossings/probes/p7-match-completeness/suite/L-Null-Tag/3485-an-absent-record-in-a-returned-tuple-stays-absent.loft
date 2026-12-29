@@ -9,11 +9,11 @@
 //   `return`, from a name, by a function value); two records in one tuple.
 // Axes it HOLDS: the member that converts is a whole number into a float.
 //
-// @falsified-at: 8653e6f52 — `test_absent` answers a record of defaults, and `from_a_name` stops with
-//   "a store was freed twice".
+// @falsified-at: 8653e6f52 — a record that is there answers with another's number (`{n:2}`), an absent
+//   one is not absent, and `from_a_name` stops with "a store was freed twice".
 //   CHANNEL: values, a double free; both backends.
 //   WITNESS: `fn g() -> (Leaf?, float) { may(0) }`.
-//   HOLDS: `test_present`, but for `from_a_name`.
+//   HOLDS: no test of this cell, as each reads the mark.
 //   ARMED: LOFT_LEAK_CHECK=1
 
 struct Leaf {
