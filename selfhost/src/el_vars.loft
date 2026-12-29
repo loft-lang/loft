@@ -1634,7 +1634,8 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       // A struct enum's handle (`is_dbref`'s `Enum(_, true)`), the tagged `__nullable<S>` a walk
       // of a `vector<S?>` binds among them: `for x in v { x = null; }`.
       TyEnum { is_ref } => is_ref,
-      _ => false
+      // A keyed collection: the local holds one of its own, which the write empties and marks absent.
+      _ => is_dbref(cur) && !(cur is TyVector) && !(cur is TyReference)
     };
     if widen {
       set_type(v, nr, ir::TyOptional { inner: cur });

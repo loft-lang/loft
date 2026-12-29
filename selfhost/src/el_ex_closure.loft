@@ -668,7 +668,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
       }
       answer = if ret != null { el_types::parse_type(e, ret!) } else { match hint { TyFunction { result } => result, _ => ir::TyVoid } };
-      if (env_variable("LOFT_ELAB_REFUSE_SHARED_VECTOR_LAMBDA") ?? "") == "" && answer != null && el_types::base(answer!) is TyVector {
+      if (env_variable("LOFT_ELAB_REFUSE_SHARED_VECTOR_LAMBDA") ?? "") == "" && answer != null && (el_types::base(answer!) is TyVector || keyed_kind(el_types::base(answer!))) {
         shares = false;
       }
       if shares && answer != null && !el_types::is_unknown(answer!) && !el_ex_generic::scalar_type(answer!) && !(el_types::base(answer!) is TyText) && !(el_types::base(answer!) is TyIterator) && !(el_types::base(answer!) is TyFunction) && !(answer! is TyVoid) && !record_type(e, answer!) && !el_convert::struct_enum(el_types::base(answer!)) {

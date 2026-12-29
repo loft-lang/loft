@@ -972,7 +972,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // (An element at an index nothing proves reads as `τ?`; a literal is still written into it
   // field by field, a record there or a fault.)
   // (So is an embedded struct field of such an element, `os[k].f = It { … }`.)
-  if !peeled_bang && op == "=" && match e.p.nodes[rhs] { SStructLit { base: sb } => sb == null, _ => false } && !el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && !grouped_vector_elem(e, vars, el_ir::unspan(p.code)) && struct_ref(e, el_types::base(p.tp)) >= 0 {
+  // (A template's field has its offset from the instance: its literal is built apart, as a value.)
+  if !peeled_bang && !is_tvfield && op == "=" && match e.p.nodes[rhs] { SStructLit { base: sb } => sb == null, _ => false } && !el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && !grouped_vector_elem(e, vars, el_ir::unspan(p.code)) && struct_ref(e, el_types::base(p.tp)) >= 0 {
     return literal_into_place(e, vars, el_ir::unspan(p.code), struct_ref(e, el_types::base(p.tp)), rhs);
   }
   // `assign_var_nr`'s text arm: `o.s += t` appends to a `_field_N` local and writes it back.
@@ -1252,6 +1253,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       p1wr = el::cl(e, "OpCopyRecord", [ir::NdNull, p1pl, ir::NdInt { n: 0 }]);
     }
     return ex(p1wr ?? ir::NdNull, ir::TyVoid);
+  }
+  // An element of a type variable takes what its bound's operator composed as `v[i] = x` does.
+  if op != "=" && el_ex_substitute::generic_holder(e, el_types::base(pt)) >= 0 && (calls(e, el_ir::unspan(p.code), "OpGetVector") || calls(e, el_ir::unspan(p.code), "OpVectorRef")) {
+    return record_place_write(e, vars, el_ir::unspan(p.code), el_types::base(pt), x);
   }
   // A compound step into an integer slot is written as the slot's type, its composed value
   // guarded by the slot's range (`guard_compound_range`) rather than refused as a narrowing: a
@@ -3824,7 +3829,8 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // link).
   amp_place = vars.amp_places.contains(v) && !(vt is TyRefVar);
   into_place = compound_writes_place(e, vars, v, el_types::base(lk));
-  if (struct_ref(e, el_types::base(lk)) >= 0 || el_convert::struct_enum(el_types::base(lk))) && (el_ex_operator::operator_member(e, el_ex_operator::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
+  // (A value of a type variable composes through its bound, `T: Addable`, as `v + x` does.)
+  if el_ex_substitute::generic_holder(e, el_types::base(lk)) >= 0 || (struct_ref(e, el_types::base(lk)) >= 0 || el_convert::struct_enum(el_types::base(lk))) && (el_ex_operator::operator_member(e, el_ex_operator::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
     el_vars::drop_use(vars, v);
     // (Not on the first pass beside a struct-literal operand, as at a record place.)
     if e.first_pass && e.p.nodes[rhs] is SStructLit {

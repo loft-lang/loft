@@ -766,6 +766,8 @@ fn has_declared_callable(e: el::El, cn: text) -> boolean {
 // tree that built nothing — so it hoists the default with every earlier parameter.
 pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean {
   match e.p.nodes[n] {
+    // (A lambda is a function of its own: what its body calls is read with it, on the second pass.)
+    SLambda => { return false; },
     SCall { f, args } => {
       if f != null {
         match e.p.nodes[f!] {

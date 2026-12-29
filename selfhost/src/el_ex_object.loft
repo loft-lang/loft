@@ -223,18 +223,14 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         }
       } else {
         tx = el_ex_assign::expression(e, vars, it);
-        if tx.tp is TyNull {
-          steps = [];
-        } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
-          if !e.first_pass {
-            steps = el_ex_slot::nullable_slot_write(e, vars, tsyn, tat, tx.code, fresh: true);
-          }
-        } else {
+        written = el_ex_slot::nullable_item_write(e, vars, tsyn, tat, tx);
+        if written == null {
           if !el_types::is_unknown(tx.tp) {
             el::refuse(e, "an item of a vector of nullable records that is no record of it: {type_kind(tx.tp)}");
           }
           return null;
         }
+        steps = written!;
       }
       if !e.first_pass {
         el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, tsyn, "Some"), dep: el_types::deps(el_vars::tp(vars, elm)) });

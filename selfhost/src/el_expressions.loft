@@ -501,6 +501,25 @@ fn tail_is_boxed_tuple_return(code: ir::Node) -> boolean {
   }
 }
 
+// A tail that is a call, its record copied into the buffer `rb`; a `S?` is read once into
+// `__ret_src_N` and copied where it is present, the sentinel handed up where it is not.
+fn copied_call_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT, tail_t: ir::TypeT) -> ir::Node? {
+  call = el_ir::unspan(body_tail(code));
+  built = el_materialize::materialize_whole_tail(e, vars, code, rb, result);
+  if built == null || !(tail_t is TyOptional) || e.first_pass {
+    return built;
+  }
+  bl = match built! { NdBlock { block } => block[0], _ => return built };
+  src = el_vars::create_unique(vars, "_ret_src", tail_t);
+  el_vars::set_defined(vars, src);
+  owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+  kt = match el_ir::unspan(bl.operators[-1]!) { NdBlock { block: mb } => if len(mb[0].operators) >= 2 { match el_ir::unspan(mb[0].operators[1]!) { NdCall { args: dba } => dba[1] ?? ir::NdInt { n: 0 }, _ => ir::NdInt { n: 0 } } } else { ir::NdInt { n: 0 } }, _ => ir::NdInt { n: 0 } };
+  copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: rb }, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: src }, ir::NdVar { n: rb }, kt]), ir::NdVar { n: rb }], owned, "materialized_view_return");
+  test = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: src }]), el::cl(e, "OpNullRefSentinel", []), copy);
+  bl.operators[-1] = el_ir::v_block([el_ir::v_set(src, call), test], owned, "return_source");
+  ir::NdBlock { block: [bl] }
+}
+
 #long "inherited"
 pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   vars.body = body;
@@ -1716,19 +1735,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           }
         }
         if local_view {
-          ctail0 = el_ir::unspan(body_tail(code));
-          built = el_materialize::materialize_whole_tail(e, vars, code, rb, result);
-          if built != null && tail_t0 is TyOptional && !e.first_pass {
-            cbl = match built! { NdBlock { block: cbb } => cbb[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
-            rs_v = el_vars::create_unique(vars, "_ret_src", tail_t0);
-            el_vars::set_defined(vars, rs_v);
-            owned_c = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-            kt_c = match el_ir::unspan(cbl.operators[-1]!) { NdBlock { block: mb } => if len(mb[0].operators) >= 2 { match el_ir::unspan(mb[0].operators[1]!) { NdCall { args: dba } => dba[1] ?? ir::NdInt { n: 0 }, _ => ir::NdInt { n: 0 } } } else { ir::NdInt { n: 0 } }, _ => ir::NdInt { n: 0 } };
-            vcopy_c = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: rb }, kt_c]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: rs_v }, ir::NdVar { n: rb }, kt_c]), ir::NdVar { n: rb }], owned_c, "materialized_view_return");
-            vtest_c = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: rs_v }]), el::cl(e, "OpNullRefSentinel", []), vcopy_c);
-            cbl.operators[-1] = el_ir::v_block([el_ir::v_set(rs_v, ctail0), vtest_c], owned_c, "return_source");
-            built = ir::NdBlock { block: [cbl] };
-          }
+          built = copied_call_tail(e, vars, code, rb, result, tail_t0);
           if_copied = built != null;
         }
       }
@@ -1799,6 +1806,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // one borrow names both, so each arm is copied where it is present.)
       if built == null && !was_null_tail && result is TyOptional && body_tail(code) is NdIf {
         built = el_materialize::materialize_if_tail(e, vars, code, rb, result, mixed: true);
+        if_copied = built != null;
+      }
+      // A `S?` a function's call answers at the tail, a view of a parameter among what it may be,
+      // where an earlier exit already copies into the buffer (`return l; … find(t.right, k)`):
+      // copied behind its null test too, so that every exit answers the buffer.
+      if built == null && !e.first_pass && result is TyOptional && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) > 0 && match el_ir::unspan(body_tail(code)) { NdCall { def_nr: scd } => !starts_with(el::def(e, scd).name, "Op") && el_ex_null::loft_defined(el::def(e, scd)), _ => false } {
+        built = copied_call_tail(e, vars, code, rb, result, vars.tail_tp[0] ?? ir::TyVoid);
         if_copied = built != null;
       }
       // (`RetPromotion::Bind` with `substitute`: where no arm took the buffer — an earlier exit

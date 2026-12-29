@@ -329,7 +329,7 @@ pub fn identity_compare(e: el::El, vars: el_vars::Vars, op_at: integer, op: text
 // `return`'s value is delivered as every return's is (loft#2551).
 pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   b = el_types::base(x.tp);
-  record = struct_ref(e, b) >= 0 && !starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<");
+  record = record_ref(e, b) >= 0 && !starts_with(el::def(e, record_ref(e, b)).name, "__tuple<");
   vec = b is TyVector || keyed_kind(b);
   // A text is tested by its own truth (`OpConvBoolFromText`), held as read.
   txt = b is TyText;
@@ -602,7 +602,8 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   kdef = match e.p.nodes[r] { SVecLit { items: kits } => if len(kits) > 0 && keyed_kind(el_types::base(x.tp)) { el_ex_vector::keyed_literal(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { null }, _ => null };
   d = if kdef != null { kdef! } else { match e.p.nodes[r] {
     SVecLit { items } => if len(items) > 0 && el_types::base(x.tp) is TyVector { el_ex_literal::vector_value(e, vars, r, borrows: [], elem: match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } }).x } else { el_ex_assign::expression(e, vars, r) },
-    _ => el_ex_assign::expression(e, vars, r)
+    // (…and so is a comprehension, a template string or a branch, against the subject's type.)
+    _ => if keyed_kind(el_types::base(x.tp)) || el_ex_format::interpolation_target(e, x.tp) >= 0 { el_ex_literal::read_against(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { el_ex_assign::expression(e, vars, r) }
   } };
   vars.enum_hint = prev_ceh;
   // (The first pass builds a literal default's value into a `_vec_N` whose code it leaves out;

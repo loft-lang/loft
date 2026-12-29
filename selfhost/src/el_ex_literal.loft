@@ -209,6 +209,40 @@ pub fn vector_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decla
   vector_build(e, vars, v, n, declared, at_close: at_close, typed: typed).x
 }
 
+// The value written at `n`, read against the type `want` its place declares: a literal builds that
+// collection (`h([1, 2])` with `h: fn(vector<u8>)`), and a comprehension, a template string and the
+// arms of an `if` or a `match` build what is expected (`vars.expect`).
+pub fn read_against(e: el::El, vars: el_vars::Vars, n: integer, want: ir::TypeT) -> Ex {
+  wb = el_types::base(want);
+  target = el_ex_format::interpolation_target(e, want) >= 0;
+  collection = wb is TyVector || keyed_kind(wb);
+  hinted = match e.p.nodes[n] {
+    SVecLit { items } => len(items) > 0 && collection,
+    SComprehension => collection,
+    SIf => collection || target,
+    SMatch => collection || target,
+    SString => target,
+    _ => false
+  };
+  if !hinted {
+    return el_ex_assign::expression(e, vars, n);
+  }
+  if e.p.nodes[n] is SVecLit {
+    match wb {
+      TyVector { inner } => if el_convert::plain_scalar(el_types::base(inner)) { return vector_value(e, vars, n, elem: inner).x; },
+      _ => {}
+    }
+  }
+  kept_node = vars.expect_node;
+  kept = ex(ir::NdNull, vars.expect);
+  vars.expect_node = n;
+  vars.expect = el_types::without_deps(want);
+  x = el_ex_assign::expression(e, vars, n);
+  vars.expect_node = kept_node;
+  vars.expect = kept.tp;
+  x
+}
+
 // A literal in value position (`parse_vector_inner` with no destination, `block`): built the
 // same way into a `_vec_N` of its own, the build a "Vector" block answering it.
 // `hinted`: false for a literal no context types (a `for`'s source), whose element temp keeps
@@ -1010,16 +1044,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         continue;
       }
       tx = el_ex_assign::expression(e, vars, it);
-      if tx.tp is TyNull {
-        xs += [ex(ir::NdInsert { items: [] }, elem_decl)];
-      } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
-        xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_slot::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, tx.code, fresh: true) } }, elem_decl)];
-      } else {
+      written = el_ex_slot::nullable_item_write(e, vars, tsyn, ir::NdVar { n: elm }, tx);
+      if written == null {
         if !el_types::is_unknown(tx.tp) {
           el::refuse(e, "an item of a vector of nullable records that is no record of it: {type_kind(tx.tp)}");
         }
         return refused_build();
       }
+      xs += [ex(ir::NdInsert { items: written! }, elem_decl)];
       rec_at += [-1];
       continue;
     }

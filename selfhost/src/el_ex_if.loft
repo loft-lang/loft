@@ -145,7 +145,7 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
     vars.expect = expected;
     return;
   }
-  if at >= 0 && match e.p.nodes[at] { SVecLit { items } => len(items) > 0 || keyed_kind(el_types::base(expected)) || vec_exp, SComprehension { at: _ } => vec_exp, _ => false } {
+  if at >= 0 && match e.p.nodes[at] { SVecLit { items } => len(items) > 0 || keyed_kind(el_types::base(expected)) || vec_exp, SComprehension { at: _ } => vec_exp || keyed_kind(el_types::base(expected)), _ => false } {
     vars.expect_node = at;
     vars.expect = expected;
     if vec_exp && match e.p.nodes[at] { SVecLit { items } => len(items) == 0, _ => false } {

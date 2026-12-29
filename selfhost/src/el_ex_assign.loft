@@ -3629,7 +3629,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (A keyed local is filed record by record from a vector of its own, `comprehension_filed`,
   // its old store released after the build reads it.)
   kcur0 = el_vars::tp(vars, v);
-  if e.p.nodes[rhs!] is SComprehension && keyed_kind(el_types::base(kcur0)) && !(el_types::base(kcur0) is TyVector) && !(kcur0 is TyOptional) && !vars.vars[v].argument {
+  if e.p.nodes[rhs!] is SComprehension && keyed_kind(el_types::base(kcur0)) && !(el_types::base(kcur0) is TyVector) && !vars.vars[v].argument {
     el_vars::drop_use(vars, v);
     return el_ex_loop::comprehension_filed(e, vars, rhs!, kcur0, [el_ir::v_set(v, ir::NdNull)], ir::NdVar { n: v });
   }

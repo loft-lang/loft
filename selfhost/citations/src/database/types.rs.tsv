@@ -25,4 +25,3 @@ registered	@PLN105	The layout closure the descriptor walks is the port's sidecar
 registered	loft#2237	The key-order suffix of the layout line is written by the port's sidecar pass.	selfhost/src/sidecars.loft
 registered	loft#2161	`top_field_containing` is ported beside its one reader, the view-disturbance rewrite.	lib/loft_opt/src/opt_vr_disturb.loft
 registered	@FR-R-KeyList	the port owes it: interpreter speed — the key content list derived once per type, not per keyed op; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	loft#1070	an internal stop for a template row that survived substitution, reached only on a front-end defect; the port needs no twin

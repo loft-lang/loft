@@ -1179,7 +1179,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     // `@FR-T-Chk-Var`: `f(Red)` with `f: fn(Light) -> integer`.)
     keep_ref_hint = vars.enum_hint;
     vars.enum_hint = el_types::enum_context(e, pts[len(given)] ?? ir::TyVoid);
-    x = el_ex_assign::expression(e, vars, ae!);
+    x = el_ex_literal::read_against(e, vars, ae!, pts[len(given)] ?? ir::TyVoid);
     vars.enum_hint = keep_ref_hint;
     vars.lambda_node = -1;
     if el_ex_literal::is_empty_literal(x.code) && (lpt is TyVector || el_ex_base::keyed_kind(lpt)) && !el_types::is_unknown(lpt) {
@@ -2853,7 +2853,8 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
     return -1;
   }
   tn = el_ex_substitute::type_def_nr(e, first);
-  #ends "at most two rounds: an enum value steps to its parent enum, and that, being no enum value, steps to -1"
+  // (A generic type's method is its template's: `g.at(5)` with `g: gridlib::Grid<integer>`.)
+  #ends "at most three rounds: an enum value steps to its parent enum, an instance to its template, and that steps to -1"
   while tn >= 0 {
     for a in el::def(e, tn).attributes {
       if a.name == name {
@@ -2861,7 +2862,8 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
         return if r >= 0 && r < len(e.b.data.definitions) && el_ex_substitute::receives(e, r, tn) { r } else { -1 };
       }
     }
-    tn = if el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent >= 0 { el::def(e, tn).parent } else { -1 };
+    td = el::def(e, tn);
+    tn = if td.def_type == el::DT_ENUM_VALUE && td.parent >= 0 { td.parent } else { td.instance_of };
   }
   -1
 }

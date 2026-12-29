@@ -815,9 +815,8 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
 
 // `parse_for` over a type's own `operator next` (@F32): the source held in `___iter_obj_N`, a
 // view of it; each step binds the loop's variable to `next(___iter_obj_N)` and leaves at the
-// element type's null, then runs the body.  A `next` taking hidden buffers (a heap item), a
-// destructured or filtered walk, and an element whose null is no plain integer's are refused by
-// name.
+// element type's null, passes over what the filter refuses, then runs the body.  A `next` with
+// more parameters than its cursor and a destructured walk are refused by name.
 pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: integer) -> Ex {
   held_v = match el_ir::unspan(x.code) { NdVar { n: hv } => hv, _ => -1 };
   // (`@FR-I-Cursor`: a `for` over a variable steps that variable, and a value-`const` cursor
@@ -840,8 +839,8 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
     step = ir::TyUnknown { n: 0 };
   }
   vis = if nd < 0 { 1 } else { len([for na in el::def(e, nd).attributes if !na.hidden && !starts_with(own::attr_label(na), "__") { 1 }]) };
-  if len(h.binds) > 1 || h.filter != null || vis != 1 {
-    el::refuse(e, "a `for` over a user `next` that destructures, filters or takes a buffer");
+  if len(h.binds) > 1 || vis != 1 {
+    el::refuse(e, "a `for` over a user `next` that destructures or takes a buffer");
     return ex(ir::NdNull, ir::TyVoid);
   }
   lv = loop_var(vars, h.src_id, h.id, step);
@@ -859,6 +858,7 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
   el_vars::push_loop(vars, lv);
   vars.active_values += [x.code];
   el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, el_ex_iter_attr::SNAPSHOT_LAST_ERR);
+  fc = el_ex_for::loop_filter(e, vars, h.filter);
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
@@ -881,9 +881,12 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
   steps: vector<ir::Node> = [
     el_ir::v_set(lv, cr!.code),
-    el_ir::v_if(absent, brk, ir::NdNull),
-    b.code
+    el_ir::v_if(absent, brk, ir::NdNull)
   ];
+  if fc != null {
+    steps += [fc!];
+  }
+  steps += [b.code];
   setup = if held_v >= 0 { ir::NdInsert { items: [] } } else { el_ir::v_set(io, x.code) };
   el_ex_null::counted(e, cnt, ex(el_ir::v_block([setup, el_ir::v_loop(steps, "For loop")], ir::TyVoid, "For block"), ir::TyVoid))
 }
@@ -988,11 +991,17 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
     record = true;
     marked = true;
   }
+  // (A `S?` of a struct on a size cycle, `vector<Tree?>`, is stored as its link word.)
+  link_word = el_ex_into::link_word_elem_def(e, elem) >= 0;
+  if link_word {
+    size = 4;
+    record = true;
+  }
   if (size < 0 && !marked) || (op == "" && !record) {
     return null;
   }
   i = ir::NdVar { n: idx };
-  get = if record && !e.first_pass && el_ex_substitute::linked_record(e, elem) { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: vec }, i]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: size }, i]) };
+  get = if link_word || record && !e.first_pass && el_ex_substitute::linked_record(e, elem) { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: vec }, i]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: size }, i]) };
   if !record {
     get = elem_read(e, elem, get);
   }
@@ -1002,7 +1011,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   // (A tagged `__nullable<S>` element is the slot itself: its tag is at the element's start.)
   // (A LINKED element is read through its id, `OpVectorRefNullable`: the record itself — a
   // struct-enum element a `reference<E>` field links among them, `@FR-H-LongRef`.)
-  if record && !marked && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !el_ex_substitute::linked_record(e, elem) {
+  if record && !marked && !link_word && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !el_ex_substitute::linked_record(e, elem) {
     get = el::cl(e, "OpGetField", [get, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
   }
   // A tuple element is read as its record.
@@ -1073,15 +1082,7 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
   }
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = match e.p.nodes[ye!] { SCall { at: yca } => yca, _ => -1 };
-  saved_expect_node = vars.expect_node;
-  saved_expect = ex(ir::NdNull, vars.expect);
-  if keyed_kind(el_types::base(step)) && e.p.nodes[ye!] is SVecLit {
-    vars.expect_node = ye!;
-    vars.expect = step;
-  }
-  x = el_ex_assign::expression(e, vars, ye!);
-  vars.expect_node = saved_expect_node;
-  vars.expect = saved_expect.tp;
+  x = el_ex_literal::read_against(e, vars, ye!, step);
   vars.boxed_tuple_at = outer_boxed;
   if step is TyVoid {
     el::refuse(e, "a `yield` outside a generator");
@@ -1616,9 +1617,9 @@ pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir
 // `comprehension_filed`.  Null where the position expects no dense keyed collection.
 pub fn comprehension_keyed_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
   result = if e.context >= 0 { el::def(e, e.context).returned[0] ?? ir::TyVoid } else { ir::TyVoid };
-  ct = if vars.expect_node == n && keyed_kind(el_types::base(vars.expect)) && !(vars.expect is TyOptional) {
+  ct = if vars.expect_node == n && keyed_kind(el_types::base(vars.expect)) {
     el_types::without_deps(el_types::base(vars.expect))
-  } else if keyed_kind(el_types::base(result)) && !(result is TyOptional) && el_ex_deliver::tail_syntax(e, vars.body) == n {
+  } else if keyed_kind(el_types::base(result)) && el_ex_deliver::tail_syntax(e, vars.body) == n {
     el_types::without_deps(el_types::base(result))
   } else {
     ir::TyVoid

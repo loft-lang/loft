@@ -113,6 +113,23 @@ pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_re
   named + [el_ir::v_set(src, bound), write]
 }
 
+// An item of a `vector<S?>` that is no literal, written into the fresh element `to`: a `null`
+// leaves the tag absent, an element of another such vector is copied tag and all, a record is
+// written through `nullable_slot_write`.  Null for a value that is no `S`.
+pub fn nullable_item_write(e: el::El, vars: el_vars::Vars, syn: integer, to: ir::Node, x: Ex) -> vector<ir::Node>? {
+  if x.tp is TyNull {
+    return [];
+  }
+  given = el_types::peel_link(x.tp);
+  if is_nullable_wrapper(e, given) && el_types::struct_enum_def(el_types::base(given)) == syn {
+    return if e.first_pass { [] } else { [el::cl(e, "OpCopyRecord", [x.code, to, ir::NdInt { n: el::def(e, syn).known_type + 16384 }])] };
+  }
+  if struct_ref(e, given) != el_ex_into::nullable_payload(e, syn) {
+    return null;
+  }
+  return if e.first_pass { [] } else { nullable_slot_write(e, vars, syn, to, x.code, fresh: true) };
+}
+
 // `arm_holders`: the variables that hold the records a `??`'s arms answer; false where an arm
 // ends in none.
 fn arm_holders(e: el::El, n: ir::Node, out: vector<integer>) -> boolean {

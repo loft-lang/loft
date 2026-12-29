@@ -516,22 +516,18 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         }
       } else {
         tx = el_ex_assign::expression(e, vars, it);
-        if tx.tp is TyNull {
-          steps = [];
-        } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
-          if !e.first_pass {
-            if el_ir::reads_var(tx.code, rec) {
-              el::refuse(e, "a field append whose item reads the field's record");
-              return ex(ir::NdNull, ir::TyVoid);
-            }
-            steps = el_ex_slot::nullable_slot_write(e, vars, tsyn, at, tx.code, fresh: true);
-          }
-        } else {
+        if !e.first_pass && struct_ref(e, el_types::peel_link(tx.tp)) == pay && el_ir::reads_var(tx.code, rec) {
+          el::refuse(e, "a field append whose item reads the field's record");
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        written = el_ex_slot::nullable_item_write(e, vars, tsyn, at, tx);
+        if written == null {
           if !el_types::is_unknown(tx.tp) {
             el::refuse(e, "an item of a vector of nullable records that is no record of it: {type_kind(tx.tp)}");
           }
           return ex(ir::NdNull, ir::TyVoid);
         }
+        steps = written!;
       }
       if !e.first_pass {
         el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, tsyn, "Some"), dep: [rec] });
@@ -1739,7 +1735,7 @@ fn holder_root_var(e: el::El, n: ir::Node) -> integer {
     return r;
   }
   match el_ir::unspan(n) {
-    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetDbRef" && len(args) == 2 { holder_root_var(e, peel_null_sentinel_if(e, args[0]!)) } else { -1 },
+    NdCall { def_nr, args } => if (el::def(e, def_nr).name == "OpGetDbRef" && len(args) == 2) || (el::def(e, def_nr).name == "OpGetField" && len(args) == 3) { holder_root_var(e, peel_null_sentinel_if(e, args[0]!)) } else { -1 },
     _ => -1
   }
 }

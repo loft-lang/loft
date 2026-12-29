@@ -740,6 +740,15 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
   if e.first_pass && x.tp is TyOptional && el_convert::plain_scalar(el_types::base(x.tp)) && el_convert::plain_scalar(to) {
     return ex(ir::NdNull, to);
   }
+  // A value cast to the type it has, or from a `τ?` to its `τ`, is that value: no scalar changes here.
+  if !el_convert::plain_scalar(el_types::base(x.tp)) || el_convert::plain_enum(el_types::base(x.tp)) {
+    xb = el_types::base(el_types::peel_link(x.tp));
+    if el_types::is_equal(e, xb, el_types::base(to)) {
+      ux = el_ex_format::un_ref(e, vars, x);
+      same = el_types::with_deps(el_types::base(to), el_types::deps(xb));
+      return ex(ux.code, if to is TyOptional { ir::TyOptional { inner: same } } else { same });
+    }
+  }
   // A variant's record is already a value of its enum: `B { x: 3 } as E` renames the type.
   if !(x.tp is TyOptional) && is_variant_of(e, x.tp, to) {
     return ex(x.code, to);
