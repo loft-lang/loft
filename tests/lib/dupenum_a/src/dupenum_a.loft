@@ -14,7 +14,7 @@
 // missing-variant warning muddies the run.
 pub enum Shape { Dot { d: integer }, Box { v: integer } }
 
-pub fn make_a(v: integer) -> Box { Box { v: v } }
+pub fn make_a(v: integer) -> Shape { Box { v: v } }
 
 pub fn area(self: Box, k: integer) -> integer { self.v + k + 100 }
 pub fn area(self: Dot, k: integer) -> integer { self.d + k + 150 }

@@ -403,7 +403,7 @@ impl Parser {
         // `@FR-Const-Foreign` — a binding of foreign data, or a view of one: the author wrote no
         // `const`, so this is asked before the view wording below.
         if self.foreign_bound.contains(&(self.context, nr)) {
-            let name = self.vars.name(nr).to_string();
+            let name = self.vars.written_name(nr).to_string();
             diagnostic!(
                 self.lexer,
                 Level::Error,

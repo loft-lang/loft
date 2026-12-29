@@ -1948,7 +1948,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         cvar = match el_ir::unspan(ops[0]!) { NdVar { n: cvn } => cvn, _ => -1 };
         cname = match el_ir::unspan(ops[1]!) { NdText { s: csn } => csn, _ => "" };
         if cvar >= 0 && cname != "" && el::def(e, crec).known_type != el_schema::NO_TYPE {
-          return el_ex_name::closure_capture_read(e, vars, crec, cvar, cname, bl.result[0] ?? ir::TyVoid).code;
+          return el_ex_name::closure_capture_read(e, vars, crec, cvar, el_ex_closure::capture_slot(e, ctx_d, crec, cname), bl.result[0] ?? ir::TyVoid).code;
         }
       }
       if bl.name == "tvslotfield" && len(ops) == 1 {

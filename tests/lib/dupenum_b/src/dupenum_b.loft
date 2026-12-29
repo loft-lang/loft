@@ -9,7 +9,7 @@
 // reads, so the expected value is unchanged by the extra field.
 pub enum Shape { Dot { d: integer }, Box { w: text, v: integer } }
 
-pub fn make_b(v: integer) -> Box { Box { w: "b", v: v } }
+pub fn make_b(v: integer) -> Shape { Box { w: "b", v: v } }
 
 pub fn area(self: Box, k: integer) -> integer { self.v + k + 200 }
 pub fn area(self: Dot, k: integer) -> integer { self.d + k + 250 }

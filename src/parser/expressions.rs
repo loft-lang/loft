@@ -6758,6 +6758,11 @@ use a separate collection or add after the loop"
             || (ended_bind == Some(var_nr)
                 && (crate::data::is_scalar(self.vars.tp(var_nr).base())
                     || self.vars.was_loop_var(var_nr)))
+            // Nor does a list go into an ended text or record (loft#3410).
+            || (op == "="
+                && ended_any == Some(var_nr)
+                && self.lexer.peek_token("[")
+                && !crate::parser::vectors::is_collection(self.vars.tp(var_nr).base()))
         {
             if matches!(code.unspan(), Value::Var(v) if *v == var_nr) {
                 *code = Value::Null;
@@ -7021,7 +7026,9 @@ use a separate collection or add after the loop"
             && var_nr != u16::MAX
             && ended_any == Some(var_nr)
             && !self.vars.was_loop_var(var_nr)
-            && self.vars.is_amp_link(var_nr) != self.amp_pending
+            && (self.vars.is_amp_link(var_nr) != self.amp_pending
+                // Nor is a second link the one a closure captured (loft#3017).
+                || self.amp_pending && self.captured_vars.contains(&(self.context, var_nr)))
             && matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
             && !crate::keys::env_set("LOFT_NO_LINK_SPLIT");
         let (new_binding, new_binding_type);
@@ -7060,6 +7067,10 @@ use a separate collection or add after the loop"
         } else {
             (to, f_type)
         };
+        if op == "=" && self.first_pass && var_nr != u16::MAX && ended_any == Some(var_nr) {
+            self.rebound_at
+                .insert((self.context, var_nr), self.assign_at);
+        }
         if op == "="
             && let Value::Var(v) = to
         {
@@ -9011,6 +9022,7 @@ use a separate collection or add after the loop"
             // loop by a name no `names` lookup ever asks for — measured: two loops worked
             // and the third re-typed the second's binding.  `#` cannot occur in a loft
             // identifier, so the prefix before `#b` is exactly what the program wrote.
+            self.rebound_at.remove(&(self.context, var_nr));
             let bound = self.vars.name(var_nr).to_string();
             let name = bound.split("#b").next().unwrap_or(&bound).to_string();
             var_nr = self.vars.body_local_binding(
@@ -11516,7 +11528,7 @@ use a separate collection or add after the loop"
             self.vars.set_value_const(v);
             self.foreign_bound.insert((self.context, v));
         } else if !self.vars.is_value_const(v) && !self.first_pass {
-            let name = self.vars.name(v).to_string();
+            let name = crate::variables::author_spelling(self.vars.name(v));
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -12113,7 +12125,9 @@ use a separate collection or add after the loop"
         let outer_halt = self.last_place_halt.take();
         let at = *self.lexer.peek_pos();
         let outer_discard = self.discard_slot.take();
+        let outer_at = std::mem::replace(&mut self.assign_at, (at.line, at.pos));
         let tp = self.parse_assign_inner(code);
+        self.assign_at = outer_at;
         let made = self.discard_slot.take();
         self.discard_slot = outer_discard;
         self.bind_moves_owned_join(code);
@@ -12207,6 +12221,7 @@ use a separate collection or add after the loop"
         self.last_place_discharge = false;
         self.last_place_halt = None;
         let vars_before_lhs = self.vars.next_var();
+        self.repoint_split_bind();
         let mut f_type = self.parse_operators(&Type::Unknown(0), code, &mut parent_tp, 0);
         // `@C183` — a whole write of a present head-node local writes its field, which can
         // hold absence, not the record in it; the proof it was present ends at the write.
@@ -13580,6 +13595,11 @@ use a separate collection or add after the loop"
                 if op == "=" {
                     self.refuse_binder_assign(&to, &stmt_start_pos, alias_mark);
                 }
+                // The variable of its own that pass 1 split this bind off to starts here too
+                // (`@FR-B-Scope`).
+                let binds_first = first_bind.is_some()
+                    || matches!(to.unspan(), Value::Var(v)
+                        if self.split_off_at(&stmt_start_pos, *v));
                 let forms_before = self.lexer.call_forms;
                 let result =
                     self.parse_assign_op(code, op, &f_type, &to, parent_tp, var_nr, f2_hoisted);
@@ -13603,7 +13623,7 @@ use a separate collection or add after the loop"
                 if op == "="
                     && let Value::Var(v) = to.unspan()
                 {
-                    self.bind_foreign_value(*v, code, first_bind.is_some());
+                    self.bind_foreign_value(*v, code, binds_first);
                 }
                 // loft#1205 — the discharged read runs before the compound, which was built
                 // for a place the seed has just made non-null.  Prepended FIRST so the F2

@@ -2535,7 +2535,7 @@ pub(super) fn captured_local(
     a: usize,
 ) -> u16 {
     let name = capture_name(data, function, record, a);
-    let named = |n: &str| function.var(crate::variables::VarName::written(n));
+    let named = |n: &str| function.var_by_own_name(n);
     if !crate::keys::capture_by_build() {
         return named(&name);
     }
@@ -2561,8 +2561,8 @@ pub(super) fn captured_local(
 }
 
 /// The slot of closure record `record` that captures local `c`, or the one beside it that
-/// `suffix` names (`__own`, `__clos`, the exit slot).  A slot is spelled as the program wrote the
-/// name, and a second bind of that name may have a local of its own (`q#1`).
+/// `suffix` names (`__own`, `__clos`, the exit slot).  A slot bears the captured variable's own
+/// name (`q#300091`); one spelled as the program wrote it is `c`'s where [`goes_by`] says so.
 pub(crate) fn local_slot(
     data: &Data,
     function: &Function,
@@ -2572,7 +2572,9 @@ pub(crate) fn local_slot(
 ) -> usize {
     let of = |name: &str| capture_slot(data, function, record, &format!("{name}{suffix}"));
     match of(function.name(c)) {
-        usize::MAX => of(function.written_name(c)),
+        usize::MAX if goes_by(function, c, function.written_name(c)) => {
+            of(function.written_name(c))
+        }
         a => a,
     }
 }
@@ -2589,10 +2591,13 @@ pub(super) fn took_a_namesake(function: &Function, builds: &CaptureBuilds, w: u1
     })
 }
 
-/// Is `name`, a capture's, the name of local `c`: its own, or the one the program wrote where a
-/// second bind of the name was given a local of its own (`q#1`)?
+/// Is `name`, a capture's, the name of local `c`: its own, or the one the program wrote where no
+/// other local has that name (`@FR-B-Scope`, loft#3017)?
 pub(super) fn goes_by(function: &Function, c: u16, name: &str) -> bool {
-    function.name(c) == name || function.written_name(c) == name
+    function.name(c) == name
+        || function.written_name(c) == name
+            && !(0..function.next_var())
+                .any(|v| v != c && !function.is_argument(v) && function.name(v) == name)
 }
 
 /// [`captured_local`] for a caller that knows the record's type alone.
