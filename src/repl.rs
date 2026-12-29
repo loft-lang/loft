@@ -2854,7 +2854,7 @@ impl ReplSession {
     /// Whether the session defines a function `name` (user or stdlib).
     #[must_use]
     pub fn defines_function(&self, name: &str) -> bool {
-        self.parser.data.def_nr(&format!("n_{name}")) < self.parser.data.definitions()
+        self.parser.data.entry_nr(name) < self.parser.data.definitions()
     }
 
     /// The breakpoint + tracepoint specs set this session, rendered for display.
@@ -3759,7 +3759,7 @@ impl ReplSession {
                 BpLocation::Function(loc) => {
                     if let Some((name, line)) = loc.split_once(':') {
                         line.trim().parse::<u32>().ok().and_then(|l| {
-                            let d = self.parser.data.def_nr(&format!("n_{}", name.trim()));
+                            let d = self.parser.data.entry_nr(name.trim());
                             state.set_breakpoint_fn_line(d, l, &self.parser.data)
                         })
                     } else {
