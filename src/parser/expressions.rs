@@ -15751,13 +15751,9 @@ use a separate collection or add after the loop"
             *code = Value::Insert(Vec::new());
             return true;
         }
-        // A nullable place may be given an absent value (`@FR-B-Ref-Write`): the replace carries
-        // the absence into the slot, where an append to the cleared place leaves an empty vector.
-        let fill = if Self::nullable_place(f_type) || Self::nullable_place(self.vars.tp(var_nr)) {
-            "OpReplaceVector"
-        } else {
-            "OpAppendVector"
-        };
+        let fill = Self::vector_fill_op(
+            Self::nullable_place(f_type) || Self::nullable_place(self.vars.tp(var_nr)),
+        );
         let clear = self.cl("OpClearVector", &[Value::Var(var_nr)]);
         // The clear runs BEFORE the copy, so a right-hand side that reads `v` must be
         // materialised into its own store first.  Only a dep-free (owned) variable is
@@ -15791,6 +15787,17 @@ use a separate collection or add after the loop"
         ));
         *code = Value::Insert(ls);
         true
+    }
+
+    /// The operator that fills a vector place just cleared.  A nullable place may be given an
+    /// absent value (`@FR-B-Ref-Write`): the replace carries the absence into the slot, where an
+    /// append to the cleared place leaves an empty vector.
+    fn vector_fill_op(nullable: bool) -> &'static str {
+        if nullable {
+            "OpReplaceVector"
+        } else {
+            "OpAppendVector"
+        }
     }
 
     /// Is the place `tp` names nullable — a `τ?`, or a `&` link to one?
