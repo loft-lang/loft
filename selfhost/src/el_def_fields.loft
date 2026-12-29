@@ -1266,14 +1266,11 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
   at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, SComprehension { at: ya } => ya, _ => leftmost_token(e, init) };
   // (The default is no statement of a block in Rust, so it carries no line marker: the
   // synthetic statement stands at token 0, which gives none.)
-  // (A block is the body as it stands.)
-  body = init;
-  if !(e.p.nodes[init] is SBlock) {
-    e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
-    stmt = len(e.p.nodes) - 1;
-    e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
-    body = len(e.p.nodes) - 1;
-  }
+  // (A block stands inside that body, its names in a scope of their own.)
+  e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
+  stmt = len(e.p.nodes) - 1;
+  e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
+  body = len(e.p.nodes) - 1;
   ctx = e.context;
   // `@FR-G-Gen` — over a type variable of the header it stands in, it is a generic function.
   tvs = e.type_vars;

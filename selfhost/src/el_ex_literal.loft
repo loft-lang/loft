@@ -329,6 +329,12 @@ pub fn variant_literal(e: el::El, n: integer) -> boolean {
   d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE
 }
 
+// The definition `name` stands for, read through an alias (`type Round = Dot`), or -1.
+fn behind_name(e: el::El, name: text) -> integer {
+  d = el::def_nr(e, name);
+  if d < 0 { d } else { el_types::behind_alias(e, d) }
+}
+
 // The definition a variant literal's name resolves to, or -1 for an update.  An enum-qualified
 // spelling (`Ch::Beta`) is rewritten to the plain one first (`unqualify_literal`), as the lexer
 // resolves it for Rust — so every reader of the node after this sees `Beta`.
@@ -336,7 +342,7 @@ pub fn variant_literal(e: el::El, n: integer) -> boolean {
 fn literal_variant(e: el::El, n: integer) -> integer {
   el_ex_place::unqualify_literal(e, n);
   match e.p.nodes[n] {
-    SStructLit { name, member, via, base } => if base != null || ends_with(via, ".") { -1 } else if member == "" { el::def_nr(e, name) } else if el_ex_place::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place::qualified_enum(e, name, member), member) } else { el::qualified_def(e, name, member) },
+    SStructLit { name, member, via, base } => if base != null || ends_with(via, ".") { -1 } else if member == "" { behind_name(e, name) } else if el_ex_place::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place::qualified_enum(e, name, member), member) } else { el::qualified_def(e, name, member) },
     _ => -1
   }
 }
