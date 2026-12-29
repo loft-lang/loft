@@ -11,6 +11,8 @@
 // @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0
 // CHANNEL: the asserted values; the control's second item also counts the first.
 // ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: `3123-an-append-whose-items-call-a-function-value-reads-the-old-list` passes on that
+//   build too.
 
 struct R { n: integer }
 struct L { rs: vector<R> }
