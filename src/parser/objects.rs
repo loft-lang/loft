@@ -8092,7 +8092,10 @@ impl Parser {
                     sinks.hoists.push(v_set(own, view));
                 }
             }
-            if let Some(bulk) = self.handle_field(
+            // `@FR-L-CapOwn` — a literal written into a place the program reads (`s.h = H { f: … }`)
+            // replaces the closures that place held, as `s.h.f = …` does.
+            let displaces = std::mem::replace(&mut self.fn_field_displaces, sinks.projection_place);
+            let bulk = self.handle_field(
                 td_nr,
                 code,
                 list,
@@ -8100,7 +8103,9 @@ impl Parser {
                 &mut value,
                 &exp_tp,
                 Some(&value_at),
-            ) {
+            );
+            self.fn_field_displaces = displaces;
+            if let Some(bulk) = bulk {
                 sinks.group_fills.push(bulk);
             }
         }
@@ -11054,6 +11059,19 @@ impl Parser {
         listed || !self.field_store_mismatch("=", u16::MAX, field, value)
     }
 
+    /// Does `built` build a closure, and does each capture a list or a scalar?  A captured record is
+    /// released by its block unless its closure is seen to stay in a struct, and a copy that first
+    /// releases what it replaces hides that struct (`capture_adoption::field_host_builds`).
+    fn captures_only_lists(&self, built: &Value) -> bool {
+        let set_dbref = self.data.def_nr("OpSetDbRef");
+        built.any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "fn_ref_field_set"))
+            && !built.any_node(&mut |n| {
+                matches!(n, Value::Call(d, args) if *d == set_dbref
+                    && matches!(args.get(2).map(Value::unspan), Some(Value::Var(x))
+                        if !Self::is_collection_type(self.vars.tp(*x).base())))
+            })
+    }
+
     // Eight with `self`, and the list is two groups that are already named: the FIELD being
     // handled (`td_nr` / `field` / `value` / `exp_tp`) and where its output goes (`code` /
     // `list` / `sinks`, of which `sinks` is itself the bundle for the literal-level
@@ -11432,7 +11450,20 @@ impl Parser {
                     self.field_store_refusal(exp_tp, &td, Some(&named));
                 }
             }
-            list.push(self.set_field_no_check(td_nr, nr, 0, code.clone(), value.clone()));
+            let mut write = self.set_field_no_check(td_nr, nr, 0, code.clone(), value.clone());
+            // A struct built apart and copied over a member releases the closures of the one it
+            // replaces.
+            if self.fn_field_displaces
+                && crate::keys::field_write_release()
+                && self.captures_only_lists(value)
+                && let copy = self.data.def_nr("OpCopyRecord")
+                && let Value::Call(d, args) = write.unspan_mut()
+                && *d == copy
+                && let [_, place, _] = args.as_mut_slice()
+            {
+                *place = self.release_displaced_closures(place, exp_tp);
+            }
+            list.push(write);
         }
         None
     }
