@@ -754,7 +754,7 @@ fn binding_rows(e: el::El, g: integer, hs: vector<integer>, bounds: vector<ir::T
 
 // `retarget_parametric_type_rows`, the template's variable table: the row of each variable built
 // over a type variable is asked, the template's own first and then the instance's, in variable
-// order.  Asking makes a `vector<…>` row, and a function value's slot.
+// order.  Asking makes a `vector<…>` row.
 fn variable_rows(e: el::El, vars: vector<ir::Variable>, hs: vector<integer>, bounds: vector<ir::TypeT>) {
   for v in vars {
     t = el_types::base(v.type_def[0] ?? ir::TyVoid);
@@ -771,11 +771,10 @@ fn variable_rows(e: el::El, vars: vector<ir::Variable>, hs: vector<integer>, bou
   }
 }
 
-// `Parser::get_type` for the two kinds whose row it makes where it is asked.  A vector of tuples
-// takes its row with the tuple's record.
+// `Parser::get_type` for the kind whose row it makes where it is asked.  A vector of tuples takes
+// its row with the tuple's record.
 fn asked_row(e: el::El, t: ir::TypeT) {
   match t {
-    TyFunction { args: _ } => { _ = el_schema::function_row(e, t); },
     TyVector { inner } => if !(el_types::base(inner) is TyTuple) {
       c = el_schema::content_type(e, el_types::without_deps(inner));
       if c >= 0 && c != el::NO_TYPE {
@@ -805,6 +804,14 @@ fn tuples_laid_out(e: el::El, t: ir::TypeT) -> boolean {
 // in its own store (`Parser::promote_monomorph_record_return`).
 fn result_was_open(e: el::El, t: integer) -> boolean {
   match el_types::base(el::def(e, t).returned[0] ?? ir::TyVoid) { TyReference { n } => el_types::is_open_instance(e, n), _ => false }
+}
+
+// Is `t` the record of a tuple that still names a type variable, itself or behind a link?
+fn open_tuple_record(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(el_types::peel_link(el_types::base(t))) {
+    TyReference { n } => el_types::is_open_instance(e, n) && el::def(e, n).instance_of < 0,
+    _ => false
+  }
 }
 
 pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::TypeT, closing: boolean = true, all_hs: vector<integer> = [], all_bounds: vector<ir::TypeT> = [], origin: integer = -1) -> boolean {
@@ -887,7 +894,10 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   for v in tv.variables {
     orig_deps = el_types::deps(v.type_def[0] ?? ir::TyVoid);
     // (`T := vector<T>`, a template handing its list on, is put in once.)
-    t = el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, v.type_def[0] ?? ir::TyVoid, [h], [bound]));
+    // (A tuple's record over more than one variable, `(T, U)`, is its final record at once, as the
+    // wrapper below is: a half-bound one is no type of the program and has no row.)
+    whole = len(left_hs) > 1 && open_tuple_record(e, v.type_def[0] ?? ir::TyVoid);
+    t = el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, v.type_def[0] ?? ir::TyVoid, if whole { left_hs } else { [h] }, if whole { left_bounds } else { [bound] }));
     if len(orig_deps) > 0 && len(el_types::deps(t)) == 0 && (el_types::base(t) is TyReference || el_types::base(t) is TyVector || match el_types::base(t) { TyEnum { is_ref } => is_ref, _ => false }) {
       t = el_types::with_deps(t, orig_deps);
     }
@@ -909,12 +919,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     gsd = match gst { TyReference { n: gn } => gn, _ => -1 };
     gcd = match el_types::base(el_types::peel_link(el_types::base(t))) { TyReference { n: gc } => gc, _ => -1 };
     if gsd >= 0 && gcd >= 0 && gsd != gcd && el_types::type_mentions(e, gst, h) {
-      // (A tuple over more than one variable, `(T, U)`, goes to its final record at once, as the
-      // wrapper does: a record of a half-bound one would be laid out, and named by the body.)
-      if len(left_hs) > 1 && el_types::is_open_instance(e, gcd) {
-        gcd = match el_types::base(el_ex_generic::substitute_many(e, gst, left_hs, left_bounds)) { TyReference { n: gcf } => gcf, _ => gcd };
-      }
-      if el::def(e, gcd).known_type == el_schema::NO_TYPE && !(len(left_hs) > 1 && el_types::is_open_instance(e, gcd)) {
+      if el::def(e, gcd).known_type == el_schema::NO_TYPE {
         el_schema::lay_out_late(e, gcd);
       }
       gsk = el::def(e, gsd).known_type;
