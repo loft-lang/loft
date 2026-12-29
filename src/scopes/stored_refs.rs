@@ -2511,26 +2511,6 @@ impl Walk<'_> {
                 line,
             );
             if self.out.refusals.len() > before {
-                eprintln!(
-                    "DBGRH in {} callee {} attrs {:?} pair {:?} holder {} path {:?}",
-                    self.data.def(self.d_nr).name(),
-                    self.data.def(callee).name(),
-                    self.data
-                        .def(callee)
-                        .attributes()
-                        .iter()
-                        .map(|a| a.name.clone())
-                        .collect::<Vec<_>>(),
-                    (
-                        link.holder,
-                        link.home,
-                        link.root,
-                        link.carried,
-                        link.field.clone()
-                    ),
-                    self.function.name(h),
-                    matches!(lasts, Life::Caller(_))
-                );
                 return;
             }
         }
