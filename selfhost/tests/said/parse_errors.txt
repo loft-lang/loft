@@ -1,0 +1,3394 @@
+=== a_bad_numeric_suffix_names_the_suffix_set
+fn test() { x = 1.5s; }
+--- check 3
+Error: `s` is not a numeric suffix; write `f` for a `single` literal (`1.5f`) or `d` for a `float` (`1.5d`) — a bare decimal literal is a `float`, and a `single` in a `#width 32` file at a_bad_numeric_suffix_names_the_suffix_set.loft:1:21
+=== a_bare_lowercase_arm_name_names_the_binding_spelling
+enum N { Leaf { v: integer }, Ret { inner: N } }
+fn f(n: N) -> integer { match n { Leaf { v } => v, other => f(other) } }
+--- check 3
+Error: 'other' is not a variant of N — to bind the matched value, write `other: _` at a_bare_lowercase_arm_name_names_the_binding_spelling.loft:2:60|25
+=== a_block_after_a_qualified_struct_variant_is_still_a_block
+enum Sh1733b { Dot { r: integer }, Sq { w: integer } }
+fn probe() -> integer {
+  x = Sh1733b.Dot;
+  t = 0;
+  if x == Sh1733b.Dot { r: integer = 5; t += r; }
+  if x == Sh1733b.Dot { t += 10; }
+  t
+}
+
+pub fn test() {
+    test_value = {probe()};
+    assert(
+        test_value == 15,
+        "Test failed {test_value} != 15"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_block_bodied_match_arm_needs_no_comma
+enum Arm { A { v: integer }, B { w: integer }, C }
+fn f(e: Arm) -> integer {
+  r = 0;
+  match e {
+    A { v } => { r = v; }
+    B { w } => { r = w; }
+    _ => { }
+  }
+  r
+}
+fn g(x: integer) -> integer {
+  r = 0;
+  match x {
+    1 => { r = 10; }
+    3 => { r = 30; }
+    _ => { }
+  }
+  r
+}
+fn nested(e: Arm) -> integer {
+  r = 0;
+  match e {
+    A { v } => { r = match v { 3 => 7, _ => 0 }; }
+    _ => { }
+  }
+  r
+}
+
+pub fn test() {
+    test_value = {f(A { v: 3 }) * 1000 + g(3) * 10 + nested(A { v: 3 })};
+    assert(
+        test_value == 3307,
+        "Test failed {test_value} != 3307"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_bounded_generic_does_not_lend_its_bound_to_an_unbounded_sibling
+fn good<T: Printable>(v: T) -> text { "{v}" }
+fn bad<T>(v: T) -> text { "{v}" }
+fn test() {}
+--- check 3
+Error: generic type T cannot be formatted — `"{…}"` needs a bound that renders it; write `<T: Printable>` (every built-in satisfies it, and a user type does by defining `operator to_text(self: T) -> text`) at a_bounded_generic_does_not_lend_its_bound_to_an_unbounded_sibling.loft:2:32|28
+=== a_builtin_methods_callback_over_a_const_collection_is_const
+struct Pt { x: integer, y: integer }
+fn f(v: const vector<Pt>) -> integer { len(v.filter(|p| { p.x = 3; true })) }
+fn test() { assert(f([Pt { x: 1, y: 2 }]) == 1, ""); }
+--- check 3
+Error: Cannot modify const parameter 'p'; remove 'const' or use a local copy at a_builtin_methods_callback_over_a_const_collection_is_const.loft:2:67|59
+=== a_call_on_a_binding_that_failed_reports_nothing_more
+fn test() { x: vector<integer> = undefined_x; assert(len(x) == 0, ""); }
+--- check 3
+Error: Unknown variable 'undefined_x' at a_call_on_a_binding_that_failed_reports_nothing_more.loft:1:34
+=== a_call_through_the_enum_missing_a_variant_is_refused
+enum Shape {
+    Circle { r: float },
+    Rect { w: float, h: float }
+}
+fn area(self: Circle) -> float { self.r * self.r }
+fn test() { s: Shape = Circle { r: 1.0 }; _ = s.area(); _ = area(s); }
+--- check 3
+Error: call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused.loft:6:56|48
+Error: call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused.loft:6:69|61
+=== a_capture_combined_with_a_condition_names_the_nesting
+enum Shape { Circle { radius: integer }, Square { side: integer } }
+fn test() {
+  s = Circle { radius: 5 };
+  if s is Circle { radius } and radius > 3 {
+    println("big {radius}");
+  }
+}
+--- check 3
+Error: a field capture cannot be combined with a condition — `is Circle { radius }` binds its fields for the body that follows it, and nowhere else.  Nest the test, `if s is Circle { radius } { if … { … } }`, or use a `match` guard, `match s { Circle { radius } if … => …, _ => … }` at a_capture_combined_with_a_condition_names_the_nesting.loft:4:32
+=== a_capture_in_a_later_listed_patterns_sub_pattern_is_nullable
+enum Sub { Sp { x: integer }, Sq }
+enum Rec { Ra { i: Sub, k: integer }, Rb { i: Sub, k: integer } }
+fn f(r: Rec) -> integer { match r { Ra { k }, Rb { i: Sp { x }, k } => k * 10 + (x ?? 0), _ => 0 } }
+
+pub fn test() {
+    test_value = {f(Ra { i: Sq, k: 1 }) * 100 + f(Rb { i: Sp { x: 7 }, k: 2 })};
+    assert(
+        test_value == 1027,
+        "Test failed {test_value} != 1027"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_closure_cannot_replace_a_captured_heap_parameter
+fn f(p: vector<integer>) { g = fn() { p = [7, 7]; }; g(); }
+fn run() -> integer { 1 }
+--- check 3
+Error: Cannot replace the whole value of the captured parameter 'p' from a closure — the closure shares the caller's storage, so the replacement would reach the caller, where a rebind of a parameter is local to this function. Change it in place if the caller should see it (`p.clear()`, `p += [...]`, `p[i] = ...`), or build a local and use that. at a_closure_cannot_replace_a_captured_heap_parameter.loft:1:27|32
+=== a_closure_cannot_replace_a_captured_heap_parameter.2
+fn mk() -> vector<integer> { v: vector<integer> = []; v += [7]; v }
+fn f(p: vector<integer>) { g = fn() { p = mk(); }; g(); }
+fn run() -> integer { 1 }
+--- check 3
+Error: Cannot replace the whole value of the captured parameter 'p' from a closure — the closure shares the caller's storage, so the replacement would reach the caller, where a rebind of a parameter is local to this function. Change it in place if the caller should see it (`p.clear()`, `p += [...]`, `p[i] = ...`), or build a local and use that. at a_closure_cannot_replace_a_captured_heap_parameter.2.loft:2:27|32
+=== a_closure_cannot_replace_a_captured_heap_parameter.3
+fn f(p: vector<integer>) { o: vector<integer> = []; o += [7]; g = fn() { p = o; }; g(); }
+fn run() -> integer { 1 }
+--- check 3
+Error: Cannot replace the whole value of the captured parameter 'p' from a closure — the closure shares the caller's storage, so the replacement would reach the caller, where a rebind of a parameter is local to this function. Change it in place if the caller should see it (`p.clear()`, `p += [...]`, `p[i] = ...`), or build a local and use that. at a_closure_cannot_replace_a_captured_heap_parameter.3.loft:1:27|67
+=== a_closure_cannot_replace_a_captured_heap_parameter.4
+struct R { k: integer, v: integer }
+fn mkh() -> hash<R[k]> { h: hash<R[k]> = []; h += [R { k: 9, v: 9 }]; h }
+fn f(p: hash<R[k]>) { g = fn() { p = mkh(); }; g(); }
+fn run() -> integer { 1 }
+--- check 3
+Error: Cannot replace the whole value of the captured parameter 'p' from a closure — the closure shares the caller's storage, so the replacement would reach the caller, where a rebind of a parameter is local to this function. Change it in place if the caller should see it (`p.clear()`, `p += [...]`, `p[i] = ...`), or build a local and use that. at a_closure_cannot_replace_a_captured_heap_parameter.4.loft:3:22|27
+=== a_closure_cannot_replace_a_captured_heap_parameter.5
+struct S { n: integer }
+fn f(p: S) { g = fn() { p = S { n: 9 }; }; g(); }
+fn run() -> integer { 1 }
+--- check 3
+Error: Cannot replace the whole value of the captured parameter 'p' from a closure — the closure shares the caller's storage, so the replacement would reach the caller, where a rebind of a parameter is local to this function. Change it in place if the caller should see it (`p.clear()`, `p += [...]`, `p[i] = ...`), or build a local and use that. at a_closure_cannot_replace_a_captured_heap_parameter.5.loft:2:13|18
+=== a_coalesce_after_a_void_call_names_it
+fn f(n: integer) { assert(n > 0, "n"); }
+fn test() { x = f(1) ?? 3; assert(x == 3, "x"); }
+--- check 3
+Error: `??` needs a value on its left, and the expression before it answers nothing at a_coalesce_after_a_void_call_names_it.loft:2:22
+=== a_coalesce_default_of_a_wider_type_is_refused
+fn g(n: integer) -> integer? { if n > 0 { n } else { null } }
+fn test() {
+  big = 1000 + len("");
+  x: u8 = g(0) ?? big;
+  println("{x}");
+}
+--- check 3
+Error: the `??` default (integer) does not fit u8 — it is stored when the value is absent or does not fit, so give a default within u8's range at a_coalesce_default_of_a_wider_type_is_refused.loft:4:23
+=== a_coalesce_default_that_does_not_fit_is_refused
+fn g(n: integer) -> integer? { if n > 0 { n } else { null } }
+fn test() {
+  x: u8 = g(0) ?? 300;
+  println("{x}");
+}
+--- check 3
+Error: the `??` default (300) does not fit u8 — it is stored when the value is absent or does not fit, so give a default within u8's range at a_coalesce_default_that_does_not_fit_is_refused.loft:3:23
+=== a_compound_operator_no_overload_takes_is_refused
+struct V { x: integer }
+operator minus(self: V, o: integer) -> V { V { x: self.x - o } }
+fn test() { a = V { x: 5 }; a -= "t"; assert(a.x == 5, "u"); }
+--- check 3
+Error: No matching operator '-=' on 'V' and 'text'; declare `operator minus(self: V, other: text) -> …` at a_compound_operator_no_overload_takes_is_refused.loft:3:37|29
+=== a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_through_a_join
+fn g(n: integer) -> integer? { if n > 0 { n } else { null } }
+fn test() {
+  c = len("ab") > 1;
+  k = len("a");
+  a: u8? = if c { 255 } else { 3 };
+  b: u8? = if !c { 1 } else if k == 2 { 2 } else { -1 };
+  d: u8? = if c { if k == 1 { 400 } else { 5 } } else { 6 };
+  e: u8? = match k { 1 => 300, _ => 2 };
+  f: u8? = match k { 1 => { k += 1; 256 }, _ => 2 };
+  h: u8? = g(0) ?? 300;
+  i: u8? = g(0) ?? g(-1) ?? 999;
+  j: i8? = g(0) ?? (if c { 7 } else { -128 });
+  assert("{a}{b}{d}{e}{f}{h}{i}{j}" == "", "");
+}
+--- check 3
+Error: 255 does not fit `u8?` — a nullable u8 holds 0..=254 (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `u8`, which holds its whole range at a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_through_a_join.loft:5:36|12
+Error: -1 does not fit `u8?` — a nullable u8 holds 0..=254 (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `u8`, which holds its whole range at a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_through_a_join.loft:6:57|12
+Error: 400 does not fit `u8?` — a nullable u8 holds 0..=254 (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `u8`, which holds its whole range at a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_through_a_join.loft:7:61|12
+Error: 300 does not fit `u8?` — a nullable u8 holds 0..=254 (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `u8`, which holds its whole range at a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_through_a_join.loft:8:41|12
+Error: 256 does not fit `u8?` — a nullable u8 holds 0..=254 (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `u8`, which holds its whole range at a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_through_a_join.loft:9:53|12
+Error: 300 does not fit `u8?` — a nullable u8 holds 0..=254 (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `u8`, which holds its whole range at a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_through_a_join.loft:10:24|12
+Error: 999 does not fit `u8?` — a nullable u8 holds 0..=254 (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `u8`, which holds its whole range at a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_through_a_join.loft:11:33|12
+Error: -128 does not fit `i8?` — a nullable i8 holds -127..=127 (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `i8`, which holds its whole range at a_constant_a_nullable_narrow_slot_cannot_hold_is_refused_through_a_join.loft:12:47|12
+=== a_current_token_diagnostic_still_names_the_current_token
+fn test() {
+  struct Inner { a: integer }
+}
+--- check 3
+Error: 'struct' definitions must be at file scope, not inside a function or block at a_current_token_diagnostic_still_names_the_current_token.loft:2:3
+=== a_cursor_methods_callback_that_writes_its_parameter_is_refused
+struct R { n: integer }
+fn bump(r: R) -> integer { r.n += 1; r.n }
+fn test() { rows = [R { n: 1 }]; t = 0; for x in (rows as iterator<R>).map(bump) { t += x; } assert(t == 2, ""); }
+--- check 3
+Error: map: `bump` writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_cursor_methods_callback_that_writes_its_parameter_is_refused.loft:3:76|71
+=== a_deviation_marker_changes_no_answer
+#recursive "n falls"
+fn d(n: integer) -> integer { if n <= 0 { 0 } else { d(n - 1) + 1 } }
+fn test() {
+  n = 0;
+  s = 1;
+  #ends "n reaches 3"
+  while n < 3 { n += s; }
+  assert(d(n) == 3, "d");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_dispatch_whose_definitions_return_different_types_is_refused
+enum En {
+    Fi { n: integer },
+    Cr { n: integer }
+}
+fn val(f: Fi) -> integer { f.n }
+fn val(e: En) -> text { "e{e.n}" }
+fn test() { e: En = Fi { n: 1 }; _ = val(e); }
+--- check 3
+Error: `val(En)` is decided by the runtime variant, but its definitions return different types — val(Fi) -> integer and val(En) -> text; give them one return type, or call with a value held at the variant at a_dispatch_whose_definitions_return_different_types_is_refused.loft:7:45|38
+=== a_divided_by_member_is_met_by_an_operator_method_only
+interface Divisible { operator divided_by(self: Self, divisor: integer) -> integer }
+         struct Score { value: integer }
+         fn divided_by(self: Score, divisor: integer) -> integer { self.value / divisor ?? 0 }
+         fn halve<T: Divisible>(v: T, n: integer) -> integer { v / n ?? 0 }
+         fn test() { assert(halve(Score { value: 42 }, 6) == 7, "h"); }
+--- check 3
+Error: 'Score' does not satisfy interface 'Divisible': `divided_by` is a plain `fn`, and the interface asks for `operator divided_by` at a_divided_by_member_is_met_by_an_operator_method_only.loft:5:59|29
+=== a_droppable_write_is_never_a_dead_assignment
+struct D { n: integer }
+operator drop(self: D) { print("d{self.n} "); }
+fn make(n: integer) -> D { D { n: n } }
+fn test() {
+  x = make(7);
+  x = make(8);
+  { p = make(1); }
+  { p = make(2); }
+  y = 1;
+  y = 2;
+  assert(y == 2 && x.n == 8);
+}
+
+fn main() { test(); }
+--- run 0
+d7 d1 d2 d8 
+Warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read at a_droppable_write_is_never_a_dead_assignment.loft:9:9
+=== a_field_default_that_does_not_fit_is_refused
+struct S { f: u8 = 256, k: integer }
+fn test() {
+  s = S { k: 1 };
+  println("{s.f}");
+}
+--- check 3
+Error: cannot implicitly narrow integer to u8 (may lose data) — give it a fallback with `?? <value>`, or make the destination `u8?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 255`) at a_field_default_that_does_not_fit_is_refused.loft:1:24|20
+=== a_filter_lambda_that_writes_its_parameter_is_refused
+struct R { n: integer }
+fn zero(r: R) { r.n = 0; }
+fn test() { rows = [R { n: 1 }]; b = rows.filter(|r| { zero(r); true }); assert(len(b) == 1, ""); }
+--- check 3
+Error: filter: the callback writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_filter_lambda_that_writes_its_parameter_is_refused.loft:3:50|42
+=== a_for_over_a_chain_has_no_index
+fn test() { v = [1, 2, 3]; t = 0; for x in map(v, |x| { x + 1 }) { t += x#index; } assert(t == 3, ""); }
+--- check 3
+Error: 'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at a_for_over_a_chain_has_no_index.loft:1:81|73
+=== a_four_byte_range_with_both_signs_past_the_signed_maximum_is_refused
+type Mid32 = integer limit(-5, 3000000000) size(4);
+fn test() { x: Mid32 = 5; print("{x}"); }
+--- check 3
+Error: `size(4)` stores a range inside -2147483647..2147483647 or one from 0 to 4294967295, and `limit(-5, 3000000000)` is neither — drop the `size(…)`, which stores it in 8 bytes, or narrow the limit at a_four_byte_range_with_both_signs_past_the_signed_maximum_is_refused.loft:1:51|44
+=== a_four_byte_range_with_both_signs_past_the_signed_maximum_is_refused.2
+type Top32 = integer limit(0, 4294967295) size(4);
+type Neg32 = integer limit(-5, 2147483647) size(4);
+fn test() { a: Top32 = 4294967295; b: Neg32 = -5; assert(a == 4294967295 && b == -5, "{a} {b}"); }
+
+fn main() { test(); }
+--- run 0
+=== a_generator_methods_lambda_that_writes_its_parameter_is_refused
+struct R { n: integer }
+fn rows() -> iterator<R> { yield R { n: 1 }; }
+fn test() { t = 0; for x in rows().filter(|r| { r.n = 0; true }) { t += x.n; } assert(t == 0, ""); }
+--- check 3
+Error: filter: the callback writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_generator_methods_lambda_that_writes_its_parameter_is_refused.loft:3:43|35
+=== a_generator_tail_value_names_the_tail
+fn gsrc(n: integer) -> iterator<integer> { yield n; }
+fn gtail() -> iterator<integer> {
+  gsrc(1)
+}
+fn test() { #ends "gtail() runs out" for v in gtail() { assert(v == 1, ""); } }
+--- check 3
+Error: a generator's body produces values only through `yield`, so this tail value is discarded — `for v in <generator>() { yield v; }` forwards another generator's values, and a bare statement ends the body at a_generator_tail_value_names_the_tail.loft:3:9|3
+=== a_generic_amp_param_refuses_a_literal_argument
+fn set_gen<T>(a: &T, b: T) { a = b; }
+
+pub fn test() {
+    set_gen(1, 2);
+}
+--- check 3
+Error: Cannot pass a literal or expression to a '&' parameter — assign to a variable first at a_generic_amp_param_refuses_a_literal_argument.loft:4:19|5
+=== a_generic_literal_reports_where_its_twin_does
+struct Box<T> { v: T, w: integer }
+fn test() {
+  b = Box { v: 1,
+            w: "x" };
+  assert(b.v == 1, "");
+}
+--- check 3
+Error: Cannot assign text to field Box<integer>.w of type integer at a_generic_literal_reports_where_its_twin_does.loft:4:21|13
+=== a_generic_refuses_field_access
+struct P { f: integer }
+fn probe<T>(a: T) -> integer { a.f }
+fn test() { }
+--- check 3
+Error: generic type T: field access requires a concrete type at a_generic_refuses_field_access.loft:2:37|32
+=== a_guarded_multi_pattern_arm_covers_nothing
+enum Tg { A { v: integer }, B { v: integer } }
+fn test() { t = A { v: 5 }; r = match t { A { v }, B { v } if v > 2 => v }; assert(r == 5, "r"); }
+--- check 3
+Error: match on Tg is not exhaustive — missing: A, B; add the missing variants or a '_ =>' wildcard at a_guarded_multi_pattern_arm_covers_nothing.loft:2:40|33
+=== a_keyed_destination_literal_and_a_nested_vector_still_build
+struct Ent { k: integer, v: integer }
+fn test() -> integer { h: hash<Ent[k]> = [Ent { k: 1, v: 7 }, Ent { k: 2, v: 8 }]; vv = [[1, 2], [3, 4]]; return len(h) + len(vv); }
+
+fn main() { _ = test(); }
+--- run 0
+=== a_limit_narrowing_cure_is_a_spelling_that_parses
+struct S { v: integer limit(0, 1000000) }
+fn test() {
+  n = 5000;
+  s = S { v: n };
+  println("{s.v}");
+}
+--- check 3
+Error: cannot implicitly narrow integer to integer limit(0, 1000000) (may lose data) — give it a fallback with `?? <value>`, or make the destination `integer limit(0, 1000000)?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 524287`) at a_limit_narrowing_cure_is_a_spelling_that_parses.loft:4:17|14
+=== a_local_hiding_a_function_is_named_where_the_function_was_expected
+fn double(x: integer) -> integer { x * 2 }
+fn apply(f: fn(integer) -> integer, v: integer) -> integer { f(v) }
+fn test() -> integer { double = 7; apply(double, 21) }
+--- check 3
+Error: expected fn(integer) -> integer, got integer on argument 1 of call to apply; `double` here is the local bound on line 3, which hides the function `double` — pass the function as `|x| { double(x) }` at a_local_hiding_a_function_is_named_where_the_function_was_expected.loft:3:42|36
+=== a_local_hiding_a_function_is_named_where_the_function_was_expected.2
+fn show(f: fn(integer) -> text) -> text { f(66) }
+fn test() -> text { chr = 65; show(chr) }
+--- check 3
+Error: expected fn(integer) -> text, got integer on argument 1 of call to show; `chr` here is the local bound on line 2, which hides the function `chr` — pass the function as `|x| { chr(x) }`, or name it `std::chr` at a_local_hiding_a_function_is_named_where_the_function_was_expected.2.loft:2:36|31
+=== a_local_hiding_a_function_is_named_where_the_function_was_expected.3
+fn double(x: integer) -> integer { x * 2 }
+fn test() { double = 7; v = [1, 2]; w = map(v, double); }
+--- check 3
+Error: map: second argument is not a function: `double` here is the local bound on line 2, which hides the function `double` — pass the function as `|x| { double(x) }` at a_local_hiding_a_function_is_named_where_the_function_was_expected.3.loft:2:56|41
+Warning[never-read]: Variable w is never read at a_local_hiding_a_function_is_named_where_the_function_was_expected.3.loft:2:40
+=== a_local_hiding_a_function_is_named_where_the_function_was_expected.4
+fn add(a: integer, b: integer) -> integer { a + b }
+fn test() { add = 1; v = [1, 2]; t = par_fold(v, 0, add, 2); }
+--- check 3
+Error: par_fold: third argument is not a function: `add` here is the local bound on line 2, which hides the function `add` — rename the local at a_local_hiding_a_function_is_named_where_the_function_was_expected.4.loft:2:61|38
+Warning[never-read]: Variable t is never read at a_local_hiding_a_function_is_named_where_the_function_was_expected.4.loft:2:37
+=== a_local_hiding_a_function_is_named_where_the_function_was_expected.5
+type Op = fn(integer) -> integer;
+fn double(x: integer) -> integer { x * 2 }
+fn apply(f: Op?, v: integer) -> integer { v }
+fn test() -> integer { double = 7; apply(double, 21) }
+--- check 3
+Warning[never-read]: Parameter f is never read at a_local_hiding_a_function_is_named_where_the_function_was_expected.5.loft:3:42
+Error: expected fn(integer) -> integer?, got integer on argument 1 of call to apply; `double` here is the local bound on line 4, which hides the function `double` — pass the function as `|x| { double(x) }` at a_local_hiding_a_function_is_named_where_the_function_was_expected.5.loft:4:42|36
+=== a_local_hiding_a_function_is_named_where_the_function_was_expected.6
+fn apply(f: fn(integer) -> integer, v: integer) -> integer { f(v) }
+fn test() -> integer { nothing = 7; apply(nothing, 21) }
+--- check 3
+Error: expected fn(integer) -> integer, got integer on argument 1 of call to apply at a_local_hiding_a_function_is_named_where_the_function_was_expected.6.loft:2:43|37
+=== a_map_callback_over_a_cursor_that_writes_its_parameter_is_refused
+struct R { n: integer }
+fn test() { rows = [R { n: 1 }]; t = 0; for x in map(rows as iterator<R>, |r| { r.n += 1; r.n }) { t += x; } assert(t == 2, ""); }
+--- check 3
+Error: map: the callback writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_map_callback_over_a_cursor_that_writes_its_parameter_is_refused.loft:2:75|50
+=== a_map_callback_that_writes_its_parameter_is_refused
+struct R { n: integer }
+fn test() { rows = [R { n: 1 }]; b = map(rows, bump); assert(len(b) == 1, ""); }
+fn bump(r: R) -> R { r.n = 99; r }
+--- check 3
+Error: map: `bump` writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_map_callback_that_writes_its_parameter_is_refused.loft:2:48|38
+=== a_match_statement_ending_in_a_value_below_needs_its_semicolon
+enum N2312 { A, B, C }
+fn f(n: N2312) -> integer {
+  d = 0;
+  for _ in 0..1 {
+    match n { A => { d = 1; } _ => h(n), }
+    d += 100;
+  }
+  d + 10
+}
+fn h(n: N2312) -> integer { 5 }
+--- check 3
+Error: Expect token ; at a_match_statement_ending_in_a_value_below_needs_its_semicolon.loft:5:43
+=== a_match_statement_ending_in_a_void_call_below_needs_no_semicolon
+enum N2312 { A, B, C }
+fn f(n: N2312) -> integer {
+  d = 0;
+  for _ in 0..1 {
+    match n { A => { d = 1; } _ => g(n), }
+    d += 100;
+  }
+  d + 10
+}
+fn g(n: N2312) { println("g {n}"); }
+
+pub fn test() {
+    test_value = {f(N2312.A) * 1000 + f(N2312.C)};
+    assert(
+        test_value == 111110,
+        "Test failed {test_value} != 111110"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+g C
+=== a_match_statement_on_an_undefined_type_reports_the_type
+fn get() -> Nowhere { 0 }
+fn radius() -> integer {
+  match get() { Disc { r } => { return r; }, _ => {} }
+  0
+}
+fn test() {}
+--- check 3
+Error: Undefined type Nowhere at a_match_statement_on_an_undefined_type_reports_the_type.loft:1:22
+=== a_method_call_over_an_uncovered_pair_is_refused_once_like_the_call
+enum Sh {
+    Ci { r: integer },
+    Rd { w: integer }
+}
+fn hits(self: Ci, b: Ci) -> integer { self.r + b.r }
+fn hits(self: Ci, b: Rd) -> integer { self.r + b.w }
+fn hits(self: Rd, b: Ci) -> integer { self.w + b.r }
+fn test() { a: Sh = Ci { r: 1 }; b: Sh = Rd { w: 2 }; a.hits(b); hits(a, b); }
+--- check 3
+Error: `hits(Sh, Sh)` has no definition for the pair (Rd, Rd) — declared: hits(Ci, Ci), hits(Ci, Rd), hits(Rd, Ci); add one, or a definition at the enum at a_method_call_over_an_uncovered_pair_is_refused_once_like_the_call.loft:8:65|55
+Error: `hits(Sh, Sh)` has no definition for the pair (Rd, Rd) — declared: hits(Ci, Ci), hits(Ci, Rd), hits(Rd, Ci); add one, or a definition at the enum at a_method_call_over_an_uncovered_pair_is_refused_once_like_the_call.loft:8:77|66
+=== a_method_one_variant_has_says_nothing_until_called_through_the_enum
+enum Shape {
+    Circle { r: float },
+    Rect { w: float, h: float }
+}
+fn area(self: Circle) -> float { self.r * self.r }
+fn test() { c = Circle { r: 2.0 }; _ = c.area(); }
+
+fn main() { test(); }
+--- run 0
+=== a_narrowing_cast_refusal_spells_cures_that_parse
+fn test() {
+  x = 200 + len("");
+  b: u8 = x as u8;
+  println("{b}");
+}
+--- check 3
+Error: narrowing cast from integer to u8 may not fit at runtime; use `u8?` for a checked cast (value or null), give it a fallback with `as u8 ?? <value>`, or mask it first, `(<value> & 255) as u8` at a_narrowing_cast_refusal_spells_cures_that_parse.loft:3:19|13
+=== a_narrowing_names_its_own_line_in_every_position
+struct NBox { f: i32 }
+fn takes(v: i32) -> integer { 1 }
+fn ret_tail(n: integer) -> i32 {
+  n
+}
+fn test() {
+  n = 5000000000;
+  a: i32 = n;
+  b = takes(n);
+  c = NBox { f: n };
+  d = ret_tail(n);
+  assert(a == 0 && b == 0 && c.f == 0 && d == 0, "");
+}
+--- check 3
+Warning[never-read]: Parameter v is never read at a_narrowing_names_its_own_line_in_every_position.loft:2:30
+Error: cannot implicitly narrow integer to i32 (may lose data) — give it a fallback with `?? <value>`, or make the destination `i32?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 2147483647`) at a_narrowing_names_its_own_line_in_every_position.loft:4:3
+Error: cannot implicitly narrow integer to i32 (may lose data) — give it a fallback with `?? <value>`, or make the destination `i32?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 2147483647`) at a_narrowing_names_its_own_line_in_every_position.loft:8:14|12
+Error: cannot implicitly narrow integer to i32 (may lose data) — give it a fallback with `?? <value>`, or make the destination `i32?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 2147483647`) at a_narrowing_names_its_own_line_in_every_position.loft:9:16|7
+Error: cannot implicitly narrow integer to i32 (may lose data) — give it a fallback with `?? <value>`, or make the destination `i32?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 2147483647`) at a_narrowing_names_its_own_line_in_every_position.loft:10:20|17
+=== a_narrowing_refusal_offers_no_range_check
+fn test() {
+  x = 200 + len("");
+  if x >= 0 and x <= 255 { b: u8 = x; println("{b}"); }
+}
+--- check 3
+Error: cannot implicitly narrow integer to u8 (may lose data) — give it a fallback with `?? <value>`, or make the destination `u8?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 255`) at a_narrowing_refusal_offers_no_range_check.loft:3:38|36
+=== a_nested_enum_match_null_arm_does_not_widen_an_outer_match
+enum Col { Red, Green }
+fn nested_scalar(k: integer, c: Col) -> integer {
+  v = match k {
+    0 => {
+      m = match c { Red => [1], Green => null };
+      m ?? [9]
+    }
+    _ => [2, 3]
+  };
+  sum = 0;
+  for x in v { sum += x; }
+  sum
+}
+fn nested_tuple(t: (integer, integer), c: Col) -> integer {
+  v = match t {
+    (0, _) => {
+      m = match c { Red => [10], Green => null };
+      m ?? [20]
+    }
+    _ => [30]
+  };
+  sum = 0;
+  for x in v { sum += x; }
+  sum
+}
+fn test() {
+  assert(nested_scalar(0, Col.Green) == 9 && nested_tuple((0, 1), Col.Green) == 20, "");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_non_loop_variable_in_break_says_so
+fn test() { k = 0; for j in 1..=3 { if j == 2 { k#break } } }
+--- check 3
+Error: `k` is not a loop variable — `k#break` names the loop to break by the variable that loop binds, and no enclosing loop binds `k`; write a plain `break` for the innermost loop, or `j#break` at a_non_loop_variable_in_break_says_so.loft:1:58|49
+=== a_non_loop_variable_in_continue_says_so
+fn test() { k = 0; #ends "k < 3 stops holding" while k < 3 { k#continue } }
+--- check 3
+Error: `k` is not a loop variable — `k#continue` names the loop to continue by the variable that loop binds, and no enclosing loop binds `k`; write a plain `continue` at a_non_loop_variable_in_continue_says_so.loft:1:74|62
+=== a_non_numeric_element_refusal_names_no_precision_loss.3
+fn test() { v: vector<integer> = [1.5]; }
+--- check 3
+Error: cannot store float elements in a vector<integer> (would lose precision); cast each element explicitly with 'as integer' at a_non_numeric_element_refusal_names_no_precision_loss.3.loft:1:39|38
+=== a_null_guard_narrows_a_nullable_struct_enum
+enum Sh { Ci { r: integer }, Do { n: integer } }
+fn size(s: Sh) -> integer { match s { Ci { r } => r, Do { n } => n } }
+fn pick(n: integer) -> Sh? { if n > 0 { Ci { r: n } } else { null } }
+fn test() {
+  a = pick(2);
+  x = if a != null { size(a) } else { -1 };
+  y = if a == null { -1 } else { size(a) };
+  assert(x + y == 4, "narrowed");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_nullable_keyed_collection_is_refused_in_the_source_spelling
+struct Ent { k: integer, v: integer }
+fn test() { h: hash<Ent[k]>? = []; for e in h { } }
+--- check 3
+Error: cannot iterate over hash<Ent[k]>? because it is NULLABLE — a `hash<Ent[k]>` is iterable, but there is no implicit unwrap.  Discharge it first: add `?` (the type's default, an empty collection) or `?? []`; either spelling gives an absent collection zero iterations at a_nullable_keyed_collection_is_refused_in_the_source_spelling.loft:2:48|36
+=== a_nullable_reference_self_field_is_not_a_cycle
+struct RefNode { val: integer, next: reference<RefNode>? }
+fn test() {
+    a = RefNode { val: 1, next: null };
+    b = RefNode { val: 2, next: a };
+    assert(b.next.val == 1 && a.next == null, "nullable reference<Self> is a linked list");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_nullable_self_vector_element_is_not_a_cycle
+struct Tree { val: integer, kids: vector<Tree?> }
+fn test() {
+    t = Tree { val: 1, kids: [] };
+    assert(len(t.kids) == 0, "nullable self vector element");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous
+enum En {
+    Fi { n: integer },
+    Cr { n: integer }
+}
+fn kd(self: Fi?) -> integer { 1 }
+fn kd(self: En) -> integer { self.n }
+fn test() { f: En = Fi { n: 1 }; f.kd(); }
+--- check 3
+Error: `kd(En)` is ambiguous at (Fi) — that variant is taken by kd(Fi?) and kd(En) and nothing ranks them; give the call the arguments that pick one, or drop one definition at a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous.loft:7:41|34
+=== a_par_method_on_a_captured_value_names_the_scalar_route
+struct Cp { k: integer }
+fn scale(self: Cp, e: integer) -> integer { self.k * e }
+fn test() { c = Cp { k: 3 }; v = [1, 2]; s = 0; for a in v par(b=c.scale(a), 2) { s += b; } assert(s == 9, "s"); }
+--- check 3
+Error: a parallel worker is a function, not a method of a captured value (`c.scale(…)`) — read what `scale` needs from `c` into scalars first, and pass them after the element to a function: `f(a, k)` at a_par_method_on_a_captured_value_names_the_scalar_route.loft:3:77|67
+Warning[never-read]: Variable c is never read at a_par_method_on_a_captured_value_names_the_scalar_route.loft:3:16
+=== a_plain_compare_does_not_make_less_than_work
+struct P { v: integer }
+fn compare(self: P, other: P) -> Ordering { self.v <=> other.v }
+fn test() { a = P { v: 1 }; b = P { v: 2 }; assert(a < b, "lt"); }
+--- check 3
+Error: `P` has a method `compare`, but `<` reaches only one written with `operator`: declare it `operator compare(self: P, other: P) -> Ordering` at a_plain_compare_does_not_make_less_than_work.loft:3:58|52
+=== a_plain_next_does_not_drive_for
+struct C { n: integer }
+fn next(self: C) -> integer? { if self.n > 0 { null } else { 1 } }
+fn test() { for x in C { n: 0 } { assert(x > 0, "x"); } }
+--- check 3
+Error: `C` has a method `next`, but `for` reaches only one written with `operator`: declare it `operator next(self: C) -> …` at a_plain_next_does_not_drive_for.loft:3:34|13
+=== a_plain_plus_does_not_make_plus_work
+value struct Du { ms: integer }
+fn plus(self: Du, o: Du) -> Du { Du { ms: self.ms + o.ms } }
+fn test() { a = Du { ms: 1 }; b = a + a; assert(b.ms == 2, "p"); }
+--- check 3
+Error: `Du` has a method `plus`, but `+` reaches only one written with `operator`: declare it `operator plus(self: Du, other: Du) -> Du` at a_plain_plus_does_not_make_plus_work.loft:3:41|35
+=== a_plain_to_integer_does_not_drive_as
+value struct D { ms: integer }
+fn to_integer(self: D) -> integer { self.ms }
+fn test() { d = D { ms: 1 }; i = d as integer; assert(i == 1, "i"); }
+--- check 3
+Error: `D` has a method `to_integer`, but `as integer` reaches only one written with `operator`: declare it `operator to_integer(self: D) -> integer` at a_plain_to_integer_does_not_drive_as.loft:3:47|36
+=== a_plain_to_text_does_not_drive_formatting
+struct M { c: integer }
+fn to_text(self: M) -> text { "m{self.c}" }
+fn test() { m = M { c: 1 }; assert("{m}" == "m1", "m"); }
+--- check 3
+Error: `M` has a method `to_text`, but `"{…}"` reaches only one written with `operator`: declare it `operator to_text(self: M) -> text` at a_plain_to_text_does_not_drive_formatting.loft:3:41|37
+=== a_prefix_operator_refusal_names_the_token_written
+fn neg<T: Subtractable>(x: T) -> T { -x }
+fn bn<T: Subtractable>(x: T) -> T { ~x }
+--- check 3
+Error: generic type T: operator '-' needs the bound `Numeric`; add it to the bounds of T at a_prefix_operator_refusal_names_the_token_written.loft:1:41|38
+Error: generic type T: operator '~' requires a concrete type at a_prefix_operator_refusal_names_the_token_written.loft:2:40|37
+=== a_qualified_struct_variant_given_fields_names_the_constructor
+enum Sh1733 { Dot { r: integer }, Sq { w: integer } }
+fn test() { x = Sh1733.Dot { r: 1 }; assert(x is Dot, "dot"); }
+--- check 3
+Error: `Sh1733.Dot` is the variant with every field at its default, and does not take fields — build it with `Sh1733::Dot { … }` or `Dot { … }` at a_qualified_struct_variant_given_fields_names_the_constructor.loft:2:29
+=== a_qualified_struct_variant_with_a_shared_name_names_its_own_constructor
+enum Pv2097a { NoneA, Item { v: text } }
+enum Pv2097b { NoneB, Item { v: integer } }
+fn test() { b = Pv2097b.Item { v: 77 }; assert(b is Item, "item"); }
+--- check 3
+Error: `Pv2097b.Item` is the variant with every field at its default, and does not take fields — build it with `Pv2097b::Item { … }` or `Item { … }` at a_qualified_struct_variant_with_a_shared_name_names_its_own_constructor.loft:3:31
+=== a_range_that_excludes_zero_is_offered_no_mask
+struct S { v: integer limit(10, 20) }
+fn test() {
+  n = 15 + len("");
+  s = S { v: n };
+  println("{s.v}");
+}
+--- check 3
+Error: cannot implicitly narrow integer to integer limit(10, 20) (may lose data) — give it a fallback with `?? <value>`, or make the destination `integer limit(10, 20)?` so a value that does not fit reads null at a_range_that_excludes_zero_is_offered_no_mask.loft:4:17|14
+=== a_reference_self_enum_variant_payload_is_not_a_cycle
+enum CycE { Leaf, Branch { n: reference<CycE> } }
+fn test() { }
+
+fn main() { test(); }
+--- run 0
+=== a_reference_self_tuple_member_is_refused_not_a_cycle
+struct Node { val: integer, p: (integer, reference<Node>) }
+fn test() { }
+--- check 3
+Error: a tuple cannot hold a `reference<…>` member — a tuple member holds a value; name the pair as a struct with a reference field instead: `struct Link { k: integer, r: reference<T>? }` at a_reference_self_tuple_member_is_refused_not_a_cycle.loft:1:51|42
+=== a_reference_to_a_keyed_collection_is_named_as_written
+struct Row { id: integer, tag: text }
+fn one(c: &hash<Row[id]>) { v: vector<Row> = []; c = v; }
+--- check 3
+Error: Variable 'c' cannot change type from &hash<Row[id]> to vector<Row>; use a new variable name or cast with 'as' at a_reference_to_a_keyed_collection_is_named_as_written.loft:2:56
+=== a_refused_cast_names_the_whole_target_type
+fn test() { x = 1; v = x as vector<text>; _ = v; }
+--- check 3
+Error: Unknown cast from integer to vector<text> at a_refused_cast_names_the_whole_target_type.loft:1:42|26
+=== a_refused_limit_does_not_silence_the_next_declaration
+type Narrow1621a = integer limit(10, 3) size(1);
+type Narrow1621b = i32 size(1);
+fn test() { print("x"); }
+--- check 3
+Error: `size(1)` holds 256 values and a plain `integer` has more — say which values this type holds with `limit(lo, hi)`, or drop the `size(…)` at a_refused_limit_does_not_silence_the_next_declaration.loft:2:31|24
+=== a_second_method_gets_its_own_missing_variant_refusal
+enum Sh {
+    Ci { r: integer },
+    Sq { s: integer }
+}
+fn ar(self: Ci) -> integer { self.r }
+fn ar(self: Sq) -> integer { self.s }
+fn per(self: Ci) -> integer { self.r * 2 }
+fn test() { s: Sh = Ci { r: 1 }; _ = s.ar(); _ = s.per(); }
+--- check 3
+Error: call of `per` on `Sh` is not exhaustive — missing: Sq; add `fn per(self: …)` for each missing variant, or a fallback `fn per(self: Sh)` that every variant without one reaches at a_second_method_gets_its_own_missing_variant_refusal.loft:8:58|51
+=== a_self_amp_method_and_free_function_share_one_body_slot
+fn dup_m(self: &integer) { self += 1; }
+fn dup_m(x: integer) { assert(x >= 0); }
+
+pub fn test() {
+    0;
+}
+--- check 3
+Error: Cannot redefine 'dup_m' (already defined at a_self_amp_method_and_free_function_share_one_body_slot.loft:1:27) — a name has one body per receiver type, and `x.dup_m(…)` and `dup_m(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one at a_self_amp_method_and_free_function_share_one_body_slot.loft:2:23|22
+=== a_self_amp_method_cannot_name_a_type_variable_receiver
+fn bad_m<T>(self: &T, x: T) { self = x; }
+
+pub fn test() {
+    0;
+}
+--- check 3
+Error: a method's receiver cannot be the type variable T itself — a method is found on the receiver's type, and T is not a type until it is instantiated; write `fn bad_m<T>(x: T)` and call it as `bad_m(x)` at a_self_amp_method_cannot_name_a_type_variable_receiver.loft:1:30|1
+=== a_self_amp_method_refuses_a_literal_receiver
+fn inc_int(self: &integer) { self += 1; }
+
+pub fn test() {
+    5.inc_int();
+}
+--- check 3
+Error: Cannot pass a literal or expression to a '&' parameter — assign to a variable first at a_self_amp_method_refuses_a_literal_receiver.loft:4:17|5
+=== a_self_nullable_field_is_a_child
+struct Node { val: integer, next: Node? }
+fn test() {
+    n = Node { val: 1, next: Node { val: 2 } };
+    assert(n.next.val == 2 && !n.next.next, "a list of two");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_self_vector_field_is_not_a_cycle
+struct Tree { val: integer, kids: vector<Tree> }
+fn test() {
+    t = Tree { val: 1, kids: [] };
+    assert(len(t.kids) == 0, "self vector field");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_short_lambda_alone_cannot_bind_a_generic_literal
+struct Th<T> { f: fn() -> T }
+fn test() { a = Th { f: || { 42 } }; assert(a.f() == 42, ""); }
+--- check 3
+Error: `Th { … }` cannot tell what T is — the `|…|` lambda in `f` takes its types from the field; spell it `fn(…) -> <type> { … }`, or give the binding its type, `x: Th<integer> = Th { … }` at a_short_lambda_alone_cannot_bind_a_generic_literal.loft:2:17
+=== a_signed_value_does_not_widen_into_an_unsigned_one
+fn test() {
+  a: i8 = -5;
+  x: u8 = a;
+  println("{x}");
+}
+--- check 3
+Error: cannot implicitly narrow i8 to u8 (may lose data) — give it a fallback with `?? <value>`, or make the destination `u8?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 255`) at a_signed_value_does_not_widen_into_an_unsigned_one.loft:3:13|11
+=== a_struct_and_an_enum_holding_each_other
+enum CycE { Leaf, Branch { n: CNode } }
+struct CNode { val: integer, e: CycE }
+fn test() {
+    c = CNode { val: 1, e: Branch { n: CNode { val: 2, e: Leaf } } };
+    assert("{c}" == "{{val:1,e:Branch {{n:{{val:2,e:Leaf {{}}}}}}}}", "rendered nested: {c}");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_swapped_comparison_names_its_operands_in_source_order
+fn test() { v = [1]; assert(v >= 0, "x"); }
+--- check 3
+Error: No matching operator '>=' on 'vector<integer>' and 'integer' at a_swapped_comparison_names_its_operands_in_source_order.loft:1:35|29
+=== a_swapped_comparison_names_its_operands_in_source_order.2
+fn test() { v = [1]; assert(v > 0, "x"); }
+--- check 3
+Error: No matching operator '>' on 'vector<integer>' and 'integer' at a_swapped_comparison_names_its_operands_in_source_order.2.loft:1:34|29
+=== a_swapped_comparison_names_its_operands_in_source_order.3
+fn test() { v = [1]; assert(0 > v, "x"); }
+--- check 3
+Error: No matching operator '>' on 'integer' and 'vector<integer>' at a_swapped_comparison_names_its_operands_in_source_order.3.loft:1:34|29
+=== a_swapped_comparison_names_its_operands_in_source_order.4
+fn test() { v = [1]; assert(v <= 0, "x"); }
+--- check 3
+Error: No matching operator '<=' on 'vector<integer>' and 'integer' at a_swapped_comparison_names_its_operands_in_source_order.4.loft:1:35|29
+=== a_tuple_literal_member_that_does_not_fit_is_refused
+fn test() {
+  t: (integer, u8) = (1, 256);
+  println("{t.1}");
+}
+--- check 3
+Error: cannot implicitly narrow integer to u8 (may lose data) — give it a fallback with `?? <value>`, or make the destination `u8?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 255`) at a_tuple_literal_member_that_does_not_fit_is_refused.loft:2:31|3
+=== a_tuple_of_a_wider_member_type_is_refused
+fn test() {
+  n = 3 + len("");
+  a = (1, n);
+  t: (integer, u8) = a;
+  println("{t.1}");
+}
+--- check 3
+Error: cannot implicitly narrow member 1 (integer) to u8 (may lose data) — build the tuple with a value that fits, or make the member `u8?` so a value that does not fit reads null at a_tuple_of_a_wider_member_type_is_refused.loft:4:24|4
+=== a_type_declared_below_a_syntax_error_is_not_reported_undefined
+fn f() -> integer { w: Later? = null; if w == null { 1 } else { 2 } }
+fn g( { }
+struct Later { a: integer }
+--- check 3
+Error: Expect attribute at a_type_declared_below_a_syntax_error_is_not_reported_undefined.loft:2:8
+Error: Syntax error: unexpected '{' at a_type_declared_below_a_syntax_error_is_not_reported_undefined.loft:2:8
+=== a_type_variable_in_a_later_parameter_binds
+fn probe<T: Printable>(tag: text, x: T) -> text { "{tag}{x}" }
+fn test() { assert(probe("t", 4) == "t4", ""); }
+
+fn main() { test(); }
+--- run 0
+=== a_type_variable_must_reach_a_parameter
+fn probe<T>(n: integer) -> integer { n }
+fn test() { }
+--- check 3
+Error: type variable T of `probe` appears in no parameter — a call infers a type variable from its arguments, so each must name one (`fn probe<T>(x: T, …)`) at a_type_variable_must_reach_a_parameter.loft:1:27|25
+=== a_types_own_compare_in_a_set_meets_its_bound
+struct D { ms: integer }
+pub operator compare(self: D, other: D) -> Ordering { self.ms <=> other.ms }
+pub operator compare(self: D, other: integer) -> Ordering { self.ms <=> other }
+fn g<T: Ordered>(v: vector<T>) -> vector<T> { sort(v); v }
+fn test() { s = g([D { ms: 3 }, D { ms: 1 }, D { ms: 2 }]); assert("{s[0].ms}{s[1].ms}{s[2].ms}" == "123", "sorted by its own compare"); }
+
+fn main() { test(); }
+--- run 0
+=== a_user_type_missing_the_operator_is_refused_at_the_call
+struct Pri { value: integer }
+fn biggest<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
+fn test() { r = biggest(Pri{value: 3}, Pri{value: 7}); }
+--- check 3
+Error: 'Pri' does not satisfy interface 'Ordered': missing `operator compare(self: Pri, other: Pri) -> Ordering` at a_user_type_missing_the_operator_is_refused_at_the_call.loft:3:54|17
+Warning[never-read]: Variable r is never read at a_user_type_missing_the_operator_is_refused_at_the_call.loft:3:16
+=== a_value_enum_field_is_not_a_cycle
+enum Colour { Red, Green }
+struct Pixel { val: integer, c: Colour }
+fn test() {
+    p = Pixel { val: 1, c: Red };
+    assert(p.val == 1, "value enum field");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_yielded_lambdas_capture_is_read
+fn gen() -> iterator<fn() -> integer> {
+           v = [1, 2];
+           for i in 0..2 { yield fn() -> integer { v[i]! }; }
+         }
+         fn test() { t = 0; #ends "two" for f in gen() { t += f(); } assert(t == 3, "sum"); }
+
+fn main() { test(); }
+--- run 0
+=== add_to_another_hash_while_iterating_is_allowed
+struct H { k: integer } fn test() { h: hash<H[k]> = []; g: hash<H[k]> = []; for e in h { g += [H { k: e.k }]; } }
+
+fn main() { test(); }
+--- run 0
+=== all_paths_return_if_else
+fn classify(n: integer) -> integer {
+    if n > 0 { return 1 } else { return -1 }
+}
+fn test() { assert(classify(5) == 1, "ok"); }
+
+fn main() { test(); }
+--- run 0
+=== all_paths_return_not_null
+fn classify(n: integer) -> integer {
+    if n > 0 { return 1 } else { return -1 }
+}
+fn test() { assert(classify(5) == 1, "ok"); }
+
+fn main() { test(); }
+--- run 0
+=== alternation_bad_variant
+enum Tk { Id { n: text }, Str { n: text } }
+fn f(t: vector<Tk>) -> text { match t { [ (Id { n } | Nope { n }) ] => n, _ => "y" } }
+--- check 3
+Error: 'Nope' is not a variant of Tk at alternation_bad_variant.loft:2:61|66
+=== alternation_capture_type_mismatch
+enum Tk { Ai { n: integer }, At { n: text } }
+fn f(t: vector<Tk>) -> integer { match t { [ (Ai { n } | At { n }) ] => 0, _ => 1 } }
+--- check 3
+Error: alternation capture 'n' is text in one branch but integer in another at alternation_capture_type_mismatch.loft:2:69|58
+=== an_acyclic_struct_enum_field_is_not_a_cycle
+enum CycE { Leaf, Branch { n: integer } }
+struct CNode { val: integer, e: CycE }
+fn test() {
+    n = CNode { val: 1, e: Leaf };
+    assert(n.val == 1, "acyclic struct-enum field");
+}
+
+fn main() { test(); }
+--- run 0
+=== an_arm_that_does_not_fit_is_refused
+fn test() {
+  c = len("ab") > 1;
+  x: u8 = if c { 256 } else { 3 };
+  println("{x}");
+}
+--- check 3
+Error: cannot implicitly narrow integer (here 3..=256) to u8 (may lose data) — give it a fallback with `?? <value>`, or make the destination `u8?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 255`) at an_arm_that_does_not_fit_is_refused.loft:3:35|11
+=== an_enum_match_with_a_null_arm_warns_into_a_non_null_slot
+enum Col { Red, Green }
+enum Subj { SA { k: integer }, SB { k: integer } }
+struct Rec { v: integer, s: text }
+fn make_rec(c: Col) -> Rec {
+  match c { Red => Rec { v: 7, s: "ok" }, Green => null }
+}
+fn make_vec(s: Subj) -> vector<integer> {
+  match s { SA { k } => [k], SB { k: _ } => null }
+}
+fn make_col(c: Col) -> Col {
+  match c { Red => Col.Red, Green => null }
+}
+fn test() {
+  r: Rec = match (SB { k: 2 }) { SA { k } => Rec { v: k, s: "ok" }, SB { k: _ } => null };
+  assert(make_rec(Col.Green) == null && len(make_vec(SB { k: 1 })) == 0 && make_col(Col.Green) == null && r == null, "");
+}
+
+fn main() { test(); }
+--- run 0
+Warning: a nullable `Rec?` is stored into the return value of the non-null type `Rec` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `Rec?` (`?` takes the type's default — only when that default is the answer) at an_enum_match_with_a_null_arm_warns_into_a_non_null_slot.loft:5:3
+Warning: a nullable `vector<integer>?` is stored into the return value of the non-null type `vector<integer>` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `vector<integer>?` (`?` takes the type's default — only when that default is the answer) at an_enum_match_with_a_null_arm_warns_into_a_non_null_slot.loft:8:3
+Warning: a nullable `Col?` is stored into the return value of the non-null type `Col` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `Col?` (`?` takes the type's default — only when that default is the answer) at an_enum_match_with_a_null_arm_warns_into_a_non_null_slot.loft:11:3
+Warning: a nullable `Rec?` is stored into the local `r` of the non-null type `Rec` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the local `r` `Rec?` (`?` takes the type's default — only when that default is the answer) at an_enum_match_with_a_null_arm_warns_into_a_non_null_slot.loft:14:12
+=== an_enum_variant_payload_may_hold_its_enum
+enum CycE { Leaf, Branch { n: CycE } }
+fn depth(e: CycE) -> integer {
+    match e {
+        Leaf => 0,
+        Branch { n } => 1 + depth(n),
+    }
+}
+fn test() {
+    e = Branch { n: Branch { n: Leaf } };
+    assert(depth(e) == 2, "two branches");
+}
+
+fn main() { test(); }
+--- run 0
+=== an_expression_bodied_match_arm_still_needs_its_comma
+enum Arm { A { v: integer }, B { w: integer }, C }
+fn f(e: Arm) -> integer {
+  r = 0;
+  match e {
+    A { v } => r = v
+    _ => { }
+  }
+  r
+}
+--- check 3
+Error: the arms of a `match` are separated by a comma — write `,` after this arm at an_expression_bodied_match_arm_still_needs_its_comma.loft:5:21
+=== an_expression_bodied_match_arm_still_needs_its_comma.2
+enum Arm { A { v: integer }, B { w: integer }, C }
+fn f(e: Arm) -> integer {
+  r = 0;
+  match e {
+    A { v } => r = match v { 3 => { 7 } _ => { 0 } }
+    _ => { }
+  }
+  r
+}
+--- check 3
+Error: the arms of a `match` are separated by a comma — write `,` after this arm at an_expression_bodied_match_arm_still_needs_its_comma.2.loft:5:53
+=== an_interface_as_a_local_type_names_the_bound
+interface Sizable { fn size(self: Self) -> integer }
+struct Bx { w: integer }
+fn size(self: Bx) -> integer { self.w }
+fn test() {
+  x: Sizable = Bx { w: 3 };
+  println("{x.size()}");
+}
+--- check 3
+Error: `Sizable` is an interface, not a type — a value always has a concrete type, and an interface only constrains one.  Take a type variable bounded by it, `fn f<T: Sizable>(x: T)`, or name the concrete type at an_interface_as_a_local_type_names_the_bound.loft:5:15|6
+=== an_interface_cannot_require_a_subscript
+interface Indexable { op [] (self: Self, i: integer) -> integer }
+         fn test() { }
+--- check 3
+Error: an interface cannot require `[…]`: it belongs to the built-in collections, and no type defines it — require a method that reads an element (`fn at(self: Self, i: integer) -> τ`) at an_interface_cannot_require_a_subscript.loft:1:30|23
+=== an_operator_after_a_void_call_names_it
+fn f(n: integer) { assert(n > 0, "n"); }
+fn test() { assert(f(1) == 5, "x"); }
+--- check 3
+Error: `==` needs a value on its left, and the expression before it answers nothing at an_operator_after_a_void_call_names_it.loft:2:25
+=== an_operator_at_an_arity_its_type_lacks_is_refused
+struct Un { x: integer }
+fn minus(self: Un) -> Un { Un { x: 0 - self.x } }
+struct Bi { x: integer }
+operator minus(self: Bi, o: Bi) -> Bi { Bi { x: self.x - o.x } }
+fn test() { a = Un { x: 3 }; b = Un { x: 1 }; d = a - b; c = Bi { x: 2 }; e = -c; }
+--- check 3
+Error: No matching operator '-' on 'Un' and 'Un'; declare `operator minus(self: Un, other: Un) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused.loft:5:56|51
+Error: No matching operator '-' on 'Bi'; declare `operator negate(self: Bi) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused.loft:5:81|79
+Warning[never-read]: Variable d is never read at an_operator_at_an_arity_its_type_lacks_is_refused.loft:5:50
+Warning[never-read]: Variable e is never read at an_operator_at_an_arity_its_type_lacks_is_refused.loft:5:78
+=== an_operator_called_by_name_is_refused_naming_the_form
+value struct Du { ms: integer }
+operator plus(self: Du, o: Du) -> Du { Du { ms: self.ms + o.ms } }
+fn test() { a = Du { ms: 1 }; assert(a.plus(a).ms == 2, "p"); }
+--- check 3
+Error: `plus` is an `operator` definition and is not called by name — write `a + b` at an_operator_called_by_name_is_refused_naming_the_form.loft:3:45|39
+=== an_operator_no_overload_takes_is_refused
+struct V { x: integer }
+operator minus(self: V, o: V) -> V { V { x: self.x - o.x } }
+operator minus(self: V, o: integer) -> V { V { x: self.x - o } }
+struct W { x: integer }
+operator minus(self: W, o: integer) -> W { W { x: self.x - o } }
+operator minus(self: W, o: W) -> W { W { x: self.x - o.x } }
+fn test() { a = V { x: 1 }; b = a - "t"; c = W { x: 1 }; d = c - "t"; }
+--- check 3
+Error: No matching operator '-' on 'V' and 'text'; declare `operator minus(self: V, other: text) -> …` at an_operator_no_overload_takes_is_refused.loft:7:40|33
+Error: No matching operator '-' on 'W' and 'text'; declare `operator minus(self: W, other: text) -> …` at an_operator_no_overload_takes_is_refused.loft:7:69|62
+Warning[never-read]: Variable b is never read at an_operator_no_overload_takes_is_refused.loft:7:32
+Warning[never-read]: Variable d is never read at an_operator_no_overload_takes_is_refused.loft:7:61
+=== an_optional_enum_variant_payload_may_hold_its_enum
+enum CycE { Leaf, Branch { n: CycE? } }
+fn test() {
+    e = Branch { n: null };
+    assert("{e}" == "Branch {{n:null}}", "an absent child renders null");
+}
+
+fn main() { test(); }
+--- run 0
+=== an_unbounded_generic_refuses_equality
+fn probe<T>(a: T, b: T) -> boolean { a == b }
+fn test() { }
+--- check 3
+Error: generic type T: operator '==' needs the bound `Equatable`; add it to the bounds of T at an_unbounded_generic_refuses_equality.loft:1:45|38
+=== an_unbounded_type_variable_reaches_no_bound_s_method
+fn bad<T>(a: T, b: T) -> boolean { a == b }
+fn test() {}
+--- check 3
+Error: generic type T: operator '==' needs the bound `Equatable`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method.loft:1:43|36
+=== an_unbounded_type_variable_reaches_no_bound_s_method.2
+fn bad<T>(a: T, b: T) -> boolean { a != b }
+fn test() {}
+--- check 3
+Error: generic type T: operator '!=' needs the bound `Equatable`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method.2.loft:1:43|36
+=== an_unbounded_type_variable_reaches_no_bound_s_method.3
+fn bad<T>(a: T, b: T) -> boolean { a < b }
+fn test() {}
+--- check 3
+Error: generic type T: operator '<' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method.3.loft:1:42|36
+=== an_unbounded_type_variable_reaches_no_bound_s_method.4
+fn bad<T>(a: T, b: T) -> boolean { a > b }
+fn test() {}
+--- check 3
+Error: generic type T: operator '>' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method.4.loft:1:42|36
+=== an_unbounded_type_variable_reaches_no_bound_s_method.5
+fn bad<T>(a: T, b: T) -> boolean { a >= b }
+fn test() {}
+--- check 3
+Error: generic type T: operator '>=' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method.5.loft:1:43|36
+=== an_unbounded_type_variable_reaches_no_bound_s_method.6
+fn bad<T>(a: T, b: T) -> boolean { a <= b }
+fn test() {}
+--- check 3
+Error: generic type T: operator '<=' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method.6.loft:1:43|36
+=== an_unbounded_type_variable_reaches_no_bound_s_method.7
+fn bad<T>(v: T) -> text { v.to_text() }
+fn test() {}
+--- check 3
+Error: generic type T: field access requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method.7.loft:1:37|28
+=== an_unguarded_nullable_struct_enum_is_still_reported
+enum Sh { Ci { r: integer }, Do { n: integer } }
+fn size(s: Sh) -> integer { match s { Ci { r } => r, Do { n } => n } }
+fn pick(n: integer) -> Sh? { if n > 0 { Ci { r: n } } else { null } }
+fn test() {
+  a = pick(2);
+  assert(size(a) == 2, "unguarded");
+}
+
+fn main() { test(); }
+--- run 0
+Warning: a nullable `Sh?` is stored into parameter 1 of `size` of the non-null type `Sh` — it becomes null there; `a` is `Sh?` — line 5 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `a` here (`if a == null { … }` makes it `Sh` after) at an_unguarded_nullable_struct_enum_is_still_reported.loft:6:15
+=== an_unknown_loop_attribute_is_named_as_written
+fn test() { s = ""; for x in [1, 2] { l = x#size; s += "{l}"; } }
+--- check 3
+Error: Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #after, #remove, or #break at an_unknown_loop_attribute_is_named_as_written.loft:1:50
+=== an_unknown_name_as_a_collection_field_value_is_reported
+struct V { f: vector<integer> }
+fn test() { w = V { f: undefined_x }; assert(len(w.f) == 0, ""); }
+--- check 3
+Error: Unknown variable 'undefined_x' at an_unknown_name_as_a_collection_field_value_is_reported.loft:2:24
+=== an_unknown_name_as_a_scalar_field_value_is_reported_once
+struct Q { k: integer }
+fn test() { q = Q { k: undefined_x }; assert(q.k == 0, ""); }
+--- check 3
+Error: Unknown variable 'undefined_x' at an_unknown_name_as_a_scalar_field_value_is_reported_once.loft:2:24
+=== an_unknown_name_assigned_to_a_vector_field_is_reported_once
+struct V { f: vector<integer> }
+fn test() { w = V { f: [] }; w.f = undefined_x; w.f += undefined_y; assert(len(w.f) == 0, ""); }
+--- check 3
+Error: Unknown variable 'undefined_x' at an_unknown_name_assigned_to_a_vector_field_is_reported_once.loft:2:36
+Error: Unknown variable 'undefined_y' at an_unknown_name_assigned_to_a_vector_field_is_reported_once.loft:2:56
+=== an_unknown_name_in_a_format_spec_is_an_unknown_spec
+fn test() {
+  println("{42:hex}");
+}
+--- check 3
+Error: `hex` is not a format spec.  The specs are `d` (decimal), `b` (binary), `o` (octal), `x` / `X` (hex), `e` (exponent) and `j` (JSON), after an optional width — a number, or a variable in scope at an_unknown_name_in_a_format_spec_is_an_unknown_spec.loft:2:21|16
+=== an_unknown_name_in_a_format_spec_is_an_unknown_spec.2
+fn test() {
+  w = 5;
+  assert("{42:w}" == "   42", "a variable width");
+}
+
+fn main() { test(); }
+--- run 0
+=== an_unmarked_method_for_other_operands_leaves_the_result_open
+value struct D { ms: integer }
+value struct U { ms: integer }
+fn minus(self: D, span: U) -> D { D { ms: self.ms - span.ms } }
+fn test() { a = D { ms: 3 }; b = D { ms: 1 }; c = a - b; assert(c.ms == 2, "m"); }
+--- check 3
+Error: `D` has a method `minus`, but `-` reaches only one written with `operator`: declare it `operator minus(self: D, other: D) -> …` at an_unmarked_method_for_other_operands_leaves_the_result_open.loft:4:57|51
+=== an_unread_receiver_does_not_warn
+enum Shape { Circle { r: float }, Dot { n: integer } }
+fn area(self: Circle) -> float { self.r }
+fn area(self: Shape) -> float { 0.5 }
+fn bump(self: Shape, by: integer) -> integer { 1 }
+fn test() {
+    s: Shape = Dot { n: 1 };
+    c: Shape = Circle { r: 2.0 };
+    assert(s.area() == 0.5 && c.area() == 2.0 && s.bump(3) == 1, "dispatch");
+}
+
+fn main() { test(); }
+--- run 0
+Warning[never-read]: Parameter by is never read at an_unread_receiver_does_not_warn.loft:4:47
+=== an_unsigned_value_does_not_widen_into_a_signed_one_of_its_width
+fn g(p: i16) -> integer { p }
+fn test() {
+  a: u16 = 40000;
+  println("{g(a)}");
+}
+--- check 3
+Error: cannot implicitly narrow u16 to i16 (may lose data) — give it a fallback with `?? <value>`, or make the destination `i16?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 32767`) at an_unsigned_value_does_not_widen_into_a_signed_one_of_its_width.loft:4:18|13
+=== an_upper_case_radix_is_an_unknown_spec
+fn test() {
+  println("{42:B}");
+}
+--- check 3
+Error: `B` is not a format spec — the spec is lower-case `b`.  The specs are `d` (decimal), `b` (binary), `o` (octal), `x` / `X` (hex), `e` (exponent) and `j` (JSON), after an optional width — a number, or a variable in scope at an_upper_case_radix_is_an_unknown_spec.loft:2:19|16
+=== another_types_compare_set_does_not_meet_a_bare_variables_bound
+struct D { ms: integer }
+pub operator compare(self: D, other: D) -> Ordering { self.ms <=> other.ms }
+pub operator compare(self: D, other: integer) -> Ordering { self.ms <=> other }
+fn g<T>(v: vector<T>) { sort(v) }
+fn test() { g([2, 1]); }
+--- check 3
+Error: 'T' does not satisfy interface 'Ordered': missing `operator compare(self: T, other: T) -> Ordering` at another_types_compare_set_does_not_meet_a_bare_variables_bound.loft:4:33|25
+=== arms_after_a_bare_lowercase_arm_name_are_not_unreachable
+enum Colour { Red, Green, Blue }
+fn f(c: Colour) -> integer { match c { Red => 1, rest => 2, Green => 3 } }
+--- check 3
+Error: 'rest' is not a variant of Colour — to bind the matched value, write `rest: _` at arms_after_a_bare_lowercase_arm_name_are_not_unreachable.loft:2:57|30
+=== assign_to_null_is_not_a_place
+fn test() { null = "x"; }
+--- check 3
+Error: the left side of `=` is not a place: it is a value of type null, so nothing can be stored into it — assign to a variable or a field at assign_to_null_is_not_a_place.loft:1:23|18
+=== assigning_through_op_index_is_refused
+struct Bits { words: vector<integer> }
+         fn at(self: Bits, i: integer) -> integer { self.words[i] ?? 0 }
+         fn test() { b = Bits { words: [1,2] }; b[0] = 9; }
+--- check 3
+Error: `Bits` cannot be indexed: `[…]` belongs to the built-in collections — give `Bits` a method that reads an element, and call it at assigning_through_op_index_is_refused.loft:3:52|51
+=== associated_type_name_must_be_camel_case
+interface Cursor { fn width(self: Self) -> integer }
+         interface Source { type row_set: Cursor
+                            fn open(self: Self) -> Self.row_set }
+         fn test() {}
+--- check 3
+Error: Associated type 'row_set' must be CamelCase at associated_type_name_must_be_camel_case.loft:2:42
+=== b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused
+struct Row { cells: vector<integer>, labels: vector<text> }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+fn label_mut(self: Row, c: integer) -> &text { self.labels[c] }
+fn grow_scalar() { r = Row { cells: [10, 20], labels: [] }; p = &r.cell_mut(0); r.cells += [40]; p += 1; }
+fn grow_text() { r = Row { cells: [], labels: ["a", "b"] }; p = &r.label_mut(0); r.labels += ["c"]; p += "!"; }
+--- check 3
+Error: cannot grow `r` while `p` references a place inside it — a container that outgrows its allocation moves every element, so a write through `p` would no longer reach the element it names. Move it after the last use of `p`, or bind without `&` to work on a copy at b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused.loft:4:1
+Error: cannot grow `r` while `p` references a place inside it — a container that outgrows its allocation moves every element, so a write through `p` would no longer reach the element it names. Move it after the last use of `p`, or bind without `&` to work on a copy at b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused.loft:5:1
+=== b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused
+struct Sub { v: integer }
+struct Row { pad: integer, tag: integer, cells: vector<integer>, subs: vector<Sub> }
+struct Grid { rows: vector<Row>, dummy: vector<Sub>, others: vector<Sub> }
+fn row_mut(self: Grid, r: integer) -> &Row { self.rows[r]! }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+fn sub_mut(self: Row, c: integer) -> &Sub { self.subs[c]! }
+fn tag_mut(self: Row) -> &integer { self.tag }
+fn grid_cell(g: Grid, r: integer, c: integer) -> &integer { g.row_mut(r).cell_mut(c) }
+fn outer_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).cell_mut(0); g.rows += [Row { pad: 3, tag: 4, cells: [30], subs: [] }]; p += 1; }
+fn inner_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).cell_mut(0); g.row_mut(0).cells += [30]; p += 1; }
+fn inner_rec_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [], subs: [Sub { v: 10 }] }], dummy: [], others: [] }; p = &g.row_mut(0).sub_mut(0); g.row_mut(0).subs += [Sub { v: 40 }]; p.v += 1; }
+fn inner_field_outer_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).tag_mut(); g.rows += [Row { pad: 3, tag: 4, cells: [], subs: [] }]; p += 1; }
+fn callee_chain_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &grid_cell(g, 0, 0); g.row_mut(0).cells += [40]; p += 1; }
+fn link_to_link() { r = Row { pad: 1, tag: 2, cells: [10, 20], subs: [] }; b = &r.cells[0]; p = &b; r.cells += [40]; p += 1; }
+--- check 3
+Error: cannot grow `g` while `p` references a place inside it — a container that outgrows its allocation moves every element, so a write through `p` would no longer reach the element it names. Move it after the last use of `p`, or bind without `&` to work on a copy at b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused.loft:10:1
+Error: cannot grow `g` while `p` references a place inside it — a container that outgrows its allocation moves every element, so a write through `p` would no longer reach the element it names. Move it after the last use of `p`, or bind without `&` to work on a copy at b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused.loft:11:1
+Error: cannot grow `g` while `p` references a place inside it — a container that outgrows its allocation moves every element, so a write through `p` would no longer reach the element it names. Move it after the last use of `p`, or bind without `&` to work on a copy at b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused.loft:12:1
+Error: cannot grow `g` while `p` references a place inside it — a container that outgrows its allocation moves every element, so a write through `p` would no longer reach the element it names. Move it after the last use of `p`, or bind without `&` to work on a copy at b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused.loft:13:1
+Error: cannot grow `r` while `p` references a place inside it — a container that outgrows its allocation moves every element, so a write through `p` would no longer reach the element it names. Move it after the last use of `p`, or bind without `&` to work on a copy at b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused.loft:14:1
+=== b_ref_reshape_a_computed_removal_key_is_still_refused
+struct Elm { key: integer, tag: integer } fn pick() -> integer { 30 } fn test() { h: hash<Elm[key]> = [Elm { key: 10, tag: 1 }, Elm { key: 30, tag: 3 }]; c = &h[30]; k = pick(); h[k] = null; c.tag = 9; print("{len(h)}\n"); }
+--- check 3
+Error: cannot remove from `h` while `c` references a place inside it — a removal frees the record its key names, and a later insert can reuse it, so a write through `c` may land on a different element than the one it names. Move it after the last use of `c`, or bind without `&` to work on a copy at b_ref_reshape_a_computed_removal_key_is_still_refused.loft:1:1
+=== b_ref_reshape_a_constant_equal_to_a_definitions_number_takes_nothing
+struct El { v: integer, t: text } struct Hold { els: vector<El> } fn count(h: Hold, k: integer) -> integer { len(h.els) + k } fn first(h: Hold, k: integer) -> integer { h.els[0].v * 10 + k } fn walk(h: Hold, k: integer, visit: fn(Hold, integer) -> integer) -> integer { if k > 0 { walk(h, k - 1, visit) } else { visit(h, 1) } } fn named(e: El, h: Hold) -> integer { r = walk(h, 2, count) + walk(h, 0, first); e.v += 100; r } fn test() -> integer { a = Hold { els: [El { v: 1, t: "one" }, El { v: 2, t: "two" }] }; k = if len(a.els) > 1 { 923 } else { 2 }; named(a.els[0], a) * 1000 + a.els[0].v + k - 923 }
+
+fn main() { _ = test(); }
+--- run 0
+=== b_ref_reshape_call_site_another_parameter_disturbed_compiles
+struct Box { n: integer } fn stash(target: Box, a: vector<Box>, b: vector<Box>) { b += [Box { n: 5 }]; target.n = 90 + len(a); } fn check() -> integer { v = [Box { n: 11 }, Box { n: 22 }]; w = [Box { n: 1 }]; stash(v[0], v, w); v[0].n + len(w) }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 94,
+        "Test failed {test_value} != 94"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_call_site_borrowed_call_on_sibling_field_compiles
+struct Block { operators: vector<Node> } enum Node { NdNull, NdBlock { block: vector<Block> }, NdSet { inner: Node } } struct Variable { name: text } struct Function { name: text, variables: vector<Variable> } struct Definition { code: vector<Node>, variables: Function } struct Bundle { definitions: vector<Definition> } fn number(x: Node) -> Node { x } fn sweep_block(bl: Block, f: Function) -> Block { f.variables += [Variable { name: "tmp" }]; out: vector<Node> = []; for op in bl.operators { out += [sweep_node(op, f)]; } bl.operators = out; bl } fn sweep_node(n: Node, f: Function) -> Node { match n { NdBlock { block } => NdBlock { block: [sweep_block(block[0], f)] }, NdSet { inner } => NdSet { inner: sweep_node(inner, f) }, _ => n } } fn check() -> integer { b = Bundle { definitions: [Definition { code: [NdBlock { block: [Block { operators: [NdNull] }] }], variables: Function { name: "g", variables: [] } }] }; for d in b.definitions { code = number(d.code[0]!); code = sweep_node(code, d.variables); if !(code is NdBlock) { return 0; } } len(b.definitions[0].variables.variables) }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_call_site_discharged_element_is_error
+struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } fn shift(target: Box, bag: Bag) { bag.items.remove(0); target.n = 99; } fn test() { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; shift(b.items[2]?, b); print("{b.items[1].n}\n"); }
+--- check 3
+Error: cannot pass both `b` and a reference into it to `shift` — `shift` removes from `bag`, which renumbers the remaining elements while `target` still references one, so a write through `target` would be lost. Pass the INDEX instead and read the element again after the removal at b_ref_reshape_call_site_discharged_element_is_error.loft:1:1
+=== b_ref_reshape_call_site_element_bound_earlier_from_a_field_runs
+struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } fn shift(target: Box, bag: Bag) { bag.items.remove(0); target.n = 99; } fn test() { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; t = b.items[2]; shift(t, b); assert("{b.items[0].n} {b.items[1].n} {len(b.items)} {t.n}" == "22 33 2 99", "copy"); }
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_call_site_element_of_another_container_compiles
+struct Box { n: integer } fn shift(target: Box, all: vector<Box>) { all.remove(0); target.n = 99; } fn check() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; w = [Box { n: 1 }]; shift(w[0], v); w[0].n + v[0].n + len(v) }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 123,
+        "Test failed {test_value} != 123"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_call_site_field_passed_as_the_container_follows_the_element
+struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } fn shift(target: Box, all: vector<Box>) { all.remove(0); target.n = 99; } fn test() -> integer { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; shift(b.items[2], b.items); b.items[1].n * 10 + len(b.items) }
+
+fn main() { _ = test(); }
+--- run 0
+=== b_ref_reshape_call_site_growth_of_a_field_follows_the_element
+struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } fn stash(target: Box, bag: Bag) { bag.items += [Box { n: 44 }]; target.n = 99; } fn test() -> integer { b = Bag { items: [Box { n: 11 }, Box { n: 22 }] }; stash(b.items[0], b); b.items[0].n * 10 + len(b.items) }
+
+fn main() { _ = test(); }
+--- run 0
+=== b_ref_reshape_call_site_growth_of_a_sibling_field_compiles
+struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } fn stash(target: Box, bag: Bag) { bag.spare += [Box { n: 44 }]; target.n = 99; } fn check() -> integer { b = Bag { items: [Box { n: 11 }, Box { n: 22 }] }; stash(b.items[1], b); b.items[1].n + len(b.spare) }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 100,
+        "Test failed {test_value} != 100"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_call_site_growth_two_frames_down_follows_the_element
+struct Box { n: integer } fn more(all: vector<Box>) { all += [Box { n: 44 }]; } fn stash(target: Box, all: vector<Box>) { more(all); target.n = 99; } fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }]; stash(v[1], v); v[1].n * 10 + len(v) }
+
+fn main() { _ = test(); }
+--- run 0
+=== b_ref_reshape_call_site_inside_a_format_string_follows_the_element
+struct Box { n: integer } fn shift(target: Box, all: &vector<Box>) -> integer { all.remove(0); target.n } fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; r = "{shift(v[2], v)}"; (r as integer ?? 0) * 10 + len(v) }
+
+fn main() { _ = test(); }
+--- run 0
+=== b_ref_reshape_call_site_place_return_arguments_are_refused
+struct Row { pad: integer, cells: vector<integer>, labels: vector<text> }
+struct Grid { rows: vector<Row>, dummy: vector<integer>, others: vector<integer> }
+fn row_mut(self: Grid, r: integer) -> &Row { self.rows[r]! }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+fn label_mut(self: Row, c: integer) -> &text { self.labels[c] }
+fn bump_and_grow(c: &integer, r: Row) { r.cells += [40]; c += 1; }
+fn set_after_grow(c: &integer, r: Row) { r.cells += [40]; c = 99; }
+fn bump_text_and_grow(s: &text, r: Row) { r.labels += ["z"]; s += "!"; }
+fn t1() { r = Row { pad: 1, cells: [10], labels: [] }; bump_and_grow(r.cell_mut(0), r); }
+fn t2() { r = Row { pad: 1, cells: [10], labels: [] }; set_after_grow(r.cell_mut(0), r); }
+fn t3() { r = Row { pad: 1, cells: [], labels: ["a"] }; bump_text_and_grow(r.label_mut(0), r); }
+fn t4() { g = Grid { rows: [Row { pad: 1, cells: [10], labels: [] }], dummy: [], others: [] }; bump_and_grow(g.row_mut(0).cell_mut(0), g.row_mut(0)); }
+--- check 3
+Error: cannot pass both `r` and a reference into it to `bump_and_grow` — `bump_and_grow` grows `r`, and a container that outgrows its allocation moves every element while `c` still references one, so a write through `c` would be lost. Pass the INDEX instead and read the element again after the growth at b_ref_reshape_call_site_place_return_arguments_are_refused.loft:9:1
+Error: cannot pass both `r` and a reference into it to `set_after_grow` — `set_after_grow` grows `r`, and a container that outgrows its allocation moves every element while `c` still references one, so a write through `c` would be lost. Pass the INDEX instead and read the element again after the growth at b_ref_reshape_call_site_place_return_arguments_are_refused.loft:10:1
+Error: cannot pass both `r` and a reference into it to `bump_text_and_grow` — `bump_text_and_grow` grows `r`, and a container that outgrows its allocation moves every element while `s` still references one, so a write through `s` would be lost. Pass the INDEX instead and read the element again after the growth at b_ref_reshape_call_site_place_return_arguments_are_refused.loft:11:1
+Error: cannot pass both `g` and a reference into it to `bump_and_grow` — `bump_and_grow` grows `r`, and a container that outgrows its allocation moves every element while `c` still references one, so a write through `c` would be lost. Pass the INDEX instead and read the element again after the growth at b_ref_reshape_call_site_place_return_arguments_are_refused.loft:12:1
+=== b_ref_reshape_call_site_reference_into_an_element_follows_the_element
+struct In { k: integer } struct Out { inner: In, n: integer } fn shift(target: In, all: vector<Out>) { all.remove(0); target.k = 99; } fn test() -> integer { v = [Out { inner: In { k: 1 }, n: 11 }, Out { inner: In { k: 2 }, n: 22 }]; shift(v[1].inner, v); v[0].inner.k * 10 + len(v) }
+
+fn main() { _ = test(); }
+--- run 0
+=== b_ref_reshape_call_site_removal_from_a_field_follows_the_element
+struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } fn shift(target: Box, bag: Bag) { bag.items.remove(0); target.n = 99; } fn test() -> integer { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; shift(b.items[2], b); b.items[1].n * 10 + len(b.items) }
+
+fn main() { _ = test(); }
+--- run 0
+=== b_ref_reshape_call_site_removal_through_a_plain_vector_follows_the_element
+struct Box { n: integer } fn shift(target: Box, all: vector<Box>) { all.remove(0); target.n = 99; } fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; shift(v[2], v); v[1].n * 10 + len(v) }
+
+fn main() { _ = test(); }
+--- run 0
+=== b_ref_reshape_call_site_scalar_of_an_element_compiles
+struct Box { n: integer } fn shift(n: integer, all: vector<Box>) -> integer { all.remove(0); n } fn check() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; shift(v[2].n, v) + len(v) }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 35,
+        "Test failed {test_value} != 35"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_call_site_struct_enum_element_is_error
+enum Shape { Dot { r: integer }, Bar { w: integer, h: integer } } fn shift(target: Shape, all: vector<Shape>) -> integer { all.remove(0); match target { Dot { r } => r, Bar { w, h } => w + h } } fn test() { v = [Dot { r: 1 }, Bar { w: 2, h: 3 }, Dot { r: 7 }]; print("{shift(v[2], v)}\n"); }
+--- check 3
+Error: cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, which renumbers the remaining elements while `target` still references one, so a write through `target` would be lost. Pass the INDEX instead and read the element again after the removal at b_ref_reshape_call_site_struct_enum_element_is_error.loft:1:1
+=== b_ref_reshape_callee_growth_in_a_loop_is_error
+struct H { id: integer } operator drop(self: H) { print("D{self.id}"); } struct Bag { v: vector<H>, tag: integer } fn grow(b: Bag, n: integer) { b.v += [H { id: n }]; } fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; for i in 0..2 { e = b.v[0]; grow(b, i + 2); print("{e.id}\n"); } }
+--- check 3
+Error: cannot call `grow` while `e` references a place inside `b` — `grow` would grow `b`, so `e` would be given its own copy of `H`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Move the call after the last use of `e`, or read `H` where it lives at b_ref_reshape_callee_growth_in_a_loop_is_error.loft:1:1
+=== b_ref_reshape_callee_growth_two_frames_down_is_error
+struct H { id: integer } operator drop(self: H) { print("D{self.id}"); } struct Bag { v: vector<H>, tag: integer } fn inner(b: Bag, n: integer) { b.v += [H { id: n }]; } fn outer(b: Bag, n: integer) { inner(b, n); } fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; e = b.v[0]; outer(b, 2); print("{e.id}\n"); }
+--- check 3
+Error: cannot call `outer` while `e` references a place inside `b` — `outer` would grow `b`, so `e` would be given its own copy of `H`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Move the call after the last use of `e`, or read `H` where it lives at b_ref_reshape_callee_growth_two_frames_down_is_error.loft:1:1
+=== b_ref_reshape_callee_growth_under_a_droppable_view_is_error
+struct H { id: integer } operator drop(self: H) { print("D{self.id}"); } struct Bag { v: vector<H>, tag: integer } fn grow(b: Bag, n: integer) { b.v += [H { id: n }]; } fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; e = b.v[0]; grow(b, 2); print("{e.id}\n"); }
+--- check 3
+Error: cannot call `grow` while `e` references a place inside `b` — `grow` would grow `b`, so `e` would be given its own copy of `H`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Move the call after the last use of `e`, or read `H` where it lives at b_ref_reshape_callee_growth_under_a_droppable_view_is_error.loft:1:1
+=== b_ref_reshape_callee_keyed_growth_is_error
+struct H { id: integer, k: integer } operator drop(self: H) { print("D{self.id}"); } struct HBag { h: hash<H[k]>, tag: integer } fn hgrow(b: HBag, n: integer) { b.h += [H { id: n, k: n }]; } fn test() { b = HBag { h: [H { id: 1, k: 1 }], tag: 0 }; e = b.h[1]; hgrow(b, 2); print("{e.id}\n"); }
+--- check 3
+Error: cannot call `hgrow` while `e` references a place inside `b` — `hgrow` would grow `b`, so `e` would be given its own copy of `H?`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Move the call after the last use of `e`, or read `H?` where it lives at b_ref_reshape_callee_keyed_growth_is_error.loft:1:1
+=== b_ref_reshape_callee_local_removal_still_compiles
+struct Box { n: integer } fn own(target: &Box) { mine = [Box { n: 44 }, Box { n: 55 }]; mine.remove(0); target.n = 99 + mine[0].n; } fn check() -> integer { v = [Box { n: 11 }, Box { n: 22 }]; own(v[1]); v[1].n }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 154,
+        "Test failed {test_value} != 154"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+Advice[slow-reference-parameter]: `&` on parameter `target` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at b_ref_reshape_callee_local_removal_still_compiles.loft:1:49
+=== b_ref_reshape_callee_removal_from_a_field_is_error
+struct H { id: integer } operator drop(self: H) { print("D{self.id}"); } struct Bag { v: vector<H>, tag: integer } fn shrink(b: Bag) { b.v.remove(0); } fn test() { b = Bag { v: [H { id: 1 }, H { id: 2 }], tag: 0 }; e = b.v[0]; shrink(b); print("{e.id}\n"); }
+--- check 3
+Error: cannot call `shrink` while `e` references a place inside `b` — `shrink` would remove from `b`, so `e` would be given its own copy of `H`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Move the call after the last use of `e`, or read `H` where it lives at b_ref_reshape_callee_removal_from_a_field_is_error.loft:1:1
+=== b_ref_reshape_callee_removal_under_amp_param_follows_the_element
+struct Box { n: integer } fn shift(target: &Box, all: &vector<Box>) { all.remove(0); target.n = 99; } fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; shift(v[2], v); v[1].n * 10 + len(v) }
+
+fn main() { _ = test(); }
+--- run 0
+Advice[slow-reference-parameter]: `&` on parameter `target` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at b_ref_reshape_callee_removal_under_amp_param_follows_the_element.loft:1:70
+=== b_ref_reshape_callee_removal_under_local_amp_link_is_error
+struct Box { n: integer } fn drop_last(all: &vector<Box>) { all.remove(2); } fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; c = &v[0]; drop_last(v); c.n = 99; print("{v[0].n}\n"); }
+--- check 3
+Error: cannot call `drop_last` while `c` references a place inside `v` — `drop_last` would remove from `v`, and a removal renumbers the remaining elements, so a write through `c` would no longer reach the element it names. Move the call after the last use of `c`, or bind without `&` to work on a copy at b_ref_reshape_callee_removal_under_local_amp_link_is_error.loft:1:1
+=== b_ref_reshape_callee_removal_under_plain_param_follows_the_element
+struct Box { n: integer } fn shift(target: Box, all: &vector<Box>) { all.remove(0); target.n = 99; } fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; shift(v[2], v); v[1].n * 10 + len(v) }
+
+fn main() { _ = test(); }
+--- run 0
+=== b_ref_reshape_container_reassign_under_amp_link_is_error
+struct Box { n: integer } struct Mid { inner: Box } fn test() { bx = Mid { inner: Box { n: 11 } }; c = &bx.inner; bx = Mid { inner: Box { n: 22 } }; c.n = 99; print("{bx.inner.n}\n"); }
+--- check 3
+Error: cannot give `bx` a new value while `c` references a place inside it — `c` names a place inside `bx`, and replacing `bx` leaves that place with nothing to point at. Move it after the last use of `c`, or bind without `&` to work on a copy at b_ref_reshape_container_reassign_under_amp_link_is_error.loft:1:1
+=== b_ref_reshape_dead_amp_link_before_removal_still_compiles
+struct Box { n: integer } fn check() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; c = &v[0]; c.n = 99; v.remove(2); v[0].n }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_growth_of_a_field_container_under_amp_link_is_error
+struct Box { n: integer } struct Bag { v: vector<Box>, tag: integer } fn at(i: integer) -> integer { i } fn test() { b = Bag { v: [Box { n: 11 }, Box { n: 22 }], tag: 0 }; c = &b.v[at(0)]; b.v += [Box { n: 33 }]; c.n = 99; print("{b.v[0].n}\n"); }
+--- check 3
+Error: cannot grow `b` while `c` references a place inside it — a container that outgrows its allocation moves every element, so a write through `c` would no longer reach the element it names. Move it after the last use of `c`, or bind without `&` to work on a copy at b_ref_reshape_growth_of_a_field_container_under_amp_link_is_error.loft:1:1
+=== b_ref_reshape_keyed_removal_under_amp_link_is_error
+struct Elm { key: integer, tag: integer } fn test() { s: sorted<Elm[key]> = [Elm { key: 10, tag: 111 }, Elm { key: 30, tag: 333 }]; c = &s[30]; s[30] = null; c.tag = 9; print("{len(s)}\n"); }
+--- check 3
+Error: cannot remove from `s` while `c` references a place inside it — a removal renumbers the remaining elements, so a write through `c` would no longer reach the element it names. Move it after the last use of `c`, or bind without `&` to work on a copy at b_ref_reshape_keyed_removal_under_amp_link_is_error.loft:1:1
+=== b_ref_reshape_non_key_field_through_amp_link_still_writes_through
+struct Elm { key: integer, tag: integer } fn check() -> integer { s: sorted<Elm[key]> = [Elm { key: 10, tag: 111 }, Elm { key: 30, tag: 333 }]; c = &s[30]; c.tag = 99; s[30].tag ?? -1 }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_reassignment_of_a_container_link_base_is_error
+struct Cv { w: integer, data: vector<integer> } fn test() { cv = Cv { w: 0, data: [1, 2] }; d = &cv.data; cv = Cv { w: 9, data: [5, 6, 7] }; print("{len(d)}\n"); }
+--- check 3
+Error: cannot give `cv` a new value while `d` references a place inside it — `d` names a place inside `cv`, and replacing `cv` leaves that place with nothing to point at. Move it after the last use of `d`, or bind without `&` to work on a copy at b_ref_reshape_reassignment_of_a_container_link_base_is_error.loft:1:1
+=== b_ref_reshape_reference_into_other_container_still_compiles
+struct Box { n: integer } fn shift(target: &Box, all: &vector<Box>) { all.remove(0); target.n = 99; } fn check() -> integer { v = [Box { n: 11 }, Box { n: 22 }]; w = [Box { n: 44 }, Box { n: 55 }]; shift(w[1], v); w[1].n }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+Advice[slow-reference-parameter]: `&` on parameter `target` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at b_ref_reshape_reference_into_other_container_still_compiles.loft:1:70
+=== b_ref_reshape_removal_after_an_open_amp_link_is_followed
+struct Box { n: integer } fn moved() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; c = &v[0]; v.remove(2); c.n = 99; v[0].n }
+
+pub fn test() {
+    test_value = {moved()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_removal_moving_linked_element_is_followed
+struct Box { n: integer } fn moved() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; c = &v[2]; v.remove(0); c.n = 99; v[1].n }
+
+pub fn test() {
+    test_value = {moved()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_removal_two_frames_down_is_error
+struct Box { n: integer } fn inner(all: &vector<Box>) { all.remove(0); } fn shift(target: &Box, all: &vector<Box>) { inner(all); target.n = 99; } fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; shift(v[2], v); print("{v[1].n}\n"); }
+--- check 3
+Advice[slow-reference-parameter]: `&` on parameter `target` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at b_ref_reshape_removal_two_frames_down_is_error.loft:1:117
+Error: cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, which renumbers the remaining elements while `target` still references one, so a write through `target` would be lost. Pass the INDEX instead and read the element again after the removal at b_ref_reshape_removal_two_frames_down_is_error.loft:1:1
+=== b_ref_reshape_removing_another_key_leaves_a_view_alone
+struct Elm { key: integer, tag: integer } fn check() -> integer { h: hash<Elm[key]> = [Elm { key: 10, tag: 1 }, Elm { key: 30, tag: 3 }]; c = &h[30]; h[10] = null; c.tag = 9; (h[30] ?? Elm { key: 0, tag: 0 }).tag }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 9,
+        "Test failed {test_value} != 9"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== b_ref_reshape_removing_the_very_key_a_view_names_is_error
+struct Elm { key: integer, tag: integer } fn test() { h: hash<Elm[key]> = [Elm { key: 10, tag: 1 }, Elm { key: 30, tag: 3 }]; c = &h[30]; h[30] = null; c.tag = 9; print("{len(h)}\n"); }
+--- check 3
+Error: cannot remove from `h` while `c` references a place inside it — a removal frees the record its key names, and a later insert can reuse it, so a write through `c` may land on a different element than the one it names. Move it after the last use of `c`, or bind without `&` to work on a copy at b_ref_reshape_removing_the_very_key_a_view_names_is_error.loft:1:1
+=== binary_minus_under_numeric_is_refused_not_bound_to_the_unary_op
+fn gsub<T: Numeric>(a: T, b: T) -> T { a - b }
+fn run() -> integer { gsub(9, 4) }
+--- check 3
+Error: generic type T: operator '-' needs the bound `Subtractable`; add it to the bounds of T at binary_minus_under_numeric_is_refused_not_bound_to_the_unary_op.loft:1:46|40
+=== c174_macro_and_derive_syntax_are_not_part_of_loft
+fn test() {
+  macro = 1;
+  macro_rules = 2;
+  derive = 3;
+  proc_macro = 4;
+  assert_eq(macro + macro_rules + derive + proc_macro, 10, "ordinary identifiers");
+}
+
+fn main() { test(); }
+--- run 0
+=== c213_a_loop_takes_no_else_arm
+fn test() {
+  s = 0;
+  for x in [1, 2, 3] { s += x; } else { s = -1; };
+  assert(s == 6, "s {s}");
+}
+--- check 3
+Error: `else` after a statement belongs to a store — `place = value else { … }` runs when the write did not take; this statement writes no place at c213_a_loop_takes_no_else_arm.loft:3:38
+=== c213_a_loop_takes_no_else_arm.2
+fn test() {
+  i = 0;
+  while i < 3 { i += 1; } else { i = -1; };
+  assert(i == 3, "i {i}");
+}
+--- check 3
+Error: `else` after a statement belongs to a store — `place = value else { … }` runs when the write did not take; this statement writes no place at c213_a_loop_takes_no_else_arm.2.loft:3:31
+=== c213_a_loop_takes_no_else_arm.3
+struct User { name: text, age: integer }
+fn first_adult(v: vector<User>) -> User? {
+  for u in v { if u.age >= 18 { return u; } }
+  null
+}
+fn is_prime(n: integer) -> boolean {
+  if n < 2 { return false; }
+  for d in 2..n { if d * d > n { break; } if n % d == 0 { return false; } }
+  true
+}
+fn attempt(i: integer) -> boolean { i == 2 }
+fn test() {
+  kids = [User { name: "ann", age: 9 }, User { name: "bob", age: 12 }];
+  mixed = [User { name: "ann", age: 9 }, User { name: "cy", age: 30 }];
+  nobody = User { name: "nobody", age: 0 };
+  a = (first_adult(kids) ?? nobody).name;
+  b = (first_adult(mixed) ?? nobody).name;
+  assert(a == "nobody" and b == "cy", "a search that can miss: {a} {b}");
+  assert(is_prime(97) and !is_prime(91) and !is_prime(1), "nothing divided it");
+  ok = false;
+  tries = 0;
+  for i in 0..5 { tries += 1; if attempt(i) { ok = true; break; } }
+  assert(ok and tries == 3, "a retry that can give up: {ok} {tries}");
+}
+
+fn main() { test(); }
+--- run 0
+=== c61_local_dropped_outer_ok
+fn run() -> integer {
+  t = 0;
+  for a in 1..6 { t += a; }
+  t
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 15,
+        "Test failed {test_value} != 15"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== c61_local_shadow_renamed_ok
+fn run() -> integer {
+  x = 99;
+  for loop_x in 0..3 { x + loop_x; }
+  x
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== c61_nested_different_names_ok
+fn run() -> integer {
+  total = 0;
+  for i in 0..3 { for j in 10..13 { total += j + i; } }
+  total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 108,
+        "Test failed {test_value} != 108"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== c61_sequential_same_name_ok
+fn run() -> integer {
+  a = 0;
+  for i in 0..3 { a += i; }
+  b = 0;
+  for i in 10..13 { b += i; }
+  a + b
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 36,
+        "Test failed {test_value} != 36"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== capture_detected
+fn test() {
+  count = 0;
+  f = fn(x: integer) { count += x; };
+  f(1);
+}
+
+fn main() { test(); }
+--- run 0
+=== circular_init_error
+struct Bad {
+  a: integer init($.b),
+  b: integer init($.a),
+}
+fn test() {}
+--- check 3
+Error: circular init dependency: a -> b -> a at circular_init_error.loft:2:3
+Error: circular init dependency: b -> a -> b at circular_init_error.loft:3:3
+=== closure_record_multi_capture
+fn test() {
+  a = 1;
+  b = 2.0;
+  f = fn(x: integer) -> float { (a + x) as float + b };
+  assert(f(3) == 6.0);
+}
+
+fn main() { test(); }
+--- run 0
+=== closure_record_single_capture
+fn test() {
+  count = 0;
+  f = fn(x: integer) { count += x; };
+  f(1);
+}
+
+fn main() { test(); }
+--- run 0
+=== cross_type_eq_bool_float
+fn test() { b = true == 5.0; }
+--- check 3
+Error: No matching operator '==' on 'boolean' and 'float' at cross_type_eq_bool_float.loft:1:28|17
+=== cross_type_eq_bool_text
+fn test() { b = true == "x"; }
+--- check 3
+Error: No matching operator '==' on 'boolean' and 'text' at cross_type_eq_bool_text.loft:1:28|17
+=== cross_type_eq_enum_int
+enum Color { Red, Green, Blue }
+fn test() { c = Color.Green; b = c == 1; }
+--- check 3
+Error: No matching operator '==' on 'Color' and 'integer' — a `Color` is an enum, not a number: write `as integer` for its variant number (the first variant is 1) at cross_type_eq_enum_int.loft:2:40|34
+Warning[never-read]: Variable b is never read at cross_type_eq_enum_int.loft:2:33
+=== cross_type_eq_int_text
+fn test() { b = 5 == "x"; }
+--- check 3
+Error: No matching operator '==' on 'integer' and 'text' at cross_type_eq_int_text.loft:1:25|17
+=== cross_type_ne_int_enum
+enum Color { Red, Green, Blue }
+fn test() { c = Color.Green; b = 0 != c; }
+--- check 3
+Error: No matching operator '!=' on 'integer' and 'Color' — a `Color` is an enum, not a number: write `as integer` for its variant number (the first variant is 1) at cross_type_ne_int_enum.loft:2:40|34
+Warning[never-read]: Variable b is never read at cross_type_ne_int_enum.loft:2:33
+=== cross_type_ne_int_text
+fn test() { b = 5 != "x"; }
+--- check 3
+Error: No matching operator '!=' on 'integer' and 'text' at cross_type_ne_int_text.loft:1:25|17
+=== direct_call_to_stub
+enum Shape { Circle { r: float }, Rect { w: float, h: float } }
+fn area(self: Circle) -> float { self.r * self.r }
+fn area(self: Rect) -> float { }
+fn test() { r = Rect { w: 3.0, h: 4.0 }; _ = r.area(); }
+
+fn main() { test(); }
+--- run 0
+Warning[empty-body-return]: empty body on `area` implicitly returns the default `float` at direct_call_to_stub.loft:3:23|1
+=== direct_return_not_null
+fn always() -> integer {
+    return 42
+}
+fn test() { assert(always() == 42, "ok"); }
+
+fn main() { test(); }
+--- run 0
+=== double_field_name
+fn test(a: integer, b: integer, a: integer) { if a>b {} }
+--- check 3
+Error: Double attribute 'test.a' at double_field_name.loft:1:35|33
+=== each_circular_init_cycle_names_its_own_field
+struct Many {
+  p: integer = 1,
+  a: integer = $.b,
+  q: integer = 2,
+  b: integer = $.c,
+  r: integer = 3,
+  c: integer = $.a,
+}
+fn test() { m = Many {}; assert(m.p == 1, ""); }
+--- check 3
+Error: circular init dependency: a -> b -> c -> a at each_circular_init_cycle_names_its_own_field.loft:3:3
+Error: circular init dependency: b -> c -> a -> b at each_circular_init_cycle_names_its_own_field.loft:5:3
+Error: circular init dependency: c -> a -> b -> c at each_circular_init_cycle_names_its_own_field.loft:7:3
+=== empty_return
+fn routine(a: integer) -> integer {if a > 4 {return} 1}
+fn test() {}
+--- check 3
+Error: Expect expression after return at empty_return.loft:1:53|46
+=== emptying_a_container_under_a_live_link_says_replace
+struct R { n: integer }
+fn test() {
+  v = [R { n: 1 }, R { n: 2 }];
+  c = &v[0];
+  v = [];
+  c.n = 9;
+  println("{len(v)}");
+}
+--- check 3
+Error: cannot give `v` a new value while `c` references a place inside it — `c` names a place inside `v`, and replacing `v` leaves that place with nothing to point at. Move it after the last use of `c`, or bind without `&` to work on a copy at emptying_a_container_under_a_live_link_says_replace.loft:5:1
+=== enum_defined_twice_names_the_kind_with_its_article
+enum Shape { A, B }
+enum Shape { A, C }
+fn test() {}
+--- check 3
+Error: enum 'Shape' conflicts with an enum of the same name already defined at enum_defined_twice_names_the_kind_with_its_article.loft:1:13 — pick a different name at enum_defined_twice_names_the_kind_with_its_article.loft:2:13
+=== enum_variant_limit_refuses_the_255th
+enum Wide {
+  V0,
+  V1,
+  V2,
+  V3,
+  V4,
+  V5,
+  V6,
+  V7,
+  V8,
+  V9,
+  V10,
+  V11,
+  V12,
+  V13,
+  V14,
+  V15,
+  V16,
+  V17,
+  V18,
+  V19,
+  V20,
+  V21,
+  V22,
+  V23,
+  V24,
+  V25,
+  V26,
+  V27,
+  V28,
+  V29,
+  V30,
+  V31,
+  V32,
+  V33,
+  V34,
+  V35,
+  V36,
+  V37,
+  V38,
+  V39,
+  V40,
+  V41,
+  V42,
+  V43,
+  V44,
+  V45,
+  V46,
+  V47,
+  V48,
+  V49,
+  V50,
+  V51,
+  V52,
+  V53,
+  V54,
+  V55,
+  V56,
+  V57,
+  V58,
+  V59,
+  V60,
+  V61,
+  V62,
+  V63,
+  V64,
+  V65,
+  V66,
+  V67,
+  V68,
+  V69,
+  V70,
+  V71,
+  V72,
+  V73,
+  V74,
+  V75,
+  V76,
+  V77,
+  V78,
+  V79,
+  V80,
+  V81,
+  V82,
+  V83,
+  V84,
+  V85,
+  V86,
+  V87,
+  V88,
+  V89,
+  V90,
+  V91,
+  V92,
+  V93,
+  V94,
+  V95,
+  V96,
+  V97,
+  V98,
+  V99,
+  V100,
+  V101,
+  V102,
+  V103,
+  V104,
+  V105,
+  V106,
+  V107,
+  V108,
+  V109,
+  V110,
+  V111,
+  V112,
+  V113,
+  V114,
+  V115,
+  V116,
+  V117,
+  V118,
+  V119,
+  V120,
+  V121,
+  V122,
+  V123,
+  V124,
+  V125,
+  V126,
+  V127,
+  V128,
+  V129,
+  V130,
+  V131,
+  V132,
+  V133,
+  V134,
+  V135,
+  V136,
+  V137,
+  V138,
+  V139,
+  V140,
+  V141,
+  V142,
+  V143,
+  V144,
+  V145,
+  V146,
+  V147,
+  V148,
+  V149,
+  V150,
+  V151,
+  V152,
+  V153,
+  V154,
+  V155,
+  V156,
+  V157,
+  V158,
+  V159,
+  V160,
+  V161,
+  V162,
+  V163,
+  V164,
+  V165,
+  V166,
+  V167,
+  V168,
+  V169,
+  V170,
+  V171,
+  V172,
+  V173,
+  V174,
+  V175,
+  V176,
+  V177,
+  V178,
+  V179,
+  V180,
+  V181,
+  V182,
+  V183,
+  V184,
+  V185,
+  V186,
+  V187,
+  V188,
+  V189,
+  V190,
+  V191,
+  V192,
+  V193,
+  V194,
+  V195,
+  V196,
+  V197,
+  V198,
+  V199,
+  V200,
+  V201,
+  V202,
+  V203,
+  V204,
+  V205,
+  V206,
+  V207,
+  V208,
+  V209,
+  V210,
+  V211,
+  V212,
+  V213,
+  V214,
+  V215,
+  V216,
+  V217,
+  V218,
+  V219,
+  V220,
+  V221,
+  V222,
+  V223,
+  V224,
+  V225,
+  V226,
+  V227,
+  V228,
+  V229,
+  V230,
+  V231,
+  V232,
+  V233,
+  V234,
+  V235,
+  V236,
+  V237,
+  V238,
+  V239,
+  V240,
+  V241,
+  V242,
+  V243,
+  V244,
+  V245,
+  V246,
+  V247,
+  V248,
+  V249,
+  V250,
+  V251,
+  V252,
+  V253,
+  V254,
+}
+--- check 3
+Error: Too many enum variants — an enum holds at most 254, because a variant is one byte and 0 and 255 are reserved at enum_variant_limit_refuses_the_255th.loft:256:3|7
+=== every_keyed_kind_is_refused_as_a_vector_element
+struct Ent { k: integer, v: integer }
+fn test() { vh: vector<sorted<Ent[k]>> = []; }
+--- check 3
+Error: a `sorted` cannot be a vector ELEMENT — a keyed collection has no element form anything can write, so `vector<sorted<…>>` could only ever be declared and stay empty. Hold it in a struct and make a vector of THAT: the extra record is what the element would have been anyway. at every_keyed_kind_is_refused_as_a_vector_element.loft:2:41|31
+=== every_keyed_kind_is_refused_as_a_vector_element.2
+struct Ent { k: integer, v: integer }
+fn test() { vh: vector<index<Ent[k]>> = []; }
+--- check 3
+Error: a `index` cannot be a vector ELEMENT — a keyed collection has no element form anything can write, so `vector<index<…>>` could only ever be declared and stay empty. Hold it in a struct and make a vector of THAT: the extra record is what the element would have been anyway. at every_keyed_kind_is_refused_as_a_vector_element.2.loft:2:40|30
+=== every_keyed_kind_is_refused_as_a_vector_element.3
+struct Pt { x: integer, y: integer }
+fn test() { vh: vector<spatial<Pt[x, y]>> = []; }
+--- check 3
+Error: a `spatial` cannot be a vector ELEMENT — a keyed collection has no element form anything can write, so `vector<spatial<…>>` could only ever be declared and stay empty. Hold it in a struct and make a vector of THAT: the extra record is what the element would have been anyway. at every_keyed_kind_is_refused_as_a_vector_element.3.loft:2:44|34
+=== every_keyed_kind_is_refused_as_a_vector_element.4
+struct Wd { nm: text, v: integer }
+fn test() { vh: vector<trie<Wd[nm]>> = []; }
+--- check 3
+Error: a `trie` cannot be a vector ELEMENT — a keyed collection has no element form anything can write, so `vector<trie<…>>` could only ever be declared and stay empty. Hold it in a struct and make a vector of THAT: the extra record is what the element would have been anyway. at every_keyed_kind_is_refused_as_a_vector_element.4.loft:2:39|29
+=== exhausted_on_a_type_that_declares_none_is_refused
+struct Rs { n: integer }
+fn test() { r = Rs { n: 1 }; assert(exhausted(r), "e"); }
+--- check 3
+Error: Unknown function exhausted at exhausted_on_a_type_that_declares_none_is_refused.loft:2:37
+=== f2_dead_view_before_removal_keeps_writing_through
+struct Box { n: integer } fn check() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; c = &v[0]; c.n = 99; v.remove(2); v[0].n }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== field_capture_unknown_field
+enum Tok { Num { n: integer } }
+fn f(v: vector<Tok>) -> integer { match v { [ ( Num { nope } )* ] => 1, _ => -1 } }
+--- check 3
+Error: `nope` is not a field of Num at field_capture_unknown_field.loft:2:61
+=== field_type
+struct Rec { v: u8 }
+fn test() { r = Rec { v: "a" }; assert("{r}" == "{{v:\"a\"}}", "Object"); }
+--- check 3
+Error: Cannot assign text to field Rec.v of type u8 at field_type.loft:2:31|23
+=== fn_name_as_param_type
+fn helper() {}
+fn test(v: helper) {}
+--- check 3
+Error: Undefined type helper at fn_name_as_param_type.loft:2:19
+=== fn_name_as_typedef
+fn helper() {}
+type Alias = helper;
+fn test() { 1 }
+--- check 3
+Error: Undefined type helper at fn_name_as_typedef.loft:2:21
+=== formatting_a_struct_with_a_tuple_field_is_refused
+struct Holder { t: (integer, text) }
+fn test() { h = Holder { t: (1, "a") }; print("{h}"); }
+--- check 3
+Error: Cannot format type Holder — it reaches the tuple (integer, text), and a tuple has no rendering; format the members you want (`.0`, `.1`) or give that tuple a named struct at formatting_a_struct_with_a_tuple_field_is_refused.loft:2:52|48
+=== formatting_a_vector_of_tuples_is_refused
+fn test() { v = [(1, "a")]; print("{v}"); }
+--- check 3
+Error: Cannot format type vector<(integer, text)> — it reaches the tuple (integer, text), and a tuple has no rendering; format the members you want (`.0`, `.1`) or give that tuple a named struct at formatting_a_vector_of_tuples_is_refused.loft:1:40|36
+=== formatting_an_unbounded_type_variable_is_refused
+fn show<T>(v: T) -> text { "{v}" }
+         fn test() { assert(show(7) == "7", "never reached") }
+--- check 3
+Error: generic type T cannot be formatted — `"{…}"` needs a bound that renders it; write `<T: Printable>` (every built-in satisfies it, and a user type does by defining `operator to_text(self: T) -> text`) at formatting_an_unbounded_type_variable_is_refused.loft:1:33|29
+=== generator_remove_rejected
+fn gen() -> iterator<integer> { yield 1; yield 2; }
+         fn test() { #bound 2 for n in gen() { n#remove; } }
+--- check 3
+Error: `n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected.loft:2:57|48
+=== generic_bound_addable_refuses_subtraction
+fn probe<T: Addable>(a: T, b: T) -> T { a - b }
+fn test() { }
+--- check 3
+Error: generic type T: operator '-' needs the bound `Subtractable`; add it to the bounds of T at generic_bound_addable_refuses_subtraction.loft:1:47|41
+=== generic_bound_numeric_refuses_addition
+fn probe<T: Numeric>(a: T, b: T) -> T { a + b }
+fn test() { }
+--- check 3
+Error: generic type T: operator '+' needs the bound `Addable`; add it to the bounds of T at generic_bound_numeric_refuses_addition.loft:1:47|41
+=== generic_bound_numeric_refuses_division
+fn probe<T: Numeric>(a: T, b: T) -> T { a / b }
+fn test() { }
+--- check 3
+Error: generic type T: operator '/' requires a concrete type at generic_bound_numeric_refuses_division.loft:1:47|41
+=== generic_field_error
+fn bad<T>(x: T) -> integer { x.name }
+fn test() {}
+--- check 3
+Error: generic type T: field access requires a concrete type at generic_field_error.loft:1:38|30
+=== generic_fn_unknown_bound_errors
+fn foo<T: NonExistent>(x: T) -> T { x }
+fn test() {}
+--- check 3
+Error: 'NonExistent' is not a known interface at generic_fn_unknown_bound_errors.loft:1:32|25
+=== generic_fn_with_bound_parses
+fn identity<T: Ordered>(x: T) -> T { x }
+fn test() {}
+
+fn main() { test(); }
+--- run 0
+=== generic_operator_error
+fn bad<T>(x: T, y: T) -> T { x + y }
+fn test() {}
+--- check 3
+Error: generic type T: operator '+' needs the bound `Addable`; add it to the bounds of T at generic_operator_error.loft:1:36|30
+=== genuinely_unread_local_and_parameter_still_warn
+fn takes(a: integer, b: integer) -> integer { return a; }
+fn test() {
+    unused = 42;
+    used = takes(1, 2);
+    assert(used == 1, "used");
+}
+
+fn main() { test(); }
+--- run 0
+Warning[never-read]: Parameter b is never read at genuinely_unread_local_and_parameter_still_warn.loft:1:46
+Warning[never-read]: Variable unused is never read at genuinely_unread_local_and_parameter_still_warn.loft:3:13
+=== gh247_capturing_closure_in_vector_rejected_call
+fn make(k: integer) -> fn() -> integer { fn() -> integer { k * 2 } }
+fn test() { fs: vector<fn() -> integer> = [make(1)]; }
+--- check 3
+Error: a capturing closure cannot be stored in a collection: a collection has one element layout and each capture set is its own record shape — hold it in a struct field, or store a non-capturing fn that reads the state from a struct field at gh247_capturing_closure_in_vector_rejected_call.loft:2:52|44
+Warning[never-read]: Variable fs is never read at gh247_capturing_closure_in_vector_rejected_call.loft:2:16
+=== gh247_capturing_closure_in_vector_rejected_direct
+fn test() { k = 3; fs: vector<fn() -> integer> = [fn() -> integer { k * 2 }]; }
+--- check 3
+Error: a capturing closure cannot be stored in a collection: a collection has one element layout and each capture set is its own record shape — hold it in a struct field, or store a non-capturing fn that reads the state from a struct field at gh247_capturing_closure_in_vector_rejected_direct.loft:1:77|51
+Warning[never-read]: Variable fs is never read at gh247_capturing_closure_in_vector_rejected_direct.loft:1:23
+=== gh247_noncapturing_closure_in_vector_ok
+fn dbl(x: integer) -> integer { x * 2 }
+fn test() { fs: vector<fn(integer) -> integer> = [dbl, fn(y: integer) -> integer { 7 }]; assert(len(fs) == 2, "fs"); }
+
+fn main() { test(); }
+--- run 0
+=== gh253_bang_on_not_null_warns
+fn test() { h: u8 = 3; if !h { h = 4; } }
+
+fn main() { test(); }
+--- run 0
+Warning[redundant-null-negation]: '!' on a 'not null' u8 is always false — '!x' tests whether x is null, and a 'not null' value is never null at gh253_bang_on_not_null_warns.loft:1:31|27
+=== gh253_bang_on_nullable_is_quiet
+fn test() { n: integer = 3; if !n { n = 4; } assert(n == 3, "ok"); }
+
+fn main() { test(); }
+--- run 0
+=== gh256_bool_null_coalesce_supported
+pub fn test() {
+    test_value = {false ?? true};
+    assert(
+        test_value == false,
+        "Test failed {test_value} != false"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== h_view_drop_growth_under_a_nested_droppable_view_is_error
+struct H { id: integer } operator drop(self: H) { print("D{self.id}"); } struct Inner { h: H } struct Holder { inners: vector<Inner>, tag: integer } fn test() { o = Holder { inners: [Inner { h: H { id: 1 } }], tag: 0 }; e = o.inners[0]; o.inners += [Inner { h: H { id: 2 } }]; print("{e.h.id}\n"); }
+--- check 3
+Error: cannot grow `o` while `e` references a place inside it — `e` would be given its own copy of `Inner`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Move it after the last use of `e`, or read `Inner` where it lives at h_view_drop_growth_under_a_nested_droppable_view_is_error.loft:1:1
+=== h_view_drop_growth_under_a_plain_droppable_view_is_error
+struct H { id: integer } operator drop(self: H) { print("D{self.id}"); } struct Bag { v: vector<H>, tag: integer } fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; e = b.v[0]; b.v += [H { id: 2 }]; print("{e.id}\n"); }
+--- check 3
+Error: cannot grow `b` while `e` references a place inside it — `e` would be given its own copy of `H`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Move it after the last use of `e`, or read `H` where it lives at h_view_drop_growth_under_a_plain_droppable_view_is_error.loft:1:1
+=== h_view_drop_reassigned_base_under_a_plain_droppable_view_is_error
+struct H { id: integer } operator drop(self: H) { print("D{self.id}"); } struct Bag { v: vector<H>, tag: integer } fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; e = b.v[0]; b = Bag { v: [], tag: 9 }; print("{e.id}\n"); }
+--- check 3
+Error: cannot give `b` a new value while `e` references a place inside it — `e` would be given its own copy of `H`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Move it after the last use of `e`, or read `H` where it lives at h_view_drop_reassigned_base_under_a_plain_droppable_view_is_error.loft:1:1
+=== h_view_drop_removal_under_a_plain_droppable_view_is_error
+struct H { id: integer } operator drop(self: H) { print("D{self.id}"); } struct Bag { v: vector<H>, tag: integer } fn test() { b = Bag { v: [H { id: 1 }, H { id: 2 }], tag: 0 }; e = b.v[1]; b.v.remove(0); print("{e.id}\n"); }
+--- check 3
+Error: cannot remove from `b` while `e` references a place inside it — `e` would be given its own copy of `H`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Move it after the last use of `e`, or read `H` where it lives at h_view_drop_removal_under_a_plain_droppable_view_is_error.loft:1:1
+=== if_expr_with_else_ok
+fn test() {
+    x = if true { 42 } else { 0 };
+    assert(x == 42, "ok");
+}
+
+fn main() { test(); }
+--- run 0
+=== if_expr_without_else
+fn test() {
+    x = if true { 42 };
+    println("{x}");
+}
+--- check 3
+Error: If-expression produces a value but has no else clause; add an else branch or make the body a statement at if_expr_without_else.loft:2:24|9
+=== if_statement_without_else_ok
+fn test() {
+    x = 10;
+    if x > 5 {
+        println("{x}");
+    }
+}
+
+fn main() { test(); }
+--- run 0
+10
+=== implicit_return_not_null
+fn double(n: integer) -> integer {
+    n * 2
+}
+fn test() { assert(double(3) == 6, "ok"); }
+
+fn main() { test(); }
+--- run 0
+=== index_non_indexable
+fn test() { v = 5; v[1]; }
+--- check 3
+Error: a value of type integer cannot be indexed: `[…]` belongs to vector, text and the keyed collections at index_non_indexable.loft:1:23|22
+=== index_on_a_generator_is_refused
+fn gen() -> iterator<integer> { for i in 0..2 { yield i; } }
+fn test() { #bound 2 for x in gen() { assert(x#index > 0, "i"); } }
+--- check 3
+Error: 'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_generator_is_refused.loft:2:55|46
+=== index_on_a_programs_iterator_is_refused
+struct Ct { at: integer }
+operator next(self: Ct) -> integer? { if self.at > 2 { return null; } self.at += 1; self.at }
+fn test() { c = Ct { at: 0 }; #bound 3 for x in c { assert(x#index > 0, "i"); } }
+--- check 3
+Error: 'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_programs_iterator_is_refused.loft:3:69|60
+=== index_on_an_index_collection_is_refused_once
+struct Pt { k: integer }
+fn test() { ix: index<Pt[k]> = [Pt { k: 2 }]; for p in ix { assert(p#index > 0, "i"); } }
+--- check 3
+Error: #index is not supported on index<T> collections (it holds an internal record number, not a sequential counter); use #count instead at index_on_an_index_collection_is_refused_once.loft:2:77|68
+=== indexing_a_type_without_op_index_names_the_method
+struct Plain { v: integer }
+         fn test() { p = Plain { v: 1 }; p[0] }
+--- check 3
+Error: `Plain` cannot be indexed: `[…]` belongs to the built-in collections — give `Plain` a method that reads an element, and call it at indexing_a_type_without_op_index_names_the_method.loft:2:45|44
+=== indexing_an_unbounded_type_variable_is_refused
+fn bad<I>(x: I) -> integer { x[0] }
+         fn test() { bad([7]) }
+--- check 3
+Error: generic type I: `[…]` belongs to the built-in collections — bound `I` by an interface with a method that reads an element, and call it at indexing_an_unbounded_type_variable_is_refused.loft:1:33|32
+=== insert_refuses_an_element_of_another_type
+fn test() { v = [1, 2]; insert(v, 0, "x"); assert(len(v) == 3, ""); }
+--- check 3
+Error: insert cannot store text in a vector<integer>; cast it explicitly with 'as integer' at insert_refuses_an_element_of_another_type.loft:1:43|25
+=== insert_refuses_an_implicit_narrowing
+fn test() { v: vector<u8> = [1, 2]; n = 300; insert(v, 1, n); assert(len(v) == 3, ""); }
+--- check 3
+Error: cannot implicitly narrow integer to u8 (may lose data) — give it a fallback with `?? <value>`, or make the destination `u8?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 255`) at insert_refuses_an_implicit_narrowing.loft:1:62|46
+=== interface_duplicate_name_rejected
+interface Foo {}
+interface Foo {}
+fn test() {}
+--- check 3
+Error: Cannot redefine interface 'Foo' at interface_duplicate_name_rejected.loft:2:16
+=== interface_empty_parses
+interface Foo {}
+fn test() {}
+
+fn main() { test(); }
+--- run 0
+=== interface_factory_method_rejected
+interface Creatable { fn create() -> Self }
+fn test() {}
+--- check 3
+Error: 'create' returns Self without a 'self: Self' first parameter, and that parameter is what names the type Self stands for — take the starting value as a parameter instead (`fn f<T: I>(…, start: T) -> T`) at interface_factory_method_rejected.loft:1:44|23
+=== interface_op_sugar_for_a_reserved_operator_is_refused
+interface Combinable { op & (self: Self, other: Self) -> Self
+op ^ (self: Self, other: Self) -> Self }
+fn test() {}
+--- check 3
+Error: an interface names the definition that meets it: `op &` is spelled a method a type can define; this operator is reserved at interface_op_sugar_for_a_reserved_operator_is_refused.loft:1:30|24
+Error: an interface names the definition that meets it: `op ^` is spelled a method a type can define; this operator is reserved at interface_op_sugar_for_a_reserved_operator_is_refused.loft:2:7|1
+=== interface_satisfaction_distinguishes_amp_self_from_plain_self
+interface Reader { fn show_r(self: Self) -> text }
+fn show_r(self: &float) -> text { self = 0.0; "{self}" }
+fn read_it<T: Reader>(x: T) -> text { x.show_r() }
+
+pub fn test() {
+    _ = read_it(1.5);
+}
+--- check 3
+Error: 'float' does not satisfy interface 'Reader': 'show_r' takes '&float' where the interface declares 'float' at interface_satisfaction_distinguishes_amp_self_from_plain_self.loft:6:21|9
+=== interface_satisfaction_distinguishes_amp_self_from_plain_self.2
+interface Resettable { fn reset_r(self: &Self) }
+fn reset_r(self: float) { assert(self == self); }
+fn do_reset<T: Resettable>(x: &T) { x.reset_r(); }
+fn call_it() { f = 1.5; do_reset(f); }
+
+pub fn test() {
+    0;
+}
+--- check 3
+Error: 'float' does not satisfy interface 'Resettable': 'reset_r' takes 'float' where the interface declares '&float' at interface_satisfaction_distinguishes_amp_self_from_plain_self.2.loft:4:36|25
+=== interface_with_method_parses
+interface Showable { fn display(self: Self) -> text }
+fn test() {}
+
+fn main() { test(); }
+--- run 0
+=== keyed_collection_as_a_vector_element_is_refused
+struct Ent { k: integer, v: integer }
+fn test() { vh: vector<hash<Ent[k]>> = []; }
+--- check 3
+Error: a `hash` cannot be a vector ELEMENT — a keyed collection has no element form anything can write, so `vector<hash<…>>` could only ever be declared and stay empty. Hold it in a struct and make a vector of THAT: the extra record is what the element would have been anyway. at keyed_collection_as_a_vector_element_is_refused.loft:2:39|29
+=== keyed_collection_unknown_key_field_is_a_diagnostic_not_an_ice
+struct At { ca_key: integer, ca_at: integer }
+struct W { idx: hash<At[ca_kye]> }
+--- check 3
+Error: Field `idx`: `ca_kye` is not a field of `At`, so it cannot be a key — did you mean `ca_key`? A keyed collection names its keys as FIELDS OF ITS ELEMENT — write `hash<Element[key_field]>`, not `hash<key, Element>` at keyed_collection_unknown_key_field_is_a_diagnostic_not_an_ice.loft:2:11
+=== keyed_collection_unknown_key_field_lists_the_fields_when_it_cannot_suggest
+struct At { ca_key: integer, ca_at: integer }
+struct W { idx: sorted<At[zzzzzz]> }
+--- check 3
+Error: Field `idx`: `zzzzzz` is not a field of `At`, so it cannot be a key — the fields of `At` are: ca_key, ca_at. A keyed collection names its keys as FIELDS OF ITS ELEMENT — write `hash<Element[key_field]>`, not `hash<key, Element>` at keyed_collection_unknown_key_field_lists_the_fields_when_it_cannot_suggest.loft:2:11
+=== keyed_partial_key_in_value_position_is_error
+struct Item { nr: integer, label: text, val: integer } struct DB { idx: index<Item[nr, label]> } fn test() { db = DB { idx: [ Item{nr:10,label:"a",val:1} ] }; x = db.idx[10]; }
+--- check 3
+Error: a keyed partial-key match is a `for`-loop iterator, not a value — iterate it directly (`for x in coll[key] { … }`) or give every key field for a single-record lookup at keyed_partial_key_in_value_position_is_error.loft:1:174|171
+Warning[never-read]: Variable x is never read at keyed_partial_key_in_value_position_is_error.loft:1:163
+=== keyed_partial_key_removal_through_a_nullable_collection_is_error
+struct Kk { a: integer, b: integer, v: integer } struct D { m: index<Kk[a, b]>? } fn test() { d = D { m: [ Kk{a:1,b:2,v:7} ] }; d.m[1] = null; }
+--- check 3
+Error: a keyed partial-key match is a `for`-loop iterator, not a value — iterate it directly (`for x in coll[key] { … }`) or give every key field for a single-record lookup at keyed_partial_key_removal_through_a_nullable_collection_is_error.loft:1:135|133
+Error: Cannot assign null to a partial-key lookup — provide all key fields to remove a single entry at keyed_partial_key_removal_through_a_nullable_collection_is_error.loft:1:143|129
+=== keyed_range_slice_in_value_position_is_error
+struct Item { nr: integer, val: integer } struct DB { idx: index<Item[nr]> } fn test() { db = DB { idx: [ Item{nr:10,val:1} ] }; x = db.idx[10..=30]; }
+--- check 3
+Error: a keyed range slice is a `for`-loop iterator, not a value — iterate it directly (`for x in coll[lo..hi] { … }`) or materialise a vector with a comprehension (`[for x in coll[lo..hi] { x }]`) at keyed_range_slice_in_value_position_is_error.loft:1:148
+Warning[never-read]: Variable x is never read at keyed_range_slice_in_value_position_is_error.loft:1:133
+=== keyword_assert_as_fn
+fn assert() {}
+fn test() {}
+--- check 3
+Error: `assert` is reserved: the language gives it a meaning of its own, now and in later versions, so a program cannot define a function by that name; choose another name at keyword_assert_as_fn.loft:1:10|1
+=== keyword_debug_assert_as_fn
+fn debug_assert() {}
+fn test() {}
+--- check 3
+Error: `debug_assert` is reserved: the language gives it a meaning of its own, now and in later versions, so a program cannot define a function by that name; choose another name at keyword_debug_assert_as_fn.loft:1:16|1
+=== keyword_panic_as_fn
+fn panic() {}
+fn test() {}
+--- check 3
+Error: `panic` is reserved: the language gives it a meaning of its own, now and in later versions, so a program cannot define a function by that name; choose another name at keyword_panic_as_fn.loft:1:9|1
+=== keyword_sizeof_as_fn
+fn sizeof() {}
+fn test() {}
+--- check 3
+Error: `sizeof` is reserved: the language gives it a meaning of its own, now and in later versions, so a program cannot define a function by that name; choose another name at keyword_sizeof_as_fn.loft:1:10|1
+=== l1_missing_semicolon_in_body_single_diagnostic
+fn foo(x: integer) -> integer {
+  y = x + 1
+  y * 2
+}
+fn test() {}
+--- check 3
+Error: Expect token ; at l1_missing_semicolon_in_body_single_diagnostic.loft:2:12
+=== l1_missing_semicolon_single_diagnostic
+fn test() {
+  x = 1
+  y = 2;
+  assert(x + y == 3, "");
+}
+--- check 3
+Error: Expect token ; at l1_missing_semicolon_single_diagnostic.loft:2:8
+=== legitimate_stub_sharing_is_not_a_conflict
+interface Q1 { fn gamma(self: Self) -> integer }
+interface Q2 { fn gamma(self: Self) -> integer }
+struct B1301 { v: integer }
+fn gamma(self: B1301) -> integer { self.v }
+fn one<T: Q1>(x: T) -> integer { x.gamma() }
+fn two<T: Q2>(x: T) -> integer { x.gamma() + 1 }
+fn test() -> integer { return one(B1301 { v: 7 }) + two(B1301 { v: 7 }); }
+
+fn main() { _ = test(); }
+--- run 0
+=== legitimate_stub_sharing_is_not_a_conflict.2
+interface P1 { fn alpha(self: Self) -> integer }
+interface P2 { fn beta(self: Self, n: integer) -> integer }
+struct C1301 { v: integer }
+fn alpha(self: C1301) -> integer { self.v }
+fn beta(self: C1301, n: integer) -> integer { self.v * n }
+fn one<T: P1>(x: T) -> integer { x.alpha() }
+fn two<T: P2>(x: T) -> integer { x.beta(10) }
+fn test() -> integer { return one(C1301 { v: 7 }) + two(C1301 { v: 7 }); }
+
+fn main() { _ = test(); }
+--- run 0
+=== legitimate_stub_sharing_is_not_a_conflict.3
+interface R1 { fn delta(self: Self) -> integer }
+interface R2 { fn delta(self: Self, n: integer) -> integer }
+struct D1301 { v: integer }
+fn delta(self: D1301) -> integer { self.v }
+fn one<T: R1>(x: T) -> integer { x.delta() }
+fn two<U: R2>(x: U) -> integer { x.delta(1) }
+fn test() -> integer { return one(D1301 { v: 7 }); }
+
+fn main() { _ = test(); }
+--- run 0
+=== lexeme_missing
+enum Token { Kw { name: text }, Num { value: integer } }
+fn f(v: vector<Token>) -> integer { match v { [ "x" ] => 1, _ => -1 } }
+--- check 3
+Error: Token has no `#lexeme` field a text literal can match — mark a field `#lexeme` or write the variant pattern at lexeme_missing.loft:2:54
+=== link_field_type
+struct Bad { f: &integer }
+fn test() { }
+--- check 3
+Error: `&` marks a variable, a parameter or a return type as a link to a place (`fn f(x: &T) -> &T`, `x = &a`); a field, an element or a tuple member holds a value and cannot be a link — drop the `&` (a field that points into another store is `reference<T>`) at link_field_type.loft:1:25|17
+=== local_not_captured
+fn test() {
+  f = fn(x: integer) -> integer { y = x + 1; y };
+  assert(f(1) == 2);
+}
+
+fn main() { test(); }
+--- run 0
+=== mixed_enums
+enum E1 { V1 }
+enum E2 { V2 }
+fn a(v: E2) -> E2 { v }
+fn test() { _ = a(E1.V1) }
+--- check 3
+Error: expected E2, got E1 on argument 1 of call to a at mixed_enums.loft:4:19|17
+=== module_scope_struct_ctor_no_ice
+struct P { x: integer }
+CFG p = P { x: 1 };
+fn test() { }
+--- check 3
+Error: Expect token = at module_scope_struct_ctor_no_ice.loft:2:6
+=== multi_buffer_text_constant_rejected
+B = "q"; A = B + "{1 + 1}" + B; fn test() { a = A; }
+--- check 3
+Error: text constant 'A' is assembled in a way that cannot be pasted at a use site — a constant is inlined at every reference, and this initialiser builds its value across more than one buffer.  Use a zero-argument function instead: `fn a() -> text { … }`, then call `a()` at multi_buffer_text_constant_rejected.loft:1:32|10
+Warning[never-read]: Variable a is never read at multi_buffer_text_constant_rejected.loft:1:48
+=== multi_pattern_capture_type_mismatch
+enum Rec { Ri { k: integer }, Rt { k: text } }
+fn f(r: Rec) -> integer { match r { Ri { k }, Rt { k } => k, _ => 0 } }
+--- check 3
+Error: multi-pattern arm: capture 'k' is text in this pattern but integer in the first — every listed pattern must bind the same captures at the same type at multi_pattern_capture_type_mismatch.loft:2:55|52
+=== multi_pattern_guard_holds
+enum Rec { Ra { k: integer }, Rb { k: integer } }
+fn f(r: Rec) -> integer { match r { Ra { k }, Rb { k } if k > 0 => k, _ => 0 } }
+
+pub fn test() {
+    test_value = {f(Rb { k: 4 }) * 100 + f(Ra { k: -3 })};
+    assert(
+        test_value == 400,
+        "Test failed {test_value} != 400"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== multi_pattern_partial_overlap
+enum Rec { Ra { u: integer }, Rb { w: integer } }
+fn f(r: Rec) -> integer { match r { Ra { u }, Rb { w } => (u ?? 0) * 10 + (w ?? 0), _ => 0 } }
+
+pub fn test() {
+    test_value = {f(Ra { u: 3 }) * 100 + f(Rb { w: 4 })};
+    assert(
+        test_value == 3004,
+        "Test failed {test_value} != 3004"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== multi_pattern_subpattern_binds_no_capture
+enum Sub { Sp, Sq }
+enum Rec { Ra { i: Sub }, Rb { i: Sub } }
+fn f(r: Rec) -> integer { match r { Ra { i }, Rb { i: Sp } => if i == null { 2 } else { 3 }, _ => 1 } }
+
+pub fn test() {
+    test_value = {f(Ra { i: Sq }) * 100 + f(Rb { i: Sp }) * 10 + f(Rb { i: Sq })};
+    assert(
+        test_value == 321,
+        "Test failed {test_value} != 321"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== multi_pattern_union_not_exhaustive
+enum Rec { Ra { k: integer }, Rb { k: integer }, Rc { k: integer } }
+fn f(r: Rec) -> integer { match r { Ra { k }, Rb { k } => k } }
+--- check 3
+Error: match on Rec is not exhaustive — missing: Rc; add the missing variants or a '_ =>' wildcard at multi_pattern_union_not_exhaustive.loft:2:34|27
+=== mutually_nullable_fields_are_children
+struct A { val: integer, b: B? }
+struct B { val: integer, a: A? }
+fn test() {
+    x = A { val: 1, b: B { val: 2, a: A { val: 3 } } };
+    assert(x.b.a.val == 3 && !x.b.a.b, "three levels");
+}
+
+fn main() { test(); }
+--- run 0
+=== no_capture_no_error
+fn test() {
+  f = fn(x: integer) -> integer { x + 1 };
+  assert(f(1) == 2);
+}
+
+fn main() { test(); }
+--- run 0
+=== no_unreachable_after_branch_return
+fn compute(x: integer) -> integer {
+    if x > 0 { return x };
+    0
+}
+fn test() { assert(compute(5) == 5, "ok"); }
+
+fn main() { test(); }
+--- run 0
+=== non_cyclic_nested_struct_ok
+struct Inner { x: integer }
+struct Outer { i: Inner, y: integer }
+fn test() {
+    o = Outer { i: Inner { x: 1 }, y: 2 };
+    assert(o.i.x == 1, "nested");
+}
+
+fn main() { test(); }
+--- run 0
+=== null_element_in_value_enum_vector_rejected
+enum Color { Red, Green, Blue }
+fn test() { v: vector<Color?> = [Color.Red, null]; }
+--- check 0
+ok
+Warning[never-read]: Variable v is never read at null_element_in_value_enum_vector_rejected.loft:2:15
+=== nullable_receiver_implements_its_variant
+enum Sh {
+    Ci { r: integer },
+    Sq { s: integer },
+    Tr { t: integer }
+}
+fn ar(self: Ci) -> integer { self.r }
+fn ar(self: Sq?) -> integer { if self == null { 0 } else { self.s } }
+fn test() { s: Sh = Ci { r: 1 }; _ = s.ar(); }
+--- check 3
+Error: call of `ar` on `Sh` is not exhaustive — missing: Tr; add `fn ar(self: …)` for each missing variant, or a fallback `fn ar(self: Sh)` that every variant without one reaches at nullable_receiver_implements_its_variant.loft:8:45|39
+=== one_interface_may_declare_both_arities_of_minus
+interface SubNeg { operator minus(self: Self, other: Self) -> Self
+operator negate(self: Self) -> Self }
+fn both<T: SubNeg>(a: T, b: T) -> T { -(a - b) }
+
+pub fn test() {
+    test_value = {both(10, 3)};
+    assert(
+        test_value == -7,
+        "Test failed {test_value} != -7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== one_nullable_hop_makes_the_cycle_finite
+struct A { val: integer, b: B }
+struct B { val: integer, a: A? }
+fn test() {
+    x = A { val: 1, b: B { val: 2 } };
+    assert(x.b.val == 2 && !x.b.a, "an A holds a B");
+}
+
+fn main() { test(); }
+--- run 0
+=== op_copy_takes_only_self_and_cannot_return
+struct Tx { t: text }
+         operator drop(self: Tx) { assert(self.t != "", "t") }
+         operator copy(self: Tx, extra: integer) -> boolean { extra > 0 && self.t != "" }
+         fn test() { x = Tx { t: "a" }; }
+--- check 3
+Error: `operator copy` cannot return — it runs on the new copy with no caller to answer; anything whose failure matters stays an explicit call at op_copy_takes_only_self_and_cannot_return.loft:3:52|50
+Error: `operator copy` takes only `self` — the compiler calls it, so a second argument has nowhere to come from at op_copy_takes_only_self_and_cannot_return.loft:3:52|50
+=== op_drop_cannot_return
+struct Tx { t: text }
+         operator drop(self: Tx) -> boolean { self.t != "" }
+         fn test() { x = Tx { t: "a" }; }
+--- check 3
+Error: `operator drop` cannot return — it runs at scope end with no caller to answer; anything whose failure matters stays an explicit call at op_drop_cannot_return.loft:2:36|34
+=== op_drop_takes_only_self
+struct Tx { t: text }
+         operator drop(self: Tx, extra: integer) { assert(extra > 0, self.t) }
+         fn test() { x = Tx { t: "a" }; }
+--- check 3
+Error: `operator drop` takes only `self` — the compiler calls it, so a second argument has nowhere to come from at op_drop_takes_only_self.loft:2:51|50
+=== operator_compare_answering_a_nullable_ordering_is_refused
+struct P { v: integer }
+operator compare(self: P, o: P) -> Ordering? { self.v <=> o.v }
+fn test() { }
+--- check 3
+Error: `operator compare` takes `self` and the value it is compared with, and answers an `Ordering`: `operator compare(self: P, other: P) -> Ordering` at operator_compare_answering_a_nullable_ordering_is_refused.loft:2:47|33
+=== operator_compare_of_the_wrong_shape
+struct P { v: integer }
+operator compare(self: P, other: P) -> integer { self.v - other.v }
+fn test() { }
+--- check 3
+Error: `operator compare` takes `self` and the value it is compared with, and answers an `Ordering`: `operator compare(self: P, other: P) -> Ordering` at operator_compare_of_the_wrong_shape.loft:2:49|37
+=== operator_conversion_between_two_foreign_types
+operator to_integer(self: text) -> integer { len(self) }
+fn test() { }
+--- check 3
+Error: `operator to_integer` converts `text` to `integer`, and neither is a type of this package: a conversion is defined with the type it converts from or into at operator_conversion_between_two_foreign_types.loft:1:45|33
+=== operator_conversion_named_for_another_type
+value struct D { ms: integer }
+operator to_float(self: D) -> integer { self.ms }
+fn test() { }
+--- check 3
+Error: `operator to_float` answers `integer`, whose conversion is `to_integer`: the name after `to_` is the type the conversion answers, in snake case (`to_date_time` answers `DateTime`) at operator_conversion_named_for_another_type.loft:2:40|28
+=== operator_conversion_with_a_second_parameter
+value struct D { ms: integer }
+operator to_integer(self: D, k: integer) -> integer { self.ms + k }
+fn test() { }
+--- check 3
+Error: `operator to_integer` converts `self` and nothing else: `operator to_integer(self: S) -> integer` at operator_conversion_with_a_second_parameter.loft:2:54|42
+=== operator_equals_is_refused
+value struct D { n: integer }
+operator equals(self: D, other: D) -> boolean { self.n % 10 == other.n % 10 }
+fn test() { }
+--- check 3
+Error: `==` is always structural, for every type: there is no `operator equals` — write a named method (`same_second(self, other)`) and call it at operator_equals_is_refused.loft:2:48|36
+=== operator_next_answering_a_non_null_value_is_refused
+struct C { n: integer }
+operator next(self: C) -> boolean { self.n += 1; self.n < 3 }
+fn test() { }
+--- check 3
+Error: `operator next` has the wrong shape: `operator next(self: T) -> E?`, answering null when the walk is done — a cursor that advances and answers whether it did is a plain `fn next` at operator_next_answering_a_non_null_value_is_refused.loft:2:36|24
+=== operator_next_of_the_wrong_shape
+struct C { n: integer }
+operator next(self: C, k: integer) -> integer? { if self.n > k { null } else { 1 } }
+fn test() { }
+--- check 3
+Error: `operator next` has the wrong shape: `operator next(self: T) -> E?`, answering null when the walk is done — a cursor that advances and answers whether it did is a plain `fn next` at operator_next_of_the_wrong_shape.loft:2:49|36
+=== operator_of_a_form_not_built_yet
+struct P { v: integer }
+operator power(self: P, e: integer) -> P { P { v: self.v * e } }
+fn test() { }
+--- check 3
+Error: `operator power` will back `**`, which a type cannot define yet; declare it with `fn` as an ordinary method for now at operator_of_a_form_not_built_yet.loft:2:43|37
+=== operator_plus_of_the_wrong_shape
+value struct Du { ms: integer }
+operator plus(self: Du) -> Du { self }
+fn test() { }
+--- check 3
+Error: `operator plus` takes `self` and the right operand of `+`, and answers the result: `operator plus(self: Du, other: U) -> V` at operator_plus_of_the_wrong_shape.loft:2:32|25
+=== operator_plus_without_self
+value struct Du { ms: integer }
+operator plus(a: Du, b: Du) -> Du { Du { ms: a.ms + b.ms } }
+fn test() { }
+--- check 3
+Error: `operator plus` is a method: its first parameter is `self`, the type `+` is written on — `operator plus(self: T, other: U) -> V` at operator_plus_without_self.loft:2:36|29
+=== operator_with_a_name_that_backs_nothing
+struct P { v: integer }
+pub operator frob(self: P, other: P) -> Ordering { self.v <=> other.v }
+fn test() { }
+--- check 3
+Error: `frob` is not an operator: `operator` takes the name of the form it backs — `compare` for `<`, `<=`, `>` and `>=`, `plus` for `+`, `minus` for `-`, `times` for `*`, `divided_by` for `/`, `remainder` for `%`, `negate` for a unary `-`, `next` for `for e in x`, `to_text` for `"{x}"`, `to_<type>` for `x as <type>`; declare an ordinary method with `fn` at operator_with_a_name_that_backs_nothing.loft:2:51|38
+=== outside_a_loop_keeps_its_own_message
+fn test() { k = 0; k#break }
+--- check 3
+Error: Cannot break outside a loop: `k#break` leaves a loop of this function, and a function cannot end its caller's loop — answer a value the loop tests (`if !step(c) { break; }`), or take the rest of the cursor at outside_a_loop_keeps_its_own_message.loft:1:29
+=== p07_no_suggest_distant_name
+fn test() { foo = 5; printbar == 1 }
+--- check 3
+Error: Unknown variable 'printbar' at p07_no_suggest_distant_name.loft:1:22
+Warning[never-read]: Variable foo is never read at p07_no_suggest_distant_name.loft:1:18
+=== p07_no_suggest_sibling_fn_scope
+fn other() { cousin = 99; }
+fn test() { cousn == 1 }
+--- check 3
+Warning[never-read]: Variable cousin is never read at p07_no_suggest_sibling_fn_scope.loft:1:22
+Error: Unknown variable 'cousn' at p07_no_suggest_sibling_fn_scope.loft:2:13
+=== p07_no_suggest_single_letter_typo
+fn test() { x = 5; y == 1 }
+--- check 3
+Error: Unknown variable 'y' at p07_no_suggest_single_letter_typo.loft:1:20
+Warning[never-read]: Variable x is never read at p07_no_suggest_single_letter_typo.loft:1:16
+=== p07_suggest_undefined_type
+struct Counter { n: integer }
+fn build() -> Conter { Counter { n: 0 } }
+fn test() {}
+--- check 3
+Error: Undefined type Conter — did you mean 'Counter'? at p07_suggest_undefined_type.loft:2:23
+=== p07_suggest_unknown_function
+fn double(x: integer) -> integer { x + x }
+fn test() { doublet(5); }
+--- check 3
+Error[unknown-function]: Unknown function doublet — did you mean 'double'? at p07_suggest_unknown_function.loft:2:13
+=== p128_constant_with_type_annotation_parses
+QUAD: vector<integer> = [1, 2, 3];
+fn test() {}
+
+fn main() { test(); }
+--- run 0
+=== p206_match_arrow_rejected_scalar
+fn test() { x = 1; match x { 0 => 0, _ -> 99 } }
+--- check 3
+Error: match arm separator is `=>`, not `->` at p206_match_arrow_rejected_scalar.loft:1:42
+=== p206_match_arrow_rejected_tuple
+fn test() { t = (1, 2); match t { (0, _) => 0, (a, b) -> a + b } }
+--- check 3
+Error: match arm separator is `=>`, not `->` at p206_match_arrow_rejected_tuple.loft:1:57
+=== p213_noncapturing_closure_in_struct_field_works
+struct Box { cb: fn(integer) -> integer }
+fn test() {
+    b = Box { cb: fn(x: integer) -> integer { x + 1 } };
+    print("{b.cb(10)}\n");
+}
+
+fn main() { test(); }
+--- run 0
+11
+=== p257_bind_before_lambda_workaround_works
+fn test() {
+    items = [10, 20, 30];
+    x = items[1];
+    f = fn(dx: integer) -> integer { x + dx };
+    print("{f(5)}\n");
+}
+
+fn main() { test(); }
+--- run 0
+25
+=== p257_vector_capture_in_closure_works
+fn test() {
+    items = [10, 20, 30];
+    f = fn(idx: integer) -> integer { items[idx] ?? 0 };
+    print("{f(1)}\n");
+}
+
+fn main() { test(); }
+--- run 0
+20
+=== p302_type_mismatch_arg_column
+fn test() { print(1 + 2); }
+--- check 3
+Error: expected text, got integer on argument 1 of call to print — a format string turns a value into text: `"{…}"` at p302_type_mismatch_arg_column.loft:1:19|13
+=== p302_unknown_type_struct_literal
+fn test() { x = NoSuchType { a: 1 }; print(x); }
+--- check 3
+Error: unknown type 'NoSuchType' at p302_unknown_type_struct_literal.loft:1:17
+=== p302_unknown_var_arg_column
+fn test() { print(undefinedvar); }
+--- check 3
+Error: Unknown variable 'undefinedvar' at p302_unknown_var_arg_column.loft:1:19
+=== p315_float_literal_into_single_vector
+fn test() { v: vector<single> = [1.0, 2.0]; }
+--- check 3
+Error: cannot store float elements in a vector<single> (would lose precision); write `single` literals with the `f` suffix (`[1.0f, 2.0f]`), or cast each element with 'as single' at p315_float_literal_into_single_vector.loft:1:38|42
+Error: cannot store float elements in a vector<single> (would lose precision); write `single` literals with the `f` suffix (`[1.0f, 2.0f]`), or cast each element with 'as single' at p315_float_literal_into_single_vector.loft:1:43|42
+=== p376_undefined_fn_rhs_no_cascade
+fn test() { p = nofn(1); print("{p.name}"); }
+--- check 3
+Error: Unknown function nofn at p376_undefined_fn_rhs_no_cascade.loft:1:17
+=== p376_undefined_var_in_format_no_cascade
+fn test() { print("{zzz}"); }
+--- check 3
+Error: Unknown variable 'zzz' at p376_undefined_var_in_format_no_cascade.loft:1:21
+=== p376_undefined_var_rhs_no_cascade
+fn test() { p = qqq; print("{p.name}"); }
+--- check 3
+Error: Unknown variable 'qqq' at p376_undefined_var_rhs_no_cascade.loft:1:17
+=== p511_bare_append_through_capture_parses
+struct K { id: integer, v: integer }
+fn c0(cb: fn() -> integer) -> integer { cb() }
+fn test() {
+    h: hash<K[id]> = [];
+    _ = c0(fn() -> integer { h += K { id: 1, v: 42 }; 0 });
+    print("{len(h)}\n");
+}
+
+fn main() { test(); }
+--- run 0
+1
+=== p54_b2_unit_variant_return_compiles
+pub enum Shade { N, V { v: integer } }
+fn mk() -> Shade { Shade.N }
+fn test() {}
+
+fn main() { test(); }
+--- run 0
+=== p85b_constant_shadowing_stdlib_constant_emits_diagnostic
+E = 42;
+fn test() {}
+--- check 0
+ok
+=== p85b_enum_shadowing_stdlib_constant_emits_diagnostic
+enum E { Foo, Bar }
+fn test() {}
+--- check 0
+ok
+=== p85b_struct_shadowing_stdlib_constant_emits_diagnostic
+struct E { n: integer }
+fn test() {}
+--- check 0
+ok
+=== p85b_type_shadowing_stdlib_constant_emits_diagnostic
+type E = integer;
+fn test() {}
+--- check 0
+ok
+=== p85c_lambda_inside_fn_still_works
+fn test() {
+  f = fn(x: integer) -> integer { x * 2 };
+  assert(f(5) == 10, "lambda");
+}
+
+fn main() { test(); }
+--- run 0
+=== par_worker_returns_generator
+fn gen_worker(x: integer) -> iterator<integer> { yield x; }
+         fn test() {
+             items = [1, 2, 3];
+             for a in items par(b = gen_worker(a), 1) { assert(b > 0); }
+         }
+--- check 3
+Error: parallel worker 'gen_worker' returns iterator<integer> — generator functions cannot be used as parallel workers at par_worker_returns_generator.loft:4:51|37
+=== par_worker_that_does_not_exist_reports_once
+fn test() {
+             items = [1, 2, 3];
+             for a in items par(b = no_such_worker(a), 1) { assert(b > 0); }
+         }
+--- check 3
+Error: Unknown function 'no_such_worker' at par_worker_that_does_not_exist_reports_once.loft:3:55|37
+=== pass1_leftover_binding_is_not_reported_unread
+enum LB { LbNil, LbHolder { items: vector<u8> } }
+fn fwd() -> LB {
+    e = seed();
+    match e { LbHolder { items } => { items += [121]; assert(len(items) == 2, "x"); }, _ => { } };
+    return e;
+}
+fn seed() -> LB { return LbHolder { items: [120] }; }
+fn test() { match fwd() { LbHolder { items } => { assert(len(items) == 2, "read"); }, _ => { } }; }
+
+fn main() { test(); }
+--- run 0
+=== pln102_const_cast_over_range
+fn test() { x = 1e30 as integer; }
+--- check 3
+Error[cast-constant-out-of-range]: the constant 1000000000000000000000000000000 is out of range for `integer` — a bare cast asserts the value fits at pln102_const_cast_over_range.loft:1:33
+Warning[never-read]: Variable x is never read at pln102_const_cast_over_range.loft:1:16
+=== pln102_const_shift_negative
+fn test() { x = 1 << -1; }
+--- check 3
+Error[shift-amount-out-of-range]: shift by -1 is out of the valid range 0..=63 — a constant out-of-range shift has no defined result at pln102_const_shift_negative.loft:1:25
+Warning[never-read]: Variable x is never read at pln102_const_shift_negative.loft:1:16
+=== pln102_const_shift_over_range
+fn test() { x = 1 << 100; }
+--- check 3
+Error[shift-amount-out-of-range]: shift by 100 is out of the valid range 0..=63 — a constant out-of-range shift has no defined result at pln102_const_shift_over_range.loft:1:26
+Warning[never-read]: Variable x is never read at pln102_const_shift_over_range.loft:1:16
+=== pln87_amp_as_compound_assign_rhs_is_error
+fn test() { a = 3; b = 1; b += &a; print("{b}\n"); }
+--- check 3
+Error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression at pln87_amp_as_compound_assign_rhs_is_error.loft:1:35
+=== pln87_amp_as_tail_operand_is_error
+fn test() { a = 5; b = 1 + &a; print("{b}\n"); }
+--- check 3
+Error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression at pln87_amp_as_tail_operand_is_error.loft:1:31
+=== pln87_amp_in_block_final_expression_is_error
+fn tv(a: integer) -> integer { 1 + &a } fn test() { print("{tv(5)}\n"); }
+--- check 3
+Error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression at pln87_amp_in_block_final_expression_is_error.loft:1:40
+=== pln87_amp_in_return_statement_is_error
+fn tr(a: integer) -> integer { return &a; } fn test() { print("{tr(5)}\n"); }
+--- check 3
+Error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`); a bare `&a` discards the reference. Drop it, or write `name = &a` to bind one at pln87_amp_in_return_statement_is_error.loft:1:39
+=== pln87_amp_in_struct_literal_field_is_error
+struct S { x: integer } fn test() { a = 3; s = S { x: &a }; print("{s.x}\n"); }
+--- check 3
+Error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression at pln87_amp_in_struct_literal_field_is_error.loft:1:59
+=== pln87_amp_in_subexpr_is_error
+fn test() { a = 5; b = &a + 1; print("{b}\n"); }
+--- check 3
+Error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression at pln87_amp_in_subexpr_is_error.loft:1:28
+=== pln87_amp_on_assignment_target_is_error
+fn test() { x = 5; print("{x}\n"); &x = 3; print("{x}\n"); }
+--- check 3
+Error: `&` cannot appear on the left of an assignment — it marks a binding as a link to its source at the binding site (`x = &src`), not an assignment target; drop the `&` (the binding is already linked) at pln87_amp_on_assignment_target_is_error.loft:1:40
+=== pln87_amp_on_call_result_is_error
+fn mk() -> integer { 5 } fn test() { b = &mk(); print("{b}\n"); }
+--- check 3
+Error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result) at pln87_amp_on_call_result_is_error.loft:1:48|42
+=== pln87_amp_on_compound_assign_target_is_error
+fn test() { x = 5; print("{x}\n"); &x += 3; print("{x}\n"); }
+--- check 3
+Error: `&` cannot appear on the left of an assignment — it marks a binding as a link to its source at the binding site (`x = &src`), not an assignment target; drop the `&` (the binding is already linked) at pln87_amp_on_compound_assign_target_is_error.loft:1:41
+=== pln87_amp_on_field_target_is_error
+struct O { y: integer } fn test() { o = O { y: 1 }; print("{o.y}\n"); &o.y = 3; }
+--- check 3
+Error: `&` cannot appear on the left of an assignment — it marks a binding as a link to its source at the binding site (`x = &src`), not an assignment target; drop the `&` (the binding is already linked) at pln87_amp_on_field_target_is_error.loft:1:77
+=== pln87_amp_on_literal_is_error
+fn test() { b = &123; print("{b}\n"); }
+--- check 3
+Error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result) at pln87_amp_on_literal_is_error.loft:1:22|17
+=== pln87_amp_on_temporary_paren_is_error
+fn test() { b = &(1 + 2); print("{b}\n"); }
+--- check 3
+Error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result) at pln87_amp_on_temporary_paren_is_error.loft:1:26|17
+=== pln87_d_bind_7_bare_amp_field_statement_is_error
+struct O { y: integer } fn test() { o = O { y: 1 }; &o.y; print("{o.y}\n"); }
+--- check 3
+Error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`); a bare `&a` discards the reference. Drop it, or write `name = &a` to bind one at pln87_d_bind_7_bare_amp_field_statement_is_error.loft:1:53
+=== pln87_d_bind_7_bare_amp_statement_is_error
+fn test() { a = 5; &a; print("{a}\n"); }
+--- check 3
+Error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`); a bare `&a` discards the reference. Drop it, or write `name = &a` to bind one at pln87_d_bind_7_bare_amp_statement_is_error.loft:1:20
+=== pln87_d_bind_7_block_final_amp_is_error
+fn mk() -> integer { a = 5; &a } fn test() { print("{mk()}\n"); }
+--- check 3
+Error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`); a bare `&a` discards the reference. Drop it, or write `name = &a` to bind one at pln87_d_bind_7_block_final_amp_is_error.loft:1:29
+=== pln87_l7_ref_in_vector_literal_is_error
+fn test() { a = 3; v = [&a]; print("{v[0]}\n"); }
+--- check 3
+Error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression at pln87_l7_ref_in_vector_literal_is_error.loft:1:28
+=== qq_coalesce_crosstype_default_mismatch
+fn test() { n: integer? = null; b = n ?? "x"; }
+--- check 3
+Error[coalesce-default-type-mismatch]: `??` default of type `text` is not assignable to `integer` — a default must be usable where the value's type is expected at qq_coalesce_crosstype_default_mismatch.loft:1:46
+Warning[never-read]: Variable b is never read at qq_coalesce_crosstype_default_mismatch.loft:1:36
+=== qq_coalesce_default_that_is_a_comparison_names_the_precedence
+fn test() { n: integer? = null; assert(n ?? -1 == 3, "x"); }
+--- check 3
+Error[coalesce-default-type-mismatch]: `??` default of type `boolean` is not assignable to `integer` — `??` binds looser than a comparison, `&&` and `||`, so the default here is the whole test after it; parenthesise the coalesce: `(x ?? d) == y` at qq_coalesce_default_that_is_a_comparison_names_the_precedence.loft:1:53
+=== qq_coalesce_numeric_default_mismatch
+fn test() { n: integer? = null; b = n ?? 2.5; }
+--- check 3
+Error[coalesce-default-type-mismatch]: `??` default of type `float` is not assignable to `integer` — a default must be usable where the value's type is expected at qq_coalesce_numeric_default_mismatch.loft:1:46
+Warning[never-read]: Variable b is never read at qq_coalesce_numeric_default_mismatch.loft:1:36
+=== qq_coalesce_ref_default_mismatch
+struct Row { v: integer } fn test() { o: Row? = null; b = o ?? -1; }
+--- check 3
+Error[coalesce-default-type-mismatch]: `??` default of type `integer` is not assignable to `Row` — a default must be usable where the value's type is expected at qq_coalesce_ref_default_mismatch.loft:1:67
+Warning[never-read]: Variable b is never read at qq_coalesce_ref_default_mismatch.loft:1:58
+=== read_file_collection_field
+struct Item { x: integer }
+struct Record { items: sorted<Item[x]> }
+fn test() {
+f = file("out.bin");
+f#format = LittleEndian;
+_ = f#read(8) as Record;
+}
+--- check 3
+Error: read_file: 'Record' has variable-width field 'items' (text/vector/collection) that binary I/O cannot round-trip; serialise a plain fixed-width struct at read_file_collection_field.loft:6:25|18
+=== record_errors_compared_with_a_text_is_refused
+struct S { v: integer }
+fn test() { r = S.parse("x"); if r#errors != "" { r.v = 1; } }
+--- check 3
+Error: No matching operator '!=' on 'vector<text>' and 'text' at record_errors_compared_with_a_text_is_refused.loft:2:49|43
+=== record_errors_into_a_text_local_is_refused
+struct S { v: integer }
+fn test() { r = S.parse("x"); e: text = r#errors; r.v = len(e); }
+--- check 3
+Error: Variable 'e' cannot change type from text to vector<text>; use a new variable name or cast with 'as' at record_errors_into_a_text_local_is_refused.loft:2:50|31
+=== record_errors_of_a_scalar_is_refused
+fn test() { n = 5; t = "x"; assert(len(n#errors) + len(t#errors) == 0, "m"); }
+--- check 3
+Error: `n#errors` asks a parsed record or vector for the errors of its parse, and `n` is integer at record_errors_of_a_scalar_is_refused.loft:1:49
+Error: `t#errors` asks a parsed record or vector for the errors of its parse, and `t` is text at record_errors_of_a_scalar_is_refused.loft:1:65
+=== refused_limit_with_size_reports_the_refusal_and_not_the_size
+type Narrow1638 = integer limit(10, 3) size(1);
+fn test() { x: Narrow1638 = 5; print("{x}"); }
+--- check 3
+Error: `limit(10, 3)` holds no value: the lower bound is above the upper one; write the smaller bound first at refused_limit_with_size_reports_the_refusal_and_not_the_size.loft:1:39|27
+=== remove_by_key_from_iterated_hash_is_allowed
+struct H { k: integer } fn test() { h: hash<H[k]> = []; for e in h { h[e.k + 1] = null; } }
+
+fn main() { test(); }
+--- run 0
+=== remove_from_iterated_vector_is_allowed
+fn test() { v = [1, 2, 3]; for e in v if e > 1 { e#remove; } }
+
+fn main() { test(); }
+--- run 0
+=== replacing_a_container_under_a_live_link_says_replace
+struct R { n: integer }
+fn test() {
+  v = [R { n: 1 }, R { n: 2 }];
+  c = &v[0];
+  v = [R { n: 5 }];
+  println("{c.n}");
+}
+--- check 3
+Error: cannot give `v` a new value while `c` references a place inside it — `c` names a place inside `v`, and replacing `v` leaves that place with nothing to point at. Move it after the last use of `c`, or bind without `&` to work on a copy at replacing_a_container_under_a_live_link_says_replace.loft:5:1
+=== replacing_a_hash_under_a_live_link_says_replace
+struct K { k: text, n: integer }
+fn test() {
+  h: hash<K[k]> = [K { k: "a", n: 1 }];
+  c = &h["a"];
+  h = [K { k: "b", n: 5 }];
+  println("{c.n}");
+}
+--- check 3
+Error: cannot give `h` a new value while `c` references a place inside it — `c` names an element of the value `h` held before, so a write through `c` would no longer reach `h`. Move it after the last use of `c`, or bind without `&` to work on a copy at replacing_a_hash_under_a_live_link_says_replace.loft:5:1
+=== satisfaction_accepts_self_as_the_return_type
+interface Maker { fn mk(self: Self) -> Self }
+         struct A { v: integer }
+         fn mk(self: A) -> A { A { v: self.v + 1 } }
+         fn bump<M: Maker>(m: M) -> M { m.mk() }
+         fn test() { assert(bump(A{v:1}).v == 2, "-> Self resolves per implementor"); }
+
+fn main() { test(); }
+--- run 0
+=== satisfaction_check_fails_missing_method
+struct Thing { x: integer }
+         fn pick_first<T: Ordered>(a: T, _b: T) -> T { a }
+         fn test() { _ = pick_first(Thing{x:1}, Thing{x:2}) }
+--- check 3
+Error: 'Thing' does not satisfy interface 'Ordered': missing `operator compare(self: Thing, other: Thing) -> Ordering` at satisfaction_check_fails_missing_method.loft:3:61|26
+=== satisfaction_check_fails_on_a_different_return_type
+struct Rows { n: integer }
+         struct ConnRows { pad: text, n: integer }
+         interface Db { fn sel(self: Self) -> Rows }
+         struct Conn { k: integer }
+         fn sel(self: Conn) -> ConnRows { ConnRows { pad: "p", n: self.k } }
+         fn go<D: Db>(d: D) -> integer { r = d.sel(); r.n }
+         fn test() { _ = go(Conn{k:1}) }
+--- check 3
+Error: 'Conn' does not satisfy interface 'Db': 'sel' returns 'ConnRows' but the interface declares 'Rows' at satisfaction_check_fails_on_a_different_return_type.loft:7:40|26
+=== scalar_rep_rest_is_a_second_rest
+fn f(v: vector<integer>) -> integer { match v { [ xs:integer*, .. ] => xs.len(), _ => -1 } }
+--- check 3
+Error: a slice pattern holds one variable-length part, and `..` is a second one after `xs:integer*` — the first already takes every element the fixed ones leave; drop one of them at scalar_rep_rest_is_a_second_rest.loft:1:68
+=== scalar_rep_type_mismatch
+fn f(v: vector<integer>) -> integer { match v { [ xs:text* ] => xs.len(), _ => -1 } }
+--- check 3
+Error: a scalar repetition `xs:text*` must match the vector's element type integer at scalar_rep_type_mismatch.loft:1:59|61
+=== shadow_same_type_ok
+fn test() {
+    x = 10;
+    v = [1, 2, 3];
+    for x in v { }
+    println("{x}");
+}
+--- check 3
+Error: loop variable 'x' shadows a local named 'x' — rename the loop variable (e.g. loop_x) or drop the outer `x` if it was a dead placeholder; a loop variable cannot reuse the name of a local still in scope at shadow_same_type_ok.loft:4:17|5
+=== single_refusals_name_the_f_suffix
+fn test() { x: single = 1.5; }
+--- check 3
+Error: Variable 'x' cannot change type from single to float; a bare decimal literal is `float` — write it with the `f` suffix (`1.5f`), or cast the value with `as single` at single_refusals_name_the_f_suffix.loft:1:29|13
+=== size_with_no_limit_still_names_the_missing_limit
+type Narrow1638c = integer size(1);
+fn test() { x: Narrow1638c = 5; print("{x}"); }
+--- check 3
+Error: `size(1)` holds 256 values and a plain `integer` has more — say which values this type holds with `limit(lo, hi)`, or drop the `size(…)` at size_with_no_limit_still_names_the_missing_limit.loft:1:35|28
+=== slice_literal_type_mismatch
+fn f(v: vector<integer>) -> integer { match v { [ "x" ] => 1, _ => -1 } }
+--- check 3
+Error: a text literal cannot match a integer slice element at slice_literal_type_mismatch.loft:1:56
+=== sort_in_a_generic_needs_the_bound
+fn g<T>(v: vector<T>) { sort(v) }
+fn test() { g([2, 1]); }
+--- check 3
+Error: 'T' does not satisfy interface 'Ordered': missing `operator compare(self: T, other: T) -> Ordering` at sort_in_a_generic_needs_the_bound.loft:1:33|25
+=== sort_refuses_an_element_that_is_not_ordered
+struct Q { x: integer }
+fn test() { q = [Q { x: 2 }, Q { x: 1 }]; q.sort(); assert(len(q) == 2, ""); }
+--- check 3
+Error: 'Q' does not satisfy interface 'Ordered': missing `operator compare(self: Q, other: Q) -> Ordering` at sort_refuses_an_element_that_is_not_ordered.loft:2:51|43
+=== spatial_needs_coordinate_keys
+struct Point { x: integer, y: integer }
+fn test() { xs: spatial<Point> = []; }
+--- check 3
+Error: spatial<T[x, y]> needs coordinate key fields, e.g. spatial<Mob[x, y]> at spatial_needs_coordinate_keys.loft:2:33|17
+=== spatial_rejects_more_than_three_axes
+struct P4 { a: integer, b: integer, c: integer, d: integer }
+fn test() { xs: spatial<P4[a, b, c, d]> = []; }
+--- check 3
+Error: spatial<T[…]> supports at most 3 coordinate axes, got 4 at spatial_rejects_more_than_three_axes.loft:2:42|17
+=== statements_after_a_return_do_not_make_the_body_fall_off
+fn f() -> integer { return 3; println("after"); }
+fn test() {
+  println("{f()}");
+}
+
+fn main() { test(); }
+--- run 0
+3
+Warning[unreachable-code]: Unreachable code after return at statements_after_a_return_do_not_make_the_body_fall_off.loft:1:31
+=== static_overloads_may_return_different_types
+fn width(a: integer) -> integer { a }
+fn width(a: text) -> text { a }
+fn test() { _ = width(3); _ = width("x"); }
+
+fn main() { test(); }
+--- run 0
+=== struct_constant_with_a_nested_record_rejected
+struct Point { x: integer } struct Line { a: Point, b: integer } L = Line { a: Point { x: 1 }, b: 2 }; fn test() { assert(L.b == 2, "b"); }
+--- check 3
+Error: constant 'L' has a nested record in `Line.a`, which a constant cannot hold — a struct constant is pre-built in the constant store from its literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn l() -> Line { … }`, then call `l()` at struct_constant_with_a_nested_record_rejected.loft:1:103|66
+=== struct_defined_twice_reports_only_the_conflict
+struct Range { lo: integer, hi: integer }
+struct Range { lo: integer, hi: integer, step: integer }
+fn test() {}
+--- check 3
+Error: struct 'Range' conflicts with a struct of the same name already defined at struct_defined_twice_reports_only_the_conflict.loft:1:15 — pick a different name at struct_defined_twice_reports_only_the_conflict.loft:2:15
+=== stub_suppresses_missing_variant_warning
+enum Shape {
+    Circle { r: float },
+    Rect { w: float, h: float }
+}
+fn area(self: Circle) -> float { self.r * self.r }
+fn area(self: Rect) -> float { }
+fn test() { 1 + 1; }
+
+fn main() { test(); }
+--- run 0
+Warning[empty-body-return]: empty body on `area` implicitly returns the default `float` at stub_suppresses_missing_variant_warning.loft:6:23|1
+=== subrule_impure_rejected
+enum Tok { Id { x: integer }, LP { x: integer } }
+struct Cur { src: vector<Tok>, pos: integer }
+struct N { v: integer }
+fn noisy(c: Cur) -> N? { print("hi"); match c { [ Id { x } ] => N { v: x }, _ => null } }
+fn f(c: Cur) -> integer { r = match c { [ n: noisy ] => n.v, _ => -1 }; r }
+--- check 3
+Error: sub-rule `noisy` is not pure — a cursor `match` may invoke it speculatively (even when its arm is not taken) and backtrack over it, so its side effects would be observable; a sub-rule must only advance the cursor and return (no I/O, host mutation, or randomness) at subrule_impure_rejected.loft:5:46|43
+=== subrule_left_recursion
+enum Tok { Num { x: integer } }
+struct Cur { src: vector<Tok>, pos: integer }
+struct N { v: integer }
+fn expr(c: Cur) -> N? { match c { [ Num { x } ] => N { v: x }, [ e: expr ] => e, _ => null } }
+fn f(c: Cur) -> integer { r = match c { [ x: expr ] => x.v, _ => -1 }; r }
+--- check 3
+Error: sub-rule `expr` is left-recursive (expr -> expr): a cursor `match` invokes a sub-rule before consuming any input, so this cycle would recurse forever at subrule_left_recursion.loft:4:69|66
+=== subrule_left_recursion_through_a_rule
+enum Tok { Num { x: integer }, Plus }
+struct Cur { src: vector<Tok>, pos: integer }
+struct N { v: integer }
+fn a(c: Cur) -> N? { match c { [ Num { x } ] => N { v: x }, [ l: b, Plus ] => l, _ => null } }
+fn b(c: Cur) -> N? { match c { [ x: a ] => x, [ Plus, y: a, z: a ] => N { v: y.v + z.v }, _ => null } }
+--- check 3
+Error: sub-rule `a` is left-recursive (a -> b -> a): a cursor `match` invokes a sub-rule before consuming any input, so this cycle would recurse forever at subrule_left_recursion_through_a_rule.loft:5:37|34
+=== t03_cross_language_type_aliases_suggest
+fn a(x: int) -> integer { 1 }
+fn c(x: u64) -> integer { 1 }
+fn d(x: long) -> integer { 1 }
+fn g(x: double) -> integer { 1 }
+fn h(x: f32) -> integer { 1 }
+fn i(x: str) -> integer { 1 }
+fn j(x: string) -> integer { 1 }
+fn k(x: bool) -> integer { 1 }
+fn l(x: char) -> integer { 1 }
+fn test() {}
+--- check 3
+Error: Undefined type int — did you mean 'integer'? at t03_cross_language_type_aliases_suggest.loft:1:13
+Error: Undefined type u64 — did you mean 'integer'? at t03_cross_language_type_aliases_suggest.loft:2:13
+Error: Undefined type long — did you mean 'integer'? at t03_cross_language_type_aliases_suggest.loft:3:14
+Error: Undefined type double — did you mean 'float'? at t03_cross_language_type_aliases_suggest.loft:4:16
+Error: Undefined type f32 — did you mean 'single'? at t03_cross_language_type_aliases_suggest.loft:5:13
+Error: Undefined type str — did you mean 'text'? at t03_cross_language_type_aliases_suggest.loft:6:13
+Error: Undefined type string — did you mean 'text'? at t03_cross_language_type_aliases_suggest.loft:7:16
+Error: Undefined type bool — did you mean 'boolean'? at t03_cross_language_type_aliases_suggest.loft:8:14
+Error: Undefined type char — did you mean 'character'? at t03_cross_language_type_aliases_suggest.loft:9:14
+=== t03_mistyped_builtin_suggests
+fn a(x: intger) -> integer { 1 }
+fn b(x: bolean) -> integer { 1 }
+fn c(x: charater) -> integer { 1 }
+fn test() {}
+--- check 3
+Error: Undefined type intger — did you mean 'integer'? at t03_mistyped_builtin_suggests.loft:1:16
+Error: Undefined type bolean — did you mean 'boolean'? at t03_mistyped_builtin_suggests.loft:2:16
+Error: Undefined type charater — did you mean 'character'? at t03_mistyped_builtin_suggests.loft:3:18
+=== t03_unrelated_type_gets_no_suggestion
+fn a(x: Nonsuch) -> integer { 1 }
+fn test() {}
+--- check 3
+Error: Undefined type Nonsuch at t03_unrelated_type_gets_no_suggestion.loft:1:17
+=== the_cure_lists_the_enclosing_loops_innermost_first
+fn test() { z = 1; for i in 1..=2 { for j in 1..=2 { z#break } } }
+--- check 3
+Error: `z` is not a loop variable — `z#break` names the loop to break by the variable that loop binds, and no enclosing loop binds `z`; write a plain `break` for the innermost loop, or `j#break` or `i#break` at the_cure_lists_the_enclosing_loops_innermost_first.loft:1:63|54
+Warning[never-read]: Variable i is never read at the_cure_lists_the_enclosing_loops_innermost_first.loft:1:36
+Warning[never-read]: Variable j is never read at the_cure_lists_the_enclosing_loops_innermost_first.loft:1:53
+=== trie_needs_its_key_field
+struct Word { w: text }
+fn test() { ws: trie<Word> = []; }
+--- check 3
+Error: trie<T[k]> needs its text key field, e.g. trie<Word[w]> at trie_needs_its_key_field.loft:2:29
+=== trie_rejects_two_keys
+struct Word { w: text, s: text }
+fn test() { ws: trie<Word[w, s]> = []; }
+--- check 3
+Error: trie<T[k]> keys on exactly ONE text field, got 2 — a trie orders one key's bytes, so several keys have no order to share; use `sorted<T[a, b]>` for a multi-field order at trie_rejects_two_keys.loft:2:35|17
+=== tuple_compound_assign_rejected
+fn test() { a = 1; b = 2; (a, b) += (1, 2); }
+--- check 3
+Error: compound assignment is not supported for tuple destructuring — use (a, b) = expr instead at tuple_compound_assign_rejected.loft:1:36|27
+=== two_headers_writing_the_same_type_variable_are_two_variables
+interface HasSize1 { fn sizer(self: Self) -> integer }
+interface HasSize2 { fn sizer(self: Self, scale: integer) -> integer }
+struct A1301 { v: integer }
+struct B1301 { v: integer }
+fn sizer(self: A1301) -> integer { self.v }
+fn sizer(self: B1301, scale: integer) -> integer { self.v * scale }
+fn one<T: HasSize1>(x: T) -> integer { x.sizer() }
+fn two<T: HasSize2>(x: T) -> integer { x.sizer(10) }
+fn test() -> integer { return one(A1301 { v: 7 }) + two(B1301 { v: 7 }); }
+
+fn main() { _ = test(); }
+--- run 0
+=== two_headers_writing_the_same_type_variable_are_two_variables.2
+interface HasSize1 { fn sizer(self: Self) -> integer }
+interface HasSize2 { fn sizer(self: Self, scale: integer) -> integer }
+struct A1301 { v: integer }
+struct B1301 { v: integer }
+fn sizer(self: A1301) -> integer { self.v }
+fn sizer(self: B1301, scale: integer) -> integer { self.v * scale }
+fn two<T: HasSize2>(x: T) -> integer { x.sizer(10) }
+fn one<T: HasSize1>(x: T) -> integer { x.sizer() }
+fn test() -> integer { return one(A1301 { v: 7 }) + two(B1301 { v: 7 }); }
+
+fn main() { _ = test(); }
+--- run 0
+=== two_rests_are_refused
+fn f(v: vector<integer>) -> integer { match v { [ ..a, ..b ] => len(a) + len(b), _ => -1 } }
+--- check 3
+Error: a slice pattern holds one variable-length part, and `..b` is a second one after `..a` — the first already takes every element the fixed ones leave; drop one of them at two_rests_are_refused.loft:1:61
+=== typo_var_name
+fn test() { count = 0; cound + 1; }
+--- check 3
+Error[unknown-variable]: Unknown variable 'cound' — did you mean 'count'? at typo_var_name.loft:1:24
+Warning[never-read]: Variable count is never read at typo_var_name.loft:1:20
+=== undefined
+fn test(v: V) -> V { v }
+--- check 3
+Error: Undefined type V at undefined.loft:1:14
+=== undefined_as
+fn test(v: integer) -> integer { v as V }
+--- check 3
+Error: Undefined type V at undefined_as.loft:1:42
+=== undefined_return
+fn test(v: integer) -> V { v }
+--- check 3
+Error: Undefined type V at undefined_return.loft:1:27
+=== unknown_field_annotation
+enum Tok { V { #bogus f: text } }
+--- check 3
+Error: unknown field annotation `#bogus` (expected `#lexeme`) at unknown_field_annotation.loft:1:24
+=== unknown_type_typed_decl_diagnoses_not_panics
+Foo x = 5
+--- check 3
+Error: Expect token = at unknown_type_typed_decl_diagnoses_not_panics.loft:1:6
+Error: Expect constants to be in upper case style at unknown_type_typed_decl_diagnoses_not_panics.loft:1:6
+Error: Expect token ; at unknown_type_typed_decl_diagnoses_not_panics.loft:1:10
+=== unknown_var
+fn test() { a == 1 }
+--- check 3
+Error: Unknown variable 'a' at unknown_var.loft:1:13
+=== unknown_variable_error
+fn test() -> integer { reuslt = 42; result }
+--- check 3
+Error[unknown-variable]: Unknown variable 'result' — did you mean 'reuslt'? at unknown_variable_error.loft:1:37
+Warning[never-read]: Variable reuslt is never read at unknown_variable_error.loft:1:32
+=== unreachable_after_return
+fn compute() -> integer { return 1; x = 2; x }
+fn test() { assert(compute() == 1, "ok"); }
+
+fn main() { test(); }
+--- run 0
+Warning[unreachable-code]: Unreachable code after return at unreachable_after_return.loft:1:37
+=== unrepresentable_limit_with_size_reports_the_bound_and_not_the_size
+type Narrow1638b = integer limit(0, 5000000000) size(4);
+fn test() { x: Narrow1638b = 5; print("{x}"); }
+--- check 3
+Error: upper bound 5000000000 is outside the range `limit(...)` can carry (-2147483647 to 4294967295); declare it plain `integer`, which holds the full 64-bit range, and check the bound in code at unrepresentable_limit_with_size_reports_the_bound_and_not_the_size.loft:1:48|37
+=== unused_loop_var_int_vector
+fn test() {
+  items = [1, 2, 3];
+  total = 0;
+  for item in items { total += 1; }
+  assert(total == 3, "t");
+}
+
+fn main() { test(); }
+--- run 0
+Warning[never-read]: Variable item is never read at unused_loop_var_int_vector.loft:4:22
+=== unused_loop_var_range
+fn test() { total = 0; for i in 0..3 { total += 1; } assert(total == 3, "t"); }
+
+fn main() { test(); }
+--- run 0
+Warning[never-read]: Variable i is never read at unused_loop_var_range.loft:1:39
+=== unused_loop_var_suppressed_by_underscore
+fn test() {
+  items = [1, 2, 3];
+  total = 0;
+  for _item in items { total += 1; }
+  assert(total == 3, "t");
+}
+
+fn main() { test(); }
+--- run 0
+=== unused_loop_var_used_is_silent
+fn test() {
+  items = [1, 2, 3];
+  total = 0;
+  for item in items { total += item; }
+  assert(total == 6, "t");
+}
+
+fn main() { test(); }
+--- run 0
+=== value_struct_is_nullable_through_the_tag
+value struct P { x: integer }
+fn probe() -> integer {
+  a: P? = null;
+  b: P? = P { x: 7 };
+  if a == null and b != null { (b ?? P { x: 0 }).x } else { -1 }
+}
+
+pub fn test() {
+    test_value = {probe()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== vector_match_not_exhaustive
+fn f(v: vector<integer>) -> integer { match v { [a] => a, [a, b] => a + b } }
+fn test() { _ = f([1]); }
+--- check 3
+Error: match on vector is not exhaustive — a slice pattern can fail (a length no arm matches); add a '_ =>' or a bare-binding final arm, or arms that together cover every length (`[]` and `[x, ..rest]`) at vector_match_not_exhaustive.loft:1:78|39
+=== write_file_collection_field
+struct Item { x: integer }
+struct Record { items: sorted<Item[x]> }
+fn test() {
+f = file("out.bin");
+f#format = LittleEndian;
+r = Record{};
+f += r;
+}
+--- check 3
+Error: write_file: 'Record' has variable-width field 'items' (text/vector/collection) that binary I/O cannot round-trip; serialise a plain fixed-width struct at write_file_collection_field.loft:7:8|1
+=== wrong_assign
+enum EType { V1 }
+fn test() {a = 1; a = EType.V1 }
+--- check 3
+Error: Variable 'a' cannot change type from integer to EType; use a new variable name or cast with 'as' at wrong_assign.loft:2:33|19
+=== wrong_boolean
+enum EType{ Val }
+fn def(t: EType) {}
+fn test() { def(true); }
+--- check 3
+Warning[never-read]: Parameter t is never read at wrong_boolean.loft:2:19
+Error: expected EType, got boolean on argument 1 of call to def at wrong_boolean.loft:3:17|13
+=== wrong_break
+fn test() {break}
+--- check 3
+Error: Cannot break outside a loop at wrong_break.loft:1:18|12
+=== wrong_cast
+enum E1 { V1 }
+fn test() { E1.V1 as float }
+--- check 3
+Error: Unknown cast from E1 to float at wrong_cast.loft:2:29|19
+=== wrong_compare
+enum EType{ V1 }
+enum Next{ V2 }
+fn test() { EType.V1 == Next.V2; }
+--- check 3
+Error: No matching operator '==' on 'EType' and 'Next' at wrong_compare.loft:3:32|13
+=== wrong_continue
+fn test() {continue}
+--- check 3
+Error: Cannot continue outside a loop at wrong_continue.loft:1:21|12
+=== wrong_if
+fn test() {if 1 > 0 { 2 } else {"a"}
+}
+--- check 3
+Error: expected integer, got text on else at wrong_if.loft:1:34
+=== wrong_parameter
+fn def(i: integer) { }
+fn test() { def(true); }
+--- check 3
+Warning[never-read]: Parameter i is never read at wrong_parameter.loft:1:21
+Error: expected integer, got boolean on argument 1 of call to def at wrong_parameter.loft:2:17|13
+=== wrong_plus
+fn test() {(1 + "a")}
+--- check 3
+Error: No matching operator '+' on 'integer' and 'text' at wrong_plus.loft:1:20|13
+=== wrong_text
+fn rout(a: integer) -> integer {if a > 4 {return "a"} 2}
+fn test() {}
+--- check 3
+Error: expected integer, got text on return at wrong_text.loft:1:51
+=== wrong_void
+fn rout(a: integer) {if a > 4 {return 12}}
+fn test() {}
+--- check 3
+Error: Expect no expression after return at wrong_void.loft:1:42

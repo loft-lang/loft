@@ -3035,6 +3035,9 @@ impl Function {
     /// `[T ↦ C]` over one type — @FR-G-Mono's *"applied throughout"*, for the variable
     /// table.  Its twin for the signature is `Parser::substitute_type`.
     pub(crate) fn subst_type(tp: Type, tv_nr: u32, concrete: &Type) -> Type {
+        if let Some((payload, stored)) = concrete.stored_element(tv_nr) {
+            return tp.store_elements(payload, &stored);
+        }
         match tp {
             Type::Reference(d, deps) if d == tv_nr => {
                 // preserve the original deps when substituting T → concrete.
@@ -3191,26 +3194,38 @@ impl Function {
         remove: &[u16],
         to: Option<u16>,
     ) -> bool {
-        let mut tp = self.variables[var_nr as usize].type_def.clone();
-        let crate::data::Type::Tuple(elems) = &mut tp else {
-            return false;
-        };
-        let mut moved = false;
-        for e in elems.iter_mut() {
-            let Some(deps) = e.deps_mut() else { continue };
-            for d in remove {
-                while let Some(pos) = deps.iter().position(|x| x == d) {
-                    deps.remove(pos);
-                    moved = true;
+        fn retarget(tp: &mut crate::data::Type, remove: &[u16], to: Option<u16>) -> bool {
+            match tp {
+                crate::data::Type::Optional(inner) => return retarget(inner, remove, to),
+                crate::data::Type::Tuple(elems) => {
+                    let mut any = false;
+                    for e in elems.iter_mut() {
+                        any |= retarget(e, remove, to);
+                    }
+                    return any;
                 }
+                _ => {}
             }
-            if moved
-                && let Some(t) = to
+            let Some(deps) = tp.deps_mut() else {
+                return false;
+            };
+            let held = deps.len();
+            deps.retain(|x| !remove.contains(x));
+            if deps.len() == held {
+                return false;
+            }
+            if let Some(t) = to
                 && !deps.contains(&t)
             {
                 deps.push(t);
             }
+            true
         }
+        let mut tp = self.variables[var_nr as usize].type_def.clone();
+        if !matches!(tp.base(), crate::data::Type::Tuple(_)) {
+            return false;
+        }
+        let moved = retarget(&mut tp, remove, to);
         if moved {
             self.trace_type_change(var_nr, &tp, "retarget_tuple_member_deps");
             self.variables[var_nr as usize].type_def = tp;
@@ -3802,7 +3817,13 @@ impl Function {
                 .type_def
                 .deps_ref()
                 .is_none_or(|d| d.is_empty());
+            // `@FR-L-Null-Tag` — a loop over `v.map(f)` walks the list pass 1 predicts and the
+            // cursor pass 2 has: the element of the one is tagged, an item of the other is `S?`.
+            let untagged = matches!(self.variables[nr as usize].type_def, Type::Enum(_, true, _))
+                && matches!(type_def, Type::Optional(inner)
+                    if matches!(inner.as_ref(), Type::Reference(..)));
             if self.variables[nr as usize].type_def.is_unknown()
+                || untagged
                 || (stored_bare && type_def.deps_ref().is_some_and(|d| !d.is_empty()))
             {
                 self.trace_type_change(nr, type_def, "loop_variable(reuse)");
@@ -6648,7 +6669,9 @@ impl Function {
     #[track_caller]
     pub fn work_text_of(&mut self, place: &Type, lexer: &mut Lexer) -> u16 {
         let v = self.work_text(lexer);
-        if place.link_nullable() {
+        // One the first pass promoted to the return buffer keeps that type: the promotion
+        // recorded the absence (`mark_nullable_text_buffer`).
+        if place.link_nullable() && !matches!(self.tp(v), Type::RefVar(_)) {
             self.set_type(v, Type::Optional(Box::new(Type::Text(Deps::none()))));
         }
         v

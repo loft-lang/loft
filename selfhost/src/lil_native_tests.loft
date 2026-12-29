@@ -9,6 +9,7 @@
 use ir;
 use cgen;
 use crt;
+use file_name;
 use lil_build_times;
 use lil_c_driver;
 use lil_per_file;
@@ -82,7 +83,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
     return 2;
   }
-  tmp_base = "{temp_dir() ?? "/tmp"}/loft-lil-native-tests-{crt::scratch_tag()}";
+  tmp_base = "{file_name::scratch_dir()}/loft-lil-native-tests-{crt::scratch_tag()}";
   _ = mkdir_all(tmp_base);
   bases: vector<lil_test_run::TestBaseSlot> = [];
   total_pass = 0;

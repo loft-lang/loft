@@ -336,7 +336,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       if !e.first_pass {
         el::diag_error(e, lat, el_ex_object::unbound_literal_note(e, d));
       }
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
     } else {
       hic = if qual == "" { el_diag::hidden_import_cure(e, "unknown type", name) } else { "" };
       if hic != "" {
@@ -360,6 +360,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       if e.first_pass && d >= 0 && (el::def(e, d).def_type == el::DT_TYPE_TEMPLATE || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE)) {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
+      if e.lit_clashed && !e.first_pass { return ex(ir::NdNull, ir::TyNever); }
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -1860,7 +1861,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               if !e.first_pass {
                 list += [el_ex_slot::nullable_set_null(e, vars, sed, slot_ref)];
               }
-            } else if struct_ref(e, el_types::base(x.tp)) == nullable_payload(e, sed) {
+            } else if struct_ref(e, el_types::peel_link(x.tp)) == nullable_payload(e, sed) {
               if !e.first_pass {
                 list += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, x.code);
               }
@@ -2078,6 +2079,9 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             }
             fc = el::cl(e, "OpNullRefSentinel", []);
           } else if x.tp is TyNull {
+            if !e.first_pass && !(at is TyOptional) {
+              _ = el_convert::nstore_null_report(e, at, "the field", e.p.nodes[fe!].at);
+            }
             fc = el::cl(e, "OpNullRefSentinel", []);
           } else if ptr_td >= 0 && (val_td == ptr_td || (e.first_pass && val_td >= 0)) {
             // A pointer field takes a nullable or dense record: its null is the reference
@@ -4431,7 +4435,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
       if !e.first_pass {
         el::diag_error(e, -1, el_ex_object::unbound_literal_note(e, d));
       }
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
     }
   }
   if d >= 0 && (el_types::is_open_instance(e, d) || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent))) {
@@ -4650,7 +4654,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
             nx = el_ex_assign::expression(e, vars, fe!);
             if nx.tp is TyNull {
               out += [el_ex_slot::nullable_set_null(e, vars, sed, slot_ref)];
-            } else if struct_ref(e, el_types::base(nx.tp)) == nullable_payload(e, sed) {
+            } else if struct_ref(e, el_types::peel_link(nx.tp)) == nullable_payload(e, sed) {
               out += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, nx.code);
             } else if el_ex_slot::copies_slot(e, nx, sed, r) {
               out += [el::cl(e, "OpCopyRecord", [nx.code, slot_ref, skt])];
@@ -4685,6 +4689,8 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           px = el_ex_assign::expression(e, vars, if amp_inner != null { amp_inner! } else { fe! });
           if !(px.tp is TyNull) {
             note_stored_ref_value(e, vars, px.code);
+          } else if !e.first_pass && !(at is TyOptional) {
+            _ = el_convert::nstore_null_report(e, at, "the field", e.p.nodes[fe!].at);
           }
           out += [el::cl(e, "OpSetDbRef", [r, ir::NdInt { n: fpos }, if px.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { px.code }])];
           continue;

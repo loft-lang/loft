@@ -14,6 +14,7 @@
 // `doc`, `build`, `check`).
 
 use lil_exit;
+use file_name;
 use ir;
 use load;
 use per_file;
@@ -163,7 +164,7 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   }
   // (`LOFT_NO_CACHE` turns off what a run keeps for the next; the images loft came with are not that.)
   keeps = !no_std_cache && (env_variable("LOFT_NO_CACHE") ?? "") == "";
-  cdir = cache_dir() ?? "{temp_dir() ?? "/tmp"}/loft-cache";
+  cdir = cache_dir() ?? "{file_name::scratch_dir()}/loft-cache";
   _ = mkdir_all(cdir);
   cached_store = lil_image_name::path(cdir, def_dir, "{program_directory()}/loft", w32);
   if keeps && exists(cached_store) {
@@ -1111,7 +1112,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   if !exists(file_name) {
-    eprintln("loft: no such file: {file_name}");
+    eprintln("loft: {file_name::absent(file_name)}");
     return 2;
   }
 

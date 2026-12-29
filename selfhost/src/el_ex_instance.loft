@@ -265,7 +265,8 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
         continue;
       }
       other = resolve_tv_in_param(e, vis_tps[pi2]!, tv2, types[pi2]!);
-      if el_types::is_unknown(other) || el_types::is_equal(e, other, b0) {
+      // By the whole type: `u8` and `integer` convert into each other and are two types here.
+      if el_types::is_unknown(other) || other == b0 {
         continue;
       }
       expected = el_ex_generic::substitute_many(e, vis_tps[pi2]!, bound_vars, bound_tps);
@@ -354,7 +355,10 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if has_body(e, g) {
     for sh in fb.vars {
       if !el_ex_generic::stubs_resolve(e, code_of(tmpl), sh, fb.types[sh#index] ?? ir::TyVoid) {
-        el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+        // (The second pass asks the bounds first and names the one that is not met.)
+        if !e.first_pass {
+          el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+        }
         return -1;
       }
     }
@@ -423,7 +427,8 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     return -1;
   }
   d = signature_instance(e, g, fb, nm);
-  for bt in b!.types {
+  for vt in b!.types {
+    bt = el_types::list_element(e, vt);
     if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
       continue;
     }
@@ -734,7 +739,7 @@ fn binding_rows(e: el::El, g: integer, hs: vector<integer>, bounds: vector<ir::T
     // placeholder, whose row is made as a record's is.)
     known = el::def(e, hv).known_type != el::NO_TYPE && (el_ex_instance_rewrite::writes_carried(e, bound) || (bound is TyReference && el_types::type_var(e, bound) >= 0));
     if known && !associated && !(el_types::base(bound) is TyVector || el_types::struct_enum_def(bound) >= 0 || el_ex_base::keyed_kind(el_types::base(bound))) {
-      ar = el_ex_vector::append_row(e, el_types::without_deps(bound));
+      ar = el_ex_vector::append_row(e, el_types::list_element(e, el_types::without_deps(bound)));
       if ar >= 0 && ar != el::NO_TYPE {
         _ = el_schema::vector_type(e, ar);
       }
@@ -866,7 +871,6 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // is the bound element's own wrapper in the instance; its row replaces the template's.
   wrap_rows: vector<integer> = [];
   boxed_fns: vector<integer> = [];
-  vbinds = [el_types::TypeBinding { holder: h, bound: bound }];
   // (The variables from `h` on: this round's and those a later round binds.)
   left_hs: vector<integer> = [h];
   left_bounds: vector<ir::TypeT> = [bound];
@@ -880,8 +884,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   for v in tv.variables {
     orig_deps = el_types::deps(v.type_def[0] ?? ir::TyVoid);
-    t0 = el_ex_generic::substitute_var(v.type_def[0] ?? ir::TyVoid, h, bound);
-    t = el_ex_generic::wrapper_element_plain(e, el_types::close_open(e, t0, vbinds));
+    // (`T := vector<T>`, a template handing its list on, is put in once.)
+    t = el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, v.type_def[0] ?? ir::TyVoid, [h], [bound]));
     if len(orig_deps) > 0 && len(el_types::deps(t)) == 0 && (el_types::base(t) is TyReference || el_types::base(t) is TyVector || match el_types::base(t) { TyEnum { is_ref } => is_ref, _ => false }) {
       t = el_types::with_deps(t, orig_deps);
     }
@@ -968,7 +972,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
   }
   if !el_ex_generic::stubs_resolve(e, code_of(tmpl), h, bound) {
-    el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+    if !e.first_pass {
+      el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+    }
     return false;
   }
   code = el_ex_substitute::substitute_code(e, tmpl.code[0] ?? ir::NdNull, h, bound);
@@ -1140,7 +1146,10 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     variable_rows(e, el::def(e, if origin >= 0 { origin } else { g }).variables.variables, if len(all_hs) > 0 { all_hs } else { [h] }, if len(all_hs) > 0 { all_bounds } else { [bound] });
   }
   if rows_known && stale_row != fresh_row {
-    code = el_ex_instance_rewrite::retarget_rows(e, code, stale_row, fresh_row);
+    // (The rows an operation on a LIST names are the element's: the tagged form of a record that
+    // may be absent, `@FR-L-Null-Tag`.)
+    held_d = match el_types::list_element(e, el_types::without_deps(bound)) { TyEnum { n: hln, is_ref: hlr } => if hlr && !(bound is TyEnum) { hln } else { -1 }, _ => -1 };
+    code = el_ex_instance_rewrite::retarget_rows(e, code, stale_row, fresh_row, in_list: if held_d >= 0 { el::def(e, held_d).known_type } else { -1 });
   }
   // (Asked last: asking makes a row, and the bindings' and the variables' come first.)
   // A value no variable holds has a row too: what a call answers (`"{two(x)}"`), and the inner
@@ -2523,17 +2532,13 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
         ts: vector<ir::TypeT> = [];
         nhs = if len(all_hs) > 0 { all_hs } else { [h] };
         nbs = if len(all_bounds) > 0 { all_bounds } else { [bound] };
-        ntbinds = [for nh in nhs { el_types::TypeBinding { holder: nh, bound: nbs[nh#index] ?? ir::TyVoid } }];
         k = 0;
         for a in cd.attributes {
           if a.hidden {
             continue;
           }
           pt0 = a.typedef[0] ?? ir::TyVoid;
-          for nh in nhs {
-            pt0 = el_ex_substitute::substitute(pt0, nh, nbs[nh#index] ?? ir::TyVoid);
-          }
-          pt = el_types::close_open(e, pt0, ntbinds);
+          pt = el_ex_substitute::bind_holders(e, pt0, nhs, nbs);
           if k == 0 {
             first = match el_ir::unspan(args[0] ?? ir::NdNull) { NdVar { n: v } => f.variables[v]!.type_def[0] ?? ir::TyVoid, _ => pt };
             ts += [first];

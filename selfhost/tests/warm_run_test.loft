@@ -1,0 +1,46 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A program run again answers from what the run before kept (@I73), and knows all that run knew: the C a
+// package brings, the types a library made first, and the collections that were given another name by what
+// else holds their records.
+//
+// CHANNEL: the answer of the first run, of the next, and of one after a change that uses the same types again.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn answer(d: text, mode: text) -> text {
+  c: process::Command = "env LOFT_CACHE_DIR={process::path("{d}/cache")} {process::path(beside())} --no-warnings {process::flag(mode)} --lib {process::path("{d}/lib")} {process::path("{d}/p.loft")}";
+  r = c.run(timeout: 300000);
+  "{r.code} {r.stdout}{r.stderr}"
+}
+
+const PROGRAM = "use twice;\nstruct Node {{ id: integer, name: text }}\nstruct All {{ by_id: index<Node[id]>, listed: vector<Node>, ranked: sorted<Node[id]> }}\nfn main() {{\n  foos: vector<twice::Foo> = [twice::Foo {{ n: 3 }}, twice::Foo {{ n: 4 }}];\n  a = All {{ by_id: [], listed: [], ranked: [] }};\n  a.by_id += [Node {{ id: 2, name: \"b\" }}, Node {{ id: 1, name: \"a\" }}];\n  a.listed += [Node {{ id: 9, name: \"z\" }}];\n  a.ranked += [Node {{ id: 5, name: \"e\" }}, Node {{ id: 4, name: \"d\" }}];\n  own: vector<Node> = [Node {{ id: 7, name: \"g\" }}];\n  println(\"{{twice::two(21)}} {{twice::total(twice::made())}} {{twice::total(foos)}} {{[for n in a.by_id {{ n.name }}].join(\"\")}}{{a.listed[0]!.name}}{{[for n in a.ranked {{ n.name }}].join(\"\")}}{{own[0]!.name}}\");\n}}\n";
+
+fn test_a_run_after_the_first_knows_what_that_one_knew() {
+  d = "{temp_dir() ?? "."}/loft-warm-run-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/lib/twice/src");
+  _ = mkdir_all("{d}/lib/twice/c");
+  _ = file("{d}/lib/twice/loft.toml").write("[package]\nname = \"twice\"\nversion = \"0.1.0\"\n\n[c]\nshim = \"c/twice.c\"\n");
+  _ = file("{d}/lib/twice/c/twice.c").write("#include <stdint.h>\nint64_t twice_two(int64_t n) {{ return 2 * n; }}\n");
+  // (The library is the first that makes a `vector<Foo>`; the program makes one of its own.)
+  _ = file("{d}/lib/twice/src/twice.loft").write("fn c_two(n: integer) -> integer; #c \"twice_two\" \"int64_t(int64_t)\"\npub fn two(n: integer) -> integer {{ c_two(n) }}\npub struct Foo {{ pub n: integer }}\npub fn made() -> vector<Foo> {{ [Foo {{ n: 1 }}, Foo {{ n: 2 }}] }}\npub fn total(of: const vector<Foo>) -> integer {{ t = 0; for f in of {{ t += f.n; }} t }}\n");
+  // (The three collections of `All` are over one kind of record, so each holds all five.)
+  want = "42 3 7 abdezbabdezg";
+  for mode in ["--interpret", "--native"] {
+    _ = file("{d}/p.loft").write(PROGRAM);
+    for turn in 1..4 { assert(answer(d, mode) == "0 {want}\n", "{mode}, run {turn}: {answer(d, mode)}"); }
+    // Another program over the same library: it is read again, and the library's part is not.
+    _ = file("{d}/p.loft").write(PROGRAM.replace("println(\"", "more: sorted<Node[id]> = [Node {{ id: 6, name: \"f\" }}];\n  println(\"{{len(more)}} "));
+    for turn in 1..3 { assert(answer(d, mode) == "0 1 {want}\n", "{mode}, changed, run {turn}: {answer(d, mode)}"); }
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}

@@ -43,7 +43,11 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       // The holder a function value's answer is lifted into, for an element read out of it: no
       // buffer names that store, so the holder is its owner (loft#2984).
       lifted = env_variable("LOFT_NO_BINDS_IN_ARMS") == null && scope_fn::fn_label(f, v).starts_with("__lift_") && scope_fn::proxy_says_owned(f, v);
-      subject = if lifted || scope_fn::has(s.self_dropping_buffers, v) || scope_fn::has(s.par_hooked, v) { v } else { delivered_binding(f, v) };
+      // A local a closure captured, bound to a function value's answer: no buffer names that store
+      // either, so where the frame releases it (the closure ends with its pass and only borrowed)
+      // the hooks are the frame's.
+      captured = scope_fn::is_captured(f, v) && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && scope_fn::proxy_says_owned(f, v);
+      subject = if lifted || captured || scope_fn::has(s.self_dropping_buffers, v) || scope_fn::has(s.par_hooked, v) { v } else { delivered_binding(f, v) };
       if subject < 0 {
         return null;
       }

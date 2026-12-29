@@ -562,7 +562,7 @@ fn names_a_holder(e: el::El, bounds: vector<ir::TypeT>, holders: vector<integer>
 // alone — it does not walk a bound it brought in, and after `substitute` it would swap them back.
 pub fn bind_holders(e: el::El, t: ir::TypeT, holders: vector<integer>, bounds: vector<ir::TypeT>) -> ir::TypeT {
   r = t;
-  if len(holders) < 2 || !names_a_holder(e, bounds, holders) {
+  if !names_a_holder(e, bounds, holders) {
     for h in holders {
       r = substitute(r, h, bounds[h#index] ?? ir::TyVoid);
     }
@@ -592,11 +592,19 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
             el_schema::lay_out_late(e, std);
           }
         }
-        // (A vector element is its four-byte handle, `@FR-H-Stride`.)
-        st = if el_types::base(bound) is TyVector { 4 } else { element_stride(e, bound) };
+        // (A vector element is its four-byte handle, `@FR-H-Stride`; the stride is of the element as
+        // the list stores it.)
+        slot_tp = el_types::list_element(e, bound);
+        st = if el_types::base(bound) is TyVector { 4 } else if el_types::stores_nullable(e, slot_tp) { type_var_elem_stride(e, slot_tp) ?? 0 } else { element_stride(e, slot_tp) };
         read = ir::NdCall { def_nr: def_nr, args: [sa[0] ?? ir::NdNull, ir::NdInt { n: st }, sa[2] ?? ir::NdNull] };
         if el_types::base(bound) is TyTuple {
           return el_ir::v_block([read], el_types::without_deps(el_types::base(bound)), "tvtupleread");
+        }
+        // `@FR-L-Null-Tag` — a record that may be absent is behind its tag in the slot, an enum's by
+        // its own first word: stamped here, read in the instance's frame (`lower_tv_blocks`).  Not
+        // where `h` is the holder of a `T?` element: the template stamped that read itself.
+        if bound is TyOptional && el_types::element_holder_var(e, h) < 0 && (is_nullable_wrapper(e, slot_tp) || el_types::stores_nullable(e, slot_tp) || match el_types::base(bound) { TyEnum { is_ref: sre } => sre, _ => false }) {
+          return el_ir::v_block([read], bound, "tvelemread");
         }
         // (A record or a vector element is the element itself: no value read around it — a
         // struct enum's too, the tagged `__nullable<S>` a `T?` element binds among them.)
@@ -688,7 +696,7 @@ pub fn substitute_all_code(e: el::El, ns: vector<ir::Node>, h: integer, bound: i
 pub fn substitute_block(e: el::El, b: ir::Block?, h: integer, bound: ir::TypeT) -> ir::Block {
   bl = b!;
   bl.operators = substitute_all_code(e, bl.operators, h, bound);
-  bl.result = [el_types::close_open(e, substitute(bl.result[0] ?? ir::TyVoid, h, bound), [el_types::TypeBinding { holder: h, bound: bound }])];
+  bl.result = [bind_holders(e, bl.result[0] ?? ir::TyVoid, [h], [bound])];
   bl
 }
 

@@ -2417,7 +2417,18 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   // `@FR-N-Guard` — the condition runs again after the body: what the body writes is not proven
   // here, before the condition is read.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, body ?? cond);
+  vars.capture_ok = true;
+  vars.last_is_vd = -1;
   c0 = el_ex_assign::expression(e, vars, cond);
+  is_vd = vars.last_is_vd;
+  vars.last_is_vd = -1;
+  vars.capture_ok = false;
+  w_bindings = vars.is_bindings;
+  w_aliases = vars.is_aliases;
+  vars.is_bindings = [];
+  vars.is_aliases = [];
+  vars.is_neg_bindings = [];
+  vars.is_neg_captures = [];
   _ = start_loop(e, vars);
   ordinal = vars.loops_started - 1;
   cc = condition(e, c0, at: el_ex_null::node_start(e, cond));
@@ -2440,8 +2451,26 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   facts = el_ex_proof::assume_condition(e, vars, c.code, true);
   // (A loop of its own to a body local bound again in another loop, as a `for` is.)
   vars.loop_ords += [ordinal];
-  b = el_ex_assign::parse_block(e, vars, body!, "while", ir::TyVoid);
+  took_body = el_ex_if::capture_list_took_body(e, is_vd, cond, body!);
+  b = if took_body {
+    ex(el_ir::v_block([], ir::TyVoid, "empty block"), ir::TyVoid)
+  } else {
+    el_ex_assign::parse_block(e, vars, body!, "while", ir::TyVoid)
+  };
   vars.loop_ords = vars.loop_ords[..-1];
+  if len(w_bindings) > 0 {
+    match b.code {
+      NdBlock { block: wbl } => {
+        wb0 = wbl[0]!;
+        wb0.operators = w_bindings + wb0.operators;
+        b.code = ir::NdBlock { block: [wb0] };
+      },
+      _ => {}
+    }
+  }
+  for wal in w_aliases {
+    el_vars::restore_name(vars, wal.name, wal.nr);
+  }
   el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   vars.whiles -= 1;
@@ -2457,13 +2486,15 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   }
   // `@FR-F-Ends`, `@FR-F-Counted` — a `while` has no end of its own unless the compiler proves
   // one: it says what ends it, and a proved one says nothing.
-  if el_loop_walk::while_counted(e, c.code, b.code) {
-    el_loop_walk::stale_while(e, at, marked);
-  } else {
-    wp = el::start_pos_at(e, at + 1);
-    e.unproved_whiles += [el::UnprovedWhile { def_nr: e.context, place: "{wp.file}:{wp.line}:{wp.pos}" }];
-    if !marked {
-      el_ex_assign::check_loop_end(e, "while", at);
+  if !took_body {
+    if el_loop_walk::while_counted(e, c.code, b.code) {
+      el_loop_walk::stale_while(e, at, marked);
+    } else {
+      wp = el::start_pos_at(e, at + 1);
+      e.unproved_whiles += [el::UnprovedWhile { def_nr: e.context, place: "{wp.file}:{wp.line}:{wp.pos}" }];
+      if !marked {
+        el_ex_assign::check_loop_end(e, "while", at);
+      }
     }
   }
   brk = el_ir::v_if(el::cl(e, "OpNot", [c.code]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);

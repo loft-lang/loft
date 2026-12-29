@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I87 — what a refusal of the C compiler means to the author of the program.  A `#c` binding declares a
+// C function by the types its author wrote; where a system header declares the same function with other
+// types, C refuses the two.  That is the binding's to cure and no fault of the C that was written.
+
+fn a_number(t: text) -> boolean {
+  for c in t { if c < '0' || c > '9' { return false; } }
+  t != ""
+}
+
+// The name a function has in the program, from its name in C: without `_m<eight digits>`, which tells
+// functions of several files apart.
+fn plain_name(ident: text) -> text {
+  at = ident.rfind("_m") ?? return ident;
+  digits = ident[at + 2..];
+  if size(digits) != 8 { return ident; }
+  for c in digits { if !"0123456789abcdefABCDEF".contains("{c}") { return ident; } }
+  head = ident[..at];
+  if head.ends_with("_made") { head[..size(head) - 5] } else { head }
+}
+
+/// What to say when the C compiler refused `unit` with `said` because a binding clashes with a system
+/// header: the binding, the types it declares and the header's own line.  "" for any other refusal; it is
+/// said only where the line the compiler names is a binding's declaration.  gcc and clang both write
+/// `<file>:<line>:<column>: error: conflicting types for '<name>'`, and then a note with the header's line.
+pub fn binding_clash(unit: text, said: text) -> text {
+  words = "conflicting types for ";
+  lines = said.split('\n');
+  at = -1;
+  for l in lines { if l.contains("error: {words}") { at = l#index; break; } }
+  if at < 0 { return ""; }
+  refusal = lines[at]!;
+  symbol = "";
+  for c in refusal[(refusal.find(words) ?? 0) + size(words)..] {
+    if c.is_alphanumeric() || c == '_' { symbol += "{c}"; } else if symbol != "" { break; }
+  }
+  place = refusal[..refusal.find(": error: ") ?? return ""].split(':');
+  if symbol == "" || len(place) < 3 || !a_number(place[len(place) - 2]!) { return ""; }
+  nr = place[len(place) - 2]! as integer ?? 0;
+  source = unit.split('\n');
+  if nr < 1 || nr > len(source) { return ""; }
+  decl = source[nr - 1]!.trim();
+  if !decl.starts_with("extern ") || !decl.contains("({symbol})(") { return ""; }
+  // The function the declaration stands in: `… n_<name>(…) {`.
+  binding = "";
+  for i in rev(0..nr - 1) {
+    l = source[i]!.trim_end();
+    if !l.ends_with("{{") || l.starts_with(" ") { continue; }
+    from = l.find(" n_") ?? continue;
+    named = l[from + 3..];
+    binding = plain_name(named[..named.find("(") ?? size(named)]);
+    break;
+  }
+  if binding == "" { return ""; }
+  header = "";
+  noted = false;
+  for l in lines[at..] {
+    if l.contains("note: previous declaration") { noted = true; continue; }
+    bar = l.find("|") ?? continue;
+    if noted && a_number(l[..bar].trim()) { header = l[bar + 1..].trim(); break; }
+  }
+  declared = decl[7..].trim_end();
+  if declared.ends_with(";") { declared = declared[..size(declared) - 1]; }
+  other = if header == "" { "." } else { ":\n    {header}" };
+  "loft: the `#c` binding `{binding}` declares `{symbol}` as `{declared}`, but a system header already declares `{symbol}` with other types{other}\nC refuses two declarations of one function that differ, even where only a pointer type does.  Spell the binding's `#c` signature with the header's types.\n"
+}

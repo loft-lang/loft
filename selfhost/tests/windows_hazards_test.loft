@@ -1,0 +1,200 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What of this repository can run on one system only (@I90): the lines of its scripts that fail on
+// Windows, the jobs of its workflows that neither run there nor say why, and the scripts nobody starts
+// there.  Each has a list of counts that only falls (@PLN184): a count above its line is a hazard that
+// was added, one below it is progress to write down.
+//
+// CHANNEL: the counts of the files as they stand, and the verdict on single lines.
+
+SKIPPED = [".git", "target", ".claude/worktrees", "tests/fixtures", "node_modules"];
+
+// The root of the checkout, from wherever the test is started.
+fn root() -> text {
+  for up in [".", "../..", "../../.."] { if exists("{up}/.github/workflows") { return up; } }
+  assert(false, "no checkout around this test");
+  ""
+}
+
+// A directory of made files: a build's, a run's or a package manager's.
+fn holds_made_files(path: text) -> boolean {
+  parts = path.split('/');
+  len([for p in parts if p#index < len(parts) - 1 && (p == ".loft" || p == "node_modules" || p.starts_with("target")) { 1 }]) > 0
+}
+
+fn scripts_under(top: text, dir: text, out: &vector<text>) {
+  for f in file(if dir == "" { top } else { "{top}/{dir}" }).files() {
+    name = f.path.basename();
+    path = if dir == "" { name } else { "{dir}/{name}" };
+    if SKIPPED.contains(path) || holds_made_files(path) { continue; }
+    if f.format == Format.Directory {
+      if !is_symlink(f.path) { scripts_under(top, path, out); }
+    } else if (name.ends_with(".py") && name != ".py") || (name.ends_with(".sh") && name != ".sh") { out += [path]; }
+  }
+}
+
+fn scripts(top: text) -> vector<text> {
+  out: vector<text> = [];
+  scripts_under(top, "", out);
+  out.sort();
+  out
+}
+
+// What precedes a comment.
+fn code_of(line: text) -> text {
+  if line.trim().starts_with("#") { return ""; }
+  line[..line.find(" #") ?? size(line)]
+}
+
+fn part_of_a_word(c: character) -> boolean { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+
+// Does `what` stand in `code` where the text before it does not end in a letter, a digit, `_` or one of
+// `others`, and, for a word, the text behind it does not go on so either?
+fn stands(code: text, what: text, others: text, word: boolean) -> boolean {
+  pieces = code.split_text(what);
+  for i in 1..len(pieces) {
+    last = ' ';
+    for c in pieces[i - 1]! { last = c; }
+    next = ' ';
+    for c in pieces[i]! { next = c; break; }
+    free = !part_of_a_word(last) && !others.contains("{last}");
+    ends = !word || (!part_of_a_word(next) && !others.contains("{next}"));
+    if free && ends { return true; }
+  }
+  false
+}
+
+fn python_hazard(line: text) -> boolean {
+  code = code_of(line);
+  splits = code.contains("split('/')") || code.contains("split(\"/\")");
+  if code.contains("encoding") { return splits; }
+  bytes = false;
+  for mode in ["rb", "wb", "ab", "r+b"] { if code.contains("'{mode}'") || code.contains("\"{mode}\"") { bytes = true; } }
+  splits || (!bytes && stands(code, "open(", ".", false)) || code.contains(".read_text(") || code.contains(".write_text(")
+}
+
+fn shell_hazard(line: text) -> boolean {
+  code = code_of(line);
+  for tool in ["flock", "pgrep", "pkill", "xvfb-run", "valgrind"] { if stands(code, tool, "-.", true) { return true; } }
+  stands(code, "/tmp/", ".-}}", false) || code.contains("sed -i")
+}
+
+// The jobs of a workflow with no leg on Windows and no line that says why.
+fn jobs_without_windows(workflow: text) -> vector<text> {
+  out: vector<text> = [];
+  in_jobs = false;
+  job = "";
+  covered = false;
+  for line in "{workflow}\nend:".split('\n') {
+    if line != "" && !line.starts_with(" ") && !line.starts_with("#") {
+      if job != "" && !covered { out += [job]; }
+      job = "";
+      in_jobs = line.trim() == "jobs:";
+      continue;
+    }
+    if !in_jobs { continue; }
+    t = line.trim();
+    indent = size(line) - size(line.trim_start());
+    if indent == 2 && t.ends_with(":") && !t.starts_with("#") {
+      if job != "" && !covered { out += [job]; }
+      job = t[..size(t) - 1];
+      covered = false;
+      continue;
+    }
+    code = t[..t.find(" #") ?? size(t)];
+    if t.starts_with("# @windows-exempt:") || t.starts_with("# @windows-leg:") { covered = true; }
+    if (code.contains("os: windows") && !code.starts_with("#")) || (indent == 4 && code.starts_with("uses:")) { covered = true; }
+    for lead in ["runs-on:", "os:", "- os:", "[", "- windows"] { if code.starts_with(lead) && code.contains("windows") { covered = true; } }
+  }
+  out
+}
+
+struct Count { file: text, n: integer }
+
+fn counted(list: text) -> vector<Count> {
+  said = file(list).content();
+  assert(said != null, "{list} is there");
+  [for l in (said ?? "").split('\n') if l.trim() != "" && !l.starts_with("#") {
+    gap = l.find(" ") ?? size(l);
+    Count { file: l[gap..].trim(), n: l[..gap] as integer ?? 0 }
+  }]
+}
+
+fn of(counts: const vector<Count>, name: text) -> integer {
+  for c in counts { if c.file == name { return c.n; } }
+  0
+}
+
+fn only_falls(now: const vector<Count>, list: text, cure: text) {
+  was = counted(list);
+  for c in now { assert(c.n <= of(was, c.file), "{c.file}: {of(was, c.file)} became {c.n}. {cure}"); }
+  for c in was { assert(c.n <= of(now, c.file), "{c.file} fell from {c.n} to {of(now, c.file)}: write that in {list}"); }
+}
+
+fn test_a_line_that_fails_on_windows_is_seen_and_no_other() {
+  for l in ["    with open(p) as f:", "text = Path(p).read_text()", "parts = rel.split('/')"] { assert(python_hazard(l), l); }
+  for l in ["with open(p, encoding='utf-8') as f:", "with open(p, 'rb') as f:", "data = gzip.open(p)", "# open(p) in a comment"] {
+    assert(!python_hazard(l), "none: {l}");
+  }
+  for l in ["flock -n 9 || exit 1", "out=/tmp/loft_x", "sed -i 's/a/b/' f", "log=\"/tmp/x.log\""] { assert(shell_hazard(l), l); }
+  for l in ["# uses flock", "echo nopgrepx", "make valgrind-check-target", "WORK=${{XDG_CACHE_HOME:-$HOME/.cache}}/tmp/loft-x"] {
+    assert(!shell_hazard(l), "none: {l}");
+  }
+}
+
+fn test_a_job_is_read_with_its_verdict() {
+  jobs = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n  b:\n    runs-on: windows-latest\n  c:\n    # @windows-exempt: posts a label\n    runs-on: ubuntu-latest\n  d:\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]\n    runs-on: x\n  e:\n    uses: ./.github/workflows/x.yml\n  f:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo windows\n  g:\n    runs-on: ubuntu-latest\n    steps:\n      - name: tools\n        uses: actions/checkout@v5\n";
+  assert(jobs_without_windows(jobs) == ["a", "f", "g"], "{jobs_without_windows(jobs)}");
+  made = "jobs:\n  h:\n    strategy:\n      matrix:\n        include:\n          - {{ target: x, os: windows-latest }}\n  i:\n    # @windows-leg: the legs come from a job before it\n    runs-on: x\n";
+  assert(jobs_without_windows(made) == [], "{jobs_without_windows(made)}");
+}
+
+fn test_the_scripts_that_fail_on_windows_only_fall() {
+  top = root();
+  now: vector<Count> = [];
+  for s in scripts(top) {
+    n = 0;
+    for l in (file("{top}/{s}").content() ?? "").split('\n') { if if s.ends_with(".py") { python_hazard(l) } else { shell_hazard(l) } { n += 1; } }
+    if n > 0 { now += [Count { file: s, n: n }]; }
+  }
+  only_falls(now, "{top}/src/platform_census_scripts.baseline", "Python: give the file an `encoding`, and join paths with `os.path`; shell: no `flock`, `pgrep`, `pkill`, `xvfb-run`, `valgrind`, `/tmp/` or `sed -i`; or write the script in loft");
+}
+
+fn test_the_jobs_that_say_nothing_of_windows_only_fall() {
+  top = root();
+  now: vector<Count> = [];
+  for f in file("{top}/.github/workflows").files() {
+    if !f.path.ends_with(".yml") { continue; }
+    n = len(jobs_without_windows(f.content() ?? ""));
+    if n > 0 { now += [Count { file: ".github/workflows/{f.path.basename()}", n: n }]; }
+  }
+  only_falls(now, "{top}/src/platform_census_ci.baseline", "Give the job a windows-latest leg, or a line `# @windows-exempt: <why>` under its name");
+}
+
+fn test_the_scripts_nobody_starts_on_windows_only_fall() {
+  top = root();
+  listed = [for l in (file("{top}/scripts/windows_smoke.tsv").content() ?? "").split('\n') if l.trim() != "" && !l.starts_with("#") { l.split('\t')[0] ?? "" }];
+  assert(len(listed) > 0, "a list");
+  for s in listed { assert(exists("{top}/{s}"), "scripts/windows_smoke.tsv lists {s}, which is not there"); }
+  now = len([for s in scripts(top) if !listed.contains(s) { 1 }]);
+  was = counted("{top}/src/platform_census_smoke.baseline")[0]!.n;
+  assert(now <= was, "{now} scripts have no line in scripts/windows_smoke.tsv, and there were {was}: add the cheapest way to start the new one");
+  assert(now == was, "fell from {was} to {now}: write that in src/platform_census_smoke.baseline");
+}
+
+// A Python script reads a file in the runner's own alphabet unless every job tells it not to.
+fn test_every_python_reads_utf8() {
+  top = root();
+  for f in file("{top}/.github/workflows").files() {
+    if !f.path.ends_with(".yml") { continue; }
+    set = false;
+    inside = false;
+    for l in (f.content() ?? "").split('\n') {
+      if l != "" && !l.starts_with(" ") { inside = l == "env:"; }
+      if inside && l.trim() == "PYTHONUTF8: '1'" { set = true; }
+    }
+    assert(set, "{f.path} does not set PYTHONUTF8: '1' in its top `env:`");
+  }
+  assert("\n{file("{top}/Makefile").content() ?? ""}".contains("\nexport PYTHONUTF8 := 1\n"), "the Makefile");
+}

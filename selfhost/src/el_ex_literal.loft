@@ -141,7 +141,8 @@ pub fn pushed_vector_row(e: el::El, t: ir::TypeT) {
 }
 
 // `FUSED_PUSH_KINDS`: the one-op append a scalar element's build folds into; "" for a text,
-// which keeps its record build.
+// which keeps its record build, and for an enum with fields, a record even where a variant has
+// none (`@FR-L-Enum`, `@FR-H-Stride`).
 pub fn push_op(t: ir::TypeT) -> text {
   match t {
     TyInteger { spec } => if el_types::narrow_width(spec) == 1 { "OpPushByte" } else if el_types::narrow_width(spec) == 2 { "" } else if el_types::int4(spec) { "OpPushInt4" } else if spec.forced_size != 0 { "" } else { "OpPushInt" },
@@ -408,7 +409,7 @@ pub fn nested_item_type(e: el::El, vars: el_vars::Vars, n: integer, want: ir::Ty
       el_ex_assign::expression(e, vars, it).tp
     };
     if el_types::is_unknown(first) {
-      first = el_types::inferred_element(e, el_types::without_deps(t));
+      first = el_types::inferred_element(e, el_types::without_deps(el_types::unlink(t)));
     }
   }
   nested_literal_type(first, want)
@@ -957,6 +958,78 @@ fn mint_function_items(vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, neste
   }
 }
 
+// `Parser::element_or_null` (`@FR-N-List`): the type the items `xs` of a literal have together,
+// made optional, where one of them may be absent.  `TyVoid` where none may be, where no item says
+// its type yet, and for a type that has no null (`@FR-N-Opt`): a tuple, a function.
+fn absent_element(e: el::El, xs: vector<Ex>) -> ir::TypeT {
+  absent = false;
+  dense: ir::TypeT = ir::TyUnknown { n: 0 };
+  for x in xs {
+    t = el_types::unrewritten(x.tp);
+    if t is TyNull {
+      absent = true;
+      continue;
+    }
+    if el_types::is_unknown(t) {
+      continue;
+    }
+    tagged = is_nullable_wrapper(e, t);
+    if t is TyOptional || tagged {
+      absent = true;
+    }
+    d = if tagged { ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(t)), dep: [] } } else { el_types::without_deps(el_types::base(t)) };
+    pe = el_types::variant_parent(e, d);
+    if pe >= 0 {
+      d = ir::TyEnum { n: pe, is_ref: true, dep: [] };
+    }
+    if el_types::is_unknown(dense) || (dense is TyInteger && d is TyFloat) {
+      dense = d;
+    }
+  }
+  if !absent || el_types::is_unknown(dense) || dense is TyTuple || dense is TyFunction {
+    return ir::TyVoid;
+  }
+  ir::TyOptional { inner: dense }
+}
+
+// `Parser::item_or_null` over the items read so far, whose element is the tagged slot `slot`
+// (`@FR-L-Null-Tag`): a `null` leaves the fresh element's tag absent, a record literal is built as
+// a present one and copied in, and any other record is written through the slot's fresh form.
+// False where an item is no record of the slot, which is refused by name.
+fn absent_items(e: el::El, vars: el_vars::Vars, slot: ir::TypeT, elm: integer, items: vector<integer>, xs: vector<Ex>) -> boolean {
+  syn = el_types::struct_enum_def(slot);
+  pay = el_ex_into::nullable_payload(e, syn);
+  el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, syn, "Some"), dep: el_types::deps(el_vars::tp(vars, elm)) });
+  for it in items {
+    k = it#index;
+    tp = el_types::unrewritten(xs[k]!.tp);
+    if is_nullable_wrapper(e, tp) || (e.first_pass && el_types::is_unknown(tp)) {
+      continue;
+    }
+    if !(tp is TyNull) && struct_ref(e, el_types::base(tp)) != pay {
+      el::diag_error(e, -1, "No common type {el_convert::source_type_name(e, tp)} for vector {el_convert::source_type_name(e, slot)}");
+      return false;
+    }
+    code = ir::NdInsert { items: [] };
+    if !e.first_pass && !(tp is TyNull) {
+      if el_ex_into::literal_of(e, it, pay) {
+        built = el_ex_slot::nullable_some_literal(e, vars, syn, it);
+        if built == null {
+          return false;
+        }
+        code = el::cl(e, "OpCopyRecord", [built!, ir::NdVar { n: elm }, ir::NdInt { n: el::def(e, syn).known_type + 16384 }]);
+      } else if xs[k]!.code is NdNull {
+        el::refuse(e, "a record literal beside an item that may be absent");
+        return false;
+      } else {
+        code = ir::NdInsert { items: el_ex_slot::nullable_slot_write(e, vars, syn, ir::NdVar { n: elm }, xs[k]!.code, fresh: true) };
+      }
+    }
+    xs[k] = ex(code, slot);
+  }
+  true
+}
+
 #long "inherited"
 pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT, append: boolean = false, value: boolean = false, hinted: boolean = true, at_close: boolean = false, borrows: vector<integer> = [], typed: boolean = false, elm_made: integer = -1, seed: vector<ir::Node> = [], dest: ir::Node = ir::NdNull) -> Built {
   // What the element is declared as, or what the first item makes it where nothing declares it.
@@ -1090,7 +1163,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       tx = el_ex_assign::expression(e, vars, it);
       if tx.tp is TyNull {
         xs += [ex(ir::NdInsert { items: [] }, elem_decl)];
-      } else if struct_ref(e, el_types::base(tx.tp)) == pay {
+      } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
         xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_slot::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, tx.code, fresh: true) } }, elem_decl)];
       } else if el_ex_slot::copies_slot(e, tx, tsyn, ir::NdVar { n: elm }) {
         xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { el::cl(e, "OpCopyRecord", [tx.code, ir::NdVar { n: elm }, ir::NdInt { n: el::def(e, tsyn).known_type + 16384 }]) }, elem_decl)];
@@ -1197,13 +1270,50 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // `@FR-L-Null-Tag`: nothing declares the element and the first item is an `S?` — the
     // element is the tagged slot from here on, this item written into it as the later ones are.
     if len(xs) == 1 && tsyn < 0 && el_types::is_unknown(elem_decl) {
-      slot_t = el_types::inferred_element(e, el_types::unrewritten(xs[0]!.tp));
+      slot_t = el_types::inferred_element(e, el_types::unlink(xs[0]!.tp));
       if is_nullable_wrapper(e, slot_t) && !is_nullable_wrapper(e, xs[0]!.tp) {
         elem_decl = slot_t;
         tsyn = el_types::struct_enum_def(slot_t);
         el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, tsyn, "Some"), dep: el_types::deps(el_vars::tp(vars, elm)) });
         xs[0] = ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_slot::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, xs[0]!.code, fresh: true) } }, elem_decl);
       }
+    }
+  }
+  // `@FR-N-List`: nothing declares the element and one of the items may be absent — the element is
+  // the type the items have together, made optional, and each item goes in as it does in a list
+  // declared so.  A first pass that did not know an item's type leaves the list open: the type the
+  // local took from that pass was not written by anybody.
+  open_key = e.context * 16777216 + n;
+  if e.first_pass {
+    // (A literal read again with its element declared is open no more.)
+    e.open_lists = [for ok in e.open_lists if ok != open_key { ok }];
+    if !append && el_types::is_unknown(elem_decl) && len([for x in xs if el_types::is_unknown(x.tp) { 1 }]) > 0 {
+      e.open_lists += [open_key];
+    }
+  }
+  settled = false;
+  if tsyn < 0 && lwd < 0 && !append && (el_types::is_unknown(elem_decl) || (!e.first_pass && e.open_lists.contains(open_key))) {
+    slot_n = el_types::inferred_element(e, absent_element(e, xs));
+    if !(slot_n is TyVoid) {
+      if is_nullable_wrapper(e, slot_n) {
+        if !absent_items(e, vars, slot_n, elm, items, xs) {
+          return refused_build();
+        }
+        tsyn = el_types::struct_enum_def(slot_n);
+        recs = [];
+        rec_at = [for _ in xs { -1 }];
+      } else if el_schema::link_word_row(e, slot_n) >= 0 || el_types::element_is_link_word(e, struct_ref(e, el_types::base(slot_n))) {
+        // (A record on a size cycle is set out of line, each item where its element is made.)
+        lwd = struct_ref(e, el_types::base(slot_n));
+        xs = [for _ in items { ex(ir::NdInsert { items: [] }, slot_n) }];
+        recs = [];
+        rec_at = [for _ in xs { -1 }];
+      }
+      if v >= 0 && !el_types::is_unknown(elem_decl) {
+        el_vars::set_var_type(vars, v, ir::TyVector { inner: slot_n, dep: el_types::deps(el_vars::tp(vars, v)) });
+      }
+      elem_decl = slot_n;
+      settled = true;
     }
   }
   // (`unique_elm_var` over nested literals: the element temp is the nested vector's type,
@@ -1583,6 +1693,17 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
       cx = x.code;
     }
+    // (`null` in a declared list: `convert_store` has warned (`@FR-N-Store`), and the slot takes
+    // the record that is not there, or the empty inner list.)
+    if !e.first_pass && el_ir::is_null(cx) && x.tp is TyNull && !(in_t is TyOptional) {
+      if el_types::base(in_t) is TyVector {
+        conv += [x];
+        continue;
+      }
+      if struct_ref(e, in_t) >= 0 || el_convert::struct_enum(in_t) {
+        cx = el::cl(e, "OpNullRefSentinel", []);
+      }
+    }
     if !e.first_pass && el_ir::is_null(cx) && cursor_vector_mismatch(e, x, in_t) {
       cx = x.code;
     }
@@ -1597,7 +1718,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       if keyed_kind(in_t) {
         // @C114, loft#923: refuse a keyed collection as a vector element.
         el_ex_base::refuse_keyed_element(e, in_t, el::past_node(e, n));
-      } else {
+      } else if !(x.tp is TyNever) {
         el::error_past(e, el::past_node(e, n), "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{el_convert::source_type_name(e, in_t)}>");
       }
       return refused_build();
@@ -1764,7 +1885,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   if elm >= 0 {
     type_placeholder_element(e, vars, elm, in_t);
   }
-  rows = vector_rows(e, in_t, n, !el_types::is_unknown(elem_decl) && !at_close, appended: append);
+  rows = vector_rows(e, in_t, n, !el_types::is_unknown(elem_decl) && !at_close && !settled, appended: append);
   // (A record element is not laid out on the first pass, so it has no rows yet: the literal
   // answers its vector all the same, `vector<ref(P)>` as Rust's `parse_vector` types it.  So
   // does a vector element in value position — a `for`'s source, an argument, a subscript's

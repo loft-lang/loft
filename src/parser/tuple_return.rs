@@ -440,6 +440,9 @@ impl Parser {
             // (`tuple_member_copy`) is a copy this path immediately copies again.
             // Unwrapping to the source leaves exactly one copy and the same semantics: the
             // record still owns its member and the local still cannot alias it.
+            // (The copy says what it copies: a place that is a slot is one unwrapped too, where the
+            // bare read of it has no type of its own.)
+            let copied = elem.clone();
             let elem = match self.tuple_member_copy_source(&elem) {
                 Some(src) => src,
                 None => elem,
@@ -460,15 +463,7 @@ impl Parser {
             // Only a dense pointer — a `S` or `S?` local, a parameter, a call — needs the tag.
             let tagged = match self.data.attr_type(synthetic_d_nr, i) {
                 Type::Enum(syn, true, _) => self.nullable_payload_struct(syn).and_then(|payload| {
-                    let in_slot_form =
-                        |tp: &Type| matches!(tp.base(), Type::Enum(s, true, _) if *s == syn);
-                    let already = match elem.unspan() {
-                        Value::Var(v) => in_slot_form(self.vars.tp(*v)),
-                        Value::Block(bl) => in_slot_form(&bl.result),
-                        Value::Call(d, _) => in_slot_form(self.data.def(*d).returned()),
-                        _ => false,
-                    };
-                    if already {
+                    if self.in_slot_form(syn, &copied) {
                         return None;
                     }
                     let spelled = Type::Optional(Box::new(Type::Reference(payload, Deps::none())));

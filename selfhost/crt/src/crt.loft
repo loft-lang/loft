@@ -3395,6 +3395,12 @@ pub fn own_file(path: text) -> boolean {
   c_own_file(path, path.size()) != 0
 }
 
+fn c_loads(lib: text, llen: integer) -> integer;
+#c "loft_crt_loads" "int64_t(const char*, int64_t)"
+
+// Is the system's library `lib` there to be loaded?
+pub fn loads(lib: text) -> boolean { c_loads(lib, lib.size()) != 0 }
+
 // Close `path` to everybody else.
 pub fn close_file(path: text) -> boolean {
   c_close_file(path, path.size()) != 0

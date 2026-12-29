@@ -961,7 +961,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       return ex(el_ex_slot::nullable_set_null(e, vars, syn, place), ir::TyVoid);
     }
     place = el_ir::unspan(record_place_turn(e, vars, place, x));
-    if struct_ref(e, el_types::base(x.tp)) == pay_sd {
+    if struct_ref(e, el_types::peel_link(x.tp)) == pay_sd {
       gx = group_elem_begin(e, vars, place, p.tp);
       if gx != null {
         return ex(group_elem_end(e, gx!, [el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, ir::NdVar { n: gx!.found }, x.code), ir::TyVoid, "nullable_elem_convert")], true), ir::TyVoid);
@@ -1548,7 +1548,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
           pcure = el_convert::null_cure(e, vars, x.code, "the assignment target", el_convert::source_type_name(e, pin), false);
           _ = el_convert::nstore_unwrap_report(e, pin, el_types::base(pt), "the assignment target", e.at, past: vars.past, cure_for: pcure);
         },
-        TyNull => { _ = el_convert::nstore_null_report(e, el_types::base(pt), "the assignment target", e.at); },
+        // (A `reference<T>` field names a record or none: taking the name away is no lost value.)
+        TyNull => if !el_types::is_pointer(pt) { _ = el_convert::nstore_null_report(e, el_types::base(pt), "the assignment target", e.at); },
         _ => {}
       }
     }
@@ -4698,6 +4699,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   given_b = el_types::base(x.tp);
   if !e.first_pass && scalar_to && (el_convert::plain_enum(given_b) || (el_convert::plain_scalar(given_b) && !el_types::is_same(given_b, el_types::base(declared!)))) && !el_types::is_equal(e, el_types::without_deps(given_b), el_types::without_deps(el_types::base(declared!))) {
     dcl = el_convert::source_type_name(e, declared!);
+    if el_convert::foreign_variant(e, declared!, x.tp, e.at) { return ex(ir::NdNull, ir::TyVoid); }
     el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {dcl} to {el_convert::source_type_name(e, x.tp)}; it is declared `{dcl}` — cast the value with `as {dcl}`");
     return ex(ir::NdNull, ir::TyVoid);
   }

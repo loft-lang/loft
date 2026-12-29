@@ -332,6 +332,12 @@ fn tail_is_tuple(v: ir::Node) -> boolean {
   }
 }
 
+// Is local `t` a hold of the compiler's, read out of a tuple around it (`_tuphold_1 = s.0`)?
+fn is_tuple_hold(r: Run, t: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  t >= 0 && t < len(f.variables) && starts_with(f.variables[t]!.name, "_tuphold_")
+}
+
 fn member_is_nested_tuple(r: Run, t: integer, i: integer) -> boolean {
   f = r.b.data.definitions[r.d_nr]!.variables;
   if t < 0 || t >= len(f.variables) {
@@ -2948,6 +2954,11 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         return StepOut { st: clone_state(st_in), val: read_var(st_in, mk!) };
       }
       if !iset_has(r.params, t) && vpts_has(st_in.vars, t) && member_is_nested_tuple(r, t, i) {
+        return StepOut { st: clone_state(st_in), val: read_var(st_in, t) };
+      }
+      // So does a heap member of that hold: the tuple around it keeps the stores of its members
+      // joined, and `m = s.0` binds each one off the hold.
+      if !iset_has(r.params, t) && vpts_has(st_in.vars, t) && member_is_heap(r, t, i) && is_tuple_hold(r, t) {
         return StepOut { st: clone_state(st_in), val: read_var(st_in, t) };
       }
       if iset_has(r.params, t) && member_is_heap(r, t, i) {

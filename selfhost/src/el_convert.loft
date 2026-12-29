@@ -1690,7 +1690,8 @@ pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer,
   if !nstore_asked(e, should) {
     return false;
   }
-  nm = source_type_name(e, should);
+  shown = source_type_name(e, should);
+  nm = if el_types::is_pointer(should) && !shown.starts_with("reference<") { "reference<{shown}>" } else { shown };
   narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
   if narrow_int && !never_error {
     el::diag_error(e, at, "`null` cannot be stored into {what} of the non-null scalar type `{nm}` — declare it `{nm}?` to allow null");
@@ -2581,26 +2582,8 @@ pub fn convert_cursor_keeps(e: el::El, code: ir::Node, is_type: ir::TypeT, shoul
   code
 }
 
-// `Function::reject_retype`: report an incompatible variable retype with targeted advice.
-pub fn reject_retype(e: el::El, vars: el_vars::Vars, var_nr: integer, var_tp: ir::TypeT, type_def: ir::TypeT, at: integer) {
-  if (type_def is TyNever) || (var_tp is TyNever) {
-    return;
-  }
-  if e.first_pass && (el_types::type_has_unresolved(var_tp) || el_types::type_has_unresolved(type_def)) {
-    return;
-  }
-  nm = el_vars::written_name_of(vars, var_nr);
-  vt0 = el_types::without_deps(var_tp);
-  td0 = el_types::without_deps(type_def);
-  if (td0 is TyOptional) && !(vt0 is TyOptional) && el_types::is_equal(e, vt0, el_types::base(td0)) {
-    base = source_type_name(e, vt0);
-    el::diag_error(e, at, "Variable '{nm}' cannot change type from {base} to {source_type_name(e, td0)}; discharge the null where it is produced: `?` (the type's default) or `?? <default>`, or declare it `{base}?` to let it hold null (do NOT cast with `as`: `as {base}` is refused for the same reason this store is, and `as {base}?` returns here)");
-    return;
-  }
-  if (vt0 is TySingle) && (td0 is TyFloat) {
-    el::diag_error(e, at, "Variable '{nm}' cannot change type from single to float; a bare decimal literal is `float` — write it with the `f` suffix (`1.5f`), or cast the value with `as single`");
-    return;
-  }
+// A bare variant of enum `td0` stored where enum `vt0` is asked: named, with both enums.  True when it was reported.
+pub fn foreign_variant(e: el::El, vt0: ir::TypeT, td0: ir::TypeT, at: integer) -> boolean {
   vt_base = el_types::base(vt0);
   td_base = el_types::base(td0);
   if plain_enum(vt_base) && plain_enum(td_base) {
@@ -2625,9 +2608,35 @@ pub fn reject_retype(e: el::El, vars: el_vars::Vars, var_nr: integer, var_tp: ir
       wants = source_type_name(e, vt0);
       has = source_type_name(e, td0);
       el::error_past(e, named + 1, "'{vn}' is not a variant of '{wants}' — it belongs to '{has}'. Write one of '{wants}''s variants ({join(mine, ", ")}), or give the target the type '{has}'");
-      return;
+      return true;
     }
   }
+  false
+}
+
+// `Function::reject_retype`: report an incompatible variable retype with targeted advice.
+pub fn reject_retype(e: el::El, vars: el_vars::Vars, var_nr: integer, var_tp: ir::TypeT, type_def: ir::TypeT, at: integer) {
+  if (type_def is TyNever) || (var_tp is TyNever) {
+    return;
+  }
+  if e.first_pass && (el_types::type_has_unresolved(var_tp) || el_types::type_has_unresolved(type_def)) {
+    return;
+  }
+  nm = el_vars::written_name_of(vars, var_nr);
+  vt0 = el_types::without_deps(var_tp);
+  td0 = el_types::without_deps(type_def);
+  if (td0 is TyOptional) && !(vt0 is TyOptional) && el_types::is_equal(e, vt0, el_types::base(td0)) {
+    base = source_type_name(e, vt0);
+    el::diag_error(e, at, "Variable '{nm}' cannot change type from {base} to {source_type_name(e, td0)}; discharge the null where it is produced: `?` (the type's default) or `?? <default>`, or declare it `{base}?` to let it hold null (do NOT cast with `as`: `as {base}` is refused for the same reason this store is, and `as {base}?` returns here)");
+    return;
+  }
+  if (vt0 is TySingle) && (td0 is TyFloat) {
+    el::diag_error(e, at, "Variable '{nm}' cannot change type from single to float; a bare decimal literal is `float` — write it with the `f` suffix (`1.5f`), or cast the value with `as single`");
+    return;
+  }
+  vt_base = el_types::base(vt0);
+  td_base = el_types::base(td0);
+  if foreign_variant(e, vt0, td0, at) { return; }
   var_scalar = plain_scalar(vt_base) || plain_enum(vt_base) || (vt_base is TyText);
   td_scalar = plain_scalar(td_base) || plain_enum(td_base) || (td_base is TyText);
   if vars.annotated.contains(var_nr) && var_scalar && td_scalar {

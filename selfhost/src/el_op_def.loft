@@ -118,7 +118,7 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
     "to_text" => "\"{{x}}\"",
     _ => "*"
   };
-  other = if name == "to_text" { "text" } else { "U" };
+  other = match name { "to_text" => "text", "compare" => "T", _ => "U" };
   answers = match name {
     "compare" => "Ordering",
     "next" => "E?",

@@ -321,6 +321,35 @@ impl Parser {
         rows
     }
 
+    /// The rows the type variables themselves had at template parse, each beside the row of what
+    /// it is bound to: first the record's, then the one an operation on a LIST names.
+    fn bound_rows(&mut self, bindings: &[(u32, Type)]) -> (Vec<(i32, i32)>, Vec<(i32, i32)>) {
+        let mut rows: Vec<(i32, i32)> = Vec::new();
+        // The rows an operation on a LIST names, where they differ from the record's: the
+        // element of a record that may be absent is its tagged form (`@FR-L-Null-Tag`).
+        let mut element_rows: Vec<(i32, i32)> = Vec::new();
+        for (holder, bound_to) in bindings {
+            if bound_to.is_stored_element_rule() {
+                continue;
+            }
+            let stale = i32::from(self.data.def(*holder).known_type());
+            if let Some(Type::Enum(wrapper, _, _)) = Self::stored_element_of(bound_to, bindings) {
+                let fresh = i32::from(self.data.def(wrapper).known_type());
+                Self::note_row(&mut element_rows, stale, fresh);
+            }
+            // A record or enum keeps its RECORD row, which is also its element row; any other
+            // binding answers the element row every append and removal of it is lowered with.
+            let fresh = match bound_to.base() {
+                Type::Reference(d, _) | Type::Enum(d, _, _) => {
+                    i32::from(self.data.def(*d).known_type())
+                }
+                other => self.append_elem_tp(other),
+            };
+            Self::note_row(&mut rows, stale, fresh);
+        }
+        (rows, element_rows)
+    }
+
     /// `@FR-G-Mono` — re-point every TYPE ROW this monomorph inherited from the template.
     ///
     /// A schema id is a `const u16` ARGUMENT (`OpDatabase(v, db_tp)`,
@@ -359,19 +388,7 @@ impl Parser {
     ) {
         // stale row -> fresh row: one entry per bound type variable, then one per type in the
         // template's variable table that is built over one.
-        let mut rows: Vec<(i32, i32)> = Vec::new();
-        for (holder, bound_to) in bindings {
-            let stale = i32::from(self.data.def(*holder).known_type());
-            // A record or enum keeps its RECORD row, which is also its element row; any other
-            // binding answers the element row every append and removal of it is lowered with.
-            let fresh = match bound_to.base() {
-                Type::Reference(d, _) | Type::Enum(d, _, _) => {
-                    i32::from(self.data.def(*d).known_type())
-                }
-                other => self.append_elem_tp(other),
-            };
-            Self::note_row(&mut rows, stale, fresh);
-        }
+        let (mut rows, element_rows) = self.bound_rows(bindings);
         for v in 0..tmpl_vars.count() {
             let tmpl_tp = tmpl_vars.tp(v).clone();
             // loft#2156 — a vector backing's wrapper row: the rows the template baked for it
@@ -436,7 +453,13 @@ impl Parser {
                         } else {
                             (*row, 0)
                         };
-                        if let Some((_, fresh)) = rows.iter().find(|(stale, _)| *stale == bare) {
+                        let of_a_list = !element_rows.is_empty() && self.data.names_element_row(*d);
+                        let fresh = element_rows
+                            .iter()
+                            .filter(|_| of_a_list)
+                            .chain(&rows)
+                            .find(|(stale, _)| *stale == bare);
+                        if let Some((_, fresh)) = fresh {
                             args[k] = Value::Int(*fresh | flags);
                         }
                     }
@@ -518,6 +541,9 @@ impl Parser {
     pub(super) fn collapse_parametric_tuple_member_copies(&mut self, d_nr: u32) {
         let mut code = self.data.definitions[d_nr as usize].code.clone();
         let this = &*self;
+        let origins = &this.data.definitions[d_nr as usize]
+            .variables
+            .tuphold_origin;
         // (backing the element depended on, the local the member now IS a view of — if any)
         let mut dropped: Vec<(u16, Option<u16>)> = Vec::new();
         code.map_nodes(&mut |v| {
@@ -532,13 +558,21 @@ impl Parser {
             // type was given.  Unwrapped to a plain local, the member is that local's VIEW
             // (`(B-View)`): the dep moves to the local rather than vanishing, because an
             // element with no dep is read as OWNED and freed at scope exit — and here it is
-            // the caller's store.
+            // the caller's store.  A member read off a held tuple is a view of the tuple the hold
+            // was read out of, which outlives the hold.
             let backing = b.operators.last().and_then(|o| match o.unspan() {
                 Value::Var(x) => Some(*x),
                 _ => None,
             });
             let view_of = match src.unspan() {
                 Value::Var(x) => Some(*x),
+                Value::TupleGet(held, _) => {
+                    let mut place = *held;
+                    while let Some((parent, _)) = origins.get(&place) {
+                        place = *parent;
+                    }
+                    Some(place)
+                }
                 _ => None,
             };
             if let Some(backing) = backing {
@@ -2053,7 +2087,15 @@ impl Parser {
             }
             Value::Block(bl) if bl.name == Self::TV_ELEM_READ && bl.operators.len() == 1 => {
                 let mut bl = *bl;
-                let slot = self.rewrite_generic_type_defaults(bl.operators.remove(0));
+                let mut slot = bl.operators.remove(0);
+                // The template's own `T?` read and the binding's (`wrap_vector_get_val`) are one.
+                while let Value::Block(inner) = &mut slot
+                    && inner.name == Self::TV_ELEM_READ
+                    && inner.operators.len() == 1
+                {
+                    slot = inner.operators.remove(0);
+                }
+                let slot = self.rewrite_generic_type_defaults(slot);
                 if let Some(syn) = self.tagged_element(&bl.result) {
                     return self.emit_nullable_slot_read(syn, slot, &bl.result);
                 }
@@ -2131,7 +2173,8 @@ impl Parser {
             Value::Block(bl) if bl.name == Self::TV_NULLCHECK => {
                 let mut bl = *bl;
                 let subject = self.rewrite_generic_type_defaults(bl.operators.remove(0));
-                let tp = bl.result.clone();
+                // `T` may be bound to a `τ?`: the test is `τ`'s, as at a concrete `??`.
+                let tp = bl.result.base().clone();
                 self.coalesce_not_null(&subject, &tp)
             }
             // `@FR-G-Mono` — the deferred `null`.  `bl.result` came through type

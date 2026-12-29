@@ -35,9 +35,10 @@ use el_upgrade;
 use scope_by_index;
 use backslash_path;
 
-// The standard library's files, in the order `Parser::parse_dir` reads them.
+// The standard library's files: every `.loft` file of its directory, by name.  None where there is no such directory.
 pub fn stdlib_files(dir: text) -> vector<text> {
-  names = ["01_code.loft", "02_files.loft", "03_text.loft", "04_stacktrace.loft", "05_coroutine.loft", "06_json.loft", "07_reflect.loft"];
+  names = [for n in list_dir(dir) ?? [] if n.ends_with(".loft") { n }];
+  names.sort();
   [for n in names { "{dir}/{n}" }]
 }
 
@@ -59,6 +60,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
     el::refuse(e, "a source file that does not parse: {f}");
     return false;
   }
+  lex_syntax_diag::emit_idle_defaults(p, f, e.diags);
   e.p = p;
   e.file = f;
   e.lines = [];
@@ -150,7 +152,9 @@ pub fn operator_slots(e: el::El) -> vector<integer> {
 pub fn standard_library(dir: text) -> el::El {
   e = el::new_el(syntax::prepare(lex::lex("")), "", true);
   e.b.types += first_types();
-  for f in stdlib_files(dir) {
+  files = stdlib_files(dir);
+  if len(files) == 0 { el::refuse(e, "a standard library: no `.loft` file stands in {dir}"); }
+  for f in files {
     if !elab_source(e, f) {
       return e;
     }

@@ -460,6 +460,8 @@ impl Parser {
 
         let mut arms: Vec<EnumArm> = Vec::new();
         let mut covered: HashSet<u32> = HashSet::new();
+        // `@FR-M-Total` — the unguarded patterns that name fields of their variant.
+        let mut variant_rows: Vec<(u32, StructRow)> = Vec::new();
         let mut has_wildcard = false;
         // `@FR-M-Total` over a plain struct: the unguarded patterns' fields, and whether one of
         // them takes every record.
@@ -1057,7 +1059,12 @@ impl Parser {
             let mut arm_stmts: Vec<Value> = Vec::new();
             let mut field_conditions: Vec<Value> = Vec::new();
             let mut name_aliases: Vec<(String, Option<u16>)> = Vec::new();
+            // `@FR-M-Total` — what each of the arm's patterns takes, a column for each field.
+            let mut arm_rows: Vec<(u32, StructRow)> = Vec::new();
             if is_struct && self.lexer.peek_token("{") {
+                if !self.first_pass {
+                    arm_rows.push((variant_def_nr, self.peek_struct_row(variant_def_nr)));
+                }
                 self.parse_match_enum_field_bindings(
                     variant_def_nr,
                     &pattern_name,
@@ -1136,6 +1143,9 @@ impl Parser {
                     let mut stmts_i: Vec<Value> = Vec::new();
                     let mut conds_i: Vec<Value> = Vec::new();
                     let names_i = if self.lexer.peek_token("{") {
+                        if !self.first_pass {
+                            arm_rows.push((ev, self.peek_struct_row(ev)));
+                        }
                         self.parse_multi_pattern_extra_bindings(
                             ev,
                             &vname,
@@ -1218,6 +1228,9 @@ impl Parser {
             // The guard alone, before the field conditions join it: it holds whichever
             // pattern matched, so it is what the body may assume.
             let user_guard = guard_opt.clone();
+            if user_guard.is_none() {
+                variant_rows.extend(arm_rows);
+            }
             // @FR-P-Guard × @FR-P-Multi, @C162 — a guard on a multi-pattern arm is asked of each
             // listed pattern that matches, in order: each extra pattern's branch below carries a
             // clone of it, run after that branch's own bindings, so a guard that rejects the
@@ -1471,7 +1484,20 @@ impl Parser {
                 .enumerate()
                 .filter(|(_, d)| d.def_type == DefType::EnumValue && d.parent == e_nr)
                 .filter(|(v_nr, _)| !covered.contains(&(*v_nr as u32)))
-                .map(|(_, d)| d.name.clone())
+                .filter_map(|(v_nr, d)| {
+                    // Arms that each test a field of the variant cover it together where they
+                    // name every value of those fields.
+                    let rows: Vec<StructRow> = variant_rows
+                        .iter()
+                        .filter(|(v, _)| *v == v_nr as u32)
+                        .map(|(_, row)| row.clone())
+                        .collect();
+                    if rows.is_empty() {
+                        Some(d.name.clone())
+                    } else {
+                        self.struct_hole(&rows, v_nr as u32)
+                    }
+                })
                 .collect();
             if !missing.is_empty() {
                 let msg = format!(

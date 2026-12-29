@@ -2543,6 +2543,9 @@ impl Type {
     /// are all reached, and a new former fails the build there rather than staying parametric.
     #[must_use]
     pub fn substitute(self, holder: u32, bound: &Type) -> Type {
+        if let Some((payload, stored)) = bound.stored_element(holder) {
+            return self.store_elements(payload, &stored);
+        }
         match self {
             // `reference<X>` at a substituted `X` stays a POINTER: the marker lives in the
             // replaced reference's deps, and a record bound in its place keeps it — without
@@ -2569,24 +2572,92 @@ impl Type {
         }
     }
 
+    /// The bound of the pair `(__nullable<S>, …)` by which an instance's bindings say how a list
+    /// stores the `S?` its variable is bound to (`Data::element_bindings`): `payload` is `S`, or
+    /// (`template`) the variable of the template the call stands in, whose list stores a holder.
+    #[must_use]
+    pub(crate) fn stored_element_rule(payload: u32, template: bool) -> Type {
+        let record = Type::Reference(payload, Deps::none());
+        Type::Rewritten(Box::new(if template {
+            Type::optional(record)
+        } else {
+            record
+        }))
+    }
+
+    /// The `S` of such a bound and the element a list stores `S?` as, where `wrapper` is what the
+    /// bound is paired with; `None` for every other bound.  A type variable is never bound to a
+    /// `Rewritten` type: the unifier strips the marker.
+    #[must_use]
+    pub(crate) fn stored_element(&self, wrapper: u32) -> Option<(u32, Type)> {
+        let Type::Rewritten(rule) = self else {
+            return None;
+        };
+        match rule.as_ref() {
+            Type::Reference(record, _) => Some((*record, Type::Enum(wrapper, true, Deps::none()))),
+            Type::Optional(var) => match var.as_ref() {
+                Type::Reference(var, _) => Some((*var, Type::Reference(wrapper, Deps::none()))),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Is this bound such a rule?
+    #[must_use]
+    pub(crate) fn is_stored_element_rule(&self) -> bool {
+        self.stored_element(0).is_some()
+    }
+
+    /// `@FR-L-Null-Tag` — this type with each `vector<S?>` in it spelled as it is stored:
+    /// `stored` is the element that holds the `S?` of the record `payload`.
+    #[must_use]
+    pub(crate) fn store_elements(self, payload: u32, stored: &Type) -> Type {
+        match self {
+            Type::Vector(elem, deps) => match *elem {
+                Type::Optional(inner)
+                    if matches!(inner.as_ref(), Type::Reference(d, at)
+                        if *d == payload && !at.is_pointer_marker()) =>
+                {
+                    let Type::Reference(_, at) = *inner else {
+                        unreachable!("the guard read a record");
+                    };
+                    Type::Vector(Box::new(stored.with_deps(&at)), deps)
+                }
+                other => Type::Vector(Box::new(other.store_elements(payload, stored)), deps),
+            },
+            other => other.map_children(&mut |c| c.clone().store_elements(payload, stored)),
+        }
+    }
+
     /// Every `(holder, bound)` pair at once: a bound is never substituted again.  Where one
     /// pair's bound names another pair's holder — the variables of `Pair<V, K>` inside
     /// `Pair<K, V>`, `[K ↦ V, V ↦ K]` — [`Type::substitute_all`]'s fold turned `k: K` into
     /// `V` and back into `K` (@PLN165 D10).
     #[must_use]
     pub fn substitute_simultaneous(self, bindings: &[(u32, Type)]) -> Type {
+        bindings
+            .iter()
+            .filter(|(_, b)| b.is_stored_element_rule())
+            .fold(self.substitute_at_once(bindings), |t, (holder, rule)| {
+                t.substitute(*holder, rule)
+            })
+    }
+
+    fn substitute_at_once(self, bindings: &[(u32, Type)]) -> Type {
+        let names = |(x, b): &&(u32, Type), h: u32| *x == h && !b.is_stored_element_rule();
         match self {
-            Type::Optional(inner) => Type::optional(inner.substitute_simultaneous(bindings)),
+            Type::Optional(inner) => Type::optional(inner.substitute_at_once(bindings)),
             Type::Reference(h, _) | Type::Enum(h, _, _)
-                if bindings.iter().any(|(x, _)| *x == h) =>
+                if bindings.iter().any(|b| names(&b, h)) =>
             {
                 let bound = bindings
                     .iter()
-                    .find(|(x, _)| *x == h)
+                    .find(|b| names(b, h))
                     .map_or(Type::Unknown(0), |(_, b)| b.clone());
                 self.substitute(h, &bound)
             }
-            other => other.map_children(&mut |c| c.clone().substitute_simultaneous(bindings)),
+            other => other.map_children(&mut |c| c.clone().substitute_at_once(bindings)),
         }
     }
 
@@ -15382,9 +15453,43 @@ impl Data {
             .filter_map(|(tv, bound)| Some((self.element_holder_of(*tv)?, bound.clone())))
             .filter(|(holder, _)| !bindings.iter().any(|(tv, _)| tv == holder))
             .collect();
-        held.into_iter()
+        let mut pairs: Vec<(u32, Type)> = held
+            .into_iter()
             .map(|(holder, bound)| (holder, self.element_binding(lexer, bound)))
-            .collect()
+            .collect();
+        // `@FR-L-Null-Tag` — a variable bound to `S?` is `S?` wherever a value of it stands, and
+        // tagged where a list holds it.
+        for (_, bound) in bindings {
+            let Type::Optional(inner) = bound else {
+                continue;
+            };
+            let Type::Reference(payload, _) = inner.as_ref() else {
+                continue;
+            };
+            let payload = *payload;
+            if self.is_type_var_placeholder(payload) {
+                // Two templates may share a variable, whose holder is then bound here as well.
+                if let Some(holder) = self.element_holder_of(payload)
+                    && !pairs
+                        .iter()
+                        .any(|(h, rule)| *h == holder && rule.is_stored_element_rule())
+                {
+                    pairs.push((holder, Type::stored_element_rule(payload, true)));
+                }
+                continue;
+            }
+            if self.def_type(payload) != DefType::Struct {
+                continue;
+            }
+            let stored = self.element_binding(lexer, bound.clone());
+            if let Type::Enum(wrapper, true, _) = stored
+                && self.is_nullable_wrapper(&stored)
+                && !bindings.iter().chain(&pairs).any(|(h, _)| *h == wrapper)
+            {
+                pairs.push((wrapper, Type::stored_element_rule(payload, false)));
+            }
+        }
+        pairs
     }
 
     /// The element of `vector<T?>` where `T` is `bound` ([`Self::element_bindings`]).
@@ -17178,6 +17283,13 @@ impl Data {
             }
         }
         rows
+    }
+
+    /// Is the type row the operator `d` carries that of a list's ELEMENT, and not of a record?
+    #[must_use]
+    pub(crate) fn names_element_row(&self, d: u32) -> bool {
+        let name = self.def(d).name();
+        name.contains("Vec") || name == "OpKeepRange" || name == "OpRemove"
     }
 
     /// Per function whose call names a definition by an integer operand, that operand: the

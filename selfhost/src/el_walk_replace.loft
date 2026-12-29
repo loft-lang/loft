@@ -436,10 +436,18 @@ pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir
     cursor_dnr: cs.cursor_dnr,
     occurrence: cs.occurrence,
     sub_expr: lower_open_sub_expr(e, cs.sub_expr, h, bound, all: all),
-    coll_tp: el_types::close_open(e, el_ex_generic::substitute_var(cs.coll_tp, h, bound), if len(all) > 0 { all } else { [el_types::TypeBinding { holder: h, bound: bound }] }),
+    coll_tp: bind_all(e, cs.coll_tp, h, bound, all),
     src_places: [for p in cs.src_places { resolve_open(e, p, h, bound, all: all) }]
   } }];
   put(e, w);
+}
+
+// `t` with every variable the instance binds replaced at once: `all` of them, or `h` alone.
+fn bind_all(e: el::El, t: ir::TypeT, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding>) -> ir::TypeT {
+  if len(all) == 0 {
+    return el_ex_generic::substitute_many(e, t, [h], [bound]);
+  }
+  el_ex_generic::substitute_many(e, t, [for a in all { a.holder }], [for a in all { a.bound }])
 }
 
 fn lower_open_sub_expr(e: el::El, node: ir::Node, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> ir::Node {
@@ -461,7 +469,7 @@ fn lower_open_sub_expr(e: el::El, node: ir::Node, h: integer, bound: ir::TypeT, 
 // `WalkReplaceFn::substitute_types`: the walked collection's type as the instance has it.
 fn instance_rewrite(e: el::El, rw: WalkRewrite, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> WalkRewrite {
   r = rw;
-  r.coll_tp = el_types::close_open(e, el_ex_generic::substitute_var(rw.coll_tp, h, bound), if len(all) > 0 { all } else { [el_types::TypeBinding { holder: h, bound: bound }] });
+  r.coll_tp = bind_all(e, rw.coll_tp, h, bound, all);
   if !(el_ir::unspan(r.sub_expr) is NdNull) {
     r.sub_expr = lower_open_sub_expr(e, r.sub_expr, h, bound, all: all);
   }

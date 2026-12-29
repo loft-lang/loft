@@ -155,6 +155,8 @@ pub struct LoopLast {
 pub struct LoopColl {
   pub lv: integer,
   pub coll_var: integer = -1,
+  // The place the loop walks, as the program reads it.
+  pub place: ir::Node = ir::NdNull,
   pub scratch_var: integer = -1,
   pub db_tp: integer = -1,
   // Is it an `index<T[…]>`, whose cursor is an internal record number?
@@ -315,6 +317,7 @@ pub struct Vars {
   // An `if` test is being read, whose `is` may capture fields (`Parser::is_capture_*`): the
   // captures' bindings for the then-block, and each captured name with what it named before.
   pub capture_ok: boolean = false,
+  pub last_is_vd: integer = -1,
   pub is_bindings: vector<ir::Node>,
   pub is_aliases: vector<CaptureAlias>,
   pub is_neg_bindings: vector<ir::Node> = [],
@@ -1277,7 +1280,9 @@ pub fn may_be_absent(v: Vars, nr: integer) -> boolean {
 // (`@FR-R-FormatAppend`) reads the type.
 pub fn work_text_of(v: Vars, absent: boolean) -> integer {
   nr = work_text(v);
-  if absent {
+  // One the first pass promoted to the return buffer keeps that type: the promotion recorded the
+  // absence (`nullable_buffer`).
+  if absent && !(tp(v, nr) is TyRefVar) {
     set_type(v, nr, text_as(true));
   }
   nr
@@ -2114,7 +2119,11 @@ pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKin
   found = find(v, key, kind);
   if found >= 0 {
     nr = found;
-    if is_unknown(tp(v, nr)) || (len(el_types::deps(tp(v, nr))) == 0 && len(el_types::deps(t)) > 0) {
+    // `@FR-L-Null-Tag` — a loop over `v.map(f)` walks the list pass 1 predicts and the cursor pass 2
+    // has: the element of the one is tagged, an item of the other is `S?`.
+    tagged = match tp(v, nr) { TyEnum { is_ref } => is_ref, _ => false };
+    untagged = tagged && match t { TyOptional { inner } => inner is TyReference, _ => false };
+    if is_unknown(tp(v, nr)) || untagged || (len(el_types::deps(tp(v, nr))) == 0 && len(el_types::deps(t)) > 0) {
       set_type(v, nr, t);
     }
     set_name(v, name, nr, kind);
@@ -2124,6 +2133,20 @@ pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKin
   set_name(v, name, nr, kind);
   set_name(v, key, nr, kind);
   nr
+}
+
+// A template types `v[i]!` without the borrow its concrete twin has; the name the `!` tested says
+// it.  Is `bl` such a value?  Its name is then added to `holders`.
+pub fn tested_name(v: Vars, bl: ir::Block, holders: vector<integer>) -> boolean {
+  if bl.name != "ncr" || len(bl.operators) == 0 || len(el_types::deps(bl.result[0] ?? ir::TyVoid)) > 0 {
+    return false;
+  }
+  name = match el_ir::unspan(bl.operators[-1]!) { NdVar { n } => n, _ => -1 };
+  if name < 0 || len(el_types::deps(tp(v, name))) == 0 {
+    return false;
+  }
+  holders += [name];
+  true
 }
 
 // `Function::make_independent`: the local no longer borrows `remove` — removed through the

@@ -6,6 +6,7 @@
 // and `.stdout` / `.log.conf` / `.log.expected` companion verification for the unified
 // self-hosted `loft test` executable (`lil_cli`).
 
+use file_name;
 use lil_exit;
 use ir;
 use process;
@@ -527,7 +528,7 @@ pub fn run_cli_tests(
     return 1;
   }
   exe = lil_per_file::self_exe_path();
-  tmp_root = "{temp_dir() ?? \"/tmp\"}/loft-armed-{now()}-{ticks()}";
+  tmp_root = "{file_name::scratch_dir()}/loft-armed-{now()}-{ticks()}";
   _ = mkdir_all(tmp_root);
 
   total_pass = 0;

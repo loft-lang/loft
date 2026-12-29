@@ -32,7 +32,8 @@ fn is_integer(tp: &Type) -> bool {
 
 /// The checked integer operators a call of `d` runs — its own and its callees', three deep —
 /// which a ranged variant may turn plain.
-fn checked_ops(data: &Data, d: u32, depth: u8) -> usize {
+/// The count stops at `enough`: in a compiler every function reaches thousands three deep.
+fn checked_ops(data: &Data, d: u32, depth: u8, enough: usize) -> usize {
     if depth > 3 || (d as usize) >= data.definitions.len() {
         return 0;
     }
@@ -41,10 +42,10 @@ fn checked_ops(data: &Data, d: u32, depth: u8) -> usize {
         return 0;
     }
     let mut n = 0;
-    def.code().walk(&mut |c| {
-        let Value::Call(c, _) = c else { return };
+    def.code().any_node(&mut |c| {
+        let Value::Call(c, _) = c else { return false };
         if (*c as usize) >= data.definitions.len() {
-            return;
+            return false;
         }
         let cd = data.def(*c);
         if matches!(
@@ -59,8 +60,9 @@ fn checked_ops(data: &Data, d: u32, depth: u8) -> usize {
         ) {
             n += 1;
         } else if cd.is_loft_defined() && *c != d {
-            n += checked_ops(data, *c, depth + 1);
+            n += checked_ops(data, *c, depth + 1, enough - n);
         }
+        n >= enough
     });
     n
 }
@@ -71,7 +73,7 @@ fn checked_ops(data: &Data, d: u32, depth: u8) -> usize {
 /// one-operator loops LOST 18–50 %).  Three or more reachable operators qualify.
 #[must_use]
 pub fn benefits(data: &Data, d: u32) -> bool {
-    checked_ops(data, d, 0) >= MIN_CHECKED_OPS
+    checked_ops(data, d, 0, MIN_CHECKED_OPS) >= MIN_CHECKED_OPS
 }
 
 /// Are `d`'s integer arguments `args` all proven within `[-L, L]` under `facts` — at least one

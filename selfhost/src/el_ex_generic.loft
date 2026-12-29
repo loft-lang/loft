@@ -521,7 +521,9 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
   match p {
     TyVector { inner: pi } => {
       match a {
-        TyVector { inner: ai } => bind_type_vars(e, pi, ai, b, false),
+        // `@FR-L-Null-Tag` — the tag is how a list STORES the `S?` its author wrote, so a variable
+        // that names the list's element is `S?`; inside a template the element is a holder.
+        TyVector { inner: ai } => bind_type_vars(e, pi, if (pi is TyReference) && el_types::type_var(e, pi) >= 0 { el_types::element_value_type(e, ai) } else { ai }, b, false),
         _ => { b.ok = false; }
       }
     },
@@ -1016,7 +1018,8 @@ fn retarget_tuple_dep_type(tp: ir::TypeT, backing: integer, view_of: integer) ->
   }
 }
 
-fn collapse_tmc_walk(e: el::El, n: ir::Node, dropped: &vector<integer>) -> ir::Node {
+// `held` takes each variable set to a member of a tuple (`w = t.0`).
+fn collapse_tmc_walk(e: el::El, n: ir::Node, dropped: &vector<integer>, held: &vector<integer>) -> ir::Node {
   src = el_ex_tuple::tuple_member_copy_source(e, n);
   if src != null {
     match el_ir::unspan(n) {
@@ -1025,39 +1028,66 @@ fn collapse_tmc_walk(e: el::El, n: ir::Node, dropped: &vector<integer>) -> ir::N
         res_tp = bl0.result[0] ?? ir::TyVoid;
         if !tuple_member_copy_fits(e, bl0.operators, res_tp) {
           backing = if len(bl0.operators) > 0 { match el_ir::unspan(bl0.operators[-1]!) { NdVar { n: bv } => bv, _ => -1 } } else { -1 };
-          view_of = match el_ir::unspan(src!) { NdVar { n: vv } => vv, _ => -1 };
+          view_of = match el_ir::unspan(src!) { NdVar { n: vv } => vv, NdTupleGet { var: tv } => tv, _ => -1 };
           if backing >= 0 {
             dropped += [backing, view_of];
           }
-          return collapse_tmc_walk(e, src!, dropped);
+          return collapse_tmc_walk(e, src!, dropped, held);
         }
       },
       _ => {}
     }
   }
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: collapse_tmc_walk(e, inner, dropped) },
-    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { collapse_tmc_walk(e, a, dropped) }] },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { collapse_tmc_walk(e, a, dropped) }] },
-    NdBlock { block } => { bl = block[0]!; bl.operators = [for o in bl.operators { collapse_tmc_walk(e, o, dropped) }]; ir::NdBlock { block: [bl] } },
-    NdLoop { block } => { bl = block[0]!; bl.operators = [for o in bl.operators { collapse_tmc_walk(e, o, dropped) }]; ir::NdLoop { block: [bl] } },
-    NdInsert { items } => ir::NdInsert { items: [for o in items { collapse_tmc_walk(e, o, dropped) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { collapse_tmc_walk(e, o, dropped) }] },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: collapse_tmc_walk(e, inner, dropped) },
-    NdReturn { inner } => ir::NdReturn { inner: collapse_tmc_walk(e, inner, dropped) },
-    NdDrop { inner } => ir::NdDrop { inner: collapse_tmc_walk(e, inner, dropped) },
-    NdYield { inner } => ir::NdYield { inner: collapse_tmc_walk(e, inner, dropped) },
-    NdIf { cond, t, f } => ir::NdIf { cond: collapse_tmc_walk(e, cond, dropped), t: collapse_tmc_walk(e, t, dropped), f: collapse_tmc_walk(e, f, dropped) },
-    NdTuple { items } => ir::NdTuple { items: [for o in items { collapse_tmc_walk(e, o, dropped) }] },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: collapse_tmc_walk(e, inner, dropped) },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: collapse_tmc_walk(e, create, dropped), next: collapse_tmc_walk(e, next, dropped), init: collapse_tmc_walk(e, init, dropped) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: collapse_tmc_walk(e, inner, dropped, held) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { collapse_tmc_walk(e, a, dropped, held) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { collapse_tmc_walk(e, a, dropped, held) }] },
+    NdBlock { block } => { bl = block[0]!; bl.operators = [for o in bl.operators { collapse_tmc_walk(e, o, dropped, held) }]; ir::NdBlock { block: [bl] } },
+    NdLoop { block } => { bl = block[0]!; bl.operators = [for o in bl.operators { collapse_tmc_walk(e, o, dropped, held) }]; ir::NdLoop { block: [bl] } },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { collapse_tmc_walk(e, o, dropped, held) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { collapse_tmc_walk(e, o, dropped, held) }] },
+    NdSet { var, inner } => {
+      if el_ir::unspan(inner) is NdTupleGet {
+        held += [var];
+      }
+      ir::NdSet { var: var, inner: collapse_tmc_walk(e, inner, dropped, held) }
+    },
+    NdReturn { inner } => ir::NdReturn { inner: collapse_tmc_walk(e, inner, dropped, held) },
+    NdDrop { inner } => ir::NdDrop { inner: collapse_tmc_walk(e, inner, dropped, held) },
+    NdYield { inner } => ir::NdYield { inner: collapse_tmc_walk(e, inner, dropped, held) },
+    NdIf { cond, t, f } => ir::NdIf { cond: collapse_tmc_walk(e, cond, dropped, held), t: collapse_tmc_walk(e, t, dropped, held), f: collapse_tmc_walk(e, f, dropped, held) },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { collapse_tmc_walk(e, o, dropped, held) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: collapse_tmc_walk(e, inner, dropped, held) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: collapse_tmc_walk(e, create, dropped, held), next: collapse_tmc_walk(e, next, dropped, held), init: collapse_tmc_walk(e, init, dropped, held) },
     _ => n
   }
 }
 
+// The tuple a member read off `v` lies in (`Function::tuphold_origin`): a hold of the compiler's was
+// read out of a tuple that outlives it, which is the one place its type borrows (`@FR-O-Borrow`).
+fn held_place(f: ir::Function, v: integer, taken: vector<integer>) -> integer {
+  place = v;
+  for _ in 0..len(f.variables) {
+    if place < 0 || place >= len(f.variables) {
+      return place;
+    }
+    nm = f.variables[place]!.name;
+    if !starts_with(nm, "_tuphold_") && !(starts_with(nm, "__ref_") && taken.contains(place)) {
+      return place;
+    }
+    ds = el_types::deps(f.variables[place]!.type_def[0] ?? ir::TyVoid);
+    if len(ds) == 0 {
+      return place;
+    }
+    place = ds[0]!;
+  }
+  place
+}
+
 pub fn collapse_parametric_tuple_member_copies(e: el::El, f: &ir::Function, code: ir::Node) -> ir::Node {
   dropped: vector<integer> = [];
-  out = collapse_tmc_walk(e, code, dropped);
+  held: vector<integer> = [];
+  out = collapse_tmc_walk(e, code, dropped, held);
   if len(dropped) == 0 {
     return out;
   }
@@ -1066,7 +1096,7 @@ pub fn collapse_parametric_tuple_member_copies(e: el::El, f: &ir::Function, code
     if el_types::base(vt) is TyTuple {
       di = 0;
       while di + 1 < len(dropped) {
-        vt = retarget_tuple_dep_type(vt, dropped[di]!, dropped[di + 1]!);
+        vt = retarget_tuple_dep_type(vt, dropped[di]!, held_place(f, dropped[di + 1]!, held));
         di += 2;
       }
       f.variables[v#index].type_def = [vt];

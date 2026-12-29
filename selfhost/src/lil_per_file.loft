@@ -567,6 +567,7 @@ fn prepare_job_dir(state: text, roots: text, lib_dirs: vector<text>, libs: vecto
   script += "LOFT_UNIT_USE={sh_quote(binds.join(";"))} \\\n";
   script += "LOFT_PER_FILE='0' \\\n";
   script += "LOFT_SOURCE_ROOTS={sh_quote(roots)} \\\n";
+  script += "LOFT_BUILD_SIG={sh_quote(build_sig())} \\\n";
   script += "LOFT_NO_CACHE='1' \\\n";
   if job.lone {
     script += "LOFT_LONE_MEMBER='1' \\\n";
@@ -827,6 +828,15 @@ fn run_job_batch(state: text, main_dir: text, std_dir: text, roots: text, lib_di
   outcomes
 }
 
+// What names the loft that wrote a header and its unit (`@build`, @FR-Art-Key): its own file, by size and
+// time.  Another loft may lay a type out otherwise, so a state it did not write is not its to read.
+fn build_sig() -> text {
+  said = env_variable("LOFT_BUILD_SIG") ?? "";
+  if said != "" { return said; }
+  own = self_exe_path();
+  "selfhost-v1 {file(own).size} {mtime(own)}"
+}
+
 // Empty the state: every header and unit is the whole build's to write again.
 fn start_over(state: text, times: lil_build_times::Report) -> JobOutcome {
   remove_dir_contents(state);
@@ -862,11 +872,11 @@ fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std
     }
   }
   libs = known_libs(state, hdr_dir);
-  build_sig = env_variable("LOFT_BUILD_SIG") ?? "selfhost-v1";
+  own_sig = build_sig();
   sig_mismatch = false;
   for l in libs {
     // A file named otherwise since (a `loft.toml` came or went) has other C names too.
-    if l.keys.valid && (l.keys.build != build_sig || (exists(l.path) && l.keys.file_name != cgen_names::name_from(l.path, main_dir, std_dir))) {
+    if l.keys.valid && (l.keys.build != own_sig || (exists(l.path) && l.keys.file_name != cgen_names::name_from(l.path, main_dir, std_dir))) {
       sig_mismatch = true;
       break;
     }
@@ -1282,7 +1292,7 @@ pub struct Prepared {
   saved: vector<text>,
 }
 
-const BUILD_ENV = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_C_UNITS", "LOFT_C_LINK_SEED", "LOFT_SOURCE_ROOTS"];
+const BUILD_ENV = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_C_UNITS", "LOFT_C_LINK_SEED", "LOFT_SOURCE_ROOTS", "LOFT_BUILD_SIG"];
 
 // `per_file_build::prepare`: each library file of `file_name` whose source, or whose used files'
 // surface, moved is built again, and the front end that follows places them all.  The caller hands
@@ -1325,6 +1335,7 @@ pub fn prepare(std: ir::Bundle, file_name: text, lib_dirs: vector<text>, loft_ro
   crt::set_env("LOFT_C_UNITS", "1");
   crt::set_env("LOFT_C_LINK_SEED", "{state}/link.seed");
   crt::set_env("LOFT_SOURCE_ROOTS", "{main_dir}\n{std_dir}");
+  crt::set_env("LOFT_BUILD_SIG", build_sig());
   p
 }
 

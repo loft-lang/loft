@@ -344,6 +344,7 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
     el::refuse(e, "a library that does not parse");
     return;
   }
+  lex_syntax_diag::emit_idle_defaults(p, f, e.diags);
   // A copy (a record update), not `keep_p = e.p`: a struct field's plain bind views its place,
   // which the library's tree is about to overwrite (`@FR-B-View`).
   keep_p = syntax::Syntax { ..e.p };

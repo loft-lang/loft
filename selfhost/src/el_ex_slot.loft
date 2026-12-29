@@ -122,7 +122,10 @@ fn stash_views(e: el::El, vars: el_vars::Vars, src: integer, sd: integer, value:
       }
     },
     NdTupleGet { var } => { el_vars::depend(vars, src, var); },
-    NdBlock { block } => if block[0].name == "nullable_slot_read" {
+    NdBlock { block } => if block[0].name == "tuple_member_copy" || block[0].name == "tuple_member_move" {
+      // (A tuple's member stands in a holder of its own, which the block ends in and which releases it.)
+      match el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) { NdVar { n } => { el_vars::depend(vars, src, n); }, _ => {} }
+    } else if block[0].name == "nullable_slot_read" {
       for d in el_types::deps(block[0].result[0] ?? ir::TyVoid) {
         if d >= 0 && d < len(vars.vars) {
           el_vars::depend(vars, src, d);
@@ -195,6 +198,8 @@ fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, 
   named = match el_ir::unspan(value) {
     NdBlock { block: nb } => if nb[0].name == "ncc" {
       len(nb[0].operators) > 0 && arm_holders(e, nb[0].operators[-1]!, holders)
+    } else if el_vars::tested_name(vars, nb[0]!, holders) {
+      true
     } else {
       captured_arms(e, value, holders);
       len(holders) > 0
