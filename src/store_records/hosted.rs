@@ -52,6 +52,19 @@ impl Run<'_> {
         }
     }
 
+    /// The struct whose fn field holds the closure record named `record`: the graphs follow that
+    /// record as a slot of the struct, so what they saw of its release stands under the struct's
+    /// name.  `LOFT_RECORDS_NO_HOST_VETO=1` asks them under the record's own name alone.
+    pub(super) fn host_of_record(&self, record: &str) -> Option<String> {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOST_VETO").is_some()) {
+            return None;
+        }
+        self.hosted_in
+            .iter()
+            .find(|(w, _)| self.var_name(**w) == record)
+            .map(|(_, (host, _))| self.var_name(*host))
+    }
+
     /// The closure record a field's place reads (`OpRefFromChildRec(OpGetField(h, pos, tp))`),
     /// unknown where no build here wrote the field.
     pub(super) fn hosted_record(&self, g: &Graph, v: &Value) -> Tgt {
