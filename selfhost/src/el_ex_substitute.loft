@@ -1214,7 +1214,11 @@ pub fn instance_key_target(e: el::El, d: integer) -> integer {
     return -1;
   }
   t = el::source_nr(e, cd.source, rest);
-  if t < 0 { el::def_nr(e, rest) } else { t }
+  if t < 0 {
+    t = el::def_nr(e, rest);
+  }
+  // (A default's function is a template the compiler made.)
+  if t < 0 { el::made_nr(e, rest) } else { t }
 }
 
 pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {

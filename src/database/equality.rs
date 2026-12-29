@@ -253,7 +253,8 @@ impl Stores {
     /// The fields of one record type, each with its own type's content `==`, a variant's `enum`
     /// tag by its byte.  A field named
     /// `#…` is the collection's own bookkeeping (a tree link, a back pointer), and a linked
-    /// group is compared through its first member ([`Field::group_written`]) — neither is content, exactly as the renderer skips them.
+    /// group is compared through the member that owns its records ([`Field::group_written`]) —
+    /// neither is content, exactly as the renderer skips them.
     fn eq_fields(&self, a: &DbRef, b: &DbRef, fields: &[Field], seen: &mut EqState) -> bool {
         fields.iter().enumerate().all(|(i, f)| {
             if f.name.starts_with('#') || !Field::group_written(fields, i) {

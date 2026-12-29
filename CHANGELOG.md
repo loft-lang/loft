@@ -532,7 +532,7 @@ fields are declared, so `struct S { a: integer = $.b, b: integer = 2 }` gave `a`
 `b` had not been filled yet.  That is now an error where the struct is declared; move `b` above
 `a`.  The same holds for a read through a computed field, and for a default that passes `$`
 whole.  A field with no default can still be read from anywhere.  No library or game we checked
-has such a default.
+has such a default.  The same holds for the fields of an enum's variant.
 
 **A literal in an `if` or `while` condition is text.**  In a function that returns a type with
 `operator lit` (a `SqlText`), `if t.refusal != "" { … }` built the `""` as a `SqlText` and the
@@ -933,6 +933,18 @@ the default.  One behind a plain call stays as it was.
 **Every part of a text sum runs.**  In `r + f()` with `r: text?` null, `f` was not called, where it was
 for `integer?` and for `r += f()`.  It is called now; the sum is null as before.
 
+**A list and an index over the same records are written as the list.**  A struct with `by_item: hash<Bid[item]>`
+and `all: vector<Bid>` is one set of records.  It was printed, written as JSON, compared and hashed through
+whichever field was declared first; with the index first, a record whose key came twice was left out, and two
+structs that differed in it were equal.  Now it goes through the list, wherever that is declared, so
+such a struct prints `{all:[…]}` where it printed `{by_item:[…]}`.  A text in the old form is still read, and
+a struct with no list prints as it did (loft#3203).
+
+**A struct literal that fills a list and its index puts every record in both.**  With `all: vector<Bid>` and
+`by: hash<Bid[item]>`, `Shop { by: x, all: y }` gave each field its own records where they came from a name or
+a call; written out they went to both, and now they always do.  Fill one of the two:
+`Shop { by: rows(), all: rows() }` has every record twice in `all` (loft#3203).
+
 ### New
 
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
@@ -1102,12 +1114,36 @@ freed (loft#3128).
 **A tuple local answered inside another tuple is released once.**  `m = (L { n: 3 }, 2); (m, 5)` freed the
 record of `m` twice, in a plain function and in a generic one, for a record, a list, a hash or a variant (loft#3130).
 
+**A write to a list inside an enum value keeps its index in step.**  With `Open { es: vector<E>, by_k: hash<E[k]> }`,
+`v.es[0] = e`, `v.es.remove(0)`, `v.es.insert(0, e)` and `v.es = [e]` changed the list and not the
+index.  Where another variant kept a list at the same place and a number behind it, the write changed that
+number, or the program crashed (loft#3405).
+
 **Two packages with an enum and a method of the same names each answer their own values.**  With
 `use shapes_a::*; use shapes_b::*;`, each with a `Shape` and an `area` per variant, `b.area(5)` on a value of
 the second package never ended.  It answered in 2026.12.0 (loft#3424).
 
 **A package's variant method can be called as a function.**  `area(a, 5)` is found where `a.area(5)` is, on a
 value of a package's enum.  A program with its own `area` for that enum keeps it (loft#3422).
+
+**A default may calculate its value in any way an argument may.**  A field's default that read a number off a
+record or a list it built, `c: integer = P { n: 3 }.n` or `= sum([1, 2])`, crashed (loft#3350).  A parameter's
+default that looped, `= len([for x in 0..3 { x }])`, answered 0 (loft#3351).  A default written as a block,
+`= { q = 4; q }`, did not know the names the block declares (loft#3352).  Each answers now what the same text
+answers elsewhere, and a function value in it may read the record: `= { f = fn(x: integer) -> integer { x + $.k }; f(4) }`.
+In a **generic** struct a default that builds a value from `$`, such as `text = "{$.n}"`, answered garbage,
+and `fn f<T>(v: T, w: vector<T> = [v, v])` stopped the compiler; both work (loft#3398).  A variant's default
+may read the fields before it through `$`, as a struct's may.  A field's default may build a
+record of the field's own kind, `next: Node? = Node { n: 9, next: null }`, and reads a field that is declared
+further down.
+
+**`$` in a default is the record that holds the field.**  With `struct A { c: integer = 2, l: integer = $.c + 1 }`
+in a field `b: A`, a literal that leaves `b` out filled `b.l` from the first field of the outer record.  And a
+computed field of a record inside the function's first variable, `h.d.twice`, stopped the compiler.
+
+**An append reads its items before the list grows.**  In `t.rs += [R { n: held(t) }, R { n: held(t) }]`, where
+`held` counts `t.rs`, the second item also counted the first one when `held` takes its parameter as `const`
+(loft#3348).
 
 **A struct written over one that holds a closure releases what that closure captured.**  In a loop,
 `s.h = H { f: fn(q: integer) -> integer { x[0]! + q } }` kept the list `x` of every pass but the last in memory
