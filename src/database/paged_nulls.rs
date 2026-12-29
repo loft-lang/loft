@@ -22,6 +22,9 @@ pub(crate) struct LostNulls {
     fields: BTreeMap<u16, BTreeMap<usize, u32>>,
     /// The types a value of which can hold such a field.
     reach: BTreeSet<u16>,
+    /// `@FR-D-Function` — per slot of a function value whose functions the store numbers
+    /// otherwise: the name each number has there, and this program's number of it.
+    functions: BTreeMap<u16, BTreeMap<u32, (String, Option<u32>)>>,
     /// One of those nulls has no default a page loader can give it.
     refusable: bool,
 }
@@ -59,10 +62,11 @@ impl Stores {
                 }
             }
         }
-        if fields.is_empty() {
+        let functions = Self::moved_functions(facts, &now);
+        if fields.is_empty() && functions.is_empty() {
             return None;
         }
-        let mut reach: BTreeSet<u16> = fields.keys().copied().collect();
+        let mut reach: BTreeSet<u16> = fields.keys().chain(functions.keys()).copied().collect();
         loop {
             let found: Vec<u16> = now
                 .names
@@ -81,13 +85,51 @@ impl Stores {
                 of.get(*i)
                     .is_some_and(|f| self.lost_has_no_default(f, *bits))
             })
+        }) || now.names.keys().any(|tp| {
+            self.record_fields(*tp)
+                .iter()
+                .any(|f| f.computed && functions.contains_key(&f.content))
         });
         Some(LostNulls {
+            functions,
             refusable,
             path: path.to_string(),
             fields,
             reach,
         })
+    }
+
+    /// The slots of function values of `now` whose functions a store stating `facts` numbers
+    /// otherwise than this program ([`LostNulls::functions`]).
+    fn moved_functions(
+        facts: &str,
+        now: &super::LayoutDesc,
+    ) -> BTreeMap<u16, BTreeMap<u32, (String, Option<u32>)>> {
+        let mut out = BTreeMap::new();
+        for (id, name) in &now.names {
+            let Some(here) = now.functions.get(id) else {
+                continue;
+            };
+            let there = facts.lines().find_map(|l| {
+                let (what, fact) = l.split_once('\t')?;
+                (what == name).then(|| fact.strip_prefix("functions="))?
+            });
+            let numbers: BTreeMap<u32, (String, Option<u32>)> = there
+                .unwrap_or("")
+                .split(',')
+                .filter_map(|f| {
+                    let (nr, name) = f.split_once(' ')?;
+                    let to = here.iter().find(|h| h.name == name).map(|h| h.nr);
+                    Some((nr.parse().ok()?, (name.to_string(), to)))
+                })
+                .collect();
+            let same =
+                numbers.len() == here.len() && numbers.iter().all(|(nr, (_, to))| *to == Some(*nr));
+            if !same {
+                out.insert(*id, numbers);
+            }
+        }
+        out
     }
 
     /// Is one of the nulls that field `f` lost its room for (`bits`, as in [`LostNulls`]) without a
@@ -125,9 +167,14 @@ impl Stores {
         }
     }
 
-    /// The refusal of a stored null at `place` of the store at `path`, whose default only the
+    /// What a store holds that a field cannot take: a null, or a function
+    /// ([`Self::needs_whole_load`]).
+    const LOST_NULL: &'static str = "holds no null, the store holds a null there";
+    const LOST_FUNCTION: &'static str = "holds a function this program does not have";
+
+    /// The refusal of what the store at `path` holds at `place`, whose default only the
     /// program computes.  A store at a web address is saved again by whoever serves it.
-    fn needs_whole_load(path: &str, place: &str) -> String {
+    fn needs_whole_load(path: &str, place: &str, holds: &str) -> String {
         let way = if path.starts_with("http://") || path.starts_with("https://") {
             "whoever makes that store loads it whole once with `store_load`, saves it again with \
              `store_persist_copy` and serves the saved one"
@@ -136,7 +183,7 @@ impl Stores {
              `store_persist_copy`"
         };
         format!(
-            "`{place}` holds no null, the store holds a null there, and its default is computed, \
+            "`{place}` {holds}, and its default is computed, \
              which a loader that reads page by page does not do: {way}"
         )
     }
@@ -235,13 +282,28 @@ impl Stores {
                     let bits = lost.fields.get(&tp).and_then(|l| l.get(&i)).copied();
                     let bits = bits.unwrap_or(0);
                     let place = || format!("{}.{}", self.types[tp as usize].name, f.name);
+                    if let Some(numbers) = lost.functions.get(&f.content) {
+                        let place = place();
+                        if !self.renumber_function(numbers, &slot, &place) {
+                            if f.computed {
+                                let why = Self::LOST_FUNCTION;
+                                return Err(Stores::needs_whole_load(&lost.path, &place, why));
+                            }
+                            self.write_absent_value(f.content, tp, i as u16, &slot);
+                        }
+                        continue;
+                    }
                     if bits & 1 != 0 && self.stored_null(&slot, f.content) {
                         if f.computed
                             || f.default.is_none()
                                 && self.takes_default(f.content)
                                 && self.computes_default(f.content)
                         {
-                            return Err(Stores::needs_whole_load(&lost.path, &place()));
+                            return Err(Stores::needs_whole_load(
+                                &lost.path,
+                                &place(),
+                                Self::LOST_NULL,
+                            ));
                         }
                         if f.default.is_none() && !self.takes_default(f.content) {
                             return Err(Stores::needs_routine(&place()));
@@ -279,7 +341,11 @@ impl Stores {
                     if elements & 1 != 0 && self.stored_null(&slot, elem) {
                         if self.takes_default(elem) && self.computes_default(elem) {
                             let place = format!("{}[]", of.map_or("", |(p, _)| p));
-                            return Err(Stores::needs_whole_load(&lost.path, &place));
+                            return Err(Stores::needs_whole_load(
+                                &lost.path,
+                                &place,
+                                Self::LOST_NULL,
+                            ));
                         }
                         if !self.takes_default(elem) {
                             let place = of.map_or("", |(p, _)| p);
@@ -292,8 +358,38 @@ impl Stores {
                     }
                 }
             }
+            // An element, which has no default of its own.
+            Parts::Int(..) => {
+                if let Some(numbers) = lost.functions.get(&tp) {
+                    self.renumber_function(numbers, at, "an element");
+                }
+            }
             _ => {}
         }
         Ok(())
+    }
+
+    /// Give the function value at `at`, just copied out of the store, this program's number of
+    /// it.  One this program does not have at `place` is unset, named on stderr, and answered
+    /// false.
+    fn renumber_function(
+        &mut self,
+        numbers: &BTreeMap<u32, (String, Option<u32>)>,
+        at: &DbRef,
+        place: &str,
+    ) -> bool {
+        let store = &mut self.allocations[at.store_nr as usize];
+        let nr = store.get_u32_raw(at.rec, at.pos);
+        if nr == 0 {
+            return true;
+        }
+        let known = numbers.get(&nr);
+        let to = known.and_then(|(_, to)| *to);
+        store.set_u32_raw(at.rec, at.pos, to.unwrap_or(0));
+        if to.is_none() {
+            let name = known.map(|(name, _)| name.as_str());
+            crate::loft_eprintln!("{}", Stores::lost_function(place, name));
+        }
+        to.is_some()
     }
 }

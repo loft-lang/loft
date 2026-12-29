@@ -99,6 +99,9 @@ C_EXPECTED = {
     ("first", "first-iter-null"): {"assign"},
     ("first", "first-tuple-null"): {"assign"},
     ("first", "walk-step"): {"assign"},
+    # A local that only ever holds null has no slot: the interpreter writes nothing, the C
+    # writer a null, and neither makes, reads or releases a store.
+    ("first", "zero-size"): {"assign"},
     ("re", "B0"): {"keyed-null"},
     ("re", "R1/*"): {"join"},
     ("re", "R2a/*"): {"join"},

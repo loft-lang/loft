@@ -18,7 +18,7 @@
 //! trusted symbol is a leaf: its body is the host's contract and is not walked.
 
 use crate::data::{Data, DefType, Position, Type, Value};
-use crate::upgrade_names::{self, STORE_LOADS};
+use crate::upgrade_names::{self, TEXT_READS};
 use std::collections::{HashMap, HashSet};
 
 /// A named admission profile: which capability **groups** a sandboxed script may
@@ -572,8 +572,9 @@ fn add_recorded_fn_refs(fn_refs: &HashMap<u32, HashSet<u32>>, f: u32, out: &mut 
 /// fn-refs) covers the trusted-boundary case; the sandboxed-internal vectors are
 /// the follow-up.
 ///
-/// `@FR-Cap-Safe`, `@FR-L-Upgrade-Routine` — a load of a store runs the computed defaults and the
-/// `upgrade` routines of the types it holds, and a call may be of a function the compiler wrote
+/// `@FR-Cap-Safe`, `@FR-L-Upgrade-Routine`, `@FR-F-Default-Field` — a load of a store runs the
+/// computed defaults and the `upgrade` routines of the types it holds, a read of a text the computed
+/// defaults of the type read, and a call may be of a function the compiler wrote
 /// ([`compiler_wrote`]): what those reach, the function here reaches.
 fn referenced_defs(
     data: &Data,
@@ -588,11 +589,13 @@ fn referenced_defs(
         referenced_by_body(data, f, &mut named, &mut loads);
         add_recorded_fn_refs(fn_refs, f, &mut named);
         for load in &loads {
+            let held = held_by_load(data, load);
             work.extend(
-                run_by_load(data, load.as_ref())
+                run_by_load(data, load, &held)
                     .into_iter()
                     .filter(|&m| followed.insert(m)),
             );
+            out.extend(named_by_load(data, &held));
         }
         for &d in &named {
             if compiler_wrote(data, d)
@@ -626,21 +629,38 @@ fn compiler_wrote(data: &Data, d: u32) -> bool {
             .any(|s| name.ends_with(s)))
 }
 
-/// What the body of `fn_dnr` names itself; `loads` gains the type a loaded store is known by, per
-/// call of a loader, or `None` where the call does not say.
-fn referenced_by_body(
-    data: &Data,
-    fn_dnr: u32,
-    out: &mut HashSet<u32>,
-    loads: &mut Vec<Option<Type>>,
-) {
+/// Does a call of `d` make values of what a store file or a text says?
+fn loads_values(data: &Data, d: u32) -> bool {
+    let name = data.def(d).name();
+    upgrade_names::is_loader(data.def(d))
+        || name == "OpCastVectorFromText"
+        || name == "n_struct_from_jsonvalue"
+}
+
+fn is_store_load(data: &Data, d: u32) -> bool {
+    upgrade_names::is_loader(data.def(d)) && !TEXT_READS.contains(&data.def(d).name())
+}
+
+/// What a call of a loader makes records of.
+enum Load {
+    /// A store, by the type of the variable it lies in; `None` where the call does not say.
+    Store(Option<Type>),
+    /// A text, by the number of the type it is read into.
+    Text(i32),
+}
+
+/// What the body of `fn_dnr` names itself; `loads` gains one entry per call of a loader.
+fn referenced_by_body(data: &Data, fn_dnr: u32, out: &mut HashSet<u32>, loads: &mut Vec<Load>) {
     let def = data.def(fn_dnr);
     let func = &def.variables;
     def.code.walk(&mut |v| match v {
         Value::Call(d, args) => {
             out.insert(*d);
-            if STORE_LOADS.contains(&data.def(*d).name()) {
-                loads.push(args.first().and_then(|a| store_owner(func, a)));
+            if loads_values(data, *d) {
+                loads.push(match args.get(1).map(Value::unspan) {
+                    Some(Value::Int(tp)) if !is_store_load(data, *d) => Load::Text(*tp),
+                    _ => Load::Store(args.first().and_then(|a| store_owner(func, a))),
+                });
             }
             // A `fn(...)`-typed parameter receives its argument as a fn-ref.
             let callee = &data.def(*d).variables;
@@ -686,12 +706,12 @@ fn store_owner(func: &crate::variables::Function, v: &Value) -> Option<Type> {
     }
 }
 
-/// The functions made for computed defaults and `upgrade` routines that a load through a value of
-/// type `owner` may run.  The value may be a part of the record its store holds, so every type
-/// that holds `owner` counts with all it holds itself; without an `owner`, every type counts.
-fn run_by_load(data: &Data, owner: Option<&Type>) -> Vec<u32> {
+/// The definitions of what `load` may make.  A value loaded into may be a part of the record its
+/// store holds, so every type that holds its type counts with all it holds itself; where the call
+/// names no type, every type counts.  A text makes records of the type read and what that holds.
+fn held_by_load(data: &Data, load: &Load) -> HashSet<u32> {
     let mut own = HashSet::new();
-    if let Some(tp) = owner {
+    if let Load::Store(Some(tp)) = load {
         named_defs(tp, &mut |d| {
             own.insert(d);
         });
@@ -701,22 +721,73 @@ fn run_by_load(data: &Data, owner: Option<&Type>) -> Vec<u32> {
         if held.contains(&d) {
             continue;
         }
+        if let Load::Text(tp) = load {
+            if i32::from(data.def(d).known_type()) == *tp {
+                defs_within(data, d, &mut held);
+            }
+            continue;
+        }
         let mut within = HashSet::new();
         defs_within(data, d, &mut within);
         if own.is_empty() || !own.is_disjoint(&within) {
             held.extend(within);
         }
     }
+    held
+}
+
+/// The functions made for computed defaults and `upgrade` routines that `load` may run, of the
+/// types `held` ([`held_by_load`]).  A text is no older store, so it runs no routine.
+fn run_by_load(data: &Data, load: &Load, held: &HashSet<u32>) -> Vec<u32> {
     let mut run = Vec::new();
-    for d in held {
+    for &d in held {
         for a_nr in 0..data.def(d).attributes().len() {
             run.push(upgrade_names::fill_name(data, d, a_nr));
         }
-        run.push(upgrade_names::routine_name(data, d));
+        if matches!(load, Load::Store(_)) {
+            run.push(upgrade_names::routine_name(data, d));
+        }
     }
     run.iter()
         .map(|name| data.def_nr(&format!("n_{name}")))
         .filter(|&f| f != u32::MAX)
+        .collect()
+}
+
+/// `@FR-D-Function` — every function a value of the types `held` may be given: by its name, or
+/// as the default of the field.
+fn named_by_load(data: &Data, held: &HashSet<u32>) -> Vec<u32> {
+    let mut types = HashSet::new();
+    let mut declared = Vec::new();
+    for &d in held {
+        let def = data.def(d);
+        for a in def.attributes() {
+            if let Value::FnRef(f, _, _) = a.value.unspan()
+                && *f >= 0
+            {
+                declared.push(*f as u32);
+            }
+        }
+        for t in def
+            .attributes()
+            .iter()
+            .map(|a| &a.typedef)
+            .chain([def.returned()])
+        {
+            t.any_node(&mut |n| {
+                let held = n.base();
+                if matches!(held, Type::Function(..)) {
+                    types.insert(data.function_slot_name(held));
+                }
+                false
+            });
+        }
+    }
+    data.functions_by_type
+        .iter()
+        .filter(|(signature, _)| types.contains(signature))
+        .map(|&(_, f)| f)
+        .chain(declared)
         .collect()
 }
 
@@ -1071,8 +1142,7 @@ pub fn reference_position(data: &Data, from: u32, symbol: u32) -> Option<Positio
     let code = &data.def(from).code;
     scan(code, &|d| d == symbol, None, &mut found);
     let runs_more = |d| {
-        STORE_LOADS.contains(&data.def(d).name())
-            || (compiler_wrote(data, d) && !upgrade_names::is_drain(data.def(d)))
+        loads_values(data, d) || (compiler_wrote(data, d) && !upgrade_names::is_drain(data.def(d)))
     };
     scan(code, &runs_more, None, &mut found);
     found

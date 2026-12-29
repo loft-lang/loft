@@ -41,6 +41,10 @@ pub struct State {
   pub fault: text,
   // The function that made one call too many (`OVERFLOW`), -1 for none.
   pub overflowed: integer,
+  // The place an `assert` or a `panic` names as the program's: that of the caller, where a library does the
+  // asserting.  "" when no such call ended the run.
+  pub asked_path: text,
+  pub asked_line: integer,
   // `@FR-R-DispatchStop` — set with `fault` (`stop`): what the dispatch loop tests each step.
   pub stopped: boolean,
   // The operator slot the table does not carry, when that is why the run stopped (-1: not).
@@ -434,7 +438,7 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on(), fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, asked_path: "", asked_line: 0, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on(), fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false };
   unlike = op_names::unlike(img.ops, op_table::names());
   if unlike != "" {
     s.stop(unlike);
@@ -1039,6 +1043,10 @@ pub fn fn_return(self: State, ret: integer, value: integer, discard: integer) {
     self.depth -= 1;
   }
 }
+
+// A `par` worker's frame is recorded by where its code starts: which function that is, is asked only when
+// something is told of it.
+pub fn worker_at(start: integer) -> integer { -2 - start }
 
 // A frame entered whose arguments and return slot are on the stack already (a `par` worker's):
 // the frame recorded and its height kept in reach, as `fn_call` does.
@@ -3507,11 +3515,16 @@ pub fn cursor_peek(self: State, value_size: integer) {
 
 // `State::db_from_text` (`t as vector<T>`): the C runtime's parser over the parse table the
 // schema gives, a new store holding the value; null where `checked` and the text does not fit.
-pub fn db_from_text(self: State, val: text?, tp: integer, checked: boolean) -> DbRef {
+// With 2 in `checked` the text was read ahead, and its record is complete by now.
+pub fn db_from_text(self: State, val: text?, tp: integer, checked: integer) -> DbRef {
   self.load_table();
   ptypes::prepare(self.types, tp, self.ptold);
   io: vector<integer> = [NULL_STORE, 0, 0];
-  crt::record_from_text(io, val ?? "", tp, checked);
+  if checked >= 2 {
+    crt::take_parsed(io);
+  } else {
+    crt::record_from_text(io, val ?? "", tp, checked != 0);
+  }
   DbRef { store_nr: io[0] ?? NULL_STORE, rec: io[1] ?? 0, pos: io[2] ?? 0 }
 }
 

@@ -1761,8 +1761,11 @@ pub fn syn_node_at(p: syntax::Syntax, idx: integer) -> integer {
 }
 
 fn body_writes_param_field(b: ir::Bundle, n: ir::Node, pvar: integer) -> boolean {
-  un = el_ir::unspan(n);
-  match un {
+  match n {
+    NdSpan { inner } => { return body_writes_param_field(b, inner, pvar); },
+    _ => {}
+  }
+  match n {
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
         onm = b.data.definitions[def_nr]!.name;
@@ -1777,10 +1780,23 @@ fn body_writes_param_field(b: ir::Bundle, n: ir::Node, pvar: integer) -> boolean
     }
     _ => {}
   }
-  for c in el_ir::children(un) {
-    if body_writes_param_field(b, c, pvar) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if body_writes_param_field(b, sub, pvar) { return true; } },
+    NdCall { args: kids } => for kid in kids { if body_writes_param_field(b, kid, pvar) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if body_writes_param_field(b, kid, pvar) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if body_writes_param_field(b, kid, pvar) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if body_writes_param_field(b, kid, pvar) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if body_writes_param_field(b, kid, pvar) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if body_writes_param_field(b, kid, pvar) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if body_writes_param_field(b, kid, pvar) { return true; } },
+    NdSet { inner: sub } => { if body_writes_param_field(b, sub, pvar) { return true; } },
+    NdReturn { inner: sub } => { if body_writes_param_field(b, sub, pvar) { return true; } },
+    NdDrop { inner: sub } => { if body_writes_param_field(b, sub, pvar) { return true; } },
+    NdYield { inner: sub } => { if body_writes_param_field(b, sub, pvar) { return true; } },
+    NdTuplePut { inner: sub } => { if body_writes_param_field(b, sub, pvar) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if body_writes_param_field(b, when, pvar) { return true; } if body_writes_param_field(b, yes, pvar) { return true; } if body_writes_param_field(b, no, pvar) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if body_writes_param_field(b, made, pvar) { return true; } if body_writes_param_field(b, walked, pvar) { return true; } if body_writes_param_field(b, start, pvar) { return true; } },
+    _ => {}
   }
   false
 }
@@ -2199,10 +2215,23 @@ fn calls_successor(b: ir::Bundle, n: ir::Node, y: integer, generic: boolean, suc
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    if calls_successor(b, c, y, generic, succ) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if calls_successor(b, sub, y, generic, succ) { return true; } },
+    NdCall { args: kids } => for kid in kids { if calls_successor(b, kid, y, generic, succ) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if calls_successor(b, kid, y, generic, succ) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if calls_successor(b, kid, y, generic, succ) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if calls_successor(b, kid, y, generic, succ) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if calls_successor(b, kid, y, generic, succ) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if calls_successor(b, kid, y, generic, succ) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if calls_successor(b, kid, y, generic, succ) { return true; } },
+    NdSet { inner: sub } => { if calls_successor(b, sub, y, generic, succ) { return true; } },
+    NdReturn { inner: sub } => { if calls_successor(b, sub, y, generic, succ) { return true; } },
+    NdDrop { inner: sub } => { if calls_successor(b, sub, y, generic, succ) { return true; } },
+    NdYield { inner: sub } => { if calls_successor(b, sub, y, generic, succ) { return true; } },
+    NdTuplePut { inner: sub } => { if calls_successor(b, sub, y, generic, succ) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if calls_successor(b, when, y, generic, succ) { return true; } if calls_successor(b, yes, y, generic, succ) { return true; } if calls_successor(b, no, y, generic, succ) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if calls_successor(b, made, y, generic, succ) { return true; } if calls_successor(b, walked, y, generic, succ) { return true; } if calls_successor(b, start, y, generic, succ) { return true; } },
+    _ => {}
   }
   false
 }
@@ -2319,8 +2348,23 @@ fn walk_superseded_calls(e: el::El, b: ir::Bundle, n: ir::Node, pos: ir::Positio
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    walk_superseded_calls(e, b, c, cur, seen);
+  match n {
+    NdSpan { inner: sub } => { walk_superseded_calls(e, b, sub, cur, seen); },
+    NdCall { args: kids } => for kid in kids { walk_superseded_calls(e, b, kid, cur, seen); },
+    NdCallRef { args: kids } => for kid in kids { walk_superseded_calls(e, b, kid, cur, seen); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_superseded_calls(e, b, kid, cur, seen); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_superseded_calls(e, b, kid, cur, seen); },
+    NdInsert { items: kids } => for kid in kids { walk_superseded_calls(e, b, kid, cur, seen); },
+    NdTuple { items: kids } => for kid in kids { walk_superseded_calls(e, b, kid, cur, seen); },
+    NdParallel { arms: kids } => for kid in kids { walk_superseded_calls(e, b, kid, cur, seen); },
+    NdSet { inner: sub } => { walk_superseded_calls(e, b, sub, cur, seen); },
+    NdReturn { inner: sub } => { walk_superseded_calls(e, b, sub, cur, seen); },
+    NdDrop { inner: sub } => { walk_superseded_calls(e, b, sub, cur, seen); },
+    NdYield { inner: sub } => { walk_superseded_calls(e, b, sub, cur, seen); },
+    NdTuplePut { inner: sub } => { walk_superseded_calls(e, b, sub, cur, seen); },
+    NdIf { cond: when, t: yes, f: no } => { walk_superseded_calls(e, b, when, cur, seen); walk_superseded_calls(e, b, yes, cur, seen); walk_superseded_calls(e, b, no, cur, seen); },
+    NdIter { create: made, next: walked, init: start } => { walk_superseded_calls(e, b, made, cur, seen); walk_superseded_calls(e, b, walked, cur, seen); walk_superseded_calls(e, b, start, cur, seen); },
+    _ => {}
   }
 }
 
@@ -2372,8 +2416,23 @@ fn c_binding_calls(b: ir::Bundle, n: ir::Node, found: &vector<integer>) {
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    c_binding_calls(b, c, found);
+  match n {
+    NdSpan { inner: sub } => { c_binding_calls(b, sub, found); },
+    NdCall { args: kids } => for kid in kids { c_binding_calls(b, kid, found); },
+    NdCallRef { args: kids } => for kid in kids { c_binding_calls(b, kid, found); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { c_binding_calls(b, kid, found); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { c_binding_calls(b, kid, found); },
+    NdInsert { items: kids } => for kid in kids { c_binding_calls(b, kid, found); },
+    NdTuple { items: kids } => for kid in kids { c_binding_calls(b, kid, found); },
+    NdParallel { arms: kids } => for kid in kids { c_binding_calls(b, kid, found); },
+    NdSet { inner: sub } => { c_binding_calls(b, sub, found); },
+    NdReturn { inner: sub } => { c_binding_calls(b, sub, found); },
+    NdDrop { inner: sub } => { c_binding_calls(b, sub, found); },
+    NdYield { inner: sub } => { c_binding_calls(b, sub, found); },
+    NdTuplePut { inner: sub } => { c_binding_calls(b, sub, found); },
+    NdIf { cond: when, t: yes, f: no } => { c_binding_calls(b, when, found); c_binding_calls(b, yes, found); c_binding_calls(b, no, found); },
+    NdIter { create: made, next: walked, init: start } => { c_binding_calls(b, made, found); c_binding_calls(b, walked, found); c_binding_calls(b, start, found); },
+    _ => {}
   }
 }
 

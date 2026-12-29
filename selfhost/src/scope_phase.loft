@@ -259,6 +259,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
       scope_scan::set_scope_of(s, v#index, 0);
     }
   }
+  scope_tuple_members::settle_rebound_tuples(b, orig_code, function);
   // `@FR-B-Disturb`'s materialise buffers, made before the scan in variable order so every exit
   // before the bind frees them (`Scopes::materialise_buffers`).
   for v in 0..scope_fn::count(function) {

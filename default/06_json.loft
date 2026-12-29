@@ -236,6 +236,10 @@ pub fn json_object(fields: const vector<JsonField>) -> JsonValue;
 fn struct_from_jsonvalue(v: const JsonValue, struct_kt: integer) -> JsonValue;
 #impure(host_io)
 
+// `T.parse(v)` where a field of `T` has a computed default (`store_parse_ahead`).
+fn store_parse_ahead_json(v: const JsonValue, tp: integer) -> boolean;
+#impure(host_io)
+
 // @C148 — what `record#errors` reads: the errors of the `Type.parse(…)` call that built the
 // record — the one-step text form or the staged `JsonValue` form alike — one element per
 // value that did not fit, as a vector the caller owns.  A record no parse built, and one a

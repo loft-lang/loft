@@ -1710,12 +1710,12 @@ fn slot_store_kept() -> bool {
 /// already.
 fn writes_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u32>) -> bool {
     let def = data.def(d);
-    let Ok(p) = u16::try_from(i) else {
+    let Ok(link) = u16::try_from(i) else {
         return false;
     };
     if asked.contains(&d)
-        || !def.variables.is_argument(p)
-        || !matches!(def.variables.tp(p).base(), crate::data::Type::RefVar(inner)
+        || !def.variables.is_argument(link)
+        || !matches!(def.variables.tp(link).base(), crate::data::Type::RefVar(inner)
             if matches!(inner.base(), crate::data::Type::Function(..)))
     {
         return false;
@@ -1725,10 +1725,11 @@ fn writes_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u3
     };
     asked.push(d);
     let hit = body.operators.iter().any(|n| match n.unspan() {
-        Value::Set(x, _) => *x == p,
-        Value::Call(g, args) if !data.def(*g).name().starts_with("Op") => {
-            args.iter().enumerate().any(|(j, a)| {
-                matches!(a.unspan(), Value::Var(v) if *v == p) && writes_closure(data, *g, j, asked)
+        Value::Set(x, _) => *x == link,
+        Value::Call(callee, args) if !data.def(*callee).name().starts_with("Op") => {
+            args.iter().enumerate().any(|(at, a)| {
+                matches!(a.unspan(), Value::Var(v) if *v == link)
+                    && writes_closure(data, *callee, at, asked)
             })
         }
         _ => false,

@@ -96,8 +96,9 @@ fn frees_nothing(cx: Ctx, v: integer, value: ir::Node) -> boolean {
   rb.free == "none" && !rb.s1 && (rb.arm == "R3" || rb.arm == "R2c")
 }
 
-fn patch_list(cx: Ctx, list: vector<ir::Node>, c: Count) -> vector<ir::Node> {
+fn patch_list(cx: Ctx, list: vector<ir::Node>, c: Count) {
   out: vector<ir::Node> = [];
+  gone = c.n;
   i = 0;
   total = len(list);
   #decreases total - i
@@ -116,25 +117,36 @@ fn patch_list(cx: Ctx, list: vector<ir::Node>, c: Count) -> vector<ir::Node> {
     out += [list[i]!];
     i += 1;
   }
-  out
+  if c.n > gone {
+    list.clear();
+    list += out;
+  }
 }
 
-fn patch_node(cx: Ctx, v: ir::Node, c: Count) -> ir::Node {
-  kids = scope_fn::children(v);
-  at = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for k in kids { patch_node(cx, k, c) }]) };
-  match at {
-    NdBlock { block } => {
-      bl = block[0]!;
-      return ir::NdBlock { block: [ir_pass_tree::with_operators(bl, patch_list(cx, bl.operators, c))] };
-    },
-    NdLoop { block } => {
-      bl = block[0]!;
-      return ir::NdLoop { block: [ir_pass_tree::with_operators(bl, patch_list(cx, bl.operators, c))] };
-    },
-    NdInsert { items } => {
-      return ir::NdInsert { items: patch_list(cx, items, c) };
-    },
-    _ => return at
+fn patch_node(cx: Ctx, n: ir::Node, c: Count) {
+  match n {
+    NdSpan { inner: sub } => { patch_node(cx, sub, c); },
+    NdCall { args: kids } => for kid in kids { patch_node(cx, kid, c); },
+    NdCallRef { args: kids } => for kid in kids { patch_node(cx, kid, c); },
+    NdInsert { items: kids } => for kid in kids { patch_node(cx, kid, c); },
+    NdTuple { items: kids } => for kid in kids { patch_node(cx, kid, c); },
+    NdParallel { arms: kids } => for kid in kids { patch_node(cx, kid, c); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { patch_node(cx, kid, c); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { patch_node(cx, kid, c); },
+    NdSet { inner: sub } => { patch_node(cx, sub, c); },
+    NdReturn { inner: sub } => { patch_node(cx, sub, c); },
+    NdDrop { inner: sub } => { patch_node(cx, sub, c); },
+    NdYield { inner: sub } => { patch_node(cx, sub, c); },
+    NdTuplePut { inner: sub } => { patch_node(cx, sub, c); },
+    NdIf { cond: when, t: yes, f: no } => { patch_node(cx, when, c); patch_node(cx, yes, c); patch_node(cx, no, c); },
+    NdIter { create: made, next: walked, init: start } => { patch_node(cx, made, c); patch_node(cx, walked, c); patch_node(cx, start, c); },
+    _ => {}
+  }
+  match n {
+    NdBlock { block } => patch_list(cx, block[0]!.operators, c),
+    NdLoop { block } => patch_list(cx, block[0]!.operators, c),
+    NdInsert { items } => patch_list(cx, items, c),
+    _ => {}
   }
 }
 
@@ -154,7 +166,8 @@ pub fn rewrite_program(b: ir::Bundle) {
     cx = Ctx { b: b, own_ops: own_ops, defs: own::function_defs(b, d#index, own_ops), d: d#index, op_distinct: op_distinct };
     c = Count { n: 0 };
     own::share(cx.own_ops, d#index);
-    code = patch_node(cx, d.code[0]!, c);
+    code = d.code[0]!;
+    patch_node(cx, code, c);
     if c.n > 0 {
       b.data.definitions[d#index].code = [code];
     }

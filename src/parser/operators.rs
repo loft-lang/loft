@@ -403,7 +403,7 @@ impl Parser {
         // `@FR-Const-Foreign` — a binding of foreign data, or a view of one: the author wrote no
         // `const`, so this is asked before the view wording below.
         if self.foreign_bound.contains(&(self.context, nr)) {
-            let name = self.vars.name(nr).to_string();
+            let name = self.vars.written_name(nr).to_string();
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -5154,6 +5154,8 @@ impl Parser {
                 let member = if matches!(elem_tp, Type::Tuple(_)) {
                     let inner = self.create_unique("ncc_inner", elem_tp);
                     self.vars.defined(inner);
+                    // Read for the test alone: the member stays the tuple's (`@FR-O-Borrow`).
+                    self.vars.set_skip_free(inner);
                     prelude.push(v_set(
                         inner,
                         Value::TupleGet(*v, u16::try_from(i).unwrap_or(0)),
@@ -5231,6 +5233,8 @@ impl Parser {
                 let not_null = if matches!(elem_tp, Type::Tuple(_)) {
                     let inner = self.create_unique("ncc_rec_inner", elem_tp);
                     self.vars.defined(inner);
+                    // Read for the test alone: the member stays the record's (`@FR-O-Borrow`).
+                    self.vars.set_skip_free(inner);
                     prelude.push(v_set(inner, member));
                     self.coalesce_not_null(&Value::Var(inner), elem_tp)
                 } else {
@@ -5313,7 +5317,14 @@ impl Parser {
             // `@FR-T-Absent` — a function value is its number and its closure half, and it is
             // there when the number is.  No `OpConv*FromX → Boolean` takes one, so the generic
             // arm below handed the whole value back and its number was read as a boolean's byte.
-            self.cl("OpConvBoolFromInt", std::slice::from_ref(src))
+            // One read off a record is asked for its number alone: the pair is wider than the
+            // operator takes, and the stack kept the rest.
+            let number = match src.unspan() {
+                Value::Block(b) if b.name == "fn_ref_field_read" => b.operators.first(),
+                _ => None,
+            };
+            let number = number.unwrap_or(src).clone();
+            self.cl("OpConvBoolFromInt", &[number])
         } else {
             let mut nc = src.clone();
             // @FR-N-Store admits a null TEST: this reads whether the value is absent, it
@@ -5386,6 +5397,26 @@ impl Parser {
         if Self::is_collection_literal(code, lhs_type) {
             let unused = self.create_unique("ncr", lhs_type.peel_rewritten());
             self.vars.set_skip_free(unused);
+            *ctp = lhs_type.clone();
+            return;
+        }
+        // A tuple read off a place is discharged at its RECORD, and its members are read after:
+        // `v[i]!.0 += [9]` writes the element, as `v[i].0 += [9]` does (`@FR-T-Record`).  Held as
+        // the tuple of its members, the write reached the temporary alone, and an append put the
+        // list in twice (loft#3379).
+        if let Value::Block(b) = code.unspan_mut()
+            && b.name == "tuple_unbox"
+            && matches!(lhs_type.base(), Type::Tuple(_))
+            && let Some(Value::Set(cursor, place)) = b.operators.first().map(Value::unspan)
+            && !self.vars.tp(*cursor).depend().is_empty()
+        {
+            let (cursor, mut record) = (*cursor, (**place).clone());
+            let record_tp = self.vars.tp(cursor).clone();
+            let mut held_tp = record_tp.clone();
+            self.null_coalesce_exit(&mut record, &mut held_tp, &record_tp, ret_stmt);
+            if let Value::Block(b) = code.unspan_mut() {
+                b.operators[0] = v_set(cursor, record);
+            }
             *ctp = lhs_type.clone();
             return;
         }

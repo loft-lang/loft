@@ -189,7 +189,8 @@ target/release/loft --interpret prog.loft
 ```
 
 - **On `main` the same command takes the daily build** where no integration commit had these sources.
-  That is the build for users, from the public pre-release `daily`: it has no `LOFT_STRICT_STORES`
+  That is the build for users: from the public pre-release `daily` for the first merge of a day, from
+  the run's artifacts (`gh`, 30 days) for a later one.  It has no `LOFT_STRICT_STORES`
   and no `LOFT_VERIFY_STACK`.  Without a checkout: `scripts/install.sh --daily`
   ([README](../../README.md)).
 - **They fit the sources they were built from.**  On a branch that changes `src/` or `default/` loft is

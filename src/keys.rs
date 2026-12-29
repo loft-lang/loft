@@ -4245,6 +4245,20 @@ pub fn tuple_base_repeats() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_TUPLE_HELD_ONCE"))
 }
 
+/// `LOFT_NO_WRITTEN_TUPLE_MEMBER=1` — a tuple a call answers keeps its record type as a member of a
+/// tuple literal and as an element of a list no type is declared for (loft#3379).
+#[must_use]
+pub fn boxed_member_kept() -> bool {
+    crate::env_once!(env_set("LOFT_NO_WRITTEN_TUPLE_MEMBER"))
+}
+
+/// `LOFT_NO_TUPLE_CHOICE_COPY=1` — a plain bind takes the tuple a branch, a block, a `!` or a `??`
+/// answers as it is, its members shared with the place that answered (loft#3341).
+#[must_use]
+pub fn tuple_choice_shared() -> bool {
+    crate::env_once!(env_set("LOFT_NO_TUPLE_CHOICE_COPY"))
+}
+
 /// `LOFT_NO_MIXED_NAME_RELEASE=1` — a fn local that holds a closure of its frame on one run and a
 /// call's on another is not released where a return released the frame's closure
 /// (`scopes::free_vars`, `@FR-L-CapKeep`), and arms that answer such a name share one exit
@@ -4344,6 +4358,15 @@ pub fn handed_host_borrows() -> bool {
 #[must_use]
 pub fn frame_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_HOST_BORROW").is_some())
+}
+
+/// `LOFT_NO_STAYING_BORROWS_BESIDE_OWN=1` — a closure record in a struct that stays in the frame
+/// borrows what outlives it only where all it captured does
+/// (`scopes::capture_adoption::borrowed_beside_its_own`, loft#3365): beside a value of the pass, each
+/// pass's record releases it as well.
+#[must_use]
+pub fn staying_borrows_beside_own() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_STAYING_BORROWS_BESIDE_OWN").is_some())
 }
 
 /// `LOFT_NO_CALL_ENDS_ARGUMENT=1` — a closure written as an argument in a loop that gives one of
@@ -5123,6 +5146,15 @@ pub fn c_own_join() -> bool {
 pub fn keyed_view_displaced_free() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_KEYED_VIEW_DISPLACED_FREE"))
+}
+
+/// `LOFT_C_PLACE_CALL_FREES=1` — the C writer releases what a rebind through a function value
+/// displaces again where `bind_lowering::re_bind` answers no displaced free (a temporary that
+/// holds the PLACE a `-> &T` function answered).
+#[must_use]
+pub fn c_place_call_frees() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_C_PLACE_CALL_FREES"))
 }
 
 /// `LOFT_C_OWN_DISPLACED_FREE=1` — the C writer frees a reassignment's displaced store by its

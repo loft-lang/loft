@@ -968,6 +968,12 @@ impl Parser {
         };
         self.check_persist_copy_root(name, list, arg_pos);
         self.note_store_handoff(name, types);
+        if matches!(
+            special,
+            "map" | "filter" | "reduce" | "any" | "all" | "count_if"
+        ) {
+            self.open_calls = self.open_calls.saturating_add(1);
+        }
         match special {
             // @PLN105 Phase 1 — deliver(tag, value): hand the value's descriptor
             // handle to the host. Lower to OpDeliver(tag, value, db_tp), filling

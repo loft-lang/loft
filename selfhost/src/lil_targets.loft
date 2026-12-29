@@ -76,7 +76,7 @@ fn write_c(std: ir::Bundle, q: Ask, target: integer, out_c: text, sources: &vect
 // `--native-wasm [out.wasm]`: a module a WASI host runs.
 pub fn build_native_wasm(std: ir::Bundle, q: Ask) -> integer {
   out = if q.out != "" { q.out } else { default_target_out(q.file_name, "wasm") };
-  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.wasm.c";
+  c_file = "{lil_c_driver::build_c_path(q.file_name)}.wasm.c";
   sources: vector<text> = [];
   rc = write_c(std, q, ir::WASM, c_file, sources);
   if rc != 0 {
@@ -98,7 +98,7 @@ pub fn build_html_page(std: ir::Bundle, q: Ask, has_debug: boolean) -> integer {
     return 2;
   }
   out = if q.out != "" { q.out } else { default_target_out(q.file_name, "html") };
-  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.html.c";
+  c_file = "{lil_c_driver::build_c_path(q.file_name)}.html.c";
   sources: vector<text> = [];
   rc = write_c(std, q, ir::PAGE, c_file, sources);
   if rc != 0 {
@@ -173,7 +173,7 @@ fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>)
 // `--native-esp [dir]`: an app for the Tanmatsu, in an ESP-IDF project of its own.
 pub fn build_native_esp(std: ir::Bundle, q: Ask) -> integer {
   out = if q.out != "" { q.out } else { default_target_out(q.file_name, "esp") };
-  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.esp.c";
+  c_file = "{lil_c_driver::build_c_path(q.file_name)}.esp.c";
   sources: vector<text> = [];
   rc = write_c(std, q, ir::DEVICE, c_file, sources);
   if rc != 0 {
@@ -204,7 +204,7 @@ pub fn build_native_android(std: ir::Bundle, q: Ask) -> integer {
     return told(why);
   }
   out = if q.out != "" { q.out } else { default_target_out(q.file_name, "apk") };
-  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.android.c";
+  c_file = "{lil_c_driver::build_c_path(q.file_name)}.android.c";
   sources: vector<text> = [];
   rc = write_c(std, q, ir::HOST, c_file, sources);
   if rc != 0 {

@@ -594,7 +594,7 @@ fn captured_local(b: ir::Bundle, w: CWalk, f: ir::Function, record: integer, a: 
       return p % 65536;
     }
   }
-  scope_fn::var(f, nm)
+  scope_fn::var_by_own_name(f, nm)
 }
 
 // loft#3079, `@FR-L-CapOwn` — is a `called_argument` dead before any capture of it takes another

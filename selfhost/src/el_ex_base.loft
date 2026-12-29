@@ -2026,9 +2026,9 @@ pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -
       TyReference { n: mrd } => {
         if el_types::is_pointer(ta.typedef[0]) {
           items += [el::cl(e, "OpGetDbRef", [r, mpos])];
-        } else if !(ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
+        } else if !(ta.typedef[0] is TyOptional) && mrd >= 0 && (el::def(e, mrd).def_type == el::DT_STRUCT || el::def(e, mrd).def_type == el::DT_ENUM_VALUE) {
           items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, mrd).known_type }])];
-        } else if e.first_pass && (ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
+        } else if e.first_pass && (ta.typedef[0] is TyOptional) && mrd >= 0 && (el::def(e, mrd).def_type == el::DT_STRUCT || el::def(e, mrd).def_type == el::DT_ENUM_VALUE) {
           items += [ir::NdNull];
         } else {
           el::refuse(e, "a tuple field with a member that is no plain scalar or text");
@@ -3221,9 +3221,18 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
     TyOptional { inner: nni } => match nni { TyInteger { spec: nns } => if el_types::narrow_width(nns) > 0 { nc = el_schema::nullable_narrow_element(e, nns); return if nc < 0 { -1 } else { el_schema::schema_type(e, "vector<{e.b.types[nc].name}>") }; }, _ => {} },
     _ => {}
   }
-  // (So is a `vector<C?>` of a plain enum, as the `vector<C>` it is.)
+  // (So is a `vector<C?>` of an enum, plain or of records, as the `vector<C>` it is.)
   match t {
-    TyOptional { inner: pe } => match pe { TyEnum { n: pen, is_ref } => if !is_ref { return el_schema::schema_type(e, "vector<{el::def(e, pen).name}>"); }, _ => {} },
+    TyOptional { inner: pe } => match pe {
+      TyEnum { n: pen, is_ref } => {
+        if !is_ref {
+          return el_schema::schema_type(e, "vector<{el::def(e, pen).name}>");
+        }
+        penk = el::def(e, pen).known_type;
+        return if penk < 0 || penk == el_schema::NO_TYPE { -1 } else { el_schema::vector_type(e, penk) };
+      },
+      _ => {}
+    },
     _ => {}
   }
   // A `vector<integer?>` (`float?`, `boolean?`) is laid out as the `vector<integer>` it is.

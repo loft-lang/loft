@@ -1477,7 +1477,10 @@ fn releases_beside<'a>(sources: impl Iterator<Item = &'a str>) -> String {
     let cache = crate::file_access::plain_canonical(&crate::registry_index::cache_dir());
     let read: std::collections::BTreeSet<String> = sources
         .filter_map(|src| {
-            let inside = std::path::Path::new(src).strip_prefix(&cache).ok()?;
+            // The real path: a home reached through a link, or by a short name of Windows, is
+            // another spelling of the same directory.
+            let real = crate::file_access::plain_canonical(std::path::Path::new(src));
+            let inside = real.strip_prefix(&cache).ok()?;
             Some(
                 inside
                     .components()

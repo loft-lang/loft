@@ -24,6 +24,7 @@ use walk_view;
 use lower;
 use scope_fn;
 use scope_call_writes;
+use scope_capture_adoption;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_kept_closure;
@@ -31,6 +32,7 @@ use scope_wrapper_chains;
 use scope_nameless_parts;
 use scope_place_result;
 use scope_reshape_refusals;
+use scope_scan;
 use scope_view_walk;
 use ir_pass_tree;
 
@@ -44,8 +46,13 @@ struct Build {
   captures: vector<integer>,
   lambda: integer,
   loops: vector<integer>,
+  // Is the closure written into a struct's field?
+  field: boolean,
   line: integer,
-  after: integer
+  after: integer,
+  in_arm: boolean,
+  // Its number in the text.
+  at: integer
 }
 
 // Where a local is given a value: an assignment, or the store a literal is built in.
@@ -130,6 +137,14 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
         }];
         continue;
       }
+      if r.why == "two kept" {
+        out += [scope_reshape_refusals::ReshapeRefusal {
+          file: def.position.file,
+          line: if r.line == 0 { def.position.line } else { r.line },
+          message: "closures made in this loop share `{x}`, which is written after they are made, and two names keep them after its pass — give each of them a value of its own"
+        }];
+        continue;
+      }
       if r.why == "rebound" {
         out += [scope_reshape_refusals::ReshapeRefusal {
           file: def.position.file,
@@ -170,6 +185,9 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   scope_capture_builds::captures_rebound_in_a_loop(code, scope_fn::def_nr(b, "OpSetDbRef"), scope_fn::def_nr(b, "OpFnRefClosure"), rebound);
   lifted = copied_loop_vars(b, code, f, vw, d_nr, w);
   wrapped = scope_wrapper_chains::kept_under_a_wrapper(b, body, code, f);
+  // A struct that stays borrows what the frame names for as long as it lives.
+  ops = scope_scan::ops_of(b);
+  borrowed = scope_capture_adoption::borrowed_beside_its_own(ops, b, f, code, scope_capture_adoption::handed_host_records(ops, b, f, code));
   for m in w.builds {
     record = match scope_fn::base(scope_fn::tp(f, m.record)) { TyReference { n } => n, _ => -1 };
     if record < 0 {
@@ -204,7 +222,10 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
     xs: vector<integer> = [];
     for x in m.captures {
       part = kinds[x#index]! != 0;
-      if scope_fn::has(left_out, x) || (!part && (!copies || own_of_pass(w, m, x, f, lifted) || (!for_all && set_in_pass(body, m, x)) || !shared(x, f))) {
+      own = kept && own_of_pass(w, m, x, f, lifted);
+      twinned = kept && shared(x, f) && twin(w, body, m, x, own, code, f);
+      by = if kept { own_beside(w, m, x, f, lifted) } else { -1 };
+      if scope_fn::has(left_out, x) || (!part && (scope_fn::has(borrowed, record * 65536 + x) || (!twinned && by < 0 && (!copies || own_of_pass(w, m, x, f, lifted) || (!for_all && set_in_pass(body, m, x)) || !shared(x, f))))) {
         continue;
       }
       why = refused(b, code, m#index, x, w, f, cw_done, cw_mask);
@@ -218,8 +239,17 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
         } else {
           p.refused += [Refused { line: m.line, own: -1, x: x, why: "rebound" }];
         }
+      } else if why != "" && twinned && by < 0 && (!copies || own) {
+        // The two may share it where the next pass takes the kept closure's place.
+        if why != "kind" && scope_kept_closure::kept_past_a_pass(body, m.record, m.loops, m.in_arm, m.after, f) {
+          if own && why == "written" && both_kept(w, m, x, confined, f) {
+            p.refused += [Refused { line: m.line, own: -1, x: x, why: "two kept" }];
+          } else if !own && scope_kept_closure::answers(body, m.record, code, f) && !(scope_fn::base(scope_fn::tp(f, x)) is TyVector) {
+            p.refused += [Refused { line: m.line, own: -1, x: x, why: why }];
+          }
+        }
       } else if why != "" {
-        p.refused += [Refused { line: m.line, own: crossed, x: x, why: why }];
+        p.refused += [Refused { line: m.line, own: if by >= 0 { by } else { crossed }, x: x, why: why }];
       } else {
         xs += [x];
       }
@@ -229,6 +259,77 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
     }
   }
   p
+}
+
+// Another closure of the pass of build `m` captured the value of `x` too: which of the two is read last is a
+// fact of the run, so the one that outlives the pass cannot own the one value.  A value from outside the
+// loop is the frame's to release where the function answers neither closure.
+fn twin(w: Walked, body: scope_kept_closure::Body, m: Build, x: integer, own: boolean, code: ir::Node, f: ir::Function) -> boolean {
+  others = sharers(w, m, x, f);
+  if len(others) == 0 {
+    return false;
+  }
+  if own || scope_kept_closure::answers(body, m.record, code, f) {
+    return true;
+  }
+  for r in others {
+    if scope_kept_closure::answers(body, r, code, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// The records of the other builds in the pass of `m` that captured the value of `x`.
+fn sharers(w: Walked, m: Build, x: integer, f: ir::Function) -> vector<integer> {
+  same = one_store(x, f);
+  [for o in w.builds if o.at != m.at && scope_fn::has(o.loops, m.loops[-1]!) && len([for y in o.captures if scope_fn::has(same, y) { 1 }]) > 0 { o.record }]
+}
+
+fn both_kept(w: Walked, m: Build, x: integer, confined: vector<integer>, f: ir::Function) -> boolean {
+  for r in sharers(w, m, x, f) {
+    match scope_fn::base(scope_fn::tp(f, r)) {
+      TyReference { n } => if !scope_fn::has(confined, n) { return true; },
+      _ => {}
+    }
+  }
+  false
+}
+
+// The pass's own value that build `m` captures beside `x`, a list as well, -1 for none: the record of a
+// struct's field releases both with the struct, and a variable's does unless both are lists.
+fn own_beside(w: Walked, m: Build, x: integer, f: ir::Function, lifted: vector<integer>) -> integer {
+  if !shared(x, f) || own_or_list(w, m, x, f, lifted) {
+    return -1;
+  }
+  x_list = scope_fn::base(scope_fn::tp(f, x)) is TyVector;
+  for y in m.captures {
+    if y != x && (m.field || (scope_fn::base(scope_fn::tp(f, y)) is TyVector && !x_list)) && own_or_list(w, m, y, f, lifted) {
+      return y;
+    }
+  }
+  -1
+}
+
+fn own_or_list(w: Walked, m: Build, x: integer, f: ir::Function, lifted: vector<integer>) -> boolean {
+  if !(scope_fn::base(scope_fn::tp(f, x)) is TyVector) {
+    return own_of_pass(w, m, x, f, lifted);
+  }
+  for v in one_chain(x, f) {
+    within = 0;
+    for l in w.fills {
+      if l.x == v {
+        if !scope_fn::has(l.loops, m.loops[-1]!) {
+          return false;
+        }
+        within += 1;
+      }
+    }
+    if within == 0 {
+      return false;
+    }
+  }
+  true
 }
 
 // What capture `x` views of a value nothing names, itself or through another local, where the build
@@ -471,20 +572,22 @@ fn after(b: ir::Bundle, n: ir::Node, x: integer, s: Seek) -> integer {
   if leaving < 0 || !(u is NdLoop) {
     return leaving;
   }
-  if leaving == 0 && !binds(u, x) {
+  if leaving == 0 && !binds(u, x, scope_fn::def_nr(b, "OpDatabase")) {
     s.parts += [u];
   }
   if leaving == RETURNS { RETURNS } else { max(leaving - 1, 0) }
 }
 
-fn binds(n: ir::Node, x: integer) -> boolean {
+// `fill` is the operation that builds a literal in place, which binds `x` as an assignment does.
+fn binds(n: ir::Node, x: integer, fill: integer) -> boolean {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var, inner } => if var == x && !(scope_fn::is_null(inner)) { return true; },
+    NdCall { def_nr, args } => if def_nr == fill && len(args) > 0 && ir_pass_tree::var_of(args[0]!) == x { return true; },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if binds(c, x) {
+    if binds(c, x, fill) {
       return true;
     }
   }
@@ -569,7 +672,7 @@ fn captured_below(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
 }
 
 // The builds and the fills below `n`, the builds in the order `after` and `place` count them.
-fn read(b: ir::Bundle, n: ir::Node, loops: vector<integer>, line: integer, w: Walked) {
+fn read(b: ir::Bundle, n: ir::Node, loops: vector<integer>, line: integer, w: Walked, in_arm: boolean = false) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var, inner } => {
@@ -588,7 +691,7 @@ fn read(b: ir::Bundle, n: ir::Node, loops: vector<integer>, line: integer, w: Wa
   }
   record = record_of(b, u);
   if record >= 0 {
-    m = Build { record: record, slots: [], captures: [], lambda: lambda_of(u), loops: loops, line: line, after: w.sets };
+    m = Build { record: record, slots: [], captures: [], lambda: lambda_of(u), loops: loops, field: block_name(u) == FIELD_BUILD, line: line, after: w.sets, in_arm: in_arm, at: len(w.builds) };
     set_op = scope_fn::def_nr(b, "OpSetDbRef");
     for s in scope_fn::children(u) {
       x = captured(s, set_op);
@@ -612,7 +715,7 @@ fn read(b: ir::Bundle, n: ir::Node, loops: vector<integer>, line: integer, w: Wa
       },
       _ => {}
     }
-    read(b, c, inside, cur, w);
+    read(b, c, inside, cur, w, in_arm || (u is NdIf && c#index > 0));
   }
 }
 

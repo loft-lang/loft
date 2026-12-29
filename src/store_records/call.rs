@@ -2566,7 +2566,7 @@ impl Run<'_> {
                 let site = self.site(node, Origin::Call(d));
                 let k = Self::fresh(&mut s, site);
                 let mut pts: Pts = [Pt::Store(k)].into();
-                if matches!(args.get(2).map(Value::unspan), Some(Value::Int(1))) {
+                if matches!(args.get(2).map(Value::unspan), Some(Value::Int(c)) if c & 1 != 0) {
                     pts.insert(Pt::Null);
                     s.tagged.insert(k);
                 }

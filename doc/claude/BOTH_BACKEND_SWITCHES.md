@@ -81,6 +81,14 @@ is not the record's, and frees the record `x` borrowed.  With it on, such a bind
 held to.
 **`LOFT_NO_TUPLE_HELD_ONCE=1`** (`@FR-E-Once`, parse time, BOTH backends) reads each member of a
 tuple out of an evaluation of its own: `m = made(4).t` calls `made` for every member.
+**`LOFT_NO_WRITTEN_TUPLE_MEMBER=1`** (`@FR-T-Record`, parse time, BOTH backends) keeps the record
+type of a tuple a call answers where it is a member of a tuple or an item of a list no type is
+declared for: `[mk(1), (L { n: 2 }, 5)]` is refused.
+**`LOFT_NO_TUPLE_CHOICE_COPY=1`** (`@FR-B-Copy`, parse time, BOTH backends) binds the tuple a branch,
+a block, a `!` or a `??` answers as it is, its members shared with the place an arm names.
+**`LOFT_NO_REBOUND_TUPLE_OWNS=1`**, **`LOFT_NO_BLOCK_TUPLE_MINT=1`** (`@FR-O-Owner`,
+`@FR-H-FreeTwice`, scope pass, BOTH backends): the first types a tuple every bind mints by its last
+bind's work-ref (a leak), the second reads no literal behind a block (a second release).
 
 **`LOFT_NO_REBIND_DETACH=1`** (`@FR-O-Detach`, parse time, BOTH backends) re-initialises a
 record literal's construction temporary in place again when the literal rebinds a local that
@@ -427,6 +435,9 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   `(a, c) = t; t.0 = mk(50); a.n` reads the record the write released.
 - **`LOFT_NO_UNWRAPPED_MEMBER_COPY=1`** (`@FR-T-Cons`, parse time, BOTH backends) puts a place read
   through `!`, `?` or `??` into a tuple as it is: `t = (y.b!, 2); t.0.n = 9` writes into `y`.
+- **`LOFT_NO_NESTED_MEMBER_OWNER=1`** (`@FR-H-FreeTwice`, parse time, BOTH backends) leaves, in
+  an instance of a generic, the copy of a tuple inside a returned tuple without its owner:
+  `m = (v, 2); (m, 5)` releases the copy of `v` twice.
 - **`LOFT_NO_WITNESSED_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) leaves a plain bind a
   view when the name takes a branch in another bind: `x = k.o; x.n = 3; x = k.q ?? o` writes
   3 into `k.o`.

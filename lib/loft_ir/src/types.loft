@@ -487,15 +487,19 @@ pub fn key_contents(ts: vector<ir::DbType>, tp: integer) -> vector<integer>? {
 }
 
 // Is field `i` one a record's text and its comparison go through: a field outside every linked
-// group, or the group's first declared member (`@FR-Col-Group`).  The member that owns the
-// records may be another one (`group_owner`).  `group_written`.
+// group, or the member that owns the group's records (`@FR-Col-Group`) — its first vector, which
+// alone holds every record, or its first member where it has none: the one member the view marker
+// does not lead.  `group_written`.
 pub fn group_written(fields: const vector<ir::DbField>, i: integer) -> boolean {
-  for m in fields[i]!.other_indexes {
-    if m < i {
-      return false;
-    }
-  }
-  true
+  (fields[i]!.other_indexes[0] ?? 0) != 65535
+}
+
+// Is field `i` one a record's text shows: not the enum tag, not a `#` field, not the captures beside
+// a function field, of a linked group only the member that owns its records.  Every other field is shown, a null one
+// as `null` (`@FR-F-Render-Fields`, `@C143`).
+pub fn shown_field(fields: const vector<ir::DbField>, i: integer) -> boolean {
+  f = fields[i]!;
+  f.name != "enum" && !f.name.starts_with("#") && !f.name.ends_with("__closure_rec") && group_written(fields, i)
 }
 
 // The owner of field `i`'s linked group — the member whose `other_indexes` does not start with
@@ -1023,4 +1027,23 @@ pub fn reflect_keys(ts: vector<ir::DbType>, kt: integer) -> vector<integer> {
     _ => {}
   }
   out
+}
+
+// `Stores::functions_read` (`@FR-D-Function`): every function a read of a text, a `JsonValue` or a
+// store file can leave in a slot: those a text can name, and the declared defaults.
+pub fn functions_read(ts: vector<ir::DbType>) -> vector<integer> {
+  out: vector<integer> = [];
+  for t in ts {
+    out += t.function_nrs;
+    for f in record_fields(ts, t#index) {
+      if ir::is_function_slot(ts[f.content]!) {
+        match f.default[0] {
+          DcLong { v } => if v != 0 { out += [v]; },
+          _ => {}
+        }
+      }
+    }
+  }
+  out.sort();
+  [for o in out if o#index == 0 || out[o#index - 1]! != o { o }]
 }

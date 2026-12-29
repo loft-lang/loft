@@ -1,2 +1,3 @@
 uncarried	0
 port	selfhost/src/lil_layout_change.loft
+registered	@FR-D-Function	The numbers of functions a stored image is translated by while it is loaded, which the port runs on the shared C runtime and has no function for.

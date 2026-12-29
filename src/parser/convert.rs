@@ -268,7 +268,8 @@ impl Parser {
         if !self.vars.is_declared(var_nr) {
             return false;
         }
-        if !self.vars.is_argument(var_nr) {
+        // (A parameter's default is read before its function is recorded: no hidden one yet.)
+        if !self.vars.is_argument(var_nr) || self.context == u32::MAX {
             return true;
         }
         let name = self.vars.name(var_nr);
@@ -1843,17 +1844,22 @@ impl Parser {
             {
                 let tmp = self.create_unique("_tconv", is_type);
                 let mut members = Vec::with_capacity(src_elems.len());
+                let mut types = dst_elems.clone();
                 for (i, (s, d)) in src_elems.iter().zip(dst_elems.iter()).enumerate() {
                     let mut member = Value::TupleGet(tmp, i as u16);
                     self.convert(&mut member, s, d);
                     // The member is READ out of the temporary, so its type names it — which is
                     // what makes a heap member take the copy a hand-written `(t.0, …)` gets.
-                    self.tuple_member_owned_copy(&mut member, &d.with_deps(&Deps::frame1(tmp)));
+                    if let Some(owned) =
+                        self.tuple_member_owned_copy(&mut member, &d.with_deps(&Deps::frame1(tmp)))
+                    {
+                        types[i] = owned;
+                    }
                     members.push(member);
                 }
                 *code = v_block(
                     vec![v_set(tmp, code.clone()), Value::Tuple(members)],
-                    should.clone(),
+                    Type::Tuple(types),
                     "tuple_convert",
                 );
             }
@@ -1908,7 +1914,18 @@ impl Parser {
                     Type::Tuple(elems) => elems.clone(),
                     _ => self.stored_tuple_elements(is_type),
                 };
-                *code = self.unbox_tuple_from_dbref(code.clone(), &dst_elems);
+                // The record a choice answers has an owner already, the arm's: a work-ref a call or
+                // a literal filled, or the place an arm names.  The members are read through it.
+                let held = is_type.depend();
+                *code = if held.is_empty()
+                    || !matches!(code.unspan(), Value::If(..) | Value::Block(_))
+                    || crate::keys::tuple_choice_shared()
+                    || self.data.type_owns_droppable_anywhere(is_type)
+                {
+                    self.unbox_tuple_from_dbref(code.clone(), &dst_elems)
+                } else {
+                    self.unbox_tuple(code.clone(), &dst_elems, false, Some(&Deps::frame(held)))
+                };
             }
             return true;
         }

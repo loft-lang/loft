@@ -119,5 +119,21 @@ class Overview(unittest.TestCase):
                                                  ("aaa", [("t", "round-aaa-12-1.tar.gz"), ("t", "pass-aaa-10-1.tar.gz")])])
 
 
+class Packages(unittest.TestCase):
+    def test_every_job_in_the_container_keeps_its_packages_the_same_way(self):
+        """These steps run before the checkout, so no action of the repository can hold them once."""
+        found = []
+        for name in ("ready-round", "ready-checks", "tools-build"):
+            with open(os.path.join(HERE, "..", ".github", "workflows", f"{name}.yml"), encoding="utf-8") as fh:
+                for job in re.split(r"\n(?=  [a-z][\w-]*:\n)", fh.read()):
+                    if "container: ubuntu" in job:
+                        packages = re.search(r"^      PACKAGES: .*$", job, re.M)
+                        steps = job[job.index("    steps:\n"):job.index("      - uses: actions/checkout")]
+                        self.assertIn("actions/cache/save", steps, name)
+                        found.append((packages and packages[0], steps))
+        self.assertEqual(len(found), 4)
+        self.assertEqual(len(set(found)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

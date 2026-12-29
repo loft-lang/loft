@@ -29,6 +29,7 @@
 //!
 //! `LOFT_NO_LOOP_CAPTURE_COPY=1` shares it in every build and refuses none.
 
+use super::capture_adoption::{borrowed_beside_its_own, handed_host_records};
 use super::capture_builds::captures_rebound_in_a_loop;
 use super::closure_keep::pass_confined_records;
 use super::disturbance::DisturbedParams;
@@ -52,6 +53,8 @@ const FIELD_BUILD: &str = crate::parser::closures::FN_FIELD_REPLACE;
 struct Build {
     /// The build's block, by address.
     node: *const Value,
+    /// Is the closure written into a struct's field?
+    field: bool,
     record: u16,
     /// The captured locals written into the record, each with its slot's offset.
     captures: Vec<(i32, u16)>,
@@ -66,6 +69,8 @@ enum Why {
     Written,
     Drops,
     Kind,
+    /// The pass's own value, that two closures kept past the pass share.
+    TwoKept,
     /// A part of a value nothing names, and releasing that value runs a `drop`.
     Part,
     /// A part of a value nothing names, that needs a copy where it is bound and is bound twice.
@@ -160,6 +165,17 @@ pub(super) fn refusals(
                 ),
                 Why::Drops => (format!("releasing `{x}` runs a `drop`"), read),
                 Why::Kind => (format!("`{x}` is not a struct or a vector"), read),
+                Why::TwoKept => {
+                    return ReshapeRefusal {
+                        file: def.position.file.to_string(),
+                        line: if line == 0 { def.position.line } else { line },
+                        message: format!(
+                            "closures made in this loop share `{x}`, which is written after they \
+                             are made, and two names keep them after its pass — give each of them \
+                             a value of its own"
+                        ),
+                    };
+                }
                 Why::Part => {
                     return ReshapeRefusal {
                         file: def.position.file.to_string(),
@@ -258,6 +274,10 @@ fn rebound_captures(code: &Value, data: &Data) -> HashSet<u16> {
 }
 
 /// Read what the builds of `code` do with the values from outside their pass.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one verdict for each capture, over facts of the build that the closures here share"
+)]
 fn plan(
     code: &Value,
     vars: &Function,
@@ -280,6 +300,9 @@ fn plan(
         return plan;
     }
     let confined = pass_confined_records(data, vars, code);
+    // A struct that stays borrows what the frame names for as long as it lives.
+    let whole = handed_host_records(data, vars, code);
+    let borrowed = borrowed_beside_its_own(data, vars, code, &whole);
     let rebound = rebound_captures(code, data);
     let lifted = lifted_walks(code, &builds, vars, data, database, disturbed);
     let wrapped = super::wrapper_chains::kept_under_a_wrapper(&body, code, vars, data);
@@ -301,6 +324,14 @@ fn plan(
                     .get(&x)
                     .is_some_and(|m| m.iter().all(|at| at.in_innermost_of(&b.at)))
         };
+        let own_or_list = |x: u16| {
+            own(x)
+                || matches!(vars.tp(x).base(), Type::Vector(..))
+                    && one_chain(x, vars).iter().all(|v| {
+                        made.get(v)
+                            .is_some_and(|m| m.iter().all(|at| at.in_innermost_of(&b.at)))
+                    })
+        };
         let nameless = |x: u16| nameless_view(x, kept, &parts, &made, &lifted, vars);
         let among = |x: u16| b.captures.iter().map(|c| c.1).filter(move |&y| y != x);
         let views_of = |x: u16| among(x).filter(move |&y| one_chain(y, vars).contains(&x));
@@ -317,6 +348,38 @@ fn plan(
         }
         let mut caught = b.captures.iter().map(|c| c.1);
         let crossed = caught.find(|x| kept && own(*x) && rebound.contains(x));
+        // Another closure of this pass captured the same value: which of the two is read last is a
+        // fact of the run, so the one that outlives the pass cannot own the one value.  A value
+        // from outside the loop is the frame's to release where the function does not answer the
+        // closure.
+        let answers = |o: &Build| body.answers(o.record, code, vars);
+        let others = |x: u16| {
+            let same = one_store(x, vars);
+            builds.iter().filter(move |o| {
+                !std::ptr::eq(o.node, b.node)
+                    && o.at.in_innermost_of(&b.at)
+                    && o.captures.iter().any(|c| same.contains(&c.1))
+            })
+        };
+        let twin = |x: u16| {
+            kept && shared(x, vars)
+                && others(x).next().is_some()
+                && (own(x) || answers(b) || others(x).any(answers))
+        };
+        let both_kept = |x: u16| {
+            others(x).any(|o| {
+                matches!(vars.tp(o.record).base(), Type::Reference(r, _) if !confined.contains(r))
+            })
+        };
+        // The pass's own value beside `x`, a list as well: the record of a struct's field releases
+        // both with the struct, and a variable's does unless both are lists.
+        let beside = |x: u16| {
+            if !kept || own_or_list(x) || !shared(x, vars) {
+                return None;
+            }
+            let list = |v: u16| matches!(vars.tp(v).base(), Type::Vector(..));
+            among(x).find(|&y| own_or_list(y) && (b.field || list(y) && !list(x)))
+        };
         let for_all = crossed.is_some() || kept && body.kept_twice(b.record, &b.at, b.after, vars);
         let copies = for_all || wrapped.contains(&b.record);
         // A closure under another one that is kept has the pass's values to itself.
@@ -342,8 +405,14 @@ fn plan(
         }
         for &(_, x) in &b.captures {
             let part = nameless(x).is_some();
+            let twin = twin(x);
+            let beside = beside(x);
             if left_out.contains(&x)
-                || !part && (!copies || own(x) || of_pass(x) || !shared(x, vars))
+                || !part && borrowed.contains(&(*record, x))
+                || !part
+                    && !twin
+                    && beside.is_none()
+                    && (!copies || own(x) || of_pass(x) || !shared(x, vars))
             {
                 continue;
             }
@@ -355,9 +424,23 @@ fn plan(
                     let once = made.get(&x).is_some_and(|m| m.len() == 1);
                     plan.own_part(x, once, b.at.line, vars, data);
                 }
+                // The two may share it where the next pass takes the kept closure's place.
+                Some(why) if twin && beside.is_none() && (!copies || own(x)) => {
+                    let outlives = !matches!(why, Why::Kind)
+                        && body.kept_past_a_pass(b.record, &b.at, b.after, vars);
+                    if outlives && own(x) && matches!(why, Why::Written) && both_kept(x) {
+                        plan.refused.push((b.at.line, u16::MAX, x, Why::TwoKept));
+                    } else if outlives
+                        && !own(x)
+                        && answers(b)
+                        && !matches!(vars.tp(x).base(), Type::Vector(..))
+                    {
+                        plan.refused.push((b.at.line, u16::MAX, x, why));
+                    }
+                }
                 Some(why) => {
                     plan.refused
-                        .push((b.at.line, crossed.unwrap_or(u16::MAX), x, why));
+                        .push((b.at.line, beside.or(crossed).unwrap_or(u16::MAX), x, why));
                 }
                 None => {
                     plan.copies.entry(b.node).or_default().push(x);
@@ -425,7 +508,7 @@ fn refused(
             .any(|(at, y)| same.contains(y) && lambda_writes_capture(data, o.lambda, *at))
     });
     let mut later = Vec::new();
-    let _ = after(code, b.node, x, &mut later);
+    let _ = after(code, b.node, x, data.def_nr("OpDatabase"), &mut later);
     let by_frame = later.iter().any(|n| {
         written_through_locals(n, data)
             .iter()
@@ -462,22 +545,29 @@ fn one_store(x: u16, vars: &Function) -> HashSet<u16> {
 /// it, and every loop around it that does not bind `x` itself.  A `break` or a `return` behind the
 /// build skips the rest of what it leaves (`if hit { f = fn() { … }; break; }`).  Answers how many
 /// loops are still being left where `n` holds the build: 0 where the code behind `n` runs next.
-fn after<'a>(n: &'a Value, build: *const Value, x: u16, out: &mut Vec<&'a Value>) -> Option<usize> {
+/// `fill` is the operation that builds a literal in place, which binds `x` as an assignment does.
+fn after<'a>(
+    n: &'a Value,
+    build: *const Value,
+    x: u16,
+    fill: u32,
+    out: &mut Vec<&'a Value>,
+) -> Option<usize> {
     let n = n.unspan();
     if std::ptr::eq(n, build) {
         return Some(0);
     }
     if let Value::If(test, t, f) = n {
         // One arm never runs behind the other.
-        if after(test, build, x, out).is_some() {
+        if after(test, build, x, fill, out).is_some() {
             out.extend([&**t, &**f]);
             return Some(0);
         }
-        return after(t, build, x, out).or_else(|| after(f, build, x, out));
+        return after(t, build, x, fill, out).or_else(|| after(f, build, x, fill, out));
     }
     let mut found = None;
     n.for_each_child(&mut |c| match found {
-        None => found = after(c, build, x, out),
+        None => found = after(c, build, x, fill, out),
         Some(0) => {
             out.push(c);
             found = match c.unspan() {
@@ -493,7 +583,14 @@ fn after<'a>(n: &'a Value, build: *const Value, x: u16, out: &mut Vec<&'a Value>
         return found;
     }
     if leaving == 0
-        && !n.any_node(&mut |m| matches!(m, Value::Set(v, rhs) if *v == x && !matches!(rhs.unspan(), Value::Null)))
+        && !n.any_node(&mut |m| match m {
+            Value::Set(v, rhs) => *v == x && !matches!(rhs.unspan(), Value::Null),
+            Value::Call(d, args) => {
+                *d == fill
+                    && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == x)
+            }
+            _ => false,
+        })
     {
         out.push(n);
     }
@@ -545,6 +642,7 @@ fn find(n: &Value, at: &At, loops: &mut u32, sets: &mut usize, data: &Data, out:
     {
         out.push(Build {
             node: std::ptr::from_ref(n),
+            field: b.name == FIELD_BUILD,
             record,
             captures: b
                 .operators
@@ -561,11 +659,14 @@ fn find(n: &Value, at: &At, loops: &mut u32, sets: &mut usize, data: &Data, out:
         *loops += 1;
         inside.loops.push(*loops);
     }
+    let branch = matches!(n, Value::If(..));
     n.for_each_child(&mut |c| {
         if let Value::Line(l) = c.unspan() {
             inside.line = *l;
         }
         find(c, &inside, loops, sets, data, out);
+        // The test comes first.
+        inside.in_arm |= branch;
     });
 }
 

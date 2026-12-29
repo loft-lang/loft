@@ -2607,7 +2607,7 @@ impl State {
                 let saved_frames: Vec<_> =
                     std::mem::take(&mut self.coroutine_frame_mut(idx).call_frames);
 
-                // S27: restore the generator's text_positions entries that were removed at yield.
+                // S27: put back the generator's text_positions entries, which a yield takes out.
                 if self.track_text_positions() {
                     let saved: std::collections::BTreeSet<u32> =
                         std::mem::take(&mut self.coroutine_frame_mut(idx).saved_text_positions);
@@ -4761,7 +4761,7 @@ impl State {
     /// isn't set up; `line_numbers` entries land after any frame-setup op).  Returns
     /// `false` if `name` isn't a defined function or its body has no line mapping.
     pub fn set_breakpoint_fn_start(&mut self, name: &str, data: &crate::data::Data) -> Option<u32> {
-        let d_nr = data.def_nr(&format!("n_{name}"));
+        let d_nr = data.entry_nr(name);
         if d_nr >= data.definitions() {
             return None;
         }
@@ -8087,7 +8087,7 @@ impl State {
         // no ceiling is set, which is every ordinary run.
         let () = self.database.publish_type_names();
         let _ = name;
-        let d_nr = data.def_nr(&format!("n_{name}"));
+        let d_nr = data.entry_nr(name);
         // A missing entry function (e.g. running a file with no `fn main()`, or a
         // test-runner entry that did not survive compilation) must be a clean message,
         // not a `def(u32::MAX)` "Unknown definition" panic.

@@ -1208,6 +1208,19 @@ pub fn to_null(tp: &Type, data: &Data) -> Value {
     Value::Call(data.def_nr(op), Vec::new())
 }
 
+/// Whether a value of type `tp` is, or holds as a member, a function that has to be named: a
+/// function type has no null and no value of its own (`@FR-D-Function`).
+#[must_use]
+pub fn holds_bare_function(tp: &Type) -> bool {
+    match tp {
+        Type::Function(..) => true,
+        Type::Tuple(members) => members.iter().any(holds_bare_function),
+        // An optional one has null to start at.
+        Type::Optional(_) => false,
+        _ => false,
+    }
+}
+
 /// The value a type takes when nothing chooses one — `S {}`'s omitted fields, a
 /// default-initialised local, a struct literal that names only some fields.
 ///
@@ -6835,6 +6848,9 @@ pub struct Data {
     /// @PLN244 — the coding standard's census sites the parser found (`crate::cs_census`);
     /// empty unless `LOFT_CS_CENSUS` is set.
     pub cs_sites: Vec<crate::cs_census::Site>,
+    /// `@FR-D-Function` — the functions a text, a `JsonValue` or a store file can name, each
+    /// under its type ([`Self::function_slot_name`]).
+    pub functions_by_type: Vec<(String, u32)>,
     /// The structural limits this program is compiled under (`crate::limits::Limits`): the
     /// defaults, or lowered by a test.
     pub limits: crate::limits::Limits,
@@ -8083,7 +8099,7 @@ impl Data {
         // makes `vector_append` step through the storage in 4-byte
         // increments, matching `OpSetInt4`'s narrow writes.
         if matches!(content, Type::Function(..)) {
-            return Some(database.int(0, false));
+            return Some(database.function(&self.function_slot_name(content)));
         }
         None
     }
@@ -8166,6 +8182,7 @@ impl Data {
             limits: crate::limits::Limits::default(),
             open_world: false,
             per_file: false,
+            functions_by_type: Vec::new(),
             bodied_elsewhere: crate::fxhash::FxHashSet::default(),
             placed_keyed: Vec::new(),
             bodied_ahead: crate::fxhash::FxHashSet::default(),
@@ -10902,7 +10919,9 @@ impl Data {
             | Value::Boolean(_)
             | Value::Float(_)
             | Value::Single(_)
-            | Value::Text(_)) => Some((v, false)),
+            | Value::Text(_)
+            // A function that captures nothing.
+            | Value::FnRef(_, u16::MAX, _)) => Some((v, false)),
             // `= -1` is a literal to the reader and a NEGATION of one to the parser
             // (`OpMinSingleInt(1)`), so a negative default folded to nothing and the cast
             // wrote the type's zero where the literal wrote `-1`.  A negated numeric literal
@@ -11014,6 +11033,14 @@ impl Data {
                     if at.value != Value::Null || at.constant || at.hidden {
                         return None;
                     }
+                    if holds_bare_function(&ftp) {
+                        let fname = self.attr_name(*d, a);
+                        let tn = ftp.source_name(self);
+                        return Some(format!(
+                            "record `{rec}` has no default: field `{fname}: {tn}` is a function \
+                             with no default — add `{fname}: {tn} = <function>`"
+                        ));
+                    }
                     // A field of an enum that has no default, with no `= <variant>` of its own.
                     if !matches!(ftp, Type::Optional(_))
                         && let Type::Enum(e, _, _) = ftp.base()
@@ -11044,6 +11071,21 @@ impl Data {
             }
             _ => None,
         }
+    }
+
+    /// `@FR-D-Function` — field `a` of `d_nr`, of type `tp` and without a default of its own, holds
+    /// no function: that one has to be named.
+    fn needs_no_function(&self, d_nr: u32, a: usize, tp: &Type) -> std::result::Result<(), String> {
+        if !holds_bare_function(tp) {
+            return Ok(());
+        }
+        let rec = self.def(d_nr).name();
+        let fname = self.attr_name(d_nr, a);
+        let tn = tp.source_name(self);
+        Err(format!(
+            "record `{rec}` has no default: field `{fname}: {tn}` is a function with no default — \
+             add `{fname}: {tn} = <function>`"
+        ))
     }
 
     /// @PLN116 — does `tp` have a well-defined default value?  This is the single
@@ -11131,6 +11173,7 @@ impl Data {
                     {
                         continue;
                     }
+                    self.needs_no_function(*d_nr, a, &ftp)?;
                     // A bare enum's `nullable` flag is only the artifact that its 0 IS its null,
                     // so it does not make the field nullable — only an `Optional`-typed one
                     // (below) is.  The synthetic `__nullable<…>` enum (a nullable struct field's
@@ -13385,6 +13428,10 @@ impl Data {
         if !found.is_empty() {
             return found;
         }
+        let dispatcher = self.enum_dispatcher(source, fn_name, type_nr);
+        if dispatcher != u32::MAX {
+            return vec![dispatcher];
+        }
         // I9-prim: fall back to the `possible` operator map for built-in types.
         // Built-in operators use `add_op` (e.g. `OpLtInt`) rather than the method-style
         // `t_7integer_OpLt` convention.  Search `possible[fn_name]` for an operator whose
@@ -13397,6 +13444,34 @@ impl Data {
             }
         }
         Vec::new()
+    }
+
+    /// `@FR-F-Recv` — the dispatcher enum `e_nr` carries for the method `fn_name` of its variants,
+    /// which `x.m()` reads off the enum's own table: `m(x)` reaches it wherever a variant's `m` is
+    /// in scope.  It is made after the files that import the variants have bound their names, so
+    /// no import brings it (loft#3422).  `u32::MAX` for none.
+    fn enum_dispatcher(&self, source: u16, fn_name: &str, e_nr: u32) -> u32 {
+        if self.def_type(e_nr) != DefType::Enum {
+            return u32::MAX;
+        }
+        let a_nr = self.attr(e_nr, fn_name);
+        if a_nr == usize::MAX {
+            return u32::MAX;
+        }
+        let Type::Routine(d_nr) = *self.attr_type(e_nr, a_nr).base() else {
+            return u32::MAX;
+        };
+        let in_scope = self.children_of(e_nr).any(|v| {
+            let base = self.key_type_name(v);
+            [base.clone(), format!("{base}?")]
+                .iter()
+                .any(|sp| self.source_nr(source, &Self::mangle_method(sp, fn_name)) != u32::MAX)
+        });
+        if in_scope && self.def(d_nr).synthetic == Some("enum_dispatcher") {
+            d_nr
+        } else {
+            u32::MAX
+        }
     }
 
     /// The argument types as DISPATCHED: `(F-Recv)`'s argument clause — a `both`/`self`
@@ -15067,7 +15142,11 @@ impl Data {
         };
         match self.def_names.get(key.rest, def.source) {
             Some(t) => t,
-            None => self.def_nr(key.rest),
+            // A default's own function is one the compiler made (`Self::made_nr`).
+            None => match self.def_names.get(&made_key(key.rest, true), def.source) {
+                Some(t) => t,
+                None => self.def_nr(key.rest),
+            },
         }
     }
 
@@ -15691,6 +15770,18 @@ impl Data {
         match self.def_names.get(name, STD_SOURCE) {
             Some(s) if self.definitions[s as usize].pub_visible => s,
             _ => u32::MAX,
+        }
+    }
+
+    /// `@FR-F-Std` — the function `name` a program is entered by: a test, `main`, a breakpoint, a
+    /// call from the host.  The name is the program's, so its own function answers it, also beside
+    /// a stdlib one of that name that is not `pub`.
+    #[must_use]
+    pub fn entry_nr(&self, name: &str) -> u32 {
+        let key = format!("n_{name}");
+        match self.written_nr(&key) {
+            u32::MAX => self.def_nr(&key),
+            own => own,
         }
     }
 
@@ -16615,7 +16706,20 @@ impl Data {
     /// program's `struct E` its plain one.
     #[must_use]
     pub fn vector_wrapper_name(&self, elm: &Type) -> String {
-        let mut name = format!("main_vector<{}>", elm.name(self));
+        self.told_apart(format!("main_vector<{}>", elm.name(self)), elm)
+    }
+
+    /// The name of the slot of a function value of type `tp` ([`crate::database::Stores::function`]):
+    /// the type as it is written, told apart from one that names another type of the same name
+    /// as a vector's wrapper is.
+    #[must_use]
+    pub fn function_slot_name(&self, tp: &Type) -> String {
+        self.told_apart(tp.name(self), tp)
+    }
+
+    /// `name`, the schema key of `elm`, with the identity of each type in it that is not the
+    /// first of its name ([`Self::vector_wrapper_name`]).
+    fn told_apart(&self, mut name: String, elm: &Type) -> String {
         // Each definition once, in the order the walk meets it: peeled through `base()` (a
         // nullable element names the same type, @FR-N-Shape), an `Optional` node and the node
         // inside it are the same definition.

@@ -13,6 +13,7 @@ use ir;
 use per_file;
 use c_args;
 use c_refusal;
+use scratch;
 use cgen;
 use cgen_clibs;
 use cgen_bodies;
@@ -21,6 +22,7 @@ use crt;
 use lil_kept_file;
 use process;
 use lil_test_ann;
+use lil_test_leaks;
 use lil_test_run;
 use lil_shim;
 use component_rows;
@@ -137,6 +139,12 @@ pub fn default_native_emit_path(prog_path: text) -> text {
   "{dir}/{st}.c"
 }
 
+// Where a build writes the C it compiles: beside the program, or where its builds are kept when that
+// directory is not the user's to write in.
+pub fn build_c_path(prog_path: text) -> text {
+  "{usable_dir(prog_path, "")}{file_name::file_stem(prog_path)}.c"
+}
+
 pub fn fnv_hex(parts: vector<text>) -> text {
   lil_shim::key_of(parts)
 }
@@ -157,8 +165,37 @@ fn native_cache_dir_for(prog_path: text) -> text {
   if env_dir != "" {
     return env_dir;
   }
+  usable_dir(prog_path, "cache")
+}
+
+// The directories a build of the program `prog_path` may keep its work in for the next one
+// (`build_dirs`): `.loft` beside the program, then a directory of the program's own in this user's
+// loft cache, then one in their private temporary directory.  A program an administrator installed
+// lies where the user cannot write.
+fn build_dirs(prog_path: text) -> vector<text> {
+  path = lil_test_run::canonical_path(prog_path);
+  key = per_file::content_hash(per_file::dir_of(path));
   d = lil_test_run::parent_dir(prog_path);
-  if d == "" { ".loft/cache" } else { "{d}/.loft/cache" }
+  out = [if d == "" { ".loft" } else { "{d}/.loft" }];
+  kept = cache_dir();
+  if kept != null { out += ["{kept!}/programs/{key}"]; }
+  out + ["{crt::private_temp()}/programs/{key}"]
+}
+
+// Is `dir` there, or can it be made, and may this user put a file in it (`takes_files`)?
+fn takes_files(dir: text) -> boolean {
+  _ = mkdir_all(dir);
+  crt::takes_files(dir)
+}
+
+// `sub` in the first of the program's build directories where it takes files; beside the program
+// when none does, so what fails names that one.
+pub fn usable_dir(prog_path: text, sub: text) -> text {
+  dirs = build_dirs(prog_path);
+  for d in dirs {
+    if takes_files("{d}/{sub}") { return "{d}/{sub}"; }
+  }
+  "{dirs[0]!}/{sub}"
 }
 
 // What the machine at hand says about the program's C libraries (`c::c_library_facts`).
@@ -465,7 +502,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       _ = delete("{split_dir}/u_{idx}.c");
     }
     _ = rmdir(split_dir);
-    if !no_cache { lil_kept_file::bound(ucache_dir, "unit-", ".o", lil_kept_file::UNITS, kept); }
+    if !no_cache { lil_kept_file::bound(ucache_dir, "unit-", ".o", lil_kept_file::UNITS, true, kept); }
   } else {
     cargs = if msvc {
       c_args::msvc_args(flags + incs) + [c_path] + shims + libs + ["/Fe{tmp_exe}"]
@@ -492,7 +529,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   }
   if lil_kept_file::keep(tmp_exe, cached, tmp_tag) {
     _ = delete(tmp_exe);
-    lil_kept_file::bound(cdir, "native-c-", exe_ext, lil_kept_file::PROGRAMS, [cached.basename()]);
+    lil_kept_file::bound(cdir, "native-c-", exe_ext, lil_kept_file::PROGRAMS, true, [cached.basename()]);
     return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0, opens: opens };
   }
   BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0, opens: opens }
@@ -583,6 +620,9 @@ fn extract_emitted_test_fns(c_src: text) -> vector<text> {
   out
 }
 
+// Set, a compiled program reports the stores it leaves behind.
+const LEFT_ASKED = "LOFT_NATIVE_LEAK_CHECK";
+
 // In-process `loft test --native` / `--tests --native` runner.
 #long "inherited"
 pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text, tier: integer, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, timeout_secs: integer) -> integer {
@@ -597,7 +637,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
     return 2;
   }
-  tmp_base = "{file_name::scratch_dir()}/loft-lil-native-tests-{ticks()}";
+  tmp_base = scratch::place("native-tests");
   _ = mkdir_all(tmp_base);
   bases: vector<lil_test_run::TestBaseSlot> = [];
   total_pass = 0;
@@ -607,6 +647,8 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
   sb_seen = false;
   sb_files = 0;
   worst_code = 0;
+  left_asked = env_variable(LEFT_ASKED) != null;
+  leak_gate = left_asked || env_variable("LOFT_LEAK_CHECK") != null;
 
   for idx in 0..len(specs) {
     spec = specs[idx]!;
@@ -754,6 +796,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     file_ign = 0;
     passed_names: vector<text> = [for o in rep.outcomes if o.passed && !o.ignored { o.fn_name }];
     fail_lines: vector<text> = [];
+    left: vector<lil_test_leaks::Left> = [];
     for fn_nm in emitted_fns {
       if passed_names.contains(fn_nm) {
         continue;
@@ -769,13 +812,26 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
         total_skipped += 1;
         continue;
       }
+      made = cgen::test_fn_named(b, fn_nm);
+      if made >= 0 && lil_test_leaks::asks(b.data.definitions[made]!) { crt::set_env(LEFT_ASKED, "1"); }
+      held = crt::errors_to("{tmp_base}/said");
       rc_fn = execute_binary(built.exe_path, path_part, b.cwd, [fn_nm], timeout_secs);
-      if rc_fn == 0 {
+      crt::errors_back();
+      if !left_asked { crt::unset_env(LEFT_ASKED); }
+      errs = if held { file("{tmp_base}/said").content() ?? "" } else { "" };
+      // What a test left is loft's defect: told, and its failure only where that was asked.
+      report = if rc_fn == 0 { lil_test_leaks::report_in(errs) } else { "" };
+      if report != "" && !leak_gate {
+        left += [lil_test_leaks::of_report(fn_nm, report)];
+        errs = errs.replace("{report}\n", "");
+      }
+      eprint(errs);
+      if rc_fn == 0 && (report == "" || !leak_gate) {
         file_pass += 1;
         passed_names += [fn_nm];
       } else {
         file_fail += 1;
-        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  exit {rc_fn}"];
+        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  {if report != "" { report } else { "exit {rc_fn}" }}"];
       }
     }
     total_pass += file_pass;
@@ -792,7 +848,10 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       }
       println("  FAIL  {path_part}  ({file_fail} failed, {file_pass} passed)");
     }
+    leaks = if no_warnings { "" } else { lil_test_leaks::line(path_part, left) };
+    if leaks != "" { println("  {leaks}"); }
   }
+  _ = delete("{tmp_base}/said");
   _ = rmdir(tmp_base);
   skip_note = if total_skipped > 0 { ", {total_skipped} skipped" } else { "" };
   adm_note = if sb_files > 0 {

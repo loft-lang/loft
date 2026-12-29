@@ -111,6 +111,18 @@ pub struct BoundAt {
 }
 
 // The spellings a block's split bindings took over, restored when it ends.
+// The statement that is binding a name: its syntax node and first token.
+pub struct BindAt {
+  pub node: integer,
+  pub tok: integer
+}
+
+// `Parser::rebound_at`: the ended binding `nr` was bound again by the statement `at`.
+pub struct Rebound {
+  pub nr: integer,
+  pub at: BindAt
+}
+
 pub struct RebindFrame {
   pub names: vector<VarName>
 }
@@ -156,6 +168,9 @@ pub struct LoopLast {
 pub struct LoopColl {
   pub lv: integer,
   pub coll_var: integer = -1,
+  // The type of the collection walked: a field of a struct enum's value has none its place can
+  // tell, since each variant lays out its own.
+  pub coll_tp: ir::TypeT = ir::TyVoid,
   // The place the loop walks, as the program reads it.
   pub place: ir::Node = ir::NdNull,
   pub scratch_var: integer = -1,
@@ -237,6 +252,8 @@ pub struct Vars {
   pub assign_counted: boolean = false,
   pub assign_taken: boolean = false,
   pub in_par_body: boolean = false,
+  pub inferring_short_lambda: boolean = false,
+  pub invalid_short_return_tp: vector<ir::TypeT> = [],
   // The local whose use the target's route counted: the one the mention is taken back from.
   pub assign_counted_var: integer = -1,
   // The token after the assignment being lowered; -1 outside one.
@@ -251,6 +268,11 @@ pub struct Vars {
   pub block_ord: integer,
   pub bound_in: vector<BoundAt>,
   pub rebind_frames: vector<RebindFrame>,
+  // Pass 1: the variables a closure captured, and the ended ones bound again (loft#3017).
+  pub closure_took: vector<integer> = [],
+  pub rebound: vector<Rebound> = [],
+  // `Parser::assign_at`.
+  pub bind_at: BindAt = BindAt { node: -1, tok: 0 },
   // `Function::names` and `made_names` (C23-R7): the variable a spelling names now, the
   // program's identifiers in one table and the compiler's labels in the other
   pub names: hash<VarName[name]>,
@@ -1381,7 +1403,7 @@ pub fn drop_use(v: Vars, nr: integer) {
     v.vars[nr].uses -= 1;
   }
   // (`towards_set`: the `=` target's own mention, taken back by its route — loft#1816.)
-  if v.assign_discounted != "" && v.vars[nr].name == v.assign_discounted {
+  if v.assign_discounted != "" && (nr == v.assign_counted_var || v.vars[nr].name == v.assign_discounted) {
     v.assign_taken = true;
   }
 }
@@ -2117,6 +2139,14 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
       set_type(v, old, el_types::with_deps(tp(v, old), el_types::deps(t)));
     }
   }
+  // The slot a function field is called through: a field of a type pass 1 did not know yet minted
+  // none there, so its number can meet another field's.
+  if name == "__fn_ref_tmp" {
+    old = find(v, "_{name}_{n}", NameKind::Made);
+    if old >= 0 && !is_unknown(t) && el_types::without_deps(tp(v, old)) != el_types::without_deps(t) {
+      v.vars[old].type_def = [t];
+    }
+  }
   adopt_remint_deps(v, "_{name}_{n}", t, NameKind::Made);
   // `@FR-H-Move` — a `??` temp's moved mark is the bind's of THIS pass: the name pass 1 gave a
   // moved record join can be an integer join on pass 2 (`Function::unique`).
@@ -2756,7 +2786,8 @@ pub fn pop_loop(v: Vars) -> integer {
   -1
 }
 
-// `Function::written_name`: author's variable name with any `#<digits>` split suffix stripped.
+// `Function::written_name`: author's variable name with any `#<digits>` or `#b<digits>` split suffix
+// stripped.
 pub fn written_name_of(v: Vars, nr: integer) -> text {
   nm = name_of(v, nr);
   h = nm.rfind("#");
@@ -2764,6 +2795,9 @@ pub fn written_name_of(v: Vars, nr: integer) -> text {
     return nm;
   }
   tail = nm[h! + 1..];
+  if starts_with(tail, "b") {
+    tail = tail[1..];
+  }
   if len(tail) == 0 {
     return nm;
   }

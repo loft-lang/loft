@@ -70,6 +70,7 @@ impl LayoutDesc {
             sizes: BTreeMap::new(),
             placements: BTreeMap::new(),
             linked: std::collections::BTreeSet::new(),
+            functions: BTreeMap::new(),
             old_order: std::collections::BTreeSet::new(),
         };
         for (id, (name, size, _)) in rows.iter().enumerate() {
@@ -307,14 +308,20 @@ impl LayoutDesc {
                 .map(|(k, p)| (re(*k), p.clone()))
                 .collect(),
             linked: self.linked.iter().map(|k| re(*k)).collect(),
+            functions: self
+                .functions
+                .iter()
+                .map(|(k, f)| (re(*k), f.clone()))
+                .collect(),
             old_order: self.old_order.iter().map(|k| re(*k)).collect(),
         })
     }
 
     /// @PLN196 — the facts a layout dump does not render, one line each, sorted: which types
     /// are stored by reference (`T\tlinked`), and per field its nullability
-    /// (`T.f\tnullable`), a reference's target (`T.f\ttarget=U`) and an index group's other
-    /// members (`T.f\tgroup=2,3`).  A version-2 sidecar carries this beside the dump, so an
+    /// (`T.f\tnullable`), a reference's target (`T.f\ttarget=U`), an index group's other
+    /// members (`T.f\tgroup=2,3`), and per slot of a function value the functions a store can
+    /// hold there (`fn() -> text\tfunctions=918 save,921 buttons::save`).  A version-2 sidecar carries this beside the dump, so an
     /// upgrade reads the old layout as completely as the program that wrote it had it.
     #[must_use]
     pub fn render_facts(&self) -> String {
@@ -322,6 +329,13 @@ impl LayoutDesc {
         for (id, name) in &self.names {
             if self.linked.contains(id) {
                 lines.push(format!("{name}\tlinked"));
+            }
+            if let Some(named) = self.functions.get(id) {
+                let named: Vec<String> = named
+                    .iter()
+                    .map(|f| format!("{} {}", f.nr, f.name))
+                    .collect();
+                lines.push(format!("{name}\tfunctions={}", named.join(",")));
             }
             if let Some(LayoutNode::Record(fs) | LayoutNode::EnumValue(_, fs)) = self.nodes.get(id)
             {
@@ -368,6 +382,25 @@ impl LayoutDesc {
                     .get(what)
                     .ok_or_else(|| format!("no type `{what}`"))?;
                 self.linked.insert(*id);
+                continue;
+            }
+            if let Some(named) = fact.strip_prefix("functions=") {
+                let id = by_name
+                    .get(what)
+                    .ok_or_else(|| format!("no type `{what}`"))?;
+                let named = named
+                    .split(',')
+                    .filter(|f| !f.is_empty())
+                    .map(|f| {
+                        let (nr, name) = f.split_once(' ')?;
+                        Some(crate::database::NamedFunction {
+                            nr: nr.parse().ok()?,
+                            name: name.to_string(),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| format!("bad functions of `{what}`"))?;
+                self.functions.insert(*id, named);
                 continue;
             }
             // A type name may hold dots only inside brackets; the field is after the last
@@ -498,13 +531,20 @@ impl LayoutDesc {
                 .map(|(k, p)| (*k, p.clone()))
                 .collect(),
             linked: self.linked.iter().copied().filter(|k| keep(k)).collect(),
+            functions: self
+                .functions
+                .iter()
+                .filter(|(k, _)| keep(k))
+                .map(|(k, f)| (*k, f.clone()))
+                .collect(),
             old_order: self.old_order.iter().copied().filter(|k| keep(k)).collect(),
         }
     }
 
     /// The description with every fact the DUMP does not carry set to what
     /// [`LayoutDesc::from_dump`] answers for it: a field's declared nullability, a
-    /// reference's target, a collection's group, and which types are linked.
+    /// reference's target, a collection's group, which types are linked, and the functions a slot
+    /// may name.
     /// Comparing a live description in this form against a parsed one asks exactly "did the
     /// text lose a layout fact", without failing on the facts it is known not to record.
     #[must_use]
@@ -522,6 +562,7 @@ impl LayoutDesc {
         };
         let mut d = self.clone();
         d.linked.clear();
+        d.functions.clear();
         // A reference target outside the closure is a name with no node; the dump has none.
         let nodes: std::collections::BTreeSet<u16> = d.nodes.keys().copied().collect();
         d.names.retain(|k, _| nodes.contains(k));

@@ -22,6 +22,7 @@ use diagnostics;
 use ir_tail_frame;
 use el_amp_advice;
 use el_groups;
+use el_def_fields;
 use el_default;
 use el_ex_base;
 use el_registry_hint;
@@ -2752,40 +2753,10 @@ fn fn_body_writes_var(e: el::El, n: ir::Node, x: integer) -> boolean {
   false
 }
 
-fn syn_mentions_ident(p: syntax::Syntax, idx: integer, want: text) -> boolean {
-  if idx < 0 || idx >= len(p.nodes) { return false; }
-  nd = p.nodes[idx]!;
-  match nd {
-    syntax::SName { name, member } => if member == "" && name == want { return true; },
-    syntax::SBin { l, r } => { return syn_mentions_ident(p, l, want) || syn_mentions_ident(p, r, want); },
-    syntax::SUnary { e: ue } => if ue != null { return syn_mentions_ident(p, ue!, want); },
-    syntax::SParen { e: pe } => if pe != null { return syn_mentions_ident(p, pe!, want); },
-    syntax::SCall { f, args } => {
-      if f != null && syn_mentions_ident(p, f!, want) { return true; }
-      for a in args { if syn_mentions_ident(p, a, want) { return true; } }
-    },
-    syntax::SArg { e: ae } => if ae != null { return syn_mentions_ident(p, ae!, want); },
-    syntax::SMember { e: me, args } => {
-      if me != null && syn_mentions_ident(p, me!, want) { return true; }
-      for a in args { if syn_mentions_ident(p, a, want) { return true; } }
-    },
-    syntax::SIndex { e: ie, keys } => {
-      if ie != null && syn_mentions_ident(p, ie!, want) { return true; }
-      for k in keys { if syn_mentions_ident(p, k, want) { return true; } }
-    },
-    syntax::SIf { cond, then, other } => {
-      if syn_mentions_ident(p, cond, want) || syn_mentions_ident(p, then, want) { return true; }
-      if other != null && syn_mentions_ident(p, other!, want) { return true; }
-    },
-    _ => {}
-  }
-  false
-}
-
 fn param_read_by_default(e: el::El, params: vector<integer>, pnm: text) -> boolean {
   for pi in params {
     match e.p.nodes[pi]! {
-      syntax::SParam { init } => if init != null && syn_mentions_ident(e.p, init!, pnm) {
+      syntax::SParam { init } => if init != null && el_def_fields::names_any(e, init!, [pnm]) {
         return true;
       },
       _ => {}
@@ -2900,7 +2871,7 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
     if !v.argument && ref_type_has_drop_hook(e, vtp) {
       continue;
     }
-    mut_cap = len([for mc in el::def(e, d).scalars_to_box if mc.name == spelled { 1 }]) > 0 || len([for mc in el::def(e, d).mutated_captures if mc.name == spelled { 1 }]) > 0;
+    mut_cap = len([for mc in el::def(e, d).scalars_to_box if mc.name == el_vars::name_of(vars, nr) { 1 }]) > 0 || len([for mc in el::def(e, d).mutated_captures if mc.name == spelled { 1 }]) > 0;
     if el_vars::reads(vars, nr) == 0 && !v.captured && !vars.captured.contains(nr) && !mut_cap && !starts_with(spelled, "arm closure ") && (!v.argument || (spelled != "self" && spelled != "both")) && el::def_nr(e, spelled) < 0 {
       tok_at = body_at;
       if !v.argument {
@@ -3270,6 +3241,11 @@ pub fn diag_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyTrie { n } => "trie<{if n >= 0 { el::def(e, n).name } else { \"unknown\" }}>",
     TyIterator { step } => "iterator<{diag_type_name(e, step)}>",
     TyTuple { elems } => "({[for m in elems { diag_type_name(e, m) }].join(\", \")})",
+    TyFunction { args, result, consts } => {
+      params = [for a in args { "{if ((consts >> a#index) & 1) == 1 { \"const \" } else { \"\" }}{diag_type_name(e, a)}" }].join(", ");
+      shared = if ((consts >> 33) & 1) == 1 { "const " } else { "" };
+      if result is TyVoid { "fn({params})" } else { "fn({params}) -> {shared}{diag_type_name(e, result)}" }
+    },
     _ => "unknown"
   }
 }
@@ -3549,6 +3525,12 @@ pub fn redefined_fn(e: el::El, at: integer, name: text, prev_nr: integer) {
   el::diag_error(e, at, "Cannot redefine '{shown}' (already defined at {pos.file}:{pos.line}:{pos.pos})");
 }
 
+// A field `name` of `rec` whose type is a function, or holds one, and that names none.
+fn no_function(e: el::El, rec: text, name: text, tp: ir::TypeT) -> text {
+  tn = diag_type_name(e, tp);
+  "record `{rec}` has no default: field `{name}: {tn}` is a function with no default — add `{name}: {tn} = <function>`"
+}
+
 fn parse_unfillable_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {
   match el_types::base(tp) {
     TyVector { inner } => parse_unfillable_in(e, inner, seen),
@@ -3573,6 +3555,9 @@ fn parse_unfillable_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text
           continue;
         }
         ftp = at.typedef[0] ?? ir::TyVoid;
+        if el_types::holds_bare_function(ftp) {
+          return no_function(e, rec, at.name, ftp);
+        }
         if !(ftp is TyOptional) {
           en = match el_types::base(ftp) { TyEnum { n: en0 } => en0, _ => -1 };
           if en >= 0 {
@@ -3650,8 +3635,11 @@ fn has_default_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {
       for at in el::def(e, d_nr).attributes {
         av = at.value[0] ?? ir::NdNull;
         ftp = at.typedef[0] ?? ir::TyVoid;
-        if !(av is NdNull) || at.constant || at.hidden || (ftp is TyFunction) {
+        if !(av is NdNull) || at.constant || at.hidden {
           continue;
+        }
+        if el_types::holds_bare_function(ftp) {
+          return no_function(e, rec, at.name, ftp);
         }
         en = match ftp { TyEnum { n: en0 } => en0, _ => -1 };
         if en >= 0 {

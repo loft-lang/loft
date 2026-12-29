@@ -624,6 +624,8 @@ pub struct Lexer {
     /// belongs here rather than at the scan cursor, which has run on to the next token;
     /// see [`report_pos`](Self::report_pos).
     prev_end: Position,
+    /// Where the identifier last consumed starts ([`name_pos`](Self::name_pos)).
+    name_pos: Position,
     /// loft#2584 — how many CALL and BLOCK forms the parser has consumed: a `(` straight after a
     /// name, a `)` or a `]`, and every `{`.  Pass 1 compares it before and after a right side
     /// to learn whether that side calls anything, which its IR cannot say: a call to a name
@@ -970,6 +972,11 @@ impl Default for Lexer {
                 line: 0,
                 pos: 0,
             },
+            name_pos: Position {
+                file: crate::lexer::no_file(),
+                line: 0,
+                pos: 0,
+            },
             lines: Box::new(Vec::new().into_iter()),
             peek: LexResult {
                 has: LexItem::None,
@@ -1048,6 +1055,11 @@ impl Lexer {
             after_name: false,
             mentions: None,
             prev_end: Position {
+                file: intern_file(filename),
+                line: 0,
+                pos: 0,
+            },
+            name_pos: Position {
                 file: intern_file(filename),
                 line: 0,
                 pos: 0,
@@ -1467,6 +1479,12 @@ impl Lexer {
 
     pub fn pos(&self) -> &Position {
         &self.position
+    }
+
+    /// Where the identifier [`Self::has_identifier`] last consumed starts.
+    #[must_use]
+    pub fn name_pos(&self) -> Position {
+        self.name_pos
     }
 
     /// The line the last consumed token ended on — a body's closing `}` once it is read.
@@ -3489,6 +3507,24 @@ impl Lexer {
         name.filter(|_| is_fn).map(|name| (name, open))
     }
 
+    /// Where the `(` stands of the `name = fn (` here, with nothing read; `None` for anything else.
+    /// Tokens read again after [`Self::nested_fn_as_bind`] are served as the bind it made.
+    pub fn fn_bind_open(&mut self) -> Option<Position> {
+        if !matches!(self.peek.has, LexItem::Identifier(_)) {
+            return None;
+        }
+        let link = self.link();
+        self.cont();
+        let mut found = self.peek_token("=");
+        self.cont();
+        found = found && self.peek_token("fn");
+        self.cont();
+        let open = self.peek.position;
+        found = found && self.peek_token("(");
+        self.revert(link);
+        found.then_some(open)
+    }
+
     /// Read the `fn name(` here ([`Self::nested_fn_name`]) as the bind it means: the tokens served
     /// next are `target = fn (`.
     pub fn nested_fn_as_bind(&mut self, target: &str) {
@@ -4026,6 +4062,7 @@ impl Lexer {
     pub fn has_identifier(&mut self) -> Option<String> {
         if let LexItem::Identifier(n) = &self.peek.has {
             let n = n.clone();
+            self.name_pos = self.peek.position;
             self.cont();
             Some(n)
         } else {

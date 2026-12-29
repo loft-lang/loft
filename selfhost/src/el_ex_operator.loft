@@ -283,6 +283,8 @@ pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector
       TyTuple { elems: sub } => {
         inner = el_vars::create_unique(vars, "ncc_inner", et);
         el_vars::set_defined(vars, inner);
+        // (Read for the test alone: the member stays the tuple's, `@FR-O-Borrow`.)
+        el_vars::set_skip_free(vars, inner, "coalesce_not_null");
         if !e.first_pass {
           el_vars::set_var_type(vars, inner, et);
         }
@@ -333,6 +335,8 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
       TyTuple { elems: sub } => {
         inner = el_vars::create_unique(vars, "ncc_rec_inner", et);
         el_vars::set_defined(vars, inner);
+        // (Read for the test alone: the member stays the record's, `@FR-O-Borrow`.)
+        el_vars::set_skip_free(vars, inner, "coalesce_not_null");
         if !e.first_pass {
           el_vars::set_var_type(vars, inner, et);
         }
@@ -352,7 +356,9 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
         } else if et is TyText {
           el::cl(e, "OpConvBoolFromText", [get!])
         } else if et is TyFunction {
-          el::cl(e, "OpConvBoolFromInt", [get!])
+          // (Its number alone: the pair the read gives is wider than the operator takes.)
+          number = match el_ir::unspan(get!) { NdBlock { block: fb } => if fb[0]!.name == "fn_ref_field_read" { fb[0]!.operators[0] ?? get! } else { get! }, _ => get! };
+          el::cl(e, "OpConvBoolFromInt", [number])
         } else {
           el_convert::convert_admitting(e, vars, get!, et, ir::TyBoolean)
         };

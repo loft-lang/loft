@@ -107,8 +107,23 @@ fn counted(v: ir::Node, ops: Ops, cands: vector<integer>, out: vector<integer>) 
   if t >= 0 {
     set_insert(out, t);
   }
-  for c in scope_fn::children(v) {
-    counted(c, ops, cands, out);
+  match v {
+    NdSpan { inner: sub } => { counted(sub, ops, cands, out); },
+    NdCall { args: kids } => for kid in kids { counted(kid, ops, cands, out); },
+    NdCallRef { args: kids } => for kid in kids { counted(kid, ops, cands, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { counted(kid, ops, cands, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { counted(kid, ops, cands, out); },
+    NdInsert { items: kids } => for kid in kids { counted(kid, ops, cands, out); },
+    NdTuple { items: kids } => for kid in kids { counted(kid, ops, cands, out); },
+    NdParallel { arms: kids } => for kid in kids { counted(kid, ops, cands, out); },
+    NdSet { inner: sub } => { counted(sub, ops, cands, out); },
+    NdReturn { inner: sub } => { counted(sub, ops, cands, out); },
+    NdDrop { inner: sub } => { counted(sub, ops, cands, out); },
+    NdYield { inner: sub } => { counted(sub, ops, cands, out); },
+    NdTuplePut { inner: sub } => { counted(sub, ops, cands, out); },
+    NdIf { cond: when, t: yes, f: no } => { counted(when, ops, cands, out); counted(yes, ops, cands, out); counted(no, ops, cands, out); },
+    NdIter { create: made, next: walked, init: start } => { counted(made, ops, cands, out); counted(walked, ops, cands, out); counted(start, ops, cands, out); },
+    _ => {}
   }
 }
 

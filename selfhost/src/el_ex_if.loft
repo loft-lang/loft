@@ -599,7 +599,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     }
     // The `null` arm answers the else's TYPED null — a collection's the reference sentinel —
     // never a bare null, which pushes nothing for the join to read (loft#936).
-    nv = el_convert::null_of(e, el_types::base(f.tp));
+    nv = arm_null(e, el_types::base(f.tp));
     // (A struct enum's null is the reference sentinel, as a record's is: `if t == null { null }
     // else { t }` over `t: Ty?`.)
     if nv == null && el_convert::struct_enum(el_types::base(f.tp)) {
@@ -762,7 +762,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if e.first_pass {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
-    fbo = retail_null(e, f.code, el::cl(e, "OpNullRefSentinel", []), t.tp);
+    fbo = retail_null(e, f.code, arm_null(e, t.tp) ?? el::cl(e, "OpNullRefSentinel", []), t.tp);
     if fbo != null {
       return ex(el_ir::v_if(c.code, t.code, fbo!), t.tp);
     }
@@ -777,7 +777,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     }
     // A bare `null` else beside a named-width then arm (read against nothing, `arm_expectation`)
     // answers that width's typed null (loft#2066).
-    nl = if vector_null || enum_rec_null { el::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, t.tp) };
+    nl = if vector_null || enum_rec_null { el::cl(e, "OpNullRefSentinel", []) } else { arm_null(e, t.tp) };
     // A record arm's dep on a store it mints (a literal's `__ref_p2_N`) is its ownership
     // marker, not a borrow (`arm_join_type`, loft#978): the arms are typed without it.
     tt = t.tp;
@@ -1107,7 +1107,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   if !(t.tp is TyOptional) && (el_convert::plain_scalar(t.tp) || t.tp is TyText) && el_ex_pattern::branch_yields_null(e, t.code) != el_ex_pattern::branch_yields_null(e, f.code) {
     return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyOptional { inner: t.tp });
   }
-  jt_end = if el_types::is_unknown(t.tp) && !el_types::is_unknown(f.tp) { f.tp } else { t.tp };
+  jt_end = if el_types::is_unknown(t.tp) && !el_types::is_unknown(f.tp) { f.tp } else { el_ex_tuple::joined_tuple_arms(t, f) };
   // `own_joined_call_arms` for a join of two `S?` arms that borrows: an arm whose call mints the
   // record gets a home in this frame, as the record joins above do.  Without one, a `??` over
   // the join (`(if c { place(s) } else { mint(s) }) ?? d`) left the minted store with no owner.
@@ -1304,6 +1304,16 @@ pub fn retail(code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
     },
     _ => null
   }
+}
+
+// The null a `null` arm answers beside an arm of type `t`.  Over a type variable which null that is
+// waits for its binding (`TV_NULL_BLOCK`, `@FR-L-Null` with `@FR-G-Mono`).
+fn arm_null(e: el::El, t: ir::TypeT) -> ir::Node? {
+  b = el_types::base(t);
+  if b is TyReference && el_types::type_var(e, b) >= 0 {
+    return el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], ir::TyOptional { inner: el_types::without_deps(b) }, "tvnull");
+  }
+  el_convert::null_of(e, b)
 }
 
 fn append_or_retail_null(e: el::El, code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {

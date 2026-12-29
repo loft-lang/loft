@@ -1347,6 +1347,10 @@ pub struct Parser {
     /// answer did not widen the local.  `widen_late_call_joins` widens it between the passes,
     /// so pass 2 reads every use against the join, whatever order the two functions are in.
     late_call_joins: Vec<(u32, u16, String, u32)>,
+    /// What the next written type is for ([`TypePlace`]), taken where that type is read.
+    pub(crate) type_place: TypePlace,
+    /// The variants written as a type where only their enum is one, judged between the passes.
+    variant_mentions: Vec<variant_types::VariantMention>,
     /// C18 step 3 (@PLN236, `@FR-B-OutOfLine`) — pass 1's linked locals, `(function, local)`: a
     /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
     /// each one of a type on a size cycle its head-node record before pass 1's layout.
@@ -1840,6 +1844,12 @@ pub struct Parser {
     /// replayed from pass 1's tree, so one reading a field is lowered into a function of its
     /// own, whose body pass 2 reads (`@FR-F-Default`).  A COUNTER, as its siblings are.
     unplaced_fields: u32,
+    /// The calls pass 1 types and leaves empty: of a generic function, which has no instance before
+    /// pass 2, and of `map`, `any` and the other loops written as a call.  `sum(v) + 3` holds nothing
+    /// where the sum will stand.  A default replayed from that tree would add to null, so one with
+    /// such a call is lowered into a function (`@FR-F-Default`, `@FR-F-Default-Field`).  Counted on
+    /// both passes; a COUNTER, as its siblings are.
+    open_calls: u32,
     /// `@FR-F-Default-Fit` — functions pass 1 read under a type with fewer parameters.  Pass 2
     /// names another function there, which a default replayed from pass 1's tree would miss.
     fitted_names: u32,
@@ -1881,6 +1891,18 @@ pub struct Parser {
     /// How many ordinals [`Parser::next_lambda_name`] has handed out: a literal read again
     /// gives back those its first read took ([`Parser::reread_literal`]).
     pub(crate) lambdas_named: u32,
+    /// How many lambdas pass 1 read in place in a default it then gave a function of its own, by
+    /// where the default starts (`Parser::minted_default_again`).
+    pub(crate) default_lambdas: HashMap<(u16, u32, u32), u32>,
+    /// The defaults of the struct or variant being read that wait for a field declared further
+    /// down (`@FR-F-Default-Field`).
+    pub(crate) late_defaults: Vec<definitions::LateDefault>,
+    /// Those of every declaration, by where each starts: where it ends, and how many lambda
+    /// ordinals pass 1 took finding it out.
+    pub(crate) late_default_ends: HashMap<(u16, u32, u32), ((u32, u32), u32)>,
+    pub(crate) reading_late_defaults: bool,
+    /// The default being read reads, through `$`, a field not declared yet.
+    pub(crate) default_reads_later: bool,
     /// `(function, line, column)` of each struct literal pass 1 read twice.
     pub(crate) reread_literals: HashSet<(u32, u32, u32)>,
     /// The single **expected type** — the `⇐` checking mode (`@FR-T-Chk`) pushed into
@@ -1986,6 +2008,23 @@ pub struct Parser {
     /// Accumulates captured variable names and types during lambda body parsing.
     /// Reset at the start of each lambda; read after parsing to synthesize the closure record.
     pub(crate) captured_names: Vec<(String, Type)>,
+    /// `@FR-B-Scope` — the `(function, variable)` pairs a closure captured, noted on pass 1.
+    pub(crate) captured_vars: HashSet<(u32, u16)>,
+    /// `(lambda, spelling)` — the name of its own the captured variable has, where its spelling
+    /// named another variable before it (`q#300091`).
+    pub(crate) captured_own: std::collections::HashMap<(u32, String), String>,
+    /// `(function, line, column, spelling)` of a statement — the variable pass 1 gave its bind,
+    /// where the spelling had named another ([`Self::rebind_after_block`]).
+    pub(crate) split_at: std::collections::HashMap<(u32, u32, u32, String), u16>,
+    /// Where the assignment being parsed starts.
+    pub(crate) assign_at: (u32, u32),
+    /// Pass 1: `(function, variable)` → the statement that bound its name again after its block
+    /// ended, where nothing asked for a variable apart ([`Self::split_rebound_names`]).
+    pub(crate) rebound_at: std::collections::HashMap<(u32, u16), (u32, u32)>,
+    /// The same of every name the lambda being parsed may capture, by spelling, and what the
+    /// lambdas around it had ([`Self::capture_const_saved`]'s order).
+    pub(crate) capture_own: std::collections::HashMap<String, String>,
+    pub(crate) capture_own_saved: Vec<std::collections::HashMap<String, String>>,
     /// The vector locals whose value-branch bind was written out per arm
     /// (`sink_vec_bind_into_arms`), by defining function and name.  The return-promotion
     /// ladder reads "bound to a branch" off the body's `Set(v, If)`, a shape the rewrite
@@ -2150,6 +2189,10 @@ pub struct Parser {
     /// through `$` (`label`, `inner.label`), and each read already built with its path, so a
     /// read of a read extends it.
     pub(crate) default_paths: Vec<String>,
+    /// `@FR-F-Default-Field` — the function fields whose default names a function no walk had
+    /// read yet: the type, the field, and the name in the file that wrote it
+    /// (`settle_named_defaults`).
+    pub(crate) named_below: Vec<(u32, String, u16, String)>,
     pub(crate) default_path_reads: Vec<(Value, String, u32)>,
     /// Whether the init(expr) being parsed mentions `$` at all.
     ///
@@ -2174,6 +2217,9 @@ pub struct Parser {
     /// their numbers.  Anywhere else a plain enum is no integer (`Parser::convert`).
     pub(crate) enum_number_asked: bool,
     pub(crate) init_dollar_field_reads: u32,
+    /// `@FR-F-Default-Field` — how the last `$` below a lambda in that default reads the record:
+    /// there it is a capture, where anywhere else it is `Var(0)`.
+    pub(crate) init_captured_record: Option<Value>,
     /// @PLN196 — while a field default that reads `$` and builds a value is re-parsed into a
     /// function of its own, the struct whose record `$` is there: inside that function `$`
     /// is its first parameter, `self`.
@@ -2638,11 +2684,13 @@ mod convert;
 pub(super) mod exposed_write;
 mod fitted_functions;
 mod forward_links;
+mod function_names;
 mod generic_return;
 mod generic_writes;
 mod generics;
 mod given_answers;
 mod given_closure;
+mod group_holders;
 mod head_cells;
 mod header_sweep;
 mod held_defaults;
@@ -2687,6 +2735,7 @@ mod suggest;
 mod text_return;
 mod tuple_return;
 mod type_intrinsics;
+mod variant_types;
 mod vector_return;
 pub(super) mod vectors;
 mod visibility;
@@ -2697,6 +2746,7 @@ mod walk_order;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 pub(crate) mod walk_replace_args;
+use variant_types::TypePlace;
 mod width32;
 pub(crate) mod work_buffer;
 
@@ -2820,6 +2870,7 @@ impl Parser {
             unresolved_names: 0,
             unresolved_types: 0,
             unplaced_fields: 0,
+            open_calls: 0,
             fitted_names: 0,
             default_reads: None,
             data,
@@ -2976,6 +3027,8 @@ impl Parser {
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
+            type_place: TypePlace::Whole,
+            variant_mentions: Vec::new(),
             head_marks: Vec::new(),
             head_handed: Vec::new(),
             head_cell_last: None,
@@ -3143,6 +3196,11 @@ impl Parser {
             fn_ref_read_attr: None,
             lambda_counters: HashMap::new(),
             lambdas_named: 0,
+            default_lambdas: HashMap::new(),
+            late_defaults: Vec::new(),
+            late_default_ends: HashMap::new(),
+            reading_late_defaults: false,
+            default_reads_later: false,
             reread_literals: HashSet::new(),
             expected: Type::Unknown(0),
             reported_dynamic_refusal: false,
@@ -3169,6 +3227,13 @@ impl Parser {
             linked_captures: std::collections::HashSet::new(),
             vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
+            captured_vars: HashSet::new(),
+            captured_own: std::collections::HashMap::new(),
+            split_at: std::collections::HashMap::new(),
+            assign_at: (0, 0),
+            rebound_at: std::collections::HashMap::new(),
+            capture_own: std::collections::HashMap::new(),
+            capture_own_saved: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             capture_alias: std::collections::HashMap::new(),
             own_closure_record: std::collections::HashMap::new(),
@@ -3210,11 +3275,13 @@ impl Parser {
             init_field_tracking: false,
             init_field_deps: Vec::new(),
             default_paths: Vec::new(),
+            named_below: Vec::new(),
             default_path_reads: Vec::new(),
             init_reads_record: false,
             init_dollar_uses: 0,
             enum_number_asked: false,
             init_dollar_field_reads: 0,
+            init_captured_record: None,
             dollar_record: None,
             upgrade_fills: false,
             in_par_body: false,
@@ -3311,6 +3378,10 @@ impl Parser {
         *code = Value::Call(op_d_nr, args);
         Some(crate::data::I64.clone())
     }
+
+    /// The parameter a field default's function takes its record in, `$` in the default.  Not
+    /// `self`: that would make it a method, and a variant's method is dispatched on the enum.
+    pub(crate) const RECORD_PARAM: &'static str = "__record";
 
     /// The `Block` name [`build_default`](Parser::build_default) stamps on an `x?`
     /// default it could not decide — the operand's type is a type VARIABLE, so the

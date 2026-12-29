@@ -38,6 +38,9 @@
 #endif
 #define LOFT_CRT_H 1
 #include "loft_crt.h"
+/* A write into a value that `expose` pinned stops an interpreted program (`@FR-H-WriteLocked`), as it
+ * does in the verify build; a compiled one leaves it to the program. */
+#define LOFT_LOCK_CHECK 1
 /* `LOFT_STRICT_STORES` and `LOFT_POISON` on the interpreted program's stores (loft_rt.h): the shim
  * carries the checks and the run's environment says which are on.  A use after free is kept for the
  * interpreter to tell (`loft_crt_strict_take`): a position in the bytecode is all this side has. */
@@ -162,6 +165,7 @@ static uint32_t loft_crt_jl[12];
 #include "loft_parse.h"
 static uint32_t loft_crt_ntypes = 0;
 static loft_ptype *loft_crt_ptypes = 0;
+static uint32_t loft_crt_nptypes = 0;
 #include "loft_upgrade.h"
 #include "loft_engine.h"
 #include "loft_log.h"
@@ -454,6 +458,7 @@ static inline int loft_crt_text_field_ok(loft_cx *cx, int64_t store, int64_t rec
     return 1;
 }
 
+int64_t loft_crt_fault_at(void) { return (int64_t) (uintptr_t) &loft_crt_test_faulted; }
 int64_t loft_crt_test_faulted_now(void) {
     return loft_crt_test_faulted ? 1 : 0;
 }
@@ -1784,6 +1789,122 @@ static void *loft_crt_c_sym(loft_cx *cx, const char *sym) {
     }
     return p;
 }
+/* A program that ends by a signal says where it was (`loft_crt_crash_arm`), on the error stream and in a file
+ * of its own.  What the handler itself may do is little, so out of a function of a C library it goes back to
+ * the call that entered it: that one tells the rest in loft and ends the program (`loft_crt_crash_end`).
+ * Windows has no such signals and gets no report. */
+#if defined(LOFT_POSIX) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+#include <pthread.h>
+#include <setjmp.h>
+#define LOFT_CRT_CRASHES 1
+static sigjmp_buf loft_crt_crash_back;
+static volatile sig_atomic_t loft_crt_crash_in, loft_crt_crash_sig;
+static pthread_t loft_crt_crash_thread;
+static char loft_crt_crash_file[4096];
+static int loft_crt_crash_fd = -1, loft_crt_crash_armed;
+
+static void loft_crt_crash_say(const char *t, size_t n) {
+    ssize_t told = write(2, t, n);
+    if (loft_crt_crash_fd >= 0) told = write(loft_crt_crash_fd, t, n);
+    (void) told;
+}
+static void loft_crt_crash_die(int sig) {
+    static const char end[] = "===\n", at[] = "  report also written to: ";
+    sigset_t one;
+    (void) sig;
+    loft_crt_crash_say(end, sizeof end - 1);
+    if (loft_crt_crash_fd >= 0) {
+        close(loft_crt_crash_fd);
+        loft_crt_crash_fd = -1;
+        loft_crt_crash_say(at, sizeof at - 1);
+        loft_crt_crash_say(loft_crt_crash_file, strlen(loft_crt_crash_file));
+        loft_crt_crash_say("\n", 1);
+    }
+    signal(loft_crt_crash_sig, SIG_DFL);
+    sigemptyset(&one);
+    sigaddset(&one, loft_crt_crash_sig);
+    pthread_sigmask(SIG_UNBLOCK, &one, 0);
+    raise(loft_crt_crash_sig);
+    _exit(128 + loft_crt_crash_sig);
+}
+static void loft_crt_crash_told(int sig) {
+    static const char head[] = "\n=== loft crash (loft) ", caught[] = " caught ===\n";
+    static const char bus[] = "  A program ends this way when it reads a part of a file mapped with `file_map` that the file no "
+                              "longer holds: the file was shortened while the vector lived.\n";
+    static const char own[] = "  at:       in loft itself, not in a function of a C library\n";
+    const char *name = sig == SIGSEGV ? "SIGSEGV" : sig == SIGBUS ? "SIGBUS" : "SIGABRT";
+    loft_crt_crash_sig = sig;
+    if (loft_crt_crash_file[0]) {
+        loft_crt_crash_fd = open(loft_crt_crash_file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    }
+    loft_crt_crash_say(head, sizeof head - 1);
+    loft_crt_crash_say(name, strlen(name));
+    loft_crt_crash_say(caught, sizeof caught - 1);
+    if (sig == SIGBUS) loft_crt_crash_say(bus, sizeof bus - 1);
+    if (loft_crt_crash_in && pthread_equal(pthread_self(), loft_crt_crash_thread)) {
+        loft_crt_crash_in = 0;
+        /* (The heap may be what broke: what cannot be told in five seconds is not.) */
+        signal(SIGALRM, loft_crt_crash_die);
+        alarm(5);
+        siglongjmp(loft_crt_crash_back, 1);
+    }
+    loft_crt_crash_say(own, sizeof own - 1);
+    loft_crt_crash_die(sig);
+}
+#endif
+
+/* Report the signal that ends this program, in the file `path` too unless that is empty. */
+void loft_crt_crash_arm(const char *path, int64_t len) {
+#if defined(LOFT_CRT_CRASHES)
+    static const int sigs[3] = { SIGSEGV, SIGABRT, SIGBUS };
+    static char other_stack[65536];
+    size_t at = 0;
+    if (loft_crt_crash_armed) return;
+    loft_crt_crash_armed = 1;
+    loft_crt_crash_thread = pthread_self();
+    /* (Whole: the program runs in the directory of its source.) */
+    if (len > 0 && path[0] != '/' && getcwd(loft_crt_crash_file, sizeof loft_crt_crash_file - 1)) {
+        at = strlen(loft_crt_crash_file);
+        loft_crt_crash_file[at++] = '/';
+    }
+    if (len > 0 && at + (size_t) len < sizeof loft_crt_crash_file) {
+        memcpy(loft_crt_crash_file + at, path, (size_t) len);
+        at += (size_t) len;
+    } else {
+        at = 0;
+    }
+    loft_crt_crash_file[at] = 0;
+    stack_t st;
+    memset(&st, 0, sizeof st);
+    st.ss_sp = other_stack;
+    st.ss_size = sizeof other_stack;
+    sigaltstack(&st, 0);
+    for (int i = 0; i < 3; i++) {
+        struct sigaction act;
+        memset(&act, 0, sizeof act);
+        act.sa_handler = loft_crt_crash_told;
+        act.sa_flags = (int) SA_RESETHAND | SA_ONSTACK;
+        sigemptyset(&act.sa_mask);
+        sigaction(sigs[i], &act, 0);
+    }
+#else
+    (void) path;
+    (void) len;
+#endif
+}
+
+/* The rest of the report: `t`, and the end of the program by the signal it got. */
+void loft_crt_crash_end(const char *t, int64_t len) {
+#if defined(LOFT_CRT_CRASHES)
+    if (!loft_crt_crash_sig) return;
+    loft_crt_crash_say(t, (size_t) len);
+    loft_crt_crash_die(loft_crt_crash_sig);
+#else
+    (void) t;
+    (void) len;
+#endif
+}
+
 int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symlen, const char *args,
                         int64_t nargs, int64_t ret_bits, int64_t ret_signed, int64_t idx, int64_t *ok,
                         int64_t okn) {
@@ -1845,6 +1966,15 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
         at += 8;
     }
     int64_t r = 0;
+#if defined(LOFT_CRT_CRASHES)
+    if (loft_crt_crash_armed) {
+        if (sigsetjmp(loft_crt_crash_back, 0)) {
+            ok[0] = -2;
+            return 0;
+        }
+        loft_crt_crash_in = 1;
+    }
+#endif
     if (ret_bits == 65) {
         double dr = LOFT_CRT_CALL(double, f, c_nargs);
         memcpy(&r, &dr, 8);
@@ -1856,6 +1986,9 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
     } else {
         r = LOFT_CRT_CALL(int64_t, f, c_nargs);
     }
+#if defined(LOFT_CRT_CRASHES)
+    loft_crt_crash_in = 0;
+#endif
     /* Before the arguments' copies go: the answer may point into one. */
     if (ret_bits == 66) {
         loft_ref to;
@@ -2296,7 +2429,7 @@ void loft_crt_lock_constant(int64_t store) {
     loft_cx *cx = &loft_main_cx;
     loft_store_t *s = &cx->stores[store];
     s->pinned = 1;
-    s->read_only = 1;
+    s->read_only = LOFT_RO_CONST;
 }
 
 /* A constant's store released by the run that built it: unpinned and writable first, as the
@@ -2710,10 +2843,23 @@ static void loft_crt_drop_types(loft_cx *cx) {
         free((void *) loft_crt_types[i].fields);
         free((void *) loft_crt_types[i].variants);
         free((void *) loft_crt_types[i].keys);
+        free((void *) loft_crt_types[i].fns);
     }
     free(loft_crt_types);
     loft_crt_types = 0;
     loft_crt_ntypes = 0;
+    /* The parse table's rows hold keys of the table that goes, and a slot of a function value its
+     * names there: each row is written again when a read next asks for it. */
+    for (uint32_t i = 0; i < loft_crt_nptypes; i++) {
+        loft_ptype *r = &loft_crt_ptypes[i];
+        if (r->fields)
+            for (uint16_t k = 0; k < r->n; k++) free((void *) r->fields[k].grp);
+        free((void *) r->fields);
+        free((void *) r->vtypes);
+        free((void *) r->vnames);
+        free((void *) r->prefill);
+        memset(r, 0, sizeof *r);
+    }
 }
 
 int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
@@ -3302,7 +3448,6 @@ static const loft_tdesc *loft_parse_types(loft_cx *cx) {
 
 /* ── The parse table (`loft_ptypes`, the C backend's `parse_table`), built at run time from the
  * rows the runner derives from the schema (selfhost/src/ptypes.loft). ─────────────────────── */
-static uint32_t loft_crt_nptypes = 0;
 static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return loft_crt_ptypes; }
 
 /* A type is a vector variable's own store (`main_vector<T>`). */
@@ -3368,6 +3513,32 @@ void loft_crt_ptype_set(int64_t tp, int64_t kind, int64_t size, int64_t elem, in
     r->payload_tp = (uint16_t) payload_tp;
     r->payload_pos = (uint16_t) payload_pos;
     r->refs = (uint8_t) refs;
+}
+
+/* The functions a text can name in a slot of type `tp` (`loft_tdesc.fns`), by their numbers; the
+ * names follow, one `loft_crt_type_function_name` each. */
+void loft_crt_type_functions(int64_t tp, const int64_t *nrs, int64_t n) {
+    if (!LOFT_CRT_TP_OK(tp) || n < 0) return;
+    loft_fnname *f = (loft_fnname *) calloc((size_t) n + 1, sizeof *f);
+    if (!f) { fputs("loft: out of memory\n", stderr); abort(); }
+    for (int64_t i = 0; i < n; i++) {
+        f[i].nr = (uint32_t) nrs[i];
+        f[i].name = "";
+    }
+    loft_crt_types[tp].fns = f;
+}
+
+void loft_crt_type_function_name(int64_t tp, int64_t k, const char *name, int64_t nlen) {
+    loft_cx *cx = &loft_main_cx;
+    if (!LOFT_CRT_TP_OK(tp) || !loft_crt_types[tp].fns) return;
+    ((loft_fnname *) loft_crt_types[tp].fns)[k].name = loft_crt_cstr(cx, name, nlen);
+}
+
+/* A row whose type can hold a field with a computed default. */
+void loft_crt_ptype_owes(int64_t tp) {
+    loft_cx *cx = &loft_main_cx;
+    loft_ptype *r = loft_crt_prow(cx, tp);
+    if (r) r->owes = 1;
 }
 
 /* A record row's prefill image. */
@@ -3518,6 +3689,10 @@ int64_t loft_crt_jv(int64_t which, int64_t *ro, int64_t nro, int64_t s, int64_t 
     case 8: loft_crt_put_ref(cx, ro, nro, loft_jv_item(cx, v, i)); return 0;
     case 9: loft_crt_put_ref(cx, ro, nro, loft_jv_keys(cx, v)); return 0;
     case 10: loft_crt_put_ref(cx, ro, nro, loft_struct_from_jsonvalue(cx, loft_crt_ptypes, v, (uint16_t) i)); return 0;
+    /* The two reads whose computed defaults the drain fills: `T.parse(v)`, and the text `t` as the
+     * type in the low 16 bits of `i`, checked above them. */
+    case 11: return loft_store_parse_ahead_json(cx, loft_crt_ptypes, v, (uint16_t) i);
+    case 12: return loft_store_parse_ahead(cx, loft_crt_ptypes, ts, (uint16_t) i, (int) (i >> 16));
     case 20: return loft_jv_len(cx, v);
     case 21: return loft_jv_as_long(cx, v);
     case 22: return loft_jv_as_bool(cx, v);
@@ -3634,6 +3809,13 @@ int64_t loft_crt_record_from_text(int64_t *out, int64_t no, const char *text, in
     const char *d = getenv("LOFT_CRT_PTYPES");
     if (d && *d == '1') loft_crt_ptypes_dump(cx);
     loft_crt_put_ref(cx, out, no, loft_record_from_text(cx, loft_crt_ptypes, loft_crt_str(cx, text, len), (uint16_t) tp, checked != 0));
+    return 0;
+}
+
+/* The record the last read ahead of its cast made (`loft_take_parsed`). */
+int64_t loft_crt_take_parsed(int64_t *out, int64_t no) {
+    loft_cx *cx = &loft_main_cx;
+    loft_crt_put_ref(cx, out, no, loft_take_parsed(cx));
     return 0;
 }
 
@@ -5620,6 +5802,31 @@ void loft_crt_unset_env(const char *name, int64_t nlen) {
     loft_crt_no_typed_keyed_on = -1;
 }
 
+#if defined(_WIN32)
+/* `arg` as a started program's C library reads it back from the one command line Windows has: `_spawnvp`
+ * only joins its words with spaces.  Quoted when empty or holding a blank, a quote escaped, the
+ * backslashes before one doubled (`loft_win_quote`). */
+static char *loft_crt_quoted(const char *arg) {
+    char *out = (char *) malloc(2 * strlen(arg) + 3), *o = out;
+    if (!out) return 0;
+    int quote = !*arg || strpbrk(arg, " \t") != 0;
+    size_t slashes = 0;
+    if (quote) *o++ = '"';
+    for (const char *p = arg; *p; p++) {
+        if (*p == '"')
+            for (size_t i = 0; i <= slashes; i++) *o++ = '\\';
+        slashes = *p == '\\' ? slashes + 1 : 0;
+        *o++ = *p;
+    }
+    if (quote) {
+        for (size_t i = 0; i < slashes; i++) *o++ = '\\';
+        *o++ = '"';
+    }
+    *o = 0;
+    return out;
+}
+#endif
+
 /* `Tree::Foreground`: the program `words` names — each word ended by a NUL — with this one's input,
  * output, terminal and process group, so it reads what is typed and shows what it writes as it
  * writes it.  Its exit code, 256 and the signal that ended it, 124 when it was still there after
@@ -5634,7 +5841,12 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
     for (int i = 0; i < n; i++, w += strlen(w) + 1) argv[i] = (char *) w;
     fflush(0);
 #if defined(_WIN32)
-    HANDLE h = (HANDLE) _spawnvp(_P_NOWAIT, argv[0], (const char *const *) argv);
+    char **line = (char **) calloc((size_t) n + 1, sizeof *line);
+    int made = line != 0;
+    for (int i = 0; made && i < n; i++) made = (line[i] = loft_crt_quoted(argv[i])) != 0;
+    HANDLE h = made ? (HANDLE) _spawnvp(_P_NOWAIT, argv[0], (const char *const *) line) : (HANDLE) -1;
+    for (int i = 0; line && i < n; i++) free(line[i]);
+    free(line);
     free(argv);
     if (h == (HANDLE) -1) return -1;
     DWORD code = 124;
@@ -5700,6 +5912,61 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
     if (!WIFSIGNALED(status)) return WEXITSTATUS(status);
     /* (The one signal here whose number is not the same everywhere is told as Linux's.) */
     return 256 + (WTERMSIG(status) == SIGBUS ? 7 : WTERMSIG(status));
+#endif
+}
+
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+#endif
+
+/* What this program and those it starts write to the error stream goes to the file `path` until
+ * `loft_crt_errors_back`.  0 where it cannot. */
+static int loft_crt_errors_kept = -1;
+int64_t loft_crt_errors_to(const char *path, int64_t len) {
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+    (void) path;
+    (void) len;
+    return 0;
+#else
+    char at[4096];
+    if (loft_crt_errors_kept >= 0 || len <= 0 || len >= (int64_t) sizeof at) return 0;
+    memcpy(at, path, (size_t) len);
+    at[len] = 0;
+    fflush(stderr);
+#if defined(_WIN32)
+    int to = _open(at, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
+    if (to < 0) return 0;
+    loft_crt_errors_kept = _dup(2);
+    if (loft_crt_errors_kept < 0 || _dup2(to, 2) != 0) {
+#else
+    int to = open(at, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (to < 0) return 0;
+    loft_crt_errors_kept = fcntl(2, F_DUPFD_CLOEXEC, 3);
+    if (loft_crt_errors_kept < 0 || dup2(to, 2) < 0) {
+#endif
+        close(to);
+        if (loft_crt_errors_kept >= 0) close(loft_crt_errors_kept);
+        loft_crt_errors_kept = -1;
+        return 0;
+    }
+    close(to);
+    return 1;
+#endif
+}
+
+void loft_crt_errors_back(void) {
+#if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    if (loft_crt_errors_kept < 0) return;
+    fflush(stderr);
+#if defined(_WIN32)
+    _dup2(loft_crt_errors_kept, 2);
+#else
+    dup2(loft_crt_errors_kept, 2);
+#endif
+    close(loft_crt_errors_kept);
+    loft_crt_errors_kept = -1;
 #endif
 }
 
@@ -6200,6 +6467,38 @@ int64_t loft_crt_windows(void) {
 #endif
 }
 
+/* `platform::private_temp_dir` into `out` (4096 bytes): its length. */
+int64_t loft_crt_private_temp(char *out) {
+    loft_text t = loft_private_temp_dir(&loft_main_cx);
+    size_t n = t.len < 4096 ? t.len : 0;
+    memcpy(out, t.p, n);
+    loft_text_free(&loft_main_cx, &t);
+    return (int64_t) n;
+}
+
+/* May this user put a file in the directory `path`?  Tried with one that is gone again, since a mode
+ * says nothing of a read-only file system; and quietly, since the caller has another place to ask of. */
+int64_t loft_crt_takes_files(const char *path, int64_t plen) {
+    if (!path || plen <= 0 || plen >= 4096) return 0;
+    char pb[4096 + 64];
+#if defined(_WIN32)
+    snprintf(pb, sizeof pb, "%.*s/.try-%lu", (int) plen, path, (unsigned long) GetCurrentProcessId());
+    HANDLE h = CreateFileA(pb, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    CloseHandle(h);
+#else
+    snprintf(pb, sizeof pb, "%.*s/.try-%ld", (int) plen, path, (long) getpid());
+    /* A file of this name is one a stopped run left, or a link another user put there: it goes, and the new
+     * one is made here or not at all. */
+    unlink(pb);
+    int fd = open(pb, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) return 0;
+    close(fd);
+    unlink(pb);
+#endif
+    return 1;
+}
+
 /* `tighten_cache_binary`: a kept file is its owner's alone. */
 int64_t loft_crt_close_file(const char *path, int64_t plen) {
     if (!path || plen <= 0 || plen >= 4096) return 0;
@@ -6300,3 +6599,28 @@ void loft_crt_unclaim(int64_t h, const char *path, int64_t plen) {
     close((int) h);
 #endif
 }
+/* The process this is, and whether `pid` is one that runs: asked before what a process left behind is
+ * thrown away.  0 and what lies past a process id name none, and are never asked: to `kill` they are a
+ * group.  One that may not be signalled runs. */
+#if defined(_WIN32)
+#include <process.h>
+int64_t loft_crt_own_pid(void) { return (int64_t) _getpid(); }
+int64_t loft_crt_pid_alive(int64_t pid) {
+    if (pid <= 0 || pid > INT64_C(0xffffffff)) return 0;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD) pid);
+    if (!h) return GetLastError() == ERROR_ACCESS_DENIED;
+    DWORD code = 0;
+    int runs = !GetExitCodeProcess(h, &code) || code == STILL_ACTIVE;
+    CloseHandle(h);
+    return runs;
+}
+#elif defined(__wasi__)
+int64_t loft_crt_own_pid(void) { return 1; }
+int64_t loft_crt_pid_alive(int64_t pid) { (void) pid; return 1; }
+#else
+int64_t loft_crt_own_pid(void) { return (int64_t) getpid(); }
+int64_t loft_crt_pid_alive(int64_t pid) {
+    if (pid <= 0 || pid > INT32_MAX) return 0;
+    return kill((pid_t) pid, 0) == 0 || errno == EPERM;
+}
+#endif

@@ -97,11 +97,31 @@ impl Parser {
         p
     }
 
+    /// Is the function being read the body of a lambda?
+    pub(super) fn in_lambda_body(&self) -> bool {
+        self.context != u32::MAX
+            && self
+                .data
+                .def(self.context)
+                .label()
+                .starts_with("n___lambda_")
+    }
+
+    /// Is `code` the record `$` names in the default being read?
+    pub(super) fn is_dollar(&self, code: &Value) -> bool {
+        if self.in_lambda_body() {
+            // (`Var(0)` is the lambda's own parameter.)
+            self.init_captured_record.as_ref() == Some(code)
+        } else {
+            *code == Value::Var(0)
+        }
+    }
+
     /// #91, `@FR-F-Default-Field`: note a field a default or computed value reads through
     /// `$` — every such read, a stored field's (`get_field`) and a computed one's, which is
     /// replayed rather than read.
     pub(super) fn note_dollar_field(&mut self, d_nr: u32, f_nr: usize, code: &Value) {
-        if self.init_field_tracking && *code == Value::Var(0) && f_nr != usize::MAX {
+        if self.init_field_tracking && self.is_dollar(code) && f_nr != usize::MAX {
             self.init_dollar_field_reads += 1;
             let name = self.data.attr_name(d_nr, f_nr);
             if !self.init_field_deps.contains(&name) {
@@ -1420,6 +1440,27 @@ impl Parser {
         }
     }
 
+    /// Where in a stored tuple of `elems` its first member's first leaf lies: in
+    /// `((text, integer), integer)` that is the text, behind the integer beside it
+    /// (`@FR-T-Record`).
+    pub(crate) fn first_leaf_offset(&mut self, elems: &[Type]) -> u16 {
+        let tuple = self.data.tuple_def(&mut self.lexer, elems);
+        let first = crate::data::stored_tuple_offsets_for_def(
+            &self.data,
+            &self.database,
+            tuple,
+            elems.len(),
+        )
+        .map_or_else(
+            || crate::data::element_stack_offsets(elems)[0] as u16,
+            |offsets| offsets[0],
+        );
+        match elems[0].base() {
+            Type::Tuple(inner) if !inner.is_empty() => first + self.first_leaf_offset(inner),
+            _ => first,
+        }
+    }
+
     /// Plan-06 phase 4d: emit the per-element OpSet* sequence for a
     /// tuple struct field's value.  Recurses for nested Tuple element
     /// types so `((1, 2), (3, 4))` written into a `((int, int), (int,
@@ -1469,6 +1510,14 @@ impl Parser {
                 .map(|x| x as u16)
                 .collect()
         });
+        let record = self.record_of_unbox(&val_code, tuple_d_nr).cloned();
+        let read_off_a_record = record.is_some();
+        let val_code = record.unwrap_or(val_code);
+        // A field read as a value (`[h.p]`) is its members' reads behind a source position.
+        let val_code = match val_code {
+            Value::Span(b) if matches!(b.1.unspan(), Value::Tuple(_)) => b.1.unspan().clone(),
+            v => v,
+        };
         if let Value::Tuple(values) = val_code {
             // Literal tuple value — recurse element-wise so nested
             // tuple elements flatten into per-leaf OpSet* calls.
@@ -1507,23 +1556,10 @@ impl Parser {
         // `vector<(integer, integer)>` (the loop variable IS a stored tuple, a record of the
         // vector) answered garbage on `--interpret`, and a text member crashed it; `--native`
         // did not compile either.
-        let promoted_src_def: Option<u32> = if self.first_pass {
-            None
-        } else {
-            let src_tp = match val_code.unspan() {
-                Value::Call(d_nr, _) => Some(self.data.def(*d_nr).returned().clone()),
-                Value::Var(v) => Some(self.vars.tp(*v).clone()),
-                Value::Block(bl) => Some(bl.result.clone()),
-                _ => None,
-            };
-            // `.base()` — a nullable stored tuple is the same record (`@FR-N-Shape`).
-            match src_tp.as_ref().map(Type::base) {
-                Some(Type::Reference(d, _)) if *d == tuple_d_nr => Some(tuple_d_nr),
-                _ => None,
-            }
-        };
-        if let Some(inner_d) = promoted_src_def {
-            let inner_kt = i32::from(self.data.def(inner_d).known_type());
+        if !self.first_pass
+            && (read_off_a_record || self.answers_stored_tuple(&val_code, tuple_d_nr))
+        {
+            let inner_kt = i32::from(self.data.def(tuple_d_nr).known_type());
             let field_ref = self.cl(
                 "OpGetField",
                 &[
@@ -1532,7 +1568,11 @@ impl Parser {
                     Value::Int(inner_kt),
                 ],
             );
-            return vec![self.cl("OpCopyRecord", &[val_code, field_ref, Value::Int(inner_kt)])];
+            let free = self.stored_tuple_free(&val_code, tuple_d_nr);
+            return vec![self.cl(
+                "OpCopyRecord",
+                &[val_code, field_ref, Value::Int(inner_kt | free)],
+            )];
         }
         // Non-literal source: stash to a work-ref Tuple local, then
         // read each element via `Value::TupleGet`.  A tuple VARIABLE is read in place: it
@@ -1574,6 +1614,32 @@ impl Parser {
             );
         }
         ops
+    }
+
+    /// Does `source` answer the stored form of a tuple, the record of `tuple_d_nr`?
+    fn answers_stored_tuple(&self, source: &Value, tuple_d_nr: u32) -> bool {
+        let tp = match source.unspan() {
+            Value::Call(d_nr, _) => Some(self.data.def(*d_nr).returned().clone()),
+            Value::Var(v) => Some(self.vars.tp(*v).clone()),
+            Value::Block(bl) => Some(bl.result.clone()),
+            Value::If(..) => self.record_answered(source),
+            _ => None,
+        };
+        // `.base()` — a nullable stored tuple is the same record (`@FR-N-Shape`).
+        tp.is_some_and(|t| matches!(t.base(), Type::Reference(d, _) if *d == tuple_d_nr))
+    }
+
+    /// The bit that hands the store of the tuple record `source` answers to the copy of it: a
+    /// call's answer goes with the copy; one with a hook keeps the owner that runs it.
+    fn stored_tuple_free(&self, source: &Value, tuple_d_nr: u32) -> i32 {
+        let hooked = self
+            .data
+            .type_owns_droppable_anywhere(&Type::Reference(tuple_d_nr, crate::data::Deps::none()));
+        if !cfg!(feature = "wasm") && self.call_gives_away_its_store(source) && !hooked {
+            i32::from(crate::keys::COPY_FREE_SOURCE)
+        } else {
+            0
+        }
     }
 
     /// The write of tuple member `i` at `elem_pos`: a link word as a field's
@@ -2334,8 +2400,16 @@ impl Parser {
                     "OpGetField",
                     &[ref_code, pos_val, Value::Int(i32::from(vec_tp))],
                 );
+                // A member declared `?` takes the whole-value replace, which leaves it absent
+                // where the source is (`@FR-L-Null`); an append of an absent list leaves the
+                // fresh member's empty one.
+                let whole = if self.data.attr_nullable(d_nr, f_nr) {
+                    "OpReplaceVector"
+                } else {
+                    "OpAppendVector"
+                };
                 self.cl(
-                    "OpAppendVector",
+                    whole,
                     &[field_ref, val_code, Value::Int(i32::from(elem_db_tp))],
                 )
             }

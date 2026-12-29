@@ -27,6 +27,7 @@ use el_trace;
 use own;
 use binds;
 use el_ex_place;
+use el_group;
 use scope_pure;
 use el_ex_object;
 use el_ex_member;
@@ -1465,6 +1466,16 @@ pub fn via_enum(e: el::El, lib: text, via: text, member: text) -> integer {
   d
 }
 
+// `$` below a lambda in a field default (`dollar_as_param`): the parameter, read at the record it
+// is.  A generic enum's variant is taken as that enum, which names none of its fields.
+pub fn record_name(e: el::El, vars: el_vars::Vars) -> Ex {
+  x = name_expression(e, vars, el::RECORD_PARAM, "", false);
+  if e.dollar_record >= 0 && el_types::base(x.tp) is TyEnum {
+    return ex(x.code, ir::TyReference { n: e.dollar_record, dep: el_types::deps(x.tp) });
+  }
+  x
+}
+
 // A name as a value: the variable it names (`Parser::parse_var`, the local case).
 #long "inherited"
 pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text, into: boolean, copy_into: integer = -1, via: text = "", made: boolean = false) -> Ex {
@@ -1552,7 +1563,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, name);
         if el::def(e, e.context).def_type == el::DT_GENERIC {
           ctp_dep = el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]);
-          return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: cslot }], ctp_dep, "tvcapture"), ctp_dep);
+          return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: name }], ctp_dep, "tvcapture"), ctp_dep);
         }
         cr = closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
         // `@FR-N-Store`: a shared record's field is its handle, which says nothing of absence;
@@ -2189,7 +2200,7 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   if fb is TyVector {
     elem = match fb { TyVector { inner } => inner, _ => ir::TyVoid };
     row = el_ex_vector::append_row(e, elem);
-    vclears = el_ex_into::clear_vector_at(e, vars, el_ir::unspan(read), ft);
+    vclears = el_group::clear_vector_at(e, vars, el_ir::unspan(read), ft);
     // `null` into a `vector<T>?` field releases what it held and marks it absent, as the
     // concrete twin's write does (`OpSetInt4(r, pos, -1)`, `@FR-L-Null`).
     if ft is TyOptional && el_ir::unspan(val) is NdNull {

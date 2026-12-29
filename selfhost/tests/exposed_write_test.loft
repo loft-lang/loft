@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A value that `expose` hands to a host is not written until `release` (@FR-H-WriteLocked): an interpreted
+// program stops at such a write and says what to do, one for each way to write.  It halts the program, so a
+// test of the program itself cannot hold it.
+//
+// CHANNEL: the exit code of the program, what it says, and that nothing after the write ran.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// (The loop has to end too: nothing in it asks for anything outside the program.)
+fn test_a_write_into_an_exposed_value_halts_an_interpreted_program() {
+  d = "{temp_dir() ?? "."}/loft-exposed-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  for write in ["d.n = 5", "d.v += [3]", "d.v.insert(0, 9)", "d.v.clear()", "d.t += \"cd\"", "while d.n < 1000 {{ d.n += 1; }}", ""] {
+    _ = file("{d}/p.loft").write("struct D {{ n: integer, t: text, v: vector<integer> }}\nfn main() {{\n  d = D {{ n: 1, t: \"ab\", v: [1, 2] }};\n  expose(7, d);\n  println(\"RAN\");\n  {if write == "" { "release(7, d); d.n = 2" } else { write }};\n  println(\"{{d.n}} {{d.t}} {{d.v}}\");\n  {if write == "" { "" } else { "release(7, d);" }}\n}}\n");
+    c: process::Command = "{process::path(beside())} --no-warnings --interpret {process::path("{d}/p.loft")}";
+    r = c.run(timeout: 60000);
+    if write == "" {
+      assert(r.code == 0 && r.stdout == "RAN\n2 ab [1,2]\n", "written after its release: {r.code} {r.stdout}{r.stderr}");
+    } else {
+      assert(r.code > 0 && r.stdout == "RAN\n", "{write}: it ran, and stopped at the write: {r.code} {r.stdout}{r.stderr}");
+      assert(r.stderr.contains("exposed to the host — it is read-only until `release(tag, value)`"), "{write}: {r.stderr}");
+    }
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}

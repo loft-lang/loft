@@ -23,8 +23,10 @@ fn clean_ident(s: text) -> text {
   out
 }
 
-pub fn fill_name(d: const ir::Definition, a_nr: integer) -> text {
-  "__fill_{clean_ident(d.name)}__{clean_ident(d.attributes[a_nr]!.name)}"
+pub fn fill_name(b: ir::Bundle, d_nr: integer, a_nr: integer) -> text {
+  d = &b.data.definitions[d_nr]!;
+  owner = if d.def_type == el::DT_ENUM_VALUE { "{clean_ident(b.data.definitions[d.parent]!.name)}_" } else { "" };
+  "__fill_{owner}{clean_ident(d.name)}__{clean_ident(d.attributes[a_nr]!.name)}"
 }
 
 pub fn routine_name(d: const ir::Definition) -> text {
@@ -32,9 +34,26 @@ pub fn routine_name(d: const ir::Definition) -> text {
 }
 
 // @PLN196, `STORE_LOADS`: the loaders the drain follows, by name in every source (`swap_world` is the
-// `engine_host` library's).
-pub fn is_loader(nm: text) -> boolean {
+// `engine_host` library's).  A program may name a function of its own `store_parse_ahead`, and that
+// one loads nothing.
+pub fn is_loader(d: const ir::Definition) -> boolean {
+  if d.source != el::STD_SOURCE && d.native == "" {
+    return false;
+  }
+  nm = d.name;
   nm == "n_store_load" || nm == "n_store_load_url" || nm == "n_store_load_url_trusted" || nm == "n_swap_world"
+    || is_text_read(nm)
+}
+
+// `TEXT_READS`: `text as T` and `T.parse(…)`, which take the type read as their second argument.
+fn is_text_read(nm: text) -> boolean {
+  nm == "n_store_parse_ahead" || nm == "n_store_parse_ahead_json"
+}
+
+// `sandbox::loads_values`: does a call of this function make values of what a store file or a text
+// says?
+fn loads_values(d: const ir::Definition) -> boolean {
+  is_loader(d) || d.name == "OpCastVectorFromText" || d.name == "n_struct_from_jsonvalue"
 }
 
 // `is_drain`: one of the two functions put around a load, which name what every load may run.
@@ -77,8 +96,8 @@ fn collect_judged(b: ir::Bundle, nr: integer, out: &vector<integer>) {
 fn collect_calls(b: ir::Bundle, nr: integer, n: ir::Node, found: &vector<integer>) {
   match n {
     NdCall { def_nr, args } => {
-      if is_loader(b.data.definitions[def_nr]!.name) {
-        found += run_by_load(b, store_owner(b, nr, args[0] ?? ir::NdNull));
+      if loads_values(b.data.definitions[def_nr]!) {
+        found += made_for(b, held_by_call(b, nr, def_nr, args), !reads_text(b, def_nr));
       } else if compiler_wrote(b.data.definitions[def_nr]!) && !is_drain(b.data.definitions[def_nr]!) {
         found += [def_nr];
       }
@@ -88,14 +107,29 @@ fn collect_calls(b: ir::Bundle, nr: integer, n: ir::Node, found: &vector<integer
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    collect_calls(b, nr, c, found);
+  match n {
+    NdSpan { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdCall { args: kids } => for kid in kids { collect_calls(b, nr, kid, found); },
+    NdCallRef { args: kids } => for kid in kids { collect_calls(b, nr, kid, found); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_calls(b, nr, kid, found); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_calls(b, nr, kid, found); },
+    NdInsert { items: kids } => for kid in kids { collect_calls(b, nr, kid, found); },
+    NdTuple { items: kids } => for kid in kids { collect_calls(b, nr, kid, found); },
+    NdParallel { arms: kids } => for kid in kids { collect_calls(b, nr, kid, found); },
+    NdSet { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdReturn { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdDrop { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdYield { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdTuplePut { inner: sub } => { collect_calls(b, nr, sub, found); },
+    NdIf { cond: when, t: yes, f: no } => { collect_calls(b, nr, when, found); collect_calls(b, nr, yes, found); collect_calls(b, nr, no, found); },
+    NdIter { create: made, next: walked, init: start } => { collect_calls(b, nr, made, found); collect_calls(b, nr, walked, found); collect_calls(b, nr, start, found); },
+    _ => {}
   }
 }
 
 // Does a call of `d` run more than `d` names: a loader, or a function the compiler wrote?
 pub fn runs_more(d: ir::Definition) -> boolean {
-  is_loader(d.name) || (compiler_wrote(d) && !is_drain(d))
+  loads_values(d) || (compiler_wrote(d) && !is_drain(d))
 }
 
 // `store_owner`: the types the variable names whose store the value `n` lies in: `t` for
@@ -111,9 +145,74 @@ fn store_owner(b: ir::Bundle, nr: integer, n: ir::Node) -> vector<integer> {
   out
 }
 
-// `run_by_load`: the value may be a part of the record its store holds, so every type that holds
-// an owner counts with all it holds itself; without an owner, every type counts.
-fn run_by_load(b: ir::Bundle, owner: vector<integer>) -> vector<integer> {
+fn reads_text(b: ir::Bundle, loader: integer) -> boolean {
+  is_text_read(b.data.definitions[loader]!.name) || !is_loader(b.data.definitions[loader]!)
+}
+
+// `held_by_load`: the definitions of what this call of `loader` in the body of `nr` may make.
+fn held_by_call(b: ir::Bundle, nr: integer, loader: integer, args: vector<ir::Node>) -> vector<integer> {
+  if reads_text(b, loader) {
+    held_by_read(b, type_read(args[1] ?? ir::NdNull))
+  } else {
+    held_by_store(b, store_owner(b, nr, args[0] ?? ir::NdNull))
+  }
+}
+
+// `named_by_load` of every load in the body of `nr` (`@FR-D-Function`): each function a value it
+// makes may be given, by its name or as the default of the field.
+pub fn named_by_loads(b: ir::Bundle, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if len(b.data.definitions[nr]!.code) > 0 {
+    collect_named(b, nr, b.data.definitions[nr]!.code[0]!, out);
+  }
+  out
+}
+
+fn collect_named(b: ir::Bundle, nr: integer, n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => if loads_values(b.data.definitions[def_nr]!) {
+      for h in held_by_call(b, nr, def_nr, args) {
+        for a in b.data.definitions[h]!.attributes {
+          match el_ir::unspan(a.value[0] ?? ir::NdNull) {
+            NdFnRef { def_nr: f } => if f >= 0 { out += [f]; },
+            _ => {}
+          }
+        }
+        made = b.data.definitions[h]!.known_type;
+        match b.types[made]?.parts[0] ?? ir::PtBase {
+          PtStruct { fields } => for f in fields { functions_in(b, f.content, out); },
+          PtEnumValue { value: _, fields } => for f in fields { functions_in(b, f.content, out); },
+          _ => functions_in(b, made, out)
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    collect_named(b, nr, c, out);
+  }
+}
+
+// Every function a text can name in a value of the stored type `tp`, past the lists it is.
+fn functions_in(b: ir::Bundle, tp: integer, out: &vector<integer>) {
+  row = b.types[tp];
+  if row == null {
+    return;
+  }
+  if ir::is_function_slot(row) {
+    out += row.function_nrs;
+    return;
+  }
+  match row.parts[0] ?? ir::PtBase {
+    PtVector { content } => functions_in(b, content, out),
+    PtArray { content } => functions_in(b, content, out),
+    _ => {}
+  }
+}
+
+// The value may be a part of the record its store holds, so every type that holds an owner counts
+// with all it holds itself; without an owner, every type counts.
+fn held_by_store(b: ir::Bundle, owner: vector<integer>) -> vector<integer> {
   held: vector<integer> = [];
   for d in b.data.definitions {
     if held.contains(d#index) || !holds_values(d.def_type) {
@@ -129,12 +228,39 @@ fn run_by_load(b: ir::Bundle, owner: vector<integer>) -> vector<integer> {
       }
     }
   }
+  held
+}
+
+// A text makes records of the type read and what that holds.
+fn held_by_read(b: ir::Bundle, tp: integer) -> vector<integer> {
+  held: vector<integer> = [];
+  for d in b.data.definitions {
+    if d.known_type == tp {
+      defs_within(b, d#index, held);
+    }
+  }
+  held
+}
+
+fn type_read(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => type_read(inner),
+    NdInt { n: v } => v,
+    _ => -1
+  }
+}
+
+// `run_by_load` (`@FR-F-Default-Field`): the functions made for the computed defaults of `held`, and for its `upgrade`
+// `routines`; a text is no older store, so it runs none of those.
+fn made_for(b: ir::Bundle, held: vector<integer>, routines: boolean) -> vector<integer> {
   names: vector<text> = [];
   for h in held {
     for a in b.data.definitions[h]!.attributes {
-      names += ["n_{fill_name(b.data.definitions[h]!, a#index)}"];
+      names += ["n_{fill_name(b, h, a#index)}"];
     }
-    names += ["n_{routine_name(b.data.definitions[h]!)}"];
+    if routines {
+      names += ["n_{routine_name(b.data.definitions[h]!)}"];
+    }
   }
   [for d in b.data.definitions if (d.name.starts_with("n___fill_") || d.name.starts_with("n___upgrade_")) && names.contains(d.name) { d#index }]
 }

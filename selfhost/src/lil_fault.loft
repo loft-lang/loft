@@ -7,6 +7,7 @@
 use crt;
 use diagnostics;
 use diagnostics_text;
+use file_name;
 use ir;
 use opt_names;
 use state;
@@ -18,12 +19,15 @@ pub const SOURCE_ROOT = "LOFT_SOURCE_ROOT";
 const OVERFLOW_HELP = "help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it\n";
 
 // Where a fault is told: the line the program was at.  For one call too many, the line where the function
-// that made it starts, of `defs`.
+// that made it starts, of `defs`; for an assertion, the line it names, which is its caller's in a library.
 fn told_at(s: state::State, defs: const vector<ir::Definition>) -> state_ops::Place {
   at = s.place();
   if s.overflowed >= 0 && s.overflowed < len(defs) {
     at.path = defs[s.overflowed]!.position.file;
     at.line = defs[s.overflowed]!.position.line;
+  } else if s.asked_path != "" {
+    at.path = s.asked_path;
+    at.line = s.asked_line;
   }
   at
 }
@@ -52,4 +56,12 @@ pub fn logged(s: state::State, defs: const vector<ir::Definition>) {
 pub fn program_root(entry: text) -> text {
   root = diagnostics::nearest_project_root(entry);
   if root == "" { entry.dir() } else { root }
+}
+
+// A program that ends by a signal tells where it was.  The report is kept in a file as well, for it cannot
+// be had again: the one `LOFT_CRASH_FILE` names (none when that is empty), or `loft-crash-<pid>.txt` in the
+// `.loft` that is here or among the files of a moment.
+pub fn watch_crashes() {
+  own = "loft-crash-{crt::own_pid()}.txt";
+  crt::crash_arm(env_variable("LOFT_CRASH_FILE") ?? if exists(".loft") { ".loft/{own}" } else { "{file_name::scratch_dir()}/{own}" });
 }

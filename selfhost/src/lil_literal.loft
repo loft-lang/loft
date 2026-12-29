@@ -11,6 +11,7 @@ use show;
 use ptypes;
 use binds;
 use bgen;
+use types;
 
 // How much of a value is written, and for whom.  `depth` levels of records and lists, `elements`
 // of each list (-1: all).  `source`: a text's braces are doubled, so that the literal is the same
@@ -130,7 +131,7 @@ fn write_fields(b: ir::Bundle, fields: const vector<ir::DbField>, at: crt::Pos, 
   o += "{{";
   first = true;
   for x in fields {
-    if !show::shown_field(fields, x#index) {
+    if !types::shown_field(fields, x#index) {
       continue;
     }
     if !first {
@@ -154,7 +155,9 @@ fn write_enum(b: ir::Bundle, tp: integer, values: const vector<ir::EnumPair>, at
   x = values[v - 1]!;
   absent_wrap = b.types[tp]!.name.starts_with("__nullable<");
   if !absent_wrap {
-    o += if f.json { "{{{json_string(x.name).to_json()}:" } else { "{named(b, tp)}.{x.name}" };
+    // `::` where the fields are written: the only spelling that takes them.
+    of = if x.nr == 65535 { "." } else { "::" };
+    o += if f.json { "{{{json_string(x.name).to_json()}:" } else { "{named(b, tp)}{of}{x.name}" };
   }
   if x.nr == 65535 {
     if f.json && !absent_wrap { o += "{{}}}}"; }

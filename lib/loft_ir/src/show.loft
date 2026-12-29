@@ -385,6 +385,11 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
     return;
   }
   t = ts[tp]!;
+  if ir::is_function_slot(t) {
+    named = ptypes::function_name(t, stored_function(at));
+    o += if named == null { "null" } else { "\"{named!}\"" };
+    return;
+  }
   if (fmt & 2) == 0 && c.ov_tps.contains(tp) {
     absent_enum = match t.parts[0]! {
       PtEnum { values: _ } => {
@@ -479,22 +484,18 @@ fn reference_marker(c: Ctx, at: crt::Pos, target: integer, o: &text) -> boolean 
   true
 }
 
+fn stored_function(at: crt::Pos) -> integer {
+  crt::get_w(8, at.s, at.r, at.p, 0, 0) ?? 0
+}
+
 // `write_struct` over `fields` (`loft_showf{tp}`): the fields the C writer keeps — not the enum tag,
 // not a hidden `#` field, not a link — framed as `loft_show_open`, `_sep`, `_name` and `_close`
 // frame them.  `complex` is the rendered type's.
-// Is field `i` one a record's text shows: not the enum tag, not a `#` field, of a linked group
-// only the first member.  Every other field is shown, a null one as `null`
-// (`@FR-F-Render-Fields`, `@C143`).
-pub fn shown_field(fields: const vector<ir::DbField>, i: integer) -> boolean {
-  f = fields[i]!;
-  f.name != "enum" && !f.name.starts_with("#") && types::group_written(fields, i)
-}
-
 fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: crt::Pos, fmt: integer, ind: integer, complex: boolean, out: vector<Job>) {
   // The shown fields are read where they lie: a list of them would copy each record.
   any = false;
   for f in fields {
-    if shown_field(fields, f#index) {
+    if types::shown_field(fields, f#index) {
       any = true;
     }
   }
@@ -504,8 +505,15 @@ fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: 
   tx(out, if lines && json && any { "{{{nl_text(ind + 1)}" } else if pretty { "{{ " } else { "{{" });
   first = true;
   for f in fields {
-    if !shown_field(fields, f#index) {
+    if !types::shown_field(fields, f#index) {
       continue;
+    }
+    // A field holding a function without a name is left out (`@FR-D-Function`).
+    if ir::is_function_slot(ts[f.content]!) {
+      nr = stored_function(crt::moved(at, f.position));
+      if nr != 0 && ptypes::function_name(ts[f.content]!, nr) == null {
+        continue;
+      }
     }
     lead = "";
     if !first {

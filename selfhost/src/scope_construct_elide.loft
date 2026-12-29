@@ -664,28 +664,49 @@ fn touches_region(ops: vector<ir::Node>, from: integer, to: integer, except: vec
 // Every block, then its children.
 pub fn construct_replace_rewrite(code: ir::Node, co: ConstructOps, f: ir::Function, skip: vector<integer>) -> Rewritten {
   r = Rewritten { code: code, why: "" };
-  r.code = replace_walk(code, co, f, skip, r);
+  replace_walk(r.code, co, f, skip, r);
   r
 }
 
-fn replace_walk(n: ir::Node, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) -> ir::Node {
-  m = n;
+fn replace_walk(n: ir::Node, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) {
   match n {
-    NdBlock { block } => {
-      bl = block[0]!;
-      m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, replace_block(bl.operators, co, f, skip, r))] };
-    },
+    NdBlock { block } => replace_block(block[0]!, co, f, skip, r),
     _ => {}
   }
-  kids = scope_fn::children(m);
-  if len(kids) == 0 {
-    return m;
+  match n {
+    NdSpan { inner: sub } => { replace_walk(sub, co, f, skip, r); },
+    NdCall { args: kids } => for kid in kids { replace_walk(kid, co, f, skip, r); },
+    NdCallRef { args: kids } => for kid in kids { replace_walk(kid, co, f, skip, r); },
+    NdInsert { items: kids } => for kid in kids { replace_walk(kid, co, f, skip, r); },
+    NdTuple { items: kids } => for kid in kids { replace_walk(kid, co, f, skip, r); },
+    NdParallel { arms: kids } => for kid in kids { replace_walk(kid, co, f, skip, r); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { replace_walk(kid, co, f, skip, r); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { replace_walk(kid, co, f, skip, r); },
+    NdSet { inner: sub } => { replace_walk(sub, co, f, skip, r); },
+    NdReturn { inner: sub } => { replace_walk(sub, co, f, skip, r); },
+    NdDrop { inner: sub } => { replace_walk(sub, co, f, skip, r); },
+    NdYield { inner: sub } => { replace_walk(sub, co, f, skip, r); },
+    NdTuplePut { inner: sub } => { replace_walk(sub, co, f, skip, r); },
+    NdIf { cond: when, t: yes, f: no } => { replace_walk(when, co, f, skip, r); replace_walk(yes, co, f, skip, r); replace_walk(no, co, f, skip, r); },
+    NdIter { create: made, next: walked, init: start } => { replace_walk(made, co, f, skip, r); replace_walk(walked, co, f, skip, r); replace_walk(start, co, f, skip, r); },
+    _ => {}
   }
-  ir_pass_tree::with_children(m, [for c in kids { replace_walk(c, co, f, skip, r) }])
 }
 
-fn replace_block(start: vector<ir::Node>, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) -> vector<ir::Node> {
-  ops = start;
+fn any_append(ops: vector<ir::Node>, co: ConstructOps) -> boolean {
+  for c2 in 2..len(ops) {
+    if append_field_temp(ops[c2]!, co) != null {
+      return true;
+    }
+  }
+  false
+}
+
+fn replace_block(bl: ir::Block, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) {
+  if !any_append(bl.operators, co) {
+    return;
+  }
+  ops = bl.operators;
   failed: vector<integer> = [];
   #ends "each round either adds hit to failed, which later rounds skip, or shortens ops by the append and its chain; it breaks when no candidate is left"
   while true {
@@ -724,7 +745,7 @@ fn replace_block(start: vector<ir::Node>, co: ConstructOps, f: ir::Function, ski
       ops = t!;
     }
   }
-  ops
+  bl.operators = ops;
 }
 
 struct FieldTemp {

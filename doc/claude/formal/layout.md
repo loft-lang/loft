@@ -548,6 +548,9 @@ build is refused by this rule or converted by the upgrade map
                       way out is to load the store whole and save it again.  Entries that need
                       none load.
                       Why: an old store stays readable without a routine (@C216).
+                      A function value follows it: the store names each function (types.md
+                      `(D-Function)`), a name this program has gives that function, and any other
+                      gives the default.
   (L-Upgrade-Source)  a project baseline records, per computed field (a default that reads
                       the record), the stored fields it reads — through nested structs too —
                       and the release that first recorded that line, carried across later

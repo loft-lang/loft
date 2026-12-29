@@ -120,8 +120,23 @@ fn drop_targets(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    drop_targets(b, c, out);
+  match n {
+    NdSpan { inner: sub } => { drop_targets(b, sub, out); },
+    NdCall { args: kids } => for kid in kids { drop_targets(b, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { drop_targets(b, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { drop_targets(b, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { drop_targets(b, kid, out); },
+    NdInsert { items: kids } => for kid in kids { drop_targets(b, kid, out); },
+    NdTuple { items: kids } => for kid in kids { drop_targets(b, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { drop_targets(b, kid, out); },
+    NdSet { inner: sub } => { drop_targets(b, sub, out); },
+    NdReturn { inner: sub } => { drop_targets(b, sub, out); },
+    NdDrop { inner: sub } => { drop_targets(b, sub, out); },
+    NdYield { inner: sub } => { drop_targets(b, sub, out); },
+    NdTuplePut { inner: sub } => { drop_targets(b, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { drop_targets(b, when, out); drop_targets(b, yes, out); drop_targets(b, no, out); },
+    NdIter { create: made, next: walked, init: start } => { drop_targets(b, made, out); drop_targets(b, walked, out); drop_targets(b, start, out); },
+    _ => {}
   }
 }
 
@@ -172,11 +187,29 @@ fn bare_args(args: vector<ir::Node>, out: &vector<integer>) {
 }
 
 fn subtree_writes(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdSpan { inner } => { subtree_writes(b, inner, out); return; },
+    _ => {}
+  }
   written_roots(b, n, out);
-  u = el_ir::unspan(n);
-  match u { NdSet { var } => { out += [var]; }, _ => {} }
-  for c in el_ir::children(u) {
-    subtree_writes(b, c, out);
+  match n { NdSet { var } => { out += [var]; }, _ => {} }
+  match n {
+    NdSpan { inner: sub } => { subtree_writes(b, sub, out); },
+    NdCall { args: kids } => for kid in kids { subtree_writes(b, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { subtree_writes(b, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { subtree_writes(b, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { subtree_writes(b, kid, out); },
+    NdInsert { items: kids } => for kid in kids { subtree_writes(b, kid, out); },
+    NdTuple { items: kids } => for kid in kids { subtree_writes(b, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { subtree_writes(b, kid, out); },
+    NdSet { inner: sub } => { subtree_writes(b, sub, out); },
+    NdReturn { inner: sub } => { subtree_writes(b, sub, out); },
+    NdDrop { inner: sub } => { subtree_writes(b, sub, out); },
+    NdYield { inner: sub } => { subtree_writes(b, sub, out); },
+    NdTuplePut { inner: sub } => { subtree_writes(b, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { subtree_writes(b, when, out); subtree_writes(b, yes, out); subtree_writes(b, no, out); },
+    NdIter { create: made, next: walked, init: start } => { subtree_writes(b, made, out); subtree_writes(b, walked, out); subtree_writes(b, start, out); },
+    _ => {}
   }
 }
 
@@ -193,8 +226,23 @@ fn retire_written(b: ir::Bundle, w: Walk, n: ir::Node) {
 
 fn assigned_in(n: ir::Node, out: &vector<integer>) {
   match n { NdSet { var } => { out += [var]; }, _ => {} }
-  for c in el_ir::children(n) {
-    assigned_in(c, out);
+  match n {
+    NdSpan { inner: sub } => { assigned_in(sub, out); },
+    NdCall { args: kids } => for kid in kids { assigned_in(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { assigned_in(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { assigned_in(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { assigned_in(kid, out); },
+    NdInsert { items: kids } => for kid in kids { assigned_in(kid, out); },
+    NdTuple { items: kids } => for kid in kids { assigned_in(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { assigned_in(kid, out); },
+    NdSet { inner: sub } => { assigned_in(sub, out); },
+    NdReturn { inner: sub } => { assigned_in(sub, out); },
+    NdDrop { inner: sub } => { assigned_in(sub, out); },
+    NdYield { inner: sub } => { assigned_in(sub, out); },
+    NdTuplePut { inner: sub } => { assigned_in(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { assigned_in(when, out); assigned_in(yes, out); assigned_in(no, out); },
+    NdIter { create: made, next: walked, init: start } => { assigned_in(made, out); assigned_in(walked, out); assigned_in(start, out); },
+    _ => {}
   }
 }
 
@@ -394,8 +442,23 @@ fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
     },
     _ => {
       retire_call_writes(b, w, u);
-      for c in el_ir::children(u) {
-        scan(b, w, c, st);
+      match u {
+        NdSpan { inner: sub } => { scan(b, w, sub, st); },
+        NdCall { args: kids } => for kid in kids { scan(b, w, kid, st); },
+        NdCallRef { args: kids } => for kid in kids { scan(b, w, kid, st); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { scan(b, w, kid, st); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { scan(b, w, kid, st); },
+        NdInsert { items: kids } => for kid in kids { scan(b, w, kid, st); },
+        NdTuple { items: kids } => for kid in kids { scan(b, w, kid, st); },
+        NdParallel { arms: kids } => for kid in kids { scan(b, w, kid, st); },
+        NdSet { inner: sub } => { scan(b, w, sub, st); },
+        NdReturn { inner: sub } => { scan(b, w, sub, st); },
+        NdDrop { inner: sub } => { scan(b, w, sub, st); },
+        NdYield { inner: sub } => { scan(b, w, sub, st); },
+        NdTuplePut { inner: sub } => { scan(b, w, sub, st); },
+        NdIf { cond: when, t: yes, f: no } => { scan(b, w, when, st); scan(b, w, yes, st); scan(b, w, no, st); },
+        NdIter { create: made, next: walked, init: start } => { scan(b, w, made, st); scan(b, w, walked, st); scan(b, w, start, st); },
+        _ => {}
       }
     }
   }
@@ -405,8 +468,23 @@ fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
 fn scan_isolated(b: ir::Bundle, w: Walk, u: ir::Node, st: Pending) {
   kill_assigned(u, st);
   retire_written(b, w, u);
-  for c in el_ir::children(u) {
-    scan(b, w, c, Pending { l: [] });
+  match u {
+    NdSpan { inner: sub } => { scan(b, w, sub, Pending { l: [] }); },
+    NdCall { args: kids } => for kid in kids { scan(b, w, kid, Pending { l: [] }); },
+    NdCallRef { args: kids } => for kid in kids { scan(b, w, kid, Pending { l: [] }); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { scan(b, w, kid, Pending { l: [] }); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { scan(b, w, kid, Pending { l: [] }); },
+    NdInsert { items: kids } => for kid in kids { scan(b, w, kid, Pending { l: [] }); },
+    NdTuple { items: kids } => for kid in kids { scan(b, w, kid, Pending { l: [] }); },
+    NdParallel { arms: kids } => for kid in kids { scan(b, w, kid, Pending { l: [] }); },
+    NdSet { inner: sub } => { scan(b, w, sub, Pending { l: [] }); },
+    NdReturn { inner: sub } => { scan(b, w, sub, Pending { l: [] }); },
+    NdDrop { inner: sub } => { scan(b, w, sub, Pending { l: [] }); },
+    NdYield { inner: sub } => { scan(b, w, sub, Pending { l: [] }); },
+    NdTuplePut { inner: sub } => { scan(b, w, sub, Pending { l: [] }); },
+    NdIf { cond: when, t: yes, f: no } => { scan(b, w, when, Pending { l: [] }); scan(b, w, yes, Pending { l: [] }); scan(b, w, no, Pending { l: [] }); },
+    NdIter { create: made, next: walked, init: start } => { scan(b, w, made, Pending { l: [] }); scan(b, w, walked, Pending { l: [] }); scan(b, w, start, Pending { l: [] }); },
+    _ => {}
   }
 }
 

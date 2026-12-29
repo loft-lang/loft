@@ -17,6 +17,7 @@ use scope_fn;
 use fold;
 use el_vars;
 use el_types;
+use el_ex_assign_link;
 use el_schema;
 use el_convert;
 use frame;
@@ -525,7 +526,8 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
         // `@FR-L-Null-Tag` — the tag is how a list STORES the `S?` its author wrote, so a variable
         // that names the list's element is `S?`; inside a template the element is a holder.
         TyVector { inner: ai } => bind_type_vars(e, pi, if (pi is TyReference) && el_types::type_var(e, pi) >= 0 { el_types::element_value_type(e, ai) } else { ai }, b, false),
-        _ => { b.ok = false; }
+        // (An untyped `[]` names no element: another argument says what the variable is.)
+        _ => { b.ok = b.ok && (a is TyNull || el_types::is_unknown(a)); }
       }
     },
     // `@FR-G-Mono` — a cursor parameter binds through what it steps and what it walks
@@ -626,6 +628,17 @@ pub fn template_binding(e: el::El, d: integer, types: vector<ir::TypeT>) -> Bind
   for a in el::def(e, d).attributes {
     if a#index < len(types) {
       bind_type_vars(e, a.typedef[0], types[a#index] ?? ir::TyUnknown { n: 0 }, b);
+    }
+  }
+  // `@FR-C-Var`: a list or a generic struct the signature makes of `T` holds values of the enum; a `T` on
+  // its own is what the call hands it.
+  for v in b.vars {
+    held = el_types::holds_type_var(e, el::def(e, d).returned[0] ?? ir::TyVoid, v);
+    for a in el::def(e, d).attributes {
+      held = held || el_types::holds_type_var(e, a.typedef[0] ?? ir::TyVoid, v);
+    }
+    if held {
+      b.types[v#index] = el_types::whole_element(e, b.types[v#index] ?? ir::TyVoid);
     }
   }
   if !b.ok || len(b.vars) == 0 { null } else { b }
@@ -779,13 +792,9 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         }
         return "";
       }
-      if bl.name == "materialized_amp_field" && len(bl.operators) == 4 {
-        if bl.operators[2]! is NdCall { args } {
-          if len(args) > 0 {
-            return instance_carried(e, args[0]!, h, row, tv, flags: flags);
-          }
-        }
-        return "";
+      if bl.name == "materialized_amp_field" {
+        copied = el_ex_assign_link::peel_materialized(e, bl);
+        return if len(copied) == 2 { instance_carried(e, copied[1]!, h, row, tv, flags: flags) } else { "" };
       }
       if bl.name == "yield_copy" || bl.name == "tuple_member_copy" {
         ysrc = el_ex_tuple::tuple_member_copy_source(e, n);

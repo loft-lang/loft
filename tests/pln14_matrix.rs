@@ -551,6 +551,23 @@ fn env_shadow_agrees_with_a_fresh_evaluation() {
     );
 }
 
+/// `@FR-C-Var` — a value a function answers as its enum is kept, and its text is loft again: a
+/// variant with fields is `Shape::Circle {…}`.  Written `Shape.Circle {…}`, which loft refuses, the
+/// binding was kept as its call and ran `mk` again at every use.
+#[test]
+fn a_value_answered_as_its_enum_is_kept_and_reads_back() {
+    let mut s = session_with_defs();
+    assert!(matches!(
+        s.eval("fn mk(r: float) -> Shape { Circle { radius: r } }"),
+        Eval::Ran
+    ));
+    assert!(matches!(s.eval("v = mk(1.5)"), Eval::Ran));
+    let kept = s.env_value("v").expect("the session store holds v");
+    assert_eq!(kept, "Shape::Circle {radius:1.5}");
+    assert!(matches!(s.eval(&format!("w: Shape = {kept}")), Eval::Ran));
+    assert_eq!(s.value_of("w"), Some(kept));
+}
+
 /// The store outlives each eval's throwaway `State`: several bindings coexist and
 /// stay readable after later evals have come and gone.
 #[test]

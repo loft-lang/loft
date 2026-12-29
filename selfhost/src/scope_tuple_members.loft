@@ -263,6 +263,103 @@ fn handed_member(e: ir::TypeT) -> boolean {
   }
 }
 
+// port: literal_members — the tuple literal `rhs` is, or ends in as a block: `r = { x = 1; (L { n: x },
+// 5) }` hands its record over as `r = (L { n: 1 }, 5)` does (`@FR-H-FreeTwice`).
+// `LOFT_NO_BLOCK_TUPLE_MINT=1` reads the bare literal alone.
+fn literal_members(rhs: ir::Node) -> ir::Node {
+  match scope_fn::unspan(rhs) {
+    NdBlock { block } => {
+      k = len(block[0]!.operators);
+      if k == 0 || env_variable("LOFT_NO_BLOCK_TUPLE_MINT") != null { ir::NdNull } else { literal_members(block[0]!.operators[k - 1]!) }
+    },
+    _ => scope_fn::unspan(rhs)
+  }
+}
+
+// A record that names what it borrows from.
+fn record_with_deps(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyReference { dep } => len(dep) > 0,
+    TyEnum { is_ref, dep } => is_ref && len(dep) > 0,
+    _ => false
+  }
+}
+
+fn count_member_mints(b: ir::Bundle, n: ir::Node, f: ir::Function, binds: vector<scope_scan::TMap>) {
+  match n {
+    NdSet { var: t, inner } => if !f.variables[t]!.argument {
+      elems = match scope_fn::base(scope_fn::tp(f, t)) { TyTuple { elems: te } => te, _ => [] };
+      if len([for m in elems if record_with_deps(m) { 1 }]) > 0 {
+        at = scope_scan::tmap_at(binds, t);
+        if at < 0 {
+          binds += [scope_scan::TMap { t: t, keys: [-1], vals: [0] }];
+          at = len(binds) - 1;
+        }
+        binds[at].vals[0] += 1;
+        mints = tuple_call_mints(b, inner, f);
+        if mints != null {
+          for idx in mints!.keys {
+            if mints!.vals[idx#index]! == -1 {
+              continue;
+            }
+            seen = -1;
+            for k in binds[at]!.keys {
+              if k == idx {
+                seen = k#index;
+              }
+            }
+            if seen < 0 {
+              binds[at].keys += [idx];
+              binds[at].vals += [1];
+            } else {
+              binds[at].vals[seen] += 1;
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for kid in scope_fn::children(n) {
+    count_member_mints(b, kid, f, binds);
+  }
+}
+
+// port: settle_rebound_tuples — `@FR-O-Owner`: a tuple bound more than once whose record member EVERY
+// bind mints owns that member on every path, whatever its type says: that type names the backing of
+// the bind parsed last, which each bind hands over.  Read as a borrow of it, `kept = (L { … }, 0);
+// for … { if c { kept = m; } }` released the record at no exit (loft#3343).
+// `LOFT_NO_REBOUND_TUPLE_OWNS=1` keeps the type.
+pub fn settle_rebound_tuples(b: ir::Bundle, code: ir::Node, f: ir::Function) {
+  if env_variable("LOFT_NO_REBOUND_TUPLE_OWNS") != null || len([for v in f.variables if v#index < scope_fn::count(f) && !v.argument && (scope_fn::base(scope_fn::tp(f, v#index)) is TyTuple) { 1 }]) == 0 {
+    return;
+  }
+  binds: vector<scope_scan::TMap> = [];
+  count_member_mints(b, code, f, binds);
+  for m in binds {
+    total = m.vals[0]!;
+    if total < 2 {
+      continue;
+    }
+    whole = scope_fn::tp(f, m.t);
+    match scope_fn::base(whole) {
+      TyTuple { elems } => {
+        out: vector<ir::TypeT> = [];
+        settled = false;
+        for em in elems {
+          owned = record_with_deps(em) && len([for k in m.keys if k == em#index && m.vals[k#index]! == total { 1 }]) > 0;
+          settled = settled || owned;
+          out += [if owned { scope_fn::without_deps(em) } else { em }];
+        }
+        if settled {
+          f.variables[m.t].type_def = [if whole is TyOptional { ir::TyOptional { inner: ir::TyTuple { elems: out } } } else { ir::TyTuple { elems: out } }];
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
 // The members of a tuple-literal RHS minted by
 // their own initializing call: member → claimant (-1 for a sole owner).  Null for any other RHS.
 // A tuple an advance produces is the consumer's whole, every member a sole owner (`@FR-G-Own`).
@@ -285,7 +382,8 @@ pub fn tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> scope_
     },
     _ => {}
   }
-  members: vector<ir::Node> = match u {
+  lit = literal_members(rhs);
+  members: vector<ir::Node> = match lit {
     NdTuple { items } => items,
     _ => return null
   };
