@@ -330,20 +330,3 @@ pub fn note_captured_own(e: el::El, vars: el_vars::Vars, d: integer, caps: vecto
 pub fn capture_own(vars: el_vars::Vars, c: el::Capture) -> text {
   if c.own != "" && el_vars::program_var(vars, c.name) < 0 { c.own } else { own_here(vars, c.name) }
 }
-
-// `Parser::own_slot`: the slot name of lambda `lambda`'s capture spelled `name`.  An instance of a
-// template's lambda captures what the template's does.
-pub fn own_slot(e: el::El, lambda: integer, name: text) -> text {
-  at = lambda;
-  // (A definition is made after the one it is an instance of.)
-  #decreases at + 1
-  while at >= 0 && at < len(e.b.data.definitions) {
-    for co in e.captured_own {
-      if co.lambda == at && co.name == name {
-        return co.own;
-      }
-    }
-    at = el::def(e, at).instance_of;
-  }
-  name
-}

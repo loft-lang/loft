@@ -12,6 +12,7 @@ use per_file;
 use syntax::*;
 use lex;
 use el;
+use el_captured_slot;
 use el_ir;
 use fold;
 use el_vars;
@@ -1544,7 +1545,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     rc = if made { el_link_records::record_capture(e, name) } else { null };
     if rc != null {
       el_vars::in_use(vars, e.closure_var, true);
-      return ex(el_link_records::slot_read(e, rc!), el_link_records::record_type(e, rc!));
+      return ex(el_link_records::slot_read(e, rc!), el_captured_slot::link_record(e, rc!));
     }
     for c in e.captures {
       if c.name == name {
@@ -1565,7 +1566,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           return ex(ir::NdNull, c.tp);
         }
         el_vars::in_use(vars, e.closure_var, true);
-        cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, name);
+        cslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, name);
         if el::def(e, e.context).def_type == el::DT_GENERIC {
           ctp_dep = el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]);
           return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: name }], ctp_dep, "tvcapture"), ctp_dep);

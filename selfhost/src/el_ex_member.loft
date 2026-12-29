@@ -10,6 +10,7 @@ use ir;
 use syntax::*;
 use lex;
 use el;
+use el_captured_slot;
 use el_ir;
 use scope_fn;
 use fold;
@@ -52,7 +53,6 @@ use el_ex_object;
 use el_ex_generic;
 use el_ex_store;
 use el_head_cells;
-use el_ex_closure;
 use el_ex_null;
 use el_def_package;
 use el_auto_use;
@@ -1215,7 +1215,7 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
 // in a "captured_fn_ref_call" block.
 pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>) -> Ex {
   cname = el_vars::name_of(vars, v);
-  cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, cname);
+  cslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, cname);
   ca = -1;
   if !e.first_pass && e.closure_var >= 0 && e.closure_rec >= 0 && len([for c in e.captures if c.name == cname && el_types::base(c.tp) is TyFunction { 1 }]) > 0 {
     ca = attr_nr(el::def(e, e.closure_rec), cslot);
