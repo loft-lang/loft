@@ -1345,6 +1345,10 @@ pub struct Parser {
     /// answer did not widen the local.  `widen_late_call_joins` widens it between the passes,
     /// so pass 2 reads every use against the join, whatever order the two functions are in.
     late_call_joins: Vec<(u32, u16, String, u32)>,
+    /// What the next written type is for ([`TypePlace`]), taken where that type is read.
+    pub(crate) type_place: TypePlace,
+    /// The variants written as a type where only their enum is one, judged between the passes.
+    variant_mentions: Vec<variant_types::VariantMention>,
     /// C18 step 3 (@PLN236, `@FR-B-OutOfLine`) — pass 1's linked locals, `(function, local)`: a
     /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
     /// each one of a type on a size cycle its head-node record before pass 1's layout.
@@ -2683,6 +2687,7 @@ mod suggest;
 mod text_return;
 mod tuple_return;
 mod type_intrinsics;
+mod variant_types;
 mod vector_return;
 pub(super) mod vectors;
 mod visibility;
@@ -2693,6 +2698,7 @@ mod walk_order;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 pub(crate) mod walk_replace_args;
+use variant_types::TypePlace;
 mod width32;
 pub(crate) mod work_buffer;
 
@@ -2971,6 +2977,8 @@ impl Parser {
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
+            type_place: TypePlace::Whole,
+            variant_mentions: Vec::new(),
             head_marks: Vec::new(),
             head_handed: Vec::new(),
             head_cell_last: None,

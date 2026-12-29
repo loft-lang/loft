@@ -740,7 +740,7 @@ fn appended_literal(e: el::El, n: integer) -> boolean {
   false
 }
 
-fn widen_tuple_variant_members(e: el::El, t: ir::TypeT) -> ir::TypeT {
+pub fn widen_tuple_variant_members(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyOptional { inner } => {
       wi = widen_tuple_variant_members(e, inner);
@@ -1433,6 +1433,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         in_t = el_ex_match::join_fn_arm(in_t, x);
       }
       conv += [x];
+      continue;
+    }
+    // `@FR-N-Store`: a `null` beside records is the absent record, and a non-null element is asked.
+    if x.tp is TyNull && !(in_t is TyOptional) && (in_t is TyReference || el_convert::struct_enum(in_t)) {
+      _ = el_convert::n_store_violation(e, x.tp, in_t, "element {raw_x#index} of this vector literal", e.at);
+      conv += [ex(if e.first_pass { x.code } else { el::cl(e, "OpNullRefSentinel", []) }, in_t)];
       continue;
     }
     if el_convert::plain_scalar(in_t) || el_types::base(in_t) is TyText {

@@ -33,6 +33,17 @@ digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` sti
 `as_long()` answers null when no `integer` holds the number, where it answered the largest one.
 `{v}`, which shows the variant and its fields, shows one field more, `digits` (loft#3359).
 
+**A variable, a list, a field and an answer are of the enum, never of one variant.**  `x: Dot = …`,
+`vector<Dot>`, `-> Dot`, `d: Dot` in a struct, a constant and a tuple's member are refused for a variant `Dot`
+of `Shape`: write `Shape`.  A parameter still takes one variant, and after `x = Dot { … }` both `x.r` and
+`only(x)` work without a check, as before.  `hash<Dot[id]>`, `sorted` and `index` are refused too; put the key
+beside the value, `struct Row { id: integer, value: Shape }` with `hash<Row[id]>`.  A value of a plain enum
+used as a type (`c: Red`) was accepted in a field or a variable and is refused there as well.
+A list that a loop, `map` or a generic function builds is now a `vector<Shape>`, as one written out already
+was, so it joins and takes any shape.  Reading a field of one variant in a walk over it gives the warning a
+written-out list gives.  In such a loop a body that answered `null` for one step stored a `Dot` with empty
+fields, silently; the list holds the `null` now (loft#3383).
+
 **A built page carries only the files the program names.**  A page (`--html`), an Android app and an ESP
 app took `loft.toml` along with every program, and the program's source when it logged a line or held an
 `assert`; a file that `loft.toml` names could follow.  They now go in only when the program names them itself,

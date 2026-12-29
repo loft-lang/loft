@@ -909,6 +909,11 @@ impl Parser {
     /// differently — pass 1 accepted `Sq` AS a `Circle` (`@FR-T-Syn`, D-types-24).  A `τ?` is
     /// NOT peeled here: whether the slot may be absent is the caller's to carry.
     pub(super) fn variant_parent_enum(&self, tp: &Type) -> Option<Type> {
+        Self::enum_of_variant(&self.data, tp)
+    }
+
+    /// [`Self::variant_parent_enum`] of `data`'s definitions.
+    pub(super) fn enum_of_variant(data: &crate::data::Data, tp: &Type) -> Option<Type> {
         let mut tp = tp;
         while let Type::Rewritten(inner) = tp {
             tp = inner;
@@ -918,8 +923,8 @@ impl Parser {
         let Type::Reference(d, deps) = tp.base() else {
             return None;
         };
-        let def = self.data.def(*d);
-        if !matches!(self.data.def_type(*d), DefType::EnumValue) || def.parent == u32::MAX {
+        let def = data.def(*d);
+        if !matches!(data.def_type(*d), DefType::EnumValue) || def.parent == u32::MAX {
             return None;
         }
         Some(Type::Enum(def.parent, true, deps.clone()))

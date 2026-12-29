@@ -879,7 +879,8 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
       }
       return -1;
     }
-    args += [el_types::without_deps(bound!)];
+    // (`@FR-C-Var`: a field of type `T` is of the enum, as a field written out is.)
+    args += [el_types::whole_element(e, el_types::without_deps(bound!))];
   }
   if e.lit_why != "" {
     return -1;
