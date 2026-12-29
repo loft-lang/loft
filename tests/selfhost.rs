@@ -173,6 +173,7 @@ selfhost_files! {
     the_selfhost_said_issues_more_tests_pass => "said_issues_more_test.loft",
     the_selfhost_said_json_tests_pass => "said_json_test.loft",
     the_selfhost_said_parse_tests_pass => "said_parse_test.loft",
+    the_selfhost_every_source_tests_pass => "every_source_test.loft",
     the_selfhost_scratch_tests_pass => "scratch_test.loft",
 }
 
