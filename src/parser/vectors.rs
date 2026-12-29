@@ -3391,9 +3391,11 @@ that variable, field or element by its own name"
                             // slot's `DbRef`, so its text is read as the field's is.
                             self.store_text_link_place(v_nr)
                         } else {
-                            let held = self.captured_link_fill(&cap_name).unwrap_or(v_nr);
-                            self.vars.set_captured(held);
-                            Value::Var(held)
+                            let held = self.captured_link_fill(&cap_name);
+                            if let Some(h) = held {
+                                self.vars.set_captured(h);
+                            }
+                            Value::Var(held.unwrap_or(v_nr))
                         }
                     })
                 });
