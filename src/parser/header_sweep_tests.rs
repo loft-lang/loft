@@ -367,6 +367,56 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
     );
 }
 
+/// `@FR-F-Default` — a default that becomes a function is read twice, the second time from the
+/// tokens of the first.  What the scanner said of its text is said once all the same.
+#[test]
+fn what_the_scanner_says_of_a_default_is_said_once() {
+    let bundle = stdlib_bundle();
+    let path = std::env::temp_dir().join(format!("loft_scan_said_{}.loft", std::process::id()));
+    let hole = "Escape '\\n' is not allowed inside a {...} format expression";
+    let brace = "a literal `}` in a format string";
+    let mut wrong = Vec::new();
+    for (item, says) in [
+        (r#"fn g(a: text = "x{\n}") -> integer { 1 }"#, hole),
+        (r#"fn g(a: vector<text> = ["{\n}"]) -> integer { 1 }"#, hole),
+        (r#"fn g(a: text = "a" + "b}") -> integer { 1 }"#, brace),
+        (
+            r#"struct S { a: vector<text> = ["{\n}"], b: integer }"#,
+            hole,
+        ),
+        (r#"struct S { b: integer, a: text = "{$.b}{\n}" }"#, hole),
+        (
+            r#"struct S { a: vector<text> = ["b}"], b: integer }"#,
+            brace,
+        ),
+    ] {
+        for program in [
+            format!("fn main() {{ }}\n{item}"),
+            format!("{item}\nfn main() {{ }}\n"),
+        ] {
+            crate::file_access::write(&path, &program).expect("write the program");
+            let p = parsed_on(path.to_str().expect("a path"), &[], bundle.as_deref());
+            let lines = p.lexer.diagnostics().lines();
+            let said: Vec<&String> = lines.iter().filter(|l| l.contains(says)).collect();
+            // (A line holds its place: two loose braces are two lines.)
+            let places: std::collections::BTreeSet<&String> = said.iter().copied().collect();
+            if said.is_empty() || places.len() != said.len() {
+                wrong.push(format!("{program}\n  {lines:?}"));
+            }
+        }
+    }
+    let _ = crate::file_access::remove_file(&path);
+    if let Some(bundle) = bundle {
+        let _ = crate::file_access::remove_file(std::path::Path::new(&bundle));
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 /// loft#3218 — an item whose text stops the lexer ends the walk of the file, on the body sweep
 /// as on the header sweep: each parse ends, and says why it stopped, once.
 #[test]
