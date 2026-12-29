@@ -435,6 +435,13 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   `(a, c) = t; t.0 = mk(50); a.n` reads the record the write released.
 - **`LOFT_NO_UNWRAPPED_MEMBER_COPY=1`** (`@FR-T-Cons`, parse time, BOTH backends) puts a place read
   through `!`, `?` or `??` into a tuple as it is: `t = (y.b!, 2); t.0.n = 9` writes into `y`.
+- **`LOFT_NO_NESTED_MEMBER_OWNER=1`** (`@FR-H-FreeTwice`, parse time, BOTH backends) leaves, in
+  an instance of a generic, the copy of a tuple inside a returned tuple without its owner:
+  `m = (v, 2); (m, 5)` releases the copy of `v` twice.
+- **`LOFT_NO_HANDED_COPY=1`** (`@FR-B-Copy`, `@FR-T-Cons`, parse time, BOTH backends) leaves, in an
+  instance of a generic, what a nested call lends uncopied: `y = id(x)` over a list, `(id(x), 2)`.
+- **`LOFT_NO_BUFFERLESS_MINT=1`** (`@FR-F-Ret`, `@FR-O-Witness`, scope pass, BOTH backends) reads a call
+  that takes no return buffer as one that lends: a local bound from it in one arm leaks.
 - **`LOFT_NO_WITNESSED_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) leaves a plain bind a
   view when the name takes a branch in another bind: `x = k.o; x.n = 3; x = k.q ?? o` writes
   3 into `k.o`.

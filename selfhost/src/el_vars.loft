@@ -252,6 +252,8 @@ pub struct Vars {
   pub assign_counted: boolean = false,
   pub assign_taken: boolean = false,
   pub in_par_body: boolean = false,
+  pub inferring_short_lambda: boolean = false,
+  pub invalid_short_return_tp: vector<ir::TypeT> = [],
   // The local whose use the target's route counted: the one the mention is taken back from.
   pub assign_counted_var: integer = -1,
   // The token after the assignment being lowered; -1 outside one.
@@ -2767,7 +2769,7 @@ pub fn pop_loop(v: Vars) -> integer {
   }
   for ls in v.loop_spellings {
     if ls.lv == lv {
-      set_name(v, ls.name, ls.prior, if ls.name == "_" { NameKind::Made } else { loop_kind(v, ls.name) });
+      set_name(v, ls.name, ls.prior, loop_kind(v, ls.name));
     }
   }
   v.loop_spellings = [for ls2 in v.loop_spellings if ls2.lv != lv { ls2 }];

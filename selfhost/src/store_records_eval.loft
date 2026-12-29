@@ -1499,6 +1499,9 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
     old_ks_now = stores_of(old_now);
     cp = if in_place && len(old_ks_now) == 1 && len(old_now) == 1 {
       Val { pts: old_now, corr: old_ks_now }
+    } else if in_place && len(old_ks_now) > 1 && len(old_ks_now) == len(old_now) {
+      // Whichever store `x` holds on this path takes the value, and none is left.
+      read_var(s, x)
     } else {
       copied_store(r, s, node, node_nid)
     };

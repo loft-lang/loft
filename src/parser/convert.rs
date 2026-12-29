@@ -268,7 +268,8 @@ impl Parser {
         if !self.vars.is_declared(var_nr) {
             return false;
         }
-        if !self.vars.is_argument(var_nr) {
+        // (A parameter's default is read before its function is recorded: no hidden one yet.)
+        if !self.vars.is_argument(var_nr) || self.context == u32::MAX {
             return true;
         }
         let name = self.vars.name(var_nr);

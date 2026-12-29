@@ -1019,7 +1019,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     lfs: vector<integer> = [];
     lvd = -1;
     match e.p.nodes[rhs] {
-      SStructLit { name: ln, fields: lf } => { lfs = lf; lvd = el::def_nr(e, ln); },
+      SStructLit { name: ln, member: lm, fields: lf } => { lfs = lf; lvd = el::qualified_def(e, ln, lm); },
       _ => {}
     }
     lroot = place_root(e, el_ir::unspan(p.code));

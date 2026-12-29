@@ -3269,7 +3269,7 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
     NdBlock { block: fb } => (fb[0].name == "tvfield" || fb[0].name == "tvcapture" || fb[0].name == "block" || fb[0].name == "ncr") && (appending || dest < 0 || !el_ir::reads_var(first, dest)),
     _ => false
   };
-  if !e.first_pass && (!ok_first || (!is_scalar(el_types::base(elm)) && !(elm is TyText) && !el_ex_instance_rewrite::nullable_form(e, elm) && !(el_types::base(elm) is TyText) && !(elm is TyVector) && struct_ref(e, elm) < 0 && !el_convert::struct_enum(elm))) {
+  if !e.first_pass && (!ok_first || (!is_scalar(el_types::base(elm)) && !(elm is TyText) && !el_ex_instance_rewrite::nullable_form(e, elm) && !(el_types::base(elm) is TyText) && !(elm is TyVector) && !(elm is TyTuple) && struct_ref(e, elm) < 0 && !el_convert::struct_enum(elm))) {
     el::refuse(e, "a vector concatenation of this shape: a first operand that is no other local, or elements that are no plain scalars");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -3298,7 +3298,7 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
   r = rows!;
   // (A number appends through its content row — `byte`, `short`, `int<…>` — which the name of a
   // narrow one, `integer(0, 255)`, does not find.)
-  rec = if elm is TyVector || (elm is TyOptional && struct_ref(e, elm) < 0) { append_row(e, elm) } else if elm is TyFunction { el_schema::content_type(e, elm) } else if struct_ref(e, elm) >= 0 { el::def(e, struct_ref(e, elm)).known_type } else if el_types::struct_enum_def(elm) >= 0 { el::def(e, el_types::struct_enum_def(elm)).known_type } else if elm is TyInteger { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
+  rec = if elm is TyVector || elm is TyTuple || (elm is TyOptional && struct_ref(e, elm) < 0) { append_row(e, elm) } else if elm is TyFunction { el_schema::content_type(e, elm) } else if struct_ref(e, elm) >= 0 { el::def(e, struct_ref(e, elm)).known_type } else if el_types::struct_enum_def(elm) >= 0 { el::def(e, el_types::struct_enum_def(elm)).known_type } else if elm is TyInteger { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
   if rec < 0 {
     el::refuse(e, "a vector concatenation of this element type: {type_kind(elm)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

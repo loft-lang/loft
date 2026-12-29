@@ -627,7 +627,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     }
   }
   non_place_recv = match place { NdCall { def_nr: cpd2 } => !el::def(e, cpd2).returned_ref && el::def(e, cpd2).name != "OpGetField" && el::def(e, cpd2).name != "OpGetVector" && el::def(e, cpd2).name != "OpVectorRef", _ => false };
-  if partial && !starts_with(el::def(e, ed).name, "__nullable<") && env_variable("LOFT_NO_VARIANT_FIELD_WARNING") == null {
+  if partial && !starts_with(el::def(e, ed).name, "__nullable<") && env_variable("LOFT_NO_VARIANT_FIELD") == null && env_variable("LOFT_NO_VARIANT_FIELD_WARNING") == null {
     warn_unchecked_variant_field(e, vars, ed, name, owning, total, raw_place, !non_place_recv);
   }
   if non_place_recv {
@@ -1672,10 +1672,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         // A named argument of a function the name alone selects, at or after the position
-        // reached: the parameters it skips take their constant defaults, and it is read as the
+        // reached: the parameters it skips take their defaults, and it is read as the
         // argument of its own position, hinted as the positional spelling is (loft#1067).  Any
-        // other (an overload set, a parameter already given, a skipped one with no constant
-        // default) is refused by name.
+        // other (an overload set, a parameter already given) is refused by name.
         if an != "" {
           // (A qualified call names its library's one function of that name.)
           nhd = if hd >= 0 && fset < 0 { hd } else { named_set_hd };
@@ -1782,6 +1781,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       if el_trace::on() {
         el_trace::route(e, "call:clear");
       }
+      el_diag::note_list_write(e, vars, "clear", list[0]!, first, at);
       return ex(ir::NdInsert { items: cops! }, ir::TyVoid);
     }
   }
@@ -1789,12 +1789,15 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return el_ex_store::reserve_call(e, list, types);
   }
   if special == "reverse" && len(list) == 1 && (el_types::base(el_types::peel_link(first)) is TyVector || el_types::is_unknown(first)) {
+    el_diag::note_list_write(e, vars, "reverse", list[0]!, types[0]!, at);
     return el_ex_store::reverse_call(e, list, types);
   }
   if special == "insert" && len(list) == 3 && (el_types::base(el_types::peel_link(first)) is TyVector || el_types::is_unknown(first)) {
+    el_diag::note_list_write(e, vars, "insert", list[0]!, types[0]!, at);
     return el_ex_store::insert_call(e, vars, list, types);
   }
   if special == "sort" && sorts_itself(types) {
+    el_diag::note_list_write(e, vars, "sort", list[0]!, types[0]!, at);
     return sort_call(e, list, types);
   }
   if special == "par_fold" {
@@ -1818,7 +1821,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   if special == "map" || special == "filter" {
     el_ex_chain::note_callback(e, at, name, list, types);
   }
-  chain_source = !(len(types) > 0 && el_types::peel_link(first) is TyIterator) && !el_ex_generic::open_types(e, types);
+  chain_source = !(len(types) > 0 && el_types::peel_link(first) is TyIterator) && el_types::type_var(e, el_types::base(el_types::peel_link(first))) < 0 && !(len(types) > 1 && match el_types::base(types[1]!) { TyFunction { result: cfr } => el_types::names_type_var(e, cfr) && special == "map", _ => false });
   if special == "map" && chain_source {
     return el_ex_chain::map_call(e, vars, at, list, types);
   }
@@ -2500,7 +2503,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
         // A named argument of a method the name alone selects, as a free call's: at or after
-        // the position reached, the parameters it skips taking their constant defaults.
+        // the position reached, the parameters it skips taking their defaults.
         if an != "" {
           mnp = if mnamed_hd >= 0 { attr_nr(el::def(e, mnamed_hd), an) } else { -1 };
           if !fill_named_gap(e, vars, mnamed_hd, mnp, list, types, built) {
@@ -2556,6 +2559,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     ctp = match x.tp { TyRefVar { inner: cri2 } => el_types::base(cri2), _ => el_types::base(x.tp) };
     mcops = el_group::vector_clear_lowering(e, vars, x.code, ctp);
     if mcops != null {
+      el_diag::note_list_write(e, vars, "clear", x.code, ctp, at);
       return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ir::NdInsert { items: mcops! } }, ir::TyVoid);
     }
     if x.tp is TyOptional {
@@ -2564,11 +2568,13 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     }
   }
   if name == "remove" && len(list) == 2 && el_types::base(x.tp) is TyVector {
+    el_diag::note_list_write(e, vars, "remove", x.code, x.tp, at);
     return vector_remove(e, vars, at, x, ex(list[1], types[1]));
   }
   // (Through a link to a vector too: `v.remove(i)` on a `v: &vector<T>` removes from the vector
   // it names.)
   if name == "remove" && len(list) == 2 && match x.tp { TyRefVar { inner: ri } => el_types::base(ri) is TyVector && !(ri is TyOptional), _ => false } {
+    el_diag::note_list_write(e, vars, "remove", x.code, x.tp, at);
     return vector_remove(e, vars, at, ex(x.code, match x.tp { TyRefVar { inner: ri2 } => ri2, _ => x.tp }), ex(list[1], types[1]));
   }
   is_mspecial_name = name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if";
@@ -2578,9 +2584,11 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return el_ex_store::reserve_call(e, list, types);
   }
   if mspecial == "reverse" && len(list) == 1 && (el_types::base(el_types::peel_link(x.tp)) is TyVector || el_types::is_unknown(x.tp)) {
+    el_diag::note_list_write(e, vars, "reverse", list[0]!, types[0]!, at);
     return el_ex_store::reverse_call(e, list, types);
   }
   if mspecial == "insert" && len(list) == 3 && (el_types::base(el_types::peel_link(x.tp)) is TyVector || el_types::is_unknown(x.tp)) {
+    el_diag::note_list_write(e, vars, "insert", list[0]!, types[0]!, at);
     ic = el_ex_store::insert_call(e, vars, list, types);
     if !e.first_pass && !(ic.code is NdNull) {
       return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ic.code }, ic.tp);
@@ -2595,6 +2603,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return if e.first_pass { ibc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ibc.code }, ibc.tp) };
   }
   if mspecial == "sort" && sorts_itself(types) {
+    el_diag::note_list_write(e, vars, "sort", list[0]!, types[0]!, at);
     return sort_call(e, list, types);
   }
   // `parse_map`, `parse_filter`: a combinator source's `map` is built in place, where no program
@@ -2604,7 +2613,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if mspecial == "map" || mspecial == "filter" {
     el_ex_chain::note_callback(e, at, name, list, types);
   }
-  mchain_source = !(el_types::peel_link(x.tp) is TyIterator) && !el_ex_generic::open_types(e, types);
+  mchain_source = !(el_types::peel_link(x.tp) is TyIterator) && el_types::type_var(e, el_types::base(el_types::peel_link(x.tp))) < 0 && !(len(types) > 1 && match el_types::base(types[1]!) { TyFunction { result: mcfr } => el_types::names_type_var(e, mcfr) && mspecial == "map", _ => false });
   if mspecial == "map" && mchain_source {
     // (A step of a chain carries the position of its `.`: the collected vector too.)
     mc = el_ex_chain::map_call(e, vars, at, list, types);
@@ -3284,6 +3293,10 @@ fn set_named_arg_hint(e: el::El, set_nr: integer, pos_base: integer, args: vecto
   chosen
 }
 
+fn gap_constant(v: ir::Node) -> boolean {
+  v is NdInt || v is NdLong || v is NdFloat || v is NdSingle || v is NdBoolean || v is NdText
+}
+
 // Says what is wrong with the argument `an` of `d`, the one function the call can mean: no parameter has that
 // name, or the call has given it already (`count` arguments so far).  False where that is not the fault.
 fn named_wrongly(e: el::El, d: integer, alone: boolean, an: text, np: integer, count: integer, at: integer) -> boolean {
@@ -3307,19 +3320,26 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
   if np < len(list) || d < 0 {
     return false;
   }
+  computed = false;
   for k in len(list)..np {
     ka = el::def(e, d).attributes[k];
     kv = if ka == null { ir::NdNull } else { el_ir::unspan(ka!.value[0] ?? ir::NdNull) };
-    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_"), _ => false };
+    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && el::is_default_fn(e, hdn), _ => false };
     kempty = ka != null && !ka!.hidden && kv is NdNull;
-    if !(kv is NdInt || kv is NdLong || kv is NdFloat || kv is NdSingle || kv is NdBoolean || kv is NdText || khoist || kempty) {
+    if ka == null || ka!.hidden {
       return false;
     }
+    if !(gap_constant(kv) || khoist || kempty) {
+      computed = true;
+    }
   }
+  // (A default that is calculated is filled as a trailing one is, from the arguments before it
+  // (`@FR-F-Default`).)
+  read = if computed { el_held_args::reads(list) } else { el_held_args::Read {} };
   for k in len(list)..np {
     ka = el::def(e, d).attributes[k]!;
     kv = el_ir::unspan(ka.value[0] ?? ir::NdNull);
-    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") { hdn } else { -1 }, _ => -1 };
+    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && el::is_default_fn(e, hdn) { hdn } else { -1 }, _ => -1 };
     if khd >= 0 {
       khc = el_ex_call::call_args(e, vars, khd, [], []);
       list += [if khc == null { ir::NdNull } else { khc!.code }];
@@ -3337,6 +3357,13 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
         list += [if el_convert::plain_scalar(kbt) { el_ex_object::to_default(e, kbt) } else { ir::NdNull }];
         types += [kbt];
       }
+    } else if !gap_constant(kv) {
+      kom = el_ex_call::omitted_argument(e, vars, d, k, len(el::def(e, d).attributes), list, types, read);
+      if kom == null {
+        return false;
+      }
+      list += [kom!.code];
+      types += [kom!.tp];
     } else {
       list += [ka.value[0]!];
       types += [ka.typedef[0] ?? ir::TyVoid];

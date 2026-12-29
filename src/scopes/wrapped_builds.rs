@@ -11,7 +11,7 @@
 //! name's from the build on, and one written in the call itself gets a name for it.
 //! `LOFT_NO_WRAPPED_BUILD_MOVE=1` does neither.
 
-use super::closure_keep::{builds_given, given_by};
+use super::closure_keep::{builds_given, given_beside};
 use crate::data::{Data, Type, Value, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
@@ -21,7 +21,7 @@ fn off() -> bool {
 }
 
 /// The parameters of `g` that the closure it answers captures.
-fn wrapped_params(data: &Data, g: u32) -> Vec<usize> {
+pub(super) fn wrapped_params(data: &Data, g: u32) -> Vec<usize> {
     if matches!(data.def(g).returned().base(), Type::Function(..)) {
         crate::capture_takeover::captured_params(data, g)
     } else {
@@ -31,27 +31,49 @@ fn wrapped_params(data: &Data, g: u32) -> Vec<usize> {
 
 /// Bind each closure written as an argument of such a call to a local of its own, in the statement
 /// before it.  Only where everything the call reads ahead of it is a local or a constant, which
-/// the build cannot change, and the record can leave its local ([`given_by`]): the name is there to
-/// take it.  Any other call keeps the closure where it is.
+/// the build cannot change, and the record can leave its local ([`given_beside`]): the name is there
+/// to take it.  Any other call keeps the closure where it is.
 pub(super) fn name_each(code: &mut Value, vars: &mut Function, data: &Data) {
     if off() {
         return;
     }
     let mut leaves: HashSet<usize> = HashSet::default();
-    code.walk(&mut |n| {
-        if let Value::Call(g, args) = n {
-            for p in wrapped_params(data, *g) {
-                if let Some(Value::Block(b)) = args.get(p).map(Value::unspan)
-                    && given_by(args[p].unspan(), data, vars, code).is_some()
-                {
-                    leaves.insert(std::ptr::from_ref(&**b) as usize);
-                }
-            }
-        }
-    });
+    leaving(code, None, code, vars, data, &mut leaves);
     if !leaves.is_empty() {
         lists(code, false, &leaves, vars);
     }
+}
+
+/// The closures written in such a call whose record can leave its local, by the build's address.
+/// `pass` is the innermost loop around `n`: what it does not make is not the record's to take.
+fn leaving(
+    n: &Value,
+    pass: Option<&Value>,
+    code: &Value,
+    vars: &Function,
+    data: &Data,
+    out: &mut HashSet<usize>,
+) {
+    let n = n.unspan();
+    let pass = if matches!(n, Value::Loop(_)) {
+        Some(n)
+    } else {
+        pass
+    };
+    if let Value::Call(g, args) = n {
+        for p in wrapped_params(data, *g) {
+            let made_here = |x: u16| {
+                pass.is_some_and(|l| l.any_node(&mut |m| matches!(m, Value::Set(t, _) if *t == x)))
+            };
+            let borrowed = |x: u16| vars.is_argument(x) || pass.is_some() && !made_here(x);
+            if let Some(Value::Block(b)) = args.get(p).map(Value::unspan)
+                && given_beside(args[p].unspan(), data, vars, code, &borrowed).is_some()
+            {
+                out.insert(std::ptr::from_ref(&**b) as usize);
+            }
+        }
+    }
+    n.for_each_child(&mut |c| leaving(c, pass, code, vars, data, out));
 }
 
 fn lists(n: &mut Value, looped: bool, leaves: &HashSet<usize>, vars: &mut Function) {

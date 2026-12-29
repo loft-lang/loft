@@ -62,6 +62,9 @@ pub struct Capture {
   // A `&` parameter's pointee, bound here or relayed from one (`@FR-L-CapRef`): `tp` holds the
   // pointee, so the link is kept beside it.
   pub linked: boolean = false,
+  // A `const` name whose value the closure shares (loft#1540), bound here or relayed from one:
+  // the record's field is read-only.
+  pub constant: boolean = false,
   // `@FR-N-Guard`: proven present where the lambda is written, which holds for the capture.
   pub present: boolean = false,
   // `@FR-B-Scope`: the captured variable's own name (`q#300091`).
@@ -508,7 +511,9 @@ pub struct DeferredLambdaField {
 // body that builds its closure record (`Parser::lambda_frames`).
 pub struct LambdaFrame {
   pub lambda: integer,
-  pub frame: integer
+  pub frame: integer,
+  // The lambda the program wrote, where `lambda` is a generic instance's copy of it; -1 = itself.
+  pub of: integer = -1
 }
 
 // `Parser::captured_own` (`@FR-B-Scope`, loft#3017): the variable lambda `lambda` captures as `name`
@@ -608,6 +613,19 @@ pub struct ClosureArgSite {
   pub callee: integer,
   pub arg: integer,
   pub pos: ir::Position,
+}
+
+// A call of a library function that writes the list it is called on (`Parser::judge_list_write`),
+// for the admission of a sandboxed function: the list is the variable `root`, or the member `field`
+// of the record `holder` it holds, or a part further in; one no variable names lies in `held`.
+pub struct ListWrite {
+  pub d: integer,
+  pub callee: text,
+  pub root: text,
+  pub whole: boolean,
+  pub holder: text,
+  pub field: text,
+  pub held: vector<text>,
 }
 
 pub struct SubruleCallSite {
@@ -1135,6 +1153,7 @@ pub struct El {
   pub late_null_lines: vector<VarNullLine> = [],
   pub union_slot_frames: vector<SlotFrame> = [],
   pub closure_args: vector<ClosureArgSite> = [],
+  pub list_writes: vector<ListWrite> = [],
   pub subrule_calls: vector<SubruleCallSite> = [],
   pub referenced_members: vector<RefMember> = [],
   pub slot_link_field: vector<integer> = [],
@@ -1247,6 +1266,10 @@ pub struct LoftOp {
 pub const STD_SOURCE = 0;
 // `El.line` while a body the compiler made is read: no statement in it opens a line.
 pub const PAST_EVERY_LINE = 1073741824;
+
+// The parameter a field default's function takes its record in, `$` in the default.  Not `self`:
+// that would make it a method, and a variant's method is dispatched on the enum.
+pub const RECORD_PARAM = "__record";
 // The function a debugger compiles beside a stopped program, to ask or to write.
 pub const ASKED = "dbg_at_a_stop__";
 pub const MAIN_SOURCE = 1;
@@ -1717,6 +1740,16 @@ pub fn lambda_frame(el: El, lambda: integer) -> integer {
   -1
 }
 
+// The lambda the program wrote: what `lambda` is a generic instance's copy of, else itself.
+pub fn written_lambda(el: El, lambda: integer) -> integer {
+  for lf in el.lambda_frames {
+    if lf.lambda == lambda && lf.of >= 0 {
+      return lf.of;
+    }
+  }
+  lambda
+}
+
 // loft#2886: the frame whose lambdas fill slot `slot` of union record `rec`, -1 for none.
 pub fn slot_frame(el: El, rec: integer, slot: text) -> integer {
   for sf in el.union_slot_frames {
@@ -1734,6 +1767,20 @@ pub fn made_nr(el: El, name: text) -> integer {
     name_kind(el, "made lookup of a written definition", name);
   }
   d
+}
+
+// Is definition `d` the function a default became (`n___dflt_<Struct>_<field>`), or an instance of
+// one?  An instance is not marked as made: its template, which its name ends in, is.
+pub fn is_default_fn(el: El, d: integer) -> boolean {
+  df = def(el, d);
+  if ir::def_label(df).contains("___dflt_") {
+    return true;
+  }
+  if !starts_with(df.name, "i_") || !df.name.contains("___dflt_") {
+    return false;
+  }
+  at = df.name.find("_n___dflt_") ?? df.name.find("_t_") ?? return false;
+  made_nr(el, df.name[at + 1..]) >= 0
 }
 
 // C23-R7 — `Data::add_made_def`: `add_def` for a definition the compiler makes.

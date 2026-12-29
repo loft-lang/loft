@@ -975,6 +975,12 @@ impl Parser {
         };
         self.check_persist_copy_root(name, list, arg_pos);
         self.note_store_handoff(name, types);
+        if matches!(
+            special,
+            "map" | "filter" | "reduce" | "any" | "all" | "count_if"
+        ) {
+            self.open_calls = self.open_calls.saturating_add(1);
+        }
         match special {
             // @PLN105 Phase 1 — deliver(tag, value): hand the value's descriptor
             // handle to the host. Lower to OpDeliver(tag, value, db_tp), filling
@@ -1193,6 +1199,7 @@ impl Parser {
                 return self.parse_reduce(val, list, types);
             }
             "sort" if self.sort_is_special(source, types) => {
+                self.note_list_write("sort", list, types);
                 return self.parse_sort(val, list, types);
             }
             "clear"
@@ -1201,11 +1208,18 @@ impl Parser {
                     && let Some(ops) = self.vector_clear_lowering(&list[0], &types[0]) =>
             {
                 self.state_route("call:clear");
+                self.note_list_write("clear", list, types);
                 *val = Value::Insert(ops);
                 return Type::Void;
             }
-            "insert" => return self.parse_insert(val, list, types, arg_pos),
-            "reverse" => return self.parse_reverse(val, list, types),
+            "insert" => {
+                self.note_list_write("insert", list, types);
+                return self.parse_insert(val, list, types, arg_pos);
+            }
+            "reverse" => {
+                self.note_list_write("reverse", list, types);
+                return self.parse_reverse(val, list, types);
+            }
             "reserve" => return self.parse_reserve(val, list, types),
             "any" => return self.parse_any(val, list, types),
             "all" => return self.parse_all(val, list, types),

@@ -2256,18 +2256,27 @@ that variable, field or element by its own name"
             .lambda_counters
             .entry(format!("{}:{root}", self.data.source))
             .or_insert(0);
-        let name = if root.is_empty() {
-            format!("__lambda_{k}")
-        } else {
-            format!("__lambda_{root}_{k}")
-        };
+        let name = Self::lambda_name(&root, *k);
         *k += 1;
         name
     }
 
+    fn lambda_name(root: &str, k: u32) -> String {
+        if root.is_empty() {
+            format!("__lambda_{k}")
+        } else {
+            format!("__lambda_{root}_{k}")
+        }
+    }
+
+    /// The name lambda `k` of `root` is defined under.
+    pub(super) fn lambda_key(root: &str, k: u32) -> String {
+        format!("n_{}", Self::lambda_name(root, k))
+    }
+
     /// The function whose lambdas are counted together with the one being parsed; empty
     /// outside any.
-    fn lambda_root(&self) -> String {
+    pub(super) fn lambda_root(&self) -> String {
         if self.context == u32::MAX {
             return String::new();
         }
@@ -3555,7 +3564,10 @@ that variable, field or element by its own name"
             //    try_fn_ref_call at the call site creates the right number of
             //    work buffers.  Without this, cross-scope fn-ref calls to
             //    text-returning lambdas crash because the work buffer is missing.
-            if let Type::Function(params, _, _, consts) = self.data.def(self.context).returned() {
+            // (A parameter's default is read before its function is recorded, and has no such type.)
+            if self.context != u32::MAX
+                && let Type::Function(params, _, _, consts) = self.data.def(self.context).returned()
+            {
                 let params = params.clone();
                 let consts = *consts;
                 // H2 step 5: `w` is a FRAME var stored in the DEF-space home
@@ -4678,7 +4690,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // A `&V` the lambda captures stays shared whatever it does (`@FR-L-CapRef`): the
             // capture context holds the pointee, so the `&` is read off the parameter of the
             // definition that binds the name.
+            // (`u32::MAX` owns the names of a parameter's default, whose function is not recorded
+            // yet: read there, the lambda is read again in the default's own function.)
             let linked = self.capture_owner.get(name).is_some_and(|&o| {
+                if o == u32::MAX {
+                    return false;
+                }
                 let a = self.data.attr(o, name);
                 a != usize::MAX && matches!(self.data.attr_type(o, a).base(), Type::RefVar(_))
             });
@@ -6570,6 +6587,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     is_field,
                     &res.iter().collect::<Vec<_>>(),
                 )
+                || self.unstaged_part_gives_holder(
+                    val,
+                    is_field,
+                    &in_t,
+                    &res.iter().collect::<Vec<_>>(),
+                )
                 || (named_elsewhere && !self.stage_before_elements))
         {
             self.stage_before_elements = false;
@@ -6706,6 +6729,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
         }
         self.settle_vector_literal(&aliases);
+        // `@FR-F-Default-Field` — a default read again once every field is known: until then an
+        // element naming a later field is not a null.
+        if in_t.is_unknown() && self.default_reads_later && !self.reading_late_defaults {
+            self.lexer.token("]");
+            return Some(Type::Unknown(0));
+        }
         if in_t.is_unknown()
             && !res.is_empty()
             && (open.is_some() || res.iter().all(|r| *r == Value::Null))
@@ -7790,6 +7819,43 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         })
     }
 
+    /// `@FR-E-Asgn-Compound` — does a part of a literal built for the field `dest` give the
+    /// field's holder to a call (`t.rs += [R { n: held(t) }]`) where the parts cannot all be
+    /// evaluated ahead of the build?  The callee reads the field itself, `const` or not, so no
+    /// copy of the field stands in for it: the literal is built in a buffer of its own.
+    fn unstaged_part_gives_holder(
+        &self,
+        dest: &Value,
+        is_field: bool,
+        in_t: &Type,
+        parts: &[&Value],
+    ) -> bool {
+        if !is_field || crate::data::is_scalar(in_t) || matches!(in_t.base(), Type::Text(_)) {
+            return false;
+        }
+        let Some(place) = self.field_place(dest) else {
+            return false;
+        };
+        let gives = |p: &Value| p.any_node(&mut |n| self.gives_holder_to_a_call(n, &place));
+        let names =
+            |p: &Value| p.any_node(&mut |n| self.field_place(n).is_some_and(|q| q == place));
+        parts.iter().any(|p| gives(p))
+            && parts
+                .iter()
+                .any(|p| !self.stages_as_a_call(p, in_t) && (gives(p) || names(p)))
+    }
+
+    /// Is `part`, an element of type `in_t`, a call whose answer a temp can hold ahead of the
+    /// build ([`Self::stage_literal_parts`])?
+    fn stages_as_a_call(&self, part: &Value, in_t: &Type) -> bool {
+        matches!(part.unspan(), Value::Call(_, _))
+            && match in_t.base() {
+                Type::Vector(_, _) => self.call_retbuf(part).is_some(),
+                Type::Reference(_, _) | Type::Enum(_, true, _) => true,
+                _ => false,
+            }
+    }
+
     /// `@FR-E-Asgn-Compound` — may a call in `parts` change the collection `dest` through a name
     /// this function does not see: the caller's closure behind a function value, or another
     /// argument that holds the same collection?  An element made in its place before such a call
@@ -8014,27 +8080,25 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
                 None => names.iter().any(|v| Self::mentions_var(n, *v)),
             };
-            let user_call = |p: &Value| matches!(p.unspan(), Value::Call(_, _));
             let writes = {
                 let ro: Vec<&Value> = parts.iter().map(|p| &**p).collect();
                 self.literal_part_may_write_destination(vec, dest, is_field, &ro)
             };
             // Every record or vector part that names the destination must be a call for the
             // staging to carry it; any other shape keeps the snapshot.
-            let vector_elem = matches!(in_t.base(), Type::Vector(_, _));
             let stageable = scalar_elem
                 || parts.iter().all(|p| {
-                    (user_call(p) && (!vector_elem || self.call_retbuf(p).is_some()))
-                        || !p.any_node(&mut |n| names_dest(self, n))
+                    self.stages_as_a_call(p, in_t) || !p.any_node(&mut |n| names_dest(self, n))
                 });
             // A RECORD part that is a call naming the destination is staged whether or not
             // the call may write it: the snapshot cannot carry a read made inside the callee
             // through a place prefix, and the temps a call's arguments are lifted into outlive
             // a snapshot the scope pass releases at the build (loft#2335).
             let record_call_reads = record_elem
-                && parts
-                    .iter()
-                    .any(|p| user_call(p) && p.any_node(&mut |n| names_dest(self, n)));
+                && parts.iter().any(|p| {
+                    matches!(p.unspan(), Value::Call(_, _))
+                        && p.any_node(&mut |n| names_dest(self, n))
+                });
             // Any element type: a read through a place prefix is the callee's, so only an
             // evaluation before the build sees what the destination held.
             let prefix_reads = parts
@@ -11618,7 +11682,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             *val.unspan_mut() = crate::data::v_block(ops, owned_tp.clone(), "tuple_member_copy");
             return Some(owned_tp);
         }
-        let Type::Vector(b, _) = tp else {
+        let Type::Vector(b, _) = tp.base() else {
             return None;
         };
         let elm = (**b).clone();
@@ -11628,13 +11692,22 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.vars.defined(o);
         let mut ops = self.vector_db(&elm, o);
-        // The clear says once, where the replace is: a no-op on a fresh store and correct on a
-        // reused one — the same reason the match-arm copy beside this one clears.
-        ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
         let elem_tp = self.append_elem_tp(&elm);
-        ops.push(self.cl("OpAppendVector", &[Value::Var(o), src, Value::Int(elem_tp)]));
+        if tp.is_optional() {
+            // A copy of an absent list is absent (`@FR-L-Null`): the replace carries the null, as
+            // it does for a plain bind, and reads the source once.
+            ops.push(self.cl(
+                "OpReplaceVector",
+                &[Value::Var(o), src, Value::Int(elem_tp)],
+            ));
+        } else {
+            // The clear says once, where the replace is: a no-op on a fresh store and correct on
+            // a reused one — the same reason the match-arm copy beside this one clears.
+            ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
+            ops.push(self.cl("OpAppendVector", &[Value::Var(o), src, Value::Int(elem_tp)]));
+        }
         ops.push(Value::Var(o));
-        let owned_tp = Type::Vector(Box::new(elm), Deps::frame1(o));
+        let owned_tp = owned_create.depending(o);
         *val.unspan_mut() = crate::data::v_block(ops, owned_tp.clone(), "tuple_member_copy");
         Some(owned_tp)
     }

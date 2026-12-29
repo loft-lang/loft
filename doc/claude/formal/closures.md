@@ -531,13 +531,12 @@ with the closure's environment in scope.
 
 **OPEN: 3.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-54** *(loft#2929, loft#3002, loft#3403)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name <!-- doc-lint: ok -->
+- **D-clo-54** *(loft#2929, loft#3002)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name <!-- doc-lint: ok -->
   stands for a closure the frame wrote and one a call made.
   A name given both in statements (`f = fn() { r.a }; if c { f =
   made(2); }`) has one owner, the name.  Open there: `f` is returned and the frame reads `r` after the `if` (read
   after free), or `r` is given another value after the build (freed twice).  In `f = made(1); if c { f = fn() {
   r.a }; }` the hook of `r` runs ahead of that of the closure `f` holds, where `(H-Drop)` says the reverse.
-  A closure a callee writes to its `&` parameter has no settled owner either (loft#3403). <!-- doc-lint: ok -->
   In a loop (loft#3002), a value that one closure writes, where a second closure over it is built in the <!-- doc-lint: ok -->
   opposite arm of a branch, or the struct is moved after the loop: a store leaks for each pass.
   A local that a branch gives either a call's closure or a lambda over a

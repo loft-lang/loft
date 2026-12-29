@@ -37,6 +37,7 @@ use el_ex_object;
 use el_closure_flow;
 use el_ex_member;
 use el_ex_generic;
+use el_ex_handed;
 use el_ex_store;
 use el_ex_null;
 use el_ex_operator;
@@ -435,20 +436,31 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     return -1;
   }
   d = signature_instance(e, g, fb, nm);
-  for vt in b!.types {
-    bt = el_types::list_element(e, vt);
-    if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
-      continue;
-    }
-    btd = el_ex_substitute::type_def_nr(e, el_types::without_deps(el_types::base(bt)));
-    if btd >= 0 {
-      _ = el_schema::vector_type(e, el::def(e, btd).known_type);
-    }
-  }
   if !has_body(e, g) {
+    for vt in b!.types {
+      bt = el_types::list_element(e, vt);
+      if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
+        continue;
+      }
+      btd = el_ex_substitute::type_def_nr(e, el_types::without_deps(el_types::base(bt)));
+      if btd >= 0 {
+        _ = el_schema::vector_type(e, el::def(e, btd).known_type);
+      }
+    }
     e.stale += [el::StaleInstance { d: d, g: g, holders: fb.vars, bounds: fb.types }];
   } else if !fill_all(e, d, g, fb.vars, fb.types) {
     return -1;
+  } else {
+    for vt in b!.types {
+      bt = el_types::list_element(e, vt);
+      if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
+        continue;
+      }
+      btd = el_ex_substitute::type_def_nr(e, el_types::without_deps(el_types::base(bt)));
+      if btd >= 0 {
+        _ = el_schema::vector_type(e, el::def(e, btd).known_type);
+      }
+    }
   }
   d
 }
@@ -885,7 +897,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     // where `join_shape` holds; otherwise `derive_monomorph_return_deps` and
     // `copy_param_returns_of_fresh_instance` settle it per arm, loft#2206.)
     if why2 == "a branch answer with a bare parameter arm" && record {
-      if join_shape(e, f, code_of(tmpl)) {
+      val_param = match el_types::base(bound) { TyReference { n: vpn } => e.value_structs.contains(vpn), _ => false };
+      if !val_param && join_shape(e, f, code_of(tmpl)) {
         join_bind = true;
       }
       why2 = "";
@@ -937,6 +950,42 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // could not decide (loft#1016).  A work text the lowering mints is set empty at the body's
   // head, not in the argument block it appears in, where the scope pass would free it before
   // the callee fills it (loft#1175).
+  // `rewrite_generic_vector_writes`: each parametric element write takes the bound type's shape.
+  if rows_known && el_ex_instance_rewrite::writes_carried(e, bound) {
+    hp = el::def(e, h).parent;
+    if !(hp >= 0 && hp < len(e.b.data.definitions) && el::def(e, hp).def_type == el::DT_INTERFACE) && !(el_types::base(bound) is TyVector || el_types::struct_enum_def(bound) >= 0 || el_ex_base::keyed_kind(el_types::base(bound))) {
+      ar = el_ex_vector::append_row(e, el_types::list_element(e, el_types::without_deps(bound)));
+      if ar >= 0 {
+        _ = el_schema::vector_type(e, ar);
+      }
+    }
+    wv = el_vars::load(f);
+    before_wv = len(wv.vars);
+    code = el_ex_instance_rewrite::rewrite_vector_writes(e, wv, code, stale_row, bound);
+    wv_refs: vector<integer> = [];
+    for wri in before_wv..len(wv.vars) {
+      wr_nm = wv.vars[wri]!.name;
+      wr_tp = el_types::base(el_vars::tp(wv, wri));
+      if !wv.vars[wri]!.skip_free && !wv.inline_refs.contains(wri) && (len(el_types::deps(el_vars::tp(wv, wri))) == 0 || wv.vars[wri]!.caller_hidden_buf) && starts_with(wr_nm, "__ref_") && (el_types::is_heap_record(wr_tp) || (wr_tp is TyVector) || el_ex_base::keyed_kind(wr_tp)) {
+        wv_refs += [wri];
+      }
+    }
+    if len(wv_refs) > 0 {
+      code = match code {
+        NdBlock { block: wvb } => {
+          wvbl = wvb[0]!;
+          wvheads: vector<ir::Node> = [];
+          for nwr2 in wv_refs {
+            wvheads = [el_ir::v_set(nwr2, ir::NdNull)] + wvheads;
+          }
+          wvbl.operators = wvheads + wvbl.operators;
+          ir::NdBlock { block: [wvbl] }
+        },
+        _ => code
+      };
+    }
+    f = el_vars::stored(wv);
+  }
   d_ret0 = el::def(e, d).returned[0] ?? ir::TyVoid;
   if (d_ret0 is TyOptional) && el_ex_tuple::every_result_is_a_tuple_read(e, code, true) {
     code = el_ex_tuple::keep_returned_tuple_reads(e, code, d_ret0);
@@ -950,7 +999,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     for rvi in before_vr..len(tvv.vars) {
       rv_nm = tvv.vars[rvi]!.name;
       rv_tp = el_types::base(el_vars::tp(tvv, rvi));
-      if starts_with(rv_nm, "__ref_") && (el_types::is_heap_record(rv_tp) || (rv_tp is TyVector) || el_ex_base::keyed_kind(rv_tp)) {
+      if !tvv.vars[rvi]!.skip_free && !tvv.inline_refs.contains(rvi) && (len(el_types::deps(el_vars::tp(tvv, rvi))) == 0 || tvv.vars[rvi]!.caller_hidden_buf) && starts_with(rv_nm, "__ref_") && (el_types::is_heap_record(rv_tp) || (rv_tp is TyVector) || el_ex_base::keyed_kind(rv_tp)) {
         new_refs += [rvi];
       }
     }
@@ -1010,19 +1059,6 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     };
   }
   f = el_vars::stored(pfv);
-  // `rewrite_generic_vector_writes`: each parametric element write takes the bound type's shape.
-  if rows_known && el_ex_instance_rewrite::writes_carried(e, bound) {
-    hp = el::def(e, h).parent;
-    if !(hp >= 0 && hp < len(e.b.data.definitions) && el::def(e, hp).def_type == el::DT_INTERFACE) && !(el_types::base(bound) is TyVector || el_types::struct_enum_def(bound) >= 0 || el_ex_base::keyed_kind(el_types::base(bound))) {
-      ar = el_ex_vector::append_row(e, el_types::list_element(e, el_types::without_deps(bound)));
-      if ar >= 0 {
-        _ = el_schema::vector_type(e, ar);
-      }
-    }
-    wv = el_vars::load(f);
-    code = el_ex_instance_rewrite::rewrite_vector_writes(e, wv, code, stale_row, bound);
-    f = el_vars::stored(wv);
-  }
   // (`instance_prealloc`, the same walk's `OpPreAllocVector` arm, over every instance body.)
   pv = el_vars::load(f);
   code = el_ex_instance_rewrite::instance_preallocs(e, pv, code);
@@ -1119,7 +1155,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     el_ex_tuple::settle_absent_tuples(e, d);
     el_ex_instance_rewrite::promote_monomorph_vector_return(e, d, g: g);
     if !is_tv {
-      el_ex_name::promote_monomorph_record_return(e, d);
+      tmpl_ret_b = el_types::base(el::def(e, g).returned[0] ?? ir::TyVoid);
+      from_open = match tmpl_ret_b { TyReference { n: trd } => el_types::is_open_instance(e, trd), _ => false };
+      el_ex_name::promote_monomorph_record_return(e, d, from_open: from_open);
     }
     if el_trace::on() {
       el_trace::route(e, "bind_monomorph_join_return");
@@ -1154,6 +1192,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       e.b.data.definitions[d].variables = jf;
     }
   }
+  declared = el_ir::clone_type(el::def(e, d).returned[0] ?? ir::TyVoid);
   if !join_bind && el::def(e, d).synthetic != "lambda_instance" {
     derive_monomorph_deps(e, d, g);
   }
@@ -1246,9 +1285,18 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   par_bs = if len(all_bounds) > 0 { all_bounds } else { [bound] };
   el_par::expand_deferred_par(e, d, par_hs, par_bs);
   // The return deps again, now that the nested calls name their instances: a tail forwarding
-  // a nested generic's borrow read the template's dep-free result before (loft#1934).
-  if !join_bind && el::def(e, d).synthetic != "lambda_instance" {
-    derive_monomorph_deps(e, d, g);
+  // a nested generic's borrow read the template's dep-free result before (loft#1934), and a name
+  // bound to one is a copy of its own.
+  if el::def(e, d).synthetic != "lambda_instance" {
+    if !join_bind {
+      e.b.data.definitions[d].returned = [declared];
+      derive_monomorph_deps(e, d, g);
+    }
+    el_ex_handed::own_handed_values(e, d);
+    if !join_bind {
+      e.b.data.definitions[d].returned = [declared];
+      derive_monomorph_deps(e, d, g);
+    }
   }
   if el::def(e, d).synthetic == "lambda_instance" {
     el_ex_generic::lambda_instance_returns_own(e, d);
@@ -1786,7 +1834,12 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
       }
       // A liveness / null test of the variable's value is the bound type's truth (`conv_bool_call`).
-      if !is_tv_bound && (nm == "OpConvBoolFromRef" || nm == "OpRefIsNull") && len(a2) == 1 && is_nullable_wrapper(e, bound) { return el_ex_null::wrapper_null_test(e, a2[0]!, nm == "OpRefIsNull"); }
+      if !is_tv_bound && (nm == "OpConvBoolFromRef" || nm == "OpRefIsNull") && len(a2) == 1 && is_nullable_wrapper(e, bound) {
+        w_cv = match el_ir::unspan(a2[0]!) { NdVar { n: wcv0 } => wcv0, _ => -1 };
+        if w_cv < 0 || w_cv >= len(vars.vars) || is_nullable_wrapper(e, el_types::base(el_types::peel_link(el_vars::tp(vars, w_cv)))) {
+          return el_ex_null::wrapper_null_test(e, a2[0]!, nm == "OpRefIsNull");
+        }
+      }
       if !is_tv_bound && (nm == "OpConvBoolFromRef" || nm == "OpRefIsNull") && len(a2) == 1 {
         arg_cv = match el_ir::unspan(a2[0]!) { NdVar { n: cv0 } => cv0, _ => -1 };
         still_ref = arg_cv >= 0 && arg_cv < len(vars.vars) && (el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) is TyReference || el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) is TyVector || match el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) { TyEnum { is_ref } => is_ref, _ => false });
@@ -2055,7 +2108,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         e.first_pass = false;
         er_out = ops[0]!;
         if is_nullable_wrapper(e, er_slot) {
-          er_out = (el_ex_slot::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp)))) ?? ex(ops[0]!, er_tp)).code;
+          er_out = (el_ex_slot::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp))), src_tp: er_tp) ?? ex(ops[0]!, er_tp)).code;
         } else if el_types::struct_enum_def(er_slot) >= 0 {
           er_kt = el::def(e, el_types::struct_enum_def(er_slot)).known_type;
           er_place = if calls(e, el_ir::unspan(ops[0]!), "OpGetField") { ops[0]! } else { el::cl(e, "OpGetField", [ops[0]!, ir::NdInt { n: 0 }, ir::NdInt { n: er_kt }]) };
@@ -2146,6 +2199,11 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         rbs_ne = if len(abounds) > 0 { abounds } else { [bound] };
         nt = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_ne, rbs_ne);
         if !el_types::names_type_var(e, nt) {
+          nt_peeled = match nt { TyRefVar { inner: nti } => nti, _ => nt };
+          bare_ref = match nt_peeled { TyReference { n: ntd } => if !starts_with(el::def(e, ntd).name, "__tuple<") && !e.value_structs.contains(ntd) { ntd } else { -1 }, _ => -1 };
+          if bare_ref >= 0 {
+            return el::cl(e, if bl.name == "tvnulleq" { "OpEqRef" } else { "OpNeRef" }, [ops[0]!, el::cl(e, "OpNullRefSentinel", [])]);
+          }
           saved_fp_ne = e.first_pass;
           e.first_pass = false;
           ne_res = el_ex_operator::builtin_op(e, vars, if bl.name == "tvnulleq" { "==" } else { "!=" }, ex(ops[0]!, nt), ex(ir::NdNull, ir::TyNull)).code;

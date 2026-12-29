@@ -365,13 +365,7 @@ impl Parser {
         // `-> T` looked concrete, the lambda took a return buffer, and an integer instance
         // kept a `__retbuf` no call through a function value hands it.  An interface's
         // associated type is no variable here, as in [`Self::template_vars`].
-        let mut tvs = Vec::new();
-        self.data.placeholders_in(t, &mut tvs);
-        tvs.retain(|tv| {
-            let parent = self.data.def(*tv).parent;
-            !((parent as usize) < self.data.definitions.len()
-                && self.data.def_type(parent) == DefType::Interface)
-        });
+        let tvs = self.type_vars_in(t);
         // `Type::contains_def` is the keystone-backed answer to "does this type mention
         // `d_nr`?" — `any_node` over `Type::for_each_child`, so it descends every
         // child-bearing variant and a new one extends ONE match.  The hand-rolled
@@ -384,6 +378,19 @@ impl Parser {
         // (`Box<T>`, @PLN165 D5) is a record whatever `T` becomes — the ABI its concrete twin
         // has (a `__retbuf`), so `type_mentions` would be the wrong question here.
         tvs.iter().any(|tv| t.contains_def(*tv))
+    }
+
+    /// The type variables `t` is written over, through an open instance (`Box<T>`) and an
+    /// element that may be absent (`vector<T?>`) as well.
+    pub(super) fn type_vars_in(&self, t: &Type) -> Vec<u32> {
+        let mut tvs = Vec::new();
+        self.data.placeholders_in(t, &mut tvs);
+        tvs.retain(|tv| {
+            let parent = self.data.def(*tv).parent;
+            !((parent as usize) < self.data.definitions.len()
+                && self.data.def_type(parent) == DefType::Interface)
+        });
+        tvs
     }
 
     pub(super) fn return_shape_depends_on_type_var(&self, t: &Type) -> bool {
@@ -1434,6 +1441,7 @@ impl Parser {
             }
         }
         self.fill_monomorph_body(d_nr, g_nr, new_code, &tmpl_vars, &bindings);
+        let declared = self.data.def(d_nr).returned().clone();
         self.derive_monomorph_return_deps(d_nr, g_nr);
         self.row_instance(d_nr, g_nr);
         // loft#1023 — a template declared BELOW its caller has not had its pass-2 body
@@ -1448,9 +1456,13 @@ impl Parser {
         }
         self.instantiate_nested_generics(d_nr, &bindings);
         self.lower_monomorph_place_calls(d_nr);
+        self.data.definitions[d_nr as usize].returned = declared.clone();
+        self.derive_monomorph_return_deps(d_nr, g_nr);
+        self.own_handed_values(d_nr);
         // loft#1934 — and again once the nested calls name their INSTANCES: a tail that
         // forwards a nested generic's borrow (`g5<T>(x) -> T { g1(x) }`) read the TEMPLATE's
-        // dep-free `-> T` above.  Only where no dep was derived, so nothing is written twice.
+        // dep-free `-> T` above, and a name bound to one is a copy of its own.
+        self.data.definitions[d_nr as usize].returned = declared;
         self.derive_monomorph_return_deps(d_nr, g_nr);
         // loft#2179 — what the deps could not name, the body now copies: an instance declared
         // fresh returns no parameter's store.

@@ -427,6 +427,16 @@ impl Parser {
         true
     }
 
+    /// At a nested `fn` an earlier reading of these tokens made a bind of (`@FR-L-FnNested`): a
+    /// calculated default is read where it stands and again in a function of its own.
+    fn nested_fn_read_again(&mut self) -> bool {
+        !self.nested_fns.is_empty()
+            && self.lexer.fn_bind_open().is_some_and(|open| {
+                self.nested_fns
+                    .contains_key(&super::vectors::nested_fn_key(&open))
+            })
+    }
+
     /// Does `name` name a local or parameter whose binding has not ended (`@FR-B-Scope`)?
     fn names_live_local(&self, name: &str) -> bool {
         self.vars.name_exists(VarName::written(name)) && {
@@ -748,7 +758,11 @@ impl Parser {
             // errors like "Expect token =" + "Expect constants to be in
             // upper case".  `fn` is special-cased because `fn(args) {...}`
             // is also a lambda expression — only reject `fn <name>(...)`.
-            let nested_fn = self.lexer.peek_token("fn") && self.nested_fn_statement();
+            let nested_fn = if self.lexer.peek_token("fn") {
+                self.nested_fn_statement()
+            } else {
+                self.nested_fn_read_again()
+            };
             let bad_kw: Option<&'static str> = if self.lexer.peek_token("struct") {
                 Some("struct")
             } else if self.lexer.peek_token("enum") {

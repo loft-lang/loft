@@ -185,7 +185,7 @@ fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, 
 // says present, else the reference null sentinel; the view keeps the slot's deps.  Any other
 // value is answered as it is.  The slot is read twice, so it must be a place; a value that is
 // not (a block that builds one) is refused by name.  Pass 1 answers the type only.
-pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
+pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT = ir::TyVoid) -> Ex? {
   // (A view of a keyed member over a `vector<S?>` group's records — its loop variable, its
   // element — is typed as the `__nullable<S>` record itself; its slot is the same tagged one,
   // `@FR-Col-Group`, `@FR-L-Null-Tag`.)
@@ -230,7 +230,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     }
   }
   // Anything else is named first, in a work-ref that borrows the slot's store.
-  named = el_vars::work_ref(vars, x.tp);
+  named = el_vars::work_ref(vars, if !(src_tp is TyVoid) { src_tp } else { x.tp });
   el_vars::set_skip_free(vars, named, "emit_nullable_slot_read");
   el_vars::mark_inline(vars, named, "emit_nullable_slot_read");
   // The view borrows the store `named` holds: with no deps of its source to inherit, it names
@@ -277,7 +277,7 @@ pub fn record_item(e: el::El, vars: el_vars::Vars, raw: Ex, to: ir::TypeT, nth: 
   ex(x.code, el_types::base(x.tp))
 }
 
-fn slot_call_def(e: el::El, n: ir::Node) -> integer {
+pub fn slot_call_def(e: el::El, n: ir::Node) -> integer {
   match el_ir::unspan(n) {
     NdCall { def_nr: d, args } => if el::def(e, d).name == "OpGetField" && len(args) > 0 {
       match el_ir::unspan(args[0]!) {

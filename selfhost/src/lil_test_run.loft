@@ -174,21 +174,24 @@ pub fn base_name(f: text) -> text {
 // Resolve a `--lib` or `--project` directory from `@ARGS` / CLI against the invocation directory,
 // falling back to the language-suite root when `f` lies inside `<suite>/rules/...` (`elab_gate.py`).
 fn resolve_dir_for(f: text, raw: text) -> text {
-  if raw == "" || raw.starts_with("/") || exists(raw) {
+  if raw == "" || raw.starts_with("/") {
     return raw;
+  }
+  if exists(raw) {
+    return el::absolute(raw);
   }
   rules_at = f.find("/rules/") ?? -1;
   if rules_at > 0 {
     suite_cand = "{f[0..rules_at]}/{raw}";
     if exists(suite_cand) {
-      return suite_cand;
+      return el::absolute(suite_cand);
     }
   }
   fdir = parent_dir(f);
   if fdir != "" {
     rel_cand = "{fdir}/{raw}";
     if exists(rel_cand) {
-      return rel_cand;
+      return el::absolute(rel_cand);
     }
   }
   raw
@@ -661,7 +664,7 @@ pub fn compile_bundle_with_placed(
       b_for_lint.open_world = true;
     }
     lil_layout::warn(e.diags, b_for_lint, f);
-    post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
+    post_scope_lints::bind_and_lint(e, b_for_lint, tree ?? 0, upto);
     if !diagnostics::has_errors(e.diags) {
       b = b_for_lint;
       if !diagnostics::has_errors(e.diags) {
@@ -822,6 +825,46 @@ pub fn find_pkg_root(f: text) -> text {
     cur = parent_dir(cur);
   }
   ""
+}
+
+pub fn require_native_on() -> boolean {
+  rv = (env_variable("LOFT_REQUIRE_NATIVE") ?? "").to_lowercase();
+  rv == "1" || rv == "true"
+}
+
+pub fn require_native_libs_refusal(b: ir::Bundle, prog_path: text) -> text {
+  if !require_native_on() {
+    return "";
+  }
+  abs_prog = canonical_path(prog_path);
+  own_raw = find_pkg_root(abs_prog);
+  own_pkg = if own_raw != "" { canonical_path(own_raw) } else { "" };
+  first_lib = "";
+  count = 0;
+  for d in b.data.definitions {
+    if d.source <= el::MAIN_SOURCE || d.def_type != el::DT_FUNCTION || d.c_sig != "" || d.native != "" || d.synthetic != "" {
+      continue;
+    }
+    if el_ir::unspan(d.code[0] ?? ir::NdNull) is NdNull {
+      continue;
+    }
+    df = canonical_path(d.position.file);
+    if own_pkg != "" && (df == own_pkg || df.starts_with("{own_pkg}/")) {
+      continue;
+    }
+    ld = find_pkg_root(df);
+    lib_id = if ld != "" { canonical_path(ld) } else { df };
+    if first_lib == "" {
+      first_lib = lib_id;
+    }
+    if lib_id == first_lib {
+      count += 1;
+    }
+  }
+  if first_lib == "" {
+    return "";
+  }
+  "loft: LOFT_REQUIRE_NATIVE is set, but library '{first_lib}' has no compiled unit ({count} function(s) would run interpreted) — refusing to silently interpret it. Run with `--native`, or unset LOFT_REQUIRE_NATIVE."
 }
 
 fn coverage_rel_path(src: text, test_file: text, pkg_root: text) -> text {
@@ -1224,6 +1267,11 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     return if rc != 0 { rc } else { 3 };
   }
   b = compiled!;
+  why_rn = require_native_libs_refusal(b, prog_path);
+  if why_rn != "" {
+    eprintln(why_rn);
+    return 1;
+  }
   if start != "" {
     for d in b.data.definitions { if d.name == "n_{start}" { img.main = d#index; } }
   }
@@ -1828,8 +1876,7 @@ pub fn read_in_memory(std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vec
     post_scope_lints::c_binding_call_unsupported(e, e.b);
     if len(e.refused) == 0 {
       b = front_bundle::graft(std, e.b);
-      b_lint = front_bundle::lint_snapshot(b);
-      post_scope_lints::run_post_scope_lints(e, b_lint, tree!);
+      post_scope_lints::bind_and_lint(e, b, tree!, upto);
       if world != "" { lil_layout::warn_running(e.diags, b, f, world); }
     }
   }

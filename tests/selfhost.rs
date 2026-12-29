@@ -163,12 +163,18 @@ selfhost_files! {
     the_selfhost_said_json_tests_pass => "said_json_test.loft",
     the_selfhost_said_parse_tests_pass => "said_parse_test.loft",
     the_selfhost_scratch_tests_pass => "scratch_test.loft",
+    the_selfhost_store_compact_load_tests_pass => "store_compact_load_test.loft",
+    the_selfhost_upgrade_notice_tests_pass => "upgrade_notice_test.loft",
 }
 
 /// Files that run the loft-written compiler itself (`selfhost/bench/lil_loft.py`), which this run
 /// does not have: building its three programs takes tens of minutes.  The port check
 /// (`selfhost/bench/lil_check.py`) has them built and runs these files on both halves.
-const PORT_CHECK_FILES: &[&str] = &["abstract_alias_test.loft", "superseded_lib_test.loft"];
+const PORT_CHECK_FILES: &[&str] = &[
+    "abstract_alias_test.loft",
+    "env_switches_test.loft",
+    "superseded_lib_test.loft",
+];
 
 /// A test file added to `selfhost/tests/` runs only once it has its test above, or is one the port
 /// check runs.

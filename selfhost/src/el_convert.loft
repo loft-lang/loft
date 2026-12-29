@@ -922,10 +922,43 @@ pub fn absent_tuple(e: el::El, t: ir::TypeT) -> ir::Node? {
   match el_types::base(t) {
     TyTuple { elems } => ir::NdTuple { items: [for m in elems {
       mb = el_types::base(m);
-      if mb is TyTuple { absent_tuple(e, mb) ?? ir::NdNull } else { null_of(e, el_types::without_deps(if struct_enum(mb) { ir::TyReference { n: 0, dep: [] } } else { mb })) ?? ir::NdNull }
+      if mb is TyTuple { absent_tuple(e, mb) ?? ir::NdNull } else { null_value(e, m) ?? ir::NdNull }
     }] },
     _ => null
   }
+}
+
+// `Parser::null_value`: the typed null a value position delivers for `tp` (`@FR-L-Null`,
+// `@FR-Disp-Return`, loft#793, loft#936, loft#3434) — peels `τ?`, answers the reference sentinel
+// for struct enums, records, and collections, a zero function reference for `fn(…)`, the absent
+// tuple for an unboxed tuple, and `null_of` for scalars, text, and plain enums.
+pub fn null_value(e: el::El, tp: ir::TypeT) -> ir::Node? {
+  rb = el_types::without_deps(el_types::base(tp));
+  if rb is TyReference && el_types::type_var(e, rb) >= 0 {
+    return el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(tp), "tvnullvalue");
+  }
+  if rb is TyFunction {
+    return ir::NdFnRef { def_nr: 0, var: el::NO_TYPE, t: [rb] };
+  }
+  match rb {
+    TyRefVar { inner } => {
+      if el_types::base(inner) is TyText {
+        d = el::def_nr(e, "OpConvTextFromNull");
+        return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };
+      }
+      d2 = el::def_nr(e, "OpNullRefSentinel");
+      return if d2 < 0 { null } else { ir::NdCall { def_nr: d2, args: [] } };
+    },
+    _ => {}
+  }
+  if rb is TyReference || el_types::keyed_elem(rb) >= 0 || rb is TyVector || rb is TyIterator || struct_enum(rb) {
+    d = el::def_nr(e, "OpNullRefSentinel");
+    return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };
+  }
+  if rb is TyTuple {
+    return ir::NdNull;
+  }
+  null_of(e, rb)
 }
 
 // A plain scalar or a text: the values whose null is a sentinel of their own type.

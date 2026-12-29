@@ -603,6 +603,13 @@ impl Parser {
         });
     }
 
+    /// `@FR-B-Scope` — does the statement being parsed start the binding of `var`?
+    pub(crate) fn starts_binding(&self, var: u16) -> bool {
+        self.binding_starts
+            .iter()
+            .any(|(c, v, _)| (*c, *v) == (self.context, var))
+    }
+
     /// `@FR-B-Scope` — a binding starts when the statement that binds it COMPLETES, so a
     /// read of the variable on that statement's right-hand side reads nothing: on its first
     /// binding no value was ever written, and after its block ended the old one is gone.
@@ -1019,6 +1026,25 @@ impl Parser {
         // each instance (`Parser::TV_FIELD`, bound by `bind_instance_code`).
         // Inside the function a `$`-reading default was lowered into, `$` is that function's
         // first parameter (`dollar_record`), which IS `Var(0)` there too.
+        // A lambda in that function captures the parameter, as it does any other.
+        let in_lambda = name == "$" && self.in_lambda_body();
+        if in_lambda && self.init_field_tracking {
+            self.init_reads_record = true;
+            // (Read in place, a lambda has no record to take a field's type from.)
+            self.default_reads_later = true;
+        }
+        if in_lambda && let Some(record) = self.dollar_record {
+            let tp = self.parse_var_inner(code, Self::RECORD_PARAM, parent_tp, name_pos);
+            if self.init_field_tracking {
+                self.init_dollar_uses += 1;
+                self.init_captured_record = Some(code.clone());
+            }
+            // (Taken as its enum, a generic enum's variant is still the variant `$` names.)
+            return match tp.base() {
+                Type::Enum(_, true, deps) => Type::Reference(record, deps.clone()),
+                _ => tp,
+            };
+        }
         if name == "$"
             && let Some(record) = self.dollar_record
         {
@@ -4115,6 +4141,10 @@ impl Parser {
                 // inferred: that refusal is the report, so answer "reported" and let the caller
                 // poison the value rather than add an "Unknown variable" per read (loft#2085).
                 if self.vars.is_argument(*nr) && self.vars.tp(*nr).is_unknown() {
+                    return true;
+                }
+                if self.starts_binding(*nr) {
+                    // `read-in-own-binding` named the read already.
                     return true;
                 }
                 let name = self.vars.name(*nr).to_string();
@@ -7593,7 +7623,9 @@ impl Parser {
             self.check_visibility("literal-field", td_nr, nr);
         }
         if nr == usize::MAX {
-            if let Some(s) = self.suggest_field_name(td_nr, &field) {
+            if self.default_awaits_field_of(td_nr) {
+                self.default_reads_later = true;
+            } else if let Some(s) = self.suggest_field_name(td_nr, &field) {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -8615,36 +8647,59 @@ impl Parser {
         inst
     }
 
+    /// Field `a` of `d` where it was declared: an instance's is its template's, by name — a
+    /// template also holds its methods, and one may stand between two fields.
+    fn declared_field(&self, d: u32, a: usize) -> (u32, usize) {
+        let def = self.data.def(d);
+        // A variant of a generic enum's instance: the variant of that name in the template.
+        let template = if def.def_type() == DefType::EnumValue && def.parent != u32::MAX {
+            self.data
+                .variant_of(self.data.def(def.parent).instance_of, def.name())
+        } else {
+            def.instance_of
+        };
+        if template == u32::MAX {
+            return (d, a);
+        }
+        match self
+            .data
+            .attr(template, &self.data.def(d).attributes()[a].name)
+        {
+            usize::MAX => (d, a),
+            at => (template, at),
+        }
+    }
+
+    /// The `assert(…)` on field `a` of `d`, bound to `d`.  An instance runs its TEMPLATE's:
+    /// the copy `instance_def` took can predate the template's pass-2 parse, which is when a
+    /// field check is stored.
+    pub(crate) fn field_check(&mut self, d: u32, a: usize) -> Value {
+        let (owner, a) = self.declared_field(d, a);
+        let code = self.data.def(owner).attributes()[a].check.clone();
+        self.bind_instance_code(code, d)
+    }
+
+    /// The stored default of field `a` of `d`, bound to `d`: an instance reads its TEMPLATE's, as
+    /// [`Parser::field_check`] does, since what it calls may be declared below the struct.
+    pub(crate) fn field_default_code(&mut self, d: u32, a: usize) -> Value {
+        let (owner, a) = self.declared_field(d, a);
+        let code = self.data.attr_value(owner, a);
+        let code = self.bind_instance_code(code, d);
+        let own = self.record_param_type(d);
+        self.instance_default(code, &[own])
+    }
+
+    /// The message of that check, read where [`Parser::field_check`] reads the check.
+    pub(crate) fn field_check_message(&self, d: u32, a: usize) -> Value {
+        let (owner, a) = self.declared_field(d, a);
+        self.data.def(owner).attributes()[a].check_message.clone()
+    }
+
     /// Bind code a generic struct's declaration lowered — a field `assert`, a stored default
     /// that reads the record — to its instance `d` (@PLN165): each field read the template
     /// deferred (`Parser::TV_FIELD` naming the template, whose positions depend on the
     /// arguments) becomes the instance's own read, as its twin's declaration lowered it.
     /// Any other definition's code is returned as it is.
-    /// The `assert(…)` on field `a` of `d`, bound to `d`.  An instance runs its TEMPLATE's:
-    /// the copy `instance_def` took can predate the template's pass-2 parse, which is when a
-    /// field check is stored.
-    pub(crate) fn field_check(&mut self, d: u32, a: usize) -> Value {
-        let template = self.data.def(d).instance_of;
-        let owner = if template != u32::MAX && a < self.data.def(template).attributes().len() {
-            template
-        } else {
-            d
-        };
-        let code = self.data.def(owner).attributes()[a].check.clone();
-        self.bind_instance_code(code, d)
-    }
-
-    /// The message of that check, read where [`Parser::field_check`] reads the check.
-    pub(crate) fn field_check_message(&self, d: u32, a: usize) -> Value {
-        let template = self.data.def(d).instance_of;
-        let owner = if template != u32::MAX && a < self.data.def(template).attributes().len() {
-            template
-        } else {
-            d
-        };
-        self.data.def(owner).attributes()[a].check_message.clone()
-    }
-
     pub(crate) fn bind_instance_code(&mut self, mut code: Value, d: u32) -> Value {
         let template = self.data.def(d).instance_of;
         if template == u32::MAX || code == Value::Null {
@@ -8656,7 +8711,9 @@ impl Parser {
                 && let [Value::Int(open), Value::Int(f_nr), receiver] = &bl.operators[..]
                 && *open as u32 == template
             {
-                let (f_nr, receiver) = (*f_nr as usize, receiver.clone());
+                // (By name, as `declared_field`: the template's methods stand among its fields.)
+                let name = self.data.attr_name(template, *f_nr as usize);
+                let (f_nr, receiver) = (self.data.attr(d, &name), receiver.clone());
                 *v = self.get_field(d, f_nr, receiver);
             }
         });
@@ -9319,28 +9376,8 @@ impl Parser {
             self.advise_linked_group_fill(td_nr, &sinks.filled_collections, &literal_pos);
             let primed = std::mem::take(&mut sinks.group_primed);
             self.object_init(&mut list, td_nr, 0, code, &found_fields, &primed);
-            // loft#1266 — the linked-group maintenance a bulk vector fill skips, emitted
-            // once the whole body is read and AFTER `object_init`, which is the last thing
-            // that can write a member's header.
             let fills = std::mem::take(&mut sinks.group_fills);
-            self.group_keyed_member_writes(&mut list, code, td_nr);
-            if !fills.is_empty() {
-                let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
-                // A second member the literal gives records to has filed them in this one's
-                // views already: those forget them, and the walk of the vector finds them all.
-                let handed: HashSet<u16> = sinks
-                    .filled_collections
-                    .iter()
-                    .map(|f| self.field_position(td_nr, f))
-                    .collect();
-                for to in &fills {
-                    let holders = self.group_holders(to, Some(&parent_ty));
-                    if self.group_filled_twice(&holders, &handed) {
-                        list.extend(self.group_sibling_resets(&holders));
-                    }
-                    list.extend(self.group_sibling_fills(&holders));
-                }
-            }
+            self.group_fills_owed(&mut list, code, td_nr, &fills, &sinks.filled_collections);
             // emit all field constraint checks after construction completes.
             let assert_dnr = self.data.def_nr("n_assert");
             for a_nr in 0..self.data.def(td_nr).attributes().len() {
@@ -10304,14 +10341,32 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Default-Field` — the record of type `d` that stands `pos` bytes into `code`: what `$`
+    /// names in the defaults of a struct field that was itself left out.
+    fn record_at(&mut self, d: u32, code: &Value, pos: u16) -> Value {
+        if pos == 0 {
+            return code.clone();
+        }
+        let kt = Value::Int(i32::from(self.data.def(d).known_type()));
+        self.cl(
+            "OpGetField",
+            &[code.clone(), Value::Int(i32::from(pos)), kt],
+        )
+    }
+
     /// Recursively replace `Value::Var(0)` (the record placeholder used in field default
     /// expressions) with the actual record reference from the calling context.
     pub(crate) fn replace_record_ref(mut val: Value, record: &Value) -> Value {
-        val.map_nodes(&mut |n| {
+        // What was put in is not walked again: `record` is an expression of the CALLER's frame,
+        // where variable 0 is a variable of its own.
+        fn put(n: &mut Value, record: &Value) {
             if matches!(n, Value::Var(0)) {
                 *n = record.clone();
+            } else {
+                n.for_each_child_mut(&mut |c| put(c, record));
             }
-        });
+        }
+        put(&mut val, record);
         val
     }
 
@@ -10399,6 +10454,35 @@ impl Parser {
         // collections and always were.
         groups.retain(|(_, m)| m.len() >= 2 && m.iter().any(|x| x.keyed));
         groups
+    }
+
+    /// loft#1266 — the linked-group maintenance that a bulk vector fill skips, for a literal of `d`
+    /// built at `code` whose body gave the fields `filled`; `fills` names the places filled in bulk.
+    /// It runs once the whole body is read and after `object_init`, which is the last thing that
+    /// can write a member's header.
+    pub(super) fn group_fills_owed(
+        &mut self,
+        list: &mut Vec<Value>,
+        code: &Value,
+        d: u32,
+        fills: &[Value],
+        filled: &HashSet<String>,
+    ) {
+        self.group_keyed_member_writes(list, code, d);
+        if fills.is_empty() {
+            return;
+        }
+        let parent_ty = Type::Reference(d, crate::data::Deps::none());
+        // A second member the literal gives records to has filed them in this one's views already:
+        // those forget them, and the walk of the vector finds them all.
+        let handed: HashSet<u16> = filled.iter().map(|f| self.field_position(d, f)).collect();
+        for to in fills {
+            let holders = self.group_holders(to, Some(&parent_ty));
+            if self.group_filled_twice(&holders, &handed) {
+                list.extend(self.group_sibling_resets(&holders));
+            }
+            list.extend(self.group_sibling_fills(&holders));
+        }
     }
 
     /// A whole KEYED value a literal (or a field default) writes into a member
@@ -10770,8 +10854,7 @@ impl Parser {
             // OpDatabase/set_default_value.  The Reference-recursion / to_default paths
             // below would write inner-struct field defaults over the inline enum bytes
             // and corrupt the record; "absent" is exactly discriminant 0, so skip it.
-            let default = self.data.attr_value(td_nr, aid);
-            let mut default = self.bind_instance_code(default, td_nr);
+            let mut default = self.field_default_code(td_nr, aid);
             let tagged = match tp.base() {
                 Type::Enum(e, true, _) if self.data.def(*e).name.starts_with("__nullable<") => {
                     Some(*e)
@@ -10956,9 +11039,11 @@ impl Parser {
                 // freed at scope end (NOT skip_free, unlike the `s = Idle`
                 // assignment case where the LHS owns the store directly).
                 let fresh = self.vars.work_refs(&tp, &mut self.lexer);
-                default = Self::rehome_variant_default(default, own, fresh, code);
+                let record = self.record_at(td_nr, code, pos);
+                default = Self::rehome_variant_default(default, own, fresh, &record);
             } else {
-                default = Self::replace_record_ref(default, code);
+                let record = self.record_at(td_nr, code, pos);
+                default = Self::replace_record_ref(default, &record);
             }
             // loft#698 — a default that CALLS something (the function a default needing a
             // temporary is lowered into, or a plain `= mk()`) is stored with its user

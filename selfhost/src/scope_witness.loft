@@ -452,10 +452,19 @@ fn witness_value_branch(v: ir::Node) -> boolean {
   }
 }
 
+// port: is_checked_read
+// A `!` read, whose block copies a part into a temp as an arm of a branch does (loft#3457)?
+fn is_checked_read(v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => block[0]!.name == "ncr" && env_variable("LOFT_NO_UNWRAP_COPY_WITNESS") == null,
+    _ => false
+  }
+}
+
 fn branch_bound_locals(n: ir::Node, out: vector<integer>) {
   match n { NdSpan { inner } => { branch_bound_locals(inner, out); return; }, _ => {} }
   match n {
-    NdSet { var: x, inner: rhs } => if witness_value_branch(rhs) {
+    NdSet { var: x, inner: rhs } => if witness_value_branch(rhs) || is_checked_read(rhs) {
       scope_scan::set_add(out, x);
     },
     _ => {}
@@ -775,11 +784,18 @@ fn call_mints(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean 
     if d.returned_ref {
       return false;
     }
-    if binds::loft_defined(b, fn_nr!) && !binds::return_adopts_fresh_store(d) {
+    if binds::loft_defined(b, fn_nr!) && (!binds::return_adopts_fresh_store(d) || (scope_fn::unspan(value) is ir::NdCall && answers_without_a_buffer(d))) {
       return true;
     }
   }
   owned(s, b, value)
+}
+
+// `@FR-F-Ret`, `@FR-O-Witness` — does a function hand its answer over with no buffer of the
+// caller's?  The bind then adopts what the callee held, or copies what it may have borrowed, and the
+// local is the store's one owner.  `LOFT_NO_BUFFERLESS_MINT=1` answers false.
+fn answers_without_a_buffer(d: ir::Definition) -> boolean {
+  binds::hidden_return_buffer_attr(d) == null && env_variable("LOFT_NO_BUFFERLESS_MINT") == null
 }
 
 // Does this bind hand the local a view of storage

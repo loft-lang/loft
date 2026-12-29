@@ -545,6 +545,12 @@ fn field_record_holds() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_FIELD_RECORD_HOLDS").is_none())
 }
 
+/// `LOFT_RECORDS_NO_FIELD_CAPTURE_FREE=1` — a capture freed through the struct's fn field that
+/// holds the closure is not read as a free (`Run::free_field_capture`).
+fn field_capture_free() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FIELD_CAPTURE_FREE").is_some())
+}
+
 /// `LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD=1`: a capture into a fn field's record is taken over
 /// even where the captured store holds the record's own host (the records' bisect switch).
 fn hosted_capture_hold() -> bool {
@@ -1599,7 +1605,8 @@ struct Run<'a> {
     /// A sibling argument's view into a record a callee's whole write replaces
     /// (`Run::sibling_views_of_written`): the write releases the old record inside a store that
     /// lives on, and the heap graphs follow stores, not the records within one, so they veto
-    /// none of them.
+    /// none of them.  Nor do they follow a closure a callee writes through its `&` parameter
+    /// (`Run::closures_written`), whose leak is kept here too.
     sibling_write_found: BTreeSet<Finding>,
     /// A function breaking its contract with its caller: a body a call through a function value
     /// reaches answering a store a parameter holds (`Run::value_answer`, `@FR-O-Opaque`), a
@@ -2374,15 +2381,41 @@ fn closure_records(
             {
                 leaving.insert(*g);
             }
-            rhs.walk(&mut |m| {
-                if let Value::FnRef(_, w, _) = m
-                    && *w != u16::MAX
-                {
-                    fn_record.insert(*g, *w);
-                }
-            });
+            if let Some(w) = built_record(data, rhs) {
+                fn_record.insert(*g, w);
+            }
         }
     });
+}
+
+/// The record of the closure `rhs` builds for the name it is bound to: the last one written in it.
+/// `@FR-L-CapOwn` — one built as an argument that the call's answer captures (`a = wrap(fn() { i })`)
+/// is not the name's: the name holds the closure `wrap` made over it, and calling it reads the
+/// argument's record.  `LOFT_RECORDS_NO_ARGUMENT_BUILD=1` takes it as the name's.
+fn built_record(data: &Data, rhs: &Value) -> Option<u16> {
+    let rhs = rhs.unspan();
+    if let Value::FnRef(_, w, _) = rhs
+        && *w != u16::MAX
+    {
+        return Some(*w);
+    }
+    let captured = match rhs {
+        Value::Call(d, _)
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ARGUMENT_BUILD").is_some()) =>
+        {
+            crate::capture_takeover::captured_params(data, *d)
+        }
+        _ => Vec::new(),
+    };
+    let mut found = None;
+    let mut at = 0;
+    rhs.for_each_child(&mut |c| {
+        if !captured.contains(&at) {
+            found = built_record(data, c).or(found);
+        }
+        at += 1;
+    });
+    found
 }
 
 fn is_analysed(data: &Data, d: u32) -> bool {
@@ -2510,6 +2543,9 @@ fn finding_lines(data: &Data, d: u32, run: &Run) -> (Vec<String>, ShapeOut) {
             run.shape.vetoes_leak(f.site)
         } else {
             run.shape.vetoes(f.kind, subject, *line)
+                || run
+                    .host_of_record(subject)
+                    .is_some_and(|host| run.shape.vetoes(f.kind, &host, *line))
         };
         if f.kind == "leak"
             && run.shape.explain

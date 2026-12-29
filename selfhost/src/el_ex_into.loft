@@ -1122,7 +1122,7 @@ pub fn nested_literal(e: el::El, vars: el_vars::Vars, v: integer, at: ir::TypeT,
   }
   match at {
     TyReference { n: fd, dep } => {
-      if dep.contains(el_types::MARKER) || el::def(e, fd).def_type != el::DT_STRUCT || struct_literal_def(e, fe) != fd {
+      if dep.contains(el_types::MARKER) || el::def(e, fd).def_type != el::DT_STRUCT || struct_literal_def(e, fe) != fd || match e.p.nodes[fe] { SStructLit { member: nlm } => nlm != "", _ => false } {
         return -1;
       }
       fd
@@ -2317,13 +2317,32 @@ pub fn field_checks_one(e: el::El, d: integer, a: integer, r: ir::Node, file: te
 // TEMPLATE's, whose open field reads (`tvfield`) are closed onto the instance
 // (`bind_instance_code`).
 pub fn field_check(e: el::El, d: integer, a: integer) -> ir::Node {
-  t = el::def(e, d).instance_of;
-  owner = if t >= 0 && a < len(el::def(e, t).attributes) { t } else { d };
-  code = el::def(e, owner).attributes[a]!.check[0] ?? ir::NdNull;
-  if owner == d {
-    return code;
+  t = declared_in(e, d, a);
+  if t < 0 {
+    return el::def(e, d).attributes[a]!.check[0] ?? ir::NdNull;
   }
-  close_template_reads(e, d, owner, code)
+  close_template_reads(e, d, t, el::def(e, t).attributes[attr_nr(el::def(e, t), el::def(e, d).attributes[a]!.name)]!.check[0] ?? ir::NdNull)
+}
+
+// `Parser::declared_field`: the template that declares field `a` of `d` — for a variant of a
+// generic enum's instance, the variant of that name in the template — or -1 where `d` declares
+// it itself.  The field is found there by its name.
+fn declared_in(e: el::El, d: integer, a: integer) -> integer {
+  def = el::def(e, d);
+  t = if def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 { if el::def(e, def.parent).instance_of >= 0 { el::variant_of(e, el::def(e, def.parent).instance_of, def.name) } else { -1 } } else { def.instance_of };
+  if t >= 0 && attr_nr(el::def(e, t), def.attributes[a]!.name) >= 0 { t } else { -1 }
+}
+
+// `Parser::field_default_code`: the stored default of field `a` of `d`, bound to `d`.  An
+// instance reads its TEMPLATE's, as `field_check` does: what it calls may be declared below the
+// struct.
+pub fn field_default_code(e: el::El, d: integer, a: integer) -> ir::Node {
+  t = declared_in(e, d, a);
+  if t < 0 {
+    return el::def(e, d).attributes[a]!.value[0] ?? ir::NdNull;
+  }
+  code = el::def(e, t).attributes[attr_nr(el::def(e, t), el::def(e, d).attributes[a]!.name)]!.value[0] ?? ir::NdNull;
+  el_def_fields::instance_default(e, close_template_reads(e, d, t, code), [el_def_fields::record_param_type(e, d)])
 }
 
 // The `tvfield` reads of template `owner`'s fields in `code`, closed as reads of instance `d`'s.
@@ -2333,8 +2352,10 @@ fn close_template_reads(e: el::El, d: integer, owner: integer, open: ir::Node) -
     match tb {
       NdBlock { block } => {
         fnr = match el_ir::unspan(block[0]!.operators[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
-        if fnr >= 0 && fnr < len(el::def(e, d).attributes) {
-          code = el_ir::replace_subtree(code, tb, field_get(e, d, fnr, block[0]!.operators[2] ?? ir::NdNull) ?? ir::NdNull);
+        // (By name, as `declared_in`.)
+        at = if fnr >= 0 && fnr < len(el::def(e, owner).attributes) { attr_nr(el::def(e, d), el::def(e, owner).attributes[fnr]!.name) } else { -1 };
+        if at >= 0 {
+          code = el_ir::replace_subtree(code, tb, field_get(e, d, at, block[0]!.operators[2] ?? ir::NdNull) ?? ir::NdNull);
         }
       },
       _ => {}
@@ -2345,9 +2366,11 @@ fn close_template_reads(e: el::El, d: integer, owner: integer, open: ir::Node) -
 
 // `Parser::field_check_message`, read where `field_check` reads the check.
 pub fn field_check_message(e: el::El, d: integer, a: integer) -> ir::Node {
-  t = el::def(e, d).instance_of;
-  owner = if t >= 0 && a < len(el::def(e, t).attributes) { t } else { d };
-  el::def(e, owner).attributes[a]!.check_message[0] ?? ir::NdNull
+  t = declared_in(e, d, a);
+  if t < 0 {
+    return el::def(e, d).attributes[a]!.check_message[0] ?? ir::NdNull;
+  }
+  el::def(e, t).attributes[attr_nr(el::def(e, t), el::def(e, d).attributes[a]!.name)]!.check_message[0] ?? ir::NdNull
 }
 
 // The `tvfield` reads of template `t`'s fields inside `n`.
@@ -3345,6 +3368,18 @@ pub fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer,
   out_of_line_set(e, vars, fk[0]!, kt, sd, fe, init: true, owner_d: d, fname: el::def(e, d).attributes[a]!.name)
 }
 
+// The call of a default's function `d`, answering a `t`.  A function that answers into a buffer of the
+// caller's is handed one of this frame, not of the struct the default was written in
+// (`add_defaults`, loft#698); an instance of a generic one answers a store of its own and takes none.
+fn default_call(e: el::El, vars: el_vars::Vars, d: integer, args: vector<ir::Node>, t: ir::TypeT) -> ir::Node {
+  if starts_with(el::def(e, d).name, "i_") && len(el::def(e, d).attributes) == len(args) {
+    return ir::NdCall { def_nr: d, args: args };
+  }
+  w = el_vars::work_ref(vars, t);
+  el_vars::mark_caller_hidden_buf(vars, w, "add_defaults");
+  ir::NdCall { def_nr: d, args: args + [ir::NdVar { n: w }] }
+}
+
 // `object_init` for one omitted field at `base` bytes into the record `r`: a plain field its
 // type's default; a collection field its handle zeroed, the empty collection (`@FR-D-Coll`;
 // twice: the prime, then the default's own write); a struct field each of ITS fields' defaults, inline at its offset.  A number's default
@@ -3353,24 +3388,37 @@ pub fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer,
 pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: ir::Node, base: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
   at = def.attributes[a]!;
+  // (An instance's default is its template's, bound to the instance.)
+  at.value = [field_default_code(e, d, a)];
   pos = base + field_position(e, d, at.name);
   ft = at.typedef[0];
+  // `Parser::record_at`: what `$` names is the record that holds the field, which for a struct
+  // field that was itself left out stands `base` bytes into `r`.
+  rec = if base == 0 { r } else { el::cl(e, "OpGetField", [r, ir::NdInt { n: base }, ir::NdInt { n: el::def(e, d).known_type }]) };
   // A hoisted vector default (`n___dflt_<Struct>_<field>`): the field's handle primed, then the
   // function's answer appended — the function handed a `__ref_N` of the vector's type as its
   // buffer, minted here, on the second pass.
   match el_ir::unspan(at.value[0] ?? ir::NdNull) {
     NdCall { def_nr: hd, args: hda } => {
-      is_dflt = starts_with(ir::def_label(el::def(e, hd)), "n___dflt_") || ir::def_label(el::def(e, hd)).contains("___dflt_");
-      pre_c: vector<ir::Node> = if len(hda) > 0 { [r] } else { [] };
+      is_dflt = el::is_default_fn(e, hd);
+      // (A template's own literal never runs: each instance lowers it again, at its own types.)
+      if is_dflt && el_types::is_open_instance(e, d) {
+        return [];
+      }
+      pre_c: vector<ir::Node> = if len(hda) > 0 { [rec] } else { [] };
       pre_t: vector<ir::TypeT> = if len(hda) > 0 { [ir::TyReference { n: d, dep: [] }] } else { [] };
       // A text: the call itself, handed its work text as any text-answering call is.
-      if is_dflt && ft is TyText && base == 0 {
+      if is_dflt && ft is TyText {
         tc = el_ex_call::call_args(e, vars, hd, pre_c, pre_t);
         if tc == null {
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
-        return [el_ex_object::set_field(e, d, a, r, tc!.code)];
+        if base == 0 {
+          return [el_ex_object::set_field(e, d, a, r, tc!.code)];
+        }
+        tw = el_ex_object::write_at(e, at, r, ir::NdInt { n: pos }, tc!.code);
+        return if tw is NdNull { null } else { [tw] };
       }
       // `@FR-L-Null-Tag`: a nullable record field's default is the dense record, written with its
       // tag as the value of a field the literal names is.
@@ -3406,42 +3454,42 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
-        rw = el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] });
-        el_vars::mark_caller_hidden_buf(vars, rw, "add_defaults");
-        return [el_ir::v_block([el::cl(e, "OpCopyRecord", [ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: rw }] }, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])], ir::TyVoid, "tuple_field_set")];
+        return [el_ir::v_block([el::cl(e, "OpCopyRecord", [default_call(e, vars, hd, pre_c, ir::TyReference { n: btd, dep: [] }), el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])], ir::TyVoid, "tuple_field_set")];
       }
-      // (A nullable one, `hint: Ty? = TyInt { n: 4 }`, is written as the dense one is.)
-      hft = if el_types::base(ft) is TyEnum { el_types::base(ft) } else { ft };
+      // (A nullable one, `hint: Ty? = TyInt { n: 4 }`, is written as the dense one is, and so is a
+      // child, `next: H? = H { n: 2, next: null }`.)
+      hft = if el_types::base(ft) is TyEnum || (el_types::base(ft) is TyReference && el_schema::out_of_line(e, d, a)) { el_types::base(ft) } else { ft };
       if is_dflt && (hft is TyReference || match hft { TyEnum { is_ref } => is_ref, _ => false }) {
         rkt = el::def(e, match hft { TyReference { n: rsd } => rsd, TyEnum { n: red } => red, _ => 0 }).known_type;
-        rw = el_vars::work_ref(vars, el_types::without_deps(hft));
-        // (`add_defaults`: the hidden buffer a callee answers into is the caller's.)
-        el_vars::mark_caller_hidden_buf(vars, rw, "add_defaults");
+        hcall = default_call(e, vars, hd, pre_c, el_types::without_deps(hft));
         // One that would contain its host is the field's child.
         if el_schema::out_of_line(e, d, a) {
           hck = child_field(e, d, a, r, base);
-          hcall = ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: rw }] };
           hkt = match hck[1]! { NdInt { n } => n, _ => 65535 };
           return [el::cl(e, "OpSetChildRec", [hck[0]!, hcall, ir::NdInt { n: hkt + (if !e.first_pass && el_ex_link::gives_away_its_store(e, hcall) { 32768 } else { 0 }) }])];
         }
-        return [el::cl(e, "OpCopyRecord", [ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: rw }] }, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])];
+        return [el::cl(e, "OpCopyRecord", [hcall, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])];
       }
       if is_dflt && ft is TyVector {
         hin = match ft { TyVector { inner } => inner, _ => ir::TyVoid };
         hnm = el_types::elem_name(e, hin);
         hvt = if hnm == "" { -1 } else { el_schema::elem_vector_store(e, hin, hnm) };
         hrow = el_ex_vector::append_row(e, hin);
+        // (A `vector<integer?>` is stored as the list of what its element is held in.)
+        if hvt < 0 && hin is TyOptional {
+          if e.first_pass {
+            return [];
+          }
+          hvt = if hrow >= 0 { el_schema::vector_type(e, hrow) } else { -1 };
+        }
         if hvt < 0 || hrow < 0 {
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
-        hw = el_vars::work_ref(vars, el_types::without_deps(ft));
-        // (`add_defaults`: the hidden buffer a callee answers into is the caller's — this frame,
-        // not the struct the default was written in, loft#698.)
-        el_vars::mark_caller_hidden_buf(vars, hw, "add_defaults");
+        vcall = default_call(e, vars, hd, pre_c, el_types::without_deps(ft));
         return [
           el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]),
-          el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: hvt }]), ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: hw }] }, ir::NdInt { n: hrow }])
+          el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: hvt }]), vcall, ir::NdInt { n: hrow }])
         ];
       }
       if is_dflt && keyed_kind(ft) {
@@ -3477,7 +3525,13 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           return [el::cl(e, "OpSetChildRec", [fk[0]!, rehome_variant_default(at.value[0]!, cown, cfresh), fk[1]!])];
         }
       },
-      _ => {}
+      NdNull => {},
+      _ => {
+        if !e.first_pass {
+          el::refuse(e, "the default of a child field: {type_kind(ft)}");
+          return null;
+        }
+      }
     }
     return [el::cl(e, "OpSetChildRec", [fk[0]!, el::cl(e, "OpNullRefSentinel", []), fk[1]!])];
   }
@@ -3586,16 +3640,9 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
     return [];
   }
   val = ir::NdNull;
-  // (An instance's default reads the record as the template's does: `$.n + 1` of `Tally<T>`.)
   dval = at.value[0] ?? ir::NdNull;
-  if def.instance_of >= 0 && a < len(el::def(e, def.instance_of).attributes) {
-    tdv = el::def(e, def.instance_of).attributes[a]!.value[0] ?? ir::NdNull;
-    if len(open_field_reads(tdv, def.instance_of)) > 0 {
-      dval = close_template_reads(e, d, def.instance_of, tdv);
-    }
-  }
   if !(dval is NdNull) {
-    val = el_ir::replace_var(dval, 0, r);
+    val = el_ir::replace_var(dval, 0, rec);
   } else if omitted_enum >= 0 {
     if match ft { TyEnum { n: _, is_ref } => is_ref, _ => false } {
       ovd = el::variant_of(e, omitted_enum, el::def(e, omitted_enum).attributes[omitted_variant]!.name);

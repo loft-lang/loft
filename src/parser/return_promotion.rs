@@ -126,8 +126,12 @@ impl Parser {
     /// After the first promotion the attr carries the promoted local's
     /// name (the attr↔var coupling is by name), so the var is looked up
     /// through the attr's CURRENT name.  Returns None when the context
-    /// has no hidden heap attr or its var is not in this fn's table.
+    /// has no hidden heap attr or its var is not in this fn's table, and outside any function: a
+    /// parameter's default is read before the function it belongs to is recorded.
     pub(crate) fn return_buffer(&self) -> Option<(u16, u16)> {
+        if self.context == u32::MAX {
+            return None;
+        }
         let def = self.data.def(self.context);
         let a_idx = def.hidden_return_buffer_attr()?;
         let a = &def.attributes()[a_idx];
@@ -2350,11 +2354,15 @@ impl Parser {
                 // __ref_1 instead.
                 //
                 // A `vector<T>?` is delivered here where it is a view of a parameter — the
-                // parameter itself or a member of it (`return w`, `return t.xs`); every other
-                // nullable value has its own delivery at the end of the body
-                // (`deliver_mid_vector_returns`).
+                // parameter itself or a member of it (`return w`, `return t.xs`) — or a member read
+                // through a local (`r = mk(); return r.ys`), whose record this frame frees before
+                // the caller reads the answer (`@FR-F-Ret`).  Every other nullable value has its
+                // own delivery at the end of the body (`deliver_mid_vector_returns`).
                 if let Type::Vector(elm_tp, dep) = t.base()
-                    && (!matches!(t, Type::Optional(_)) || self.views_a_parameter(&v))
+                    && (!matches!(t, Type::Optional(_))
+                        || self.views_a_parameter(&v)
+                        || (matches!(v.unspan(), Value::Call(..) | Value::TupleGet(..))
+                            && self.return_projects_into_local(&v)))
                 {
                     let ref1_var = self.vars.var(VarName::made("__ref_1"));
                     // `__ref_1` is the promoted-local name after ref_return renames

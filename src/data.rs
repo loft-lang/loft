@@ -6040,17 +6040,33 @@ impl Definition {
             if Self::site_is_fresh(site.unspan(), vars, buf, null_ref, u32::MAX) {
                 continue;
             }
-            match site.unspan() {
-                Value::CallRef(v_nr, _)
-                    if vars.is_argument(*v_nr)
-                        && matches!(vars.tp(*v_nr).base(), Type::Function(..)) =>
-                {
-                    slots.push(*v_nr);
-                }
-                _ => return None,
+            if !Self::fnref_param_site(site, vars, &mut slots) {
+                return None;
             }
         }
         if slots.is_empty() { None } else { Some(slots) }
+    }
+
+    /// Is `site` a call through a fn-ref PARAMETER, or a branch whose every arm ends in one?  Their
+    /// slots go into `slots`.
+    fn fnref_param_site(
+        site: &Value,
+        vars: &crate::variables::Function,
+        slots: &mut Vec<u16>,
+    ) -> bool {
+        match site.unspan() {
+            Value::CallRef(v_nr, _) => {
+                slots.push(*v_nr);
+                vars.is_argument(*v_nr) && matches!(vars.tp(*v_nr).base(), Type::Function(..))
+            }
+            Value::If(_, t, f) => {
+                Self::fnref_param_site(t, vars, slots) && Self::fnref_param_site(f, vars, slots)
+            }
+            Value::Block(bl) => {
+                bl.operators.len() == 1 && Self::fnref_param_site(&bl.operators[0], vars, slots)
+            }
+            _ => false,
+        }
     }
 
     /// The definitions every return site DELEGATES to, when each site is a direct call —
@@ -6116,11 +6132,9 @@ impl Definition {
     #[must_use]
     pub fn has_fnref_return_site(&self) -> bool {
         let vars = &self.variables;
-        self.return_sites().iter().any(|site| {
-            matches!(site.unspan(), Value::CallRef(v_nr, _)
-                if vars.is_argument(*v_nr)
-                    && matches!(vars.tp(*v_nr).base(), Type::Function(..)))
-        })
+        self.return_sites()
+            .iter()
+            .any(|site| Self::fnref_param_site(site, vars, &mut Vec::new()))
     }
 
     #[must_use]
@@ -15142,7 +15156,11 @@ impl Data {
         };
         match self.def_names.get(key.rest, def.source) {
             Some(t) => t,
-            None => self.def_nr(key.rest),
+            // A default's own function is one the compiler made (`Self::made_nr`).
+            None => match self.def_names.get(&made_key(key.rest, true), def.source) {
+                Some(t) => t,
+                None => self.def_nr(key.rest),
+            },
         }
     }
 

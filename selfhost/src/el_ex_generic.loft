@@ -528,7 +528,8 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
         // `@FR-L-Null-Tag` — the tag is how a list STORES the `S?` its author wrote, so a variable
         // that names the list's element is `S?`; inside a template the element is a holder.
         TyVector { inner: ai } => bind_type_vars(e, pi, if (pi is TyReference) && el_types::type_var(e, pi) >= 0 { el_types::element_value_type(e, ai) } else { ai }, b, false),
-        _ => { b.ok = false; }
+        // (An untyped `[]` names no element: another argument says what the variable is.)
+        _ => { b.ok = b.ok && (a is TyNull || el_types::is_unknown(a)); }
       }
     },
     // `@FR-G-Mono` — a cursor parameter binds through what it steps and what it walks
@@ -1170,6 +1171,7 @@ pub fn instantiate_template_lambda(e: el::El, vars: el_vars::Vars, owner_d: inte
     pos = ir::Position { ..el::def(e, d).position };
     inst = el::add_made_def(e, name, pos, el::DT_FUNCTION);
     e.b.data.definitions[inst].synthetic = "lambda_instance";
+    e.lambda_frames += [el::LambdaFrame { lambda: inst, frame: el::lambda_frame(e, d), of: d }];
     rec_inst = if rec >= 0 && rec != el::NONE { instantiate_closure_record(e, vars, rec, owner, hs, bounds) } else { el::NONE };
     e.b.data.definitions[inst].closure_record = rec_inst;
     for a in el::def(e, d).attributes {
@@ -1497,7 +1499,7 @@ pub fn collection_copy(e: el::El, v: integer, leaf: ir::Node, src: ir::TypeT) ->
 }
 
 // The bind of `v` to a store of its own that `replace` fills; its `first` one declares it.
-fn owning_bind(vars: el_vars::Vars, v: integer, replace: ir::Node, first: boolean) -> ir::Node {
+pub fn owning_bind(vars: el_vars::Vars, v: integer, replace: ir::Node, first: boolean) -> ir::Node {
   for dp in el_types::deps(el_vars::tp(vars, v)) {
     el_vars::make_independent(vars, v, dp);
   }
