@@ -35,7 +35,6 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): 23 of them, in four groups | each passes interpreted and compiled |
 | 2 | A load by key refuses a record whose stored null needs a calculated default, as the Rust does (`store_load_key` and the others that read a part of a file; `CHANGELOG.md` "A load by key says when it cannot compute a default").  The port loads it | the Rust's test of it passes on both halves of the port |
 | 3 | A struct pattern on a field that may be absent (`match p { P { t: q } => … }` with `t: text?`) is refused by the port and taken by the Rust | a cell, right in both halves |
-| 5 | Part 8, row 30: a library that runs in a process of its own, or on another machine | the programs of `PLACEMENT.md` answer as on the Rust |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
 | 7 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
 | 8 | Part 8, row 19: a host program that loads a loft program | the tests of `src/host.rs` pass over the port |
@@ -45,6 +44,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | 12 | Three things the port accepts or refuses otherwise than the Rust: `&x[i].es` and `&x[0]!.es` are accepted; an append to a captured list whose items are no plain scalars is refused; a list written into a link to an optional hash (`b = &x.q.by_k; b = g`) is accepted | a cell for each, the same answer on both |
 | 13 | S4 of [README § The switch](README.md#the-switch--loft-in-loft-decides-the-rust-runs-beside-it): a test that names a `LOFT_*` switch on its `ARMED` line must fail with that switch on, through both halves of the port.  A list first: which switches work, which are named nowhere in the port; then the missing ones, each beside the cure it turns off | every such test fails with its switch on, or its line says why the port has nothing to turn off |
 | 14 | S6 there, the start: an empty program takes 8.7 times the Rust's processor time.  Measure it again on the base, name the three largest causes, cure them one by one | the same answers and the same C, with the time before and after in the commit text |
+| 15 | A local that is answered at two places after two `+=`, or as `T?` by `if c { t } else { null }`, is copied out by the port where the Rust builds it in the answer.  So a program whose record holds a reference into itself is refused by the port and taken by the Rust (seen with issue #3491) | both forms are built in the answer, with a cell right in both halves and the same C |
 
 The rows have no order among themselves but this one: when a row waits for something, take the next and say so in
 the offer.  When fewer than three are left, say that too.
@@ -366,6 +366,7 @@ Done, each with a test that is red on its fault:
 | 35 | An interpreted write into a value that `expose` pinned stops the program; the port let it through and said nothing.  A fault of the runtime ends a loop too, and no native is called after it | `selfhost/tests/exposed_write_test.loft` |
 | 31 | A store read back whose free space is more than seven eighths is written together, in the C runtime too (`LOFT_NO_COMPACT_ON_LOAD`) | `selfhost/tests/store_compact_load_test.loft`, `src/c/tests/image.c` |
 | 32 | A pinned library behind the newest release is named once in a run, with the command that takes it (`LOFT_NO_UPGRADE_NOTICE`) | `selfhost/tests/upgrade_notice_test.loft` |
+| 30 | A library that says `[library] placement` runs in a process of its own or on another machine (`LOFT_REQUIRE_PLACEMENT`) | `selfhost/tests/placement_test.loft` |
 | 33, 34 | Seven warnings can each be turned off by themselves; `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error; `LOFT_LIB_ORDER` prints each switch between libraries | `selfhost/tests/env_switches_test.loft` |
 
 Open, found by reading the rows that were to leave once more against R20:
@@ -379,7 +380,6 @@ Open, found by reading the rows that were to leave once more against R20:
 | 26 | A unit without code never stands for one with code, in a build per file (@PLN253 has that build in hand) | read |
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
 | 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
-| 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port nothing reads the key: every library runs inside, and nothing says so.  An `exit(7)` in such a library ends the whole program there; the Rust's interpreter names the call that did it and the program that called fails | measured |
 
 **A program in a directory its user cannot write to does not run**, on either half (loft#3395); the port fails there
 with `LOFT_PER_FILE=0` too, which cures the Rust.

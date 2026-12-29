@@ -112,6 +112,7 @@ pub(crate) use closure_keep::value_may_carry_fnref;
 pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure, released_here};
 pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
 pub(crate) use outlived_closures::held_by;
+pub(crate) use wrapped_builds::{leaves_with, name_built_arguments};
 pub(crate) use wrapper_chains::{call_by_name, name_inner_calls};
 pub(crate) use written_answers::bind_written;
 mod disturbance;

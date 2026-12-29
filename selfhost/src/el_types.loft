@@ -941,7 +941,7 @@ fn plain_enum(e: el::El, en: integer) -> boolean {
 
 // `Parser::behind_alias`: what definition `d` names — itself, or what the alias `d` stands for.  An alias
 // used above its declaration was noted as the alias.
-fn behind_alias(e: el::El, d: integer) -> integer {
+pub fn behind_alias(e: el::El, d: integer) -> integer {
   at = d;
   for _ in 0..len(e.b.data.definitions) {
     if el::def(e, at).def_type != el::DT_TYPE {

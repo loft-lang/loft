@@ -341,7 +341,7 @@ impl Scopes<'_> {
                     keep_detach = wrapped;
                 }
             }
-            let moved_build = self.closure_keep_moved_build(v, data);
+            let moved_build = self.closure_keep_moved_build(v, function, data);
             let call_rebind = self
                 .vector_call_rebind(v, function, data)
                 .or_else(|| self.closure_keep_rebind(v, function, data))

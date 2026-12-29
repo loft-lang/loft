@@ -25,7 +25,10 @@ fn rebind_own(e: el::El, vars: el_vars::Vars, old: integer, tok: integer) -> tex
 }
 
 fn position_number(e: el::El, tok: integer) -> integer {
-  p = el::pos_at(e, tok);
+  numbered(el::pos_at(e, tok))
+}
+
+fn numbered(p: ir::Position) -> integer {
   col = if p.pos > 99999 { 99999 } else { p.pos };
   p.line * 100000 + col
 }
@@ -110,8 +113,14 @@ pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::Typ
 // The variable a list written out is built in where its name's binding `old` has ended: `old`, or one
 // of its own.  A list does not go into the text or record of an ended block (`@FR-B-Scope`,
 // loft#3410), nor into a list a closure holds (loft#3017).
+//
+// Where another loop bound it, the one of its own is this loop's (`loop_rebind`).
 pub fn split_for_list(e: el::El, vars: el_vars::Vars, old: integer, tok: integer) -> integer {
   held = el_vars::tp(vars, old);
+  if old == vars.loop_split.old && ((!el_types::is_unknown(held) && !el_types::is_collection(el_types::base(held))) || loop_split_unforced(e, vars, old)) {
+    vars.loop_split.old = -1;
+    return loop_rebind(e, vars, old, ir::TyUnknown { n: 0 });
+  }
   if el_vars::was_loop_var(vars, old) || (!el_types::is_collection(el_types::base(held)) && !el_types::is_unknown(held)) || took_part_in_a_closure(e, vars, old) {
     return rebind_after_block(e, vars, old, ir::TyUnknown { n: 0 }, tok);
   }
@@ -233,7 +242,8 @@ pub fn split_rebound_names(e: el::El, vars: el_vars::Vars) {
         kept += [x];
         continue;
       }
-      nv = el_vars::add_variable(vars, "{name}#{position_number(e, x.at.tok)}", el_vars::tp(vars, old), kind);
+      // (Named by where the statement starts, which is what was noted of it.)
+      nv = el_vars::add_variable(vars, "{name}#{numbered(el::start_pos_at(e, x.at.tok))}", el_vars::tp(vars, old), kind);
       el_vars::set_name(vars, name, nv, kind);
       e.split_at += [el::SplitAt { ctx: e.context, node: x.at.node, name: name, nr: nv }];
       // The spelling is the ended binding's again where the block that bound it closes.
@@ -319,21 +329,4 @@ pub fn note_captured_own(e: el::El, vars: el_vars::Vars, d: integer, caps: vecto
 // relays.
 pub fn capture_own(vars: el_vars::Vars, c: el::Capture) -> text {
   if c.own != "" && el_vars::program_var(vars, c.name) < 0 { c.own } else { own_here(vars, c.name) }
-}
-
-// `Parser::own_slot`: the slot name of lambda `lambda`'s capture spelled `name`.  An instance of a
-// template's lambda captures what the template's does.
-pub fn own_slot(e: el::El, lambda: integer, name: text) -> text {
-  at = lambda;
-  // (A definition is made after the one it is an instance of.)
-  #decreases at + 1
-  while at >= 0 && at < len(e.b.data.definitions) {
-    for co in e.captured_own {
-      if co.lambda == at && co.name == name {
-        return co.own;
-      }
-    }
-    at = el::def(e, at).instance_of;
-  }
-  name
 }

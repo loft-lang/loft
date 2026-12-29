@@ -1,0 +1,248 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `@FR-L-CapOwn`: how many closures deep an answer holds a parameter.
+//
+// `fn wrap(f) { fn() { f() } }` answers a closure made over `f`: one deep, and a caller's name for
+// the answer reaches `f`'s closure through it (`scope_capture_takeover::captured_params`).
+// `fn nest(f) { wrap(wrap(f)) }` answers one made over that one, and nothing the caller names
+// reaches `f`'s.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_capture_takeover;
+use scope_closure_copy;
+
+// Does the closure `g` answers hold the one of its parameter `param` two or more closures deep, on
+// some path?
+pub fn buried(b: ir::Bundle, g: integer, param: integer) -> boolean {
+  depth_of(b, g, param, []) > 1
+}
+
+// The local that is parameter `param` in the body of `g`, -1 for none.
+fn local_of(b: ir::Bundle, g: integer, param: integer) -> integer {
+  attrs = b.data.definitions[g]!.attributes;
+  if param >= len(attrs) {
+    return -1;
+  }
+  f = b.data.definitions[g]!.variables;
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::is_argument(f, v) && f.variables[v]!.name == attrs[param]!.name {
+      return v;
+    }
+  }
+  -1
+}
+
+fn is_closure(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) { TyFunction => true, _ => false }
+}
+
+// The depth at which each local holds the parameter, -1 where it does not.
+struct Held { at: vector<integer>, answer: integer, changed: boolean }
+
+fn nothing_held(f: ir::Function, v: integer) -> Held {
+  Held { at: [for x in 0..scope_fn::count(f) { if x == v { 0 } else { -1 } }], answer: 0, changed: false }
+}
+
+// The most closures between what `g` answers and its parameter: 0 where the answer is the
+// parameter itself or does not hold it.  Two stands for any more.  A function met again on the way
+// (`asked`) adds nothing its other calls do not.
+fn depth_of(b: ir::Bundle, g: integer, param: integer, asked: vector<integer>) -> integer {
+  if scope_fn::has(asked, g) || len(b.data.definitions[g]!.code) == 0 || !is_closure(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) {
+    return 0;
+  }
+  v = local_of(b, g, param);
+  if v < 0 {
+    return 0;
+  }
+  on_way = [for x in asked { x }];
+  on_way += [g];
+  code = b.data.definitions[g]!.code[0]!;
+  h = nothing_held(b.data.definitions[g]!.variables, v);
+  // A name may be bound below its first reader in a loop: the walk goes on while one deepened.
+  h.changed = true;
+  #ends "each round deepens a local, and two is the deepest"
+  while h.changed {
+    h.changed = false;
+    binds_in(b, code, h, on_way);
+  }
+  max(h.answer, depth(b, code, h, on_way))
+}
+
+fn binds_in(b: ir::Bundle, n: ir::Node, h: Held, asked: vector<integer>) {
+  match n {
+    NdSet { var, inner } => {
+      d = depth(b, inner, h, asked);
+      if d > (h.at[var] ?? -1) {
+        h.at[var] = d;
+        h.changed = true;
+      }
+    },
+    NdReturn { inner } => { h.answer = max(h.answer, depth(b, inner, h, asked)); },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    binds_in(b, c, h, asked);
+  }
+}
+
+// How deep the value `n` holds the parameter, -1 where it does not.
+fn depth(b: ir::Bundle, n: ir::Node, h: Held, asked: vector<integer>) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => h.at[x] ?? -1,
+    NdIf { t, f } => max(depth(b, t, h, asked), depth(b, f, h, asked)),
+    NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" {
+      // The record's fills: a captured closure is read through its two halves.
+      d = -1;
+      for op in block[0]!.operators {
+        d = max(d, deepest_read(op, h));
+      }
+      if d < 0 { -1 } else { min(d + 1, 2) }
+    } else {
+      last_depth(b, block[0]!.operators, h, asked)
+    },
+    NdInsert { items } => last_depth(b, items, h, asked),
+    NdReturn { inner } => depth(b, inner, h, asked),
+    NdCall { def_nr, args } => call_depth(b, def_nr, args, h, asked),
+    _ => -1
+  }
+}
+
+fn last_depth(b: ir::Bundle, ops: vector<ir::Node>, h: Held, asked: vector<integer>) -> integer {
+  if len(ops) == 0 { -1 } else { depth(b, ops[len(ops) - 1]!, h, asked) }
+}
+
+fn deepest_read(n: ir::Node, h: Held) -> integer {
+  d = match n {
+    NdVar { n: x } => h.at[x] ?? -1,
+    NdFnRefDnr { n: x } => h.at[x] ?? -1,
+    _ => -1
+  };
+  for c in scope_fn::children(n) {
+    d = max(d, deepest_read(c, h));
+  }
+  d
+}
+
+fn call_depth(b: ir::Bundle, g: integer, args: vector<ir::Node>, h: Held, asked: vector<integer>) -> integer {
+  over = scope_capture_takeover::captured_params(b, g);
+  out = -1;
+  for a in args {
+    i = a#index;
+    d = depth(b, a, h, asked);
+    if d < 0 {
+      continue;
+    }
+    more = depth_of(b, g, i, asked);
+    if scope_fn::has(over, i) {
+      more = max(more, 1);
+    }
+    if more > 0 || answers_param(b, g, i) {
+      out = max(out, min(d + more, 2));
+    }
+  }
+  out
+}
+
+// May `g` answer its parameter `param` itself?
+fn answers_param(b: ir::Bundle, g: integer, param: integer) -> boolean {
+  v = local_of(b, g, param);
+  v >= 0 && scope_fn::has(scope_closure_copy::gives(b, g, []).params, v)
+}
+
+// The locals that hold the parameter whichever way they were bound; one that does not is in `lost`.
+struct Keeps { held: vector<integer>, lost: vector<integer> }
+
+// Does every exit of `g` answer a closure that holds the one of its parameter `param`?  A function
+// met again on the way (`asked`) is not known to.
+pub fn kept_by_each_exit(b: ir::Bundle, g: integer, param: integer, asked: vector<integer>) -> boolean {
+  v = local_of(b, g, param);
+  if v < 0 || scope_fn::has(asked, g) || len(b.data.definitions[g]!.code) == 0 {
+    return false;
+  }
+  on_way = [for x in asked { x }];
+  on_way += [g];
+  code = b.data.definitions[g]!.code[0]!;
+  // A name that does not hold it may be read ahead of the bind that says so, in a loop: the walk
+  // starts again without it.
+  k = Keeps { held: [v], lost: [] };
+  before = -1;
+  #ends "each round but the last loses a local"
+  while len(k.lost) != before {
+    before = len(k.lost);
+    k.held = [v];
+    keeps_in(b, code, k, on_way);
+  }
+  !scope_fn::has(k.lost, v) && holds(b, code, k, on_way) && returns_hold(b, code, k, on_way)
+}
+
+fn keeps_in(b: ir::Bundle, n: ir::Node, k: Keeps, asked: vector<integer>) {
+  match n {
+    NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) && !scope_fn::has(k.lost, var) {
+      if holds(b, inner, k, asked) {
+        k.held += [var];
+      } else {
+        k.lost += [var];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    keeps_in(b, c, k, asked);
+  }
+}
+
+fn returns_hold(b: ir::Bundle, n: ir::Node, k: Keeps, asked: vector<integer>) -> boolean {
+  match n {
+    NdReturn { inner } => if !holds(b, inner, k, asked) { return false; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if !returns_hold(b, c, k, asked) {
+      return false;
+    }
+  }
+  true
+}
+
+// Does the value `n` hold the parameter whichever way it runs?
+fn holds(b: ir::Bundle, n: ir::Node, k: Keeps, asked: vector<integer>) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => scope_fn::has(k.held, x),
+    NdIf { t, f } => holds(b, t, k, asked) && holds(b, f, k, asked),
+    NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" {
+      any_held(block[0]!.operators, k)
+    } else {
+      last_holds(b, block[0]!.operators, k, asked)
+    },
+    NdInsert { items } => last_holds(b, items, k, asked),
+    NdReturn { inner } => holds(b, inner, k, asked),
+    NdCall { def_nr, args } => call_holds(b, def_nr, args, k, asked),
+    _ => false
+  }
+}
+
+fn last_holds(b: ir::Bundle, ops: vector<ir::Node>, k: Keeps, asked: vector<integer>) -> boolean {
+  len(ops) > 0 && holds(b, ops[len(ops) - 1]!, k, asked)
+}
+
+fn any_held(ops: vector<ir::Node>, k: Keeps) -> boolean {
+  for n in ops {
+    match n { NdVar { n: x } if scope_fn::has(k.held, x) => { return true; }, _ => {} }
+    if any_held(scope_fn::children(n), k) {
+      return true;
+    }
+  }
+  false
+}
+
+fn call_holds(b: ir::Bundle, g: integer, args: vector<ir::Node>, k: Keeps, asked: vector<integer>) -> boolean {
+  for a in args {
+    if holds(b, a, k, asked) && kept_by_each_exit(b, g, a#index, asked) {
+      return true;
+    }
+  }
+  false
+}

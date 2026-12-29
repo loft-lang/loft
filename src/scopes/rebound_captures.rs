@@ -1052,6 +1052,66 @@ fn wrap_outside_loops(code: &mut Value, wrap: &mut dyn FnMut(&Value) -> Option<V
     code.for_each_child_mut(&mut |ch| wrap_outside_loops(ch, wrap));
 }
 
+/// Does a closure record built in `code` capture `c`?
+fn captured_in(code: &Value, c: u16, vars: &Function, data: &Data) -> bool {
+    let set_dbref = data.def_nr("OpSetDbRef");
+    code.any_node(&mut |n| {
+        matches!(n, Value::Call(d, args) if *d == set_dbref
+            && matches!(args.first().map(Value::unspan), Some(Value::Var(r))
+                if vars.label(*r).starts_with("___clos_"))
+            && matches!(args.get(2).map(Value::unspan), Some(Value::Var(x)) if *x == c))
+    })
+}
+
+/// `@FR-E-Asgn`, `@FR-L-CapRebind` — `x = P { k: each(fn(..) { x.k + 1 }) }` builds the literal in a
+/// work record.  Once `x` has the literal, the owner witness of `x` takes the store over and the
+/// work record is empty again: one of them releases it, and a loop's next pass does not empty the
+/// record the closure in the literal reads.
+/// `LOFT_NO_READ_REBUILD_LET_GO=1` leaves the store with the work record.
+fn hand_over_rebuilt(code: &mut Value, vars: &Function, data: &Data) {
+    if let Value::Set(c, rhs) = code.unspan()
+        && let Some(own) = vars.owner_witness(*c)
+        && captured_in(rhs, *c, vars, data)
+        && let Some(handed) = handed_over(*c, own, rhs, vars, data)
+    {
+        *code = handed;
+        return;
+    }
+    code.for_each_child_mut(&mut |ch| hand_over_rebuilt(ch, vars, data));
+}
+
+/// `c = value` with the store of each literal in it handed to `own`; a choice is made first and
+/// assigned in its arms.  `None` where no arm is a literal built in a work record.
+fn handed_over(c: u16, own: u16, value: &Value, vars: &Function, data: &Data) -> Option<Value> {
+    if let Value::If(cond, yes, no) = value.unspan() {
+        let (y, n) = (
+            handed_over(c, own, yes, vars, data),
+            handed_over(c, own, no, vars, data),
+        );
+        if y.is_none() && n.is_none() {
+            return None;
+        }
+        return Some(v_if(
+            (**cond).clone(),
+            y.unwrap_or_else(|| v_set(c, (**yes).clone())),
+            n.unwrap_or_else(|| v_set(c, (**no).clone())),
+        ));
+    }
+    let w = built_backing(value.unspan(), data.def_nr("OpDatabase"), u32::MAX)?;
+    if w == c {
+        return None;
+    }
+    let call = |op: &str, args: Vec<Value>| Value::Call(data.def_nr(op), args);
+    let mut ops = vec![v_set(c, value.clone())];
+    ops.extend(super::drops::drop_hook(vars, own, data));
+    ops.extend([
+        call("OpFreeRef", vec![Value::Var(own)]),
+        v_set(own, call("OpRefAlias", vec![Value::Var(w)])),
+        v_set(w, call("OpNullRefSentinel", Vec::new())),
+    ]);
+    Some(Value::Insert(ops))
+}
+
 /// loft#3079 — the store a keyed rebind mints where a closure record still shares the local's
 /// (`Parser::keyed_rebind_mint`) asks each record built over the local in turn.  One that ended
 /// with the call it was an argument of shares nothing: its question goes, and with no other left
@@ -1112,6 +1172,14 @@ pub(super) fn release_rebound_captures(data: &mut Data, fresh: &[u32]) {
         if !ended.is_empty() {
             let mut code = data.def(d_nr).code.clone();
             rebind_in_place_after_call(&mut code, &ended, data.def(d_nr).variables(), data);
+            data.definitions[d_nr as usize].code = code;
+        }
+        let vars = data.def(d_nr).variables();
+        if (0..vars.count()).any(|v| vars.label(v).starts_with("___clos_"))
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_READ_REBUILD_LET_GO"))
+        {
+            let mut code = data.def(d_nr).code.clone();
+            hand_over_rebuilt(&mut code, data.def(d_nr).variables(), data);
             data.definitions[d_nr as usize].code = code;
         }
         let Some(facts) = rebound_facts(data.def(d_nr).code(), data.def(d_nr).variables(), data)

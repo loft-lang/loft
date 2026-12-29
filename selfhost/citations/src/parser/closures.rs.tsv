@@ -2,6 +2,7 @@ uncarried	0
 port	selfhost/src/el_displaced_closures.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_closure.loft
+port	selfhost/src/el_captured_slot.loft
 port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/scope_buffers.loft
 port	selfhost/src/scope_value_struct.loft

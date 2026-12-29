@@ -12,6 +12,7 @@ use per_file;
 use syntax::*;
 use lex;
 use el;
+use el_captured_slot;
 use el_ir;
 use fold;
 use el_vars;
@@ -1544,7 +1545,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     rc = if made { el_link_records::record_capture(e, name) } else { null };
     if rc != null {
       el_vars::in_use(vars, e.closure_var, true);
-      return ex(el_link_records::slot_read(e, rc!), el_link_records::record_type(e, rc!));
+      return ex(el_link_records::slot_read(e, rc!), el_captured_slot::link_record(e, rc!));
     }
     for c in e.captures {
       if c.name == name {
@@ -1565,7 +1566,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           return ex(ir::NdNull, c.tp);
         }
         el_vars::in_use(vars, e.closure_var, true);
-        cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, name);
+        cslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, name);
         if el::def(e, e.context).def_type == el::DT_GENERIC {
           ctp_dep = el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]);
           return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: name }], ctp_dep, "tvcapture"), ctp_dep);
@@ -2284,8 +2285,8 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
 }
 
 // A keyed field of a generic struct's literal, written at its instance (`@FR-B-Copy`): an update
-// (`over`) holds the base's copy and releases it before a fill (`OpClearKeyed`), a fresh record starts
-// the field empty (`OpSetInt4`, its claim zeroed).  A plain vector value — the template's
+// (`over`) holds the base's copy and releases it before a fill (`OpClearKeyed`), a fresh record is
+// made empty, and only a field given nothing says so (`OpSetInt4`, its claim zeroed).  A plain vector value — the template's
 // literal, read before the field's type was closed — is filled in by each record's key
 // (`OpFillKeyed`, loft#1159); a keyed value is replaced in (`OpReplaceKeyed`); `[]` is the
 // empty field.
@@ -2302,14 +2303,14 @@ fn open_keyed_field_write(e: el::El, parent_kt: integer, r: ir::Node, a: integer
     return out;
   }
   if el_types::base(ftp) is TyVector {
-    return out + [el::cl(e, "OpFillKeyed", [r, fval, ir::NdInt { n: knr }, ir::NdInt { n: parent_kt }, ir::NdInt { n: a }])];
+    return (if over { out } else { [] }) + [el::cl(e, "OpFillKeyed", [r, fval, ir::NdInt { n: knr }, ir::NdInt { n: parent_kt }, ir::NdInt { n: a }])];
   }
   // `Parser::keyed_group_fill`: a member of a linked group files each record with the others.
   if grouped {
     return [el::cl(e, "OpFillKeyed", [r, fval, ir::NdInt { n: knr }, ir::NdInt { n: parent_kt + 32768 }, ir::NdInt { n: a }])];
   }
-  // (`OpReplaceKeyed` releases what the field held itself.)
-  (if over { [] } else { out }) + [el::cl(e, "OpReplaceKeyed", [fval, kto, ir::NdInt { n: knr }])]
+  // (`OpReplaceKeyed` releases what the field held itself; a fresh record's is empty.)
+  [el::cl(e, "OpReplaceKeyed", [fval, kto, ir::NdInt { n: knr }])]
 }
 
 #long "inherited"

@@ -44,6 +44,7 @@ use el_ex_closure;
 use el_ex_name;
 use el_ex_bind;
 use el_ex_into;
+use el_ex_if;
 use diagnostics;
 use opt_lease;
 use el_ex_text_return;
@@ -113,6 +114,11 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // own items are dense, and `vector<τ>` is no `vector<τ?>`, `@FR-N-Shape`.)
     opt_vec_want = n#index < len(want_elems) && (e.p.nodes[n] is SVecLit) && match el_types::base(want_elems[n#index]!) { TyVector { inner: ovi } => ovi is TyOptional, _ => false };
     if n#index < len(want_elems) && (keyed_kind(el_types::base(want_elems[n#index]!)) || opt_vec_want || el_ex_format::interpolation_target(e, want_elems[n#index]!) >= 0) {
+      vars.expect_node = n;
+      vars.expect = want_elems[n#index]!;
+    }
+    // (A member whose slot is tagged is handed to the arms of a choice, `arm_expect`.)
+    if n#index < len(want_elems) && is_nullable_wrapper(e, want_elems[n#index]!) && el_ex_if::takes_slot(e, n) {
       vars.expect_node = n;
       vars.expect = want_elems[n#index]!;
     }
@@ -1996,29 +2002,13 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    wn = -1;
-    reads_n: vector<ir::Node> = [];
-    match el_ir::unspan(lx.code) {
-      NdBlock { block: nbl_t } => {
-        nlops = nbl_t[0].operators;
-        if len(nlops) == 2 && el_ir::unspan(nlops[1]) is NdTupleGet {
-          match el_ir::unspan(nlops[0]) {
-            NdSet { var: nlsv } => {
-              wn = nlsv;
-              reads_n = [nlops[0]];
-            },
-            _ => {}
-          }
-        }
-      },
-      _ => {}
-    }
-    if wn < 0 {
+    // (The items are pushed onto the list the member read names: the tuple holds the same one.)
+    if !match el_ir::unspan(lx.code) { NdBlock { block: nbl_t } => len(nbl_t[0].operators) == 2 && el_ir::unspan(nbl_t[0].operators[1]) is NdTupleGet, _ => false } {
       return null;
     }
     el_vars::in_use(vars, root, true);
     aat_n = ir::NdVar { n: av_n };
-    aops_n = reads_n + [el_ir::v_set(av_n, ir::NdTupleGet { var: wn, idx: tix }), el::cl(e, "OpPreAllocVector", [aat_n, ir::NdInt { n: len(aitems_n) }, ir::NdInt { n: elem_size(app_in) }])];
+    aops_n = [el_ir::v_set(av_n, lx.code), el::cl(e, "OpPreAllocVector", [aat_n, ir::NdInt { n: len(aitems_n) }, ir::NdInt { n: elem_size(app_in) }])];
     tvk_n = if app_in is TyText { el_ex_base::vector_store(e, app_in, "text") } else { -1 };
     for ax_n in axs_n {
       asv_n = stored(e, vars, ax_n, app_in);
@@ -2036,10 +2026,8 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
         aops_n += [el::cl(e, el_ex_literal::push_op(app_in), el_ex_literal::push_args(e, vars, app_in, aat_n, asv_n!))];
       }
     }
-    aops_n += [
-      el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: wn, idx: tix }]), ir::NdInsert { items: [ir::NdTuplePut { var: wn, idx: tix, inner: aat_n }, ir::NdTuplePut { var: root, idx: i0, inner: ir::NdVar { n: wn } }] }, ir::NdNull)
-    ];
-    return ex(el_ir::v_block(aops_n, ir::TyVoid, "nested_tuple_assign"), ir::TyVoid);
+    aops_n += [aat_n];
+    return ex(el_ir::v_block(aops_n, vt2_n, "Vector"), ir::TyVoid);
   }
   tx = eval_tuple_member_rhs(e, vars, op, mt, rhs);
   wmt = if op == "=" { member_widened_by(e, mt, tx.tp) } else { null };

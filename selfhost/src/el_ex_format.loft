@@ -704,6 +704,26 @@ pub fn vector_row_def(e: el::El, tp: ir::TypeT, at: integer) {
   }
 }
 
+// Does a list of lists end in a record that has no row yet?  (`S?` is stored behind its tag, whose
+// enum has a row of its own.)
+fn leaf_has_no_row(e: el::El, tp: ir::TypeT) -> boolean {
+  match el_types::base(tp) {
+    TyVector { inner } => leaf_has_no_row(e, el_types::list_element(e, inner)),
+    TyReference { n } => n >= 0 && el::def(e, n).known_type == el_schema::NO_TYPE,
+    TyEnum { n } => n >= 0 && el::def(e, n).known_type == el_schema::NO_TYPE,
+    _ => false
+  }
+}
+
+// `StoreTypeOf::db_type` of list `tp`, whose innermost element has no row yet: the bare `vector`
+// row, and one row over it for each list around it (`{v}` on a `vector<vector<S>>`).
+fn rows_over_no_row(e: el::El, tp: ir::TypeT) -> integer {
+  match tp {
+    TyVector { inner } => el_schema::vector_type(e, if el_types::base(inner) is TyVector { rows_over_no_row(e, el_types::base(inner)) } else { -1 }),
+    _ => -1
+  }
+}
+
 // `Parser::un_ref`: a read of a link converted to the value it names (`convert(&τ → τ)`).  A
 // scalar link reads as `τ` already; the conversion adds the range guard of a `τ` that declares
 // one, which a link's source type (`&τ`, no integer range) never proves needless.
@@ -957,6 +977,9 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
       // The first pass knows no row of a struct this file declares (`format_vector_row` answers
       // 0 there): the second pass's is the one kept.
       if vk < 0 && !narrow && e.first_pass && nm != "" {
+        if el_types::base(inner) is TyVector && leaf_has_no_row(e, inner) {
+          _ = el_schema::vector_type(e, rows_over_no_row(e, el_types::base(inner)));
+        }
         list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: 0 }, ir::NdInt { n: db }])];
         return;
       }

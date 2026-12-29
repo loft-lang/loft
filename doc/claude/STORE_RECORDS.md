@@ -288,7 +288,7 @@ A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { 
 `Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
 releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
 leaves every factory-shared store unowned by any fn-ref).  A call handed no function value, or one it only calls, is
-followed wherever it stands, called through or handed on too (`LOFT_RECORDS_NO_DISPLACED_FN=1`).
+followed wherever it stands, called through or handed on too (`LOFT_RECORDS_NO_DISPLACED_FN=1`).  An answer that keeps a closure behind another is such a store too, and names it (`Run::closures_deep`, `LOFT_RECORDS_NO_DEEP_CLOSURE=1`); a variant that takes it over takes its captures along (`LOFT_RECORDS_NO_HANDED_CAPTURES=1`).
 A callee's answer may hold a store the callee made: a closure in a field or a payload of the
 record it answers captured it (`fn mk() -> E { v = […]; F { f: fn() -> integer { len(v) } } }`).
 Its records say so (`LOFT_STORE_TABLE` prints `holding a store it made`), and each caller mints

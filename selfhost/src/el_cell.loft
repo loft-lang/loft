@@ -13,13 +13,13 @@ use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
+use el_captured_slot;
 use el_ir;
 use el_vars;
 use el_rebind;
 use el_types;
 use el_convert;
 use el_ex_assign;
-use el_ex_closure;
 use el_ex_object;
 use el_ex_place;
 use el_ex_vector;
@@ -309,7 +309,7 @@ fn target_cell(e: el::El, vars: el_vars::Vars, target: integer) -> Place? {
       if e.closure_var < 0 || e.closure_rec < 0 {
         return if e.first_pass { Place { place: ir::NdNull, cd: -2, v: -1 } } else { null };
       }
-      cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, name);
+      cslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, name);
       a = attr_nr(el::def(e, e.closure_rec), cslot);
       if a < 0 {
         return null;

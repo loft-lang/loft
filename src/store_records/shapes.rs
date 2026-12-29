@@ -85,6 +85,9 @@ pub(super) const RESULT: u16 = u16::MAX;
 const LIVE: u8 = 0;
 const FREED: u8 = 1;
 const MAYBE: u8 = 2;
+/// Taken over by the closure a call answered (`Run::answer_keeps`): alive with that closure, and
+/// not the frame's to release.
+const KEPT: u8 = 3;
 
 /// What a local or a slot names.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -99,7 +102,7 @@ pub(super) enum Tgt {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) struct Node {
     site: u32,
-    /// `LIVE`, `FREED`, or `MAYBE` (two graphs merged past the cap, `widen`).
+    /// `LIVE`, `FREED`, `KEPT`, or `MAYBE` (two graphs merged past the cap, `widen`).
     freed: u8,
     slots: BTreeMap<i32, Tgt>,
     /// The parameter whose store this is, the caller's (`u16::MAX`: a store this frame
@@ -1502,7 +1505,7 @@ impl Run<'_> {
             .get(&(std::ptr::from_ref(node) as usize))
             .copied()
             .unwrap_or(u32::MAX);
-        let summary = self.summaries.get(&d).copied();
+        let summary = self.call_summary(d);
         // A `-> T?` callee a return of which answers null may do so instead, as the records read
         // it (`Run::call`): a graph of its own, so the arms a null test of the answer opens are
         // followed (`LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` mints the record alone).
@@ -1544,7 +1547,8 @@ impl Run<'_> {
                     && let Tgt::Node(n) = arg(run, g, i as u16)
                     && g.nodes[n as usize].param == u16::MAX
                 {
-                    g.nodes[n as usize].freed = FREED;
+                    let kept = super::Run::answer_keeps(run.data, d, i);
+                    g.nodes[n as usize].freed = if kept { KEPT } else { FREED };
                 }
             }
             let mut alts = match summary {
@@ -3187,6 +3191,7 @@ impl Run<'_> {
             match node.freed {
                 FREED => " (freed)",
                 MAYBE => " (maybe freed)",
+                KEPT => " (kept by an answer)",
                 _ => "",
             }
         )
