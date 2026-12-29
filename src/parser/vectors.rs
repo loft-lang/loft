@@ -5284,7 +5284,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         // `@FR-C-Never` — a body no value ever leaves (`{ return }`, or the braces the filter's
         // `is V { … }` read as its fields) gives the list no element type.
-        if matches!(elem_type, Type::Never) {
+        if matches!(elem_type.base(), Type::Never) {
             if !self.first_pass && !taken_body {
                 diagnostic!(
                     self.lexer,

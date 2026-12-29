@@ -1149,6 +1149,15 @@ read what they have just checked, and were warned about all the same.  And the b
 sets a checked name to null, and reads it again in its next round, is now warned about, as in a `for`
 (loft#3404).
 
+**A tuple in a local keeps its members when the function's answer may be absent in one.**  `t = ("b", 2); t` in a
+function `-> (text?, integer)` answered `(null, 4)`: the tuple was written by the local's type, not the declared
+one.  The same held for `return t`, and for a record or a list as the member (loft#3479).
+
+**The arms of a `match` may write a tuple beside a call that answers one.**  `match c { true => made(4), _ =>
+(Leaf { n: 6 }, 5) }` was refused, with a message that named one type twice, and an arm `{ t = (Leaf { n: 6 }, 5);
+t }` was refused in a compiled program or freed a store twice.  A member converts there as it does in a returned
+tuple: `2` where the call's tuple has a float (loft#3436, loft#3437).
+
 **A local takes a part of its own value through a captured name.**  `match cur { Fork { kids } => { cur = kids[0]!; } … }`
 could release `cur` before the part was read: the program crashed or answered null, and in a loop a record was left
 behind (loft#3457).

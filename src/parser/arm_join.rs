@@ -1090,20 +1090,25 @@ impl Parser {
         sibling: &Type,
         arm: &mut Value,
     ) -> Option<u16> {
-        let (Type::Tuple(elems), Type::Reference(record, _)) = (tp, sibling) else {
+        let (Type::Tuple(elems), Type::Reference(record, _)) = (tp.base(), sibling.base()) else {
             return None;
         };
+        // (Neither is a tuple that may be absent: that one has no record to build.)
         if self.first_pass
+            || matches!(tp, Type::Optional(_))
             || Self::record_tuple_def(&self.data, sibling).is_none()
             || !super::control::tail_has_tuple_leaf(arm.unspan(), &self.vars)
         {
             return None;
         }
         if self.data.tuple_key(elems) != self.data.def(*record).name() {
-            let Some(Type::Tuple(members)) = self.tuple_hint_type(sibling) else {
-                return None;
-            };
-            if !self.members_go_whole(elems, &members) || self.tuple_misfit(sibling, tp) {
+            let whole = self
+                .tuple_hint_type(sibling)
+                .is_some_and(|hint| match hint.base() {
+                    Type::Tuple(members) => self.members_go_whole(elems, members),
+                    _ => false,
+                });
+            if !whole || self.tuple_misfit(sibling, tp) {
                 return None;
             }
             self.store_returned_members(arm, tp, sibling);
@@ -1123,16 +1128,19 @@ impl Parser {
         let slot = |tp: &Type| matches!(tp.base(), Type::Enum(d, true, _) if self.nullable_payload_struct(*d).is_some());
         have.len() == want.len()
             && have.iter().zip(want).all(|(h, w)| {
-                let absent = matches!(h, Type::Optional(_)) || matches!(h, Type::Null) || slot(h);
+                let absent =
+                    matches!(h, Type::Optional(_)) || matches!(h.base(), Type::Null) || slot(h);
                 if absent && !matches!(w, Type::Optional(_)) && !slot(w) {
                     return false;
                 }
                 match (h.base(), w.base()) {
                     (Type::Integer(a), Type::Integer(b)) => a.min >= b.min && a.max <= b.max,
-                    (Type::Tuple(h), _) => match self.tuple_hint_type(w) {
-                        Some(Type::Tuple(w)) => self.members_go_whole(h, &w),
-                        _ => false,
-                    },
+                    (Type::Tuple(h), _) => {
+                        self.tuple_hint_type(w).is_some_and(|w| match w.base() {
+                            Type::Tuple(w) => self.members_go_whole(h, w),
+                            _ => false,
+                        })
+                    }
                     _ => true,
                 }
             })
