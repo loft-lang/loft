@@ -595,6 +595,19 @@ pub fn first_vector_bind(e: el::El, vars: el_vars::Vars, v: integer, t: ir::Type
   }
 }
 
+// `@FR-B-Copy` — the local `v` bound to a copy of the whole vector `x`.  A template lambda's
+// capture is a block until an instance closes it, and is bound as one: declared ahead of it.
+pub fn whole_vector_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
+  copied = vec_copy_bind(e, vars, v, x);
+  if !is_capture_stamp(x.code) || vars.vars[v].argument {
+    return copied;
+  }
+  if !vars.sunk_vectors.contains(v) {
+    vars.sunk_vectors += [v];
+  }
+  ex(declared_ahead(v, copied.code, false), copied.tp)
+}
+
 #long "inherited"
 pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: boolean = false, owned_field: boolean = false) -> Ex {
   elm = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
