@@ -99,7 +99,8 @@ pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
 mod capture_keep;
 pub(crate) use capture_keep::{
-    after_keep, enabled as keeps_captures, kept_capture, rewrite_program as keep_captures,
+    TEXT_CELL, after_keep, enabled as keeps_captures, kept_capture,
+    rewrite_program as keep_captures,
 };
 mod closure_keep;
 mod confinement;
@@ -621,6 +622,9 @@ struct Scopes<'s> {
     /// declared deps so the OWNED path deep-copies + frees the slot — otherwise the
     /// displaced owned store is orphaned and leaks.
     displaced_owned: HashSet<u16>,
+    /// The bindings whose every bind takes a value a call made for them, whatever another block
+    /// gives the same name ([`Scopes::note_owned_in_block`]).
+    owned_in_block: HashSet<u16>,
     /// @PLN130 F2/F8 — view bindings live across a disturbance of their container, and which
     /// disturbance it was.  See [`collect_views_to_materialise`].
     views_to_materialise: HashMap<u16, Disturbance>,

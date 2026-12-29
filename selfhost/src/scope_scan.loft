@@ -241,6 +241,9 @@ pub struct Scopes {
   // `local_source` — the slots whose owned store a later borrow or join displaces
   // (`use_analysis::displaced_owned_slots`, on the pre-scope body).
   pub displaced_owned: vector<integer>,
+  // The bindings whose every bind takes a value a call made for them, whatever another block gives
+  // the same name (`scope_convert::note_owned_in_block`).
+  pub owned_in_block: vector<integer>,
   pub null_led_first: vector<integer>,
   // The scope pass's split copies, each with the variable it was split from and its binds: the
   // whole-body counts are keyed by the original variable, so a question about a copy's own binds

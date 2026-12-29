@@ -4873,15 +4873,17 @@ pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
     walker.line = b.data.definitions[d_nr]!.position.line;
     walker.keeps = scope_capture_keep::new_keeps(scope_fn::count(f));
     walk_root_id(walker, cache, b, code, idt);
+    plan = scope_capture_keep::write_through_places(b, d_nr, idt, walker.keeps);
     if len(walker.keeps.past) > 0 {
-      b.data.definitions[d_nr].code = [scope_capture_keep::drop_write_backs(code, idt, walker.keeps.past)];
+      placed = b.data.definitions[d_nr]!.code[0]!;
+      b.data.definitions[d_nr].code = [scope_capture_keep::drop_write_backs(placed, idt, walker.keeps.past)];
     }
     if len(walker.keeps.grouped) > 0 {
       appended = b.data.definitions[d_nr]!.code[0]!;
       b.data.definitions[d_nr].code = [scope_capture_keep::respell_appends(b, f, appended, idt, walker.keeps.grouped)];
     }
-    if len(walker.keeps.confirmed) > 0 {
-      scope_capture_keep::write_keeps(b, d_nr, idt, walker.keeps.confirmed);
+    if len(walker.keeps.confirmed) > 0 || len(plan.stmts) > 0 {
+      scope_capture_keep::write_keeps(b, d_nr, idt, walker.keeps.confirmed, plan);
     }
   }
 }

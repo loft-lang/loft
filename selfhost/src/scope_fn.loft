@@ -759,6 +759,16 @@ pub fn def_nr(b: ir::Bundle, nm: text) -> integer {
   -1
 }
 
+// `Data::made_nr`: the definition the compiler made under the name `nm`, -1 for none.
+pub fn made_nr(b: ir::Bundle, nm: text) -> integer {
+  for d in b.data.definitions {
+    if d.name == nm && d.made {
+      return d#index;
+    }
+  }
+  -1
+}
+
 // `Value::unspan`
 pub fn unspan(n: ir::Node) -> ir::Node {
   at = n;

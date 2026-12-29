@@ -3888,13 +3888,17 @@ that variable, field or element by its own name"
             let Some(cell_name) = cell_struct_name(tp, &self.data) else {
                 continue;
             };
-            // Idempotent: skip if the cell struct already exists.
-            if self.data.made_nr(&cell_name) != u32::MAX {
-                continue;
-            }
+            self.ensure_cell_struct(&cell_name, tp);
+        }
+    }
+
+    /// The record type `cell_name` with one `value` field for a `tp`, made in the first pass
+    /// where it is not there yet.
+    pub(crate) fn ensure_cell_struct(&mut self, cell_name: &str, tp: &Type) {
+        if self.first_pass && self.data.made_nr(cell_name) == u32::MAX {
             let cell_d_nr = self
                 .data
-                .add_made_def(&cell_name, self.lexer.pos(), DefType::Struct);
+                .add_made_def(cell_name, self.lexer.pos(), DefType::Struct);
             let value_tp = cell_value_type(tp);
             // A tuple field inlines the synthetic `__tuple<…>` struct, which has to exist
             // before the cell is laid out.

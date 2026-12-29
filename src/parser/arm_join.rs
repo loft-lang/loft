@@ -1230,6 +1230,17 @@ impl Parser {
     pub(super) fn join_arm_into(&self, so_far: &Type, arm: &Value, tp: &Type) -> Type {
         let fitted = self.arm_fits_named_width(so_far, arm, tp);
         let tp = fitted.as_ref().unwrap_or(tp);
+        // `@FR-H-FreeTwice` — a tuple an arm reads out of a call's record borrows that record,
+        // which the frame releases; a braced arm's type says so already (`block_result`), a bare
+        // one's does not.
+        let unboxed = match tp.base() {
+            Type::Tuple(elems) => {
+                let held = Type::Tuple(Self::unboxed_member_types(arm, elems));
+                Some(tp.with_member_deps_of(&held))
+            }
+            _ => None,
+        };
+        let tp = unboxed.as_ref().unwrap_or(tp);
         // `@FR-H-FreeTwice` — beside an arm that answers a list of its own (a generic's call), a
         // literal's list keeps its marker: its buffer releases it, so the join is a view and the
         // first arm takes a home (`own_joined_call_arms`).  Dropped, the join read as the owner

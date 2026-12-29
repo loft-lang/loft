@@ -1704,7 +1704,8 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   r.aliases += [el_vars::VarName { name: bname, nr: el_vars::var(vars, bname) }];
                   el_vars::set_name(vars, bname, mv);
                 }
-                if !e.first_pass && !vars.mv_origins.contains(mv) {
+                // (A text's on both passes: `text_payload_mirror` makes the cell of its place on the first.)
+                if (!e.first_pass || (el_types::base(ft) is TyText)) && !vars.mv_origins.contains(mv) {
                   vars.mv_origins += [mv];
                   vars.mv_origin_reads += [field_get(e, vd, fa, subj) ?? ir::NdNull];
                   vars.mv_origin_defs += [vd];

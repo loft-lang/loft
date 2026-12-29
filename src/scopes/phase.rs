@@ -278,6 +278,7 @@ pub(super) fn run_scan_phase(
         returns_seen: 0,
         prefix_released: Vec::new(),
         displaced_owned,
+        owned_in_block: HashSet::default(),
         views_to_materialise,
         materialise_buffers: HashMap::default(),
         text_views_reported: HashSet::default(),
