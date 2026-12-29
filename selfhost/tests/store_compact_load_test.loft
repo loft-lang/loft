@@ -1,0 +1,140 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Part 8, row 31 — a persisted store image read back whose free space exceeds seven eighths of
+// its live high-water mark is compacted in memory on `store_load`, while `LOFT_NO_COMPACT_ON_LOAD`
+// leaves the loaded store at its uncompacted capacity (`DATABASE.md`).
+//
+// @ARGS: --lib lib/process/src
+use process;
+
+struct Row {
+  const id: integer,
+  const val: integer,
+}
+
+fn put_u32_le(out: &vector<u8>, v: integer) {
+  out += [
+    (v & 255) as u8,
+    ((v >> 8) & 255) as u8,
+    ((v >> 16) & 255) as u8,
+    ((v >> 24) & 255) as u8,
+  ];
+}
+
+fn read_u32_le(b: const vector<u8>, at: integer) -> integer {
+  (b[at]! as integer)
+    | ((b[at + 1]! as integer) << 8)
+    | ((b[at + 2]! as integer) << 16)
+    | ((b[at + 3]! as integer) << 24)
+}
+
+fn read_i32_le(b: const vector<u8>, at: integer) -> integer {
+  u = read_u32_le(b, at);
+  if u >= 2147483648 { u - 4294967296 } else { u }
+}
+
+// Take a sound image written by `store_persist_copy` for `sorted<Row[id]>` and splice a `gap_words`
+// free block right after the root block, shifting the single payload record forward by `gap_words`
+// words so more than 7/8 of `live_end_words` is interior free space.
+fn inflate_sorted_image(path: text, gap_words: integer) {
+  raw = read_bytes(path)!;
+  root_words = read_i32_le(raw, 8);
+  assert(root_words > 0, "root block must be claimed: {root_words}");
+  old_vrec = read_u32_le(raw, 16);
+  assert(old_vrec == 1 + root_words, "payload record follows root: {old_vrec} vs {1 + root_words}");
+  vrec_words = read_i32_le(raw, old_vrec * 8);
+  assert(vrec_words > 0, "payload block must be claimed: {vrec_words}");
+  new_vrec = old_vrec + gap_words;
+  total_words = new_vrec + vrec_words;
+
+  out: vector<u8> = [];
+  // Word 0: signature + recorded image word count (`(S-Frame)`).
+  for i in 0..4 { out += [raw[i]!]; }
+  put_u32_le(out, total_words);
+  // Root record (`root_words` words at word 1), with its payload pointer shifted to `new_vrec`.
+  for i in 8..16 { out += [raw[i]!]; }
+  put_u32_le(out, new_vrec);
+  for i in 20..((1 + root_words) * 8) { out += [raw[i]!]; }
+  // Free gap block (`-gap_words` header at `old_vrec`).
+  neg = 4294967296 - gap_words;
+  put_u32_le(out, neg);
+  for _ in 4..(gap_words * 8) { out += [0 as u8]; }
+  // Payload record (`vrec_words` words at `new_vrec`).
+  for i in (old_vrec * 8)..((old_vrec + vrec_words) * 8) { out += [raw[i]!]; }
+  assert(len(out) == total_words * 8, "image byte count: {len(out)} vs {total_words * 8}");
+  assert(write_bytes(path, out), "rewrite inflated image");
+}
+
+fn beside_loft() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe", "target/release/loft"] {
+    if exists(own) { return own; }
+  }
+  "{dir}/../../release/loft"
+}
+
+fn test_sparse_image_compacts_on_load() {
+  dir = "{temp_dir() ?? "."}/loft-compact-{now()}-{ticks()}";
+  _ = mkdir_all(dir);
+  path = "{dir}/rows.store";
+
+  src: sorted<Row[id]> = [];
+  for i in 0..64 {
+    src += [Row { id: i, val: i * 37 + 11 }];
+  }
+  assert(store_persist_copy(src, path), "persist initial image");
+  // Insert a 100,000-word (800 KB) interior free block so > 99% (> 7/8) is free space.
+  inflate_sorted_image(path, 100000);
+
+  loaded: sorted<Row[id]> = [];
+  assert(store_load(loaded, path), "load sparse image");
+  assert(store_verify(loaded), "compacted heap graph is sound");
+  assert(len(loaded) == 64, "row count preserved: {len(loaded)}");
+  for i in 0..64 {
+    r = loaded[i];
+    assert(r != null && r.val == i * 37 + 11, "row {i} preserved");
+  }
+  mem = store_memory();
+  assert(!mem.contains("largest-free 100000"), "100,000-word interior hole was compacted away:\n{mem}");
+
+  // Keep mutating after load to confirm the compacted allocator state is live and writable.
+  loaded += [Row { id: 64, val: 9999 }];
+  r64 = loaded[64];
+  assert(len(loaded) == 65 && r64 != null && r64.val == 9999 && store_verify(loaded), "post-load append works");
+
+  // Verify LOFT_NO_COMPACT_ON_LOAD=1 and LOFT_LOADER_STATS=1 on --native when /bin/sh is present.
+  if exists("/bin/sh") && exists(beside_loft()) {
+    probe = "{dir}/probe.loft";
+    probe_src = "struct Row {{ const id: integer, const val: integer }}\n"
+      + "fn main() {{\n"
+      + "  p = env_variable(\"LOFT_COMPACT_CHILD_PATH\") ?? \"\";\n"
+      + "  loaded: sorted<Row[id]> = [];\n"
+      + "  assert(store_load(loaded, p), \"child load\");\n"
+      + "  assert(store_verify(loaded) && len(loaded) == 64, \"child verify\");\n"
+      + "  println(\"has_hole={{store_memory().contains(\"largest-free 100000\")}}\");\n"
+      + "}}\n";
+    _ = file(probe).write(probe_src);
+    on_sh = "unset LOFT_NO_COMPACT_ON_LOAD && LOFT_LOADER_STATS=1 LOFT_COMPACT_CHILD_PATH=\"$0\" exec \"$1\" --native \"$2\"";
+    c_on: process::Command = "sh -c {on_sh} {process::path(path)} {process::path(beside_loft())} {process::path(probe)}";
+    r_on = c_on.run(timeout: 60000);
+    all_on = "{r_on.stdout}{r_on.stderr}";
+    assert(
+      all_on.contains("has_hole=false") && all_on.contains("store_load: compacted #"),
+      "--native compacts by default and reports under LOFT_LOADER_STATS:\n{all_on}",
+    );
+
+    off_sh = "LOFT_NO_COMPACT_ON_LOAD=1 LOFT_LOADER_STATS=1 LOFT_COMPACT_CHILD_PATH=\"$0\" exec \"$1\" --native \"$2\"";
+    c_off: process::Command = "sh -c {off_sh} {process::path(path)} {process::path(beside_loft())} {process::path(probe)}";
+    r_off = c_off.run(timeout: 60000);
+    all_off = "{r_off.stdout}{r_off.stderr}";
+    assert(
+      all_off.contains("has_hole=true") && !all_off.contains("store_load: compacted #"),
+      "LOFT_NO_COMPACT_ON_LOAD=1 keeps uncompacted store capacity on --native:\n{all_off}",
+    );
+    _ = delete(probe);
+  }
+
+  _ = delete(path);
+  _ = delete("{path}.dschema");
+}

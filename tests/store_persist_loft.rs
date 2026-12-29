@@ -2471,13 +2471,10 @@ fn store_compact_b2_rebuilds_at_load_without_losing_anything() {
 ///
 /// Per kind: build, fragment, persist, `store_load` back. The count, the
 /// order-independent digest and `store_verify` must all survive, on both
-/// backends.  On the interpreter the loader must also ADMIT the kind: its verdict
+/// backends, and the loader must ADMIT the kind: its verdict
 /// (`LOFT_LOADER_STATS`) is a compaction, or a decline for density — never the
 /// shape refusal.  It is a decline for every kind here, because `store_persist_copy`
-/// writes the image already rebuilt and dense, so the cell no longer reaches the
-/// rebuild itself.  The C prints no verdict: it does not compact on load
-/// (C_BACKEND.md § Store images: "compaction on load is not done (it declines for
-/// an image `store_persist_copy` wrote, which is already dense)").
+/// writes the image already rebuilt and dense.
 ///
 /// **Two shapes could not be built at all, both pre-existing** (they reproduce
 /// on the released 2026.7.2 binary, so neither is compaction's doing):
@@ -2563,19 +2560,17 @@ fn compaction_is_correct_for_every_collection_kind_it_accepts() {
                 field(&wrote, "sound") == "true" && field(&read, "sound") == "true",
                 "{backend}/{kind}: the heap graph must verify on both sides:\n{wrote}{read}"
             );
-            if backend == "--interpret" {
-                let verdict = read
-                    .lines()
-                    .find(|l| l.starts_with("store_load: "))
-                    .unwrap_or_else(|| {
-                        panic!("{backend}/{kind}: the loader gave no verdict:\n{read}")
-                    });
-                assert!(
-                    admitted(verdict),
-                    "{backend}/{kind}: the loader must admit the kind — a compaction or \
-                     a decline for density, never the shape refusal:\n{read}"
-                );
-            }
+            let verdict = read
+                .lines()
+                .find(|l| l.starts_with("store_load: "))
+                .unwrap_or_else(|| {
+                    panic!("{backend}/{kind}: the loader gave no verdict:\n{read}")
+                });
+            assert!(
+                admitted(verdict),
+                "{backend}/{kind}: the loader must admit the kind — a compaction or \
+                 a decline for density, never the shape refusal:\n{read}"
+            );
         }
     }
 }

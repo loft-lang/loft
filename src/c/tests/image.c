@@ -91,10 +91,61 @@ static void an_empty_image_from_a_larger_store_is_taken_whole(void) {
     loft_store_drop(cx, to);
 }
 
+/* Part 8 row 31: a store read back whose interior free space (or intra-record slack) exceeds an
+ * eighth of `live_end_words` is rebuilt densely in place, returning the freed words, while a
+ * dense store declines without copying. */
+static void a_sparse_store_compacts_in_place_and_a_dense_one_declines(void) {
+    static const loft_fld root_fields[] = { { 0, 1, 0, 0, 0, 0xFFFF } };
+    static const loft_tdesc T[] = {
+        { .kind = LOFT_T_SCALAR, .size = 8 },
+        { .kind = LOFT_T_VECTOR, .size = 4, .elem = 0, .owns_heap = 1 },
+        { .kind = LOFT_T_STRUCT, .size = 4, .n = 1, .fields = root_fields, .owns_heap = 1 },
+    };
+    uint16_t slot = loft_store_scratch(cx, 16);
+    loft_store_t *s = &cx->stores[slot];
+    LOFT_SET_KNOWN(*s, 2);
+    SAME(loft_st_claim(cx, s, 2), LOFT_ST_PRIMARY);
+    uint32_t hole = loft_st_claim(cx, s, 7000);
+    uint32_t vrec = loft_st_claim(cx, s, 65);
+    s = &cx->stores[slot];
+    loft_set_u32(cx, s, LOFT_ST_PRIMARY, 8, vrec);
+    loft_set_u32(cx, s, vrec, 4, 64);
+    for (uint32_t i = 0; i < 64; i++) {
+        uint64_t val = (uint64_t) (i * 17u + 99u);
+        memcpy(loft_at(cx, s, vrec, 8 + i * 8), &val, 8);
+    }
+    /* Free the 7,000-word interior block so > 7/8 of `live_end_words` is free space. */
+    loft_st_delete(cx, s, hole);
+    uint64_t heap_before = cx->heap_total;
+    uint32_t cap_before = cx->stores[slot].size;
+    const char *why = 0;
+    uint32_t saved = loft_compact_slot(cx, T, 3, slot, &why);
+    CHECK(!why, "compaction ran: %s", why ? why : "ok");
+    CHECK(saved > 6000, "returned %u words", (unsigned) saved);
+    s = &cx->stores[slot];
+    SAME(s->size, cap_before - saved);
+    SAME(cx->heap_total, heap_before - (uint64_t) saved * 8u);
+    loft_usage u = loft_st_usage(cx, s);
+    CHECK(u.walk_complete, "compacted store tiles cleanly");
+    uint32_t new_vrec = loft_u32(cx, s, LOFT_ST_PRIMARY, 8);
+    SAME(loft_u32(cx, s, new_vrec, 4), 64);
+    for (uint32_t i = 0; i < 64; i++) {
+        uint64_t val = 0;
+        memcpy(&val, loft_at(cx, s, new_vrec, 8 + i * 8), 8);
+        SAME(val, (uint64_t) (i * 17u + 99u));
+    }
+    /* Running compaction again on the now-dense store declines cleanly. */
+    why = 0;
+    SAME(loft_compact_slot(cx, T, 3, slot, &why), 0);
+    CHECK(why != 0, "dense store declines");
+    loft_store_drop(cx, slot);
+}
+
 int main(void) {
     RUN(a_crafted_image_is_refused);
     RUN(an_image_cut_short_is_refused);
     RUN(an_empty_image_from_a_larger_store_is_taken_whole);
     RUN(a_scratch_stores_number_is_used_again);
+    RUN(a_sparse_store_compacts_in_place_and_a_dense_one_declines);
     DONE();
 }
