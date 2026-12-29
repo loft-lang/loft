@@ -633,6 +633,17 @@ match color {
 }
 ```
 
+**Arms that test a variant's fields** cover the variant together when they name every value of those
+fields between them; that works for a field whose type is an enum or a `boolean`.  A value they
+leave out is named in the error: `missing: Pin { c: Green }`.
+```
+match shape {
+    Pin { c: Red }   => 1,
+    Pin { c: Green } => 2,      // with the arm above, every `Pin`
+    Dot              => 0
+}
+```
+
 **JsonValue match:** the typed JSON tree returned by `json_parse(text)` is a
 struct-enum, so pattern matching is the canonical way to dispatch on a parsed
 JSON value.  Each arm names a variant; the destructured field exposes the

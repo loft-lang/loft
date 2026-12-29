@@ -3258,7 +3258,13 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
     },
     _ => {}
   }
-  el_schema::elem_vector_store(e, t, nm)
+  evs = el_schema::elem_vector_store(e, t, nm);
+  // (A `vector<S?>` of an enum with fields is stored as the `vector<S>` it is, null the zero tag.)
+  match t {
+    TyOptional { inner: re } => match re { TyEnum { n: ren, is_ref } => if is_ref && evs < 0 && !e.first_pass { return el_schema::schema_type(e, "vector<{el::def(e, ren).name}>"); }, _ => {} },
+    _ => {}
+  }
+  evs
 }
 
 // A plain element's read at offset 0 of `get` — a narrow integer's at its declared width, with its

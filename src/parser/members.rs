@@ -1700,6 +1700,12 @@ impl Parser {
                 Value::Int(enum_kt),
             ],
         );
+        // `@FR-L-Null-Which` — a member read off a slot has its tag with it: the slot is copied whole.
+        if self.in_slot_form(syn, value) {
+            return Some(vec![
+                self.cl("OpCopyRecord", &[value.clone(), slot, Value::Int(enum_kt)]),
+            ]);
+        }
         Some(self.emit_nullable_slot_write(syn, &slot, value.clone(), false))
     }
 
@@ -1836,10 +1842,9 @@ impl Parser {
             Type::Float => self.cl("OpSetFloat", &[ref_code.clone(), pos_v, value]),
             Type::Single => self.cl("OpSetSingle", &[ref_code.clone(), pos_v, value]),
             Type::Character => self.cl("OpSetCharacter", &[ref_code.clone(), pos_v, value]),
-            Type::Boolean => {
-                let v = v_if(value, Value::Int(1), Value::Int(0));
-                self.cl("OpSetByte", &[ref_code.clone(), pos_v, Value::Int(0), v])
-            }
+            // Written as a record's `boolean` field is: the byte keeps a `boolean?` member's null
+            // (`@FR-L-Null`), which a choice between 1 and 0 stored as `false`.
+            Type::Boolean => self.cl("OpSetBoolean", &[ref_code.clone(), pos_v, value]),
             Type::Text(_) => self.cl("OpSetText", &[ref_code.clone(), pos_v, value]),
             // A plain enum member is its tag byte, as a struct's enum field is (loft#1868: a
             // generic's tuple element of an enum type was refused here).

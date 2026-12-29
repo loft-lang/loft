@@ -216,7 +216,7 @@ fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_ca
   record = g.records[o]!;
   a = g.attrs[o]!;
   off = scope_handles::position(b, b.data.definitions[record]!.known_type, b.data.definitions[record]!.attributes[a]!.name);
-  c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
+  c = scope_capture_builds::captured_local(b, f, s.capture_build_backing, v, record, a);
   others: vector<integer> = [for l in g.locals if l != v { l }];
   keeps = true;
   if c >= 0 && scope_get_free_vars::frame_releases_capture(s, b, f, in_scope, c) {
@@ -227,9 +227,9 @@ fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_ca
     keeps = false;
   } else if len(others) == 0 {
     keeps = true;
-  } else if scope_capture_adoption::group_leaver_is_per_run(s, b, f, g) {
+  } else if scope_capture_adoption::group_leaver_is_per_run(s, b, f, s.capture_build_backing, g) {
     keeps = false;
-  } else if scope_capture_adoption::group_is_pairwise_exclusive(b, f, s.def_code, g) {
+  } else if scope_capture_adoption::group_is_pairwise_exclusive(b, f, s.capture_build_backing, s.def_code, g) {
     keeps = true;
   } else if scope_capture_adoption::group_every_record_leaves(s, b, f, g) {
     keeps = g.locals[0]! == v;
@@ -510,7 +510,7 @@ pub fn arm_released_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   // A store with an owner per arm is released in the arms by every one of them, so an owner
   // that leaves inside another closure is stood down where that closure stays.
   for g in adopters {
-    if len(g.locals) < 2 || scope_capture_adoption::group_is_pairwise_exclusive(b, f, s.def_code, g) || scope_capture_adoption::group_every_record_leaves(s, b, f, g) || scope_capture_adoption::group_leaver_is_per_run(s, b, f, g) {
+    if len(g.locals) < 2 || scope_capture_adoption::group_is_pairwise_exclusive(b, f, s.capture_build_backing, s.def_code, g) || scope_capture_adoption::group_every_record_leaves(s, b, f, g) || scope_capture_adoption::group_leaver_is_per_run(s, b, f, s.capture_build_backing, g) {
       continue;
     }
     owners = adoption_owners(s, b, f, g, held);
@@ -587,7 +587,7 @@ pub fn held_closures(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, adop
   held: vector<HeldClosure> = [];
   for g in adopters {
     for r in g.locals {
-      c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, g.records[r#index]!, g.attrs[r#index]!));
+      c = scope_capture_builds::captured_local(b, f, s.capture_build_backing, r, g.records[r#index]!, g.attrs[r#index]!);
       if c < 0 || !(scope_fn::base(scope_fn::tp(f, c)) is TyFunction) {
         continue;
       }
@@ -615,7 +615,7 @@ pub fn captors_let_go(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, w: 
   pairs: vector<integer> = [];
   for g in scope_capture_adoption::capture_store_adopters(b, f, s.capture_build_backing).groups {
     for r in g.locals {
-      c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, g.records[r#index]!, g.attrs[r#index]!));
+      c = scope_capture_builds::captured_local(b, f, s.capture_build_backing, r, g.records[r#index]!, g.attrs[r#index]!);
       if c == scope_fn::NONE || r == w || scope_fn::has(except, r) || scope_fn::has(linked, r) {
         continue;
       }

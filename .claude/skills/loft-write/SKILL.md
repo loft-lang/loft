@@ -375,6 +375,7 @@ v[i];                // index read
 ```
 
 **Empty vectors** need a type annotation so the compiler knows the element type.
+**All items decide the type**: one that may be absent makes the list a `vector<T?>` (`[s, null]`), unless the type is written.
 
 **Slices are iterators, materialised on assignment.** `sub = arr[lo..hi]` (annotated or not) builds a fresh vector, and negative bounds count from the end (`arr[2..-1]`, @P384).  A slice passes directly where a `vector<T>` argument is expected (`total(a[1..3])`).
 

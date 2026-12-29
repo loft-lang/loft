@@ -3421,8 +3421,9 @@ in `Output::output_set`, the guard in the `Loop` arm of `Output::output_code_inn
                  the work text appended to x — is the same appends made to x directly,
                  in order, PROVIDED no hole reads x (`x += "{x}!"` reads the text as it
                  stood before the statement, which only the work text gives it), x is
-                 not one that may be absent (a `text?`: an absent text stays absent, and
-                 only the append of the whole value asks) and
+                 not one that may be absent (a `text?`, or the text of a `+` with an operand
+                 that may be null: an absent text stays absent, and only the append of the
+                 whole value asks) and
                  every part is a write of the format family on the work text (an
                  append of a text or a character, a formatted number, text or record).
                  A `for` hole, a part naming the work text anywhere but as its

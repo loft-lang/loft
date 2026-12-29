@@ -275,7 +275,7 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   placeholder = ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] };
   elem = if len(types) > 0 { el_ex_loop::combinator_source_elem(e, types[0]!) } else { null };
   if e.first_pass {
-    predicted = if elem != null { ir::TyVector { inner: el_types::without_deps(elem!), dep: [] } } else { placeholder };
+    predicted = if elem != null { ir::TyVector { inner: el_types::list_element(e, el_types::without_deps(elem!)), dep: [] } } else { placeholder };
     _ = stage_cursor(e, vars, "filter", at, list, types);
     return ex(ir::NdNull, predicted);
   }

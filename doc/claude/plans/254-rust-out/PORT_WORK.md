@@ -35,9 +35,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
-| 2 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform) | the owner keeps them all.  Stepping back is in; the prompt on Windows (b) and the profiler (c) are next |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
-| 9 | [A link into a nullable slot](#9-a-link-stored-into-a-nullable-slot) | loft#3338: the Rust half writes a wrong tag |
 | 10 | loft#3380 and loft#3381, one set: the port refuses a function that answers a list proved present with `!`, and takes `{ p }` after `is Leaf` for a branch | the port judges a program otherwise than Rust does |
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
@@ -370,7 +368,7 @@ that leaves the bundle, names an added or a shadowing standard library and asks 
 where the manifest is from (`selfhost/tests/verify_self_test.loft`).
 
 The kept image of the standard library is named by the content of its sources and by the program
-(`lil_library_image`), so an edited `default/` is read.
+(`lil_image_name`), so an edited `default/` is read.
 
 `--migrate-long` changes code only (`selfhost/tests/migrate_long_test.loft`).  A string's `{ … }`
 hole is code to it; the Rust leaves the hole as it is and changes a string inside one.
@@ -645,16 +643,14 @@ Stepping back is to store what a step changed, never the whole memory again.
 of 256 bytes at each stop (`selfhost/crt/shim/loft_diff256.h`, `lil_reverse.loft`; `src/state/reverse.rs`).
 Open: its tests on macOS and Windows.
 
-**b. The prompt on Windows.**  `loft_crt_input_columns` and `loft_crt_input_keys` answer 0 there, so
-`lil_line.loft` has no editing keys and no history, which the Rust has through `rustyline`.  The console
-calls give both (`GetConsoleScreenBufferInfo`, `SetConsoleMode`).  See whether a pause can be asked for from
-a console too: `loft_crt_input_waiting` reads a pipe only.
+**b. The prompt on Windows** has its editing keys and its history, and a run is paused there with Ctrl-C
+(`selfhost/crt/shim/crt_win_console.h`).
 
-**c. The profiler.**  `LOFT_OP_NGRAMS`, the bytes copied in `LOFT_OP_CENSUS` and `LOFT_NET_PROFILE` are ported,
-all three.
+**c. The profiler**: `LOFT_OP_NGRAMS`, the bytes copied in `LOFT_OP_CENSUS` and `LOFT_NET_PROFILE` are there.
+Windows has no `SIGUSR1`; `LOFT_PROFILE_EVERY=<secs>` gives a report during a run on it.
 
-Then go through the debugger, the profiler and the traces once more, on what the C runtime answers under
-`_WIN32`, and list here whatever else the port does not have there.
+Open for all three: a run on a Windows machine.  Their tests so far answer for its calls on Linux
+(`src/c/tests/win_console.c`), so a red on GitHub's Windows is the first real answer.
 
 **Done when** `debug_wire_test.loft` and the tests of `tests/rpc.rs` for
 stepping back pass on Linux, macOS and Windows; and no row of QUESTIONS.md or this file calls a debugging

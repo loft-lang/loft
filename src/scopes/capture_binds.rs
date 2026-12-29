@@ -21,7 +21,7 @@
 //!
 //! A closure built in a block the vector outlives, and only called there, never owns (loft#2994):
 //! `if … { q = f(2); c = fn() { len(q) }; c() } len(q)` captures a view, and the vector is a local
-//! no closure captures.  So does one of two arms that each capture a `q` of their own.
+//! no closure captures.
 //!
 //! Closures like that ahead of one that leaves (loft#3079) are no place to cut: the vector's life is
 //! cut at the first that leaves, and they capture views of the local it had until then.
@@ -53,14 +53,7 @@ pub(super) fn bind_apart(data: &mut Data, fresh: &[u32]) {
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         let mut vars = data.definitions[d as usize].variables.clone();
         let mut minted = Vec::new();
-        let shared = shared_names(&code, &asked, &vars, data);
-        // The last one first: each is declared ahead of those before it, and the scope releases its
-        // locals in the reverse of that order.
-        for &q in shared.iter().rev() {
-            let p = viewed(std::slice::from_mut(&mut code), q, &mut vars, data);
-            declared_ahead(&mut code, p, true);
-        }
-        for q in asked.into_iter().filter(|q| !shared.contains(q)) {
+        for q in asked {
             at_home(&mut code, q, &mut vars, data, &mut minted);
         }
         if let Value::Block(bl) = code.unspan_mut() {
@@ -118,52 +111,6 @@ fn has_list(n: &Value, q: u16) -> bool {
         }
         _ => false,
     }
-}
-
-/// The captured locals of `asked` that share their written name with another captured one: the
-/// `q` of two arms.  A record finds its capture by that name, so it cannot tell which of them it
-/// holds, and where every closure over any of them [`stays`], none of the records owns.
-fn shared_names(code: &Value, asked: &[u16], vars: &Function, data: &Data) -> Vec<u16> {
-    let namesakes = |q: u16| {
-        (0..vars.count())
-            .filter(move |&x| vars.is_captured(x) && vars.written_name(x) == vars.written_name(q))
-    };
-    if asked.iter().all(|&q| namesakes(q).count() < 2) {
-        return Vec::new();
-    }
-    let only = OnlyCalled::new(data, vars);
-    asked
-        .iter()
-        .copied()
-        .filter(|&q| {
-            namesakes(q).count() > 1
-                && namesakes(q).all(|x| {
-                    asked.contains(&x) && stays(std::slice::from_ref(code), x, data, &only)
-                })
-        })
-        .collect()
-}
-
-/// Declare `p` ahead of all else in the innermost loop body that names it, or in the function's:
-/// where a closure's record is released, which held the vector.  `false` where `n` has neither.
-fn declared_ahead(n: &mut Value, p: u16, function: bool) -> bool {
-    if !names(n, p) {
-        return false;
-    }
-    let n = n.unspan_mut();
-    let mut done = false;
-    n.for_each_child_mut(&mut |c| done = done || declared_ahead(c, p, false));
-    if done {
-        return true;
-    }
-    match n {
-        Value::Loop(bl) => bl.operators.insert(0, Value::Set(p, Box::new(Value::Null))),
-        Value::Block(bl) if function => {
-            bl.operators.insert(0, Value::Set(p, Box::new(Value::Null)));
-        }
-        _ => return false,
-    }
-    true
 }
 
 /// Cut `q`'s life in `ops` at the first closure that captures it, and what a rebind behind that

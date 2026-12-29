@@ -171,15 +171,21 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       a2: vector<ir::Node> = [for a in args { rewrite_vector_writes(e, vars, a, stale, bound) }];
       // `rewrite_indexed_element_write`: `v[i] = x` over the variable — a copy into the element
       // at the variable's row — is the bound primitive's write into that element.
-      concrete = el_types::without_deps(bound);
+      concrete = el_types::list_element(e, el_types::without_deps(bound));
       cb0 = el_types::base(concrete);
       tagged = nullable_form(e, concrete);
       primitive = !(cb0 is TyReference) && !(cb0 is TyVector) && !(cb0 is TyTuple) && el_types::struct_enum_def(cb0) < 0;
       if (primitive || tagged) && el::def(e, def_nr).name == "OpCopyRecord" && len(a2) == 3 && match el_ir::unspan(a2[2]!) { NdInt { n: cr } => (cr & 16383) == stale, _ => false } {
         // (The substitution read the element as the bound value: the write names the element.)
-        dst = match el_ir::unspan(a2[1]!) {
+        picked = match el_ir::unspan(a2[1]!) {
           NdBlock { block: dsb } => if (dsb[0].name == "tvelemread" || dsb[0].name == "tvtupleread") && len(dsb[0].operators) == 1 { el_ir::unspan(dsb[0].operators[0]!) } else { el_ir::unspan(a2[1]!) },
           _ => el_ir::unspan(a2[1]!)
+        };
+        // (An element that may be absent reads as a pick, its payload or nothing: the write is of
+        // the slot the pick reads, `@FR-L-Null-Tag`.)
+        dst = match picked {
+          NdIf { cond: _, t: pt, f: pf } => if calls(e, pf, "OpNullRefSentinel") { el_ir::unspan(pt) } else if calls(e, pt, "OpNullRefSentinel") { el_ir::unspan(pf) } else { picked },
+          _ => picked
         };
         elem = match dst {
           NdCall { def_nr: _, args: da } => {
@@ -205,7 +211,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       bl = block[0]!;
       // `parse_reverse` at the bound element: the vector reversed at its element's store size.
       if bl.name == "tvreverse" && len(bl.operators) == 1 {
-        rc = el_schema::content_type(e, el_types::without_deps(bound));
+        rc = el_schema::content_type(e, el_types::list_element(e, el_types::without_deps(bound)));
         if rc >= 0 && rc < len(e.b.types) {
           return el::cl(e, "OpReverseVector", [rewrite_vector_writes(e, vars, bl.operators[0]!, stale, bound), ir::NdInt { n: e.b.types[rc]!.size }]);
         }
@@ -213,7 +219,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       // `parse_insert` at the bound element.
       if bl.name == "tvinsert" && len(bl.operators) == 3 {
         io: vector<ir::Node> = [for o in bl.operators { rewrite_vector_writes(e, vars, o, stale, bound) }];
-        iw = el_ex_store::vector_insert(e, vars, io[0]!, io[1]!, ex(io[2]!, bound), el_types::without_deps(bound), bl.result[0] ?? ir::TyVoid);
+        iw = el_ex_store::vector_insert(e, vars, io[0]!, io[1]!, ex(io[2]!, bound), el_types::list_element(e, el_types::without_deps(bound)), bl.result[0] ?? ir::TyVoid);
         if iw != null {
           return iw!;
         }
@@ -268,7 +274,7 @@ pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) ->
 
 fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: integer, bound: ir::TypeT) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
-  concrete = el_types::without_deps(bound);
+  concrete = el_types::list_element(e, el_types::without_deps(bound));
   cb = el_types::base(concrete);
   skip = 0;
   for op in ops {
@@ -511,12 +517,15 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
 
 // `retarget_parametric_type_rows`' rewrite: every `tp` / `…_tp` argument of an operator in `n`
 // that names row `stale` names `fresh` (an `OpCopyRecord` row keeps its flag bits,
-// `COPY_TP_MASK`).
-pub fn retarget_rows(e: el::El, n: ir::Node, stale: integer, fresh: integer) -> ir::Node {
+// `COPY_TP_MASK`).  An operator on a list names `in_list` where the element is stored in a form of
+// its own (`@FR-L-Null-Tag`), -1 for none.
+pub fn retarget_rows(e: el::El, n: ir::Node, stale: integer, fresh: integer, in_list: integer = -1) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_rows(e, inner, stale, fresh) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_rows(e, inner, stale, fresh, in_list: in_list) },
     NdCall { def_nr, args } => {
       cd = el::def(e, def_nr);
+      // (`Data::names_element_row`: the operators whose row is a list's element.)
+      of_list = in_list >= 0 && (cd.name.contains("Vec") || cd.name == "OpKeepRange" || cd.name == "OpRemove");
       out: vector<ir::Node> = [];
       for a in args {
         an = if a#index < len(cd.attributes) { cd.attributes[a#index]!.name } else { "" };
@@ -528,7 +537,7 @@ pub fn retarget_rows(e: el::El, n: ir::Node, stale: integer, fresh: integer) -> 
               bare = if cd.name == "OpCopyRecord" { r & 16383 } else { r };
               flags = if cd.name == "OpCopyRecord" { r - bare } else { 0 };
               if bare == stale {
-                out += [ir::NdInt { n: fresh + flags }];
+                out += [ir::NdInt { n: (if of_list { in_list } else { fresh }) + flags }];
                 rewritten = true;
               }
             },
@@ -536,32 +545,32 @@ pub fn retarget_rows(e: el::El, n: ir::Node, stale: integer, fresh: integer) -> 
           }
         }
         if !rewritten {
-          out += [retarget_rows(e, a, stale, fresh)];
+          out += [retarget_rows(e, a, stale, fresh, in_list: in_list)];
         }
       }
       ir::NdCall { def_nr: def_nr, args: out }
     },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { retarget_rows(e, a, stale, fresh) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { retarget_rows(e, a, stale, fresh, in_list: in_list) }] },
     NdBlock { block } => {
       bl = block[0]!;
-      bl.operators = [for o in bl.operators { retarget_rows(e, o, stale, fresh) }];
+      bl.operators = [for o in bl.operators { retarget_rows(e, o, stale, fresh, in_list: in_list) }];
       ir::NdBlock { block: [bl] }
     },
     NdLoop { block } => {
       bl = block[0]!;
-      bl.operators = [for o in bl.operators { retarget_rows(e, o, stale, fresh) }];
+      bl.operators = [for o in bl.operators { retarget_rows(e, o, stale, fresh, in_list: in_list) }];
       ir::NdLoop { block: [bl] }
     },
-    NdInsert { items } => ir::NdInsert { items: [for o in items { retarget_rows(e, o, stale, fresh) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { retarget_rows(e, o, stale, fresh) }] },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: retarget_rows(e, inner, stale, fresh) },
-    NdReturn { inner } => ir::NdReturn { inner: retarget_rows(e, inner, stale, fresh) },
-    NdIf { cond, t, f } => ir::NdIf { cond: retarget_rows(e, cond, stale, fresh), t: retarget_rows(e, t, stale, fresh), f: retarget_rows(e, f, stale, fresh) },
-    NdDrop { inner } => ir::NdDrop { inner: retarget_rows(e, inner, stale, fresh) },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: retarget_rows(e, create, stale, fresh), next: retarget_rows(e, next, stale, fresh), init: retarget_rows(e, init, stale, fresh) },
-    NdTuple { items } => ir::NdTuple { items: [for o in items { retarget_rows(e, o, stale, fresh) }] },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: retarget_rows(e, inner, stale, fresh) },
-    NdYield { inner } => ir::NdYield { inner: retarget_rows(e, inner, stale, fresh) },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { retarget_rows(e, o, stale, fresh, in_list: in_list) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { retarget_rows(e, o, stale, fresh, in_list: in_list) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: retarget_rows(e, inner, stale, fresh, in_list: in_list) },
+    NdReturn { inner } => ir::NdReturn { inner: retarget_rows(e, inner, stale, fresh, in_list: in_list) },
+    NdIf { cond, t, f } => ir::NdIf { cond: retarget_rows(e, cond, stale, fresh, in_list: in_list), t: retarget_rows(e, t, stale, fresh, in_list: in_list), f: retarget_rows(e, f, stale, fresh, in_list: in_list) },
+    NdDrop { inner } => ir::NdDrop { inner: retarget_rows(e, inner, stale, fresh, in_list: in_list) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: retarget_rows(e, create, stale, fresh, in_list: in_list), next: retarget_rows(e, next, stale, fresh, in_list: in_list), init: retarget_rows(e, init, stale, fresh, in_list: in_list) },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { retarget_rows(e, o, stale, fresh, in_list: in_list) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: retarget_rows(e, inner, stale, fresh, in_list: in_list) },
+    NdYield { inner } => ir::NdYield { inner: retarget_rows(e, inner, stale, fresh, in_list: in_list) },
     _ => n
   }
 }
