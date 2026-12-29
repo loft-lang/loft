@@ -11003,7 +11003,7 @@ impl Parser {
         let loads: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| {
                 self.data.def_type(d) == DefType::Function
-                    && crate::upgrade_names::STORE_LOADS.contains(&self.data.def(d).name())
+                    && crate::upgrade_names::is_loader(self.data.def(d))
             })
             .collect();
         if loads.is_empty() {

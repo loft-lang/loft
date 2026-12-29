@@ -7,7 +7,8 @@
 # the binary and the standard library (`--native` compiles through the machine's C compiler).
 # `make install-main` tries this first and builds locally when it answers 3.  The runtime comes
 # from the public pre-release `daily` (`scripts/daily_release.py`), without a login, where that
-# holds main's commit; else from the run's artifact, through `gh`.
+# holds main's commit: until the second merge of a day.  Else it is the artifact of that commit's
+# run, through `gh`.
 #
 #   scripts/install_main_ci.sh            # into $PREFIX (default ~/.local)
 #   LOFT_DAILY_RUN=<run id> scripts/install_main_ci.sh   # that run's runtime (a branch's)

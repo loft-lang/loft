@@ -32,8 +32,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 1 | [The C writer's time](#3-the-c-writers-time), piece 3: the file is free now | as that section says |
-| 2 | Programs the port refuses or takes and the Rust does not: `G-Mono/3216-…` and `N-List/3357-…` ("a text expected, a Ref found"); `ts[i] ?? return` over a tuple; a list of tuples that hold a record; a list in a template bound to a variant; `l[0] += [mk()]`; a `return` in a short lambda, which the port accepts | both halves answer the same, with a cell for each form that has none |
+| 2 | Programs the port refuses or takes and the Rust does not: `G-Mono/3216-…` and `N-List/3357-…` ("a text expected, a Ref found"); `selfhost/tests/type_names_test.loft` ("a tuple with a member of this type: TyReference"); `G-Default/an-interface-method-carries-a-default-body`; `ts[i] ?? return` over a tuple (refused in `el_ex_binary.loft`, `coalesce_jump`: no arm takes a tuple); a list of tuples that hold a record; a list in a template bound to a variant; `l[0] += [mk()]`; a `return` in a short lambda, which the port accepts; functions written free, one for each variant, that answer a struct enum or an optional record (loft#3434, `null_ret` in `el_dispatch.loft`) | both halves answer the same, with a cell for each form that has none |
 | 3 | Part 8, rows 33 and 34: the switches the port does not read | a test for each switch |
 | 4 | Part 8, rows 31 and 32: a store that shrank is written together, and the notice of a newer release | a test for each |
 | 5 | Part 8, row 30: a library that runs in a process of its own, or on another machine | the programs of `PLACEMENT.md` answer as on the Rust |
@@ -554,7 +553,7 @@ of the check for its time, and no limit is raised.  These three are yours.
 |---|---|---|---|---|
 | 1 | `lib/loft_opt/src/opt_vr_fresh.loft`, `opt_vr_shape.loft`, `opt_vr_view.loft` | each `for k in kids(…)` copies every child three times; walk the arms of the `match` in place | 3.6 % | **done** (`c34890cbf9`): 607/607 shard `0/8` corpus programs byte-for-byte `same`; `store_records_test.loft` `cgen` processor time `220.45 s` -> `189.45 s` |
 | 2 | `lib/loft_ir/src/own.loft`: `def_reaches`, `type_reaches` | goes through all definitions for each type to find its variants; an index from parent to children, made once | 1.5 % | **done** (`6b0eb0b7b0`, pushed to `refs/keep/porter-c-writer-time`): 607/607 shard `0/8` corpus programs byte-for-byte `same`; `store_records_test.loft` `cgen` processor time `189.45 s` -> `185.04 s` |
-| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % | **free**: measure its share first, as the C writer has changed since |
+| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % | **done**: the statements are read in place; 5 % of the time of `store_records_test.loft`, the same C for shard `0/8` |
 
 Two things to leave as they are: the function `kids` in `opt_vr_shape.loft` stays, as `wl_walk` in
 `opt_vr_facts.loft` still calls it; and `is_release_statement` and `place_ref_call_inner` in `own.loft`

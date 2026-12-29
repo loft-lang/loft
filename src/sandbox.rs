@@ -18,7 +18,7 @@
 //! trusted symbol is a leaf: its body is the host's contract and is not walked.
 
 use crate::data::{Data, DefType, Position, Type, Value};
-use crate::upgrade_names::{self, STORE_LOADS, TEXT_READS};
+use crate::upgrade_names::{self, TEXT_READS};
 use std::collections::{HashMap, HashSet};
 
 /// A named admission profile: which capability **groups** a sandboxed script may
@@ -632,14 +632,13 @@ fn compiler_wrote(data: &Data, d: u32) -> bool {
 /// Does a call of `d` make values of what a store file or a text says?
 fn loads_values(data: &Data, d: u32) -> bool {
     let name = data.def(d).name();
-    STORE_LOADS.contains(&name)
+    upgrade_names::is_loader(data.def(d))
         || name == "OpCastVectorFromText"
         || name == "n_struct_from_jsonvalue"
 }
 
 fn is_store_load(data: &Data, d: u32) -> bool {
-    let name = data.def(d).name();
-    STORE_LOADS.contains(&name) && !TEXT_READS.contains(&name)
+    upgrade_names::is_loader(data.def(d)) && !TEXT_READS.contains(&data.def(d).name())
 }
 
 /// What a call of a loader makes records of.

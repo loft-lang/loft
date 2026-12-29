@@ -1151,6 +1151,12 @@ fn store_owner(vars: &crate::variables::Function, v: u16) -> u16 {
 /// The note names one local at most: a function that answers a lambda at one exit and another at
 /// the next is read exit by exit (`LOFT_NO_ANSWER_PER_EXIT=1` reads the note alone).
 pub(crate) fn frame_records(data: &Data, f: u32) -> Vec<u32> {
+    let every_exit = !crate::env_once!(crate::keys::env_set("LOFT_NO_ANSWER_PER_EXIT"));
+    answer_records(data, f, every_exit)
+}
+
+/// [`frame_records`], off the note alone unless `every_exit`.
+fn answer_records(data: &Data, f: u32, every_exit: bool) -> Vec<u32> {
     if let Some(fact) = crate::scopes::placed_fact(data, f, crate::scopes::FACT_FRAME_RECORDS) {
         return fact
             .map(|t| {
@@ -1179,7 +1185,7 @@ pub(crate) fn frame_records(data: &Data, f: u32) -> Vec<u32> {
             out.push(*record);
         }
     }
-    if !crate::env_once!(crate::keys::env_set("LOFT_NO_ANSWER_PER_EXIT")) {
+    if every_exit {
         for record in crate::closure_copy::answered_records(data, f) {
             if record != u32::MAX && !out.contains(&record) {
                 out.push(record);
@@ -1192,7 +1198,8 @@ pub(crate) fn frame_records(data: &Data, f: u32) -> Vec<u32> {
 /// The parameters of `f` its answered closure captures with an owner slot (`p` beside
 /// `p__own` in the closure record its callee-frame note names): what a call's answer holds of
 /// its arguments, for the store records.  One it owns (a moved variant's) is not among them: the
-/// answer owns that.
+/// answer owns that.  Every exit is read whatever the compiler read, so that a release emitted off
+/// the note alone is seen for what it is.
 pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
     if f as usize >= data.definitions.len() {
         return Vec::new();
@@ -1200,7 +1207,7 @@ pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
     let def = data.def(f);
     let moved = def.moved_params();
     let mut out = Vec::new();
-    for record in frame_records(data, f) {
+    for record in answer_records(data, f, true) {
         let record = &record;
         for (param, a) in def.attributes().iter().enumerate() {
             if !a.hidden
@@ -1214,6 +1221,20 @@ pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
         }
     }
     out
+}
+
+/// The lambdas a call of `f` may answer that capture its parameter `param` with an owner slot: a
+/// take-over of what was passed there asks after each (for the store records).
+pub(crate) fn capturing_lambdas(data: &Data, f: u32, param: usize) -> Vec<u32> {
+    let Some(a) = data.def(f).attributes().get(param) else {
+        return Vec::new();
+    };
+    let own = format!("{}__own", a.name);
+    answer_records(data, f, true)
+        .into_iter()
+        .filter(|r| data.attr(*r, &own) != usize::MAX)
+        .filter_map(|r| (0..data.definitions()).find(|&l| data.def(l).closure_record() == r))
+        .collect()
 }
 
 /// The parameters of `f` its answered closure captures with an owner slot: `f` answers the

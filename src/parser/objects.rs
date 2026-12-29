@@ -724,10 +724,7 @@ impl Parser {
     /// closure holds that variable's value, its cell or its store, and none of the new binding's.
     /// So too where the ended binding held a closure, whose record has one name (`@FR-L-CapOnce`).
     pub(crate) fn rebind_split_unforced(&self, old: u16, tp: &Type) -> bool {
-        if self.first_pass
-            && (self.captured_vars.contains(&(self.context, old))
-                || matches!(self.vars.tp(old).base(), Type::Function(..)))
-        {
+        if self.took_part_in_a_closure(old) {
             return true;
         }
         if tp.is_unknown() || self.vars.is_declared(old) {
@@ -740,6 +737,15 @@ impl Parser {
             &self.rebind_names(old).1,
             self.vars.name_kind(old),
         )) != u16::MAX
+    }
+
+    /// Did a closure capture binding `v`, or did `v` hold one?  Asked on pass 1; pass 2 finds the
+    /// split at its statement.
+    fn took_part_in_a_closure(&self, v: u16) -> bool {
+        self.first_pass
+            && crate::keys::rebound_names()
+            && (self.captured_vars.contains(&(self.context, v))
+                || matches!(self.vars.tp(v).base(), Type::Function(..)))
     }
 
     /// The variables of this body the lambda just parsed captured, for
@@ -760,7 +766,7 @@ impl Parser {
     /// the variable of an ended one gets a variable apart (loft#3017).  The bind could not know that
     /// a closure would follow; pass 2 finds the split at its statement.
     pub(crate) fn split_rebound_names(&mut self) {
-        if !self.first_pass || self.rebound_at.is_empty() {
+        if !self.first_pass || self.rebound_at.is_empty() || !crate::keys::rebound_names() {
             return;
         }
         let mut rebound: Vec<(u16, (u32, u32))> = self
@@ -908,10 +914,8 @@ impl Parser {
     /// (loft#1145), so the name already resolves to the split.  The caller asks it only of a
     /// known value type.
     pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
-        self.first_pass
-            && (self.captured_vars.contains(&(self.context, old))
-                || matches!(self.vars.tp(old).base(), Type::Function(..))
-                || !self.vars.is_declared(old) && self.vars.tp(old).is_unknown())
+        self.took_part_in_a_closure(old)
+            || self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
     }
 
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended
