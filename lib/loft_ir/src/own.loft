@@ -1856,7 +1856,7 @@ pub fn pin_return_classes(b: ir::Bundle, from: integer) {
     }
   }
   b.return_classes = [for h in held { h }];
-  parsed = classes_from(b, from);
+  parsed = [for p in classes_from(b, from) { if p > 0 { delivered_class(b, p#index, p) } else { 0 } }];
   for p in parsed {
     if p > 0 {
       held[p#index] = p;
@@ -1864,6 +1864,24 @@ pub fn pin_return_classes(b: ir::Bundle, from: integer) {
   }
   b.return_classes = held;
   b.parsed_classes = parsed;
+}
+
+// The packed class a CALLER of `d_nr` is given for `class`, read off the body as parsed.  A local's
+// store ends with the call, so an answer that borrows a local which owns its store is delivered as a
+// copy, and the caller owns that (`@FR-O-Owner`).  A base that views another place keeps its class:
+// what it views may be the caller's.
+fn delivered_class(b: ir::Bundle, d_nr: integer, class: integer) -> integer {
+  base = match unpack_class(class) {
+    Borrowed { base } => base,
+    Join { base } => base,
+    _ => MAX,
+  };
+  f = b.data.definitions[d_nr]!.variables;
+  if base < len(f.variables) && !is_argument(f, base) && binds::proxy_says_owned(f, base) {
+    pack_class(Owned)
+  } else {
+    class
+  }
 }
 
 // `use_analysis::unpin_return_classes`: the pass is over, and each function here answers the class

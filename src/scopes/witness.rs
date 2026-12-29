@@ -892,11 +892,17 @@ pub(super) fn witness_set_kind(
             // Spell `Unknown` alongside `Owned` at all three `mints` tests below so an
             // inconclusive oracle result still counts as potentially minting rather than
             // silently answering "does not mint".
+            // An answer that MAY be the argument's is no view here either: the bind's own lowering
+            // adopts it or copies it, by what the emitters read (`FirstArm::holds_own_store`), so
+            // the local holds a store of its own on every run.
             copied_by_both
                 || matches!(
                     own(value),
                     crate::use_analysis::Own::Owned | crate::use_analysis::Own::Unknown
                 )
+                || (matches!(value.unspan(), Value::Call(nr, _) if data.loft_defined(*nr))
+                    && crate::bind_lowering::first_arm(data, d_nr, function, v, value)
+                        .holds_own_store())
         }
         // The `!` discharge (`{ _ncr_N = call(…); check; _ncr_N }`): `_ncr_N` is the value the
         // block hands out, so no scope frees it, and its first bind's lowering decides what it
