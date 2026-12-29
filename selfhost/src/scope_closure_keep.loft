@@ -2599,6 +2599,12 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
     }
     ending += [scope_drops::free_ref(s, t)];
     ending += [scope_fn::v_set(t, ir::NdNull)];
+    // It holds nothing from here, so its views name nothing either: one left on a record this pass
+    // released, or that another name releases later, would be read as a live taker by the next
+    // hand-over (`closure_keep_handover`).
+    for key in s.closure_keep.kept_k {
+      if key / 65536 == t { ending += [scope_fn::v_set(s.closure_keep.kept_h[key#index]!, ir::NdNull)]; }
+    }
     releases += [PassRelease { at: declared_at(s, t), ops: ending }];
   }
   for at in rev(0..len(s.var_order) + 1) {

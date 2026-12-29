@@ -133,6 +133,55 @@ fn names_a_member(data: &Data, tail: &Value) -> bool {
     }
 }
 
+/// `@FR-O-Complete` — an arm that is `null` is a VALUE of the branch, not the reset of a temporary
+/// that was released (`bind_lowering::re_bind`, `null_reset_of_temp`).  So where the branch is
+/// written out per arm into the temporary `ov`, that arm releases what an earlier pass of the loop
+/// left in it: `for i in 0..n { h = H { f: if i == 1 { null } else { mk(i) } }; }`.
+/// `LOFT_NO_NULL_ARM_RELEASE=1` leaves it.
+pub(super) fn release_ahead_of_null_arms(
+    sunk: &mut Value,
+    ov: u16,
+    function: &Function,
+    data: &Data,
+) {
+    fn walk(sunk: &mut Value, ov: u16, data: &Data) {
+        let is_null = |rhs: &Value| match rhs.unspan() {
+            Value::Null => true,
+            Value::Call(d, args) => args.is_empty() && data.def(*d).name() == "OpNullRefSentinel",
+            _ => false,
+        };
+        match sunk {
+            Value::Span(b) => walk(&mut b.1, ov, data),
+            Value::If(_, t, f) => {
+                walk(t, ov, data);
+                walk(f, ov, data);
+            }
+            Value::Block(bl) => {
+                if let Some(last) = bl.operators.last_mut() {
+                    walk(last, ov, data);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    walk(last, ov, data);
+                }
+            }
+            Value::Set(x, rhs) if *x == ov && is_null(rhs) => {
+                let reset = std::mem::replace(sunk, Value::Null);
+                *sunk = Value::Insert(vec![super::call("OpFreeRef", ov, data), reset]);
+            }
+            _ => {}
+        }
+    }
+    // @FR-O-Proxy asks free — a temporary that views a place releases nothing here.
+    if function.is_compiler_generated(ov)
+        && function.proxy_says_owned(ov)
+        && !crate::keys::null_arm_leaves_temp()
+    {
+        walk(sunk, ov, data);
+    }
+}
+
 /// The local the place `tail` reads is in; `None` where it reads no place of one local.
 fn projected_root(data: &Data, tail: &Value) -> Option<u16> {
     match tail.unspan() {
