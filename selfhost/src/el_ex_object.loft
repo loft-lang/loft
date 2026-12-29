@@ -29,6 +29,7 @@ use own;
 use el_ex_assign;
 use el_vp_census;
 use el_ex_place;
+use el_place_node;
 use el_ex_call;
 use el_ex_format;
 use el_ex_match;
@@ -103,7 +104,7 @@ fn left_by_the_attempt(e: el::El, vars: el_vars::Vars, items: vector<integer>, x
   for x in xs {
     writes = writes || el_ex_literal::hands_place_to_writer(e, x.code, place);
     holder = holder || el_ex_literal::hands_holder_to_call(e, x.code, place);
-    reads = reads || el_ex_place::contains_place_node(e, x.code, place);
+    reads = reads || el_place_node::contains_place_node(e, x.code, place);
   }
   if !writes && (holder || (root >= 0 && el_ex_place::alias_reads(e, vars, root, inner, items))) {
     for x in xs {

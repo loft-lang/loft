@@ -2536,10 +2536,10 @@ pub fn link_word_items(e: el::El, vars: el_vars::Vars, place: ir::Node, lwd: int
     if set == null {
       return null;
     }
-    sets += [el_ex_place::replace_place_node(e, set!, slot, LINK_SLOT)];
+    sets += [el_place_node::replace_place_node(e, set!, slot, LINK_SLOT)];
   }
   lead: vector<ir::Node> = [];
-  reading = [for s in sets if el_ex_place::contains_place_node(e, s, place) || hands_holder(e, s, place) { s }];
+  reading = [for s in sets if el_place_node::contains_place_node(e, s, place) || hands_holder(e, s, place) { s }];
   if len(reading) > 0 {
     if len([for s in reading if link_value(e, s) is NdNull { 1 }]) == 0 {
       for i in 0..len(sets) {
@@ -2561,7 +2561,7 @@ pub fn link_word_items(e: el::El, vars: el_vars::Vars, place: ir::Node, lwd: int
       src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: elem, dep: [] });
       el_vars::set_defined(vars, src);
       lead = literal_store(e, vars, src, rows!) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: src }, place, ir::NdInt { n: row }])];
-      sets = [for s in sets { el_ex_place::replace_place_node(e, s, place, src) }];
+      sets = [for s in sets { el_place_node::replace_place_node(e, s, place, src) }];
     }
   }
   ops: vector<ir::Node> = [];

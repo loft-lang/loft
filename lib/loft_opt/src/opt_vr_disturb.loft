@@ -1337,7 +1337,7 @@ fn removes_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, own
     },
     _ => {},
   }
-  for k in el_kids(u) {
+  for k in opt_vr_shape::kids(u) {
     removes_walk(b, def, d, k, own_removes, fwd);
   }
 }

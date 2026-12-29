@@ -459,7 +459,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   }
   field_snap_src = -1;
   // (…and where a closure an item calls may read the record it captured.)
-  by_value = !e.first_pass && value_reaches(vars, rec, param: true) && len([for it_bv in items if calls_value(e, vars, it_bv) { 1 }]) > 0;
+  by_value = !e.first_pass && el_ex_elsewhere::value_reaches(vars, rec, param: true) && len([for it_bv in items if calls_value(e, vars, it_bv) { 1 }]) > 0;
   staged_items = !e.first_pass && (by_other || by_value || stages_items(e, vars, rec, place, inner, items));
   // The first pass makes each item through the record (`OpNewRecord`), scalars too: what
   // `child_allocs` counts there.
@@ -2035,7 +2035,7 @@ fn names_place(e: el::El, vars: el_vars::Vars, n: integer, name: text, place: ir
   }
   if member_chain(e, n) {
     code = el_ex_assign::expression(e, vars, n).code;
-    return if given { el_ex_literal::place_or_prefix(e, code, place) } else { el_ex_place::same_place_node(e, code, place) };
+    return if given { el_ex_literal::place_or_prefix(e, code, place) } else { el_place_node::same_place_node(e, code, place) };
   }
   is_call = match e.p.nodes[n] { SCall => true, SMember { call } => call, SArg => given, _ => false };
   for c in el_length::children(e, n) {

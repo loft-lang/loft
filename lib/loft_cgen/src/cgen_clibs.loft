@@ -426,7 +426,7 @@ pub fn forwarded(x: Cx, d: integer) -> Written {
   if ret == "" || held(ret) == "" {
     return Written { text: "", refused: "a native whose result has no C shape" };
   }
-  if in_binary(def.native) == "" {
+  if opt_native_refusal::in_binary(def.native) == "" {
     return component_native(x, d, ret);
   }
   params: vector<text> = [];
