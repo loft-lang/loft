@@ -1280,6 +1280,7 @@ impl Parser {
         self.resolve_late_lambda_returns();
         self.reserve_late_return_buffers();
         self.widen_late_call_joins();
+        self.refuse_variant_mentions();
         // Last: every definition pass 1 parsed now exists, and those numbered from here on
         // first exist on pass 2 (`text_return`'s pass-2 promotion gate reads it).
         self.pass1_defs = self.data.definitions.len() as u32;

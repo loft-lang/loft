@@ -110,6 +110,8 @@ impl Parser {
             // `LOFT_NO_LAMBDA_ANSWERS_VALUE=1` answers the slot again.
             let answer = t.unrewritten().without_deps();
             let answer = self.data.slot_value_type(&answer).unwrap_or(answer);
+            // `@FR-C-Var` — no function answers one variant, declared or inferred.
+            let answer = Self::whole_element(&self.data, answer);
             adopted = self.boxed_tuple_return(answer);
             self.data.definitions[self.context as usize].returned = adopted.clone();
             // Remembered past the body, where `infer_ret_defs` is cleared: the late

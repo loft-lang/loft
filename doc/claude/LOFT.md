@@ -349,6 +349,14 @@ enum Shape {
 }
 ```
 
+**A variable, a list, a field and an answer are of the enum, never of one variant.**  Only a
+parameter takes one: `fn grow(c: Circle)`.  `x: Circle = …`, `vector<Circle>`, `-> Circle` and a
+field `c: Circle` are refused, and the message names `Shape`.  A keyed collection holds values of
+the whole enum too, so its key stands in a struct beside the value: `struct Row { id: integer,
+value: Shape }`, `hash<Row[id]>`.  Right after `x = Circle { … }` the variant of `x` is known:
+`x.radius` and `grow(x)` need no check.  What a loop, `map` or a generic builds is a
+`vector<Shape>`, as a list written out is.
+
 A variant's fields are read **directly** — `s.radius` — with `match` / `is` reserved for
 *dispatch* rather than extraction ([@C89](DESIGN_DECISIONS_SYNTAX.md#c89--no-tuple-style-enum-variants-a-matcher-reads-like-grammar-and-is-never-forced)).  A field EVERY variant
 declares shares one slot and reads correctly from any of them.
