@@ -157,7 +157,11 @@ fn test_every_file_of_the_standard_library_is_read() {
   d = room();
   _ = mkdir_all("{d}/default");
   dir = program_directory();
-  at = ["{dir}/../..", "{dir}/../../.."][if exists("{dir}/../../default/01_code.loft") { 0 } else { 1 }]!;
+  // (The program lies two, three or four directories below the tree, by who built it.)
+  at = "";
+  for up in ["../../../..", "../../..", "../.."] {
+    if exists("{dir}/{up}/default/01_code.loft") { at = "{dir}/{up}"; }
+  }
   c: process::Command = "cp -R {process::path("{at}/default")} {process::path(d)}";
   assert(c.run().code == 0, "copied from {at}");
   _ = file("{d}/default/08_ours.loft").write("pub fn smallest_of_ours(v: vector<integer>) -> integer {{ min_of(v) ?? 0 }}\n");
