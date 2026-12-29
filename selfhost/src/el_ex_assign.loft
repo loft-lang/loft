@@ -111,6 +111,20 @@ pub fn inline_container(e: el::El, vars: el_vars::Vars, x: Ex) -> integer {
   w
 }
 
+// The variable an index into a field of a `-> &T` call's place reads out of
+// (`el_ex_tuple::link_answer_holder`): that call IS a place in the variable's value, so nothing is
+// bound and nothing copied.  -1 for any other container.
+pub fn linked_container(e: el::El, x: Ex) -> integer {
+  root = projection_root(e, x.code);
+  if root == null {
+    return -1;
+  }
+  match el_ir::unspan(root!) {
+    NdCall { def_nr, args } => el_ex_tuple::link_answer_holder(e, def_nr, args),
+    _ => -1
+  }
+}
+
 // The deps of a call's result that hold in this frame.  They are the callee's attribute numbers
 // (`@FR-O-Deps`): of those, a hidden buffer is the one this call hands over (`@FR-R-Reuse`), and a
 // visible parameter's is dropped — the bind copies what a borrowing callee answers (`@FR-O-Move`,

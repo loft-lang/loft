@@ -1475,6 +1475,11 @@ pub(super) fn def_reshape_hazards(
         // argument naming an element of THAT container, and the test below asks for any element
         // of the place — so a growth there is left to the materialise, which reads the depth,
         // and only a removal keeps the reach it had when the map named it the whole parameter.
+        // An element of a called link's list is the exception: `link_keep` copies the one a callee
+        // only reads, so one that is left is written, and that write is lost at any depth.
+        let link_handed = args
+            .iter()
+            .any(|a| super::link_keep::hands_a_held_link(a, data));
         let mut places: Vec<(ParamPlace, ViewCause, ContainerAt)> = disturbed
             .zip(callee)
             .and_then(|(d, c)| d.get(&c))
@@ -1482,6 +1487,7 @@ pub(super) fn def_reshape_hazards(
                 m.iter()
                     .filter(|(_, d)| {
                         d.at.depth == 0
+                            || link_handed
                             || matches!(d.cause, ViewCause::Reshaped | ViewCause::Released)
                     })
                     .map(|(p, d)| (*p, d.cause, d.at))
@@ -1556,6 +1562,12 @@ pub(super) fn def_reshape_hazards(
             };
             for (j, arg) in args.iter().enumerate() {
                 if j == k || reported.contains(&(k, j)) {
+                    continue;
+                }
+                if inner_at.depth > 0
+                    && !matches!(cause, ViewCause::Reshaped | ViewCause::Released)
+                    && !super::link_keep::hands_a_held_link(arg, data)
+                {
                     continue;
                 }
                 let Some(ptype) = param_type(j) else {

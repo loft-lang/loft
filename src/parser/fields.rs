@@ -4513,7 +4513,13 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // One naming a visible parameter is dropped: the bind copies what a borrowing callee
             // answers (`@FR-O-Move`), and read as a caller variable it made the work-ref look
             // borrowed, so the copy had no owner (loft#2376).
+            // A `-> &T` call IS the place its body returns (`@FR-B-RefType-Return`), and that place
+            // lives in one argument: the read borrows what holds the argument, as a path through it
+            // does, and copies nothing.  An argument no variable holds is a temporary, copied below.
             let def = self.data.def(*d_nr);
+            if let Some(holder) = self.link_answer_holder(def, args) {
+                return Some(holder);
+            }
             let buffers: Vec<u16> = def
                 .returned()
                 .depend()
@@ -4545,6 +4551,38 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             return None;
         }
         Some(self.bind_inline_container(code, typedef))
+    }
+
+    /// The variable that holds the place a call of `def`, a `-> &T` function, answers
+    /// (`@FR-B-RefType-Return`): the root of the argument the place lives in, through further such
+    /// calls.  `None` for any other call, and where the argument is a temporary.
+    /// `LOFT_NO_LINK_IN_PLACE=1` answers `None`, and the read takes a copy of the record.
+    fn link_answer_holder(&self, def: &crate::data::Definition, args: &[Value]) -> Option<u16> {
+        if !def.returned_ref || !crate::keys::link_in_place_enabled() {
+            return None;
+        }
+        let mut lives_in = def.returned().depend().into_iter().filter(|&a| {
+            def.attributes()
+                .get(a as usize)
+                .is_some_and(|at| !at.hidden)
+        });
+        let (Some(at), None) = (lives_in.next(), lives_in.next()) else {
+            return None;
+        };
+        self.link_argument_root(args.get(at as usize)?)
+    }
+
+    fn link_argument_root(&self, v: &Value) -> Option<u16> {
+        if let Value::Call(d, args) = v.unspan() {
+            let def = self.data.def(*d);
+            if def.returned_ref {
+                return self.link_answer_holder(def, args);
+            }
+            if def.name() == "OpCreateStack" || crate::use_analysis::names_a_place(&self.data, *d) {
+                return self.link_argument_root(args.first()?);
+            }
+        }
+        self.held_place_root(v)
     }
 
     /// The innermost base of a chain of field projections, when `code` IS such a chain
