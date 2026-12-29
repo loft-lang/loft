@@ -10151,6 +10151,16 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Default-Field` — the record of type `d` that stands `pos` bytes into `code`: what `$`
+    /// names in the defaults of a struct field that was itself left out.
+    fn record_at(&mut self, d: u32, code: &Value, pos: u16) -> Value {
+        if pos == 0 {
+            return code.clone();
+        }
+        let kt = Value::Int(i32::from(self.data.def(d).known_type()));
+        self.cl("OpGetField", &[code.clone(), Value::Int(i32::from(pos)), kt])
+    }
+
     /// Recursively replace `Value::Var(0)` (the record placeholder used in field default
     /// expressions) with the actual record reference from the calling context.
     pub(crate) fn replace_record_ref(mut val: Value, record: &Value) -> Value {
@@ -10802,9 +10812,11 @@ impl Parser {
                 // freed at scope end (NOT skip_free, unlike the `s = Idle`
                 // assignment case where the LHS owns the store directly).
                 let fresh = self.vars.work_refs(&tp, &mut self.lexer);
-                default = Self::rehome_variant_default(default, own, fresh, code);
+                let record = self.record_at(td_nr, code, pos);
+                default = Self::rehome_variant_default(default, own, fresh, &record);
             } else {
-                default = Self::replace_record_ref(default, code);
+                let record = self.record_at(td_nr, code, pos);
+                default = Self::replace_record_ref(default, &record);
             }
             // loft#698 — a default that CALLS something (the function a default needing a
             // temporary is lowered into, or a plain `= mk()`) is stored with its user

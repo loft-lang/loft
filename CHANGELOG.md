@@ -1055,8 +1055,9 @@ record or a list it built, `c: integer = P { n: 3 }.n` or `= sum([1, 2])`, crash
 default that looped, `= len([for x in 0..3 { x }])`, answered 0 (loft#3351).  A default written as a block,
 `= { q = 4; q }`, did not know the names the block declares (loft#3352).  Each answers now what the same text
 answers elsewhere, and a function value in it may read the record: `= { f = fn(x: integer) -> integer { x + $.k }; f(4) }`.
-In a **generic** struct a default that builds a value from `$`, such as `text = "{$.n}"`, answered garbage.  It
-is refused with a message for now: give the field where the struct is made (loft#3398).
+In a **generic** struct a default that builds a value from `$`, such as `text = "{$.n}"`, answered garbage,
+and `fn f<T>(v: T, w: vector<T> = [v, v])` stopped the compiler; both work (loft#3398).  A variant's default
+may read the fields before it through `$`, as a struct's may.
 
 **An append reads its items before the list grows.**  In `t.rs += [R { n: held(t) }, R { n: held(t) }]`, where
 `held` counts `t.rs`, the second item also counted the first one when `held` takes its parameter as `const`
