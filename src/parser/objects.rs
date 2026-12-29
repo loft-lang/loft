@@ -9374,28 +9374,8 @@ impl Parser {
             self.advise_linked_group_fill(td_nr, &sinks.filled_collections, &literal_pos);
             let primed = std::mem::take(&mut sinks.group_primed);
             self.object_init(&mut list, td_nr, 0, code, &found_fields, &primed);
-            // loft#1266 — the linked-group maintenance a bulk vector fill skips, emitted
-            // once the whole body is read and AFTER `object_init`, which is the last thing
-            // that can write a member's header.
             let fills = std::mem::take(&mut sinks.group_fills);
-            self.group_keyed_member_writes(&mut list, code, td_nr);
-            if !fills.is_empty() {
-                let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
-                // A second member the literal gives records to has filed them in this one's
-                // views already: those forget them, and the walk of the vector finds them all.
-                let handed: HashSet<u16> = sinks
-                    .filled_collections
-                    .iter()
-                    .map(|f| self.field_position(td_nr, f))
-                    .collect();
-                for to in &fills {
-                    let holders = self.group_holders(to, Some(&parent_ty));
-                    if self.group_filled_twice(&holders, &handed) {
-                        list.extend(self.group_sibling_resets(&holders));
-                    }
-                    list.extend(self.group_sibling_fills(&holders));
-                }
-            }
+            self.group_fills_owed(&mut list, code, td_nr, &fills, &sinks.filled_collections);
             // emit all field constraint checks after construction completes.
             let assert_dnr = self.data.def_nr("n_assert");
             for a_nr in 0..self.data.def(td_nr).attributes().len() {
@@ -10472,6 +10452,35 @@ impl Parser {
         // collections and always were.
         groups.retain(|(_, m)| m.len() >= 2 && m.iter().any(|x| x.keyed));
         groups
+    }
+
+    /// loft#1266 — the linked-group maintenance that a bulk vector fill skips, for a literal of `d`
+    /// built at `code` whose body gave the fields `filled`; `fills` names the places filled in bulk.
+    /// It runs once the whole body is read and after `object_init`, which is the last thing that
+    /// can write a member's header.
+    pub(super) fn group_fills_owed(
+        &mut self,
+        list: &mut Vec<Value>,
+        code: &Value,
+        d: u32,
+        fills: &[Value],
+        filled: &HashSet<String>,
+    ) {
+        self.group_keyed_member_writes(list, code, d);
+        if fills.is_empty() {
+            return;
+        }
+        let parent_ty = Type::Reference(d, crate::data::Deps::none());
+        // A second member the literal gives records to has filed them in this one's views already:
+        // those forget them, and the walk of the vector finds them all.
+        let handed: HashSet<u16> = filled.iter().map(|f| self.field_position(d, f)).collect();
+        for to in fills {
+            let holders = self.group_holders(to, Some(&parent_ty));
+            if self.group_filled_twice(&holders, &handed) {
+                list.extend(self.group_sibling_resets(&holders));
+            }
+            list.extend(self.group_sibling_fills(&holders));
+        }
     }
 
     /// A whole KEYED value a literal (or a field default) writes into a member

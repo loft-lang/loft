@@ -1499,7 +1499,7 @@ pub fn collection_copy(e: el::El, v: integer, leaf: ir::Node, src: ir::TypeT) ->
 }
 
 // The bind of `v` to a store of its own that `replace` fills; its `first` one declares it.
-fn owning_bind(vars: el_vars::Vars, v: integer, replace: ir::Node, first: boolean) -> ir::Node {
+pub fn owning_bind(vars: el_vars::Vars, v: integer, replace: ir::Node, first: boolean) -> ir::Node {
   for dp in el_types::deps(el_vars::tp(vars, v)) {
     el_vars::make_independent(vars, v, dp);
   }

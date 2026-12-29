@@ -1,0 +1,142 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-B-Copy, @FR-G-Mono — A NAME IN A GENERIC THAT IS BOUND TO WHAT A CALL HANDS BACK HOLDS A COPY, as the same
+// code written for one type does: a call that answers its argument, one that answers a field of its
+// argument, a call in one arm of a branch, once and in a loop, a name bound again, a branch that names
+// one of two names that change later.  The answer belongs to the caller: a write to it reaches no
+// argument, and nothing is released twice or left behind.
+//
+// CHANNEL: the exit code; each assert compares the whole answer, writes to it and compares both
+//   arguments after it.
+// ARMED: LOFT_LEAK_CHECK=1.
+// @falsified-at: 71fc7db16 — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 2 assertion failures -> 0
+
+struct K { n: integer }
+struct R { n: integer }
+enum E { A { q: integer }, B }
+
+fn id<T>(x: T) -> T { x }
+struct H<T> { v: T, at: integer }
+fn held<T>(h: H<T>) -> T { h.v }
+
+fn named<T>(x: T, z: T, c: boolean) -> T { y = id(x); if c { y } else { id(z) } }
+fn named_twice<T>(x: T, z: T, c: boolean) -> T { y = id(x); w = y; if c { w = id(z); } w }
+fn called_twice<T>(x: T, z: T, c: boolean) -> T { y = id(id(x)); if c { y = z; } y }
+fn an_arm_calls<T>(x: T, z: T, c: boolean) -> T { y = if c { id(x) } else { z }; y }
+fn an_arm_calls_in_a_loop<T>(x: T, z: T, c: boolean) -> T { y = z; for _ in 0..3 { y = if c { id(x) } else { z }; } y }
+fn one_of_two_names<T>(x: T, z: T, c: boolean) -> T { a = x; b = z; r = if c { b } else { a }; a = z; b = x; r }
+fn one_of_two_names_in_a_loop<T>(x: T, z: T, c: boolean) -> T { a = x; b = z; r = x; for _ in 0..3 { r = if c { b } else { a }; } r }
+fn out_of_a_record<T>(x: T, z: T, c: boolean) -> T { y = held(H { v: x, at: 1 }); if c { y = z; } y }
+
+fn test_a_record() {
+  a: R = R { n: 1 };
+  b: R = R { n: 2 };
+  for c in [true, false, true] {
+    { r = named(a, b, c); assert("{r}" == (if c { "{{n:1}}" } else { "{{n:2}}" }), "named: {r}"); r.n = 8; }
+    { r = named_twice(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "named_twice: {r}"); r.n = 8; }
+    { r = called_twice(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "called_twice: {r}"); r.n = 8; }
+    { r = an_arm_calls(a, b, c); assert("{r}" == (if c { "{{n:1}}" } else { "{{n:2}}" }), "an_arm_calls: {r}"); r.n = 8; }
+    { r = an_arm_calls_in_a_loop(a, b, c); assert("{r}" == (if c { "{{n:1}}" } else { "{{n:2}}" }), "an_arm_calls_in_a_loop: {r}"); r.n = 8; }
+    { r = one_of_two_names(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "one_of_two_names: {r}"); r.n = 8; }
+    { r = one_of_two_names_in_a_loop(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "one_of_two_names_in_a_loop: {r}"); r.n = 8; }
+    { r = out_of_a_record(a, b, c); assert("{r}" == (if c { "{{n:2}}" } else { "{{n:1}}" }), "out_of_a_record: {r}"); r.n = 8; }
+    assert("{a} {b}" == "{{n:1}} {{n:2}}", "the arguments: {a} {b}");
+  }
+}
+
+fn test_an_enum_with_fields() {
+  a: E = A { q: 1 };
+  b: E = A { q: 2 };
+  for c in [true, false, true] {
+    { r = named(a, b, c); assert("{r}" == (if c { "A {{q:1}}" } else { "A {{q:2}}" }), "named: {r}"); r = B; }
+    { r = named_twice(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "named_twice: {r}"); r = B; }
+    { r = called_twice(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "called_twice: {r}"); r = B; }
+    { r = an_arm_calls(a, b, c); assert("{r}" == (if c { "A {{q:1}}" } else { "A {{q:2}}" }), "an_arm_calls: {r}"); r = B; }
+    { r = an_arm_calls_in_a_loop(a, b, c); assert("{r}" == (if c { "A {{q:1}}" } else { "A {{q:2}}" }), "an_arm_calls_in_a_loop: {r}"); r = B; }
+    { r = one_of_two_names(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "one_of_two_names: {r}"); r = B; }
+    { r = one_of_two_names_in_a_loop(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "one_of_two_names_in_a_loop: {r}"); r = B; }
+    { r = out_of_a_record(a, b, c); assert("{r}" == (if c { "A {{q:2}}" } else { "A {{q:1}}" }), "out_of_a_record: {r}"); r = B; }
+    assert("{a} {b}" == "A {{q:1}} A {{q:2}}", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_list_of_numbers() {
+  a: vector<integer> = [1];
+  b: vector<integer> = [2];
+  for c in [true, false, true] {
+    { r = named(a, b, c); assert("{r}" == (if c { "[1]" } else { "[2]" }), "named: {r}"); r += [8]; }
+    { r = named_twice(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "named_twice: {r}"); r += [8]; }
+    { r = called_twice(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "called_twice: {r}"); r += [8]; }
+    { r = an_arm_calls(a, b, c); assert("{r}" == (if c { "[1]" } else { "[2]" }), "an_arm_calls: {r}"); r += [8]; }
+    { r = an_arm_calls_in_a_loop(a, b, c); assert("{r}" == (if c { "[1]" } else { "[2]" }), "an_arm_calls_in_a_loop: {r}"); r += [8]; }
+    { r = one_of_two_names(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "one_of_two_names: {r}"); r += [8]; }
+    { r = one_of_two_names_in_a_loop(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "one_of_two_names_in_a_loop: {r}"); r += [8]; }
+    { r = out_of_a_record(a, b, c); assert("{r}" == (if c { "[2]" } else { "[1]" }), "out_of_a_record: {r}"); r += [8]; }
+    assert("{a} {b}" == "[1] [2]", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_list_of_records() {
+  a: vector<K> = [K { n: 1 }];
+  b: vector<K> = [K { n: 2 }];
+  for c in [true, false, true] {
+    { r = named(a, b, c); assert("{r}" == (if c { "[{{n:1}}]" } else { "[{{n:2}}]" }), "named: {r}"); r += [K { n: 8 }]; }
+    { r = named_twice(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "named_twice: {r}"); r += [K { n: 8 }]; }
+    { r = called_twice(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "called_twice: {r}"); r += [K { n: 8 }]; }
+    { r = an_arm_calls(a, b, c); assert("{r}" == (if c { "[{{n:1}}]" } else { "[{{n:2}}]" }), "an_arm_calls: {r}"); r += [K { n: 8 }]; }
+    { r = an_arm_calls_in_a_loop(a, b, c); assert("{r}" == (if c { "[{{n:1}}]" } else { "[{{n:2}}]" }), "an_arm_calls_in_a_loop: {r}"); r += [K { n: 8 }]; }
+    { r = one_of_two_names(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "one_of_two_names: {r}"); r += [K { n: 8 }]; }
+    { r = one_of_two_names_in_a_loop(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "one_of_two_names_in_a_loop: {r}"); r += [K { n: 8 }]; }
+    { r = out_of_a_record(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "out_of_a_record: {r}"); r += [K { n: 8 }]; }
+    assert("{a} {b}" == "[{{n:1}}] [{{n:2}}]", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_hash() {
+  a: hash<K[n]> = [K { n: 1 }];
+  b: hash<K[n]> = [K { n: 2 }];
+  for c in [true, false, true] {
+    { r = named(a, b, c); assert("{r}" == (if c { "[{{n:1}}]" } else { "[{{n:2}}]" }), "named: {r}"); r += [K { n: 8 }]; }
+    { r = named_twice(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "named_twice: {r}"); r += [K { n: 8 }]; }
+    { r = called_twice(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "called_twice: {r}"); r += [K { n: 8 }]; }
+    { r = an_arm_calls(a, b, c); assert("{r}" == (if c { "[{{n:1}}]" } else { "[{{n:2}}]" }), "an_arm_calls: {r}"); r += [K { n: 8 }]; }
+    { r = an_arm_calls_in_a_loop(a, b, c); assert("{r}" == (if c { "[{{n:1}}]" } else { "[{{n:2}}]" }), "an_arm_calls_in_a_loop: {r}"); r += [K { n: 8 }]; }
+    { r = one_of_two_names(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "one_of_two_names: {r}"); r += [K { n: 8 }]; }
+    { r = one_of_two_names_in_a_loop(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "one_of_two_names_in_a_loop: {r}"); r += [K { n: 8 }]; }
+    { r = out_of_a_record(a, b, c); assert("{r}" == (if c { "[{{n:2}}]" } else { "[{{n:1}}]" }), "out_of_a_record: {r}"); r += [K { n: 8 }]; }
+    assert("{a} {b}" == "[{{n:1}}] [{{n:2}}]", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_text() {
+  a: text = "t1";
+  b: text = "t2";
+  for c in [true, false, true] {
+    { r = named(a, b, c); assert("{r}" == (if c { "t1" } else { "t2" }), "named: {r}"); r += "8"; }
+    { r = named_twice(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "named_twice: {r}"); r += "8"; }
+    { r = called_twice(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "called_twice: {r}"); r += "8"; }
+    { r = an_arm_calls(a, b, c); assert("{r}" == (if c { "t1" } else { "t2" }), "an_arm_calls: {r}"); r += "8"; }
+    { r = an_arm_calls_in_a_loop(a, b, c); assert("{r}" == (if c { "t1" } else { "t2" }), "an_arm_calls_in_a_loop: {r}"); r += "8"; }
+    { r = one_of_two_names(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "one_of_two_names: {r}"); r += "8"; }
+    { r = one_of_two_names_in_a_loop(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "one_of_two_names_in_a_loop: {r}"); r += "8"; }
+    { r = out_of_a_record(a, b, c); assert("{r}" == (if c { "t2" } else { "t1" }), "out_of_a_record: {r}"); r += "8"; }
+    assert("{a} {b}" == "t1 t2", "the arguments: {a} {b}");
+  }
+}
+
+fn test_a_number() {
+  a: integer = 1;
+  b: integer = 2;
+  for c in [true, false, true] {
+    { r = named(a, b, c); assert("{r}" == (if c { "1" } else { "2" }), "named: {r}"); r += 8; }
+    { r = named_twice(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "named_twice: {r}"); r += 8; }
+    { r = called_twice(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "called_twice: {r}"); r += 8; }
+    { r = an_arm_calls(a, b, c); assert("{r}" == (if c { "1" } else { "2" }), "an_arm_calls: {r}"); r += 8; }
+    { r = an_arm_calls_in_a_loop(a, b, c); assert("{r}" == (if c { "1" } else { "2" }), "an_arm_calls_in_a_loop: {r}"); r += 8; }
+    { r = one_of_two_names(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "one_of_two_names: {r}"); r += 8; }
+    { r = one_of_two_names_in_a_loop(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "one_of_two_names_in_a_loop: {r}"); r += 8; }
+    { r = out_of_a_record(a, b, c); assert("{r}" == (if c { "2" } else { "1" }), "out_of_a_record: {r}"); r += 8; }
+    assert("{a} {b}" == "1 2", "the arguments: {a} {b}");
+  }
+}

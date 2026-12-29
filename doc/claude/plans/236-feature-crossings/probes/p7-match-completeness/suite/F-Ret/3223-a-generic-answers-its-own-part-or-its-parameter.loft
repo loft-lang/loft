@@ -1,0 +1,110 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3223 — `@FR-F-Ret`, `@FR-G-Mono`: a generic that answers a part of its own record on one
+// path and a parameter on another hands the caller a value of its own on each.
+//
+// Axes this file MOVES:  the branch (`match` with one arm of each and with two parameters, `if`, an
+//                        early `return`, one of a loop, a branch in a branch, arms that both build
+//                        a record), the path taken, the type bound (a number, a text, a record, a
+//                        vector, a `hash`), who reads it (a name, a name written through).
+// Axes it HOLDS FIXED:   one type variable, the record a literal built in the generic.
+//
+// @falsified-at: 4f46e552e7 — by hand, on both backends.
+//   CHANNEL: value and crash — the parameter's copy is read after its release.
+//   WITNESS: `by_match` at a vector, the path of the parameter.
+// HOLDS: `G-Mono/3195-a-generic-answers-a-part-of-its-own-record`, one path of each form.
+//   ARMED: run under `LOFT_STRICT_STORES=1`, the rounds of each form leave no store behind.
+
+struct R { a: integer, n: text }
+struct K { k: text, v: integer }
+struct D<T> { c: T, d: T }
+
+fn by_match<T>(x: T, y: T, i: integer) -> T { match i { 1 => { b = D { c: x, d: y }; b.d }, _ => x } }
+fn by_three<T>(x: T, y: T, i: integer) -> T { match i { 0 => x, 1 => { b = D { c: x, d: y }; b.d }, _ => y } }
+fn by_if<T>(x: T, y: T, i: integer) -> T { if i == 1 { b = D { c: x, d: y }; b.d } else { x } }
+fn early<T>(x: T, y: T, i: integer) -> T { if i == 0 { return x; } b = D { c: x, d: y }; if i == 1 { return b.d; } y }
+fn in_a_loop<T>(x: T, y: T, i: integer) -> T { for j in 0..2 { b = D { c: x, d: y }; if i == j { return b.d; } } x }
+fn nested<T>(x: T, y: T, i: integer) -> T { if i < 2 { match i { 1 => { b = D { c: y, d: x }; b.c }, _ => x } } else { y } }
+fn two_records<T>(x: T, y: T, i: integer) -> T {
+  match i { 0 => { b = D { c: x, d: y }; b.d }, 1 => { c = D { c: y, d: x }; c.d }, _ => y }
+}
+
+#test
+fn test_number() {
+  s = "";
+  for i in 0..3 {
+    s += "{by_match(1, 2, i)}{by_three(1, 2, i)}{by_if(1, 2, i)}{early(1, 2, i)}{in_a_loop(1, 2, i)}{nested(1, 2, i)}{two_records(1, 2, i)} ";
+  }
+  assert(s == "1111212 2222221 1212122 ", "{s}");
+}
+
+#test
+fn test_text() {
+  x = "p";
+  y = "q";
+  s = "";
+  for i in 0..3 {
+    s += "{by_match(x, y, i)}{by_three(x, y, i)}{by_if(x, y, i)}{early(x, y, i)}{in_a_loop(x, y, i)}{nested(x, y, i)}{two_records(x, y, i)} ";
+  }
+  assert(s == "ppppqpq qqqqqqp pqpqpqq ", "{s}");
+}
+
+#test
+fn test_record() {
+  x = R { a: 1, n: "p" };
+  y = R { a: 2, n: "q" };
+  s = "";
+  for i in 0..3 {
+    { r = by_match(x, y, i); s += "{r.a}{r.n}"; r.n = "z"; }
+    { r = by_three(x, y, i); s += "{r.a}{r.n}"; r.n = "z"; }
+    { r = by_if(x, y, i); s += "{r.a}{r.n}"; r.n = "z"; }
+    { r = early(x, y, i); s += "{r.a}{r.n}"; r.n = "z"; }
+    { r = in_a_loop(x, y, i); s += "{r.a}{r.n}"; r.n = "z"; }
+    { r = nested(x, y, i); s += "{r.a}{r.n}"; r.n = "z"; }
+    { r = two_records(x, y, i); s += "{r.a}{r.n}"; r.n = "z"; }
+    s += " ";
+  }
+  assert(s == "1p1p1p1p2q1p2q 2q2q2q2q2q2q1p 1p2q1p2q1p2q2q ", "{s}");
+  assert(x.n == "p" && y.n == "q", "the arguments: {x.n} {y.n}");
+}
+
+#test
+fn test_vector() {
+  x = [1];
+  y = [2];
+  s = "";
+  for i in 0..3 {
+    { r = by_match(x, y, i); s += "{r}"; r += [9]; }
+    { r = by_three(x, y, i); s += "{r}"; r += [9]; }
+    { r = by_if(x, y, i); s += "{r}"; r += [9]; }
+    { r = early(x, y, i); s += "{r}"; r += [9]; }
+    { r = in_a_loop(x, y, i); s += "{r}"; r += [9]; }
+    { r = nested(x, y, i); s += "{r}"; r += [9]; }
+    { r = two_records(x, y, i); s += "{r}"; r += [9]; }
+    s += " ";
+  }
+  assert(s == "[1][1][1][1][2][1][2] [2][2][2][2][2][2][1] [1][2][1][2][1][2][2] ", "{s}");
+  assert("{x}{y}" == "[1][2]", "the arguments: {x} {y}");
+}
+
+// (`D<hash<…>>` holds one set of records under two names, `@FR-Col-Group`: a literal that fills both
+// answers the records of both.)
+#test
+fn test_hash() {
+  x: hash<K[k]> = [K { k: "p", v: 1 }];
+  y: hash<K[k]> = [K { k: "q", v: 2 }];
+  s = "";
+  for i in 0..3 {
+    { r = by_match(x, y, i); for e in r { s += "{e.k}{e.v}"; } r += [K { k: "z", v: 9 }]; }
+    { r = by_three(x, y, i); for e in r { s += "{e.k}{e.v}"; } r += [K { k: "z", v: 9 }]; }
+    { r = by_if(x, y, i); for e in r { s += "{e.k}{e.v}"; } r += [K { k: "z", v: 9 }]; }
+    { r = early(x, y, i); for e in r { s += "{e.k}{e.v}"; } r += [K { k: "z", v: 9 }]; }
+    { r = in_a_loop(x, y, i); for e in r { s += "{e.k}{e.v}"; } r += [K { k: "z", v: 9 }]; }
+    { r = nested(x, y, i); for e in r { s += "{e.k}{e.v}"; } r += [K { k: "z", v: 9 }]; }
+    { r = two_records(x, y, i); for e in r { s += "{e.k}{e.v}"; } r += [K { k: "z", v: 9 }]; }
+    s += " ";
+  }
+  assert(s == "p1p1p1p1p1q2p1p1q2 p1q2p1q2p1q2p1q2p1q2p1q2p1q2 p1q2p1q2p1q2q2 ", "{s}");
+  assert(len(x) == 1 && len(y) == 1, "the arguments: {len(x)} {len(y)}");
+}
