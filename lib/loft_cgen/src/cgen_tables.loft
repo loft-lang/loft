@@ -407,8 +407,9 @@ fn const_code(x: Cx) -> text {
     while n > 1 && word(bytes, n - 1, 0) == 0 && word(bytes, n - 1, 4) == 0 {
       n -= 1;
     }
-    words: vector<text> = [];
-    for i in 0..n {
+    // Word 0 is the store's own header, no record's: it is written as nothing.
+    words: vector<text> = ["0u", "0u"];
+    for i in 1..n {
       words += ["{word(bytes, i, 0)}u", "{word(bytes, i, 4)}u"];
     }
     ci = cgen::const_ident(x, d);

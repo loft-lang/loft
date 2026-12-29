@@ -40,6 +40,12 @@ use scope_handles;
 use scope_store_flow;
 use loop_shape;
 
+// What the scan of function `d_nr` settled for the verdicts read after the pass.
+pub struct FrameFact {
+  pub d_nr: integer,
+  pub key: integer
+}
+
 // The definitions the pass keys on, looked up once per image.
 pub struct Ops {
   pub free_ref: integer,
@@ -79,13 +85,13 @@ pub struct Ops {
   pub disturbed: vector<opt_vr_disturb::DPlace>,
   // `record * 65536 + capture` of each frame scanned so far: a closure record that stays beside
   // one which may leave (`scope_staying_closures`), for the verdicts read after the pass.
-  pub stays_beside: vector<integer> = [],
+  pub stays_beside: vector<FrameFact> = [],
   pub cw_done: vector<boolean> = [],
   pub cw_mask: vector<integer> = [],
   // The closure record types that borrow because a name of the frame holds them beside a call's
   // closure (`scope_mixed_names`), of each frame scanned so far: the verdicts read after the pass
   // see its releases in the body.
-  pub borrowing_records: vector<integer> = [],
+  pub borrowing_records: vector<FrameFact> = [],
   pub ev: scope_copy_events::Facts
 }
 

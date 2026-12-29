@@ -1074,15 +1074,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     if lprimed > 0 && !lreads && !e.first_pass && lvd >= 0 && el::def(e, lvd).parent == lit_sed && lroot >= 0 {
       place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "decline_place:primed_reads_place");
-      // (The in-place attempt the decline abandons made its element temp first: declared, an
-      // inline ref borrowing nothing, never set.)
-      lk = 0;
-      while lk < lprimed {
-        lat = el_vars::create_unique(vars, "elm", ir::TyReference { n: lit_sed, dep: [] });
-        el_vars::mark_inline(vars, lat, "unique_elm_var");
-        el_vars::set_skip_free(vars, lat, "parse_vector_inner");
-        lk += 1;
-      }
+      // (The attempt in the place is made and given up: its temporaries stay declared.)
+      given_up = vars.work_ref;
+      given_up_p2 = vars.work_ref_p2;
+      _ = el_ex_into::fields_at(e, vars, lroot, p.code, lvd, lfs);
+      el_ex_into::abandon_work_refs(vars, given_up, given_up_p2);
       lx = el_ex_assign::expression(e, vars, rhs);
       if el_types::is_unknown(lx.tp) {
         return ex(ir::NdNull, ir::TyVoid);

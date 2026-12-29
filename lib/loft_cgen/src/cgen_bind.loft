@@ -564,7 +564,8 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     }
     for a in binds::bracketed_ref_args(b, x.ops, d, w.defs, value) {
       // `@FR-R-Transient`: an argument held in the arena has no store for the result to share.
-      if a != var && cgen_transient::tr_is(w, a) {
+      // Nor has a value record (`@FR-R-ValueRecord`): its members are copied.
+      if a != var && (cgen_transient::tr_is(w, a) || is_tuple(w.shapes[a] ?? "")) {
         continue;
       }
       test = "{r}.store_nr != {if a == var { held } else { w.names[a]! }}.store_nr";

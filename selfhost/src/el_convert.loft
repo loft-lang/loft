@@ -2361,7 +2361,9 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
     TyTuple { elems: want } => {
       ubtd_cs = if e.first_pass { -1 } else { match src { TyReference { n: ubn } => if starts_with(el::def(e, ubn).name, "__tuple<") { ubn } else { -1 }, _ => -1 } };
       if ubtd_cs >= 0 {
-        ub_cs = el_ex_tuple::unbox_tuple_dbref(e, vars, code, ubtd_cs, want);
+        // (Read at its OWN members: the conversion below then sees what each one is.)
+        own_cs = [for ta in el::def(e, ubtd_cs).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }];
+        ub_cs = el_ex_tuple::unbox_tuple_dbref(e, vars, code, ubtd_cs, own_cs);
         if ub_cs != null {
           return convert_store(e, vars, ub_cs!.code, ub_cs!.tp, should, quiet: quiet);
         }

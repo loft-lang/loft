@@ -2175,7 +2175,8 @@ pub fn mark_loop_vars(v: Vars, on: vector<ir::Variable>) {
 // `Function::was_loop_var`: has `nr` served as a loop's variable in this function?  Its own header
 // assigns it, inside its own loop, so the scope pass reserves no slot for it elsewhere (loft#1135).
 pub fn was_loop_var(v: Vars, nr: integer) -> boolean {
-  v.loop_vars.contains(nr)
+  // (An instance of a generic has its template's variables, the mark on each.)
+  v.loop_vars.contains(nr) || (nr >= 0 && nr < len(v.vars) && v.vars[nr]!.was_loop_var)
 }
 
 // `Function::is_active_loop_var`: the variable of a loop still open.

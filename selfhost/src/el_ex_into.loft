@@ -1924,12 +1924,11 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             kt = ir::NdInt { n: el::def(e, sed).known_type };
             list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }])];
             literal_route(e, fe!, "literal_into_place=apart(decline_place:primed_reads_place)");
-            for rvt in rec_vecs {
-              rvd = el_ex_base::heap_def(rvt);
-              lat = el_vars::create_unique(vars, "elm", ir::TyReference { n: if rvd >= 0 { rvd } else { sed }, dep: [] });
-              el_vars::mark_inline(vars, lat, "unique_elm_var");
-              el_vars::set_skip_free(vars, lat, "parse_vector_inner");
-            }
+            // (The attempt in the place is made and given up: its temporaries stay declared.)
+            given_up = vars.work_ref;
+            given_up_p2 = vars.work_ref_p2;
+            _ = fields_at(e, vars, v, el::cl(e, "OpGetField", [r, pos, kt]), vd, sub);
+            abandon_work_refs(vars, given_up, given_up_p2);
             lx = el_ex_assign::expression(e, vars, fe!);
             if el_types::is_unknown(lx.tp) {
               return null;

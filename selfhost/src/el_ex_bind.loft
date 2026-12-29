@@ -120,7 +120,8 @@ pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex, at: integ
     },
     _ => return x
   };
-  bare = reads_a_capture_whole(e, x.code);
+  // (A template lambda's read is stamped, `is_capture_stamp`, and is copied as an arm's is.)
+  bare = reads_a_capture_whole(e, x.code) && !is_capture_stamp(x.code);
   if !bare && (!hands_over_a_capture(e, vars, x.code) || env_variable("LOFT_NO_CAPTURE_ARM_COPY") != null) {
     return x;
   }
@@ -137,9 +138,20 @@ pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex, at: integ
   ex(code, views_the_copy(e, vars, x.tp, w, code, named))
 }
 
+// Is `n` a template lambda's read of a capture, which closes into the read in each instance?
+pub fn is_capture_stamp(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => block[0].name == "tvcapture",
+    _ => false
+  }
+}
+
 // Does a path of `n` hand over a captured record whole?  Every tail not named here has a store of
 // its own or views a place, and neither is copied by a bind.
 fn hands_over_a_capture(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  if is_capture_stamp(n) {
+    return true;
+  }
   match el_ir::unspan(n) {
     NdIf { t, f } => hands_over_a_capture(e, vars, t) || hands_over_a_capture(e, vars, f),
     NdBlock { block } => {
@@ -238,6 +250,9 @@ fn is_a_captured_cell(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 fn copy_capture_tails(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, copied: ir::TypeT, named: vector<integer>) -> ir::Node {
   if !hands_over_a_capture(e, vars, n) {
     return n;
+  }
+  if is_capture_stamp(n) {
+    return copy_into(e, n, w, copied);
   }
   match n {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: copy_capture_tails(e, vars, inner, w, copied, named) },

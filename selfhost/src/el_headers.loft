@@ -918,6 +918,25 @@ pub fn try_place_library(
       binds.loads += [el::PlacedLoad { name: short, path: u.path }];
     }
   }
+  // A file it reaches without using is placed with it: its declarations name that file's (a
+  // struct lists a method another file declares).  It is no part of the file's namespace, so
+  // `binds.uses` leaves it out.
+  for r in hdr.reaches {
+    if r.path == "" || is_parsed_source(e, r.path) {
+      continue;
+    }
+    if e.placing_files.contains(el::absolute(r.path)) {
+      cycle_prefixes += ["{r.label}::"];
+      continue;
+    }
+    short = r.label;
+    dc = short.rfind("::");
+    if dc != null {
+      short = short[dc! + 2..short.size()];
+    }
+    load_dep(e, short, "", r.path);
+    binds.loads += [el::PlacedLoad { name: short, path: r.path }];
+  }
   e.placing_files.remove(len(e.placing_files) - 1);
 
   for sf in e.source_files {
