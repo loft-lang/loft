@@ -322,6 +322,18 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if el_convert::refuse_empty_vector(e, rhs, p.tp) {
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // A list written to an element that is one, or holds one in a tuple (`v[0] = [6]`,
+  // `v[0].1 = [6]`), is built where it lies.  The first pass read no code for the element, its
+  // offsets unsettled: a stand-in place in the local gives the items the variables the second takes.
+  if e.first_pass && op == "=" && el_ir::is_null(p.code) && p.tp is TyVector && (vec_lit_len(e, rhs) > 0 || e.p.nodes[rhs] is SComprehension) {
+    list_root = compound_root(e, vars, target);
+    if list_root >= 0 {
+      zero = ir::NdInt { n: 0 };
+      whole = ir::NdVar { n: list_root };
+      host = if el_types::base(el_vars::tp(vars, list_root)) is TyVector { el::cl(e, "OpGetVector", [whole, zero, zero]) } else { whole };
+      p.code = el::cl(e, "OpGetField", [host, zero, zero]);
+    }
+  }
   place_host = vars.field_place_host;
   vars.field_place_at = keep_fpa;
   vars.field_place_host = keep_fph;

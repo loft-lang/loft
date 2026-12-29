@@ -938,7 +938,7 @@ pub fn tuple_literal_writes(e: el::El, vars: el_vars::Vars, elems: vector<ir::Ty
 // The `___fn_ref_tmp_N` a function value that is no local takes on the first pass, as an item of
 // a vector literal and as a member of a tuple item; a tuple inside that item (`nested`) takes its
 // own on the second.
-fn mint_function_items(vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, nested: boolean = false) {
+pub fn mint_function_items(vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, nested: boolean = false) {
   t = el_types::base(tp);
   if t is TyFunction {
     if !(el_ir::unspan(code) is NdVar) {

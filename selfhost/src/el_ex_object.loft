@@ -514,6 +514,13 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
           el_vars::set_skip_free(vars, ftmp, "fn_ref_slot_dnr");
         }
       }
+    } else if el_types::base(inner) is TyTuple {
+      // (So does each function member of a tuple item, `W { ts: [("by", inc)] }`.)
+      for tx in xs {
+        if !built[tx#index] {
+          el_ex_literal::mint_function_items(vars, tx.code, inner);
+        }
+      }
     }
     xs = [];
   }
