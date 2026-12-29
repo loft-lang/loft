@@ -907,7 +907,12 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     gsd = match gst { TyReference { n: gn } => gn, _ => -1 };
     gcd = match el_types::base(el_types::peel_link(el_types::base(t))) { TyReference { n: gc } => gc, _ => -1 };
     if gsd >= 0 && gcd >= 0 && gsd != gcd && el_types::type_mentions(e, gst, h) {
-      if el::def(e, gcd).known_type == el_schema::NO_TYPE {
+      // (A tuple over more than one variable, `(T, U)`, goes to its final record at once, as the
+      // wrapper does: a record of a half-bound one would be laid out, and named by the body.)
+      if len(left_hs) > 1 && el_types::is_open_instance(e, gcd) {
+        gcd = match el_types::base(el_ex_generic::substitute_many(e, gst, left_hs, left_bounds)) { TyReference { n: gcf } => gcf, _ => gcd };
+      }
+      if el::def(e, gcd).known_type == el_schema::NO_TYPE && !(len(left_hs) > 1 && el_types::is_open_instance(e, gcd)) {
         el_schema::lay_out_late(e, gcd);
       }
       gsk = el::def(e, gsd).known_type;
