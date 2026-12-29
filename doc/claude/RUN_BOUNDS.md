@@ -30,6 +30,7 @@ that removes it — scratch nobody removes grows into hundreds of GB.
 | `loft_test_native_<stem>_<key>_bin` (built in `loft_test_native_<pid>/`, published by rename) | `--tests --native`, a per-PROGRAM binary cache keyed by the native cache key — never a shared path a sibling process writes (loft#1626) | the low-space reclaim (aged entries) and `sweep_scratch.sh --days` |
 | `<dir>/.loft/cache/<entry>` | the program cache a test writes beside its probe — every probe has a fresh name, so the cache only grows | `sweep_scratch.sh` (entries older than a day, in a temp dir); `scripts/disk_janitor.sh` (under a checkout's `tests/`, older than two days; anywhere else in a checkout, the ignored-data rule below) |
 | `loft-c-emit-<pid>-<name>/` | `tests/c_emit.rs`, one directory per test (~2.7 MB each, ~180 MB a run), never removed by the test | `sweep_scratch.sh`, as soon as `<pid>` is dead |
+| `loft_native_c_<pid>/`, `loft_shim_inc_<pid>/`, `loft_html_<pid>/`, `loft_android_<pid>/` | the directory one C build, page or app build works in (up to 1 GB), in loft's own temp directory `~/.cache/tmp/loft-<uid>` | the run itself when it ends; a killed one's by `sweep_scratch.sh`, once `<pid>` is dead and nothing was written there for an hour — `scripts/disk_janitor.sh` names that directory to it |
 | `loft_html_*`, `loft_p*`, `loft_rebuild_*`, `loft-*` | the html, probe, rebuild and serve suites | `sweep_scratch.sh` (older than a day) |
 | `~/.cache/loft-falsify/<ref>{,-target}` (`LOFT_FALSIFY_CACHE`) | `make falsify` control builds | the script itself, LRU to `LOFT_FALSIFY_KEEP` after a successful build; `sweep_scratch.sh` a control unused for `--falsify-days` (7), a failed build's included |
 | `~/.cache/tmp/claude-<uid>/<project>/<session>`, or `/tmp/claude-<uid>/…` where `TMPDIR` is unset | the agent harness's per-session scratch | `make sweep-scratch` (nothing in it changed for two weeks — two days on a RAM tmpfs); within those two days, the agent that wrote it — see below |
@@ -41,6 +42,31 @@ that removes it — scratch nobody removes grows into hundreds of GB.
 | `~/.cache/loft/stdlib-<key>.store` | the startup cache (`cache::stdlib_cache_path`): one image, about 7 MB, per distinct stdlib source set | `save_stdlib_cache` keeps the 16 most recently used images (`KEEP_STDLIB_IMAGES`); `cache_gc` and `sweep_scratch.sh` do not look in `~/.cache/loft` |
 | everything else git IGNORES in a checkout: `.loft/` beside a probe in a plan folder, a library or a tool, a fixture crate's `target/`, a scratch `target-*/`, the stores and traces a test leaves, an agent's worktree under `.claude/worktrees/` | probes, tests and agents — each run adds, none removes (the tracked plan documents are megabytes, the caches beside them tens of GB) | `scripts/sweep_ignored.sh`, which `scripts/disk_janitor.sh` runs per checkout with no build, test or run working in it: an ignored path nothing wrote for three days, unless `scripts/janitor_keep.txt` names it |
 | `/var/tmp/loft-test-scratch-<checkout>.<cksum>` as a whole | ONE gate run's fixtures and native test cache (23 GB measured in a single run — today's entries, which the day-old rule keeps) | `scripts/disk_headroom.sh`, when the disk is still short after the steps above and NO gate of this checkout is alive (its pid file and `.ci-running`, liveness-tested): a finished run's fixtures are garbage, the next run writes fresh ones, and the native cache is rebuilt; `scripts/disk_janitor.sh` for EVERY checkout's, when its gate is not alive and nothing in it was written for three days (one under 50 GB free) — a parked checkout's finished runs |
+
+**A disk that fills is cleared for every agent at once.**  Under 100 GB free,
+`scripts/disk_janitor.sh` clears until 300 GB are free, after the rules above
+(`scripts/sweep_target.py --free-to-gb`).  It lists the build output of every checkout, of the
+worktrees one and two levels deep in every agent session's scratch, and of the build directories
+that lie there alone, and removes the longest unused first:
+
+| kind | when it was last used |
+|---|---|
+| cargo's units and incremental sessions | when cargo last built them |
+| the port's tools, `target/selfhost-tools/<tool>-<key>/` | the directory's time, which each check renews |
+| C-build caches: `native-cache/` under a `target/`, `.loft/cache/` in a session's scratch | the file's last write or read |
+
+| never removed | how that is known |
+|---|---|
+| a source, or a file git does not have | only the kinds above are on the list, each found by its place and its name |
+| the finished `loft` of a checkout, with the unit it is a link to | cargo's own names on top of a profile are not on the list; `lil-cli` and `loft-cli` neither |
+| output of a running build | cargo's lock or the tool's is taken first, and what a live program runs, has open or was given stays |
+| what was used within the last hour | `LOFT_JANITOR_MIN_AGE_HOURS` |
+| what was used within the last day, where a build or a test runs | cargo holds no lock while the tests it built run: `LOFT_JANITOR_BUSY_HOURS`; an incremental session goes all the same, as only cargo reads it |
+
+So what an agent writes within the hour is out of reach, and within the day where its tests run.
+When these limits leave less than 300 GB, `~/.cache/loft-janitor/log` names the eight largest
+directories, each with its session, and its branch or commit.  The two amounts are settings too:
+`LOFT_JANITOR_PRESSURE_GB` and `LOFT_JANITOR_GOAL_GB` (on a small disk an eighth and a quarter of it).
 
 **What the ignored-data sweep takes, and what it never does.**  git decides what is ignored
 (`git status --ignored=matching`), so the sweep reads the `.gitignore` files a person reads.
@@ -59,7 +85,8 @@ tracked files or another repository, or a path the keep-list names.
 | let another project of the workspace take part | a `.janitor-keep` at its root, same format; a project without one is never swept |
 
 The rules are cells of `scripts/sweep_ignored.sh --self-test` and
-`scripts/sweep_target.py --self-test`, both run by `tests/sweep_ignored.rs`.
+`scripts/sweep_target.py --self-test` (which clears a made-up disk), both run by
+`tests/sweep_ignored.rs`; that test also runs the whole janitor, `--dry-run`, over a made-up home.
 
 **A session scratch on a RAM-backed `/tmp` is memory, not disk.**  A control worktree's
 `target/` or a probe directory's `.loft/` cache left there counts against the memory a gate's

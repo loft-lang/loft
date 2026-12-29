@@ -317,7 +317,9 @@ make janitor-install                     # once per box: installs loft-disk-jani
                                          #   under .cargo-lock, ~/.loft caches, and git-ignored
                                          #   scratch older than 3 days (scripts/janitor_keep.txt
                                          #   opts paths out; `scripts/disk_janitor.sh --dry-run`
-                                         #   shows what would go) — RUN_BOUNDS.md
+                                         #   shows what would go); under 100 GB free it clears
+                                         #   build output of every checkout and session until
+                                         #   300 GB are — RUN_BOUNDS.md
 make sweep-scratch                       # reclaim loft's temp scratch (dead-process native
                                          #   artefacts, aged test caches, old agent sessions);
                                          #   `df -h /` before a gate — a full disk fails the

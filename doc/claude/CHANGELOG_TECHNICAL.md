@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A disk that fills is cleared for every agent at once
+
+Under 100 GB free `scripts/disk_janitor.sh` removes build output of every checkout and of every
+agent session's scratch, the longest unused first, until 300 GB are free
+(`scripts/sweep_target.py --free-to-gb`; RUN_BOUNDS.md § Scratch hygiene).  A checkout a program
+runs in is swept too, down to what a day has passed over, where it was left whole before; and the
+directories that killed C builds left in `~/.cache/tmp/loft-<uid>` go.
+
 ### Every kind of `match` asks for the comma after an arm (loft#3126)
 
 `match_arm_separator` is the one reader of what follows an arm: the struct, tuple and `_ if` paths
