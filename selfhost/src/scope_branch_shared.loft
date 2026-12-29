@@ -223,8 +223,23 @@ fn visit(b: ir::Bundle, sw: SharedWalk, n: ir::Node) {
       }
     },
     _ => {
-      for ch in scope_fn::children(n) {
-        visit(b, sw, ch);
+      match n {
+        NdSpan { inner: sub } => { visit(b, sw, sub); },
+        NdCall { args: kids } => for kid in kids { visit(b, sw, kid); },
+        NdCallRef { args: kids } => for kid in kids { visit(b, sw, kid); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { visit(b, sw, kid); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { visit(b, sw, kid); },
+        NdInsert { items: kids } => for kid in kids { visit(b, sw, kid); },
+        NdTuple { items: kids } => for kid in kids { visit(b, sw, kid); },
+        NdParallel { arms: kids } => for kid in kids { visit(b, sw, kid); },
+        NdSet { inner: sub } => { visit(b, sw, sub); },
+        NdReturn { inner: sub } => { visit(b, sw, sub); },
+        NdDrop { inner: sub } => { visit(b, sw, sub); },
+        NdYield { inner: sub } => { visit(b, sw, sub); },
+        NdTuplePut { inner: sub } => { visit(b, sw, sub); },
+        NdIf { cond: when, t: yes, f: no } => { visit(b, sw, when); visit(b, sw, yes); visit(b, sw, no); },
+        NdIter { create: made, next: walked, init: start } => { visit(b, sw, made); visit(b, sw, walked); visit(b, sw, start); },
+        _ => {}
       }
     }
   }

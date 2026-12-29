@@ -40,9 +40,12 @@ struct Taken { owner: scope_pass_handover::Owner, returned: integer, builds: vec
 struct Out { taken: vector<Taken>, names: scope_pass_handover::Names, set_ref: integer, free_if: integer, get_field: integer, loops: integer }
 
 fn walk(w: Found, b: ir::Bundle, f: ir::Function, set_ref: integer, get_field: integer, n0: ir::Node, in_loop: integer) {
-  n = scope_fn::unspan(n0);
+  match n0 {
+    NdSpan { inner } => { walk(w, b, f, set_ref, get_field, inner, in_loop); return; },
+    _ => {}
+  }
   inside = in_loop;
-  match n {
+  match n0 {
     NdSet { var: v, inner } => if !(scope_fn::is_null(inner)) {
       if scope_fn::base(scope_fn::tp(f, v)) is TyFunction {
         records: vector<integer> = [];
@@ -76,8 +79,23 @@ fn walk(w: Found, b: ir::Bundle, f: ir::Function, set_ref: integer, get_field: i
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    walk(w, b, f, set_ref, get_field, c, inside);
+  match n0 {
+    NdSpan { inner: sub } => { walk(w, b, f, set_ref, get_field, sub, inside); },
+    NdCall { args: kids } => for kid in kids { walk(w, b, f, set_ref, get_field, kid, inside); },
+    NdCallRef { args: kids } => for kid in kids { walk(w, b, f, set_ref, get_field, kid, inside); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk(w, b, f, set_ref, get_field, kid, inside); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk(w, b, f, set_ref, get_field, kid, inside); },
+    NdInsert { items: kids } => for kid in kids { walk(w, b, f, set_ref, get_field, kid, inside); },
+    NdTuple { items: kids } => for kid in kids { walk(w, b, f, set_ref, get_field, kid, inside); },
+    NdParallel { arms: kids } => for kid in kids { walk(w, b, f, set_ref, get_field, kid, inside); },
+    NdSet { inner: sub } => { walk(w, b, f, set_ref, get_field, sub, inside); },
+    NdReturn { inner: sub } => { walk(w, b, f, set_ref, get_field, sub, inside); },
+    NdDrop { inner: sub } => { walk(w, b, f, set_ref, get_field, sub, inside); },
+    NdYield { inner: sub } => { walk(w, b, f, set_ref, get_field, sub, inside); },
+    NdTuplePut { inner: sub } => { walk(w, b, f, set_ref, get_field, sub, inside); },
+    NdIf { cond: when, t: yes, f: no } => { walk(w, b, f, set_ref, get_field, when, inside); walk(w, b, f, set_ref, get_field, yes, inside); walk(w, b, f, set_ref, get_field, no, inside); },
+    NdIter { create: made, next: walked, init: start } => { walk(w, b, f, set_ref, get_field, made, inside); walk(w, b, f, set_ref, get_field, walked, inside); walk(w, b, f, set_ref, get_field, start, inside); },
+    _ => {}
   }
 }
 

@@ -60,10 +60,23 @@ fn captures_in_loop(n: ir::Node, in_loop: boolean, into: integer) -> boolean {
     }
   }
   deeper = in_loop || n is NdLoop;
-  for c in scope_fn::children(n) {
-    if captures_in_loop(c, deeper, into) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if captures_in_loop(sub, deeper, into) { return true; } },
+    NdCall { args: kids } => for kid in kids { if captures_in_loop(kid, deeper, into) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if captures_in_loop(kid, deeper, into) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if captures_in_loop(kid, deeper, into) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if captures_in_loop(kid, deeper, into) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if captures_in_loop(kid, deeper, into) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if captures_in_loop(kid, deeper, into) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if captures_in_loop(kid, deeper, into) { return true; } },
+    NdSet { inner: sub } => { if captures_in_loop(sub, deeper, into) { return true; } },
+    NdReturn { inner: sub } => { if captures_in_loop(sub, deeper, into) { return true; } },
+    NdDrop { inner: sub } => { if captures_in_loop(sub, deeper, into) { return true; } },
+    NdYield { inner: sub } => { if captures_in_loop(sub, deeper, into) { return true; } },
+    NdTuplePut { inner: sub } => { if captures_in_loop(sub, deeper, into) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if captures_in_loop(when, deeper, into) { return true; } if captures_in_loop(yes, deeper, into) { return true; } if captures_in_loop(no, deeper, into) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if captures_in_loop(made, deeper, into) { return true; } if captures_in_loop(walked, deeper, into) { return true; } if captures_in_loop(start, deeper, into) { return true; } },
+    _ => {}
   }
   false
 }
@@ -80,8 +93,23 @@ fn count(n: ir::Node, out: vector<integer>) {
   if v >= 0 && v < len(out) {
     out[v] = out[v]! + 1;
   }
-  for c in scope_fn::children(n) {
-    count(c, out);
+  match n {
+    NdSpan { inner: sub } => { count(sub, out); },
+    NdCall { args: kids } => for kid in kids { count(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { count(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { count(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { count(kid, out); },
+    NdInsert { items: kids } => for kid in kids { count(kid, out); },
+    NdTuple { items: kids } => for kid in kids { count(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { count(kid, out); },
+    NdSet { inner: sub } => { count(sub, out); },
+    NdReturn { inner: sub } => { count(sub, out); },
+    NdDrop { inner: sub } => { count(sub, out); },
+    NdYield { inner: sub } => { count(sub, out); },
+    NdTuplePut { inner: sub } => { count(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { count(when, out); count(yes, out); count(no, out); },
+    NdIter { create: made, next: walked, init: start } => { count(made, out); count(walked, out); count(start, out); },
+    _ => {}
   }
 }
 
@@ -201,10 +229,23 @@ fn names(n: ir::Node, x: integer) -> boolean {
   if scope_loop_names::mentioned(n) == x {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if names(c, x) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if names(sub, x) { return true; } },
+    NdCall { args: kids } => for kid in kids { if names(kid, x) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if names(kid, x) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if names(kid, x) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if names(kid, x) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if names(kid, x) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if names(kid, x) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if names(kid, x) { return true; } },
+    NdSet { inner: sub } => { if names(sub, x) { return true; } },
+    NdReturn { inner: sub } => { if names(sub, x) { return true; } },
+    NdDrop { inner: sub } => { if names(sub, x) { return true; } },
+    NdYield { inner: sub } => { if names(sub, x) { return true; } },
+    NdTuplePut { inner: sub } => { if names(sub, x) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if names(when, x) { return true; } if names(yes, x) { return true; } if names(no, x) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if names(made, x) { return true; } if names(walked, x) { return true; } if names(start, x) { return true; } },
+    _ => {}
   }
   false
 }
@@ -229,14 +270,32 @@ fn outlived(s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integ
 // What each bind in a list below statement `n` may hold, up to the next loop: that one ends what
 // its own pass declares.
 fn below(s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integer>, n: ir::Node, top: boolean, held: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n {
+    NdSpan { inner } => { below(s, ops, i, pass, inner, top, held); return; },
+    _ => {}
+  }
+  match n {
     NdLoop { block } => return,
     NdSet { var: k, inner } => if !top && outlives(s, ops, i, pass, k) { held_by(s, inner, held); },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    below(s, ops, i, pass, c, false, held);
+  match n {
+    NdSpan { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
+    NdCall { args: kids } => for kid in kids { below(s, ops, i, pass, kid, false, held); },
+    NdCallRef { args: kids } => for kid in kids { below(s, ops, i, pass, kid, false, held); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { below(s, ops, i, pass, kid, false, held); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { below(s, ops, i, pass, kid, false, held); },
+    NdInsert { items: kids } => for kid in kids { below(s, ops, i, pass, kid, false, held); },
+    NdTuple { items: kids } => for kid in kids { below(s, ops, i, pass, kid, false, held); },
+    NdParallel { arms: kids } => for kid in kids { below(s, ops, i, pass, kid, false, held); },
+    NdSet { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
+    NdReturn { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
+    NdDrop { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
+    NdYield { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
+    NdTuplePut { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
+    NdIf { cond: when, t: yes, f: no } => { below(s, ops, i, pass, when, false, held); below(s, ops, i, pass, yes, false, held); below(s, ops, i, pass, no, false, held); },
+    NdIter { create: made, next: walked, init: start } => { below(s, ops, i, pass, made, false, held); below(s, ops, i, pass, walked, false, held); below(s, ops, i, pass, start, false, held); },
+    _ => {}
   }
 }
 
@@ -267,8 +326,23 @@ fn held_by(s: Span, n: ir::Node, out: vector<integer>) {
     NdFnRefDnr { n: v } => if is_fn(s, v) { out += [v]; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    held_by(s, c, out);
+  match n {
+    NdSpan { inner: sub } => { held_by(s, sub, out); },
+    NdCall { args: kids } => for kid in kids { held_by(s, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { held_by(s, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { held_by(s, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { held_by(s, kid, out); },
+    NdInsert { items: kids } => for kid in kids { held_by(s, kid, out); },
+    NdTuple { items: kids } => for kid in kids { held_by(s, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { held_by(s, kid, out); },
+    NdSet { inner: sub } => { held_by(s, sub, out); },
+    NdReturn { inner: sub } => { held_by(s, sub, out); },
+    NdDrop { inner: sub } => { held_by(s, sub, out); },
+    NdYield { inner: sub } => { held_by(s, sub, out); },
+    NdTuplePut { inner: sub } => { held_by(s, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { held_by(s, when, out); held_by(s, yes, out); held_by(s, no, out); },
+    NdIter { create: made, next: walked, init: start } => { held_by(s, made, out); held_by(s, walked, out); held_by(s, start, out); },
+    _ => {}
   }
 }
 

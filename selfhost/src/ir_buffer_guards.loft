@@ -74,25 +74,28 @@ struct Count {
   distinct: integer // `OpDistinctStore`, the entry witness's test around a guard
 }
 
-fn drop_never_free_list(b: ir::Bundle, ops: vector<ir::Node>, guarded: integer, cnt: Count) -> vector<ir::Node> {
+fn drop_never_free_list(b: ir::Bundle, bl: ir::Block, guarded: integer, cnt: Count) {
+  if len([for o in bl.operators if calls_op(o, guarded) { 1 }]) == 0 {
+    return;
+  }
   gone: vector<integer> = [];
-  total = len(ops);
+  total = len(bl.operators);
   for i in 0..total {
-    u = scope_fn::unspan(ops[i]!);
+    u = scope_fn::unspan(bl.operators[i]!);
     match u {
       NdSet { var: x, inner: val } => {
         buf = ir_pass_tree::var_of(tail_node(val)) ?? -1;
         if buf >= 0 && x != buf {
           j = i + 1;
           while j < total {
-            if is_guard(ops[j]!, guarded, x, buf) {
+            if is_guard(bl.operators[j]!, guarded, x, buf) {
               if !scope_fn::has(gone, j) {
                 gone += [j];
               }
               cnt.n += 1;
               break;
             }
-            if writes_slot(b, ops[j]!, x, false) || writes_slot(b, ops[j]!, buf, false) {
+            if writes_slot(b, bl.operators[j]!, x, false) || writes_slot(b, bl.operators[j]!, buf, false) {
               break;
             }
             j += 1;
@@ -102,22 +105,34 @@ fn drop_never_free_list(b: ir::Bundle, ops: vector<ir::Node>, guarded: integer, 
       _ => {}
     }
   }
-  remove_at_indices(ops, gone)
+  if len(gone) > 0 {
+    bl.operators = remove_at_indices(bl.operators, gone);
+  }
 }
 
-fn drop_never_free(b: ir::Bundle, n: ir::Node, guarded: integer, cnt: Count) -> ir::Node {
-  kids = scope_fn::children(n);
-  rebuilt = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { drop_never_free(b, c, guarded, cnt) }]) };
-  match rebuilt {
-    NdBlock { block } => {
-      bl = block[0]!;
-      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, drop_never_free_list(b, bl.operators, guarded, cnt))] }
-    },
-    NdLoop { block } => {
-      lbl = block[0]!;
-      ir::NdLoop { block: [ir_pass_tree::with_operators(lbl, drop_never_free_list(b, lbl.operators, guarded, cnt))] }
-    },
-    _ => rebuilt
+fn drop_never_free(b: ir::Bundle, n: ir::Node, guarded: integer, cnt: Count) {
+  match n {
+    NdSpan { inner: sub } => { drop_never_free(b, sub, guarded, cnt); },
+    NdCall { args: kids } => for kid in kids { drop_never_free(b, kid, guarded, cnt); },
+    NdCallRef { args: kids } => for kid in kids { drop_never_free(b, kid, guarded, cnt); },
+    NdInsert { items: kids } => for kid in kids { drop_never_free(b, kid, guarded, cnt); },
+    NdTuple { items: kids } => for kid in kids { drop_never_free(b, kid, guarded, cnt); },
+    NdParallel { arms: kids } => for kid in kids { drop_never_free(b, kid, guarded, cnt); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { drop_never_free(b, kid, guarded, cnt); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { drop_never_free(b, kid, guarded, cnt); },
+    NdSet { inner: sub } => { drop_never_free(b, sub, guarded, cnt); },
+    NdReturn { inner: sub } => { drop_never_free(b, sub, guarded, cnt); },
+    NdDrop { inner: sub } => { drop_never_free(b, sub, guarded, cnt); },
+    NdYield { inner: sub } => { drop_never_free(b, sub, guarded, cnt); },
+    NdTuplePut { inner: sub } => { drop_never_free(b, sub, guarded, cnt); },
+    NdIf { cond: when, t: yes, f: no } => { drop_never_free(b, when, guarded, cnt); drop_never_free(b, yes, guarded, cnt); drop_never_free(b, no, guarded, cnt); },
+    NdIter { create: made, next: walked, init: start } => { drop_never_free(b, made, guarded, cnt); drop_never_free(b, walked, guarded, cnt); drop_never_free(b, start, guarded, cnt); },
+    _ => {}
+  }
+  match n {
+    NdBlock { block } => drop_never_free_list(b, block[0]!, guarded, cnt),
+    NdLoop { block } => drop_never_free_list(b, block[0]!, guarded, cnt),
+    _ => {}
   }
 }
 
@@ -1129,7 +1144,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     // Without a guard in the body there is none to drop.
     if answers && calls_op(code, guarded) {
       cnt = Count { n: 0, distinct: distinct };
-      code = drop_never_free(b, code, guarded, cnt);
+      drop_never_free(b, code, guarded, cnt);
       if !env_set("LOFT_NO_LIVE_BUFFER_GUARDS") {
         code = drop_live_buffer(b, code, guarded, cnt);
       }
