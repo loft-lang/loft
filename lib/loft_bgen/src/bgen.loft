@@ -3603,9 +3603,10 @@ fn unwritten(g: Gen, what: text) -> ir::TypeT {
   ir::TyVoid
 }
 
-// The ownership oracle's operator table for an image: built once, handed to every `function`.
+// The ownership oracle for an image: built once, handed to every `function`.  Writing the bytecode
+// changes no body, so what a function returns is worked out once for all of them.
 pub fn oracle(b: ir::Bundle) -> own::Ops {
-  own::ops_of(b)
+  own::shared_ops(b, -1)
 }
 
 // `retbuf_adopt`'s clause: is the adopted local bound to its witness's field somewhere?
