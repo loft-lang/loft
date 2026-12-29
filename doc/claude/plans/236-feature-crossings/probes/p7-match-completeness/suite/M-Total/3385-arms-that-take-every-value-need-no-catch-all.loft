@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-M-Total` (loft#3385): what takes the values of a `match`, so that no catch-all is asked for and
+// the answer is not `T?`: arms that name every value between them, `_` in a position or as a
+// whole arm, and a name, which takes every value its position can have — `x: A | B` those two.
+//
+// Axes this file MOVES:  the subject (a boolean, a number, a text, a tuple, a tuple in a tuple, a
+//                        variant's field in a tuple, a position that may be absent), how the rest is
+//                        taken (`_`, a name in a position, a name for the whole, alternatives, the
+//                        last combination), a guarded arm before or after the arms that count, an
+//                        answer or a statement, the catch-all that says nothing is meant.
+// Axes it HOLDS FIXED:   the subject built from parameters.
+//
+// @falsified-at: a7b855f09 — by hand: `split`, `either` and `nested` warn there, a `T?` handed back
+//   as a `T`.
+//   CHANNEL: a compile diagnostic, and the value.
+//   WITNESS: `nested`, whose arms are counted one level down.
+// HOLDS: `3385-a-match-that-leaves-a-value-out-is-refused-by-name`.
+//   ARMED: run under the leak check.
+
+enum Light { Red, Amber, Green }
+enum Lamp { Off, On { light: Light, level: integer } }
+
+fn flag(b: boolean) -> integer { match b { true => 1, false => 2 } }
+fn either(b: boolean) -> integer { match b { true | false => 3 } }
+fn guarded(b: boolean, k: integer) -> integer { match b { true if k > 5 => k, true => 1, false => 2 } }
+fn named(b: boolean) -> text { match b { true => "yes", x => "no {x}" } }
+fn number(n: integer) -> integer { match n { 1 => 10, k => k * 2 } }
+fn word(t: text) -> integer { match t { "one" => 1, _ => len(t) } }
+fn every(l: Light, b: boolean) -> integer {
+  match (l, b) { (Red, true) => 1, (Red, false) => 2, (Green, x) => if x { 3 } else { 4 }, (x: Amber, _) => if x == Amber { 5 } else { 0 } }
+}
+fn two_of(l: Light, b: boolean) -> text { match (l, b) { (x: Red | Amber, _) => "stop {x}", (Green, _) => "go" } }
+fn whole(l: Light, n: integer) -> integer { match (l, n) { (Red, 1) => 1, other => other.1 * 2 } }
+fn counted(n: integer, b: boolean) -> integer { match (n, b) { (1, true) => 10, (k, true) => k, (k, false) => 0 - k } }
+fn nested(l: Light, b: boolean, n: integer) -> integer {
+  match ((l, b), n) { ((Red, _), k) => k, ((Amber | Green, true), _) => 20, ((Amber, false), _) => 30, ((Green, false), _) => 40 }
+}
+fn split(l: Lamp, b: boolean) -> integer {
+  match (l, b) { (Off, _) => 0, (On { light: Red, level }, _) => level, (On { light: Amber | Green }, true) => 7, (On { level }, false) => 0 - level }
+}
+fn absent(l: Light?, b: boolean) -> integer { match (l, b) { (null, _) => 0, (Red, true) => 1, (_, _) => 2 } }
+fn subject(b: boolean?) -> integer? { match b { true => 1, false => 2 } }
+fn no_answer(n: integer) -> integer? { match n { 1 => 10, _ => null } }
+
+#test
+fn test_answers() {
+  assert("{flag(true)}{flag(false)}{either(true)}{either(false)}" == "1233", "a boolean: {flag(true)}{flag(false)}{either(true)}{either(false)}");
+  assert("{guarded(true, 9)}{guarded(true, 1)}{guarded(false, 9)}" == "912", "guarded: {guarded(true, 9)}{guarded(true, 1)}{guarded(false, 9)}");
+  assert("{named(true)} {named(false)}" == "yes no false", "a name: {named(true)} {named(false)}");
+  assert("{number(1)} {number(4)} {word("one")} {word("three")}" == "10 8 1 5", "number, text: {number(1)} {number(4)} {word("one")} {word("three")}");
+}
+
+#test
+fn test_tuples() {
+  s = "";
+  for l in Light {
+    for i in 0..2 {
+      b = i == 1;
+      s += "{every(l, b)} {two_of(l, b)} {whole(l, i)} {counted(i, b)} {nested(l, b, 6)}, ";
+    }
+  }
+  assert(s == "2 stop Red 0 0 6, 1 stop Red 1 10 6, 5 stop Amber 0 0 30, 5 stop Amber 2 10 20, 4 go 0 0 40, 3 go 2 10 20, ", "{s}");
+  assert("{counted(8, true)} {counted(8, false)}" == "8 -8", "counted: {counted(8, true)} {counted(8, false)}");
+}
+
+#test
+fn test_a_variant_in_a_tuple() {
+  s = "";
+  for l in [Off, On { light: Red, level: 4 }, On { light: Amber, level: 5 }, On { light: Green, level: 6 }] {
+    s += "{split(l, true)} {split(l, false)}, ";
+  }
+  assert(s == "0 0, 4 4, 7 -5, 7 -6, ", "{s}");
+}
+
+#test
+fn test_absent_values() {
+  assert("{absent(null, true)}{absent(Red, true)}{absent(Red, false)}" == "012", "a position: {absent(null, true)}{absent(Red, true)}{absent(Red, false)}");
+  assert(subject(true) == 1 && subject(false) == 2 && subject(null) == null, "the subject itself: {subject(null)}");
+  assert(no_answer(1) == 10 && no_answer(2) == null, "said by an arm: {no_answer(2)}");
+}
+
+#test
+fn test_statements() {
+  n = 0;
+  for i in 0..4 {
+    match i { 1 => { n += 10; }, 2 => { n += 20; }, _ => {} }
+    match (i > 1, i == 3) { (true, true) => { n += 100; }, (true, false) => { n += 200; }, _ => {} }
+    match i > 1 { true => { n += 1000; }, false => {} }
+  }
+  assert(n == 2330, "{n}");
+}

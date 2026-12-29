@@ -410,3 +410,12 @@ Closed entries moved here from the rules chapter's register (RELEASE.md § 5b), 
   `00272ff49`.  Two spellings stay refused, exactly as at a top-level arm: an or-pattern
   between STRUCT-enum variants, and the qualified `Kind.KFire`, which reports *"'Kind' is not
   a variant of Kind"* in both places — a message to sharpen, not a rule.
+
+## `M-Total` before loft#3385 (2026-12-29)
+
+A SCALAR subject's coverage was called undecidable and not required: a match with no total arm
+answered null and was `τ?`, with the `match-scalar-hole` advice at the match.  A TUPLE left a value
+out the same way.  The owner decided (P7-Q5) that every match has an arm for each value or a
+catch-all, as an enum's always had, so both are refused by name and the advice is left to a plain
+struct.  A field of a variant's field and a tuple in either, which were not split before, are read
+as columns at every depth.

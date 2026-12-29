@@ -631,7 +631,7 @@ match shape {
 ```
 
 Match is an expression — all arms must produce the same type (or void).  Matching a tuple, a
-variant payload or a slice, and the scalar-hole advice:
+variant payload or a slice, and which values need an arm:
 [references/expressions.md](references/expressions.md) § Match beyond a plain enum.
 
 ---
@@ -791,7 +791,7 @@ width (`f += (n as i32)`).
 | `` the base after `..` is a `E`, which may hold any of its variants `` | Name the variant: `..(base as V)` inside `if base is V`; for a generic enum, `match` on the base and build `V` from its fields |
 | `` the base after `..` may be absent `` / `` must be a `S`, the literal's own type `` | Discharge the base first (`..(b ?? …)`), and give the literal the base's type |
 | `` `E.V` is a variant of a generic enum, whose type arguments come from the target `` | Bind it to a typed local (`x: E<integer> = V`) or pass it where an `E<…>` is expected |
-| `advice[match-scalar-hole]` | A scalar `match` with no `_`: add `_ =>` for the values the arms do not name, or `LOFT_NO_SCALAR_HOLE` for a deliberate hole |
+| `match on integer is not exhaustive — missing: …` | Every value needs an arm: add the arm it names, `_ => null` where the answer may be absent, or `_ => {}` for a statement |
 | `` `Node.next: Node` makes every Node contain another Node — make it `Node?` `` | A struct recursing through non-null fields has no finite value: write `next: Node?` |
 | `compound assignment is not supported for tuple destructuring — use (a, b) = expr instead` | Rebuild the tuple: `(a, b) = (a + 1, b + 2)` — or update each element directly. |
 

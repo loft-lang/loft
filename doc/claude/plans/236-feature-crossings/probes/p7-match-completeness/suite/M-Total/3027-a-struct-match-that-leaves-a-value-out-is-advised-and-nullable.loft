@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-M-Total over a plain STRUCT: a match whose unguarded arms leave a value out answers null
+// for it, so its type is `T?` and the match says which value it is.  It was typed `T`: a
+// function handed null to its caller with nothing said (loft#3027).  A guarded arm and a literal
+// secure nothing; arms that name a finite field in full leave nothing out, whatever stands beside
+// it.  Every other subject is refused (`3385-a-match-that-leaves-a-value-out-is-refused-by-name`).
+//
+// @EXPECT_WARNING: is sure to take `S { e: B, b: false }`
+// @EXPECT_WARNING: is sure to take `S { k: _ }`
+// @EXPECT_WARNING: is sure to take `S { e: A }`
+
+enum E { A, B, C }
+struct S { e: E, k: integer, b: boolean }
+fn to_struct(s: S) -> S? { match s { S { e: A } => s, S { b: true } => S { e: C, k: 1, b: false } } }
+fn to_vector(s: S) -> vector<integer>? { match s { S { k: 5 } => [5] } }
+fn to_enum(s: S) -> E? { match s { S { e: A | B } if s.b => A, S { e: C } => C } }
+
+fn to_code(s: S) -> integer { match s { S { e: A | B, b: true } => 1, S { b: false } => 2, S { e: C } => s.k } }
+
+fn main() {
+  s = S { e: B, k: 4, b: false };
+  assert(to_struct(s) == null and to_vector(s) == null and to_enum(s) == null, "struct: {to_struct(s)} {to_vector(s)} {to_enum(s)}");
+  // The values the arms do name answer as they did.
+  a = S { e: A, k: 5, b: true };
+  assert("{to_struct(a)} {to_vector(a)} {to_enum(a)}" == "{{e:A,k:5,b:true}} [5] A", "{to_struct(a)} {to_vector(a)} {to_enum(a)}");
+  // A statement whose arms leave the value out does nothing.
+  hit = 0;
+  match s { S { e: A } => { hit = 3; } }
+  assert(hit == 0, "a statement: {hit}");
+  assert("{to_code(a)}{to_code(s)}{to_code(S { e: C, k: 7, b: true })}" == "127", "every value has an arm");
+}

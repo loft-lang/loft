@@ -17,8 +17,8 @@ with no answer stays as it is today.  Part of [p7-match-completeness.md](p7-matc
 
 | ID | Question | Today | Recommended |
 |---|---|---|---|
-| P7-Q5 | A tuple or struct `match` that leaves a value out, where every position is an enum or a boolean | advice, and the match answers `τ?` | keep: an enum subject refuses, but a tuple's holes are easier to miss than to name |
-| P7-Q6 | The advice of P7-Q5 uses the code `match-scalar-hole` | the same code | keep: one cure, and a code is a frozen surface |
+| P7-Q5 | A `match` that leaves a value out, over anything but an enum | **decided (owner, loft#3385)**: refused, as an enum's is — a boolean and a tuple name what they miss, a number, a character or a text needs a catch-all, a name takes every value its position can have.  A plain struct keeps advice and `τ?` | read for the build: a `null` in a tuple position is one of that position's values, as in a variant's field, so it needs an arm; the absent value of the subject itself is not changed |
+| P7-Q6 | What becomes of the code `match-scalar-hole` | **decided (owner, loft#3385)**: the refusal has no code, as an enum's has none | the code still names a plain struct's hole, the one subject not decided |
 | P7-Q7 | `w: A \| B => …` | `w` is the value, whichever alternative matched | keep |
 | P7-Q8 | `A \| w: B => …`, and a name inside only one of several nested alternatives | refused: the name would be unbound in the other | keep |
 | P7-Q9 | Arms that split a variant by its fields: `Pin { c: R }`, `Pin { c: G }`, no `_` | counted together, as tuples and structs are; a value left out is named, `missing: Pin { c: Green }` (`(M-Total)`) | decided by the owner; C6 and C17 of the [bar](../../bars/OCAML_BAR_PATTERNS.md) |
