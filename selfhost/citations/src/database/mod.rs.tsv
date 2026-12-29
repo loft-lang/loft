@@ -18,7 +18,6 @@ registered	@FR-H-Handle	Store runtime code (the store table, its native entry po
 registered	@FR-H-Index	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-Removed	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-RootExtent	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
-registered	@FR-H-SwapIn	A per-type cache of the store runtime's whole-move answer; the port asks the same walk in types.loft's holds_no_stored_refs, which cites the rule.	lib/loft_ir/src/types.loft
 registered	@FR-H-WriteLocked	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-WriteNull	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-WriteOOB	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
@@ -83,3 +82,6 @@ registered	tests/dumps	The Rust interpreter's execution trace files, host toolin
 registered	tests/parallel_rebase.rs	A Rust test of the store runtime, which the port runs on the shared C runtime.
 registered	tests/threading.rs	A Rust test of the store runtime, which the port runs on the shared C runtime.
 registered	@FR-E-Uncomp-NN	The value a list element of a declared range takes when a document gives it none: the port's schema carries it in the field row it writes.	selfhost/src/el_schema.loft
+registered	@C143	Which fields of a record are shown: `types::shown_field` in lib/loft_ir/src/types.loft, beside the port's other questions about a type.
+registered	@FR-F-Render-Fields	Which fields of a record are shown: `types::shown_field` in lib/loft_ir/src/types.loft, beside the port's other questions about a type.
+registered	@FR-H-SwapIn	A per-type cache of the store runtime's whole-move answer; the port asks the same walk in types.loft's holds_no_stored_refs, which cites the rule.	lib/loft_ir/src/types.loft

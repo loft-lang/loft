@@ -1070,6 +1070,9 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     }
     checked = cgen_fn::literal(w, args[2], "checked") ?? return none();
     v = cgen_fn::expr(x, w, args[0], ind);
+    if checked >= 2 {
+      return E { code: "((void) ({as_view(w, v)}), loft_take_parsed(cx))", kind: K_REF };
+    }
     return E { code: "loft_record_from_text(cx, loft_ptypes, {as_view(w, v)}, {cgen::parse_number(x, tp)}, {checked})", kind: K_REF };
   }
   // The out-of-line child records and a buffer's own store.
@@ -2936,4 +2939,25 @@ pub fn adopted_init(x: Cx, w: W, ind: integer) {
   clear = if clear_releases_nothing(x.b, w, ir::NdVar { n: w.adopt_buf }) { "loft_vec_clear(cx, {buf})" } else { "loft_vec_clear_release(cx, loft_types, loft_ntypes, {buf})" };
   line(w, ind, "if ({buf}.store_nr == 0xFFFF || {buf}.rec == 0) {{ {mint.code}; }} else {{ {clear}; }}");
   line(w, ind, "{w.names[w.adopt_v]!} = {buf};");
+}
+
+// `T.parse(JsonValue)`: the struct walk over the tree (`loft_parse.h`), over the parse table's
+// rows for the type; and the two reads whose computed defaults the drain around them fills.
+pub fn read_call(x: Cx, w: W, route: text, args: vector<ir::Node>, ind: integer) -> E {
+  if len(args) < 2 {
+    refuse(w, "{route} with an unexpected operand list");
+    return none();
+  }
+  tp = cgen_fn::literal(w, args[1]!, "type") ?? return none();
+  cgen_parse::parse_type(x, w, tp);
+  val = cgen_fn::expr(x, w, args[0]!, ind);
+  nr = cgen::parse_number(x, tp);
+  if route == "n_store_parse_ahead" {
+    strict = match binds::unspan_node(args[2] ?? ir::NdNull) { NdBoolean { b } => b, _ => false };
+    return E { code: "loft_store_parse_ahead(cx, loft_ptypes, {as_view(w, val)}, {nr}, {if strict { 1 } else { 0 }})", kind: K_BOOL };
+  }
+  if route == "n_store_parse_ahead_json" {
+    return E { code: "loft_store_parse_ahead_json(cx, loft_ptypes, {as_ref(w, val)}, {nr})", kind: K_BOOL };
+  }
+  E { code: "loft_struct_from_jsonvalue(cx, loft_ptypes, {as_ref(w, val)}, {nr})", kind: K_REF }
 }

@@ -8680,18 +8680,32 @@ impl FnWriter<'_> {
                     .iter()
                     .filter(|o| !matches!(o.unspan(), Value::Line(_)))
                     .collect();
-                // The definition number is pushed first; statements between the two values
-                // (a displaced record's release) run before the closure is read.
-                let (Some(d), Some(clos)) = (ops.first(), ops.last()) else {
-                    return Err("a function value read with an unexpected shape".into());
+                // The definition number is pushed first, after what makes the record this read is of
+                // (`(text as T).f()`), whose release runs after the closure is read.
+                // Statements between the two values (a displaced record's release) run before it.
+                let releases = |o: &Value| {
+                    matches!(o.unspan(), Value::Call(d, _)
+                        if self.cx.data.def(*d).name().starts_with("OpFree"))
                 };
-                if ops.len() < 2 {
+                let number = ops
+                    .iter()
+                    .position(|o| {
+                        matches!(o.unspan(), Value::Call(d, _)
+                            if self.cx.data.def(*d).name() == "OpGetInt4")
+                    })
+                    .unwrap_or(0);
+                let at = ops.iter().rposition(|o| !releases(o)).unwrap_or(0);
+                if at <= number {
                     return Err("a function value read with an unexpected shape".into());
                 }
+                for o in &ops[..number] {
+                    self.stmt(o, ind)?;
+                }
+                let (d, clos) = (ops[number], ops[at]);
                 let first = self.expr(d, ind)?;
                 let dt = self.temp(CType::Int);
                 self.line(ind, &format!("{dt} = {};", as_int(first)?));
-                for o in &ops[1..ops.len() - 1] {
+                for o in &ops[number + 1..at] {
                     self.stmt(o, ind)?;
                 }
                 let d = E::new(dt, K::Int);
@@ -8704,6 +8718,9 @@ impl FnWriter<'_> {
                         as_ref(clos)?
                     ),
                 );
+                for o in &ops[at + 1..] {
+                    self.stmt(o, ind)?;
+                }
                 Ok(())
             }
             // A function named as a value: its definition number.
@@ -11501,6 +11518,44 @@ impl FnWriter<'_> {
                     K::Ref,
                 )));
             }
+            // The same two reads where the program computes a default: the drain around the call
+            // fills it, and the cast takes the record.
+            "n_store_parse_ahead_json" => {
+                let [val, tp] = args else {
+                    return Err(format!("{name} with an unexpected operand list"));
+                };
+                let tp =
+                    u16::try_from(Self::literal(tp, "type")?).map_err(|_| "a type out of range")?;
+                self.cx.parse_type(tp)?;
+                let val = self.expr(val, ind)?;
+                return Ok(Some(E::new(
+                    format!(
+                        "loft_store_parse_ahead_json(cx, loft_ptypes, {}, {tp_c})",
+                        as_ref(val)?,
+                        tp_c = self.cx.parse_number(tp)
+                    ),
+                    K::Bool,
+                )));
+            }
+            "n_store_parse_ahead" => {
+                let [val, tp, checked] = args else {
+                    return Err(format!("{name} with an unexpected operand list"));
+                };
+                let tp =
+                    u16::try_from(Self::literal(tp, "type")?).map_err(|_| "a type out of range")?;
+                self.cx.parse_type(tp)?;
+                let checked = matches!(checked.unspan(), Value::Boolean(true));
+                let val = self.expr(val, ind)?;
+                return Ok(Some(E::new(
+                    format!(
+                        "loft_store_parse_ahead(cx, loft_ptypes, {}, {tp_c}, {})",
+                        as_view(val)?,
+                        u8::from(checked),
+                        tp_c = self.cx.parse_number(tp)
+                    ),
+                    K::Bool,
+                )));
+            }
             _ => return Ok(None),
         };
         let [val, tp] = args else {
@@ -11647,6 +11702,12 @@ impl FnWriter<'_> {
                 self.cx.parse_type(tp)?;
                 let checked = Self::literal(checked, "checked")?;
                 let v = self.expr(v, ind)?;
+                if checked & 2 != 0 {
+                    return Ok(E::new(
+                        format!("((void) ({}), loft_take_parsed(cx))", as_view(v)?),
+                        K::Ref,
+                    ));
+                }
                 Ok(E::new(
                     format!(
                         "loft_record_from_text(cx, loft_ptypes, {}, {tp_c}, {checked})",

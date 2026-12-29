@@ -496,6 +496,8 @@ function on types, shared with the `S{}` zero value (one home per fact,
   (D-NoRef)    has_default(&τ) = FALSE
                  a bare reference / non-null DbRef has no zero: there is no "the null pointer"
                  in a language whose storage is non-null by default.
+  (D-Function) has_default(fn(τ…) → ρ) = FALSE, of a tuple that holds one too.  A field declares
+                 one: `click: fn() = nothing`.  How a text names a function: closures.md § First-class.
   (D-Json)     construct_default(JsonValue) = JNull, its first-declared variant.
                  It is JSON's own absence, the value `json_parse` answers for malformed text and
                  `field` / `item` for a miss.  So a
@@ -532,11 +534,11 @@ not depend on which of them is asked first. A field with a declared `= expr` end
 **Every place that needs a value asks this one function.** A literal that omits a field, `x?`, a
 stored value a loader has to fill, and a text parse. The parse fills what the text leaves out:
 `text as T`, `T.parse(…)` and the checked `text as T?` alike, and the asserting two are refused only
-for a `T` that has no default. A declared `= expr` that is a constant is part of the type and fills
-in every one of these places; one that is computed belongs to the constructor, and a parse or a load
-takes the type's own default there. A `null` the text writes for a field that may not be null, and a
-name the enum has no variant for, do not fit: the checked cast answers null, the other forms take
-the default, and list the name under `#errors` (@C148).
+for a `T` that has no default. A declared `= expr` fills in every one of these places, constant or
+computed; a computed one once its record is read, and a loader that reads page by page refuses where
+it would need one (layout.md `(L-Upgrade-Null)`). A `null` the text writes for a field that may not
+be null, and a name the enum has no variant for, do not fit: the checked cast answers null, the
+other forms take the default, and list the name under `#errors` (@C148).
 
 **At a text parse, `?` composes with the CHECKED cast, not the asserting one.** A bare
 `s as integer` on text is ill-typed under `(N-Cast)` — a parse cannot be *asserted* — so

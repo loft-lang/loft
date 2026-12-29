@@ -1272,7 +1272,7 @@ pub(crate) fn link_seed(prepared: &Prepared) -> String {
             {
                 for line in text.lines().filter(|l| {
                     l.starts_with("extern const ")
-                        || l.starts_with(loft::c::TYPE_RECIPE)
+                        || l.starts_with(loft::per_file::RECIPE_OPEN)
                         || loft::c::dispatcher_code(l).is_some()
                         || *l == loft::c::DROP_CLOSURE
                         || *l == loft::c::TYPE_NAMED

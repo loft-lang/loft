@@ -4909,6 +4909,9 @@ typedef struct { int8_t type; uint16_t pos; int32_t start; } loft_key;
  * group's owner (the member that holds the records), 0 for none — and a stored reference's
  * target type (`Field::target`), 0xFFFF for any other field. */
 typedef struct { uint16_t pos; uint16_t type; uint8_t view; uint8_t hidden; uint16_t group; uint16_t target; } loft_fld;
+/* `@FR-D-Function` — a function a stored function value may be: its number, and the name a text
+ * and a store file know it by. */
+typedef struct { uint32_t nr; const char *name; } loft_fnname;
 typedef struct loft_tdesc_s {
     uint8_t kind;
     uint16_t size;             /* the type's bytes */
@@ -4923,6 +4926,8 @@ typedef struct loft_tdesc_s {
     uint8_t file;              /* `@FR-H-Handle`: 2 a `File` record, 1 a type that can hold one */
     uint8_t enum_top;          /* a plain enum's variant count: its bytes 1 to this name one, 0 and
                                 * 255 are null; 0 for any other type */
+    const loft_fnname *fns;    /* the functions a text can name in the slot of a function value,
+                                * ended by a null name; 0 for any other type */
 } loft_tdesc;
 
 /* The program's type table, bound at start (`loft_bind_tables`) for what a store's FREE walks:
@@ -7573,6 +7578,28 @@ static void loft_show_int4(loft_cx *cx, loft_text *s, loft_ref r, int nullable) 
     int32_t v;
     memcpy(&v, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos), 4);
     if (nullable && v == INT32_MIN) loft_push(cx, s, "null", 4); else loft_push_i64(cx, s, v);
+}
+
+/* The name of the function value `nr` in a slot whose functions are `fns`; 0 for a closure, a
+ * lambda and any other function a text cannot name. */
+static const char *loft_fn_name(loft_cx *cx, const loft_fnname *fns, uint32_t nr) {
+    (void) cx;
+    for (; fns->name; fns++)
+        if (fns->nr == nr) return fns->name;
+    return 0;
+}
+
+/* `write_function`: a stored function value as the name a text knows it by. */
+static void loft_show_function(loft_cx *cx, loft_text *s, loft_ref r, const loft_fnname *fns) {
+    const char *name = loft_fn_name(cx, fns, loft_u32(cx, loft_store_of(cx, r), r.rec, r.pos));
+    if (name) loft_push_json(cx, s, loft_lit(cx, name, strlen(name))); else loft_push(cx, s, "null", 4);
+}
+
+/* `has_no_name`: does the slot hold a function without a name?  The render of its record leaves
+ * the field out. */
+static int loft_fn_nameless(loft_cx *cx, loft_ref r, const loft_fnname *fns) {
+    uint32_t nr = loft_u32(cx, loft_store_of(cx, r), r.rec, r.pos);
+    return nr != 0 && !loft_fn_name(cx, fns, nr);
 }
 
 static void loft_show_int_raw(loft_cx *cx, loft_text *s, loft_ref r, int nullable) {

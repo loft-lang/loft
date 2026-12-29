@@ -531,6 +531,16 @@ pub struct DbType {
   // For an enum, the tag of the variant it defaults to (`@FR-D-Enum`); 0 for one that has no
   // default, and for any other type.
   pub default_tag: u8,
+  // For the slot of a function value (`is_function_slot`), the functions a text can name there
+  // and the number of each in this build (`@FR-D-Function`); empty for any other type.
+  pub function_names: vector<NameRef>,
+  pub function_nrs: vector<integer>,
+}
+
+// `Type::is_function`: is this the four-byte slot of a function value?  No type a program declares
+// can be named so.
+pub fn is_function_slot(t: const DbType) -> boolean {
+  starts_with(t.name, "fn(")
 }
 
 // `types::declared_name` (`@FR-F-Order`): a type's name without the source qualifier a clash put

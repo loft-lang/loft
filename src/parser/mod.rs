@@ -2148,6 +2148,10 @@ pub struct Parser {
     /// through `$` (`label`, `inner.label`), and each read already built with its path, so a
     /// read of a read extends it.
     pub(crate) default_paths: Vec<String>,
+    /// `@FR-F-Default-Field` — the function fields whose default names a function no walk had
+    /// read yet: the type, the field, and the name in the file that wrote it
+    /// (`settle_named_defaults`).
+    pub(crate) named_below: Vec<(u32, String, u16, String)>,
     pub(crate) default_path_reads: Vec<(Value, String, u32)>,
     /// Whether the init(expr) being parsed mentions `$` at all.
     ///
@@ -2636,6 +2640,7 @@ mod convert;
 pub(super) mod exposed_write;
 mod fitted_functions;
 mod forward_links;
+mod function_names;
 mod generic_return;
 mod generic_writes;
 mod generics;
@@ -3205,6 +3210,7 @@ impl Parser {
             init_field_tracking: false,
             init_field_deps: Vec::new(),
             default_paths: Vec::new(),
+            named_below: Vec::new(),
             default_path_reads: Vec::new(),
             init_reads_record: false,
             init_dollar_uses: 0,

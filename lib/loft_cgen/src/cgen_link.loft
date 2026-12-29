@@ -6,6 +6,7 @@
 
 use ir;
 use lib_ids;
+use types;
 use per_file;
 use cgen_names;
 
@@ -281,7 +282,9 @@ fn build_recipe(b: ir::Bundle, tids: vector<text>, tn: lib_ids::TypeNames, tp: i
     },
     PtByte { start, nullable } => { how = "byte {start} {if nullable { 1 } else { 0 }}"; },
     PtShort { start, nullable } => { how = "short {start} {if nullable { 1 } else { 0 }}"; },
-    PtInt { start, nullable } => { how = "int {start} {if nullable { 1 } else { 0 }}"; },
+    PtInt { start, nullable } => if ir::is_function_slot(row) {
+      how = "function {cgen_names::c_ident(row.name)}";
+    } else { how = "int {start} {if nullable { 1 } else { 0 }}"; },
     PtShortRaw { start, nullable } => { how = "shortraw {start} {if nullable { 1 } else { 0 }}"; },
     PtIntRaw { start, nullable } => { how = "intraw {start} {if nullable { 1 } else { 0 }}"; },
     PtStruct { fields } => {
@@ -330,7 +333,9 @@ pub fn recipe_comment(b: ir::Bundle, tids: vector<text>, tn: lib_ids::TypeNames,
 
 // The functions in `b` named by `seed.fns`, so the link unit writes their dispatch arms and IDs.
 pub fn seeded_functions(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, seed: LinkSeed) -> vector<integer> {
-  out: vector<integer> = [];
+  // A unit that reads a value from a text or a store file reads a function by its name, and may
+  // be handed any the program has (`@FR-D-Function`).
+  out = if seed.active && len(seed.parses) + len(seed.sidecars) > 0 { types::functions_read(b.types) } else { [] };
   if !seed.active || len(seed.fns) == 0 {
     return out;
   }
@@ -339,8 +344,23 @@ pub fn seeded_functions(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, se
       continue;
     }
     cn = cgen_names::c_name_mode(b, dups, d#index, per_f);
-    if seed.fns.contains(cn) {
+    if seed.fns.contains(cn) && !out.contains(d#index) {
       out += [d#index];
+    }
+  }
+  out
+}
+
+// The slots of function values the link's units name that a body alone made: the program gives each
+// its functions with its own (`el_function_names::name_functions`).
+pub fn seeded_function_types() -> vector<text> {
+  out: vector<text> = [];
+  for r in read_seed().recipes {
+    if r.recipe.starts_with("function ") {
+      signature = from_c_ident(r.recipe[size("function ")..]) ?? "";
+      if signature != "" {
+        out += [signature];
+      }
     }
   }
   out

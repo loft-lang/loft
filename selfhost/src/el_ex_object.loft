@@ -1164,6 +1164,17 @@ pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<i
 }
 
 
+// `@FR-D-Function` — a function type has no null (`@FR-N-Opt`) and no value of its own: the literal
+// names one for field `name` of type `t`, or the field declares one.  Else it is refused.
+pub fn unnamed_function(e: el::El, name: text, t: ir::TypeT) -> boolean {
+  if e.first_pass || !el_types::holds_bare_function(t) {
+    return false;
+  }
+  tn = display_type_name(e, t);
+  el::diag_error(e, -1, "field `{name}: {tn}` is a function with no default — specify it in the constructor, or give it `= <function>`");
+  true
+}
+
 // `data::to_default` for the field types a plain struct holds: `construct_default` of
 // `formal/types.md`.  Any other type is refused here.
 pub fn to_default(e: el::El, t: ir::TypeT) -> ir::Node {
