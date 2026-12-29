@@ -1608,6 +1608,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // the body and records that, the second finds it on the definition.
   entry_rt = e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid;
   infers = hint is TyFunction && el_types::is_unknown(hint_ret) && ret == null && (len(short_names) > 0 || short);
+  vars.inferring_short_lambda = infers;
   if infers && !e.first_pass {
     rt = el_ir::clone_type(e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid);
   }
@@ -1923,10 +1924,17 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
         it = el_types::with_deps(it, ds);
       }
-      if !(ib is TyText) && !el_ex_generic::scalar_type(it) && !(ib is TyReference) && !el_convert::struct_enum(ib) && !(ib is TyVector) && !(ib is TyTuple) && !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) {
+      if !(ib is TyText) && !el_ex_generic::scalar_type(it) && !(ib is TyReference) && !el_convert::struct_enum(ib) && !(ib is TyVector) && !(ib is TyTuple) && !(it is TyVoid) && !(it is TyNever) && !el_types::is_unknown(it) && !(it is TyNull) {
         el::refuse(e, "a short lambda answering a tuple, a keyed collection or a function its position does not name");
       }
-      el::set_returned(e, e.context, if !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) { it } else { ir::TyVoid });
+      inferred_ret = if it is TyNever && len(vars.invalid_short_return_tp) > 0 {
+        el_types::without_deps(vars.invalid_short_return_tp[0]!)
+      } else if !(it is TyVoid) && !(it is TyNever) && !el_types::is_unknown(it) && !(it is TyNull) {
+        it
+      } else {
+        ir::TyVoid
+      };
+      el::set_returned(e, e.context, inferred_ret);
       // (A text answer: the lambda takes its hidden `&text` buffer now, as a declared text
       // result takes it at its block's end, @P227.)
       if el_types::base(it) is TyText {

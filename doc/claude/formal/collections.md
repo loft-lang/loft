@@ -640,6 +640,13 @@ growth step on append and on insert, exact reservations, a smaller reservation k
                 empty in the copy and indexes the copy's records, so a write through one copy
                 never reaches the other.  Every member of the copy holds what that member of
                 the source held, a vector its elements in their order.
+                A struct LITERAL that gives records to several members puts all of them in every
+                member, whatever each member is written from.
+                A collection field of a struct enum's value is in the group of the VARIANT the
+                value is: a write reaches that variant's members, and nothing of a variant that
+                keeps the collection without a group.
+                The struct is written as text, compared, hashed and pointed into ($ref) through
+                the member that owns the records, and the text may name any member when it is read.
                 Membership is the whole SET, not a pair: *at least one of THEM* is a question
                 about every collection over that element type in the struct, and the second
                 sentence settles the rest by being applied twice — if a and h are one record
@@ -714,8 +721,15 @@ path-shaped link targets, matching the after-count exactly from a tree built bef
 (`Stores::mark_group_views`); a group without a vector is owned by its first keyed member.  The
 rule decides it: a copy of the struct copies the owner and indexes the views over it, and only a
 vector holds every record, in the order they came — a keyed member has its own order and has let
-go of a displaced one (`Col-Group-Dup`).  Which member the group is WRITTEN through is another
-question, and is the first declared one ([formatting.md](formatting.md)).
+go of a displaced one (`Col-Group-Dup`).  So the owner is also the member the struct's text, `==`,
+its hash and a `$ref` go through (`Field::group_written`): through a keyed member the text would
+leave a displaced record out, and two structs that differ in one would compare equal.
+
+**Which record a collection is a field of is one question with one home**
+(`Parser::group_holders`, the port's `el_group`): a struct's field has one record type; a struct
+enum's has one for each variant that keeps a collection of this type at this place, less those a tag
+test, a match arm or a literal rules out.  Where the variants' groups differ, what a write owes the
+other members stands under a test of the value's tag; where they agree it is written once.
 
 *"By any write route"* is the clause the binding spellings broke and now hold to: a write
 through a variant's `match` / `is` payload binding is resolved back to the field it projects,
@@ -765,8 +779,13 @@ struct, a nullable vector member, two plain vectors);
 `Parser::link_shared_nullable_views` (`src/parser/definitions.rs`, the nullable-element
 rewrite); `Stores::record_finish` (`src/database/structures.rs`, the per-record sibling
 insert) and `Stores::link_record_siblings` (its sibling half alone, `OpLinkRecord`);
-`Parser::group_sibling_unlinks` / `Parser::group_elem_write` (`src/parser/collections.rs`, a
-record leaving, and the element-level writes through the vector member);
+`Parser::group_holders`, `Parser::group_sibling_unlinks`, `Parser::group_clear`
+(`src/parser/group_holders.rs`, the records a collection is a field of, and what a write owes the
+other members) / `Parser::group_elem_write` (`src/parser/collections.rs`, the element-level writes
+through the vector member);
+loft-suite/rules/collections/Col-Group/3405-a-write-to-a-variants-collection-reaches-the-group-of-its-own-variant.loft;
+loft-suite/rules/collections/Col-Group/3203-a-group-is-written-and-compared-through-the-vector-that-holds-its-records.loft;
+loft-suite/rules/collections/Col-Group/3203-a-literal-that-fills-several-members-of-a-group-fills-them-all.loft;
 `Stores::insert_keyed_copy` (`src/database/search.rs`, the one keyed insert both the
 point write and the bulk fill take); DATABASE.md § Clearing one member of a linked group;
 loft-suite/rules/collections/Col-Group/a-write-through-any-member-of-a-linked-group-reaches-every-member.loft;

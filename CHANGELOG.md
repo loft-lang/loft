@@ -933,6 +933,18 @@ the default.  One behind a plain call stays as it was.
 **Every part of a text sum runs.**  In `r + f()` with `r: text?` null, `f` was not called, where it was
 for `integer?` and for `r += f()`.  It is called now; the sum is null as before.
 
+**A list and an index over the same records are written as the list.**  A struct with `by_item: hash<Bid[item]>`
+and `all: vector<Bid>` is one set of records.  It was printed, written as JSON, compared and hashed through
+whichever field was declared first; with the index first, a record whose key came twice was left out, and two
+structs that differed in it were equal.  Now it goes through the list, wherever that is declared, so
+such a struct prints `{all:[…]}` where it printed `{by_item:[…]}`.  A text in the old form is still read, and
+a struct with no list prints as it did (loft#3203).
+
+**A struct literal that fills a list and its index puts every record in both.**  With `all: vector<Bid>` and
+`by: hash<Bid[item]>`, `Shop { by: x, all: y }` gave each field its own records where they came from a name or
+a call; written out they went to both, and now they always do.  Fill one of the two:
+`Shop { by: rows(), all: rows() }` has every record twice in `all` (loft#3203).
+
 ### New
 
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
@@ -1089,6 +1101,21 @@ release refuses it and says so, rather than reading it wrong.
 do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A tuple local answered inside another tuple is released once.**  `m = (L { n: 3 }, 2); (m, 5)` freed the
+record of `m` twice, in a plain function and in a generic one, for a record, a list, a hash or a variant (loft#3130).
+
+**A write to a list inside an enum value keeps its index in step.**  With `Open { es: vector<E>, by_k: hash<E[k]> }`,
+`v.es[0] = e`, `v.es.remove(0)`, `v.es.insert(0, e)` and `v.es = [e]` changed the list and not the
+index.  Where another variant kept a list at the same place and a number behind it, the write changed that
+number, or the program crashed (loft#3405).
+
+**Two packages with an enum and a method of the same names each answer their own values.**  With
+`use shapes_a::*; use shapes_b::*;`, each with a `Shape` and an `area` per variant, `b.area(5)` on a value of
+the second package never ended.  It answered in 2026.12.0 (loft#3424).
+
+**A package's variant method can be called as a function.**  `area(a, 5)` is found where `a.area(5)` is, on a
+value of a package's enum.  A program with its own `area` for that enum keeps it (loft#3422).
 
 **A default may calculate its value in any way an argument may.**  A field's default that read a number off a
 record or a list it built, `c: integer = P { n: 3 }.n` or `= sum([1, 2])`, crashed (loft#3350).  A parameter's

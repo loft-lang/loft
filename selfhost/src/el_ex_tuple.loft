@@ -216,7 +216,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     comp_copy_ok = !el_types::type_owns(e, x.tp, []) && (rec_d < 0 || !el_types::owns_droppable(e, rec_d, []) || leases_whole_type(e, x.tp));
     // (A tuple literal's own members were copied where it was built.)
     comp_place = comp_copy_ok && !(el_ir::unspan(x.code) is NdVar) && !(el_ir::unspan(x.code) is NdTuple) && !field_member && !child_member && !local_tup_get && compound_answers_place(e, vars, x.code);
-    if (!in_boxed_tail || (!(x.tp is TyOptional) && xb is TyVector)) && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
+    if (!in_boxed_tail || (!(x.tp is TyOptional) && xb is TyVector) || xb is TyTuple) && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
       copy_idxs += [len(items)];
       items += [x.code];
       tps += [x.tp];
@@ -1542,6 +1542,65 @@ fn literal_owners(lit: ir::Node, i: integer) -> vector<integer> {
   }
 }
 
+// Item `i` of the tuple literal `lit`, null for any other value.
+fn tuple_item(lit: ir::Node, i: integer) -> ir::Node {
+  match el_ir::unspan(lit) {
+    NdTuple { items } => if i < len(items) { items[i]! } else { ir::NdNull },
+    _ => ir::NdNull
+  }
+}
+
+// port: copy_backing — the stores the member copy `item` was made in, read off the copy itself: an
+// instance of a generic carries the copies of its template, with types that name no owner (loft#3130).
+fn copy_backing(item: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match el_ir::unspan(item) {
+    NdBlock { block } => if block[0].name == "tuple_member_copy" && len(block[0].operators) > 0 {
+      match el_ir::unspan(el_ir::last(block[0].operators)) {
+        NdVar { n } => { out += [n]; },
+        NdTuple { items } => {
+          for m in items {
+            out += copy_backing(m);
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+// The local a hold takes its tuple from; a choice's is its first arm's.
+fn held_from(n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v,
+    NdTupleGet { var } => var,
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { held_from(el_ir::last(block[0].operators)) },
+    NdIf { cond: _, t, f } => { first = held_from(t); if first >= 0 { first } else { held_from(f) } },
+    _ => -1
+  }
+}
+
+// Member `i` of the copy `ops`, where the instance needs none and reads it off the hold
+// (`collapse_parametric_tuple_member_copies` has run): a view of the tuple the hold was read out of.
+fn collapsed_member_owner(ops: vector<ir::Node>, i: integer) -> vector<integer> {
+  hold = match el_ir::unspan(tuple_item(el_ir::last(ops), i)) { NdTupleGet { var } => var, _ => -1 };
+  if hold < 0 {
+    return [];
+  }
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdSet { var, inner } => if var == hold {
+        of = held_from(inner);
+        return if of >= 0 { [of] } else { [] };
+      },
+      _ => {}
+    }
+  }
+  []
+}
+
 // port: copied_member_owners — what the copy a block hands on for its own local
 // (`{ w = (L { … }, 5); w }`) was made in, for member `i` of the tuple `code` answers.
 fn copied_member_owners(code: ir::Node, i: integer, held: vector<integer>) -> vector<integer> {
@@ -1549,7 +1608,13 @@ fn copied_member_owners(code: ir::Node, i: integer, held: vector<integer>) -> ve
     NdBlock { block } => {
       if block[0].name == "tuple_member_copy" {
         return match el_types::base(block[0].result[0] ?? ir::TyVoid) {
-          TyTuple { elems } => if i < len(elems) { held + el_types::deps(elems[i]!) } else { held },
+          TyTuple { elems } => if i >= len(elems) {
+            held
+          } else if len(el_types::deps(elems[i]!)) > 0 || env_variable("LOFT_NO_NESTED_MEMBER_OWNER") != null {
+            held + el_types::deps(elems[i]!)
+          } else {
+            held + collapsed_member_owner(block[0].operators, i) + copy_backing(tuple_item(el_ir::last(block[0].operators), i))
+          },
           _ => held
         };
       }

@@ -85,7 +85,7 @@ impl Cx<'_> {
     }
 
     /// The fields that are content: not a collection's bookkeeping (`#…`), and of a linked
-    /// group its first member.
+    /// group the member that owns its records.
     fn compared(fields: &[Field]) -> impl Iterator<Item = &Field> {
         fields
             .iter()

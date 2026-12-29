@@ -1631,25 +1631,15 @@ impl Parser {
 
     /// The bit that hands the store of the tuple record `source` answers to the copy of it: a
     /// call's answer goes with the copy; one with a hook keeps the owner that runs it.
-    #[cfg(not(feature = "wasm"))]
     fn stored_tuple_free(&self, source: &Value, tuple_d_nr: u32) -> i32 {
         let hooked = self
             .data
             .type_owns_droppable_anywhere(&Type::Reference(tuple_d_nr, crate::data::Deps::none()));
-        if self.call_gives_away_its_store(source) && !hooked {
+        if !cfg!(feature = "wasm") && self.call_gives_away_its_store(source) && !hooked {
             i32::from(crate::keys::COPY_FREE_SOURCE)
         } else {
             0
         }
-    }
-
-    #[cfg(feature = "wasm")]
-    #[expect(
-        clippy::unused_self,
-        reason = "the same signature as the form of the other builds"
-    )]
-    fn stored_tuple_free(&self, _source: &Value, _tuple_d_nr: u32) -> i32 {
-        0
     }
 
     /// The write of tuple member `i` at `elem_pos`: a link word as a field's

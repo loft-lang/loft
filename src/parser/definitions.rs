@@ -711,7 +711,7 @@ impl Parser {
         if !ret_mismatch {
             let get_enum = self.cl("OpGetEnum", &[Value::Var(0), Value::Int(0)]);
             let get_int = self.cl("OpConvIntFromEnum", &[get_enum]);
-            self.enum_numbers(nrs.to_vec(), &name, &mut ls, &get_int, &forwarded);
+            self.enum_numbers(nrs.to_vec(), &mut ls, &get_int, &forwarded);
         }
         // No-variant-matched fallback, which only an ABSENT receiver reaches: discriminant 0
         // is no variant, and an uncovered variant is refused (`Disp-Exhaustive`).  An explicit
@@ -746,8 +746,13 @@ impl Parser {
         let mut todo = HashMap::new();
         let mut members: Vec<(u32, String)> = Vec::new();
         for (d_nr, d) in self.data.definitions.iter().enumerate() {
-            // (What the compiler made — a default's function, a lambda — is called by itself.)
-            if d.def_type != DefType::Function || d.attributes.is_empty() || d.made {
+            // `@FR-F-Recv` — a function the program named: what the compiler made (a
+            // lambda, the function of a default) implements no method.
+            if d.def_type != DefType::Function
+                || d.attributes.is_empty()
+                || d.made
+                || d.is_compiler_written_fn()
+            {
                 continue;
             }
             // @FR-F-Recv — the receiver's base type names the variant, so both `self: V` and
@@ -863,7 +868,6 @@ impl Parser {
     pub(crate) fn enum_numbers(
         &mut self,
         nrs: Vec<usize>,
-        name: &str,
         ls: &mut Vec<Value>,
         get_int: &Value,
         forwarded: &ForwardedArgs,
@@ -900,17 +904,10 @@ impl Parser {
                 call_types.extend_from_slice(&forwarded.hidden_types);
             }
             let mut code = Value::Null;
-            let name_pos = *self.lexer.pos();
-            let call_tp = self.call(
-                &mut code,
-                u16::MAX,
-                name,
-                &call_args,
-                &call_types,
-                &[],
-                &[],
-                &name_pos,
-            );
+            // `@FR-F-OneBody` — the arm calls the implementation it stands for.  Asked by name,
+            // another package's variant of that name hid it, and the arm reached this
+            // dispatcher itself (loft#3424).
+            let call_tp = self.call_nr(&mut code, d_nr, &call_args, &call_types, true, &[], None);
             if self.data.def(self.context).returned_ref {
                 let expected = self.data.def(self.context).returned().clone();
                 let _ = self.prepare_place_return_expr(&mut code, &call_tp, &expected);
@@ -1478,6 +1475,7 @@ impl Parser {
             // @PLN217 — a standard-library type definition names a machine width (`i32`,
             // `f64`, `word`), so the 32-bit regime does not read its right-hand side.
             self.machine_types = self.default;
+            self.type_place = TypePlace::Alias;
             let parsed = self.parse_type_full(d_nr, false);
             self.machine_types = false;
             if let Some(tp) = parsed {
@@ -5170,7 +5168,7 @@ impl Parser {
                     // that means "no default".
                     let null_literal = self.lexer.peek_token("null");
                     let dflt_fn = self.default_fn_name(fn_name, arguments, &attr_name);
-                    if !matches!(typedef, Type::RefVar(_))
+                    if !matches!(typedef.base(), Type::RefVar(_))
                         && let Some(call) =
                             self.minted_default_again(&dflt_fn, arguments, &typedef, &dpos)
                     {
@@ -5222,10 +5220,7 @@ impl Parser {
                     // A `Rewritten(T)` marker wraps an untyped literal whose type is
                     // fixed by context later (e.g. `[]` parses as `Rewritten(Unknown)`);
                     // look through it so such a literal counts as unknown here.
-                    let dtype_concrete = match &dtype {
-                        Type::Rewritten(inner) => inner.as_ref(),
-                        other => other,
-                    };
+                    let dtype_concrete = dtype.peel_rewritten();
                     // A by-reference param (`&T`, `Type::RefVar`) is exempt: `convert`
                     // would ref-coerce the default into a `text_ref`-style block that
                     // takes `&Var(slot)` of the DEFINING frame — valid transiently at a
@@ -5237,7 +5232,7 @@ impl Parser {
                     if !typedef.is_unknown()
                         && !dtype_concrete.is_unknown()
                         && !matches!(t, Value::Null)
-                        && !matches!(typedef, Type::RefVar(_))
+                        && !matches!(typedef.base(), Type::RefVar(_))
                         && !self.convert(&mut t, &dtype, &typedef)
                     {
                         self.validate_convert("default value", &dtype, &typedef, &dpos);
@@ -5338,7 +5333,7 @@ impl Parser {
                     // The function's own reading of the default reports what is wrong with it.  This
                     // one is read where no local can live: `{ q = 4; q }` lost `q`.
                     let stopped = self.lexer.diagnostics().mark() != said;
-                    if mint && !matches!(typedef, Type::RefVar(_)) {
+                    if mint && !matches!(typedef.base(), Type::RefVar(_)) {
                         self.lexer.rewind_diagnostics(said);
                         self.note_default_lambdas(&dpos, named_before);
                     }
@@ -5354,7 +5349,7 @@ impl Parser {
                                 .unwrap_or_default();
                             t = Value::Call(d_nr, call_args);
                         }
-                    } else if !matches!(typedef, Type::RefVar(_)) && mint {
+                    } else if !matches!(typedef.base(), Type::RefVar(_)) && mint {
                         // Pass 1's signature is the one the function HAS, so pass 2 re-parses
                         // the body against those parameters rather than against a list
                         // recomputed from a tree that now resolves more names than pass 1's
@@ -5403,7 +5398,7 @@ impl Parser {
             if !self.first_pass
                 && typedef.is_unknown()
                 && val == Value::Null
-                && (!self.default || !matches!(typedef, Type::Vector(_, _)))
+                && (!self.default || !matches!(typedef.base(), Type::Vector(_, _)))
             {
                 diagnostic!(
                     self.lexer,
@@ -10135,10 +10130,7 @@ impl Parser {
     /// it is hoisted into delivers it at the field's type (loft#703), and that function
     /// converts its own result.
     fn convert_stored_default(&mut self, value: &mut Value, tp: &Type, a_type: &Type) {
-        let dtype_concrete = match tp {
-            Type::Rewritten(inner) => inner.as_ref(),
-            other => other,
-        };
+        let dtype_concrete = tp.peel_rewritten();
         if !self.first_pass
             && !a_type.is_unknown()
             && !dtype_concrete.is_unknown()

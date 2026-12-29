@@ -55,13 +55,13 @@ pub(crate) struct FieldSinks {
     /// loft#926 — collection fields this literal gives RECORDS to, as opposed to the
     /// `field: []` that every construction of a linked group writes.  Only a member
     /// actually handed records can surprise the author about which set they landed in,
-    /// so this, not `found_fields`, is what the advice counts.
+    /// so this, not `found_fields`, is what the advice counts — and what a member's fill
+    /// asks for the records already in its group.
     filled_collections: HashSet<String>,
     /// loft#1266 — the VECTOR members this literal filled in bulk, each owing its linked
     /// group's other members an `OpIndexGroup`.  Deferred to the end of `parse_object`
-    /// rather than emitted at the field, because the answer depends on which OTHER members
-    /// the literal fills — and a member later in the same literal is not known yet when an
-    /// earlier one is handled.
+    /// rather than emitted at the field: a member later in the same literal may file records
+    /// of its own, and the walk is to find those too.
     group_fills: Vec<Value>,
     /// loft#1574 — a collection member of a literal rebuilt into a whole local reads that local,
     /// or runs code that must precede the release the rebuild makes: the literal is parsed
@@ -7655,11 +7655,9 @@ impl Parser {
             // loft#926 — is this collection field being given records, or is it the
             // `field: []` that constructing a linked group writes for every member?  An
             // empty literal is exactly two tokens, so the question is answered by looking
-            // at them and putting the cursor straight back.  Scoped to a collection field
-            // with the advice enabled, so no other parse meets the lookahead.
-            if crate::keys::linked_group_lint_enabled()
-                && Self::collection_element(&td_base).is_some()
-            {
+            // at them and putting the cursor straight back.  Scoped to a collection field,
+            // so no other parse meets the lookahead.
+            if Self::collection_element(&td_base).is_some() {
                 let before = self.lexer.link();
                 let empty = self.lexer.has_token("[") && self.lexer.has_token("]");
                 self.lexer.revert(before);
@@ -8113,6 +8111,7 @@ impl Parser {
                     sinks.hoists.push(v_set(own, view));
                 }
             }
+            let shared = self.group_given(td_nr, &field, &sinks.filled_collections);
             // `@FR-L-CapOwn` — a literal written into a place the program reads (`s.h = H { f: … }`)
             // replaces the closures that place held, as `s.h.f = …` does.
             let displaces = std::mem::replace(&mut self.fn_field_displaces, sinks.projection_place);
@@ -8123,7 +8122,7 @@ impl Parser {
                 &field,
                 &mut value,
                 &exp_tp,
-                Some(&value_at),
+                (Some(&value_at), shared),
             );
             self.fn_field_displaces = displaces;
             if let Some(bulk) = bulk {
@@ -9362,22 +9361,24 @@ impl Parser {
             self.object_init(&mut list, td_nr, 0, code, &found_fields, &primed);
             // loft#1266 — the linked-group maintenance a bulk vector fill skips, emitted
             // once the whole body is read and AFTER `object_init`, which is the last thing
-            // that can write a member's header.  A member this literal filled itself is
-            // skipped: it owns its records, and indexing the group's into it releases them
-            // out from under the member that holds them (measured on the loft#889 shape,
-            // where only `LOFT_POISON=1` shows the read landing on freed bytes).
+            // that can write a member's header.
             let fills = std::mem::take(&mut sinks.group_fills);
-            let skip: std::collections::HashSet<u16> = sinks
-                .filled_collections
-                .iter()
-                .map(|f| self.field_position(td_nr, f))
-                .collect();
-            self.group_keyed_member_writes(&mut list, code, td_nr, &skip);
+            self.group_keyed_member_writes(&mut list, code, td_nr);
             if !fills.is_empty() {
                 let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
+                // A second member the literal gives records to has filed them in this one's
+                // views already: those forget them, and the walk of the vector finds them all.
+                let handed: HashSet<u16> = sinks
+                    .filled_collections
+                    .iter()
+                    .map(|f| self.field_position(td_nr, f))
+                    .collect();
                 for to in &fills {
-                    let ops = self.keyed_sibling_view_fills(to, &parent_ty, &skip);
-                    list.extend(ops);
+                    let holders = self.group_holders(to, Some(&parent_ty));
+                    if self.group_filled_twice(&holders, &handed) {
+                        list.extend(self.group_sibling_resets(&holders));
+                    }
+                    list.extend(self.group_sibling_fills(&holders));
                 }
             }
             // emit all field constraint checks after construction completes.
@@ -10462,18 +10463,10 @@ impl Parser {
     /// of a linked group reaches the group's other members (`@FR-Col-Group`): the member's
     /// `OpReplaceKeyed` becomes the group's fill ([`Parser::keyed_group_fill`]).
     ///
-    /// Only where that member is the one the literal gives records to.  A literal filling
-    /// several members hands each its own records, and those members are left as written —
-    /// the rule the vector member's fill follows (`skip`, loft#1266), and the shape
-    /// `linked-group-double-fill` advises on.  Run once the body is read, because which
-    /// members the literal fills is not known before.
-    fn group_keyed_member_writes(
-        &mut self,
-        list: &mut [Value],
-        code: &Value,
-        td_nr: u32,
-        filled: &HashSet<u16>,
-    ) {
+    /// A literal filling several members hands each its own records, and all of them are the
+    /// group's (`linked-group-double-fill` advises on the shape).  Run once the body is read,
+    /// ahead of the vector members' re-index, which walks what these filed.
+    fn group_keyed_member_writes(&mut self, list: &mut [Value], code: &Value, td_nr: u32) {
         if self.first_pass {
             return;
         }
@@ -10499,12 +10492,7 @@ impl Parser {
                 continue;
             };
             let off = *off as u16;
-            let members = self.database.keyed_group_members(struct_tp, off);
-            if members.is_empty()
-                || members
-                    .iter()
-                    .any(|(o, _, _)| *o != off && filled.contains(o))
-            {
+            if self.database.keyed_group_members(struct_tp, off).is_empty() {
                 continue;
             }
             let kt = (*tp_val & 0x7FFF) as u16;
@@ -11153,7 +11141,7 @@ impl Parser {
         field: &str,
         value: &mut Value,
         exp_tp: &Type,
-        value_at: Option<&Position>,
+        (value_at, shared): (Option<&Position>, bool),
     ) -> Option<Value> {
         let nr = self.data.attr(td_nr, field);
         let td = self.data.attr_type(td_nr, nr);
@@ -11349,7 +11337,10 @@ impl Parser {
                     // what leaves it absent.
                     // A callee one of whose exits answers a constant or a parameter is placed
                     // too, its answer copied in when it is not the field (`place_answer_copy`).
+                    // A field that holds the records another member of its group was given
+                    // (`shared`) is appended to: a callee starts its buffer empty.
                     if whole == "OpAppendVector"
+                        && !shared
                         && let Some((vr, foreign)) = self.place_buffer_of(&field_ref, value)
                     {
                         self.vars.mark_inline_ref(vr);
@@ -11380,10 +11371,8 @@ impl Parser {
                     // of a group that is simply empty.  The assignment and append spellings
                     // gained this in loft#1152; the constructor is their sibling.
                     //
-                    // Recorded rather than emitted, because which siblings are owed it is not
-                    // decidable here: a member the SAME literal fills owns its own records and
-                    // must be left alone, and a member later in the literal has not been seen
-                    // yet.  `parse_object` knows both once the body is read.
+                    // Recorded rather than emitted: a member later in the literal may add records
+                    // to the vector, and one walk at the end indexes them all.
                     return Some(field_ref);
                 }
                 list.push(value.clone());
@@ -11446,18 +11435,8 @@ impl Parser {
                     ));
                 } else {
                     let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
-                    let (parent, parent_tp_id, field_nr) =
-                        self.fill_keyed_site(&field_ref, &parent_ty, kt);
-                    list.push(self.cl(
-                        "OpFillKeyed",
-                        &[
-                            parent,
-                            value.clone(),
-                            Value::Int(tp_val),
-                            Value::Int(i32::from(parent_tp_id)),
-                            Value::Int(i32::from(field_nr)),
-                        ],
-                    ));
+                    let fill = self.fill_keyed_op(&field_ref, &parent_ty, kt, tp_val, value, 0);
+                    list.push(fill);
                 }
             } else {
                 list.push(value.clone());

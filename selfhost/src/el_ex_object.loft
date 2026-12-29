@@ -27,6 +27,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
+use el_group;
 use el_vp_census;
 use el_ex_place;
 use el_ex_call;
@@ -285,7 +286,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       vfs: vector<integer> = [];
       vd = -1;
       match e.p.nodes[it] {
-        SStructLit { name: vn, fields: vf } => { vfs = vf; vd = if el::variant_of(e, sen, vn) >= 0 { el::variant_of(e, sen, vn) } else { el::def_nr(e, vn) }; },
+        SStructLit { name: vn, member: vm, fields: vf } => { vfs = vf; vd = if vm == "" && el::variant_of(e, sen, vn) >= 0 { el::variant_of(e, sen, vn) } else { el::qualified_def(e, vn, vm) }; },
         _ => {}
       }
       // (`record_fields_placeable`: a variant holding a collection is built apart and copied
@@ -1776,6 +1777,15 @@ pub fn keyed_member_write(e: el::El, vars: el_vars::Vars, field_ref: ir::Node, v
   ir::NdInsert { items: [el::cl(e, "OpClearKeyed", [field_ref, ir::NdInt { n: kt }]), el::cl(e, "OpFillKeyed", [field_ref, value, ir::NdInt { n: kt }, ir::NdInt { n: kt }, ir::NdInt { n: 65535 }])] }
 }
 
+// The record a tuple member holds whole: a struct, or one variant of an enum (a generic's
+// member at the type argument `A`); -1 for any other.
+fn member_record(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyReference { n } => if n > 0 && el::def(e, n).def_type == el::DT_ENUM_VALUE { n } else { struct_ref(e, t) },
+    _ => -1
+  }
+}
+
 // `emit_tuple_set_ops`: a tuple field written member by member, each at the field's position
 // plus its own in the `__tuple<…>` struct.  Null where the value is no tuple of the field's
 // shape, or a member is no plain scalar or text.
@@ -1873,7 +1883,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     }
     is_ptr_mt = mt is TyReference && (el_types::is_pointer(mt) || el_types::is_pointer(ta_tp));
     ptr_fit = is_ptr_mt && ((m is TyOptional && ht is TyNull) || (ht is TyReference && struct_ref(e, mt) == struct_ref(e, ht)));
-    rec_fit = !is_ptr_mt && !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && struct_ref(e, mt) >= 0 && struct_ref(e, mt) == struct_ref(e, ht);
+    rec_fit = !is_ptr_mt && !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && member_record(e, mt) >= 0 && member_record(e, mt) == member_record(e, ht);
     // (`@FR-C-Var`: a variant literal's record lands in its enum's member.)
     var_of = match ht { TyReference { n: hvn } => if hvn >= 0 && el::def(e, hvn).def_type == el::DT_ENUM_VALUE { el::def(e, hvn).parent } else { -1 }, _ => -1 };
     sen_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && el_convert::struct_enum(mt) && ((el_convert::struct_enum(ht) && el_types::struct_enum_def(mt) == el_types::struct_enum_def(ht)) || (var_of >= 0 && var_of == el_types::struct_enum_def(mt)));
@@ -1920,7 +1930,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
       return null;
     }
     if ptr_fit || rec_fit || sen_fit {
-      rkt_d = if ptr_fit || rec_fit { struct_ref(e, mt) } else { el_types::struct_enum_def(mt) };
+      rkt_d = if ptr_fit { struct_ref(e, mt) } else if rec_fit { member_record(e, mt) } else { el_types::struct_enum_def(mt) };
       rkt = ir::NdInt { n: el::def(e, rkt_d).known_type };
       src_rec = if ptr_fit && ht is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { item };
       ops += [el::cl(e, "OpCopyRecord", [src_rec, el::cl(e, "OpGetField", [r, mpos, rkt]), rkt])];
@@ -2245,7 +2255,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
             el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
             return ex(ir::NdNull, ir::TyVoid);
           }
-          bsteps += el_ex_into::clear_vector_at(e, vars, el_ir::unspan(bpx.code), bpx.tp) + [el::cl(e, "OpAppendVector", [el_ir::unspan(bpx.code), el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, ir::NdInt { n: bvk0 }]), ir::NdInt { n: brec0 }])];
+          bsteps += el_group::clear_vector_at(e, vars, el_ir::unspan(bpx.code), bpx.tp) + [el::cl(e, "OpAppendVector", [el_ir::unspan(bpx.code), el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, ir::NdInt { n: bvk0 }]), ir::NdInt { n: brec0 }])];
           continue;
         }
         brd = el_ir::unspan(bpx.code);
@@ -2608,15 +2618,9 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text, made: boolean = f
 // field is a member of a linked group (`keyed_group_remove`, `@FR-Col-Group`) — the record
 // looked up once into a borrowed work ref, unlinked from every other member, then removed and
 // freed through the member it was spelled through.  Each unlink reads the record's key, so the
-// free comes last.  Null when the field's holder is not a type this port names.
+// free comes last.
 pub fn keyed_field_remove(e: el::El, vars: el_vars::Vars, coll: ir::Node, db_tp: ir::Node, get_rec: ir::Node, f_type: ir::TypeT) -> ir::Node? {
-  site = keyed_field_site(e, vars, coll);
-  if site == null {
-    // (No holder this port names: a plain removal, as Rust's `None` site.)
-    return el::cl(e, "OpHashRemove", [coll, get_rec, db_tp]);
-  }
-  members = keyed_group_members(e, site!.tp, site!.off);
-  if len(members) < 2 {
+  if !el_group::grouped(e, vars, coll) {
     return el::cl(e, "OpHashRemove", [coll, get_rec, db_tp]);
   }
   // The record is a borrow of the collection: never freed as a store of its own.  It is the
@@ -2624,12 +2628,7 @@ pub fn keyed_field_remove(e: el::El, vars: el_vars::Vars, coll: ir::Node, db_tp:
   found = el_vars::work_ref(vars, el_types::base(f_type));
   el_vars::mark_inline(vars, found, "keyed_group_remove");
   el_vars::set_skip_free(vars, found, "keyed_group_remove");
-  ops = [el_ir::v_set(found, get_rec)];
-  for m in members {
-    if m.off != site!.off {
-      ops += [el::cl(e, "OpHashRemove", [keyed_field_at(coll, m.off, m.content), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
-    }
-  }
+  ops = [el_ir::v_set(found, get_rec)] + el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
   ops += [el::cl(e, "OpHashRemove", [coll, ir::NdVar { n: found }, db_tp])];
   ir::NdInsert { items: ops }
 }
@@ -2646,7 +2645,9 @@ pub struct FieldSite {
 // One member of a linked group: its byte offset and its collection's schema type.
 pub struct GroupMember {
   pub off: integer,
-  pub content: integer
+  pub content: integer,
+  // Does another member own the records (`mark_group_views`)?
+  pub view: boolean = false
 }
 
 // `assign_vector_field`'s `declared_nullable`: the field a place reads (`OpGetField(base, off,
@@ -2758,7 +2759,7 @@ pub fn keyed_group_members(e: el::El, s: integer, off: integer) -> vector<GroupM
   out: vector<GroupMember> = [];
   for f in fields {
     if nrs.contains(f#index) {
-      out += [GroupMember { off: f.position, content: f.content }];
+      out += [GroupMember { off: f.position, content: f.content, view: f.other_indexes[0] == el::NO_TYPE }];
     }
   }
   out
