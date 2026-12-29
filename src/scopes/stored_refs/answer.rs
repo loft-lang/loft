@@ -38,10 +38,7 @@ fn reference_targets(data: &Data, from: &Type) -> Vec<(String, Type)> {
     let mut seen: Vec<u32> = Vec::new();
     let mut work = std::collections::VecDeque::from([(String::new(), from)]);
     while let Some((name, t)) = work.pop_front() {
-        if let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
-            work.push_back((name, b));
-            continue;
-        }
+        let t = t.peel_link().base();
         // The field's type carries the share marker (`u16::MAX`) that selects its layout.
         if matches!(t.base(), Type::Reference(_, _)) && t.depend().contains(&u16::MAX) {
             out.push((name, t.clone()));
@@ -197,8 +194,8 @@ impl Walk<'_> {
     }
 
     /// The references of the function value `value`: the records its closure captured, or what
-    /// the caller's closure did when it is a parameter.
-    pub(super) fn closure_holds(&self, value: &Value) -> Vec<Hold> {
+    /// the caller's closure did when it is a parameter.  `field` is the one they are written to.
+    pub(super) fn closure_holds(&self, value: &Value, field: &str) -> Vec<Hold> {
         let mut captured = self.captured_by(value);
         let mut out = Vec::new();
         for one in arms(value) {
@@ -210,7 +207,7 @@ impl Walk<'_> {
             }
         }
         for c in captured {
-            out.extend(self.whole_record(c, String::new()));
+            out.extend(self.whole_record(c, field.to_string()));
             out.extend(self.holds_of(c));
         }
         out
@@ -246,7 +243,7 @@ impl Walk<'_> {
             if named.is_empty() {
                 return Vec::new();
             }
-            let mut out = self.closure_holds(&Value::Var(f));
+            let mut out = self.closure_holds(&Value::Var(f), &named[0].0);
             for a in &args {
                 out.extend(self.handed(a, &named));
             }
@@ -262,7 +259,7 @@ impl Walk<'_> {
             }
             let Some(a) = args.get(usize::from(link.home)) else {
                 // The closure's record is no argument of the call.
-                out.extend(self.closure_holds(&Value::Var(f)));
+                out.extend(self.closure_holds(&Value::Var(f), &link.field));
                 continue;
             };
             for home in self.answers(a).iter().filter_map(|m| self.home(m)) {

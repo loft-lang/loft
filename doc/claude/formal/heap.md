@@ -416,7 +416,13 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 home's own life.  What none of these keeps is refused where the
                 reference is written, copied, or handed to a callee that links it: an element
                 of a parameter's collection or a copy into one, two parameters naming one
-                record, a record holding a stored reference, a callee answering a local.  A
+                record, a record holding a stored reference, a callee answering a local.  What a
+                function ANSWERS is judged as a write into the place it is answered to, by
+                whatever road the reference came into the answer: a call, a local, an arm of a
+                choice, a tuple's member, an optional.  A record that lies in the answer itself
+                goes with it.  A call through a function value answers what its function does;
+                where any function may be meant, it is taken to keep a reference to every
+                argument one could name.  A
                 record reached through a parameter has its home in the caller.  A local
                 collection a stored reference names into is emptied in place when reassigned.
                 A named local whose own record a stored reference names is reassigned in place,
@@ -505,7 +511,9 @@ through calls: what it cannot see, no `deps` can.
   user's `reference<T>` field — a struct enum's variant field too, whose place is typed as the
   enum (`Stores::reference_field_name`) — the holder's life with the record's home (`Walk::holder_life`,
   `Walk::home_life`), through copies of the holder — a record's, a whole collection's, a call
-  answering its argument (`Walk::answered_args`) — and calls (a per-callee summary, `ParamPair`;
+  answering its argument (`Walk::answered_args`) — and calls (a per-callee summary, `ParamPair`,
+  which holds what each `return` and the tail put in the return buffer, `Walk::answer`; a call
+  through a function value reads its one function's, or `Walk::handed`;
   `carried` for a callee's copy of one argument into another; a return buffer holds only until its
   next call refills it).  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
   `Walk::reassigned_after` (the walk's assignment order) declines `place_own` for a holder minted

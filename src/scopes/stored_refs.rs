@@ -964,10 +964,18 @@ impl Walk<'_> {
 
     /// [`Self::bring`] for one value `rhs` may be.
     fn bring_arm(&mut self, v: u16, rhs: &Value, line: u32) {
-        // `h = t` between two records copies `t` into `h`, references and all.
+        // `h = t` between two records, or two enum values, copies `t` into `h`, references and all.
+        let record = |v: u16| {
+            matches!(
+                self.function.tp(v).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+        };
+        // @FR-O-Proxy asks copy — whether `h` is a copy of its own: one with deps views its source.
         if let Value::Var(w) = rhs.unspan()
-            && matches!(self.function.tp(v), Type::Reference(_, d) if d.is_empty())
-            && matches!(self.function.tp(*w), Type::Reference(_, _))
+            && record(v)
+            && record(*w)
+            && self.function.tp(v).depend().is_empty()
         {
             self.copy(rhs, &Value::Var(v), line);
         }
@@ -1095,19 +1103,7 @@ impl Walk<'_> {
                 }
             }
             Value::Set(v, rhs) => {
-                if let Value::Call(d, args) = rhs.unspan()
-                    && self.data.def(*d).name() == "OpRefAlias"
-                    && self.hidden(*v)
-                    && let [source] = args.as_slice()
-                {
-                    self.staged.insert(*v, source.clone());
-                }
-                if let Value::Call(d, args) = rhs.unspan()
-                    && self.data.def(*d).name() == "OpNewRecord"
-                    && let Some(within) = args.first().and_then(|a| self.root(a))
-                {
-                    self.made_in.insert(*v, within);
-                }
+                self.note_origin(*v, rhs);
                 self.set(*v, rhs, line);
             }
             Value::Return(value) => {
@@ -1162,6 +1158,24 @@ impl Walk<'_> {
                 }
             }
             other => other.for_each_child(&mut |c| self.node(c, line)),
+        }
+    }
+
+    /// Where `v`'s value comes from: the place a hidden alias stands for, or the holder a new
+    /// element is made in.
+    fn note_origin(&mut self, v: u16, rhs: &Value) {
+        if let Value::Call(d, args) = rhs.unspan()
+            && self.data.def(*d).name() == "OpRefAlias"
+            && self.hidden(v)
+            && let [source] = args.as_slice()
+        {
+            self.staged.insert(v, source.clone());
+        }
+        if let Value::Call(d, args) = rhs.unspan()
+            && self.data.def(*d).name() == "OpNewRecord"
+            && let Some(within) = args.first().and_then(|a| self.root(a))
+        {
+            self.made_in.insert(v, within);
         }
     }
 
@@ -2039,7 +2053,10 @@ impl Walk<'_> {
         let direct = matches!(holder.unspan(), Value::Var(_));
         // `h.r = g.r` — the record is the one `g`'s reference names, so `h` takes `g`'s holds.
         if let Some(src) = self.reference_read(value) {
-            let holds = self.holds_of(src);
+            let mut holds = self.holds_of(src);
+            for hold in holds.iter_mut().filter(|h| h.field.is_empty()) {
+                hold.field.clone_from(&field);
+            }
             self.carry(h, lasts, holds, "", direct, None, line);
             return;
         }
@@ -2289,6 +2306,29 @@ impl Walk<'_> {
         self.remember(h, &kept);
     }
 
+    /// Logs what a copy into `dst` writes: the bytes of the record it replaces, or an unknown
+    /// part of its variable.
+    fn log_copy(&mut self, dst: &Value, dst_at: Option<(u16, u16)>) {
+        if let Some((dv, doff)) = dst_at
+            && !self.hidden(dv)
+        {
+            let size = self.record_type(dst).map_or(0, |t| self.database.size(t));
+            if matches!(dst.unspan(), Value::Var(_)) {
+                self.log_write(dv, 0, u16::MAX, vec![Wrote::Other], true);
+            } else if size > 0 {
+                self.log_write(
+                    dv,
+                    doff,
+                    doff.saturating_add(size),
+                    vec![Wrote::Other],
+                    true,
+                );
+            } else {
+                self.log_write(dv, 0, u16::MAX, vec![Wrote::Other], false);
+            }
+        }
+    }
+
     /// A copy of a holder carries its references to wherever the copy lands.
     fn copy(&mut self, src: &Value, dst: &Value, line: u32) {
         // Each arm of a choice may be what is copied.
@@ -2339,24 +2379,7 @@ impl Walk<'_> {
         }
         let whole = matches!(tail, Value::Var(_)) && self.record_type(tail).is_some();
         let dst_at = self.fixed_place(dst);
-        if let Some((dv, doff)) = dst_at
-            && !self.hidden(dv)
-        {
-            let size = self.record_type(dst).map_or(0, |t| self.database.size(t));
-            if matches!(dst.unspan(), Value::Var(_)) {
-                self.log_write(dv, 0, u16::MAX, vec![Wrote::Other], true);
-            } else if size > 0 {
-                self.log_write(
-                    dv,
-                    doff,
-                    doff.saturating_add(size),
-                    vec![Wrote::Other],
-                    true,
-                );
-            } else {
-                self.log_write(dv, 0, u16::MAX, vec![Wrote::Other], false);
-            }
-        }
+        self.log_copy(dst, dst_at);
         for hold in &mut holds {
             // Inside the home's block the evacuation has not run: the copy names the home's
             // record, and lasts only as long as it unless a keep of its own applies.
@@ -2454,8 +2477,11 @@ impl Walk<'_> {
                 .filter_map(|m| self.home(m))
                 .collect();
             let mut holds: Vec<Hold> = Vec::new();
-            if matches!(self.param_type(callee, link.home), Some(Type::Function(..))) {
-                holds = self.closure_holds(ma);
+            if self
+                .param_type(callee, link.home)
+                .is_some_and(|t| matches!(t.base(), Type::Function(..)))
+            {
+                holds = self.closure_holds(ma, &link.field);
             }
             for home in homes {
                 if link.carried {

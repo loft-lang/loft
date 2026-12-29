@@ -1212,8 +1212,8 @@ fn bring_arm(b: ir::Bundle, w: RefWalk, v: integer, rhs: ir::Node) {
   match el_ir::unspan(rhs) {
     NdVar { n: rw } => {
       wt = f.variables[rw]!.type_def[0] ?? ir::TyVoid;
-      v_rec = (vt is TyReference) || match vt { TyEnum { is_ref } => is_ref, _ => false };
-      w_rec = (wt is TyReference) || match wt { TyEnum { is_ref } => is_ref, _ => false };
+      v_rec = match el_types::base(vt) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
+      w_rec = match el_types::base(wt) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
       if v_rec && len(el_types::deps(vt)) == 0 && w_rec {
         walk_copy(b, w, rhs, ir::NdVar { n: v });
       }
@@ -1504,17 +1504,12 @@ fn view_bind(b: ir::Bundle, w: RefWalk, v: integer, rhs: ir::Node) {
   if len(holds) == 0 {
     return;
   }
-  ch: vector<integer> = [];
-  caller = ref_chain(w, f, v, ch) < 0;
-  lp = holder_block_life(w, f, v);
-  if !caller && lp == null {
+  cx = carry_ctx(w, f, v, "", false);
+  if cx == null {
     return;
   }
-  w.cur_site = -1;
-  w.cur_lit = false;
-  w.cur_call_idx = -1;
-  w.cur_call_kt = -1;
-  walk_carry(b, w, CarryCtx { h: v, caller: caller, p: lp ?? [], via: "", direct: false }, holds);
+  no_site(w);
+  walk_carry(b, w, cx!, holds);
 }
 
 fn ref_hidden(f: ir::Function, v: integer) -> boolean {
@@ -1738,7 +1733,7 @@ fn is_inline_record_kt(b: ir::Bundle, kt: integer) -> boolean {
   match b.types[kt]!.parts[0] ?? ir::PtBase {
     PtStruct => true,
     PtEnumValue => true,
-    PtEnum => true,
+    PtEnum => !b.types[kt]!.name.starts_with("__nullable<"),
     _ => false
   }
 }
@@ -2237,7 +2232,13 @@ fn write_answer(b: ir::Bundle, w: RefWalk, cx: CarryCtx, fp: vector<integer>, po
         src = walk_root(b, ga[0]!);
         if src >= 0 {
           no_site(w);
-          walk_carry(b, w, cx!, holds_of(w, f, src));
+          read = holds_of(w, f, src);
+          for rh in read {
+            if rh.field == "" {
+              read[rh#index].field = fname;
+            }
+          }
+          walk_carry(b, w, cx!, read);
         }
         return;
       }
@@ -2445,7 +2446,7 @@ fn walk_call(b: ir::Bundle, w: RefWalk, callee: integer, args: vector<ir::Node>)
     }
     holds: vector<RefHold> = [];
     if link.home < len(b.data.definitions[callee]!.attributes) && el_types::base(b.data.definitions[callee]!.attributes[link.home]!.typedef[0] ?? ir::TyVoid) is TyFunction {
-      holds = closure_holds(b, w, f, args[link.home]!);
+      holds = closure_holds(b, w, f, args[link.home]!, link.field);
     }
     // An argument that is a choice (`(a ?? b).f()`) hands on any record it may answer.
     for home in arg_homes(b, w, f, args[link.home]!) {
@@ -2708,8 +2709,8 @@ fn captured_by(b: ir::Bundle, f: ir::Function, n: ir::Node, out: vector<integer>
 }
 
 // The references of the function value `value`: the records its closure captured, or what the
-// caller's closure did when it is a parameter.
-fn closure_holds(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) -> vector<RefHold> {
+// caller's closure did when it is a parameter.  `field` is the one they are written to.
+fn closure_holds(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node, field: text) -> vector<RefHold> {
   read_fn_values(b, w, f);
   captured: vector<integer> = [];
   captured_by(b, f, value, captured);
@@ -2726,7 +2727,7 @@ fn closure_holds(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) ->
     }
   }
   for c in captured {
-    whole = whole_record(w, f, c, "");
+    whole = whole_record(w, f, c, field);
     if whole != null {
       out += [whole!];
     }
@@ -2779,7 +2780,7 @@ fn fn_value_holds(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) -
         if len(named) == 0 {
           return out;
         }
-        out += closure_holds(b, w, f, ir::NdVar { n: fv });
+        out += closure_holds(b, w, f, ir::NdVar { n: fv }, named[0]!.field);
         for a in args {
           out += handed(b, w, f, a, named);
         }
@@ -2795,7 +2796,7 @@ fn fn_value_holds(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) -
         }
         if link.home >= len(args) {
           // The closure's record is no argument of the call.
-          out += closure_holds(b, w, f, ir::NdVar { n: fv });
+          out += closure_holds(b, w, f, ir::NdVar { n: fv }, link.field);
           continue;
         }
         for home in arg_homes(b, w, f, args[link.home]!) {
