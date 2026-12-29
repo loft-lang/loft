@@ -5,20 +5,15 @@ port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/el_ir.loft
 port	lib/loft_ir/src/ir.loft
 port	lib/loft_ir/src/lower.loft
-port	lib/loft_ir/src/narrow.loft
 port	lib/loft_ir/src/own.loft
-port	lib/loft_opt/src/opt_lease.loft
 port	selfhost/src/el.loft
-port	selfhost/src/el_def_package.loft
-port	selfhost/src/el_default.loft
-port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_convert.loft
 port	selfhost/src/el_def_fields.loft
+port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_def_types.loft
-port	selfhost/src/el_def_place_return.loft
+port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_base.loft
-port	selfhost/src/el_ex_substitute.loft
-port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_generic.loft
 port	selfhost/src/el_ex_if.loft
@@ -26,18 +21,16 @@ port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_ex_iter_attr.loft
 port	selfhost/src/el_ex_member.loft
 port	selfhost/src/el_ex_null.loft
-port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_object.loft
-port	selfhost/src/el_ex_operator.loft
-port	selfhost/src/el_ex_store.loft
+port	selfhost/src/el_ex_record_answers.loft
+port	selfhost/src/el_ex_return.loft
+port	selfhost/src/el_ex_substitute.loft
 port	selfhost/src/el_ex_walk.loft
 port	selfhost/src/el_schema.loft
 port	selfhost/src/el_types.loft
-port	selfhost/src/ir_fill_loop.loft
 port	selfhost/src/report.loft
 port	selfhost/src/scope_args.loft
 port	selfhost/src/scope_buffer_detach.loft
-port	selfhost/src/scope_buffers.loft
 port	selfhost/src/scope_capture_adoption.loft
 port	selfhost/src/scope_copy_view.loft
 port	selfhost/src/scope_drops.loft
@@ -50,25 +43,9 @@ port	selfhost/src/scope_place_result.loft
 port	selfhost/src/scope_pure_reuse.loft
 port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_scan.loft
-port	selfhost/src/scope_staying_closures.loft
 port	selfhost/src/scope_tuple_members.loft
-port	selfhost/src/el_convert.loft
-port	selfhost/src/el_ex_record_answers.loft
-port	lib/loft_ir/src/type_hooks.loft
-port	lib/loft_ir/src/type_names.loft
-registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
-registered	@FR-F-Bound	the port keeps a #bound loop's round check in el_vars (LoopRound) and builds it in el_loop_rounds::bound_check	selfhost/src/el_vars.loft
-registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
-registered	@PLN88	the port spells a folded integer constant in its vector lowering	selfhost/src/el_ex_vector.loft
-registered	@FR-D-Coll	the port zeroes an omitted collection field's handle where it lowers the field's default	selfhost/src/el_ex_into.loft
-registered	@FR-R-LiftReuse	the port renumbers a merged lift's dep lists in its shared tree pass	selfhost/src/ir_type_deps.loft
-registered	tests/scripts	the port picks a corpus entry point where it decides which functions take a buffer	selfhost/src/el_buffers.loft
-registered	@C71	the port reads a bufferless text return in its contract report	selfhost/src/el_contract.loft
-registered	@FR-I-NullSrc	the port refuses a nullable collection as a loop source in its loop lowering (nullable_collection_refusal)	selfhost/src/el_ex_loop.loft
-registered	@PLN166	the plan's definition index and child links are compile-speed structures of the Rust table; the port's el.loft looks a name up in its keyed names and walks the table for a variant, with the same answers
-registered	tests/layout_alignment.rs	a Rust test of the Rust tuple layout functions; it does not run the port
 registered	@PLN226	Why the Rust passes keep their memos in lock-guarded cells on `Data` rather than in thread-locals; the port keeps a pass's state in the values it passes down and never had a thread-local.
 registered	tests/extraction_hygiene.rs	The guard that the Rust core layer names no type of a higher one, which is why its memo holders erase the pass's type; the port has no such layering.
 registered	@FR-R-InlineLeaf	the port keeps the open-program and observed-entries conditions of the leaf inline at the rewrite itself	selfhost/src/ir_leaf_inline.loft
@@ -83,17 +60,6 @@ registered	@PLN196	The surviving types feed the `loft layout` command (`layout_s
 registered	loft#907	The remap is filled from the cdylibs the Rust host loads (`extensions::resolve_native_impl_symbols`); the port loads no cdylib, and its C writer forwards only loft's own in-binary natives (`cgen_clibs::in_binary`).
 registered	@PLN146	The fonts and embedded files an `--html` page carries; the port builds no page.
 registered	@PLN12	The REPL's rollback of a statement's definitions; the port has no REPL and parses whole programs only.
-registered	@FR-I-RangeNull	the port builds a counted range's null guard, and names its block, where it lowers the `for`	selfhost/src/el_ex_for.loft
-registered	@FR-R-Callee	the port's all-scalar-record test is kept beside the write summaries that read it (`all_scalar_record`)	lib/loft_opt/src/opt_writes.loft
-registered	@FR-R-ForwardWalk	the port's all-scalar-record test is kept beside the write summaries that read it (`all_scalar_record`)	lib/loft_opt/src/opt_writes.loft
 registered	@C103	the port suggests a newcomer's type name where it reports an unknown type	selfhost/src/el_diag.loft
 registered	DESIGN_DECISIONS.md	the port suggests a newcomer's type name where it reports an unknown type	selfhost/src/el_diag.loft
-registered	loft#789	The packages a compilation resolved are asked only by the hint that a published package exports an unknown function, which stands at src/parser/packages.rs.
-registered	tests/issues.rs	The staleness guards of the Rust interpreter's generated `fill.rs` tables; the port numbers its operators from the image and has no generated table.
-registered	@FR-R-OpPriority	the port lays the operators out in slot order where it creates the runner's tables (`slots`)	selfhost/src/create.loft
-registered	loft#2086	The port refuses a method whose name its receiver already carries (`el_definitions::add_fn`: "a method whose name its receiver already carries"), so it has no second report and no parse to continue past it.
-registered	loft#1769	The port keeps the refusal where the Rust names an unimported library that passes the name on (`el_diag`: the rungs this port does not take, `unimported_provider`, keep the refusal).
-registered	loft#1519	Cited by the Rust unit tests of a vector wrapper's naming (`vector_wrapper_is_per_element_def_not_per_spelling`); the port has no unit tests.
-registered	loft#956	Cited by a Rust unit test of a keyed collection's diagnostic spelling; the port has no unit tests.
-registered	loft#1411	the port sizes an element through a `&` in the closure file's `type_elm`, which peels the `&`	selfhost/src/el_ex_closure.loft
 registered	@PLN253	the port owes it: the borrows the body sweep gave a return (`Data::swept_borrows`, step 3f); the orders and the pinned classes are `el_ir::vars_by_use` and `own::pin_return_classes`

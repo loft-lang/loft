@@ -8,7 +8,7 @@ The compiler pipeline is:
 .loft source -> Parser (Value tree IR) -> State.byte_code() -> bytecode Vec<u8> -> fill::OPERATORS[opcode](&mut State) at runtime
 ```
 
-The intermediate representation is the `Value` enum tree defined in `src/data.rs`.
+The intermediate representation is the `Value` enum tree defined in `src/data/value.rs`.
 Bytecode generation is done in `src/state/codegen.rs` via `State`.
 The 233 operator functions are in `src/fill.rs`.
 Variable/scope tracking during parsing is in `src/variables/` via `Function`.
@@ -16,8 +16,8 @@ Variable/scope tracking during parsing is in `src/variables/` via `Function`.
 ---
 
 ## Contents
-- [Value Enum (IR Nodes) — `src/data.rs`](#value-enum-ir-nodes--srcdatars)
-- [Type Enum — `src/data.rs`](#type-enum--srcdatars)
+- [Value Enum (IR Nodes) — `src/data/value.rs`](#value-enum-ir-nodes--srcdatavaluers)
+- [Type Enum — `src/data/types.rs`](#type-enum--srcdatatypesrs)
 - [AST-Level Operators (Call node op_nr)](#ast-level-operators-call-node-op_nr)
 - [Bytecode State — `src/state/`](#bytecode-state--srcstate)
 - [Variable Tracking — `src/variables/`](#variable-tracking--srcvariables)
@@ -29,7 +29,7 @@ Variable/scope tracking during parsing is in `src/variables/` via `Function`.
 
 ---
 
-## Value Enum (IR Nodes) — `src/data.rs`
+## Value Enum (IR Nodes) — `src/data/value.rs`
 
 ```rust
 pub enum Value {
@@ -79,7 +79,7 @@ pub struct Block {
 
 ---
 
-## Type Enum — `src/data.rs`
+## Type Enum — `src/data/types.rs`
 
 ```rust
 pub enum Type {
@@ -149,7 +149,7 @@ integer aliases honour `forced_size` via a divergent rule because
 | 8 bytes | direct `raw = val` | `Parts::Long` (default fallback) |
 
 The selection logic lives in
-`src/data.rs::IntegerSpec::vector_narrow_width()` (returns
+`src/narrow.rs::IntegerSpec::vector_narrow_width()` (returns
 `Option<u8>` — `Some(1)` / `Some(2)` / `Some(4)` / `None` for the
 8-byte fallback).  The helper `Data::narrow_vector_content()`
 applies it at every parser call site that registers a vector
@@ -196,7 +196,7 @@ placeholder whose parent is the interface) mints its rows where a write of it is
 ### Dependency Lists (`Vec<u16>`)
 
 Types carrying `Vec<u16>` track ownership for scope-based freeing.
-See `src/data.rs` (Type enum doc) and `src/scopes.rs` (module doc) for
+See `src/data/types.rs` (Type enum doc) and `src/scopes.rs` (module doc) for
 the full semantics.  `Type::RefVar(Box<Type>)` means "stack reference"
 — a DbRef into another variable's stack slot; `depend()` delegates to
 the inner type.

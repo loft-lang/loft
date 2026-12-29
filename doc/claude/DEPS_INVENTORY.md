@@ -152,7 +152,7 @@ added); `dep_has_var`'s fallback is load-bearing and stays.
 Mechanical surface: ~1,000 `Type::X(..)` construction/match sites — too
 wide to combine with other work.
 
-1. **Newtype, not enum**: `pub struct Deps(Vec<u16>)` in `src/data.rs`.
+1. **Newtype, not enum**: `pub struct Deps(Vec<u16>)` in `src/data/deps.rs`.
    A two-variant enum (frame/def) would force `Type` generics or runtime
    tags through `PartialEq` — the space is positional (where the Type
    lives), so the TYPE SYSTEM hook is the constructor/query surface, not

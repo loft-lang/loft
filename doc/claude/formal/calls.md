@@ -423,7 +423,7 @@ no-variant-matched tail and answered another variant's bytes on `--interpret` an
 "no implementation of `area` for variant `Square`" warning named an implementation written
 five lines above it (loft#1427). One home answers it: `Data::receiver_def_nr`.
 
-*Anchors:* `Data::receiver_def_nr` (`src/data.rs`), its three readers in
+*Anchors:* `Data::receiver_def_nr` (`src/data/functions.rs`), its three readers in
 `src/parser/definitions.rs` (`enum_fn`, `enum_numbers`, `refuse_uncovered_variants`) and
 `one_implementation_per_variant`, which keeps a variant's DENSE overload where both are
 declared — the one a direct call takes; `loft-suite/rules/calls/F-Recv/a-call-reaches-the-method-spelled-for-its-receivers-nullability.loft`,
@@ -469,7 +469,7 @@ stays legal (the library is module-scoped, so the stdlib can grow) and is warned
 stdlib method is this refusal (@C95).  A generic template is keyed the same way, so
 `fn pick<T>(self: vector<T>)` beside `fn pick<T>(v: vector<T>)` is refused too.
 
-*Anchors:* `Data::add_fn` (`src/data.rs`, `shadowed_method` / `shadowed_free` / `answered_by_form`);
+*Anchors:* `Data::add_fn` (`src/data/functions.rs`, `shadowed_method` / `shadowed_free` / `answered_by_form`);
 `loft-suite/attic/scripts/a-method-and-a-function-of-one-name-on-one-type-are-refused.loft`;
 DESIGN_DECISIONS.md @C123.
 
@@ -670,7 +670,7 @@ the one that builds on it.  The consent is one-sided — it sits in the file
 whose internals escape — so one directory can mix shared files with one that keeps its
 internals behind its `pub` functions.  Nothing outside the directory gains anything: a
 library's published surface, and what its consumers see, are unchanged.  The one home of the
-question is `Data::shares_internals` (`src/data.rs`), which every refusal of (F-Visible) and
+question is `Data::shares_internals` (`src/data/imports.rs`), which every refusal of (F-Visible) and
 (F-Surface) asks after its own "same file" test (@C140).
 
 **In words.** `pub` is the boundary a library draws, and the owner's ruling is that the
@@ -680,7 +680,7 @@ boundary that only the glob import respected would make every private helper rea
 the one-edit cure — the owner's qualifier for an imported name, `pub` on the library's side
 for its own item.
 
-*Anchors:* `Data::qualified_refusal` (`src/data.rs`), asked where a `L::` qualifier is
+*Anchors:* `Data::qualified_refusal` (`src/data/imports.rs`), asked where a `L::` qualifier is
 parsed — `parse_var` (`src/parser/objects.rs`) for values, calls, literals and variants, and
 the type parser (`src/parser/definitions.rs`) for `L::Type` — beside `Data::exported`, which
 the glob import reads; `tests/scripts/a-qualified-name-reaches-only-what-a-library-publishes.loft`
@@ -711,7 +711,7 @@ through one you use is a promise, because the library you use always loads it.
 
 *Anchors:* `Parser::check_qualifier_reach` (`src/parser/qualifier_reach.rs`), asked after the
 second pass over what each qualifier site noted (`note_qualifier`: `parse_var`, the type
-parser, the two pattern parsers); `Data::reached_from` (`src/data.rs`), the closure over
+parser, the two pattern parsers); `Data::reached_from` (`src/data/imports.rs`), the closure over
 `Data::uses_of` and the libraries loaded for a no-`use` file's qualifiers; a file placed from its
 header records its `use`s as its parse would (`Parser::place_header_group`).  Guards:
 `loft-suite/rules/calls/F-Reach/`.

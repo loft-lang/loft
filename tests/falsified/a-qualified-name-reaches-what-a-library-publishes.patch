@@ -1,8 +1,7 @@
-diff --git a/src/data.rs b/src/data.rs
-index 2164e6852..037d70673 100644
---- a/src/data.rs
-+++ b/src/data.rs
-@@ -13356,8 +13356,7 @@ impl Data {
+diff --git a/src/data/imports.rs b/src/data/imports.rs
+--- a/src/data/imports.rs
++++ b/src/data/imports.rs
+@@ -633,8 +633,7 @@ impl Data {
              // A pass-1 forward stub (a library parsed after its user, as in a mutual-use
              // pair) is not the item yet and carries no `pub`: judging it would refuse a
              // `pub struct` the second pass finds published.
@@ -12,7 +11,7 @@ index 2164e6852..037d70673 100644
              {
                  return None;
              }
-@@ -13384,9 +13383,7 @@ impl Data {
+@@ -661,9 +660,7 @@ impl Data {
                  });
              }
              // `@FR-F-Package` — a mate of a `#package` file reads its items as `pub`.

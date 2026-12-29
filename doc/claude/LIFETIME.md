@@ -9,7 +9,7 @@ time, on the interpreter and on the C runtime alike, is [STORE_MODEL.md](STORE_M
 
 ## Dep field and scope exit freeing
 
-The `dep` field on `Type` controls ownership and freeing.  See `src/data.rs`
+The `dep` field on `Type` controls ownership and freeing.  See `src/data/types.rs`
 (Type enum doc) and `src/scopes.rs` (module doc) for the core semantics.
 
 ## Scope exit — `get_free_vars`

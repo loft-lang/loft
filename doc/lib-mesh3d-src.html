@@ -23,70 +23,71 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-lazy-map-and-filter.html">Lazy map and filter</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>mesh3d source</h1>
 <article>
-<p><a href="lib-mesh3d.html">← mesh3d</a> · <a href="lib-mesh3d-api.html">API reference</a> · version 0.1.6</p>
-<p class="lib-legend">8 file(s), 1157 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-mesh3d.html">← mesh3d</a> · <a href="lib-mesh3d-api.html">API reference</a> · version 0.1.7</p>
+<p class="lib-legend">8 file(s), 1232 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
 <tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>
 <tr><td><code>Vec2</code> <span class="search-kind">struct</span></td><td><a href="#src-math-loft-L9">9</a></td><td>—</td><td><a href="#src-math-loft-L15">15</a> <a href="#src-math-loft-L16">16</a> <a href="#src-mesh-loft-L13">13</a> <a href="#src-mesh-loft-L19">19</a></td></tr>
 <tr><td><code>vec2</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L15">15</a></td><td>—</td><td><a href="#src-mesh-loft-L73">73</a> <a href="#src-mesh-loft-L74">74</a> <a href="#src-mesh-loft-L75">75</a> <a href="#src-mesh-loft-L76">76</a> <a href="#src-mesh-loft-L79">79</a> <a href="#src-mesh-loft-L80">80</a> … (37 total)</td></tr>
-<tr><td><code>Vec3</code> <span class="search-kind">struct</span></td><td><a href="#src-math-loft-L20">20</a></td><td>—</td><td><a href="#src-math-loft-L29">29</a> <a href="#src-math-loft-L30">30</a> <a href="#src-math-loft-L51">51</a> <a href="#src-math-loft-L52">52</a> <a href="#src-math-loft-L57">57</a> <a href="#src-math-loft-L58">58</a> … (27 total)</td></tr>
-<tr><td><code>vec3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L29">29</a></td><td>—</td><td><a href="#src-mesh-loft-L73">73</a> <a href="#src-mesh-loft-L74">74</a> <a href="#src-mesh-loft-L75">75</a> <a href="#src-mesh-loft-L76">76</a> <a href="#src-mesh-loft-L79">79</a> <a href="#src-mesh-loft-L80">80</a> … (69 total)</td></tr>
+<tr><td><code>Vec3</code> <span class="search-kind">struct</span></td><td><a href="#src-math-loft-L20">20</a></td><td>—</td><td><a href="#src-math-loft-L29">29</a> <a href="#src-math-loft-L30">30</a> <a href="#src-math-loft-L51">51</a> <a href="#src-math-loft-L52">52</a> <a href="#src-math-loft-L57">57</a> <a href="#src-math-loft-L58">58</a> … (28 total)</td></tr>
+<tr><td><code>vec3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L29">29</a></td><td>—</td><td><a href="#src-mesh-loft-L73">73</a> <a href="#src-mesh-loft-L74">74</a> <a href="#src-mesh-loft-L75">75</a> <a href="#src-mesh-loft-L76">76</a> <a href="#src-mesh-loft-L79">79</a> <a href="#src-mesh-loft-L80">80</a> … (73 total)</td></tr>
 <tr><td><code>Vec4</code> <span class="search-kind">struct</span></td><td><a href="#src-math-loft-L34">34</a></td><td>—</td><td><a href="#src-math-loft-L43">43</a> <a href="#src-math-loft-L44">44</a></td></tr>
 <tr><td><code>vec4</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L43">43</a></td><td>—</td><td>none in this package</td></tr>
-<tr><td><code>add3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L51">51</a></td><td>—</td><td><a href="#tests-math-loft-L16">16</a></td></tr>
-<tr><td><code>sub3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L57">57</a></td><td>—</td><td><a href="#src-math-loft-L186">186</a> <a href="#tests-worked-examples-loft-L180">180</a> <a href="#tests-worked-examples-loft-L261">261</a></td></tr>
+<tr><td><code>add3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L51">51</a></td><td>—</td><td><a href="#tests-math-loft-L18">18</a></td></tr>
+<tr><td><code>sub3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L57">57</a></td><td>—</td><td><a href="#src-math-loft-L186">186</a> <a href="#tests-worked-examples-loft-L183">183</a> <a href="#tests-worked-examples-loft-L266">266</a></td></tr>
 <tr><td><code>scale3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L63">63</a></td><td>—</td><td>none in this package</td></tr>
-<tr><td><code>dot3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L70">70</a></td><td>—</td><td><a href="#src-math-loft-L193">193</a> <a href="#tests-math-loft-L25">25</a> <a href="#tests-math-loft-L27">27</a></td></tr>
-<tr><td><code>cross</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L76">76</a></td><td>—</td><td><a href="#src-math-loft-L187">187</a> <a href="#src-math-loft-L188">188</a> <a href="#tests-math-loft-L33">33</a> <a href="#tests-math-loft-L34">34</a> <a href="#tests-math-loft-L35">35</a> <a href="#tests-math-loft-L36">36</a> … (7 total)</td></tr>
-<tr><td><code>length3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L86">86</a></td><td>—</td><td><a href="#src-math-loft-L97">97</a> <a href="#tests-worked-examples-loft-L234">234</a> <a href="#tests-worked-examples-loft-L261">261</a></td></tr>
-<tr><td><code>normalize3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L96">96</a></td><td><a href="#tests-worked-examples-loft-L224">MSH-005</a></td><td><a href="#src-math-loft-L186">186</a> <a href="#src-math-loft-L187">187</a> <a href="#src-mesh-loft-L149">149</a> <a href="#tests-math-loft-L41">41</a> <a href="#tests-worked-examples-loft-L233">233</a></td></tr>
-<tr><td><code>Mat4</code> <span class="search-kind">struct</span></td><td><a href="#src-math-loft-L107">107</a></td><td>—</td><td><a href="#src-math-loft-L112">112</a> <a href="#src-math-loft-L113">113</a> <a href="#src-math-loft-L122">122</a> <a href="#src-math-loft-L123">123</a> <a href="#src-math-loft-L133">133</a> <a href="#src-math-loft-L134">134</a> … (23 total)</td></tr>
-<tr><td><code>mat4_identity</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L112">112</a></td><td>—</td><td><a href="#src-scene-loft-L71">71</a> <a href="#tests-math-loft-L48">48</a></td></tr>
-<tr><td><code>mat4_translate</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L122">122</a></td><td>—</td><td><a href="#tests-math-loft-L57">57</a> <a href="#tests-math-loft-L75">75</a> <a href="#tests-worked-examples-loft-L192">192</a></td></tr>
-<tr><td><code>mat4_scale</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L133">133</a></td><td>—</td><td><a href="#tests-math-loft-L66">66</a> <a href="#tests-math-loft-L76">76</a></td></tr>
-<tr><td><code>mat4_mul</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L144">144</a></td><td><a href="#tests-worked-examples-loft-L183">MSH-004</a></td><td><a href="#tests-math-loft-L77">77</a> <a href="#tests-worked-examples-loft-L198">198</a> <a href="#tests-worked-examples-loft-L204">204</a></td></tr>
-<tr><td><code>mat4_transform</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L163">163</a></td><td><a href="#tests-worked-examples-loft-L183">MSH-004</a></td><td><a href="#tests-math-loft-L59">59</a> <a href="#tests-math-loft-L68">68</a> <a href="#tests-math-loft-L79">79</a> <a href="#tests-worked-examples-loft-L198">198</a> <a href="#tests-worked-examples-loft-L204">204</a> <a href="#tests-worked-examples-loft-L214">214</a> … (8 total)</td></tr>
+<tr><td><code>dot3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L70">70</a></td><td>—</td><td><a href="#src-math-loft-L193">193</a> <a href="#tests-math-loft-L28">28</a> <a href="#tests-math-loft-L30">30</a></td></tr>
+<tr><td><code>cross</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L76">76</a></td><td>—</td><td><a href="#src-math-loft-L187">187</a> <a href="#src-math-loft-L188">188</a> <a href="#tests-math-loft-L37">37</a> <a href="#tests-math-loft-L38">38</a> <a href="#tests-math-loft-L39">39</a> <a href="#tests-math-loft-L40">40</a> … (7 total)</td></tr>
+<tr><td><code>length3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L86">86</a></td><td>—</td><td><a href="#src-math-loft-L97">97</a> <a href="#tests-worked-examples-loft-L239">239</a> <a href="#tests-worked-examples-loft-L266">266</a></td></tr>
+<tr><td><code>normalize3</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L96">96</a></td><td><a href="#tests-worked-examples-loft-L228">MSH-005</a></td><td><a href="#src-math-loft-L186">186</a> <a href="#src-math-loft-L187">187</a> <a href="#src-mesh-loft-L149">149</a> <a href="#tests-math-loft-L46">46</a> <a href="#tests-worked-examples-loft-L238">238</a></td></tr>
+<tr><td><code>Mat4</code> <span class="search-kind">struct</span></td><td><a href="#src-math-loft-L107">107</a></td><td>—</td><td><a href="#src-math-loft-L112">112</a> <a href="#src-math-loft-L113">113</a> <a href="#src-math-loft-L122">122</a> <a href="#src-math-loft-L123">123</a> <a href="#src-math-loft-L133">133</a> <a href="#src-math-loft-L134">134</a> … (25 total)</td></tr>
+<tr><td><code>mat4_identity</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L112">112</a></td><td>—</td><td><a href="#src-scene-loft-L71">71</a> <a href="#tests-math-loft-L54">54</a></td></tr>
+<tr><td><code>mat4_translate</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L122">122</a></td><td>—</td><td><a href="#tests-math-loft-L64">64</a> <a href="#tests-math-loft-L84">84</a> <a href="#tests-worked-examples-loft-L196">196</a></td></tr>
+<tr><td><code>mat4_scale</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L133">133</a></td><td>—</td><td><a href="#tests-math-loft-L74">74</a> <a href="#tests-math-loft-L85">85</a></td></tr>
+<tr><td><code>mat4_mul</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L144">144</a></td><td><a href="#tests-worked-examples-loft-L186">MSH-004</a></td><td><a href="#tests-math-loft-L86">86</a> <a href="#tests-worked-examples-loft-L202">202</a> <a href="#tests-worked-examples-loft-L208">208</a></td></tr>
+<tr><td><code>mat4_transform</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L163">163</a></td><td><a href="#tests-worked-examples-loft-L186">MSH-004</a></td><td><a href="#tests-math-loft-L66">66</a> <a href="#tests-math-loft-L76">76</a> <a href="#tests-math-loft-L88">88</a> <a href="#tests-math-loft-L107">107</a> <a href="#tests-math-loft-L108">108</a> <a href="#tests-math-loft-L109">109</a> … (17 total)</td></tr>
 <tr><td><code>mat4_perspective</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L173">173</a></td><td>—</td><td>none in this package</td></tr>
-<tr><td><code>mat4_look_at</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L185">185</a></td><td><a href="#tests-worked-examples-loft-L224">MSH-005</a></td><td><a href="#tests-worked-examples-loft-L242">242</a> <a href="#tests-worked-examples-loft-L249">249</a></td></tr>
-<tr><td><code>mat4_rotate_y</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L198">198</a></td><td>—</td><td><a href="#tests-worked-examples-loft-L193">193</a></td></tr>
-<tr><td><code>mat4_rotate_x</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L210">210</a></td><td>—</td><td>none in this package</td></tr>
-<tr><td><code>mat4_ortho</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L223">223</a></td><td>—</td><td>none in this package</td></tr>
-<tr><td><code>mat4_trs</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L234">234</a></td><td><a href="#tests-worked-examples-loft-L183">MSH-004</a></td><td><a href="#tests-worked-examples-loft-L213">213</a></td></tr>
+<tr><td><code>mat4_look_at</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L185">185</a></td><td><a href="#tests-worked-examples-loft-L228">MSH-005</a></td><td><a href="#tests-worked-examples-loft-L247">247</a> <a href="#tests-worked-examples-loft-L254">254</a></td></tr>
+<tr><td><code>mat4_rotate_y</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L199">199</a></td><td>—</td><td><a href="#tests-math-loft-L105">105</a> <a href="#tests-worked-examples-loft-L197">197</a></td></tr>
+<tr><td><code>mat4_rotate_x</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L211">211</a></td><td>—</td><td><a href="#tests-math-loft-L104">104</a></td></tr>
+<tr><td><code>mat4_rotate_z</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L224">224</a></td><td>—</td><td><a href="#tests-math-loft-L106">106</a> <a href="#tests-math-loft-L118">118</a> <a href="#tests-math-loft-L121">121</a> <a href="#tests-math-loft-L123">123</a></td></tr>
+<tr><td><code>mat4_ortho</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L237">237</a></td><td>—</td><td>none in this package</td></tr>
+<tr><td><code>mat4_trs</code> <span class="search-kind">fn</span></td><td><a href="#src-math-loft-L248">248</a></td><td><a href="#tests-worked-examples-loft-L186">MSH-004</a></td><td><a href="#tests-worked-examples-loft-L217">217</a></td></tr>
 <tr><td><code>Vertex</code> <span class="search-kind">struct</span></td><td><a href="#src-mesh-loft-L10">10</a></td><td>—</td><td><a href="#src-mesh-loft-L19">19</a> <a href="#src-mesh-loft-L20">20</a> <a href="#src-mesh-loft-L33">33</a> <a href="#src-mesh-loft-L46">46</a></td></tr>
 <tr><td><code>vertex</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L19">19</a></td><td>—</td><td><a href="#src-mesh-loft-L73">73</a> <a href="#src-mesh-loft-L74">74</a> <a href="#src-mesh-loft-L75">75</a> <a href="#src-mesh-loft-L76">76</a> <a href="#src-mesh-loft-L79">79</a> <a href="#src-mesh-loft-L80">80</a> … (44 total)</td></tr>
 <tr><td><code>Triangle</code> <span class="search-kind">struct</span></td><td><a href="#src-mesh-loft-L24">24</a></td><td>—</td><td><a href="#src-mesh-loft-L34">34</a> <a href="#src-mesh-loft-L55">55</a></td></tr>
 <tr><td><code>Mesh</code> <span class="search-kind">struct</span></td><td><a href="#src-mesh-loft-L31">31</a></td><td>—</td><td><a href="#src-mesh-loft-L40">40</a> <a href="#src-mesh-loft-L41">41</a> <a href="#src-mesh-loft-L46">46</a> <a href="#src-mesh-loft-L54">54</a> <a href="#src-mesh-loft-L61">61</a> <a href="#src-mesh-loft-L70">70</a> … (14 total)</td></tr>
 <tr><td><code>mesh</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L40">40</a></td><td>—</td><td><a href="#src-mesh-loft-L71">71</a> <a href="#src-mesh-loft-L115">115</a> <a href="#src-mesh-loft-L132">132</a> <a href="#src-mesh3d-loft-L48">48</a> <a href="#src-scene-loft-L6">6</a> <a href="#src-scene-loft-L153">153</a> … (47 total)</td></tr>
 <tr><td><code>add_vertex</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L46">46</a></td><td><a href="#tests-worked-examples-loft-L29">MSH-001</a></td><td><a href="#src-mesh-loft-L73">73</a> <a href="#src-mesh-loft-L74">74</a> <a href="#src-mesh-loft-L75">75</a> <a href="#src-mesh-loft-L76">76</a> <a href="#src-mesh-loft-L79">79</a> <a href="#src-mesh-loft-L80">80</a> … (41 total)</td></tr>
-<tr><td><code>add_triangle</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L54">54</a></td><td><a href="#tests-worked-examples-loft-L29">MSH-001</a></td><td><a href="#src-mesh-loft-L62">62</a> <a href="#src-mesh-loft-L63">63</a> <a href="#tests-mesh-loft-L28">28</a> <a href="#tests-worked-examples-loft-L49">49</a> <a href="#tests-worked-examples-loft-L54">54</a></td></tr>
-<tr><td><code>add_quad</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L61">61</a></td><td><a href="#tests-worked-examples-loft-L133">MSH-003</a></td><td><a href="#src-mesh-loft-L77">77</a> <a href="#src-mesh-loft-L83">83</a> <a href="#src-mesh-loft-L89">89</a> <a href="#src-mesh-loft-L95">95</a> <a href="#src-mesh-loft-L101">101</a> <a href="#src-mesh-loft-L107">107</a> … (9 total)</td></tr>
-<tr><td><code>cube</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L70">70</a></td><td>—</td><td><a href="#src-mesh-loft-L71">71</a> <a href="#tests-mesh-loft-L36">36</a> <a href="#tests-mesh-loft-L37">37</a> <a href="#tests-mesh-loft-L38">38</a> <a href="#tests-mesh-loft-L39">39</a> <a href="#tests-scene-loft-L25">25</a> … (7 total)</td></tr>
-<tr><td><code>plane</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L114">114</a></td><td><a href="#tests-worked-examples-loft-L133">MSH-003</a></td><td><a href="#tests-mesh-loft-L43">43</a> <a href="#tests-mesh-loft-L44">44</a> <a href="#tests-mesh-loft-L45">45</a> <a href="#tests-mesh-loft-L46">46</a> <a href="#tests-worked-examples-loft-L67">67</a> <a href="#tests-worked-examples-loft-L120">120</a> … (8 total)</td></tr>
-<tr><td><code>sphere</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L131">131</a></td><td>—</td><td><a href="#tests-mesh-loft-L53">53</a> <a href="#tests-mesh-loft-L54">54</a> <a href="#tests-mesh-loft-L56">56</a> <a href="#tests-mesh-loft-L58">58</a></td></tr>
-<tr><td><code>mesh_to_floats_uv</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L173">173</a></td><td><a href="#tests-worked-examples-loft-L83">MSH-002</a></td><td><a href="#tests-worked-examples-loft-L100">100</a> <a href="#tests-worked-examples-loft-L121">121</a></td></tr>
-<tr><td><code>mesh_to_floats</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L190">190</a></td><td><a href="#tests-worked-examples-loft-L83">MSH-002</a></td><td><a href="#tests-worked-examples-loft-L50">50</a> <a href="#tests-worked-examples-loft-L55">55</a> <a href="#tests-worked-examples-loft-L99">99</a> <a href="#tests-worked-examples-loft-L105">105</a> <a href="#tests-worked-examples-loft-L116">116</a></td></tr>
+<tr><td><code>add_triangle</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L54">54</a></td><td><a href="#tests-worked-examples-loft-L29">MSH-001</a></td><td><a href="#src-mesh-loft-L62">62</a> <a href="#src-mesh-loft-L63">63</a> <a href="#tests-mesh-loft-L31">31</a> <a href="#tests-worked-examples-loft-L50">50</a> <a href="#tests-worked-examples-loft-L55">55</a></td></tr>
+<tr><td><code>add_quad</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L61">61</a></td><td><a href="#tests-worked-examples-loft-L135">MSH-003</a></td><td><a href="#src-mesh-loft-L77">77</a> <a href="#src-mesh-loft-L83">83</a> <a href="#src-mesh-loft-L89">89</a> <a href="#src-mesh-loft-L95">95</a> <a href="#src-mesh-loft-L101">101</a> <a href="#src-mesh-loft-L107">107</a> … (9 total)</td></tr>
+<tr><td><code>cube</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L70">70</a></td><td>—</td><td><a href="#src-mesh-loft-L71">71</a> <a href="#tests-mesh-loft-L40">40</a> <a href="#tests-mesh-loft-L41">41</a> <a href="#tests-mesh-loft-L42">42</a> <a href="#tests-mesh-loft-L43">43</a> <a href="#tests-scene-loft-L28">28</a> … (7 total)</td></tr>
+<tr><td><code>plane</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L114">114</a></td><td><a href="#tests-worked-examples-loft-L135">MSH-003</a></td><td><a href="#tests-mesh-loft-L48">48</a> <a href="#tests-mesh-loft-L49">49</a> <a href="#tests-mesh-loft-L50">50</a> <a href="#tests-mesh-loft-L51">51</a> <a href="#tests-worked-examples-loft-L68">68</a> <a href="#tests-worked-examples-loft-L122">122</a> … (8 total)</td></tr>
+<tr><td><code>sphere</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L131">131</a></td><td>—</td><td><a href="#tests-mesh-loft-L59">59</a> <a href="#tests-mesh-loft-L60">60</a> <a href="#tests-mesh-loft-L62">62</a> <a href="#tests-mesh-loft-L64">64</a></td></tr>
+<tr><td><code>mesh_to_floats_uv</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L173">173</a></td><td><a href="#tests-worked-examples-loft-L84">MSH-002</a></td><td><a href="#tests-worked-examples-loft-L102">102</a> <a href="#tests-worked-examples-loft-L123">123</a></td></tr>
+<tr><td><code>mesh_to_floats</code> <span class="search-kind">fn</span></td><td><a href="#src-mesh-loft-L190">190</a></td><td><a href="#tests-worked-examples-loft-L84">MSH-002</a></td><td><a href="#tests-worked-examples-loft-L51">51</a> <a href="#tests-worked-examples-loft-L56">56</a> <a href="#tests-worked-examples-loft-L101">101</a> <a href="#tests-worked-examples-loft-L107">107</a> <a href="#tests-worked-examples-loft-L118">118</a></td></tr>
 <tr><td><code>Material</code> <span class="search-kind">struct</span></td><td><a href="#src-scene-loft-L11">11</a></td><td>—</td><td><a href="#src-scene-loft-L24">24</a> <a href="#src-scene-loft-L25">25</a> <a href="#src-scene-loft-L33">33</a> <a href="#src-scene-loft-L34">34</a> <a href="#src-scene-loft-L41">41</a> <a href="#src-scene-loft-L42">42</a> … (9 total)</td></tr>
-<tr><td><code>material</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L24">24</a></td><td>—</td><td><a href="#tests-scene-loft-L33">33</a> <a href="#tests-scene-loft-L36">36</a> <a href="#tests-scene-loft-L44">44</a></td></tr>
+<tr><td><code>material</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L24">24</a></td><td>—</td><td><a href="#tests-scene-loft-L37">37</a> <a href="#tests-scene-loft-L40">40</a> <a href="#tests-scene-loft-L49">49</a></td></tr>
 <tr><td><code>material_color</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L33">33</a></td><td>—</td><td>none in this package</td></tr>
 <tr><td><code>material_metal</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L41">41</a></td><td>—</td><td>none in this package</td></tr>
-<tr><td><code>set_color</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L50">50</a></td><td>—</td><td><a href="#tests-scene-loft-L34">34</a></td></tr>
+<tr><td><code>set_color</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L50">50</a></td><td>—</td><td><a href="#tests-scene-loft-L38">38</a></td></tr>
 <tr><td><code>Node</code> <span class="search-kind">struct</span></td><td><a href="#src-scene-loft-L59">59</a></td><td>—</td><td><a href="#src-scene-loft-L70">70</a> <a href="#src-scene-loft-L71">71</a> <a href="#src-scene-loft-L75">75</a> <a href="#src-scene-loft-L76">76</a> <a href="#src-scene-loft-L155">155</a> <a href="#src-scene-loft-L181">181</a></td></tr>
-<tr><td><code>node</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L70">70</a></td><td>—</td><td><a href="#tests-scene-loft-L45">45</a> <a href="#tests-scene-loft-L47">47</a> <a href="#tests-scene-loft-L48">48</a></td></tr>
+<tr><td><code>node</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L70">70</a></td><td>—</td><td><a href="#tests-scene-loft-L50">50</a> <a href="#tests-scene-loft-L52">52</a> <a href="#tests-scene-loft-L53">53</a></td></tr>
 <tr><td><code>node_at</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L75">75</a></td><td>—</td><td>none in this package</td></tr>
 <tr><td><code>Camera</code> <span class="search-kind">struct</span></td><td><a href="#src-scene-loft-L83">83</a></td><td>—</td><td><a href="#src-scene-loft-L100">100</a> <a href="#src-scene-loft-L101">101</a> <a href="#src-scene-loft-L156">156</a> <a href="#src-scene-loft-L186">186</a></td></tr>
-<tr><td><code>camera</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L100">100</a></td><td>—</td><td><a href="#tests-scene-loft-L11">11</a> <a href="#tests-scene-loft-L12">12</a> <a href="#tests-scene-loft-L52">52</a> <a href="#tests-scene-loft-L56">56</a> <a href="#tests-worked-examples-loft-L255">255</a></td></tr>
+<tr><td><code>camera</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L100">100</a></td><td>—</td><td><a href="#tests-scene-loft-L12">12</a> <a href="#tests-scene-loft-L13">13</a> <a href="#tests-scene-loft-L58">58</a> <a href="#tests-scene-loft-L62">62</a> <a href="#tests-worked-examples-loft-L260">260</a></td></tr>
 <tr><td><code>LightType</code> <span class="search-kind">enum</span></td><td><a href="#src-scene-loft-L113">113</a></td><td>—</td><td><a href="#src-scene-loft-L119">119</a></td></tr>
 <tr><td><code>Light</code> <span class="search-kind">struct</span></td><td><a href="#src-scene-loft-L117">117</a></td><td>—</td><td><a href="#src-scene-loft-L130">130</a> <a href="#src-scene-loft-L131">131</a> <a href="#src-scene-loft-L140">140</a> <a href="#src-scene-loft-L141">141</a> <a href="#src-scene-loft-L157">157</a> <a href="#src-scene-loft-L191">191</a></td></tr>
 <tr><td><code>directional_light</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L130">130</a></td><td>—</td><td>none in this package</td></tr>
 <tr><td><code>point_light</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L140">140</a></td><td>—</td><td>none in this package</td></tr>
 <tr><td><code>Scene</code> <span class="search-kind">struct</span></td><td><a href="#src-scene-loft-L151">151</a></td><td>—</td><td><a href="#src-scene-loft-L162">162</a> <a href="#src-scene-loft-L163">163</a> <a href="#src-scene-loft-L167">167</a> <a href="#src-scene-loft-L174">174</a> <a href="#src-scene-loft-L181">181</a> <a href="#src-scene-loft-L186">186</a> … (7 total)</td></tr>
-<tr><td><code>scene</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L162">162</a></td><td>—</td><td><a href="#src-mesh3d-loft-L49">49</a> <a href="#tests-scene-loft-L5">5</a> <a href="#tests-scene-loft-L10">10</a> <a href="#tests-scene-loft-L16">16</a> <a href="#tests-scene-loft-L17">17</a> <a href="#tests-scene-loft-L24">24</a> … (13 total)</td></tr>
-<tr><td><code>add_mesh</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L167">167</a></td><td>—</td><td><a href="#tests-scene-loft-L26">26</a> <a href="#tests-scene-loft-L43">43</a></td></tr>
-<tr><td><code>add_material</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L174">174</a></td><td>—</td><td><a href="#tests-scene-loft-L35">35</a> <a href="#tests-scene-loft-L44">44</a></td></tr>
-<tr><td><code>add_node</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L181">181</a></td><td>—</td><td><a href="#tests-scene-loft-L46">46</a></td></tr>
-<tr><td><code>add_camera</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L186">186</a></td><td>—</td><td><a href="#tests-scene-loft-L11">11</a></td></tr>
+<tr><td><code>scene</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L162">162</a></td><td>—</td><td><a href="#src-mesh3d-loft-L49">49</a> <a href="#tests-scene-loft-L5">5</a> <a href="#tests-scene-loft-L11">11</a> <a href="#tests-scene-loft-L18">18</a> <a href="#tests-scene-loft-L19">19</a> <a href="#tests-scene-loft-L27">27</a> … (13 total)</td></tr>
+<tr><td><code>add_mesh</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L167">167</a></td><td>—</td><td><a href="#tests-scene-loft-L29">29</a> <a href="#tests-scene-loft-L48">48</a></td></tr>
+<tr><td><code>add_material</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L174">174</a></td><td>—</td><td><a href="#tests-scene-loft-L39">39</a> <a href="#tests-scene-loft-L49">49</a></td></tr>
+<tr><td><code>add_node</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L181">181</a></td><td>—</td><td><a href="#tests-scene-loft-L51">51</a></td></tr>
+<tr><td><code>add_camera</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L186">186</a></td><td>—</td><td><a href="#tests-scene-loft-L12">12</a></td></tr>
 <tr><td><code>add_light</code> <span class="search-kind">fn</span></td><td><a href="#src-scene-loft-L191">191</a></td><td>—</td><td>none in this package</td></tr>
 </table>
 <h2 id="src-math-loft">src/math.loft</h2>
@@ -286,53 +287,67 @@
 <span id="src-math-loft-L194">  ] }</span>
 <span id="src-math-loft-L195">}</span>
 <span id="src-math-loft-L196"></span>
-<span id="src-math-loft-L197"><span class="cm">// Rotation around the Y axis by angle radians.</span></span>
-<span id="src-math-loft-L198"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_rotate_y</span>(angle: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
-<span id="src-math-loft-L199">  c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(angle);</span>
-<span id="src-math-loft-L200">  s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(angle);</span>
-<span id="src-math-loft-L201">  <span class="en">Mat4</span> { m: [</span>
-<span id="src-math-loft-L202">    c,  <span class="nm">0.0</span>, s, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L203">    <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L204">    -s, <span class="nm">0.0</span>, c, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L205">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span></span>
-<span id="src-math-loft-L206">  ] }</span>
-<span id="src-math-loft-L207">}</span>
-<span id="src-math-loft-L208"></span>
-<span id="src-math-loft-L209"><span class="cm">// Rotation around the X axis by angle radians.</span></span>
-<span id="src-math-loft-L210"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_rotate_x</span>(angle: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
-<span id="src-math-loft-L211">  c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(angle);</span>
-<span id="src-math-loft-L212">  s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(angle);</span>
-<span id="src-math-loft-L213">  <span class="en">Mat4</span> { m: [</span>
-<span id="src-math-loft-L214">    <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L215">    <span class="nm">0.0</span>, c,  -s,   <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L216">    <span class="nm">0.0</span>, s,   c,   <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L217">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span></span>
-<span id="src-math-loft-L218">  ] }</span>
-<span id="src-math-loft-L219">}</span>
-<span id="src-math-loft-L220"></span>
-<span id="src-math-loft-L221"><span class="cm">// Orthographic projection matrix.</span></span>
-<span id="src-math-loft-L222"><span class="cm">// Maps the box [left,right] x [bottom,top] x [near,far] to the [-1,1] cube.</span></span>
-<span id="src-math-loft-L223"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_ortho</span>(left: <span class="ty"><a href="stdlib-types.html">float</a></span>, right: <span class="ty"><a href="stdlib-types.html">float</a></span>, bottom: <span class="ty"><a href="stdlib-types.html">float</a></span>, top: <span class="ty"><a href="stdlib-types.html">float</a></span>, near: <span class="ty"><a href="stdlib-types.html">float</a></span>, far: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
-<span id="src-math-loft-L224">  <span class="en">Mat4</span> { m: [</span>
-<span id="src-math-loft-L225">    <span class="nm">2.0</span> / (right - left) ?? <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L226">    <span class="nm">0.0</span>, <span class="nm">2.0</span> / (top - bottom) ?? <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L227">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, -<span class="nm">2.0</span> / (far - near) ?? <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L228">    -(right + left) / (right - left) ?? <span class="nm">0.0</span>, -(top + bottom) / (top - bottom) ?? <span class="nm">0.0</span>, -(far + near) / (far - near) ?? <span class="nm">0.0</span>, <span class="nm">1.0</span></span>
-<span id="src-math-loft-L229">  ] }</span>
-<span id="src-math-loft-L230">}</span>
-<span id="src-math-loft-L231"></span>
-<span id="src-math-loft-L232"><span class="cm">// Combined translate + rotate_y + scale in one call.</span></span>
-<span id="src-math-loft-L233"><span class="cm">// Example: @MSH-004</span></span>
-<span id="src-math-loft-L234"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_trs</span>(tx: <span class="ty"><a href="stdlib-types.html">float</a></span>, ty: <span class="ty"><a href="stdlib-types.html">float</a></span>, tz: <span class="ty"><a href="stdlib-types.html">float</a></span>, ry: <span class="ty"><a href="stdlib-types.html">float</a></span>, sx: <span class="ty"><a href="stdlib-types.html">float</a></span>, sy: <span class="ty"><a href="stdlib-types.html">float</a></span>, sz: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
-<span id="src-math-loft-L235">  c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(ry);</span>
-<span id="src-math-loft-L236">  s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(ry);</span>
-<span id="src-math-loft-L237">  <span class="en">Mat4</span> { m: [</span>
-<span id="src-math-loft-L238">    c * sx,  <span class="nm">0.0</span>, s * sx, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L239">    <span class="nm">0.0</span>,     sy,  <span class="nm">0.0</span>,    <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L240">    -s * sz, <span class="nm">0.0</span>, c * sz, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L241">    tx,      ty,  tz,     <span class="nm">1.0</span></span>
-<span id="src-math-loft-L242">  ] }</span>
-<span id="src-math-loft-L243">}</span>
+<span id="src-math-loft-L197"><span class="cm">// Rotation around the Y axis by angle radians: a quarter turn takes +x to +z.  The three</span></span>
+<span id="src-math-loft-L198"><span class="cm">// rotations turn the same way, clockwise seen from the far end of their axis.</span></span>
+<span id="src-math-loft-L199"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_rotate_y</span>(angle: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
+<span id="src-math-loft-L200">  c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(angle);</span>
+<span id="src-math-loft-L201">  s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(angle);</span>
+<span id="src-math-loft-L202">  <span class="en">Mat4</span> { m: [</span>
+<span id="src-math-loft-L203">    c,  <span class="nm">0.0</span>, s, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L204">    <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L205">    -s, <span class="nm">0.0</span>, c, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L206">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span></span>
+<span id="src-math-loft-L207">  ] }</span>
+<span id="src-math-loft-L208">}</span>
+<span id="src-math-loft-L209"></span>
+<span id="src-math-loft-L210"><span class="cm">// Rotation around the X axis by angle radians: a quarter turn takes +z to +y.</span></span>
+<span id="src-math-loft-L211"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_rotate_x</span>(angle: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
+<span id="src-math-loft-L212">  c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(angle);</span>
+<span id="src-math-loft-L213">  s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(angle);</span>
+<span id="src-math-loft-L214">  <span class="en">Mat4</span> { m: [</span>
+<span id="src-math-loft-L215">    <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L216">    <span class="nm">0.0</span>, c,  -s,   <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L217">    <span class="nm">0.0</span>, s,   c,   <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L218">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span></span>
+<span id="src-math-loft-L219">  ] }</span>
+<span id="src-math-loft-L220">}</span>
+<span id="src-math-loft-L221"></span>
+<span id="src-math-loft-L222"><span class="cm">// Rotation around the Z axis by angle radians: a quarter turn takes +y to +x.  In a world whose</span></span>
+<span id="src-math-loft-L223"><span class="cm">// z is up, a heading counted counter-clockwise from above turns by its negative.</span></span>
+<span id="src-math-loft-L224"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_rotate_z</span>(angle: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
+<span id="src-math-loft-L225">  c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(angle);</span>
+<span id="src-math-loft-L226">  s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(angle);</span>
+<span id="src-math-loft-L227">  <span class="en">Mat4</span> { m: [</span>
+<span id="src-math-loft-L228">    c,  -s,   <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L229">    s,   c,   <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L230">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L231">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span></span>
+<span id="src-math-loft-L232">  ] }</span>
+<span id="src-math-loft-L233">}</span>
+<span id="src-math-loft-L234"></span>
+<span id="src-math-loft-L235"><span class="cm">// Orthographic projection matrix.</span></span>
+<span id="src-math-loft-L236"><span class="cm">// Maps the box [left,right] x [bottom,top] x [near,far] to the [-1,1] cube.</span></span>
+<span id="src-math-loft-L237"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_ortho</span>(left: <span class="ty"><a href="stdlib-types.html">float</a></span>, right: <span class="ty"><a href="stdlib-types.html">float</a></span>, bottom: <span class="ty"><a href="stdlib-types.html">float</a></span>, top: <span class="ty"><a href="stdlib-types.html">float</a></span>, near: <span class="ty"><a href="stdlib-types.html">float</a></span>, far: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
+<span id="src-math-loft-L238">  <span class="en">Mat4</span> { m: [</span>
+<span id="src-math-loft-L239">    <span class="nm">2.0</span> / (right - left) ?? <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L240">    <span class="nm">0.0</span>, <span class="nm">2.0</span> / (top - bottom) ?? <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L241">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, -<span class="nm">2.0</span> / (far - near) ?? <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L242">    -(right + left) / (right - left) ?? <span class="nm">0.0</span>, -(top + bottom) / (top - bottom) ?? <span class="nm">0.0</span>, -(far + near) / (far - near) ?? <span class="nm">0.0</span>, <span class="nm">1.0</span></span>
+<span id="src-math-loft-L243">  ] }</span>
+<span id="src-math-loft-L244">}</span>
+<span id="src-math-loft-L245"></span>
+<span id="src-math-loft-L246"><span class="cm">// Combined translate + rotate_y + scale in one call.</span></span>
+<span id="src-math-loft-L247"><span class="cm">// Example: @MSH-004</span></span>
+<span id="src-math-loft-L248"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_trs</span>(tx: <span class="ty"><a href="stdlib-types.html">float</a></span>, ty: <span class="ty"><a href="stdlib-types.html">float</a></span>, tz: <span class="ty"><a href="stdlib-types.html">float</a></span>, ry: <span class="ty"><a href="stdlib-types.html">float</a></span>, sx: <span class="ty"><a href="stdlib-types.html">float</a></span>, sy: <span class="ty"><a href="stdlib-types.html">float</a></span>, sz: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
+<span id="src-math-loft-L249">  c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(ry);</span>
+<span id="src-math-loft-L250">  s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(ry);</span>
+<span id="src-math-loft-L251">  <span class="en">Mat4</span> { m: [</span>
+<span id="src-math-loft-L252">    c * sx,  <span class="nm">0.0</span>, s * sx, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L253">    <span class="nm">0.0</span>,     sy,  <span class="nm">0.0</span>,    <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L254">    -s * sz, <span class="nm">0.0</span>, c * sz, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L255">    tx,      ty,  tz,     <span class="nm">1.0</span></span>
+<span id="src-math-loft-L256">  ] }</span>
+<span id="src-math-loft-L257">}</span>
 </code></pre>
 <h2 id="src-mesh-loft">src/mesh.loft</h2>
 <pre class="src"><code><span id="src-mesh-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -792,82 +807,126 @@
 <span id="tests-math-loft-L3"><span class="cm">// Tests for the math sub-module of mesh3d.</span></span>
 <span id="tests-math-loft-L4"><span class="kw">use</span> mesh3d::*;</span>
 <span id="tests-math-loft-L5"></span>
-<span id="tests-math-loft-L6"><span class="kw">fn</span> <span class="fn-call">test_vec3_create</span>() {</span>
-<span id="tests-math-loft-L7">  mv = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">2.0</span>, <span class="nm">3.0</span>);</span>
-<span id="tests-math-loft-L8">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mv.x == <span class="nm">1.0</span>, <span class="st">"x"</span>);</span>
-<span id="tests-math-loft-L9">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mv.y == <span class="nm">2.0</span>, <span class="st">"y"</span>);</span>
-<span id="tests-math-loft-L10">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mv.z == <span class="nm">3.0</span>, <span class="st">"z"</span>);</span>
-<span id="tests-math-loft-L11">}</span>
-<span id="tests-math-loft-L12"></span>
-<span id="tests-math-loft-L13"><span class="kw">fn</span> <span class="fn-call">test_vec3_add</span>() {</span>
-<span id="tests-math-loft-L14">  ma = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">2.0</span>, <span class="nm">3.0</span>);</span>
-<span id="tests-math-loft-L15">  mb = math::<span class="fn-call">vec3</span>(<span class="nm">4.0</span>, <span class="nm">5.0</span>, <span class="nm">6.0</span>);</span>
-<span id="tests-math-loft-L16">  mc = math::<span class="fn-call">add3</span>(ma, mb);</span>
-<span id="tests-math-loft-L17">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc.x == <span class="nm">5.0</span>, <span class="st">"add x"</span>);</span>
-<span id="tests-math-loft-L18">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc.y == <span class="nm">7.0</span>, <span class="st">"add y"</span>);</span>
-<span id="tests-math-loft-L19">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc.z == <span class="nm">9.0</span>, <span class="st">"add z"</span>);</span>
-<span id="tests-math-loft-L20">}</span>
-<span id="tests-math-loft-L21"></span>
-<span id="tests-math-loft-L22"><span class="kw">fn</span> <span class="fn-call">test_vec3_dot</span>() {</span>
-<span id="tests-math-loft-L23">  da = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-math-loft-L24">  db = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-math-loft-L25">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(math::<span class="fn-call">dot3</span>(da, db) == <span class="nm">0.0</span>, <span class="st">"orthogonal dot"</span>);</span>
-<span id="tests-math-loft-L26">  dc = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-math-loft-L27">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(math::<span class="fn-call">dot3</span>(da, dc) == <span class="nm">1.0</span>, <span class="st">"parallel dot"</span>);</span>
-<span id="tests-math-loft-L28">}</span>
-<span id="tests-math-loft-L29"></span>
-<span id="tests-math-loft-L30"><span class="kw">fn</span> <span class="fn-call">test_vec3_cross</span>() {</span>
-<span id="tests-math-loft-L31">  cx = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-math-loft-L32">  cy = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-math-loft-L33">  cz = math::<span class="fn-call">cross</span>(cx, cy);</span>
-<span id="tests-math-loft-L34">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cz.x == <span class="nm">0.0</span>, <span class="st">"cross x"</span>);</span>
-<span id="tests-math-loft-L35">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cz.y == <span class="nm">0.0</span>, <span class="st">"cross y"</span>);</span>
-<span id="tests-math-loft-L36">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cz.z == <span class="nm">1.0</span>, <span class="st">"cross z"</span>);</span>
-<span id="tests-math-loft-L37">}</span>
-<span id="tests-math-loft-L38"></span>
-<span id="tests-math-loft-L39"><span class="kw">fn</span> <span class="fn-call">test_vec3_normalize</span>() {</span>
-<span id="tests-math-loft-L40">  nv = math::<span class="fn-call">vec3</span>(<span class="nm">3.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-math-loft-L41">  nn = math::<span class="fn-call">normalize3</span>(nv);</span>
-<span id="tests-math-loft-L42">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nn.x == <span class="nm">1.0</span>, <span class="st">"norm x"</span>);</span>
-<span id="tests-math-loft-L43">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nn.y == <span class="nm">0.0</span>, <span class="st">"norm y"</span>);</span>
-<span id="tests-math-loft-L44">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nn.z == <span class="nm">0.0</span>, <span class="st">"norm z"</span>);</span>
-<span id="tests-math-loft-L45">}</span>
-<span id="tests-math-loft-L46"></span>
-<span id="tests-math-loft-L47"><span class="kw">fn</span> <span class="fn-call">test_mat4_identity</span>() {</span>
-<span id="tests-math-loft-L48">  id_m = math::<span class="fn-call">mat4_identity</span>();</span>
-<span id="tests-math-loft-L49">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(id_m.m[<span class="nm">0</span>] == <span class="nm">1.0</span>, <span class="st">"m00"</span>);</span>
-<span id="tests-math-loft-L50">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(id_m.m[<span class="nm">5</span>] == <span class="nm">1.0</span>, <span class="st">"m11"</span>);</span>
-<span id="tests-math-loft-L51">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(id_m.m[<span class="nm">10</span>] == <span class="nm">1.0</span>, <span class="st">"m22"</span>);</span>
-<span id="tests-math-loft-L52">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(id_m.m[<span class="nm">15</span>] == <span class="nm">1.0</span>, <span class="st">"m33"</span>);</span>
-<span id="tests-math-loft-L53">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(id_m.m[<span class="nm">1</span>] == <span class="nm">0.0</span>, <span class="st">"m10"</span>);</span>
-<span id="tests-math-loft-L54">}</span>
-<span id="tests-math-loft-L55"></span>
-<span id="tests-math-loft-L56"><span class="kw">fn</span> <span class="fn-call">test_mat4_translate</span>() {</span>
-<span id="tests-math-loft-L57">  t4_m = math::<span class="fn-call">mat4_translate</span>(<span class="nm">10.0</span>, <span class="nm">20.0</span>, <span class="nm">30.0</span>);</span>
-<span id="tests-math-loft-L58">  t4_v = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-math-loft-L59">  t4_r = math::<span class="fn-call">mat4_transform</span>(t4_m, t4_v);</span>
-<span id="tests-math-loft-L60">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t4_r.x == <span class="nm">10.0</span>, <span class="st">"translate x"</span>);</span>
-<span id="tests-math-loft-L61">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t4_r.y == <span class="nm">20.0</span>, <span class="st">"translate y"</span>);</span>
-<span id="tests-math-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t4_r.z == <span class="nm">30.0</span>, <span class="st">"translate z"</span>);</span>
-<span id="tests-math-loft-L63">}</span>
-<span id="tests-math-loft-L64"></span>
-<span id="tests-math-loft-L65"><span class="kw">fn</span> <span class="fn-call">test_mat4_scale</span>() {</span>
-<span id="tests-math-loft-L66">  s4_m = math::<span class="fn-call">mat4_scale</span>(<span class="nm">2.0</span>, <span class="nm">3.0</span>, <span class="nm">4.0</span>);</span>
-<span id="tests-math-loft-L67">  s4_v = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-math-loft-L68">  s4_r = math::<span class="fn-call">mat4_transform</span>(s4_m, s4_v);</span>
-<span id="tests-math-loft-L69">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s4_r.x == <span class="nm">2.0</span>, <span class="st">"scale x"</span>);</span>
-<span id="tests-math-loft-L70">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s4_r.y == <span class="nm">3.0</span>, <span class="st">"scale y"</span>);</span>
-<span id="tests-math-loft-L71">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s4_r.z == <span class="nm">4.0</span>, <span class="st">"scale z"</span>);</span>
-<span id="tests-math-loft-L72">}</span>
-<span id="tests-math-loft-L73"></span>
-<span id="tests-math-loft-L74"><span class="kw">fn</span> <span class="fn-call">test_mat4_mul</span>() {</span>
-<span id="tests-math-loft-L75">  tma = math::<span class="fn-call">mat4_translate</span>(<span class="nm">5.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-math-loft-L76">  tmb = math::<span class="fn-call">mat4_scale</span>(<span class="nm">2.0</span>, <span class="nm">2.0</span>, <span class="nm">2.0</span>);</span>
-<span id="tests-math-loft-L77">  tmc = math::<span class="fn-call">mat4_mul</span>(tma, tmb);</span>
-<span id="tests-math-loft-L78">  tmv = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-math-loft-L79">  tmres = math::<span class="fn-call">mat4_transform</span>(tmc, tmv);</span>
-<span id="tests-math-loft-L80">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(tmres.x == <span class="nm">7.0</span>, <span class="st">"mul result x={tmres.x}"</span>);</span>
-<span id="tests-math-loft-L81">}</span>
+<span id="tests-math-loft-L6">#test</span>
+<span id="tests-math-loft-L7"><span class="kw">fn</span> <span class="fn-call">test_vec3_create</span>() {</span>
+<span id="tests-math-loft-L8">  mv = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">2.0</span>, <span class="nm">3.0</span>);</span>
+<span id="tests-math-loft-L9">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mv.x == <span class="nm">1.0</span>, <span class="st">"x"</span>);</span>
+<span id="tests-math-loft-L10">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mv.y == <span class="nm">2.0</span>, <span class="st">"y"</span>);</span>
+<span id="tests-math-loft-L11">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mv.z == <span class="nm">3.0</span>, <span class="st">"z"</span>);</span>
+<span id="tests-math-loft-L12">}</span>
+<span id="tests-math-loft-L13"></span>
+<span id="tests-math-loft-L14">#test</span>
+<span id="tests-math-loft-L15"><span class="kw">fn</span> <span class="fn-call">test_vec3_add</span>() {</span>
+<span id="tests-math-loft-L16">  ma = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">2.0</span>, <span class="nm">3.0</span>);</span>
+<span id="tests-math-loft-L17">  mb = math::<span class="fn-call">vec3</span>(<span class="nm">4.0</span>, <span class="nm">5.0</span>, <span class="nm">6.0</span>);</span>
+<span id="tests-math-loft-L18">  mc = math::<span class="fn-call">add3</span>(ma, mb);</span>
+<span id="tests-math-loft-L19">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc.x == <span class="nm">5.0</span>, <span class="st">"add x"</span>);</span>
+<span id="tests-math-loft-L20">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc.y == <span class="nm">7.0</span>, <span class="st">"add y"</span>);</span>
+<span id="tests-math-loft-L21">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc.z == <span class="nm">9.0</span>, <span class="st">"add z"</span>);</span>
+<span id="tests-math-loft-L22">}</span>
+<span id="tests-math-loft-L23"></span>
+<span id="tests-math-loft-L24">#test</span>
+<span id="tests-math-loft-L25"><span class="kw">fn</span> <span class="fn-call">test_vec3_dot</span>() {</span>
+<span id="tests-math-loft-L26">  da = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L27">  db = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L28">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(math::<span class="fn-call">dot3</span>(da, db) == <span class="nm">0.0</span>, <span class="st">"orthogonal dot"</span>);</span>
+<span id="tests-math-loft-L29">  dc = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L30">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(math::<span class="fn-call">dot3</span>(da, dc) == <span class="nm">1.0</span>, <span class="st">"parallel dot"</span>);</span>
+<span id="tests-math-loft-L31">}</span>
+<span id="tests-math-loft-L32"></span>
+<span id="tests-math-loft-L33">#test</span>
+<span id="tests-math-loft-L34"><span class="kw">fn</span> <span class="fn-call">test_vec3_cross</span>() {</span>
+<span id="tests-math-loft-L35">  cx = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L36">  cy = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L37">  cz = math::<span class="fn-call">cross</span>(cx, cy);</span>
+<span id="tests-math-loft-L38">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cz.x == <span class="nm">0.0</span>, <span class="st">"cross x"</span>);</span>
+<span id="tests-math-loft-L39">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cz.y == <span class="nm">0.0</span>, <span class="st">"cross y"</span>);</span>
+<span id="tests-math-loft-L40">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cz.z == <span class="nm">1.0</span>, <span class="st">"cross z"</span>);</span>
+<span id="tests-math-loft-L41">}</span>
+<span id="tests-math-loft-L42"></span>
+<span id="tests-math-loft-L43">#test</span>
+<span id="tests-math-loft-L44"><span class="kw">fn</span> <span class="fn-call">test_vec3_normalize</span>() {</span>
+<span id="tests-math-loft-L45">  nv = math::<span class="fn-call">vec3</span>(<span class="nm">3.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L46">  nn = math::<span class="fn-call">normalize3</span>(nv);</span>
+<span id="tests-math-loft-L47">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nn.x == <span class="nm">1.0</span>, <span class="st">"norm x"</span>);</span>
+<span id="tests-math-loft-L48">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nn.y == <span class="nm">0.0</span>, <span class="st">"norm y"</span>);</span>
+<span id="tests-math-loft-L49">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nn.z == <span class="nm">0.0</span>, <span class="st">"norm z"</span>);</span>
+<span id="tests-math-loft-L50">}</span>
+<span id="tests-math-loft-L51"></span>
+<span id="tests-math-loft-L52">#test</span>
+<span id="tests-math-loft-L53"><span class="kw">fn</span> <span class="fn-call">test_mat4_identity</span>() {</span>
+<span id="tests-math-loft-L54">  id_m = math::<span class="fn-call">mat4_identity</span>();</span>
+<span id="tests-math-loft-L55">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(id_m.m[<span class="nm">0</span>] == <span class="nm">1.0</span>, <span class="st">"m00"</span>);</span>
+<span id="tests-math-loft-L56">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(id_m.m[<span class="nm">5</span>] == <span class="nm">1.0</span>, <span class="st">"m11"</span>);</span>
+<span id="tests-math-loft-L57">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(id_m.m[<span class="nm">10</span>] == <span class="nm">1.0</span>, <span class="st">"m22"</span>);</span>
+<span id="tests-math-loft-L58">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(id_m.m[<span class="nm">15</span>] == <span class="nm">1.0</span>, <span class="st">"m33"</span>);</span>
+<span id="tests-math-loft-L59">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(id_m.m[<span class="nm">1</span>] == <span class="nm">0.0</span>, <span class="st">"m10"</span>);</span>
+<span id="tests-math-loft-L60">}</span>
+<span id="tests-math-loft-L61"></span>
+<span id="tests-math-loft-L62">#test</span>
+<span id="tests-math-loft-L63"><span class="kw">fn</span> <span class="fn-call">test_mat4_translate</span>() {</span>
+<span id="tests-math-loft-L64">  t4_m = math::<span class="fn-call">mat4_translate</span>(<span class="nm">10.0</span>, <span class="nm">20.0</span>, <span class="nm">30.0</span>);</span>
+<span id="tests-math-loft-L65">  t4_v = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L66">  t4_r = math::<span class="fn-call">mat4_transform</span>(t4_m, t4_v);</span>
+<span id="tests-math-loft-L67">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t4_r.x == <span class="nm">10.0</span>, <span class="st">"translate x"</span>);</span>
+<span id="tests-math-loft-L68">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t4_r.y == <span class="nm">20.0</span>, <span class="st">"translate y"</span>);</span>
+<span id="tests-math-loft-L69">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t4_r.z == <span class="nm">30.0</span>, <span class="st">"translate z"</span>);</span>
+<span id="tests-math-loft-L70">}</span>
+<span id="tests-math-loft-L71"></span>
+<span id="tests-math-loft-L72">#test</span>
+<span id="tests-math-loft-L73"><span class="kw">fn</span> <span class="fn-call">test_mat4_scale</span>() {</span>
+<span id="tests-math-loft-L74">  s4_m = math::<span class="fn-call">mat4_scale</span>(<span class="nm">2.0</span>, <span class="nm">3.0</span>, <span class="nm">4.0</span>);</span>
+<span id="tests-math-loft-L75">  s4_v = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-math-loft-L76">  s4_r = math::<span class="fn-call">mat4_transform</span>(s4_m, s4_v);</span>
+<span id="tests-math-loft-L77">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s4_r.x == <span class="nm">2.0</span>, <span class="st">"scale x"</span>);</span>
+<span id="tests-math-loft-L78">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s4_r.y == <span class="nm">3.0</span>, <span class="st">"scale y"</span>);</span>
+<span id="tests-math-loft-L79">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s4_r.z == <span class="nm">4.0</span>, <span class="st">"scale z"</span>);</span>
+<span id="tests-math-loft-L80">}</span>
+<span id="tests-math-loft-L81"></span>
+<span id="tests-math-loft-L82">#test</span>
+<span id="tests-math-loft-L83"><span class="kw">fn</span> <span class="fn-call">test_mat4_mul</span>() {</span>
+<span id="tests-math-loft-L84">  tma = math::<span class="fn-call">mat4_translate</span>(<span class="nm">5.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L85">  tmb = math::<span class="fn-call">mat4_scale</span>(<span class="nm">2.0</span>, <span class="nm">2.0</span>, <span class="nm">2.0</span>);</span>
+<span id="tests-math-loft-L86">  tmc = math::<span class="fn-call">mat4_mul</span>(tma, tmb);</span>
+<span id="tests-math-loft-L87">  tmv = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L88">  tmres = math::<span class="fn-call">mat4_transform</span>(tmc, tmv);</span>
+<span id="tests-math-loft-L89">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(tmres.x == <span class="nm">7.0</span>, <span class="st">"mul result x={tmres.x}"</span>);</span>
+<span id="tests-math-loft-L90">}</span>
+<span id="tests-math-loft-L91"></span>
+<span id="tests-math-loft-L92"><span class="kw">fn</span> <span class="fn-call">near3</span>(a: const math::<span class="en">Vec3</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, z: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="tests-math-loft-L93">  <span class="bi"><a href="stdlib-math.html">abs</a></span>(a.x - x) &lt; <span class="nm">0.000001</span> &amp;&amp; <span class="bi"><a href="stdlib-math.html">abs</a></span>(a.y - y) &lt; <span class="nm">0.000001</span> &amp;&amp; <span class="bi"><a href="stdlib-math.html">abs</a></span>(a.z - z) &lt; <span class="nm">0.000001</span></span>
+<span id="tests-math-loft-L94">}</span>
+<span id="tests-math-loft-L95"></span>
+<span id="tests-math-loft-L96"><span class="cm">// Each quarter turn keeps its own axis and takes one of the others to the next, all three the</span></span>
+<span id="tests-math-loft-L97"><span class="cm">// same way round.</span></span>
+<span id="tests-math-loft-L98">#test</span>
+<span id="tests-math-loft-L99"><span class="kw">fn</span> <span class="fn-call">test_the_three_rotations_turn_the_same_way</span>() {</span>
+<span id="tests-math-loft-L100">  q = <span class="nm">1.5707963267948966</span>;</span>
+<span id="tests-math-loft-L101">  x = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L102">  y = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-math-loft-L103">  z = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-math-loft-L104">  rx = math::<span class="fn-call">mat4_rotate_x</span>(q);</span>
+<span id="tests-math-loft-L105">  ry = math::<span class="fn-call">mat4_rotate_y</span>(q);</span>
+<span id="tests-math-loft-L106">  rz = math::<span class="fn-call">mat4_rotate_z</span>(q);</span>
+<span id="tests-math-loft-L107">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">near3</span>(math::<span class="fn-call">mat4_transform</span>(rx, z), <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>), <span class="st">"about x: z to y"</span>);</span>
+<span id="tests-math-loft-L108">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">near3</span>(math::<span class="fn-call">mat4_transform</span>(ry, x), <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>), <span class="st">"about y: x to z"</span>);</span>
+<span id="tests-math-loft-L109">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">near3</span>(math::<span class="fn-call">mat4_transform</span>(rz, y), <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), <span class="st">"about z: y to x"</span>);</span>
+<span id="tests-math-loft-L110">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">near3</span>(math::<span class="fn-call">mat4_transform</span>(rx, x), <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), <span class="st">"x keeps its axis"</span>);</span>
+<span id="tests-math-loft-L111">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">near3</span>(math::<span class="fn-call">mat4_transform</span>(ry, y), <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>), <span class="st">"y keeps its axis"</span>);</span>
+<span id="tests-math-loft-L112">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">near3</span>(math::<span class="fn-call">mat4_transform</span>(rz, z), <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>), <span class="st">"z keeps its axis"</span>);</span>
+<span id="tests-math-loft-L113">}</span>
+<span id="tests-math-loft-L114"></span>
+<span id="tests-math-loft-L115">#test</span>
+<span id="tests-math-loft-L116"><span class="kw">fn</span> <span class="fn-call">test_mat4_rotate_z</span>() {</span>
+<span id="tests-math-loft-L117">  p = math::<span class="fn-call">vec3</span>(<span class="nm">3.0</span>, <span class="nm">4.0</span>, <span class="nm">7.0</span>);</span>
+<span id="tests-math-loft-L118">  r = math::<span class="fn-call">mat4_transform</span>(math::<span class="fn-call">mat4_rotate_z</span>(<span class="nm">0.7</span>), p);</span>
+<span id="tests-math-loft-L119">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">abs</a></span>(r.x * r.x + r.y * r.y - <span class="nm">25.0</span>) &lt; <span class="nm">0.0001</span>, <span class="st">"it keeps the distance to the axis"</span>);</span>
+<span id="tests-math-loft-L120">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(r.z == <span class="nm">7.0</span>, <span class="st">"and the height: {r.z}"</span>);</span>
+<span id="tests-math-loft-L121">  back = math::<span class="fn-call">mat4_transform</span>(math::<span class="fn-call">mat4_rotate_z</span>(-<span class="nm">0.7</span>), r);</span>
+<span id="tests-math-loft-L122">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">abs</a></span>(back.x - <span class="nm">3.0</span>) &lt; <span class="nm">0.00001</span> &amp;&amp; <span class="bi"><a href="stdlib-math.html">abs</a></span>(back.y - <span class="nm">4.0</span>) &lt; <span class="nm">0.00001</span>, <span class="st">"turned back it is where it was"</span>);</span>
+<span id="tests-math-loft-L123">  still = math::<span class="fn-call">mat4_transform</span>(math::<span class="fn-call">mat4_rotate_z</span>(<span class="nm">0.0</span>), p);</span>
+<span id="tests-math-loft-L124">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(still.x == <span class="nm">3.0</span> &amp;&amp; still.y == <span class="nm">4.0</span> &amp;&amp; still.z == <span class="nm">7.0</span>, <span class="st">"no angle is no turn"</span>);</span>
+<span id="tests-math-loft-L125">}</span>
 </code></pre>
 <h2 id="tests-mesh-loft">tests/mesh.loft</h2>
 <pre class="src"><code><span id="tests-mesh-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -875,60 +934,66 @@
 <span id="tests-mesh-loft-L3"><span class="cm">// Tests for the mesh sub-module of mesh3d.</span></span>
 <span id="tests-mesh-loft-L4"><span class="kw">use</span> mesh3d::*;</span>
 <span id="tests-mesh-loft-L5"></span>
-<span id="tests-mesh-loft-L6"><span class="kw">fn</span> <span class="fn-call">test_mesh_create</span>() {</span>
-<span id="tests-mesh-loft-L7">  mc_m = mesh::<span class="fn-call">mesh</span>(<span class="st">"test"</span>);</span>
-<span id="tests-mesh-loft-L8">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc_m.name == <span class="st">"test"</span>, <span class="st">"mesh name"</span>);</span>
-<span id="tests-mesh-loft-L9">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc_m.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"empty verts"</span>);</span>
-<span id="tests-mesh-loft-L10">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc_m.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"empty tris"</span>);</span>
-<span id="tests-mesh-loft-L11">}</span>
-<span id="tests-mesh-loft-L12"></span>
-<span id="tests-mesh-loft-L13"><span class="kw">fn</span> <span class="fn-call">test_mesh_add_vertex</span>() {</span>
-<span id="tests-mesh-loft-L14">  mv_m = mesh::<span class="fn-call">mesh</span>(<span class="st">"v"</span>);</span>
-<span id="tests-mesh-loft-L15">  mv_v = mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">2.0</span>, <span class="nm">3.0</span>), math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>), math::<span class="fn-call">vec2</span>(<span class="nm">0.5</span>, <span class="nm">0.5</span>));</span>
-<span id="tests-mesh-loft-L16">  mv_i = mv_m.<span class="fn-call">add_vertex</span>(mv_v);</span>
-<span id="tests-mesh-loft-L17">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mv_i == <span class="nm">0</span>, <span class="st">"first vertex index"</span>);</span>
-<span id="tests-mesh-loft-L18">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mv_m.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">1</span>, <span class="st">"one vertex"</span>);</span>
-<span id="tests-mesh-loft-L19">}</span>
-<span id="tests-mesh-loft-L20"></span>
-<span id="tests-mesh-loft-L21"><span class="kw">fn</span> <span class="fn-call">test_mesh_add_triangle</span>() {</span>
-<span id="tests-mesh-loft-L22">  mt_m = mesh::<span class="fn-call">mesh</span>(<span class="st">"t"</span>);</span>
-<span id="tests-mesh-loft-L23">  mt_n = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-mesh-loft-L24">  mt_uv = math::<span class="fn-call">vec2</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-mesh-loft-L25">  mt_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), mt_n, mt_uv));</span>
-<span id="tests-mesh-loft-L26">  mt_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), mt_n, mt_uv));</span>
-<span id="tests-mesh-loft-L27">  mt_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>), mt_n, mt_uv));</span>
-<span id="tests-mesh-loft-L28">  mt_m.<span class="fn-call">add_triangle</span>(<span class="nm">0</span>, <span class="nm">1</span>, <span class="nm">2</span>);</span>
-<span id="tests-mesh-loft-L29">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mt_m.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">1</span>, <span class="st">"one triangle"</span>);</span>
-<span id="tests-mesh-loft-L30">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mt_m.triangles[<span class="nm">0</span>].a == <span class="nm">0</span>, <span class="st">"tri a"</span>);</span>
-<span id="tests-mesh-loft-L31">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mt_m.triangles[<span class="nm">0</span>].b == <span class="nm">1</span>, <span class="st">"tri b"</span>);</span>
-<span id="tests-mesh-loft-L32">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mt_m.triangles[<span class="nm">0</span>].c == <span class="nm">2</span>, <span class="st">"tri c"</span>);</span>
-<span id="tests-mesh-loft-L33">}</span>
-<span id="tests-mesh-loft-L34"></span>
-<span id="tests-mesh-loft-L35"><span class="kw">fn</span> <span class="fn-call">test_cube</span>() {</span>
-<span id="tests-mesh-loft-L36">  cb = mesh::<span class="fn-call">cube</span>();</span>
-<span id="tests-mesh-loft-L37">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cb.name == <span class="st">"cube"</span>, <span class="st">"cube name"</span>);</span>
-<span id="tests-mesh-loft-L38">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cb.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">24</span>, <span class="st">"cube has 24 verts (4 per face)"</span>);</span>
-<span id="tests-mesh-loft-L39">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cb.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">12</span>, <span class="st">"cube has 12 tris (2 per face * 6 faces)"</span>);</span>
-<span id="tests-mesh-loft-L40">}</span>
-<span id="tests-mesh-loft-L41"></span>
-<span id="tests-mesh-loft-L42"><span class="kw">fn</span> <span class="fn-call">test_plane</span>() {</span>
-<span id="tests-mesh-loft-L43">  pl = mesh::<span class="fn-call">plane</span>(<span class="st">"ground"</span>, <span class="nm">2.0</span>, <span class="nm">3.0</span>);</span>
-<span id="tests-mesh-loft-L44">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.name == <span class="st">"ground"</span>, <span class="st">"plane name"</span>);</span>
-<span id="tests-mesh-loft-L45">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">4</span>, <span class="st">"plane has 4 verts"</span>);</span>
-<span id="tests-mesh-loft-L46">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">2</span>, <span class="st">"plane has 2 tris"</span>);</span>
-<span id="tests-mesh-loft-L47">  <span class="cm">// Check normal is up (y = 1)</span></span>
-<span id="tests-mesh-loft-L48">  pln = pl.vertices[<span class="nm">0</span>].normal;</span>
-<span id="tests-mesh-loft-L49">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pln.y == <span class="nm">1.0</span>, <span class="st">"normal up"</span>);</span>
-<span id="tests-mesh-loft-L50">}</span>
-<span id="tests-mesh-loft-L51"></span>
-<span id="tests-mesh-loft-L52"><span class="kw">fn</span> <span class="fn-call">test_sphere</span>() {</span>
-<span id="tests-mesh-loft-L53">  sp = mesh::<span class="fn-call">sphere</span>(<span class="st">"ball"</span>, <span class="nm">1.0</span>, <span class="nm">8</span>, <span class="nm">6</span>);</span>
-<span id="tests-mesh-loft-L54">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sp.name == <span class="st">"ball"</span>, <span class="st">"sphere name"</span>);</span>
-<span id="tests-mesh-loft-L55">  <span class="cm">// (slices+1)*(stacks+1) = 9*7 = 63 verts</span></span>
-<span id="tests-mesh-loft-L56">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sp.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">63</span>, <span class="st">"sphere verts={sp.vertices.len()}"</span>);</span>
-<span id="tests-mesh-loft-L57">  <span class="cm">// slices*stacks*2 = 8*6*2 = 96 tris</span></span>
-<span id="tests-mesh-loft-L58">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sp.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">96</span>, <span class="st">"sphere tris={sp.triangles.len()}"</span>);</span>
-<span id="tests-mesh-loft-L59">}</span>
+<span id="tests-mesh-loft-L6">#test</span>
+<span id="tests-mesh-loft-L7"><span class="kw">fn</span> <span class="fn-call">test_mesh_create</span>() {</span>
+<span id="tests-mesh-loft-L8">  mc_m = mesh::<span class="fn-call">mesh</span>(<span class="st">"test"</span>);</span>
+<span id="tests-mesh-loft-L9">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc_m.name == <span class="st">"test"</span>, <span class="st">"mesh name"</span>);</span>
+<span id="tests-mesh-loft-L10">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc_m.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"empty verts"</span>);</span>
+<span id="tests-mesh-loft-L11">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mc_m.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"empty tris"</span>);</span>
+<span id="tests-mesh-loft-L12">}</span>
+<span id="tests-mesh-loft-L13"></span>
+<span id="tests-mesh-loft-L14">#test</span>
+<span id="tests-mesh-loft-L15"><span class="kw">fn</span> <span class="fn-call">test_mesh_add_vertex</span>() {</span>
+<span id="tests-mesh-loft-L16">  mv_m = mesh::<span class="fn-call">mesh</span>(<span class="st">"v"</span>);</span>
+<span id="tests-mesh-loft-L17">  mv_v = mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">2.0</span>, <span class="nm">3.0</span>), math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>), math::<span class="fn-call">vec2</span>(<span class="nm">0.5</span>, <span class="nm">0.5</span>));</span>
+<span id="tests-mesh-loft-L18">  mv_i = mv_m.<span class="fn-call">add_vertex</span>(mv_v);</span>
+<span id="tests-mesh-loft-L19">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mv_i == <span class="nm">0</span>, <span class="st">"first vertex index"</span>);</span>
+<span id="tests-mesh-loft-L20">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mv_m.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">1</span>, <span class="st">"one vertex"</span>);</span>
+<span id="tests-mesh-loft-L21">}</span>
+<span id="tests-mesh-loft-L22"></span>
+<span id="tests-mesh-loft-L23">#test</span>
+<span id="tests-mesh-loft-L24"><span class="kw">fn</span> <span class="fn-call">test_mesh_add_triangle</span>() {</span>
+<span id="tests-mesh-loft-L25">  mt_m = mesh::<span class="fn-call">mesh</span>(<span class="st">"t"</span>);</span>
+<span id="tests-mesh-loft-L26">  mt_n = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-mesh-loft-L27">  mt_uv = math::<span class="fn-call">vec2</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-mesh-loft-L28">  mt_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), mt_n, mt_uv));</span>
+<span id="tests-mesh-loft-L29">  mt_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), mt_n, mt_uv));</span>
+<span id="tests-mesh-loft-L30">  mt_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>), mt_n, mt_uv));</span>
+<span id="tests-mesh-loft-L31">  mt_m.<span class="fn-call">add_triangle</span>(<span class="nm">0</span>, <span class="nm">1</span>, <span class="nm">2</span>);</span>
+<span id="tests-mesh-loft-L32">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mt_m.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">1</span>, <span class="st">"one triangle"</span>);</span>
+<span id="tests-mesh-loft-L33">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mt_m.triangles[<span class="nm">0</span>].a == <span class="nm">0</span>, <span class="st">"tri a"</span>);</span>
+<span id="tests-mesh-loft-L34">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mt_m.triangles[<span class="nm">0</span>].b == <span class="nm">1</span>, <span class="st">"tri b"</span>);</span>
+<span id="tests-mesh-loft-L35">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mt_m.triangles[<span class="nm">0</span>].c == <span class="nm">2</span>, <span class="st">"tri c"</span>);</span>
+<span id="tests-mesh-loft-L36">}</span>
+<span id="tests-mesh-loft-L37"></span>
+<span id="tests-mesh-loft-L38">#test</span>
+<span id="tests-mesh-loft-L39"><span class="kw">fn</span> <span class="fn-call">test_cube</span>() {</span>
+<span id="tests-mesh-loft-L40">  cb = mesh::<span class="fn-call">cube</span>();</span>
+<span id="tests-mesh-loft-L41">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cb.name == <span class="st">"cube"</span>, <span class="st">"cube name"</span>);</span>
+<span id="tests-mesh-loft-L42">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cb.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">24</span>, <span class="st">"cube has 24 verts (4 per face)"</span>);</span>
+<span id="tests-mesh-loft-L43">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cb.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">12</span>, <span class="st">"cube has 12 tris (2 per face * 6 faces)"</span>);</span>
+<span id="tests-mesh-loft-L44">}</span>
+<span id="tests-mesh-loft-L45"></span>
+<span id="tests-mesh-loft-L46">#test</span>
+<span id="tests-mesh-loft-L47"><span class="kw">fn</span> <span class="fn-call">test_plane</span>() {</span>
+<span id="tests-mesh-loft-L48">  pl = mesh::<span class="fn-call">plane</span>(<span class="st">"ground"</span>, <span class="nm">2.0</span>, <span class="nm">3.0</span>);</span>
+<span id="tests-mesh-loft-L49">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.name == <span class="st">"ground"</span>, <span class="st">"plane name"</span>);</span>
+<span id="tests-mesh-loft-L50">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">4</span>, <span class="st">"plane has 4 verts"</span>);</span>
+<span id="tests-mesh-loft-L51">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">2</span>, <span class="st">"plane has 2 tris"</span>);</span>
+<span id="tests-mesh-loft-L52">  <span class="cm">// Check normal is up (y = 1)</span></span>
+<span id="tests-mesh-loft-L53">  pln = pl.vertices[<span class="nm">0</span>].normal;</span>
+<span id="tests-mesh-loft-L54">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pln.y == <span class="nm">1.0</span>, <span class="st">"normal up"</span>);</span>
+<span id="tests-mesh-loft-L55">}</span>
+<span id="tests-mesh-loft-L56"></span>
+<span id="tests-mesh-loft-L57">#test</span>
+<span id="tests-mesh-loft-L58"><span class="kw">fn</span> <span class="fn-call">test_sphere</span>() {</span>
+<span id="tests-mesh-loft-L59">  sp = mesh::<span class="fn-call">sphere</span>(<span class="st">"ball"</span>, <span class="nm">1.0</span>, <span class="nm">8</span>, <span class="nm">6</span>);</span>
+<span id="tests-mesh-loft-L60">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sp.name == <span class="st">"ball"</span>, <span class="st">"sphere name"</span>);</span>
+<span id="tests-mesh-loft-L61">  <span class="cm">// (slices+1)*(stacks+1) = 9*7 = 63 verts</span></span>
+<span id="tests-mesh-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sp.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">63</span>, <span class="st">"sphere verts={sp.vertices.len()}"</span>);</span>
+<span id="tests-mesh-loft-L63">  <span class="cm">// slices*stacks*2 = 8*6*2 = 96 tris</span></span>
+<span id="tests-mesh-loft-L64">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sp.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">96</span>, <span class="st">"sphere tris={sp.triangles.len()}"</span>);</span>
+<span id="tests-mesh-loft-L65">}</span>
 </code></pre>
 <h2 id="tests-scene-loft">tests/scene.loft</h2>
 <pre class="src"><code><span id="tests-scene-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -939,55 +1004,61 @@
 <span id="tests-scene-loft-L6"></span>
 <span id="tests-scene-loft-L7"><span class="cm">// A consumer reads back the cameras a scene holds (moros's map scene does): the field is</span></span>
 <span id="tests-scene-loft-L8"><span class="cm">// readable outside this library, like the scene's other collections.</span></span>
-<span id="tests-scene-loft-L9"><span class="kw">fn</span> <span class="fn-call">test_a_scene_lists_its_cameras</span>() {</span>
-<span id="tests-scene-loft-L10">  sc = <span class="fn-call">scene</span>(<span class="st">"view"</span>);</span>
-<span id="tests-scene-loft-L11">  sc.<span class="fn-call">add_camera</span>(<span class="fn-call">camera</span>(<span class="st">"main"</span>));</span>
-<span id="tests-scene-loft-L12">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(sc.cameras) == <span class="nm">1</span> &amp;&amp; sc.cameras[<span class="nm">0</span>].position.z == <span class="nm">5.0</span>, <span class="st">"one camera at z 5, got {len(sc.cameras)}"</span>);</span>
-<span id="tests-scene-loft-L13">}</span>
-<span id="tests-scene-loft-L14"></span>
-<span id="tests-scene-loft-L15"><span class="kw">fn</span> <span class="fn-call">test_scene_create</span>() {</span>
-<span id="tests-scene-loft-L16">  sc = scene::<span class="fn-call">scene</span>(<span class="st">"test scene"</span>);</span>
-<span id="tests-scene-loft-L17">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sc.name == <span class="st">"test scene"</span>, <span class="st">"scene name"</span>);</span>
-<span id="tests-scene-loft-L18">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sc.meshes.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"no meshes"</span>);</span>
-<span id="tests-scene-loft-L19">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sc.materials.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"no materials"</span>);</span>
-<span id="tests-scene-loft-L20">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sc.nodes.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"no nodes"</span>);</span>
-<span id="tests-scene-loft-L21">}</span>
-<span id="tests-scene-loft-L22"></span>
-<span id="tests-scene-loft-L23"><span class="kw">fn</span> <span class="fn-call">test_scene_add_mesh</span>() {</span>
-<span id="tests-scene-loft-L24">  sm_s = scene::<span class="fn-call">scene</span>(<span class="st">"s"</span>);</span>
-<span id="tests-scene-loft-L25">  sm_m = mesh::<span class="fn-call">cube</span>();</span>
-<span id="tests-scene-loft-L26">  sm_i = sm_s.<span class="fn-call">add_mesh</span>(sm_m);</span>
-<span id="tests-scene-loft-L27">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sm_i == <span class="nm">0</span>, <span class="st">"first mesh index"</span>);</span>
-<span id="tests-scene-loft-L28">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sm_s.meshes.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">1</span>, <span class="st">"one mesh"</span>);</span>
-<span id="tests-scene-loft-L29">}</span>
-<span id="tests-scene-loft-L30"></span>
-<span id="tests-scene-loft-L31"><span class="kw">fn</span> <span class="fn-call">test_scene_add_material</span>() {</span>
-<span id="tests-scene-loft-L32">  smat_s = scene::<span class="fn-call">scene</span>(<span class="st">"s"</span>);</span>
-<span id="tests-scene-loft-L33">  smat_m = scene::<span class="fn-call">material</span>(<span class="st">"red"</span>);</span>
-<span id="tests-scene-loft-L34">  smat_m.<span class="fn-call">set_color</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-scene-loft-L35">  smat_i = smat_s.<span class="fn-call">add_material</span>(smat_m);</span>
-<span id="tests-scene-loft-L36">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(smat_i == <span class="nm">0</span>, <span class="st">"first material index"</span>);</span>
-<span id="tests-scene-loft-L37">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(smat_s.materials[<span class="nm">0</span>].base_color_r == <span class="nm">1.0</span>, <span class="st">"red"</span>);</span>
-<span id="tests-scene-loft-L38">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(smat_s.materials[<span class="nm">0</span>].base_color_g == <span class="nm">0.0</span>, <span class="st">"not green"</span>);</span>
-<span id="tests-scene-loft-L39">}</span>
-<span id="tests-scene-loft-L40"></span>
-<span id="tests-scene-loft-L41"><span class="kw">fn</span> <span class="fn-call">test_scene_with_node</span>() {</span>
-<span id="tests-scene-loft-L42">  sn_s = scene::<span class="fn-call">scene</span>(<span class="st">"complete"</span>);</span>
-<span id="tests-scene-loft-L43">  sn_mi = sn_s.<span class="fn-call">add_mesh</span>(mesh::<span class="fn-call">mesh</span>(<span class="st">"simple"</span>));</span>
-<span id="tests-scene-loft-L44">  sn_mati = sn_s.<span class="fn-call">add_material</span>(scene::<span class="fn-call">material</span>(<span class="st">"default"</span>));</span>
-<span id="tests-scene-loft-L45">  sn_n = scene::<span class="fn-call">node</span>(<span class="st">"cube1"</span>, sn_mi, sn_mati);</span>
-<span id="tests-scene-loft-L46">  sn_s.<span class="fn-call">add_node</span>(sn_n);</span>
-<span id="tests-scene-loft-L47">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sn_s.nodes.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">1</span>, <span class="st">"one node"</span>);</span>
-<span id="tests-scene-loft-L48">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sn_s.nodes[<span class="nm">0</span>].name == <span class="st">"cube1"</span>, <span class="st">"node name"</span>);</span>
-<span id="tests-scene-loft-L49">}</span>
-<span id="tests-scene-loft-L50"></span>
-<span id="tests-scene-loft-L51"><span class="kw">fn</span> <span class="fn-call">test_camera</span>() {</span>
-<span id="tests-scene-loft-L52">  cam = scene::<span class="fn-call">camera</span>(<span class="st">"main"</span>);</span>
-<span id="tests-scene-loft-L53">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cam.fov == <span class="nm">60.0</span>, <span class="st">"default fov"</span>);</span>
-<span id="tests-scene-loft-L54">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cam.near == <span class="nm">0.1</span>, <span class="st">"default near"</span>);</span>
-<span id="tests-scene-loft-L55">  cam.position = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">5.0</span>, <span class="nm">10.0</span>);</span>
-<span id="tests-scene-loft-L56">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cam.position.y == <span class="nm">5.0</span>, <span class="st">"camera y"</span>);</span>
-<span id="tests-scene-loft-L57">}</span>
+<span id="tests-scene-loft-L9">#test</span>
+<span id="tests-scene-loft-L10"><span class="kw">fn</span> <span class="fn-call">test_a_scene_lists_its_cameras</span>() {</span>
+<span id="tests-scene-loft-L11">  sc = <span class="fn-call">scene</span>(<span class="st">"view"</span>);</span>
+<span id="tests-scene-loft-L12">  sc.<span class="fn-call">add_camera</span>(<span class="fn-call">camera</span>(<span class="st">"main"</span>));</span>
+<span id="tests-scene-loft-L13">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(sc.cameras) == <span class="nm">1</span> &amp;&amp; sc.cameras[<span class="nm">0</span>].position.z == <span class="nm">5.0</span>, <span class="st">"one camera at z 5, got {len(sc.cameras)}"</span>);</span>
+<span id="tests-scene-loft-L14">}</span>
+<span id="tests-scene-loft-L15"></span>
+<span id="tests-scene-loft-L16">#test</span>
+<span id="tests-scene-loft-L17"><span class="kw">fn</span> <span class="fn-call">test_scene_create</span>() {</span>
+<span id="tests-scene-loft-L18">  sc = scene::<span class="fn-call">scene</span>(<span class="st">"test scene"</span>);</span>
+<span id="tests-scene-loft-L19">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sc.name == <span class="st">"test scene"</span>, <span class="st">"scene name"</span>);</span>
+<span id="tests-scene-loft-L20">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sc.meshes.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"no meshes"</span>);</span>
+<span id="tests-scene-loft-L21">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sc.materials.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"no materials"</span>);</span>
+<span id="tests-scene-loft-L22">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sc.nodes.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"no nodes"</span>);</span>
+<span id="tests-scene-loft-L23">}</span>
+<span id="tests-scene-loft-L24"></span>
+<span id="tests-scene-loft-L25">#test</span>
+<span id="tests-scene-loft-L26"><span class="kw">fn</span> <span class="fn-call">test_scene_add_mesh</span>() {</span>
+<span id="tests-scene-loft-L27">  sm_s = scene::<span class="fn-call">scene</span>(<span class="st">"s"</span>);</span>
+<span id="tests-scene-loft-L28">  sm_m = mesh::<span class="fn-call">cube</span>();</span>
+<span id="tests-scene-loft-L29">  sm_i = sm_s.<span class="fn-call">add_mesh</span>(sm_m);</span>
+<span id="tests-scene-loft-L30">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sm_i == <span class="nm">0</span>, <span class="st">"first mesh index"</span>);</span>
+<span id="tests-scene-loft-L31">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sm_s.meshes.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">1</span>, <span class="st">"one mesh"</span>);</span>
+<span id="tests-scene-loft-L32">}</span>
+<span id="tests-scene-loft-L33"></span>
+<span id="tests-scene-loft-L34">#test</span>
+<span id="tests-scene-loft-L35"><span class="kw">fn</span> <span class="fn-call">test_scene_add_material</span>() {</span>
+<span id="tests-scene-loft-L36">  smat_s = scene::<span class="fn-call">scene</span>(<span class="st">"s"</span>);</span>
+<span id="tests-scene-loft-L37">  smat_m = scene::<span class="fn-call">material</span>(<span class="st">"red"</span>);</span>
+<span id="tests-scene-loft-L38">  smat_m.<span class="fn-call">set_color</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-scene-loft-L39">  smat_i = smat_s.<span class="fn-call">add_material</span>(smat_m);</span>
+<span id="tests-scene-loft-L40">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(smat_i == <span class="nm">0</span>, <span class="st">"first material index"</span>);</span>
+<span id="tests-scene-loft-L41">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(smat_s.materials[<span class="nm">0</span>].base_color_r == <span class="nm">1.0</span>, <span class="st">"red"</span>);</span>
+<span id="tests-scene-loft-L42">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(smat_s.materials[<span class="nm">0</span>].base_color_g == <span class="nm">0.0</span>, <span class="st">"not green"</span>);</span>
+<span id="tests-scene-loft-L43">}</span>
+<span id="tests-scene-loft-L44"></span>
+<span id="tests-scene-loft-L45">#test</span>
+<span id="tests-scene-loft-L46"><span class="kw">fn</span> <span class="fn-call">test_scene_with_node</span>() {</span>
+<span id="tests-scene-loft-L47">  sn_s = scene::<span class="fn-call">scene</span>(<span class="st">"complete"</span>);</span>
+<span id="tests-scene-loft-L48">  sn_mi = sn_s.<span class="fn-call">add_mesh</span>(mesh::<span class="fn-call">mesh</span>(<span class="st">"simple"</span>));</span>
+<span id="tests-scene-loft-L49">  sn_mati = sn_s.<span class="fn-call">add_material</span>(scene::<span class="fn-call">material</span>(<span class="st">"default"</span>));</span>
+<span id="tests-scene-loft-L50">  sn_n = scene::<span class="fn-call">node</span>(<span class="st">"cube1"</span>, sn_mi, sn_mati);</span>
+<span id="tests-scene-loft-L51">  sn_s.<span class="fn-call">add_node</span>(sn_n);</span>
+<span id="tests-scene-loft-L52">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sn_s.nodes.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">1</span>, <span class="st">"one node"</span>);</span>
+<span id="tests-scene-loft-L53">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sn_s.nodes[<span class="nm">0</span>].name == <span class="st">"cube1"</span>, <span class="st">"node name"</span>);</span>
+<span id="tests-scene-loft-L54">}</span>
+<span id="tests-scene-loft-L55"></span>
+<span id="tests-scene-loft-L56">#test</span>
+<span id="tests-scene-loft-L57"><span class="kw">fn</span> <span class="fn-call">test_camera</span>() {</span>
+<span id="tests-scene-loft-L58">  cam = scene::<span class="fn-call">camera</span>(<span class="st">"main"</span>);</span>
+<span id="tests-scene-loft-L59">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cam.fov == <span class="nm">60.0</span>, <span class="st">"default fov"</span>);</span>
+<span id="tests-scene-loft-L60">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cam.near == <span class="nm">0.1</span>, <span class="st">"default near"</span>);</span>
+<span id="tests-scene-loft-L61">  cam.position = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">5.0</span>, <span class="nm">10.0</span>);</span>
+<span id="tests-scene-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cam.position.y == <span class="nm">5.0</span>, <span class="st">"camera y"</span>);</span>
+<span id="tests-scene-loft-L63">}</span>
 </code></pre>
 <h2 id="tests-worked-examples-loft">tests/worked-examples.loft</h2>
 <pre class="src"><code><span id="tests-worked-examples-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -1027,240 +1098,245 @@
 <span id="tests-worked-examples-loft-L35"><span class="cm">// vertex, which leaves the triangle two-thirds emitted and shears every</span></span>
 <span id="tests-worked-examples-loft-L36"><span class="cm">// float after it.</span></span>
 <span id="tests-worked-examples-loft-L37"><span class="cm">// @MSH-001 — a vertex index is a bare integer, and a bad one shears the buffer</span></span>
-<span id="tests-worked-examples-loft-L38"><span class="kw">fn</span> <span class="fn-call">test_building_a_triangle_by_index</span>() {</span>
-<span id="tests-worked-examples-loft-L39">  bi_m = mesh::<span class="fn-call">mesh</span>(<span class="st">"wedge"</span>);</span>
-<span id="tests-worked-examples-loft-L40">  bi_n = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-worked-examples-loft-L41">  bi_uv = math::<span class="fn-call">vec2</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-worked-examples-loft-L42"></span>
-<span id="tests-worked-examples-loft-L43">  <span class="cm">// ⚠ Keep the returned index.  There is no `add_triangle(v0, v1, v2)`</span></span>
-<span id="tests-worked-examples-loft-L44">  <span class="cm">// taking vertices — the mesh is index-addressed all the way down.</span></span>
-<span id="tests-worked-examples-loft-L45">  bi_a = bi_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), bi_n, bi_uv));</span>
-<span id="tests-worked-examples-loft-L46">  bi_b = bi_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), bi_n, bi_uv));</span>
-<span id="tests-worked-examples-loft-L47">  bi_c = bi_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>), bi_n, bi_uv));</span>
-<span id="tests-worked-examples-loft-L48">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(bi_a == <span class="nm">0</span> &amp;&amp; bi_b == <span class="nm">1</span> &amp;&amp; bi_c == <span class="nm">2</span>, <span class="st">"indices count from zero"</span>);</span>
-<span id="tests-worked-examples-loft-L49">  bi_m.<span class="fn-call">add_triangle</span>(bi_a, bi_b, bi_c);</span>
-<span id="tests-worked-examples-loft-L50">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(mesh::<span class="fn-call">mesh_to_floats</span>(bi_m)) == <span class="nm">18</span>, <span class="st">"one triangle is 3 verts x stride 6"</span>);</span>
-<span id="tests-worked-examples-loft-L51"></span>
-<span id="tests-worked-examples-loft-L52">  <span class="cm">// ⚠ Now the mistake, spelled the way it types: a fourth vertex was</span></span>
-<span id="tests-worked-examples-loft-L53">  <span class="cm">// planned and never added, so the index is one past the end.</span></span>
-<span id="tests-worked-examples-loft-L54">  bi_m.<span class="fn-call">add_triangle</span>(bi_a, bi_b, <span class="nm">3</span>);</span>
-<span id="tests-worked-examples-loft-L55">  bi_buf = mesh::<span class="fn-call">mesh_to_floats</span>(bi_m);</span>
-<span id="tests-worked-examples-loft-L56"></span>
-<span id="tests-worked-examples-loft-L57">  <span class="cm">// Nothing raised.  The buffer is not short by one TRIANGLE (36 floats),</span></span>
-<span id="tests-worked-examples-loft-L58">  <span class="cm">// it is short by one VERTEX — so it no longer divides into triangles</span></span>
-<span id="tests-worked-examples-loft-L59">  <span class="cm">// and every vertex after the gap is read as part of the wrong one.</span></span>
-<span id="tests-worked-examples-loft-L60">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(bi_m.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">2</span>, <span class="st">"the mesh still holds two triangles"</span>);</span>
-<span id="tests-worked-examples-loft-L61">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(bi_buf) == <span class="nm">30</span>, <span class="st">"the buffer is {len(bi_buf)} floats, not 36"</span>);</span>
-<span id="tests-worked-examples-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(bi_buf) % <span class="nm">18</span> != <span class="nm">0</span>, <span class="st">"and no longer divides into whole triangles"</span>);</span>
-<span id="tests-worked-examples-loft-L63"></span>
-<span id="tests-worked-examples-loft-L64">  <span class="cm">// The check worth writing, because the library does not: an index is</span></span>
-<span id="tests-worked-examples-loft-L65">  <span class="cm">// valid exactly while it is less than the vertex count at flatten time.</span></span>
-<span id="tests-worked-examples-loft-L66">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">indices_in_range</span>(bi_m), <span class="st">"the wedge has an out-of-range index"</span>);</span>
-<span id="tests-worked-examples-loft-L67">  bi_ok = mesh::<span class="fn-call">plane</span>(<span class="st">"ground"</span>, <span class="nm">2.0</span>, <span class="nm">2.0</span>);</span>
-<span id="tests-worked-examples-loft-L68">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">indices_in_range</span>(bi_ok), <span class="st">"a built-in primitive never has one"</span>);</span>
-<span id="tests-worked-examples-loft-L69">}</span>
-<span id="tests-worked-examples-loft-L70"></span>
-<span id="tests-worked-examples-loft-L71"><span class="cm">// The guard the example above recommends, run before uploading a mesh a</span></span>
-<span id="tests-worked-examples-loft-L72"><span class="cm">// caller assembled itself.</span></span>
-<span id="tests-worked-examples-loft-L73"><span class="kw">fn</span> <span class="fn-call">indices_in_range</span>(ir_m: const mesh::<span class="en">Mesh</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="tests-worked-examples-loft-L74">  ir_n = ir_m.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>();</span>
-<span id="tests-worked-examples-loft-L75">  <span class="kw">for</span> ir_t <span class="kw">in</span> ir_m.triangles {</span>
-<span id="tests-worked-examples-loft-L76">    <span class="kw">if</span> ir_t.a &lt; <span class="nm">0</span> || ir_t.a &gt;= ir_n { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="tests-worked-examples-loft-L77">    <span class="kw">if</span> ir_t.b &lt; <span class="nm">0</span> || ir_t.b &gt;= ir_n { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="tests-worked-examples-loft-L78">    <span class="kw">if</span> ir_t.c &lt; <span class="nm">0</span> || ir_t.c &gt;= ir_n { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="tests-worked-examples-loft-L79">  }</span>
-<span id="tests-worked-examples-loft-L80">  <span class="kw">true</span></span>
-<span id="tests-worked-examples-loft-L81">}</span>
-<span id="tests-worked-examples-loft-L82"></span>
-<span id="tests-worked-examples-loft-L83"><span class="cm">// Handing a mesh to the GPU.</span></span>
-<span id="tests-worked-examples-loft-L84"><span class="cm">//</span></span>
-<span id="tests-worked-examples-loft-L85"><span class="cm">// ⚠⚠ **Two flatten doors, one return type, and the STRIDE is the</span></span>
-<span id="tests-worked-examples-loft-L86"><span class="cm">// difference.**  Both answer `vector&lt;single&gt;`; `mesh_to_floats` packs</span></span>
-<span id="tests-worked-examples-loft-L87"><span class="cm">// position+normal at stride 6 and `mesh_to_floats_uv` packs</span></span>
-<span id="tests-worked-examples-loft-L88"><span class="cm">// position+normal+uv at stride 8.  The number has to travel to the</span></span>
-<span id="tests-worked-examples-loft-L89"><span class="cm">// consumer by hand, and a buffer read at the wrong stride is a mesh that</span></span>
-<span id="tests-worked-examples-loft-L90"><span class="cm">// draws, tumbling.</span></span>
-<span id="tests-worked-examples-loft-L91"><span class="cm">// @MSH-002 — the stride is the contract, and the buffer expands triangles</span></span>
-<span id="tests-worked-examples-loft-L92"><span class="kw">fn</span> <span class="fn-call">test_flattening_for_upload</span>() {</span>
-<span id="tests-worked-examples-loft-L93">  fu_cube = mesh::<span class="fn-call">cube</span>();</span>
-<span id="tests-worked-examples-loft-L94">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(fu_cube.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">24</span> &amp;&amp; fu_cube.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">12</span>, <span class="st">"24 verts, 12 tris"</span>);</span>
-<span id="tests-worked-examples-loft-L95"></span>
-<span id="tests-worked-examples-loft-L96">  <span class="cm">// ⚠ The buffer is sized by TRIANGLES, not vertices: each triangle</span></span>
-<span id="tests-worked-examples-loft-L97">  <span class="cm">// emits its three vertices in full, so a shared vertex is written once</span></span>
-<span id="tests-worked-examples-loft-L98">  <span class="cm">// per triangle that uses it.  There are no indices on the far side.</span></span>
-<span id="tests-worked-examples-loft-L99">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(mesh::<span class="fn-call">mesh_to_floats</span>(fu_cube)) == <span class="nm">12</span> * <span class="nm">3</span> * <span class="nm">6</span>, <span class="st">"stride 6: {len(mesh::mesh_to_floats(fu_cube))}"</span>);</span>
-<span id="tests-worked-examples-loft-L100">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(mesh::<span class="fn-call">mesh_to_floats_uv</span>(fu_cube)) == <span class="nm">12</span> * <span class="nm">3</span> * <span class="nm">8</span>, <span class="st">"stride 8: {len(mesh::mesh_to_floats_uv(fu_cube))}"</span>);</span>
-<span id="tests-worked-examples-loft-L101"></span>
-<span id="tests-worked-examples-loft-L102">  <span class="cm">// ...so the buffer length says nothing about the vertex count — 24</span></span>
-<span id="tests-worked-examples-loft-L103">  <span class="cm">// vertices became 36 emitted ones — and the two doors' answers are the</span></span>
-<span id="tests-worked-examples-loft-L104">  <span class="cm">// same type and the same mesh at different widths.</span></span>
-<span id="tests-worked-examples-loft-L105">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(mesh::<span class="fn-call">mesh_to_floats</span>(fu_cube)) / <span class="nm">6</span> == <span class="nm">36</span>, <span class="st">"36 emitted vertices from 24 stored"</span>);</span>
-<span id="tests-worked-examples-loft-L106"></span>
-<span id="tests-worked-examples-loft-L107">  <span class="cm">// ⚠ And the degenerate case that reads as success: a mesh with</span></span>
-<span id="tests-worked-examples-loft-L108">  <span class="cm">// vertices but no triangles flattens to an EMPTY buffer.  Uploading it</span></span>
-<span id="tests-worked-examples-loft-L109">  <span class="cm">// is a legal call that draws nothing, and nothing says why.</span></span>
-<span id="tests-worked-examples-loft-L110">  fu_loose = mesh::<span class="fn-call">mesh</span>(<span class="st">"no-faces"</span>);</span>
-<span id="tests-worked-examples-loft-L111">  fu_up = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-worked-examples-loft-L112">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..3</span> {</span>
-<span id="tests-worked-examples-loft-L113">    fu_loose.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), fu_up, math::<span class="fn-call">vec2</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>)));</span>
-<span id="tests-worked-examples-loft-L114">  }</span>
-<span id="tests-worked-examples-loft-L115">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(fu_loose.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">3</span>, <span class="st">"three vertices are stored"</span>);</span>
-<span id="tests-worked-examples-loft-L116">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(mesh::<span class="fn-call">mesh_to_floats</span>(fu_loose)) == <span class="nm">0</span>, <span class="st">"and none of them reach the buffer"</span>);</span>
-<span id="tests-worked-examples-loft-L117"></span>
-<span id="tests-worked-examples-loft-L118">  <span class="cm">// The first vertex of the first triangle, read at its own stride — the</span></span>
-<span id="tests-worked-examples-loft-L119">  <span class="cm">// check that a consumer's stride and this one agree.</span></span>
-<span id="tests-worked-examples-loft-L120">  fu_plane = mesh::<span class="fn-call">plane</span>(<span class="st">"ground"</span>, <span class="nm">2.0</span>, <span class="nm">2.0</span>);</span>
-<span id="tests-worked-examples-loft-L121">  fu_buf = mesh::<span class="fn-call">mesh_to_floats_uv</span>(fu_plane);</span>
-<span id="tests-worked-examples-loft-L122">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(fu_buf) == <span class="nm">2</span> * <span class="nm">3</span> * <span class="nm">8</span>, <span class="st">"plane at stride 8"</span>);</span>
-<span id="tests-worked-examples-loft-L123">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">f_at</span>(fu_buf, <span class="nm">3</span>) == <span class="nm">0.0</span> &amp;&amp; <span class="fn-call">f_at</span>(fu_buf, <span class="nm">4</span>) == <span class="nm">1.0</span> &amp;&amp; <span class="fn-call">f_at</span>(fu_buf, <span class="nm">5</span>) == <span class="nm">0.0</span>,</span>
-<span id="tests-worked-examples-loft-L124">         <span class="st">"floats 3..5 are the normal, and it points up"</span>);</span>
-<span id="tests-worked-examples-loft-L125">}</span>
-<span id="tests-worked-examples-loft-L126"></span>
-<span id="tests-worked-examples-loft-L127"><span class="cm">// Read one float out of a flat buffer.  The buffer is `vector&lt;single&gt;`,</span></span>
-<span id="tests-worked-examples-loft-L128"><span class="cm">// so a `?? ` default has to be a `single` too.</span></span>
-<span id="tests-worked-examples-loft-L129"><span class="kw">fn</span> <span class="fn-call">f_at</span>(fa_buf: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt;, fa_i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> {</span>
-<span id="tests-worked-examples-loft-L130">  (fa_buf[fa_i] ?? (<span class="nm">0.0</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>)) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span></span>
-<span id="tests-worked-examples-loft-L131">}</span>
-<span id="tests-worked-examples-loft-L132"></span>
-<span id="tests-worked-examples-loft-L133"><span class="cm">// Which way does a face point?</span></span>
-<span id="tests-worked-examples-loft-L134"><span class="cm">//</span></span>
-<span id="tests-worked-examples-loft-L135"><span class="cm">// ⚠⚠ **A mesh makes that claim TWICE — once as the stored vertex normal</span></span>
-<span id="tests-worked-examples-loft-L136"><span class="cm">// and once as the winding order — and nothing checks that the two</span></span>
-<span id="tests-worked-examples-loft-L137"><span class="cm">// agree.**  `add_quad(i0, i1, i2, i3)` emits (i0,i1,i2) and (i0,i2,i3),</span></span>
-<span id="tests-worked-examples-loft-L138"><span class="cm">// so the corner order decides the winding; the normal is whatever the</span></span>
-<span id="tests-worked-examples-loft-L139"><span class="cm">// caller put in the vertex.  Get them opposite and the lighting is right</span></span>
-<span id="tests-worked-examples-loft-L140"><span class="cm">// while the face is invisible under back-face culling.</span></span>
-<span id="tests-worked-examples-loft-L141"><span class="cm">// @MSH-003 — winding and the stored normal are two independent claims</span></span>
-<span id="tests-worked-examples-loft-L142"><span class="kw">fn</span> <span class="fn-call">test_which_way_a_face_points</span>() {</span>
-<span id="tests-worked-examples-loft-L143">  <span class="cm">// `plane` passes its corners in reverse (v0, v3, v2, v1) precisely so</span></span>
-<span id="tests-worked-examples-loft-L144">  <span class="cm">// the winding agrees with the +y normal it stores.</span></span>
-<span id="tests-worked-examples-loft-L145">  wf_p = mesh::<span class="fn-call">plane</span>(<span class="st">"ground"</span>, <span class="nm">2.0</span>, <span class="nm">3.0</span>);</span>
-<span id="tests-worked-examples-loft-L146">  wf_t = wf_p.triangles[<span class="nm">0</span>];</span>
-<span id="tests-worked-examples-loft-L147">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(wf_t.a == <span class="nm">0</span> &amp;&amp; wf_t.b == <span class="nm">3</span> &amp;&amp; wf_t.c == <span class="nm">2</span>, <span class="st">"the quad is wound backwards on purpose"</span>);</span>
-<span id="tests-worked-examples-loft-L148">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">geometric_normal_y</span>(wf_p, <span class="nm">0</span>) &gt; <span class="nm">0.0</span>, <span class="st">"the winding says up"</span>);</span>
-<span id="tests-worked-examples-loft-L149">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((wf_p.vertices[<span class="nm">0</span>].normal.y ?? <span class="nm">0.0</span>) == <span class="nm">1.0</span>, <span class="st">"and so does the stored normal"</span>);</span>
-<span id="tests-worked-examples-loft-L150"></span>
-<span id="tests-worked-examples-loft-L151">  <span class="cm">// ⚠ The same four corners in the order they read naturally:</span></span>
-<span id="tests-worked-examples-loft-L152">  wf_r = mesh::<span class="fn-call">mesh</span>(<span class="st">"flipped"</span>);</span>
-<span id="tests-worked-examples-loft-L153">  wf_up = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-worked-examples-loft-L154">  wf_0 = wf_r.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(-<span class="nm">1.0</span>, <span class="nm">0.0</span>, -<span class="nm">1.5</span>), wf_up, math::<span class="fn-call">vec2</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>)));</span>
-<span id="tests-worked-examples-loft-L155">  wf_1 = wf_r.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>( <span class="nm">1.0</span>, <span class="nm">0.0</span>, -<span class="nm">1.5</span>), wf_up, math::<span class="fn-call">vec2</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>)));</span>
-<span id="tests-worked-examples-loft-L156">  wf_2 = wf_r.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>( <span class="nm">1.0</span>, <span class="nm">0.0</span>,  <span class="nm">1.5</span>), wf_up, math::<span class="fn-call">vec2</span>(<span class="nm">1.0</span>, <span class="nm">1.0</span>)));</span>
-<span id="tests-worked-examples-loft-L157">  wf_3 = wf_r.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(-<span class="nm">1.0</span>, <span class="nm">0.0</span>,  <span class="nm">1.5</span>), wf_up, math::<span class="fn-call">vec2</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>)));</span>
-<span id="tests-worked-examples-loft-L158">  wf_r.<span class="fn-call">add_quad</span>(wf_0, wf_1, wf_2, wf_3);</span>
-<span id="tests-worked-examples-loft-L159"></span>
-<span id="tests-worked-examples-loft-L160">  <span class="cm">// Same corners, same stored normal — and the face now points DOWN.</span></span>
-<span id="tests-worked-examples-loft-L161">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">geometric_normal_y</span>(wf_r, <span class="nm">0</span>) &lt; <span class="nm">0.0</span>, <span class="st">"the winding says down"</span>);</span>
-<span id="tests-worked-examples-loft-L162">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((wf_r.vertices[<span class="nm">0</span>].normal.y ?? <span class="nm">0.0</span>) == <span class="nm">1.0</span>, <span class="st">"while the stored normal still says up"</span>);</span>
-<span id="tests-worked-examples-loft-L163"></span>
-<span id="tests-worked-examples-loft-L164">  <span class="cm">// ...and the two meshes are indistinguishable by everything the API</span></span>
-<span id="tests-worked-examples-loft-L165">  <span class="cm">// reports: same counts, same positions, same normals.</span></span>
-<span id="tests-worked-examples-loft-L166">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(wf_r.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == wf_p.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>(), <span class="st">"same vertex count"</span>);</span>
-<span id="tests-worked-examples-loft-L167">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(wf_r.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == wf_p.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>(), <span class="st">"same triangle count"</span>);</span>
-<span id="tests-worked-examples-loft-L168">}</span>
-<span id="tests-worked-examples-loft-L169"></span>
-<span id="tests-worked-examples-loft-L170"><span class="cm">// The winding of triangle `gn_i`, as its geometric normal's y component.</span></span>
-<span id="tests-worked-examples-loft-L171"><span class="cm">// Positive means counter-clockwise seen from +y.</span></span>
-<span id="tests-worked-examples-loft-L172"><span class="kw">fn</span> <span class="fn-call">geometric_normal_y</span>(gn_m: const mesh::<span class="en">Mesh</span>, gn_i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> {</span>
-<span id="tests-worked-examples-loft-L173">  <span class="cm">// `?` on each element read: an index the mesh does not hold reads as the zero</span></span>
-<span id="tests-worked-examples-loft-L174">  <span class="cm">// vertex, whose cross product is the zero vector — so a bad index answers 0.0 and</span></span>
-<span id="tests-worked-examples-loft-L175">  <span class="cm">// fails the caller's `&lt; 0.0` / `&gt; 0.0` assertion instead of passing quietly.</span></span>
-<span id="tests-worked-examples-loft-L176">  gn_t = gn_m.triangles[gn_i]?;</span>
-<span id="tests-worked-examples-loft-L177">  gn_a = gn_m.vertices[gn_t.a]?.pos;</span>
-<span id="tests-worked-examples-loft-L178">  gn_b = gn_m.vertices[gn_t.b]?.pos;</span>
-<span id="tests-worked-examples-loft-L179">  gn_c = gn_m.vertices[gn_t.c]?.pos;</span>
-<span id="tests-worked-examples-loft-L180">  math::<span class="fn-call">cross</span>(math::<span class="fn-call">sub3</span>(gn_b, gn_a), math::<span class="fn-call">sub3</span>(gn_c, gn_a)).y</span>
-<span id="tests-worked-examples-loft-L181">}</span>
-<span id="tests-worked-examples-loft-L182"></span>
-<span id="tests-worked-examples-loft-L183"><span class="cm">// Composing transforms.</span></span>
-<span id="tests-worked-examples-loft-L184"><span class="cm">//</span></span>
-<span id="tests-worked-examples-loft-L185"><span class="cm">// ⚠⚠ **`mat4_mul(A, B)` applies B FIRST**, and the two orders are both</span></span>
-<span id="tests-worked-examples-loft-L186"><span class="cm">// well-typed calls that put the object in different places.  The storage</span></span>
-<span id="tests-worked-examples-loft-L187"><span class="cm">// is COLUMN-major too, so a translation lives at `m[12..14]`, not at</span></span>
-<span id="tests-worked-examples-loft-L188"><span class="cm">// `m[3]`, `m[7]`, `m[11]` — a matrix copied in from a row-major source</span></span>
-<span id="tests-worked-examples-loft-L189"><span class="cm">// transposes silently.</span></span>
-<span id="tests-worked-examples-loft-L190"><span class="cm">// @MSH-004 — the right-hand matrix is applied first, and the layout is column-major</span></span>
-<span id="tests-worked-examples-loft-L191"><span class="kw">fn</span> <span class="fn-call">test_composing_a_transform</span>() {</span>
-<span id="tests-worked-examples-loft-L192">  ct_move = math::<span class="fn-call">mat4_translate</span>(<span class="nm">10.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-worked-examples-loft-L193">  ct_spin = math::<span class="fn-call">mat4_rotate_y</span>(<span class="nm">1.5707963267948966</span>);        <span class="cm">// a quarter turn</span></span>
-<span id="tests-worked-examples-loft-L194">  ct_p = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-worked-examples-loft-L195"></span>
-<span id="tests-worked-examples-loft-L196">  <span class="cm">// "spin AFTER move" — the point is carried out to x=11 and swung round</span></span>
-<span id="tests-worked-examples-loft-L197">  <span class="cm">// to the +z axis.</span></span>
-<span id="tests-worked-examples-loft-L198">  ct_spin_last = math::<span class="fn-call">mat4_transform</span>(math::<span class="fn-call">mat4_mul</span>(ct_spin, ct_move), ct_p);</span>
-<span id="tests-worked-examples-loft-L199">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">about</span>(ct_spin_last.x, <span class="nm">0.0</span>) &amp;&amp; <span class="fn-call">about</span>(ct_spin_last.z, <span class="nm">11.0</span>),</span>
-<span id="tests-worked-examples-loft-L200">         <span class="st">"spin-after-move lands at ({ct_spin_last.x}, {ct_spin_last.y}, {ct_spin_last.z})"</span>);</span>
-<span id="tests-worked-examples-loft-L201"></span>
-<span id="tests-worked-examples-loft-L202">  <span class="cm">// ⚠ Swap the arguments and the object is somewhere else entirely: it</span></span>
-<span id="tests-worked-examples-loft-L203">  <span class="cm">// is swung first, to z=1, and only then carried out along x.</span></span>
-<span id="tests-worked-examples-loft-L204">  ct_move_last = math::<span class="fn-call">mat4_transform</span>(math::<span class="fn-call">mat4_mul</span>(ct_move, ct_spin), ct_p);</span>
-<span id="tests-worked-examples-loft-L205">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">about</span>(ct_move_last.x, <span class="nm">10.0</span>) &amp;&amp; <span class="fn-call">about</span>(ct_move_last.z, <span class="nm">1.0</span>),</span>
-<span id="tests-worked-examples-loft-L206">         <span class="st">"move-after-spin lands at ({ct_move_last.x}, {ct_move_last.y}, {ct_move_last.z})"</span>);</span>
-<span id="tests-worked-examples-loft-L207"></span>
-<span id="tests-worked-examples-loft-L208">  <span class="cm">// ⚠ Column-major: the translation column is the LAST four floats.</span></span>
-<span id="tests-worked-examples-loft-L209">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((ct_move.m[<span class="nm">12</span>] ?? <span class="nm">0.0</span>) == <span class="nm">10.0</span>, <span class="st">"tx is m[12]"</span>);</span>
-<span id="tests-worked-examples-loft-L210">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((ct_move.m[<span class="nm">3</span>] ?? <span class="nm">0.0</span>) == <span class="nm">0.0</span>, <span class="st">"not m[3] — that slot is a column-0 element"</span>);</span>
+<span id="tests-worked-examples-loft-L38">#test</span>
+<span id="tests-worked-examples-loft-L39"><span class="kw">fn</span> <span class="fn-call">test_building_a_triangle_by_index</span>() {</span>
+<span id="tests-worked-examples-loft-L40">  bi_m = mesh::<span class="fn-call">mesh</span>(<span class="st">"wedge"</span>);</span>
+<span id="tests-worked-examples-loft-L41">  bi_n = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-worked-examples-loft-L42">  bi_uv = math::<span class="fn-call">vec2</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-worked-examples-loft-L43"></span>
+<span id="tests-worked-examples-loft-L44">  <span class="cm">// ⚠ Keep the returned index.  There is no `add_triangle(v0, v1, v2)`</span></span>
+<span id="tests-worked-examples-loft-L45">  <span class="cm">// taking vertices — the mesh is index-addressed all the way down.</span></span>
+<span id="tests-worked-examples-loft-L46">  bi_a = bi_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), bi_n, bi_uv));</span>
+<span id="tests-worked-examples-loft-L47">  bi_b = bi_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), bi_n, bi_uv));</span>
+<span id="tests-worked-examples-loft-L48">  bi_c = bi_m.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>), bi_n, bi_uv));</span>
+<span id="tests-worked-examples-loft-L49">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(bi_a == <span class="nm">0</span> &amp;&amp; bi_b == <span class="nm">1</span> &amp;&amp; bi_c == <span class="nm">2</span>, <span class="st">"indices count from zero"</span>);</span>
+<span id="tests-worked-examples-loft-L50">  bi_m.<span class="fn-call">add_triangle</span>(bi_a, bi_b, bi_c);</span>
+<span id="tests-worked-examples-loft-L51">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(mesh::<span class="fn-call">mesh_to_floats</span>(bi_m)) == <span class="nm">18</span>, <span class="st">"one triangle is 3 verts x stride 6"</span>);</span>
+<span id="tests-worked-examples-loft-L52"></span>
+<span id="tests-worked-examples-loft-L53">  <span class="cm">// ⚠ Now the mistake, spelled the way it types: a fourth vertex was</span></span>
+<span id="tests-worked-examples-loft-L54">  <span class="cm">// planned and never added, so the index is one past the end.</span></span>
+<span id="tests-worked-examples-loft-L55">  bi_m.<span class="fn-call">add_triangle</span>(bi_a, bi_b, <span class="nm">3</span>);</span>
+<span id="tests-worked-examples-loft-L56">  bi_buf = mesh::<span class="fn-call">mesh_to_floats</span>(bi_m);</span>
+<span id="tests-worked-examples-loft-L57"></span>
+<span id="tests-worked-examples-loft-L58">  <span class="cm">// Nothing raised.  The buffer is not short by one TRIANGLE (36 floats),</span></span>
+<span id="tests-worked-examples-loft-L59">  <span class="cm">// it is short by one VERTEX — so it no longer divides into triangles</span></span>
+<span id="tests-worked-examples-loft-L60">  <span class="cm">// and every vertex after the gap is read as part of the wrong one.</span></span>
+<span id="tests-worked-examples-loft-L61">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(bi_m.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">2</span>, <span class="st">"the mesh still holds two triangles"</span>);</span>
+<span id="tests-worked-examples-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(bi_buf) == <span class="nm">30</span>, <span class="st">"the buffer is {len(bi_buf)} floats, not 36"</span>);</span>
+<span id="tests-worked-examples-loft-L63">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(bi_buf) % <span class="nm">18</span> != <span class="nm">0</span>, <span class="st">"and no longer divides into whole triangles"</span>);</span>
+<span id="tests-worked-examples-loft-L64"></span>
+<span id="tests-worked-examples-loft-L65">  <span class="cm">// The check worth writing, because the library does not: an index is</span></span>
+<span id="tests-worked-examples-loft-L66">  <span class="cm">// valid exactly while it is less than the vertex count at flatten time.</span></span>
+<span id="tests-worked-examples-loft-L67">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">indices_in_range</span>(bi_m), <span class="st">"the wedge has an out-of-range index"</span>);</span>
+<span id="tests-worked-examples-loft-L68">  bi_ok = mesh::<span class="fn-call">plane</span>(<span class="st">"ground"</span>, <span class="nm">2.0</span>, <span class="nm">2.0</span>);</span>
+<span id="tests-worked-examples-loft-L69">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">indices_in_range</span>(bi_ok), <span class="st">"a built-in primitive never has one"</span>);</span>
+<span id="tests-worked-examples-loft-L70">}</span>
+<span id="tests-worked-examples-loft-L71"></span>
+<span id="tests-worked-examples-loft-L72"><span class="cm">// The guard the example above recommends, run before uploading a mesh a</span></span>
+<span id="tests-worked-examples-loft-L73"><span class="cm">// caller assembled itself.</span></span>
+<span id="tests-worked-examples-loft-L74"><span class="kw">fn</span> <span class="fn-call">indices_in_range</span>(ir_m: const mesh::<span class="en">Mesh</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="tests-worked-examples-loft-L75">  ir_n = ir_m.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>();</span>
+<span id="tests-worked-examples-loft-L76">  <span class="kw">for</span> ir_t <span class="kw">in</span> ir_m.triangles {</span>
+<span id="tests-worked-examples-loft-L77">    <span class="kw">if</span> ir_t.a &lt; <span class="nm">0</span> || ir_t.a &gt;= ir_n { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="tests-worked-examples-loft-L78">    <span class="kw">if</span> ir_t.b &lt; <span class="nm">0</span> || ir_t.b &gt;= ir_n { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="tests-worked-examples-loft-L79">    <span class="kw">if</span> ir_t.c &lt; <span class="nm">0</span> || ir_t.c &gt;= ir_n { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="tests-worked-examples-loft-L80">  }</span>
+<span id="tests-worked-examples-loft-L81">  <span class="kw">true</span></span>
+<span id="tests-worked-examples-loft-L82">}</span>
+<span id="tests-worked-examples-loft-L83"></span>
+<span id="tests-worked-examples-loft-L84"><span class="cm">// Handing a mesh to the GPU.</span></span>
+<span id="tests-worked-examples-loft-L85"><span class="cm">//</span></span>
+<span id="tests-worked-examples-loft-L86"><span class="cm">// ⚠⚠ **Two flatten doors, one return type, and the STRIDE is the</span></span>
+<span id="tests-worked-examples-loft-L87"><span class="cm">// difference.**  Both answer `vector&lt;single&gt;`; `mesh_to_floats` packs</span></span>
+<span id="tests-worked-examples-loft-L88"><span class="cm">// position+normal at stride 6 and `mesh_to_floats_uv` packs</span></span>
+<span id="tests-worked-examples-loft-L89"><span class="cm">// position+normal+uv at stride 8.  The number has to travel to the</span></span>
+<span id="tests-worked-examples-loft-L90"><span class="cm">// consumer by hand, and a buffer read at the wrong stride is a mesh that</span></span>
+<span id="tests-worked-examples-loft-L91"><span class="cm">// draws, tumbling.</span></span>
+<span id="tests-worked-examples-loft-L92"><span class="cm">// @MSH-002 — the stride is the contract, and the buffer expands triangles</span></span>
+<span id="tests-worked-examples-loft-L93">#test</span>
+<span id="tests-worked-examples-loft-L94"><span class="kw">fn</span> <span class="fn-call">test_flattening_for_upload</span>() {</span>
+<span id="tests-worked-examples-loft-L95">  fu_cube = mesh::<span class="fn-call">cube</span>();</span>
+<span id="tests-worked-examples-loft-L96">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(fu_cube.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">24</span> &amp;&amp; fu_cube.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">12</span>, <span class="st">"24 verts, 12 tris"</span>);</span>
+<span id="tests-worked-examples-loft-L97"></span>
+<span id="tests-worked-examples-loft-L98">  <span class="cm">// ⚠ The buffer is sized by TRIANGLES, not vertices: each triangle</span></span>
+<span id="tests-worked-examples-loft-L99">  <span class="cm">// emits its three vertices in full, so a shared vertex is written once</span></span>
+<span id="tests-worked-examples-loft-L100">  <span class="cm">// per triangle that uses it.  There are no indices on the far side.</span></span>
+<span id="tests-worked-examples-loft-L101">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(mesh::<span class="fn-call">mesh_to_floats</span>(fu_cube)) == <span class="nm">12</span> * <span class="nm">3</span> * <span class="nm">6</span>, <span class="st">"stride 6: {len(mesh::mesh_to_floats(fu_cube))}"</span>);</span>
+<span id="tests-worked-examples-loft-L102">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(mesh::<span class="fn-call">mesh_to_floats_uv</span>(fu_cube)) == <span class="nm">12</span> * <span class="nm">3</span> * <span class="nm">8</span>, <span class="st">"stride 8: {len(mesh::mesh_to_floats_uv(fu_cube))}"</span>);</span>
+<span id="tests-worked-examples-loft-L103"></span>
+<span id="tests-worked-examples-loft-L104">  <span class="cm">// ...so the buffer length says nothing about the vertex count — 24</span></span>
+<span id="tests-worked-examples-loft-L105">  <span class="cm">// vertices became 36 emitted ones — and the two doors' answers are the</span></span>
+<span id="tests-worked-examples-loft-L106">  <span class="cm">// same type and the same mesh at different widths.</span></span>
+<span id="tests-worked-examples-loft-L107">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(mesh::<span class="fn-call">mesh_to_floats</span>(fu_cube)) / <span class="nm">6</span> == <span class="nm">36</span>, <span class="st">"36 emitted vertices from 24 stored"</span>);</span>
+<span id="tests-worked-examples-loft-L108"></span>
+<span id="tests-worked-examples-loft-L109">  <span class="cm">// ⚠ And the degenerate case that reads as success: a mesh with</span></span>
+<span id="tests-worked-examples-loft-L110">  <span class="cm">// vertices but no triangles flattens to an EMPTY buffer.  Uploading it</span></span>
+<span id="tests-worked-examples-loft-L111">  <span class="cm">// is a legal call that draws nothing, and nothing says why.</span></span>
+<span id="tests-worked-examples-loft-L112">  fu_loose = mesh::<span class="fn-call">mesh</span>(<span class="st">"no-faces"</span>);</span>
+<span id="tests-worked-examples-loft-L113">  fu_up = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-worked-examples-loft-L114">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..3</span> {</span>
+<span id="tests-worked-examples-loft-L115">    fu_loose.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>), fu_up, math::<span class="fn-call">vec2</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>)));</span>
+<span id="tests-worked-examples-loft-L116">  }</span>
+<span id="tests-worked-examples-loft-L117">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(fu_loose.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">3</span>, <span class="st">"three vertices are stored"</span>);</span>
+<span id="tests-worked-examples-loft-L118">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(mesh::<span class="fn-call">mesh_to_floats</span>(fu_loose)) == <span class="nm">0</span>, <span class="st">"and none of them reach the buffer"</span>);</span>
+<span id="tests-worked-examples-loft-L119"></span>
+<span id="tests-worked-examples-loft-L120">  <span class="cm">// The first vertex of the first triangle, read at its own stride — the</span></span>
+<span id="tests-worked-examples-loft-L121">  <span class="cm">// check that a consumer's stride and this one agree.</span></span>
+<span id="tests-worked-examples-loft-L122">  fu_plane = mesh::<span class="fn-call">plane</span>(<span class="st">"ground"</span>, <span class="nm">2.0</span>, <span class="nm">2.0</span>);</span>
+<span id="tests-worked-examples-loft-L123">  fu_buf = mesh::<span class="fn-call">mesh_to_floats_uv</span>(fu_plane);</span>
+<span id="tests-worked-examples-loft-L124">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(fu_buf) == <span class="nm">2</span> * <span class="nm">3</span> * <span class="nm">8</span>, <span class="st">"plane at stride 8"</span>);</span>
+<span id="tests-worked-examples-loft-L125">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">f_at</span>(fu_buf, <span class="nm">3</span>) == <span class="nm">0.0</span> &amp;&amp; <span class="fn-call">f_at</span>(fu_buf, <span class="nm">4</span>) == <span class="nm">1.0</span> &amp;&amp; <span class="fn-call">f_at</span>(fu_buf, <span class="nm">5</span>) == <span class="nm">0.0</span>,</span>
+<span id="tests-worked-examples-loft-L126">         <span class="st">"floats 3..5 are the normal, and it points up"</span>);</span>
+<span id="tests-worked-examples-loft-L127">}</span>
+<span id="tests-worked-examples-loft-L128"></span>
+<span id="tests-worked-examples-loft-L129"><span class="cm">// Read one float out of a flat buffer.  The buffer is `vector&lt;single&gt;`,</span></span>
+<span id="tests-worked-examples-loft-L130"><span class="cm">// so a `?? ` default has to be a `single` too.</span></span>
+<span id="tests-worked-examples-loft-L131"><span class="kw">fn</span> <span class="fn-call">f_at</span>(fa_buf: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt;, fa_i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> {</span>
+<span id="tests-worked-examples-loft-L132">  (fa_buf[fa_i] ?? (<span class="nm">0.0</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>)) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span></span>
+<span id="tests-worked-examples-loft-L133">}</span>
+<span id="tests-worked-examples-loft-L134"></span>
+<span id="tests-worked-examples-loft-L135"><span class="cm">// Which way does a face point?</span></span>
+<span id="tests-worked-examples-loft-L136"><span class="cm">//</span></span>
+<span id="tests-worked-examples-loft-L137"><span class="cm">// ⚠⚠ **A mesh makes that claim TWICE — once as the stored vertex normal</span></span>
+<span id="tests-worked-examples-loft-L138"><span class="cm">// and once as the winding order — and nothing checks that the two</span></span>
+<span id="tests-worked-examples-loft-L139"><span class="cm">// agree.**  `add_quad(i0, i1, i2, i3)` emits (i0,i1,i2) and (i0,i2,i3),</span></span>
+<span id="tests-worked-examples-loft-L140"><span class="cm">// so the corner order decides the winding; the normal is whatever the</span></span>
+<span id="tests-worked-examples-loft-L141"><span class="cm">// caller put in the vertex.  Get them opposite and the lighting is right</span></span>
+<span id="tests-worked-examples-loft-L142"><span class="cm">// while the face is invisible under back-face culling.</span></span>
+<span id="tests-worked-examples-loft-L143"><span class="cm">// @MSH-003 — winding and the stored normal are two independent claims</span></span>
+<span id="tests-worked-examples-loft-L144">#test</span>
+<span id="tests-worked-examples-loft-L145"><span class="kw">fn</span> <span class="fn-call">test_which_way_a_face_points</span>() {</span>
+<span id="tests-worked-examples-loft-L146">  <span class="cm">// `plane` passes its corners in reverse (v0, v3, v2, v1) precisely so</span></span>
+<span id="tests-worked-examples-loft-L147">  <span class="cm">// the winding agrees with the +y normal it stores.</span></span>
+<span id="tests-worked-examples-loft-L148">  wf_p = mesh::<span class="fn-call">plane</span>(<span class="st">"ground"</span>, <span class="nm">2.0</span>, <span class="nm">3.0</span>);</span>
+<span id="tests-worked-examples-loft-L149">  wf_t = wf_p.triangles[<span class="nm">0</span>];</span>
+<span id="tests-worked-examples-loft-L150">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(wf_t.a == <span class="nm">0</span> &amp;&amp; wf_t.b == <span class="nm">3</span> &amp;&amp; wf_t.c == <span class="nm">2</span>, <span class="st">"the quad is wound backwards on purpose"</span>);</span>
+<span id="tests-worked-examples-loft-L151">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">geometric_normal_y</span>(wf_p, <span class="nm">0</span>) &gt; <span class="nm">0.0</span>, <span class="st">"the winding says up"</span>);</span>
+<span id="tests-worked-examples-loft-L152">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((wf_p.vertices[<span class="nm">0</span>].normal.y ?? <span class="nm">0.0</span>) == <span class="nm">1.0</span>, <span class="st">"and so does the stored normal"</span>);</span>
+<span id="tests-worked-examples-loft-L153"></span>
+<span id="tests-worked-examples-loft-L154">  <span class="cm">// ⚠ The same four corners in the order they read naturally:</span></span>
+<span id="tests-worked-examples-loft-L155">  wf_r = mesh::<span class="fn-call">mesh</span>(<span class="st">"flipped"</span>);</span>
+<span id="tests-worked-examples-loft-L156">  wf_up = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-worked-examples-loft-L157">  wf_0 = wf_r.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(-<span class="nm">1.0</span>, <span class="nm">0.0</span>, -<span class="nm">1.5</span>), wf_up, math::<span class="fn-call">vec2</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>)));</span>
+<span id="tests-worked-examples-loft-L158">  wf_1 = wf_r.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>( <span class="nm">1.0</span>, <span class="nm">0.0</span>, -<span class="nm">1.5</span>), wf_up, math::<span class="fn-call">vec2</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>)));</span>
+<span id="tests-worked-examples-loft-L159">  wf_2 = wf_r.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>( <span class="nm">1.0</span>, <span class="nm">0.0</span>,  <span class="nm">1.5</span>), wf_up, math::<span class="fn-call">vec2</span>(<span class="nm">1.0</span>, <span class="nm">1.0</span>)));</span>
+<span id="tests-worked-examples-loft-L160">  wf_3 = wf_r.<span class="fn-call">add_vertex</span>(mesh::<span class="fn-call">vertex</span>(math::<span class="fn-call">vec3</span>(-<span class="nm">1.0</span>, <span class="nm">0.0</span>,  <span class="nm">1.5</span>), wf_up, math::<span class="fn-call">vec2</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>)));</span>
+<span id="tests-worked-examples-loft-L161">  wf_r.<span class="fn-call">add_quad</span>(wf_0, wf_1, wf_2, wf_3);</span>
+<span id="tests-worked-examples-loft-L162"></span>
+<span id="tests-worked-examples-loft-L163">  <span class="cm">// Same corners, same stored normal — and the face now points DOWN.</span></span>
+<span id="tests-worked-examples-loft-L164">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">geometric_normal_y</span>(wf_r, <span class="nm">0</span>) &lt; <span class="nm">0.0</span>, <span class="st">"the winding says down"</span>);</span>
+<span id="tests-worked-examples-loft-L165">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((wf_r.vertices[<span class="nm">0</span>].normal.y ?? <span class="nm">0.0</span>) == <span class="nm">1.0</span>, <span class="st">"while the stored normal still says up"</span>);</span>
+<span id="tests-worked-examples-loft-L166"></span>
+<span id="tests-worked-examples-loft-L167">  <span class="cm">// ...and the two meshes are indistinguishable by everything the API</span></span>
+<span id="tests-worked-examples-loft-L168">  <span class="cm">// reports: same counts, same positions, same normals.</span></span>
+<span id="tests-worked-examples-loft-L169">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(wf_r.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>() == wf_p.vertices.<span class="bi"><a href="stdlib-text.html">len</a></span>(), <span class="st">"same vertex count"</span>);</span>
+<span id="tests-worked-examples-loft-L170">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(wf_r.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>() == wf_p.triangles.<span class="bi"><a href="stdlib-text.html">len</a></span>(), <span class="st">"same triangle count"</span>);</span>
+<span id="tests-worked-examples-loft-L171">}</span>
+<span id="tests-worked-examples-loft-L172"></span>
+<span id="tests-worked-examples-loft-L173"><span class="cm">// The winding of triangle `gn_i`, as its geometric normal's y component.</span></span>
+<span id="tests-worked-examples-loft-L174"><span class="cm">// Positive means counter-clockwise seen from +y.</span></span>
+<span id="tests-worked-examples-loft-L175"><span class="kw">fn</span> <span class="fn-call">geometric_normal_y</span>(gn_m: const mesh::<span class="en">Mesh</span>, gn_i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> {</span>
+<span id="tests-worked-examples-loft-L176">  <span class="cm">// `?` on each element read: an index the mesh does not hold reads as the zero</span></span>
+<span id="tests-worked-examples-loft-L177">  <span class="cm">// vertex, whose cross product is the zero vector — so a bad index answers 0.0 and</span></span>
+<span id="tests-worked-examples-loft-L178">  <span class="cm">// fails the caller's `&lt; 0.0` / `&gt; 0.0` assertion instead of passing quietly.</span></span>
+<span id="tests-worked-examples-loft-L179">  gn_t = gn_m.triangles[gn_i]?;</span>
+<span id="tests-worked-examples-loft-L180">  gn_a = gn_m.vertices[gn_t.a]?.pos;</span>
+<span id="tests-worked-examples-loft-L181">  gn_b = gn_m.vertices[gn_t.b]?.pos;</span>
+<span id="tests-worked-examples-loft-L182">  gn_c = gn_m.vertices[gn_t.c]?.pos;</span>
+<span id="tests-worked-examples-loft-L183">  math::<span class="fn-call">cross</span>(math::<span class="fn-call">sub3</span>(gn_b, gn_a), math::<span class="fn-call">sub3</span>(gn_c, gn_a)).y</span>
+<span id="tests-worked-examples-loft-L184">}</span>
+<span id="tests-worked-examples-loft-L185"></span>
+<span id="tests-worked-examples-loft-L186"><span class="cm">// Composing transforms.</span></span>
+<span id="tests-worked-examples-loft-L187"><span class="cm">//</span></span>
+<span id="tests-worked-examples-loft-L188"><span class="cm">// ⚠⚠ **`mat4_mul(A, B)` applies B FIRST**, and the two orders are both</span></span>
+<span id="tests-worked-examples-loft-L189"><span class="cm">// well-typed calls that put the object in different places.  The storage</span></span>
+<span id="tests-worked-examples-loft-L190"><span class="cm">// is COLUMN-major too, so a translation lives at `m[12..14]`, not at</span></span>
+<span id="tests-worked-examples-loft-L191"><span class="cm">// `m[3]`, `m[7]`, `m[11]` — a matrix copied in from a row-major source</span></span>
+<span id="tests-worked-examples-loft-L192"><span class="cm">// transposes silently.</span></span>
+<span id="tests-worked-examples-loft-L193"><span class="cm">// @MSH-004 — the right-hand matrix is applied first, and the layout is column-major</span></span>
+<span id="tests-worked-examples-loft-L194">#test</span>
+<span id="tests-worked-examples-loft-L195"><span class="kw">fn</span> <span class="fn-call">test_composing_a_transform</span>() {</span>
+<span id="tests-worked-examples-loft-L196">  ct_move = math::<span class="fn-call">mat4_translate</span>(<span class="nm">10.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-worked-examples-loft-L197">  ct_spin = math::<span class="fn-call">mat4_rotate_y</span>(<span class="nm">1.5707963267948966</span>);        <span class="cm">// a quarter turn</span></span>
+<span id="tests-worked-examples-loft-L198">  ct_p = math::<span class="fn-call">vec3</span>(<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-worked-examples-loft-L199"></span>
+<span id="tests-worked-examples-loft-L200">  <span class="cm">// "spin AFTER move" — the point is carried out to x=11 and swung round</span></span>
+<span id="tests-worked-examples-loft-L201">  <span class="cm">// to the +z axis.</span></span>
+<span id="tests-worked-examples-loft-L202">  ct_spin_last = math::<span class="fn-call">mat4_transform</span>(math::<span class="fn-call">mat4_mul</span>(ct_spin, ct_move), ct_p);</span>
+<span id="tests-worked-examples-loft-L203">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">about</span>(ct_spin_last.x, <span class="nm">0.0</span>) &amp;&amp; <span class="fn-call">about</span>(ct_spin_last.z, <span class="nm">11.0</span>),</span>
+<span id="tests-worked-examples-loft-L204">         <span class="st">"spin-after-move lands at ({ct_spin_last.x}, {ct_spin_last.y}, {ct_spin_last.z})"</span>);</span>
+<span id="tests-worked-examples-loft-L205"></span>
+<span id="tests-worked-examples-loft-L206">  <span class="cm">// ⚠ Swap the arguments and the object is somewhere else entirely: it</span></span>
+<span id="tests-worked-examples-loft-L207">  <span class="cm">// is swung first, to z=1, and only then carried out along x.</span></span>
+<span id="tests-worked-examples-loft-L208">  ct_move_last = math::<span class="fn-call">mat4_transform</span>(math::<span class="fn-call">mat4_mul</span>(ct_move, ct_spin), ct_p);</span>
+<span id="tests-worked-examples-loft-L209">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">about</span>(ct_move_last.x, <span class="nm">10.0</span>) &amp;&amp; <span class="fn-call">about</span>(ct_move_last.z, <span class="nm">1.0</span>),</span>
+<span id="tests-worked-examples-loft-L210">         <span class="st">"move-after-spin lands at ({ct_move_last.x}, {ct_move_last.y}, {ct_move_last.z})"</span>);</span>
 <span id="tests-worked-examples-loft-L211"></span>
-<span id="tests-worked-examples-loft-L212">  <span class="cm">// `mat4_trs` is the same composition in one call, for the common case.</span></span>
-<span id="tests-worked-examples-loft-L213">  ct_trs = math::<span class="fn-call">mat4_trs</span>(<span class="nm">10.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.5707963267948966</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-worked-examples-loft-L214">  ct_via_trs = math::<span class="fn-call">mat4_transform</span>(ct_trs, ct_p);</span>
-<span id="tests-worked-examples-loft-L215">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">about</span>(ct_via_trs.x, <span class="nm">10.0</span>) &amp;&amp; <span class="fn-call">about</span>(ct_via_trs.z, <span class="nm">1.0</span>),</span>
-<span id="tests-worked-examples-loft-L216">         <span class="st">"trs scales, spins, then moves — the move-after-spin order"</span>);</span>
-<span id="tests-worked-examples-loft-L217">}</span>
-<span id="tests-worked-examples-loft-L218"></span>
-<span id="tests-worked-examples-loft-L219"><span class="kw">fn</span> <span class="fn-call">about</span>(ab_a: <span class="ty"><a href="stdlib-types.html">float</a></span>, ab_b: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="tests-worked-examples-loft-L220">  ab_d = ab_a - ab_b;</span>
-<span id="tests-worked-examples-loft-L221">  (<span class="kw">if</span> ab_d &lt; <span class="nm">0.0</span> { <span class="nm">0.0</span> - ab_d } <span class="kw">else</span> { ab_d }) &lt; <span class="nm">0.000001</span></span>
-<span id="tests-worked-examples-loft-L222">}</span>
-<span id="tests-worked-examples-loft-L223"></span>
-<span id="tests-worked-examples-loft-L224"><span class="cm">// Degenerate input.</span></span>
-<span id="tests-worked-examples-loft-L225"><span class="cm">//</span></span>
-<span id="tests-worked-examples-loft-L226"><span class="cm">// ⚠⚠ **Nothing here reports a degenerate case; it answers a zero.**</span></span>
-<span id="tests-worked-examples-loft-L227"><span class="cm">// `normalize3` of a zero-length vector is the zero vector (not null, not</span></span>
-<span id="tests-worked-examples-loft-L228"><span class="cm">// a fault), and every matrix builder that divides guards with `?? 0.0`.</span></span>
-<span id="tests-worked-examples-loft-L229"><span class="cm">// So a camera whose eye equals its target builds a matrix that collapses</span></span>
-<span id="tests-worked-examples-loft-L230"><span class="cm">// the whole world onto the origin, and the first sign is a black frame.</span></span>
-<span id="tests-worked-examples-loft-L231"><span class="cm">// @MSH-005 — a degenerate input answers zero, never an error</span></span>
-<span id="tests-worked-examples-loft-L232"><span class="kw">fn</span> <span class="fn-call">test_a_degenerate_camera</span>() {</span>
-<span id="tests-worked-examples-loft-L233">  di_zero = math::<span class="fn-call">normalize3</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>));</span>
-<span id="tests-worked-examples-loft-L234">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(math::<span class="fn-call">length3</span>(di_zero) == <span class="nm">0.0</span>, <span class="st">"normalizing nothing yields nothing"</span>);</span>
-<span id="tests-worked-examples-loft-L235">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(di_zero.x == <span class="nm">0.0</span> &amp;&amp; di_zero.y == <span class="nm">0.0</span> &amp;&amp; di_zero.z == <span class="nm">0.0</span>, <span class="st">"a zero vector, not a unit one"</span>);</span>
-<span id="tests-worked-examples-loft-L236"></span>
-<span id="tests-worked-examples-loft-L237">  <span class="cm">// A healthy camera keeps distances: something 5 in front of the eye</span></span>
-<span id="tests-worked-examples-loft-L238">  <span class="cm">// sits 5 down the view's -z.</span></span>
-<span id="tests-worked-examples-loft-L239">  di_eye = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">5.0</span>);</span>
-<span id="tests-worked-examples-loft-L240">  di_at = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-worked-examples-loft-L241">  di_up = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
-<span id="tests-worked-examples-loft-L242">  di_good = math::<span class="fn-call">mat4_look_at</span>(di_eye, di_at, di_up);</span>
-<span id="tests-worked-examples-loft-L243">  di_seen = math::<span class="fn-call">mat4_transform</span>(di_good, di_at);</span>
-<span id="tests-worked-examples-loft-L244">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">about</span>(di_seen.z, -<span class="nm">5.0</span>), <span class="st">"the target sits 5 down -z, at {di_seen.z}"</span>);</span>
-<span id="tests-worked-examples-loft-L245"></span>
-<span id="tests-worked-examples-loft-L246">  <span class="cm">// ⚠ Eye and target the same — one line in a controller that forgot to</span></span>
-<span id="tests-worked-examples-loft-L247">  <span class="cm">// offset the eye.  `look_at` normalizes a zero direction, and every</span></span>
-<span id="tests-worked-examples-loft-L248">  <span class="cm">// basis vector comes out zero.</span></span>
-<span id="tests-worked-examples-loft-L249">  di_bad = math::<span class="fn-call">mat4_look_at</span>(di_eye, di_eye, di_up);</span>
-<span id="tests-worked-examples-loft-L250">  di_lost = math::<span class="fn-call">mat4_transform</span>(di_bad, math::<span class="fn-call">vec3</span>(<span class="nm">7.0</span>, <span class="nm">8.0</span>, <span class="nm">9.0</span>));</span>
-<span id="tests-worked-examples-loft-L251">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(di_lost.x == <span class="nm">0.0</span> &amp;&amp; di_lost.y == <span class="nm">0.0</span> &amp;&amp; di_lost.z == <span class="nm">0.0</span>,</span>
-<span id="tests-worked-examples-loft-L252">         <span class="st">"every point maps to the origin: ({di_lost.x}, {di_lost.y}, {di_lost.z})"</span>);</span>
-<span id="tests-worked-examples-loft-L253"></span>
-<span id="tests-worked-examples-loft-L254">  <span class="cm">// The guard worth writing, since the library will not:</span></span>
-<span id="tests-worked-examples-loft-L255">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">can_look</span>(di_eye, di_eye), <span class="st">"eye == target is not a camera"</span>);</span>
-<span id="tests-worked-examples-loft-L256">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">can_look</span>(di_eye, di_at), <span class="st">"a real one is"</span>);</span>
-<span id="tests-worked-examples-loft-L257">}</span>
+<span id="tests-worked-examples-loft-L212">  <span class="cm">// ⚠ Column-major: the translation column is the LAST four floats.</span></span>
+<span id="tests-worked-examples-loft-L213">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((ct_move.m[<span class="nm">12</span>] ?? <span class="nm">0.0</span>) == <span class="nm">10.0</span>, <span class="st">"tx is m[12]"</span>);</span>
+<span id="tests-worked-examples-loft-L214">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((ct_move.m[<span class="nm">3</span>] ?? <span class="nm">0.0</span>) == <span class="nm">0.0</span>, <span class="st">"not m[3] — that slot is a column-0 element"</span>);</span>
+<span id="tests-worked-examples-loft-L215"></span>
+<span id="tests-worked-examples-loft-L216">  <span class="cm">// `mat4_trs` is the same composition in one call, for the common case.</span></span>
+<span id="tests-worked-examples-loft-L217">  ct_trs = math::<span class="fn-call">mat4_trs</span>(<span class="nm">10.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.5707963267948966</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-worked-examples-loft-L218">  ct_via_trs = math::<span class="fn-call">mat4_transform</span>(ct_trs, ct_p);</span>
+<span id="tests-worked-examples-loft-L219">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">about</span>(ct_via_trs.x, <span class="nm">10.0</span>) &amp;&amp; <span class="fn-call">about</span>(ct_via_trs.z, <span class="nm">1.0</span>),</span>
+<span id="tests-worked-examples-loft-L220">         <span class="st">"trs scales, spins, then moves — the move-after-spin order"</span>);</span>
+<span id="tests-worked-examples-loft-L221">}</span>
+<span id="tests-worked-examples-loft-L222"></span>
+<span id="tests-worked-examples-loft-L223"><span class="kw">fn</span> <span class="fn-call">about</span>(ab_a: <span class="ty"><a href="stdlib-types.html">float</a></span>, ab_b: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="tests-worked-examples-loft-L224">  ab_d = ab_a - ab_b;</span>
+<span id="tests-worked-examples-loft-L225">  (<span class="kw">if</span> ab_d &lt; <span class="nm">0.0</span> { <span class="nm">0.0</span> - ab_d } <span class="kw">else</span> { ab_d }) &lt; <span class="nm">0.000001</span></span>
+<span id="tests-worked-examples-loft-L226">}</span>
+<span id="tests-worked-examples-loft-L227"></span>
+<span id="tests-worked-examples-loft-L228"><span class="cm">// Degenerate input.</span></span>
+<span id="tests-worked-examples-loft-L229"><span class="cm">//</span></span>
+<span id="tests-worked-examples-loft-L230"><span class="cm">// ⚠⚠ **Nothing here reports a degenerate case; it answers a zero.**</span></span>
+<span id="tests-worked-examples-loft-L231"><span class="cm">// `normalize3` of a zero-length vector is the zero vector (not null, not</span></span>
+<span id="tests-worked-examples-loft-L232"><span class="cm">// a fault), and every matrix builder that divides guards with `?? 0.0`.</span></span>
+<span id="tests-worked-examples-loft-L233"><span class="cm">// So a camera whose eye equals its target builds a matrix that collapses</span></span>
+<span id="tests-worked-examples-loft-L234"><span class="cm">// the whole world onto the origin, and the first sign is a black frame.</span></span>
+<span id="tests-worked-examples-loft-L235"><span class="cm">// @MSH-005 — a degenerate input answers zero, never an error</span></span>
+<span id="tests-worked-examples-loft-L236">#test</span>
+<span id="tests-worked-examples-loft-L237"><span class="kw">fn</span> <span class="fn-call">test_a_degenerate_camera</span>() {</span>
+<span id="tests-worked-examples-loft-L238">  di_zero = math::<span class="fn-call">normalize3</span>(math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>));</span>
+<span id="tests-worked-examples-loft-L239">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(math::<span class="fn-call">length3</span>(di_zero) == <span class="nm">0.0</span>, <span class="st">"normalizing nothing yields nothing"</span>);</span>
+<span id="tests-worked-examples-loft-L240">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(di_zero.x == <span class="nm">0.0</span> &amp;&amp; di_zero.y == <span class="nm">0.0</span> &amp;&amp; di_zero.z == <span class="nm">0.0</span>, <span class="st">"a zero vector, not a unit one"</span>);</span>
+<span id="tests-worked-examples-loft-L241"></span>
+<span id="tests-worked-examples-loft-L242">  <span class="cm">// A healthy camera keeps distances: something 5 in front of the eye</span></span>
+<span id="tests-worked-examples-loft-L243">  <span class="cm">// sits 5 down the view's -z.</span></span>
+<span id="tests-worked-examples-loft-L244">  di_eye = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">5.0</span>);</span>
+<span id="tests-worked-examples-loft-L245">  di_at = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-worked-examples-loft-L246">  di_up = math::<span class="fn-call">vec3</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>);</span>
+<span id="tests-worked-examples-loft-L247">  di_good = math::<span class="fn-call">mat4_look_at</span>(di_eye, di_at, di_up);</span>
+<span id="tests-worked-examples-loft-L248">  di_seen = math::<span class="fn-call">mat4_transform</span>(di_good, di_at);</span>
+<span id="tests-worked-examples-loft-L249">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">about</span>(di_seen.z, -<span class="nm">5.0</span>), <span class="st">"the target sits 5 down -z, at {di_seen.z}"</span>);</span>
+<span id="tests-worked-examples-loft-L250"></span>
+<span id="tests-worked-examples-loft-L251">  <span class="cm">// ⚠ Eye and target the same — one line in a controller that forgot to</span></span>
+<span id="tests-worked-examples-loft-L252">  <span class="cm">// offset the eye.  `look_at` normalizes a zero direction, and every</span></span>
+<span id="tests-worked-examples-loft-L253">  <span class="cm">// basis vector comes out zero.</span></span>
+<span id="tests-worked-examples-loft-L254">  di_bad = math::<span class="fn-call">mat4_look_at</span>(di_eye, di_eye, di_up);</span>
+<span id="tests-worked-examples-loft-L255">  di_lost = math::<span class="fn-call">mat4_transform</span>(di_bad, math::<span class="fn-call">vec3</span>(<span class="nm">7.0</span>, <span class="nm">8.0</span>, <span class="nm">9.0</span>));</span>
+<span id="tests-worked-examples-loft-L256">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(di_lost.x == <span class="nm">0.0</span> &amp;&amp; di_lost.y == <span class="nm">0.0</span> &amp;&amp; di_lost.z == <span class="nm">0.0</span>,</span>
+<span id="tests-worked-examples-loft-L257">         <span class="st">"every point maps to the origin: ({di_lost.x}, {di_lost.y}, {di_lost.z})"</span>);</span>
 <span id="tests-worked-examples-loft-L258"></span>
-<span id="tests-worked-examples-loft-L259"><span class="cm">// The check the example above recommends, before building a view matrix.</span></span>
-<span id="tests-worked-examples-loft-L260"><span class="kw">fn</span> <span class="fn-call">can_look</span>(cl_eye: const math::<span class="en">Vec3</span>, cl_at: const math::<span class="en">Vec3</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="tests-worked-examples-loft-L261">  math::<span class="fn-call">length3</span>(math::<span class="fn-call">sub3</span>(cl_at, cl_eye)) &gt; <span class="nm">0.0</span></span>
+<span id="tests-worked-examples-loft-L259">  <span class="cm">// The guard worth writing, since the library will not:</span></span>
+<span id="tests-worked-examples-loft-L260">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">can_look</span>(di_eye, di_eye), <span class="st">"eye == target is not a camera"</span>);</span>
+<span id="tests-worked-examples-loft-L261">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">can_look</span>(di_eye, di_at), <span class="st">"a real one is"</span>);</span>
 <span id="tests-worked-examples-loft-L262">}</span>
 <span id="tests-worked-examples-loft-L263"></span>
-<span id="tests-worked-examples-loft-L264"><span class="kw">fn</span> <span class="fn-call">main</span>() {</span>
-<span id="tests-worked-examples-loft-L265">  <span class="fn-call">test_building_a_triangle_by_index</span>();</span>
-<span id="tests-worked-examples-loft-L266">  <span class="fn-call">test_flattening_for_upload</span>();</span>
-<span id="tests-worked-examples-loft-L267">  <span class="fn-call">test_which_way_a_face_points</span>();</span>
-<span id="tests-worked-examples-loft-L268">  <span class="fn-call">test_composing_a_transform</span>();</span>
-<span id="tests-worked-examples-loft-L269">  <span class="fn-call">test_a_degenerate_camera</span>();</span>
-<span id="tests-worked-examples-loft-L270">  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"mesh3d worked examples passed"</span>);</span>
-<span id="tests-worked-examples-loft-L271">}</span>
+<span id="tests-worked-examples-loft-L264"><span class="cm">// The check the example above recommends, before building a view matrix.</span></span>
+<span id="tests-worked-examples-loft-L265"><span class="kw">fn</span> <span class="fn-call">can_look</span>(cl_eye: const math::<span class="en">Vec3</span>, cl_at: const math::<span class="en">Vec3</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="tests-worked-examples-loft-L266">  math::<span class="fn-call">length3</span>(math::<span class="fn-call">sub3</span>(cl_at, cl_eye)) &gt; <span class="nm">0.0</span></span>
+<span id="tests-worked-examples-loft-L267">}</span>
+<span id="tests-worked-examples-loft-L268"></span>
+<span id="tests-worked-examples-loft-L269"><span class="kw">fn</span> <span class="fn-call">main</span>() {</span>
+<span id="tests-worked-examples-loft-L270">  <span class="fn-call">test_building_a_triangle_by_index</span>();</span>
+<span id="tests-worked-examples-loft-L271">  <span class="fn-call">test_flattening_for_upload</span>();</span>
+<span id="tests-worked-examples-loft-L272">  <span class="fn-call">test_which_way_a_face_points</span>();</span>
+<span id="tests-worked-examples-loft-L273">  <span class="fn-call">test_composing_a_transform</span>();</span>
+<span id="tests-worked-examples-loft-L274">  <span class="fn-call">test_a_degenerate_camera</span>();</span>
+<span id="tests-worked-examples-loft-L275">  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"mesh3d worked examples passed"</span>);</span>
+<span id="tests-worked-examples-loft-L276">}</span>
 </code></pre>
 
   </article>

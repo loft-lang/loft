@@ -1,0 +1,54 @@
+uncarried	0
+port	lib/loft_bgen/src/bgen.loft
+port	lib/loft_cgen/src/cgen_bind.loft
+port	lib/loft_ir/src/binds.loft
+port	lib/loft_ir/src/ir.loft
+port	lib/loft_ir/src/lower.loft
+port	lib/loft_ir/src/narrow.loft
+port	lib/loft_ir/src/own.loft
+port	lib/loft_opt/src/opt_lease.loft
+port	selfhost/src/el.loft
+port	selfhost/src/el_convert.loft
+port	selfhost/src/el_def_fields.loft
+port	selfhost/src/el_def_package.loft
+port	selfhost/src/el_def_place_return.loft
+port	selfhost/src/el_def_types.loft
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_dispatch.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_binary.loft
+port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_generic.loft
+port	selfhost/src/el_ex_if.loft
+port	selfhost/src/el_ex_instance.loft
+port	selfhost/src/el_ex_iter_attr.loft
+port	selfhost/src/el_ex_member.loft
+port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_ex_operator.loft
+port	selfhost/src/el_ex_record_answers.loft
+port	selfhost/src/el_ex_return.loft
+port	selfhost/src/el_ex_substitute.loft
+port	selfhost/src/el_schema.loft
+port	selfhost/src/el_types.loft
+port	selfhost/src/report.loft
+port	selfhost/src/scope_args.loft
+port	selfhost/src/scope_buffers.loft
+port	selfhost/src/scope_capture_adoption.loft
+port	selfhost/src/scope_copy_view.loft
+port	selfhost/src/scope_drops.loft
+port	selfhost/src/scope_fn.loft
+port	selfhost/src/scope_free_vars.loft
+port	selfhost/src/scope_inline_returns.loft
+port	selfhost/src/scope_place_result.loft
+port	selfhost/src/scope_pure_reuse.loft
+port	selfhost/src/scope_scan.loft
+port	selfhost/src/scope_staying_closures.loft
+port	selfhost/src/scope_tuple_members.loft
+registered	@PLN10	no plan file in the repo (R2): a stamp
+registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
+registered	@FR-F-Bound	the port keeps a #bound loop's round check in el_vars (LoopRound) and builds it in el_loop_rounds::bound_check	selfhost/src/el_vars.loft
+registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
+registered	tests/scripts	the port picks a corpus entry point where it decides which functions take a buffer	selfhost/src/el_buffers.loft
+registered	@C71	the port reads a bufferless text return in its contract report	selfhost/src/el_contract.loft
+registered	@PLN166	the plan's definition index and child links are compile-speed structures of the Rust table; the port's el.loft looks a name up in its keyed names and walks the table for a variant, with the same answers

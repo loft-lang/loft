@@ -112,6 +112,16 @@ function, that closure read released memory.  A choice that stayed in the functi
 rest.  Make the choice inside a closure, `s2 = fn() { if p { nine() } else { s1() } };`, or give each its own
 `return` (#3274).
 
+**A struct or closure does not keep a closure that ends before it.**  In `if c { f = made(5); o = held(f); }`, where
+`held` puts a closure that calls `f` in the struct it answers and `o` is from outside the block, `f` is released at
+the block's end and `o.h()` read released memory.  The call is refused now.  Bind `f` first beside `o`, ahead of the
+block; a function that answers such a struct takes the closure as a parameter.  A program that never took the bad
+path was right, and is refused with the rest (#3402).
+
+**A call that may give a name another closure is refused.**  `fn cput(l: &fn() -> integer, f: fn() -> integer, c: boolean)
+{ if c { l = f; } }` left the closure with one owner or two after `cput(a, f, c)`, and it was released twice.  Write the
+choice at the call, `if c { a = f; }`, or let the function answer the closure (#3402).
+
 **A link of a chain of closures is not made again while a loop keeps the chain.**  After `b = wrap(f); a = wrap(b);` in a
 loop, with `a` from outside it, `if i == 1 { b = made(9); }` is refused: give the new closure a name of its own.
 Making the chain in an inner loop, over a closure of the outer one, is refused too: make `b` once, ahead of
@@ -1222,6 +1232,17 @@ its place, and the list then showed that record's values, with nothing said.  Th
 `return mk().ys;`, for a member of a list's element, and through a link.  Read through a loop over an
 argument, the answer was the argument's own list, and a `+=` on it changed both.  It is a copy now
 (loft#3262).
+
+**A list reached through a function that answers a link is the caller's own.**  With
+`fn def(e: E, n: integer) -> &D { e.defs[n]! }`, `def(e, 1).list[0]!.n = 5` wrote into a copy of the record
+and was lost (loft#3430), and `fn item(e: E, v: integer) -> &V { def(e, 1).list[v]! }` answered a part of that copy,
+which was never freed (loft#3303).
+
+**An element is found where it lies when the statement uses it.**  `e.defs[1]!.list[grow(e)]`, where `grow` adds to
+`e.defs`, read the room the list had left and answered null or another value, and `e.defs[1]!.list += [grow(e)]`
+was lost.  `e.defs[0]!.list = next(e)`, where `next` reads that same list, stored an empty one (loft#3475).  A function that is
+handed such an element and makes the list grow or shrink reads the element as it was at the call; one that writes the
+element after that is refused, where the write was lost without a word.
 
 **A variable read in the statement that binds it gives one error.**  `x = x + 1` for a new `x` was reported a second
 time as `Unknown variable 'x'`.

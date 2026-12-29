@@ -120,7 +120,20 @@ pub fn gives(b: ir::Bundle, g: integer, asked: vector<integer>) -> Gives {
   for a in answers(b, g) {
     value_gives(b, d.variables, d.code[0]!, a, asked, seen, out);
   }
+  // The places of the arguments: a twin that dropped a parameter keeps the variables' numbers.
+  out.params = [for p in out.params { place_of(d, p) }];
   out
+}
+
+// The place among the parameters of `d` of the one whose variable is `v`.
+fn place_of(d: ir::Definition, v: integer) -> integer {
+  name = scope_fn::name(d.variables, v);
+  for a in d.attributes {
+    if a.name == name {
+      return a#index;
+    }
+  }
+  v
 }
 
 // The closure record of each lambda an exit of function `g` answers, itself or by a local's name.
