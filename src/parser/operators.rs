@@ -170,20 +170,20 @@ impl Parser {
         if *pd != member {
             return None;
         }
-        // A member of a member lies in the record at the bottom, at the sum of their places.
+        // A member of a member lies in the record at the bottom, at the sum of their places.  The
+        // read stays as it was written where that record is not one to name.
+        let mut from = args.first()?;
+        let mut added = 0;
         while parts
-            && let [part, Value::Int(at), ..] = args.as_mut_slice()
-            && let Value::Call(inner, below) = part.unspan()
+            && matches!(args.get(1), Some(Value::Int(_)))
+            && let Value::Call(inner, below) = from.unspan()
             && *inner == member
-            && let [record, Value::Int(from), ..] = below.as_slice()
+            && let [record, Value::Int(at), ..] = below.as_slice()
         {
-            *at += *from;
-            *part = record.clone();
+            added += *at;
+            from = record;
         }
-        if args.is_empty() {
-            return None;
-        }
-        let (w, held) = match args[0].unspan() {
+        let (w, held) = match from.unspan() {
             Value::Call(fd, _)
                 if self.data.loft_defined(*fd)
                     && !self.data.def(*fd).returned_ref
@@ -195,7 +195,7 @@ impl Parser {
                 } else {
                     self.vars.work_refs(&holder, &mut self.lexer)
                 };
-                (w, v_set(w, args[0].clone()))
+                (w, v_set(w, from.clone()))
             }
             // A member of a discharge or a choice is held already (`hold_member_of_temp`).
             Value::Block(bl) if bl.name == "inline ref" => match bl.operators.as_slice() {
@@ -213,6 +213,9 @@ impl Parser {
             }
             _ => return None,
         };
+        if let Some(Value::Int(at)) = args.get_mut(1) {
+            *at += added;
+        }
         args[0] = Value::Var(w);
         Some((w, held))
     }
