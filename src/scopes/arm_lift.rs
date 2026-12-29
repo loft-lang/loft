@@ -37,9 +37,12 @@ fn owner_block_call(bl: &Block) -> Option<&Value> {
     }
 }
 
-/// Is `bl` the construction of a record: a struct literal, or a variant without fields (`Z`)?
+/// Is `bl` the construction of a record: a struct literal, a tuple literal written into a record
+/// of its own, or a variant without fields (`Z`)?
 fn constructs(bl: &Block) -> bool {
     bl.name == "Object"
+        || bl.name == "synthetic_tuple_return"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_LITERAL_SINK").is_some())
         || bl.name == "EnumUnitLit"
             && !crate::env_once!(std::env::var_os("LOFT_NO_UNIT_VARIANT_SINK").is_some())
 }

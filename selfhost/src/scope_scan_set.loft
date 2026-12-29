@@ -2596,7 +2596,9 @@ fn release_in_last(ops: vector<ir::Node>, ov: integer, free: integer, sentinel: 
 // port: constructs
 // Is `bl` the construction of a record: a struct literal, or a variant without fields (`Z`)?
 fn constructs(bl: ir::Block) -> boolean {
-  bl.name == "Object" || (bl.name == "EnumUnitLit" && env_variable("LOFT_NO_UNIT_VARIANT_SINK") == null)
+  bl.name == "Object"
+    || (bl.name == "synthetic_tuple_return" && env_variable("LOFT_NO_TUPLE_LITERAL_SINK") == null)
+    || (bl.name == "EnumUnitLit" && env_variable("LOFT_NO_UNIT_VARIANT_SINK") == null)
 }
 
 // The statement form of `Set(v, <value branch>)`:
