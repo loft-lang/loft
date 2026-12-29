@@ -143,8 +143,23 @@ fn collect(n: ir::Node, named: &vector<integer>, set: &vector<integer>) {
     NdSet { var, inner: _ } => if !set.contains(var) { set += [var]; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect(c, named, set);
+  match n {
+    NdSpan { inner: sub } => { collect(sub, named, set); },
+    NdCall { args: kids } => for kid in kids { collect(kid, named, set); },
+    NdCallRef { args: kids } => for kid in kids { collect(kid, named, set); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect(kid, named, set); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect(kid, named, set); },
+    NdInsert { items: kids } => for kid in kids { collect(kid, named, set); },
+    NdTuple { items: kids } => for kid in kids { collect(kid, named, set); },
+    NdParallel { arms: kids } => for kid in kids { collect(kid, named, set); },
+    NdSet { inner: sub } => { collect(sub, named, set); },
+    NdReturn { inner: sub } => { collect(sub, named, set); },
+    NdDrop { inner: sub } => { collect(sub, named, set); },
+    NdYield { inner: sub } => { collect(sub, named, set); },
+    NdTuplePut { inner: sub } => { collect(sub, named, set); },
+    NdIf { cond: when, t: yes, f: no } => { collect(when, named, set); collect(yes, named, set); collect(no, named, set); },
+    NdIter { create: made, next: walked, init: start } => { collect(made, named, set); collect(walked, named, set); collect(start, named, set); },
+    _ => {}
   }
 }
 
@@ -516,8 +531,23 @@ fn count_all(n: ir::Node, counts: &vector<integer>) {
     }
     counts[x] = counts[x]! + 1;
   }
-  for c in scope_fn::children(n) {
-    count_all(c, counts);
+  match n {
+    NdSpan { inner: sub } => { count_all(sub, counts); },
+    NdCall { args: kids } => for kid in kids { count_all(kid, counts); },
+    NdCallRef { args: kids } => for kid in kids { count_all(kid, counts); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { count_all(kid, counts); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { count_all(kid, counts); },
+    NdInsert { items: kids } => for kid in kids { count_all(kid, counts); },
+    NdTuple { items: kids } => for kid in kids { count_all(kid, counts); },
+    NdParallel { arms: kids } => for kid in kids { count_all(kid, counts); },
+    NdSet { inner: sub } => { count_all(sub, counts); },
+    NdReturn { inner: sub } => { count_all(sub, counts); },
+    NdDrop { inner: sub } => { count_all(sub, counts); },
+    NdYield { inner: sub } => { count_all(sub, counts); },
+    NdTuplePut { inner: sub } => { count_all(sub, counts); },
+    NdIf { cond: when, t: yes, f: no } => { count_all(when, counts); count_all(yes, counts); count_all(no, counts); },
+    NdIter { create: made, next: walked, init: start } => { count_all(made, counts); count_all(walked, counts); count_all(start, counts); },
+    _ => {}
   }
 }
 

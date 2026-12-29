@@ -121,7 +121,9 @@ fn test_a_32_bit_app_does_64_bit_work_only_where_it_is_allowed() {
   has(read("{dir}/out/main/CMakeLists.txt"), " PRIVATE -w -DLOFT_WIDTH32)\n");
   told = read("{dir}/out/loft-esp-report.txt");
   has(told, "\n64-bit arithmetic in this 32-bit app\n  n_main (the program (loft_app.c)) calls __muldi3 — allowed: a hash\n");
-  has(told, "to remove from {dir}/app/esp-width64.allow: n_gone\n");
+  has(told, "to remove from ");
+  // (By its real path: a temporary directory may be reached through a link.)
+  has(told, "{dir[(dir.rfind("/") ?? -1) + 1..]}/app/esp-width64.allow: n_gone\n");
   away(dir);
 }
 

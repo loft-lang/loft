@@ -3343,18 +3343,40 @@ impl Parser {
         let Value::Block(bl) = rhs.unspan() else {
             return None;
         };
-        if bl.name != "materialized_amp_field" || bl.operators.len() != 4 {
+        if bl.name != "materialized_amp_field" {
             return None;
         }
-        let Value::Call(d, args) = bl.operators[2].unspan() else {
+        // A `T?` source is held first where reading it twice would run it twice, and copied only
+        // where it is there.
+        let held = match bl.operators.as_slice() {
+            [first, _, _, _] => match first.unspan() {
+                Value::Set(h, view) if !matches!(view.unspan(), Value::Null) => Some((h, view)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let copy = bl.operators.iter().find_map(|op| match op.unspan() {
+            Value::If(_, _, fill) => match fill.unspan() {
+                Value::Block(f) if f.name == "materialized_amp_fill" => f.operators.last(),
+                _ => None,
+            },
+            Value::Call(d, _) if *d == copy_d => Some(op),
+            _ => None,
+        })?;
+        let Value::Call(d, args) = copy.unspan() else {
             return None;
         };
         if *d != copy_d || args.len() != 3 {
             return None;
         }
-        let Value::Var(w) = bl.operators[3].unspan() else {
+        let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan) else {
             return None;
         };
+        if let (Some((h, view)), Value::Var(read)) = (held, args[0].unspan())
+            && h == read
+        {
+            return Some((*w, (**view).clone()));
+        }
         Some((*w, args[0].clone()))
     }
 

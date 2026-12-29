@@ -132,7 +132,7 @@ fn test_intact_is_not_authentic() {
   // The whole command, with an index that names this build: right, then another digest.
   _ = mkdir_all("{root}/served");
   for d in [here, "00"] {
-    _ = file("{root}/served/index.json").write("{{\"schema_version\": 1, \"updated\": \"2026-01-01T00:00:00Z\", \"packages\": {{\"loft\": {{\"versions\": {{\"2026.12.0\": {{\"url\": \"\", \"sha256\": \"\", \"binaries\": {{\"t\": {{\"manifest_sha256\": \"{d}\"}}}}}}}}}}}}}}");
+    _ = file("{root}/served/index.json").write("{{\"schema_version\": 1, \"updated\": \"2026-01-01T00:00:00Z\", \"packages\": {{\"loft\": {{\"versions\": {{\"2026.12.0\": {{\"url\": \"\", \"sha256\": \"\", \"size\": 1, \"loft\": \"\", \"published\": \"\", \"binaries\": {{\"t\": {{\"manifest_sha256\": \"{d}\"}}}}}}}}}}}}}}");
     o = offline(root);
     o.home = "{root}/home-{d#index}";
     o.allow_stale = true;

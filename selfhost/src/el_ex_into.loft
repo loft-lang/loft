@@ -1479,6 +1479,63 @@ fn field_enum_hint(e: el::El, at: ir::TypeT) -> integer {
   }
 }
 
+// `@FR-L-CapOwn` — a literal written into a place the program reads (`s.h = H { f: … }`) replaces the
+// closures that place held, as `s.h.f = …` does.
+fn over_a_place(vars: el_vars::Vars, r: ir::Node) -> boolean {
+  len(vars.lit_place) == 1 && el_ir::unspan(r) == el_ir::unspan(vars.lit_place[0]!)
+}
+
+// `Parser::handle_field`'s last write: a struct built apart and copied over a member of such a place
+// releases the closures of the one it replaces.
+fn releases_replaced(e: el::El, vars: el_vars::Vars, write: ir::Node, at: ir::TypeT, r: ir::Node, val: ir::Node) -> ir::Node {
+  if e.first_pass || !over_a_place(vars, r) || env_variable("LOFT_NO_FIELD_WRITE_RELEASE") != null || !captures_only_lists(e, vars, val) {
+    return write;
+  }
+  match write {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpCopyRecord" && len(args) == 3 {
+      return ir::NdCall { def_nr: def_nr, args: [args[0]!, el_ex_place::release_displaced_closures(e, vars, args[1]!, args[1]!, at), args[2]!] };
+    },
+    _ => {}
+  }
+  write
+}
+
+// `Parser::captures_only_lists`: a closure is built, and no capture of it is a record.
+fn captures_only_lists(e: el::El, vars: el_vars::Vars, built: ir::Node) -> boolean {
+  builds_a_closure(built) && !captures_a_record(e, vars, built)
+}
+
+fn builds_a_closure(n: ir::Node) -> boolean {
+  match n {
+    NdBlock { block } => if block[0]!.name == "fn_ref_field_set" { return true; },
+    _ => {}
+  }
+  for ch in el_ir::children(n) {
+    if builds_a_closure(ch) {
+      return true;
+    }
+  }
+  false
+}
+
+fn captures_a_record(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpSetDbRef" {
+      match el_ir::unspan(args[2] ?? ir::NdNull) {
+        NdVar { n: x } => if !el_types::is_collection(el_types::base(el_vars::tp(vars, x))) { return true; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(n) {
+    if captures_a_record(e, vars, ch) {
+      return true;
+    }
+  }
+  false
+}
+
 #long "inherited"
 pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
   prev_fa_eh = vars.enum_hint;
@@ -2011,7 +2068,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           }
         } else if el_types::base(at) is TyFunction && el_ex_object::closure_lambda_at(e, vars, fe!) >= 0 {
           // A capturing lambda: its closure record is built in the field's child slot.
-          cw = el_ex_object::closure_field_write(e, vars, d, fname, r, el_ex_object::closure_lambda_at(e, vars, fe!), x.code, at, false);
+          cw = el_ex_object::closure_field_write(e, vars, d, fname, r, el_ex_object::closure_lambda_at(e, vars, fe!), x.code, at, over_a_place(vars, r));
           if cw == null {
             el::refuse(e, "a function-valued field given something other than a named function");
             return null;
@@ -2189,7 +2246,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             vars.lit_notes += ["{fname}:staged"];
           }
         }
-        list += [el_ex_object::set_field(e, d, a, r, fc!)];
+        list += [releases_replaced(e, vars, el_ex_object::set_field(e, d, a, r, fc!), at, r, fc!)];
         found += [fname];
       },
       _ => {}

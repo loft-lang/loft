@@ -8,7 +8,7 @@
 //
 // How a release's source becomes what a user sees of it is the caller's (`Reader`), so that nothing
 // here needs a compiler.
-use file_name;
+use scratch;
 use lil_api_diff;
 use lil_advisory;
 use lil_install;
@@ -573,7 +573,7 @@ fn tested(w: const Work, v: text, t: const Tools) -> Tested {
     eprintln("loft compat: `{w.name}` {v} ships no tests/ — nothing to check against");
     return CouldNotRun;
   }
-  base = "{file_name::scratch_dir()}/loft-compat-{w.name}-{now()}-{ticks()}";
+  base = scratch::place("compat-{w.name}");
   passes = t.passes;
   made = staged(published, published, "{base}/control/{w.name}") && staged(w.root, published, "{base}/subject/{w.name}");
   own = made && passes("{base}/control/{w.name}");

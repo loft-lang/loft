@@ -146,6 +146,7 @@ pub fn light_call(self: state::State, h: integer, idx: integer) {
   }
   if natives::ends_program(h, self.stk, self.stack_pos) {
     crt::fault_chain(self.call_chain());
+    self.keep_asked();
   }
   sp = natives::light(h, self.stk, self.stack_pos, self.lio, self.tbuf);
   if crt::test_faulted() {
@@ -324,16 +325,32 @@ pub fn call_line(self: state::State, call_pos: integer) -> integer {
   if lo == 0 { 0 } else { self.lines[2 * lo - 1] ?? 0 }
 }
 
+// The function a frame's `d` stands for (`state::worker_at` too), -1 for none.
+fn def_of(self: state::State, d: integer) -> integer {
+  if d >= -1 { return d; }
+  for st in self.starts {
+    // (A definition without a body shares its start with the next one, and has no name here.)
+    if st == -2 - d && len(self.names[st#index] ?? "") > 0 { return st#index; }
+  }
+  -1
+}
+
 // `RuntimeError::render_call_chain`: the functions the program is in, the innermost first and five at
-// most; "" for one alone, whose place says it already.
+// most; "" for one alone, whose place says it already.  A worker's calls end at the worker.
 pub fn call_chain(self: state::State) -> text {
-  n = self.depth;
+  n = 0;
+  #ends "one frame less each time"
+  while n < self.depth {
+    n += 1;
+    if self.frame_at(self.depth - n).d_nr < -1 { break; }
+  }
   if n <= 1 {
     return "";
   }
   out = "";
   for k in 0..min(n, 5) {
-    name = self.names[self.frame_at(n - 1 - k).d_nr] ?? "";
+    d = self.def_of(self.frame_at(self.depth - 1 - k).d_nr);
+    name = if d < 0 { "" } else { self.names[d] ?? "" };
     out += if k == 0 { "  in fn {name}() ← called from\n" } else { "        fn {name}()\n" };
   }
   if n > 5 { "{out}        … ({n - 5} more frames)\n" } else { out }
@@ -349,8 +366,23 @@ pub fn place(self: state::State) -> Place {
   if self.depth == 0 {
     return Place { path: "", line: 0 };
   }
-  d = self.frame_at(self.depth - 1).d_nr;
-  Place { path: self.files[self.def_files[d] ?? 0] ?? "", line: self.call_line(self.code_pos) }
+  d = self.def_of(self.frame_at(self.depth - 1).d_nr);
+  Place { path: if d < 0 { "" } else { self.files[self.def_files[d] ?? 0] ?? "" }, line: self.call_line(self.code_pos) }
+}
+
+// Keeps the place that the ending `assert` or `panic` on the stack names, as the source it is: the text
+// given may be the shorter name a message has.
+fn keep_asked(self: state::State) {
+  line = crt::stack_get(crt::SW_I64, self.stk, self.stack_pos - 8) ?? 0;
+  name = crt::stack_str_in(self.tbuf, self.stk, self.stack_pos - 24) ?? "";
+  if name == "" { return; }
+  for f in self.files {
+    if f == name || f.ends_with("/{name}") {
+      self.asked_path = f;
+      self.asked_line = line;
+      return;
+    }
+  }
 }
 
 // `store_trace::site`: the function, file and line of the bytecode position `pc`.
@@ -769,14 +801,14 @@ pub fn stack_trace(self: state::State) {
   self.image_ready(sf);
   for k in 0..self.depth {
     fr = self.frame_at(k);
-    d = fr.d_nr;
+    d = self.def_of(fr.d_nr);
     crt::vec_append(self.lio, vs, vr, vp, size);
     es = self.lio[0] ?? state::NULL_STORE;
     er = self.lio[1] ?? 0;
     ep = self.lio[2] ?? 0;
     crt::fill(es, er, ep, self.images[sf]!);
-    crt::set_text(es, er, ep, fpos, self.names[d] ?? "<worker>");
-    crt::set_text(es, er, ep, filepos, self.files[self.def_files[d] ?? 0] ?? "");
+    crt::set_text(es, er, ep, fpos, if d < 0 { "<worker>" } else { self.names[d] ?? "<worker>" });
+    crt::set_text(es, er, ep, filepos, if d < 0 { "" } else { self.files[self.def_files[d] ?? 0] ?? "" });
     line = if k == 0 { 0 } else { self.call_line(fr.call_pos) };
     if lwide {
       crt::set_int(es, er, ep, lpos, line);
@@ -823,6 +855,10 @@ pub fn c_call_native(self: state::State, idx: integer) {
   bits = if answer == "t" { 66 } else if ret == "v" { 0 } else if ret == "f64" { 65 } else if ret == "f32" { 33 } else { ret[1..ret.size()] as integer ?? 64 };
   self.lio[0] = 0;
   v = crt::c_call(self.stk, self.stack_pos, sym, args, bits, ret.starts_with("s"), idx, self.lio);
+  if (self.lio[0] ?? -1) == -2 {
+    at = self.place();
+    crt::crash_end("  in C:     `{sym}`, or what it called\n  at:       {at.path}:{at.line}\n{self.call_chain()}");
+  }
   if (self.lio[0] ?? -1) < 0 {
     self.stop("`#c` symbol '{sym}' not found — it is not in this process and no loaded library exports it. If it comes from an `[c] optional-libs` library, that library is not installed: ask `c_library_available(\"<soname>\")` before calling. Otherwise declare the library it comes from, or check the spelling");
     return;

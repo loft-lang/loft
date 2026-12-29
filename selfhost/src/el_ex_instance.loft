@@ -18,6 +18,7 @@ use el_ir;
 use fold;
 use el_vars;
 use el_types;
+use ir_pass_tree;
 use el_schema;
 use el_convert;
 use frame;
@@ -1948,7 +1949,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         cvar = match el_ir::unspan(ops[0]!) { NdVar { n: cvn } => cvn, _ => -1 };
         cname = match el_ir::unspan(ops[1]!) { NdText { s: csn } => csn, _ => "" };
         if cvar >= 0 && cname != "" && el::def(e, crec).known_type != el_schema::NO_TYPE {
-          return el_ex_name::closure_capture_read(e, vars, crec, cvar, cname, bl.result[0] ?? ir::TyVoid).code;
+          return el_ex_name::closure_capture_read(e, vars, crec, cvar, el_ex_closure::capture_slot(e, ctx_d, crec, cname), bl.result[0] ?? ir::TyVoid).code;
         }
       }
       if bl.name == "tvslotfield" && len(ops) == 1 {
@@ -2021,8 +2022,10 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         bl.operators = ops;
         return el_ex_name::lower_open_object(e, vars, bl, h, bound);
       }
-      if !is_tv_bound && bl.name == "materialized_amp_field" && len(ops) == 4 && !(b is TyReference || el_types::struct_enum_def(b) >= 0 || keyed_kind(b)) {
-        return match ops[2]! { NdCall { args: mfa } => if len(mfa) > 0 { mfa[0]! } else { ir::NdBlock { block: [bl] } }, _ => ir::NdBlock { block: [bl] } };
+      if !is_tv_bound && bl.name == "materialized_amp_field" && !(b is TyReference || el_types::struct_enum_def(b) >= 0 || keyed_kind(b)) {
+        whole_mf = ir_pass_tree::with_operators(bl, ops);
+        copied_mf = el_ex_assign_link::peel_materialized(e, whole_mf);
+        return if len(copied_mf) == 2 { copied_mf[1]! } else { ir::NdBlock { block: [whole_mf] } };
       }
       if !is_tv_bound {
         bl.operators = ops;

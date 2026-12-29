@@ -719,7 +719,17 @@ impl Parser {
     /// ended binding's, and pass 2's first bind of the ended binding then met it as a type
     /// change (`if c { b = later_r(); return b.a } b = earlier_v();`).  Pass 2 splits wherever
     /// pass 1 did, so the split is the statement's on both passes.
+    ///
+    /// Where a closure captured the ended binding, a new variable at any type (loft#3017): the
+    /// closure holds that variable's value, its cell or its store, and none of the new binding's.
+    /// So too where the ended binding held a closure, whose record has one name (`@FR-L-CapOnce`).
     pub(crate) fn rebind_split_unforced(&self, old: u16, tp: &Type) -> bool {
+        if self.first_pass
+            && (self.captured_vars.contains(&(self.context, old))
+                || matches!(self.vars.tp(old).base(), Type::Function(..)))
+        {
+            return true;
+        }
         if tp.is_unknown() || self.vars.is_declared(old) {
             return false;
         }
@@ -732,6 +742,165 @@ impl Parser {
         )) != u16::MAX
     }
 
+    /// The variables of this body the lambda just parsed captured, for
+    /// [`Self::rebind_split_unforced`].
+    pub(crate) fn note_captured_vars(&mut self, captured: &[(String, Type)]) {
+        if !self.first_pass {
+            return;
+        }
+        for (name, _) in captured {
+            let v = self.vars.var(crate::variables::VarName::written(name));
+            if v != u16::MAX {
+                self.captured_vars.insert((self.context, v));
+            }
+        }
+    }
+
+    /// Pass 1, before a lambda is entered: each name the lambda may capture whose binding took over
+    /// the variable of an ended one gets a variable apart (loft#3017).  The bind could not know that
+    /// a closure would follow; pass 2 finds the split at its statement.
+    pub(crate) fn split_rebound_names(&mut self) {
+        if !self.first_pass || self.rebound_at.is_empty() {
+            return;
+        }
+        let mut rebound: Vec<(u16, (u32, u32))> = self
+            .rebound_at
+            .iter()
+            .filter(|((c, _), _)| *c == self.context)
+            .map(|((_, v), at)| (*v, *at))
+            .collect();
+        rebound.sort_unstable();
+        for (old, (line, pos)) in rebound {
+            let name = self.vars.written_name(old).to_string();
+            let kind = self.vars.name_kind(old);
+            if self.vars.var(crate::variables::VarName::new(&name, kind)) != old
+                || self.binding_ended(old)
+            {
+                continue;
+            }
+            let own = format!(
+                "{name}#{}",
+                u64::from(line) * 100_000 + u64::from(pos.min(99_999))
+            );
+            let tp = self.vars.tp(old).clone();
+            let v = self.vars.add_variable(
+                crate::variables::VarName::new(&own, kind),
+                &tp,
+                &mut self.lexer,
+            );
+            if v == u16::MAX {
+                continue;
+            }
+            self.rebound_at.remove(&(self.context, old));
+            self.vars
+                .set_name(crate::variables::VarName::new(&name, kind), v);
+            self.split_at
+                .insert((self.context, line, pos, name.clone()), v);
+            self.first_bind_at.insert((self.context, v), (line, pos));
+            let bound = self.bound_in_block.get(&(true, self.context, old)).copied();
+            if let Some(at) = bound {
+                self.bound_in_block.insert((true, self.context, v), at);
+            }
+            // The spelling is the ended binding's again where the block that bound it closes.
+            let depth = bound
+                .and_then(|(b, _)| b)
+                .and_then(|b| self.block_path.iter().position(|&p| p == b));
+            let frames = self.block_rebinds.len();
+            let frame = depth.map_or(0, |d| {
+                (d + 1 + frames).saturating_sub(self.block_path.len())
+            });
+            if let Some(frame) = self
+                .block_rebinds
+                .get_mut(frame.min(frames.saturating_sub(1)))
+            {
+                frame.push((name, old));
+            }
+        }
+    }
+
+    /// Pass 2, before a statement's target is read: the variable pass 1 split its bind off to takes
+    /// the spelling now.  Read first, the target was the ended binding's place — its cell where a
+    /// closure writes it — and the new binding's value went there (loft#3017).
+    pub(crate) fn repoint_split_bind(&mut self) {
+        let crate::lexer::LexItem::Identifier(name) = &self.lexer.peek().has else {
+            return;
+        };
+        let name = name.clone();
+        let (line, pos) = self.assign_at;
+        let Some(&v) = self.split_at.get(&(self.context, line, pos, name.clone())) else {
+            return;
+        };
+        let old = self.vars.var(crate::variables::VarName::written(&name));
+        if self.first_pass || old == v || old == u16::MAX {
+            return;
+        }
+        self.vars.set_name(
+            crate::variables::VarName::new(&name, self.vars.name_kind(old)),
+            v,
+        );
+        if let Some(frame) = self.block_rebinds.last_mut() {
+            frame.push((name, old));
+        }
+    }
+
+    /// Did pass 1 split the bind of the statement at `start` off to variable `v`?
+    pub(crate) fn split_off_at(&self, start: &Position, v: u16) -> bool {
+        !self.first_pass
+            && self.split_at.iter().any(|((context, line, pos, _), nr)| {
+                *nr == v && (*context, *line, *pos) == (self.context, start.line, start.pos)
+            })
+    }
+
+    /// Pass 1, where `lambda` ends: the name of its own each captured variable has.
+    pub(crate) fn note_captured_own(&mut self, lambda: u32) {
+        if !self.first_pass {
+            return;
+        }
+        for (name, _) in &self.captured_names {
+            if let Some(own) = self.capture_own.get(name) {
+                self.captured_own
+                    .insert((lambda, name.clone()), own.clone());
+            }
+        }
+    }
+
+    /// The name of its own the variable has that `lambda` captures as `spelled`, `None` where that
+    /// is the spelling.  An instance of a template's lambda captures what the template's does.
+    pub(crate) fn captured_own_name(&self, lambda: u32, spelled: &str) -> Option<&String> {
+        let mut at = lambda;
+        while (at as usize) < self.data.definitions.len() {
+            if let Some(own) = self.captured_own.get(&(at, spelled.to_string())) {
+                return Some(own);
+            }
+            at = self.data.def(at).instance_of;
+        }
+        None
+    }
+
+    /// The spelling under which `lambda` would capture the variable whose own name is `variable`,
+    /// `None` where that spelling is another variable's in it.
+    pub(crate) fn captured_as<'n>(&self, lambda: u32, variable: &'n str) -> Option<&'n str> {
+        let spelled = variable.split('#').next().unwrap_or(variable);
+        let captured = self.captured_own_name(lambda, spelled);
+        (captured.map_or(spelled, String::as_str) == variable).then_some(spelled)
+    }
+
+    /// The variable of the body being parsed that `lambda` captures as `spelled`.
+    pub(crate) fn captured_variable(&self, lambda: u32, spelled: &str) -> u16 {
+        let own = self.captured_own_name(lambda, spelled);
+        self.vars
+            .var_by_own_name(own.map_or(spelled, String::as_str))
+    }
+
+    /// The slot of record `rec` in which `lambda` captures the variable whose own name is
+    /// `variable`, `usize::MAX` where it captures none.
+    pub(crate) fn variable_attr(&self, lambda: u32, rec: u32, variable: &str) -> usize {
+        self.captured_as(lambda, variable)
+            .map_or(usize::MAX, |spelled| {
+                self.capture_attr(lambda, rec, spelled)
+            })
+    }
+
     /// `@FR-B-Scope`, loft#2913 — the per-loop twin of [`Self::rebind_split_unforced`]: a
     /// body local bound again in ANOTHER loop, at a known type, after the binding it ended
     /// was left untyped by pass 1.  Pass 1 splits it; pass 2 needs no answer of its own,
@@ -739,7 +908,10 @@ impl Parser {
     /// (loft#1145), so the name already resolves to the split.  The caller asks it only of a
     /// known value type.
     pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
-        self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
+        self.first_pass
+            && (self.captured_vars.contains(&(self.context, old))
+                || matches!(self.vars.tp(old).base(), Type::Function(..))
+                || !self.vars.is_declared(old) && self.vars.tp(old).is_unknown())
     }
 
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended
@@ -765,12 +937,21 @@ impl Parser {
             &mut self.lexer,
         );
         if v != u16::MAX {
-            // Assigned by the statement that split it; the caller's own mark went to `old`.
-            self.vars.defined(v);
+            // Assigned by the statement that split it; the caller's own mark went to `old`.  On
+            // pass 2 only, as a body local's: pass 2 inherits the mark, and a cell is made where
+            // its variable holds nothing yet.
+            if !self.first_pass {
+                self.vars.defined(v);
+            }
             self.vars.set_name(
                 crate::variables::VarName::new(&name, self.vars.name_kind(old)),
                 v,
             );
+            if self.first_pass {
+                let (line, pos) = self.assign_at;
+                self.split_at
+                    .insert((self.context, line, pos, name.clone()), v);
+            }
             if let Some(frame) = self.block_rebinds.last_mut() {
                 frame.push((name, old));
             }
@@ -7910,7 +8091,10 @@ impl Parser {
                 }
             }
             let shared = self.group_given(td_nr, &field, &sinks.filled_collections);
-            if let Some(bulk) = self.handle_field(
+            // `@FR-L-CapOwn` — a literal written into a place the program reads (`s.h = H { f: … }`)
+            // replaces the closures that place held, as `s.h.f = …` does.
+            let displaces = std::mem::replace(&mut self.fn_field_displaces, sinks.projection_place);
+            let bulk = self.handle_field(
                 td_nr,
                 code,
                 list,
@@ -7918,7 +8102,9 @@ impl Parser {
                 &mut value,
                 &exp_tp,
                 (Some(&value_at), shared),
-            ) {
+            );
+            self.fn_field_displaces = displaces;
+            if let Some(bulk) = bulk {
                 sinks.group_fills.push(bulk);
             }
         }
@@ -10861,6 +11047,19 @@ impl Parser {
         listed || !self.field_store_mismatch("=", u16::MAX, field, value)
     }
 
+    /// Does `built` build a closure, and does each capture a list or a scalar?  A captured record is
+    /// released by its block unless its closure is seen to stay in a struct, and a copy that first
+    /// releases what it replaces hides that struct (`capture_adoption::field_host_builds`).
+    fn captures_only_lists(&self, built: &Value) -> bool {
+        let set_dbref = self.data.def_nr("OpSetDbRef");
+        built.any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "fn_ref_field_set"))
+            && !built.any_node(&mut |n| {
+                matches!(n, Value::Call(d, args) if *d == set_dbref
+                    && matches!(args.get(2).map(Value::unspan), Some(Value::Var(x))
+                        if !Self::is_collection_type(self.vars.tp(*x).base())))
+            })
+    }
+
     // Eight with `self`, and the list is two groups that are already named: the FIELD being
     // handled (`td_nr` / `field` / `value` / `exp_tp`) and where its output goes (`code` /
     // `list` / `sinks`, of which `sinks` is itself the bundle for the literal-level
@@ -11230,7 +11429,20 @@ impl Parser {
                     self.field_store_refusal(exp_tp, &td, Some(&named));
                 }
             }
-            list.push(self.set_field_no_check(td_nr, nr, 0, code.clone(), value.clone()));
+            let mut write = self.set_field_no_check(td_nr, nr, 0, code.clone(), value.clone());
+            // A struct built apart and copied over a member releases the closures of the one it
+            // replaces.
+            if self.fn_field_displaces
+                && crate::keys::field_write_release()
+                && self.captures_only_lists(value)
+                && let copy = self.data.def_nr("OpCopyRecord")
+                && let Value::Call(d, args) = write.unspan_mut()
+                && *d == copy
+                && let [_, place, _] = args.as_mut_slice()
+            {
+                *place = self.release_displaced_closures(place, exp_tp);
+            }
+            list.push(write);
         }
         None
     }

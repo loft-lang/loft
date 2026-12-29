@@ -81,8 +81,23 @@ pub fn collect(n: ir::Node, rows: hash<RowArgs[op]>, out: &vector<integer>) {
     NdEnum { tp } => note(tp, out),
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect(c, rows, out);
+  match n {
+    NdSpan { inner: sub } => { collect(sub, rows, out); },
+    NdCall { args: kids } => for kid in kids { collect(kid, rows, out); },
+    NdCallRef { args: kids } => for kid in kids { collect(kid, rows, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect(kid, rows, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect(kid, rows, out); },
+    NdInsert { items: kids } => for kid in kids { collect(kid, rows, out); },
+    NdTuple { items: kids } => for kid in kids { collect(kid, rows, out); },
+    NdParallel { arms: kids } => for kid in kids { collect(kid, rows, out); },
+    NdSet { inner: sub } => { collect(sub, rows, out); },
+    NdReturn { inner: sub } => { collect(sub, rows, out); },
+    NdDrop { inner: sub } => { collect(sub, rows, out); },
+    NdYield { inner: sub } => { collect(sub, rows, out); },
+    NdTuplePut { inner: sub } => { collect(sub, rows, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect(when, rows, out); collect(yes, rows, out); collect(no, rows, out); },
+    NdIter { create: made, next: walked, init: start } => { collect(made, rows, out); collect(walked, rows, out); collect(start, rows, out); },
+    _ => {}
   }
 }
 

@@ -594,15 +594,20 @@ pub fn author_spelling(name: &str) -> String {
 }
 
 /// `f#1` → `f`: the numeric suffix [`Function::loop_binding`] gives a second binding of one
-/// name.  Only that suffix: `f#index` and `f#count` are names the author writes themselves.
+/// name, or the `f#b1` of [`Function::body_local_binding`].  Only those: `f#index` and `f#count`
+/// are names the author writes themselves.
 fn without_binding_number(name: &str) -> &str {
     match name.rsplit_once('#') {
-        Some((written, nr))
-            if !written.is_empty() && !nr.is_empty() && nr.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            written
+        Some((written, nr)) => {
+            let nr = nr.strip_prefix('b').unwrap_or(nr);
+            let numbered = !nr.is_empty() && nr.bytes().all(|b| b.is_ascii_digit());
+            if numbered && !written.is_empty() {
+                written
+            } else {
+                name
+            }
         }
-        _ => name,
+        None => name,
     }
 }
 
@@ -3649,6 +3654,18 @@ impl Function {
     #[track_caller]
     pub fn var(&self, name: VarName) -> u16 {
         self.find(name).unwrap_or(u16::MAX)
+    }
+
+    /// `@FR-B-Scope` — the program's local whose own name is `own` (`q`, `q#300091`), whichever
+    /// variable the spelling reaches now; a parameter whose name passed to a local is that local.
+    pub fn var_by_own_name(&self, own: &str) -> u16 {
+        let named = self.var(VarName::written(own));
+        if named != u16::MAX && self.name(named) == own {
+            return named;
+        }
+        (0..self.next_var())
+            .find(|&v| !self.is_argument(v) && self.name(v) == own)
+            .unwrap_or(named)
     }
 
     /// `@FR-L-CapScalar` / `@FR-L-CapHeap` — every variable a lambda may capture, under the

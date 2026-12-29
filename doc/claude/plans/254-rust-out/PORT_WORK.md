@@ -14,10 +14,7 @@ python3 scripts/integration.py update      # merges origin/integration-ready, mo
 
 - It is a merge, never a rebase: the receipts of the tests name commits (`@falsified-at`), and a rebase
   gives those other names.  A branch without commits of its own simply moves forward.
-- The base is `integration-ready` at `e7f78b3ecb` or later, with the suite at `b2de8dc3` or later.
-- One fault of that base is known and being cured: loft in loft refuses every program that loads
-  `lib/loft_ir/src/binds.loft` ("cannot pass both a collection and the place holding it to
-  `binds_an_owner`").  Seven large tests in `selfhost/tests` fail by it; do not look into it.
+- The base is `integration-ready` as it stands when you fetch it.
 - The same command fetches loft and the check tools of that base ready built (Linux x86_64).  Build none
   of them for the base; a tool is built only once you have changed what it is made of.
 - At a conflict it stops with the list: solve those, `git add` them and run it again.  Not `main`: that
@@ -33,11 +30,22 @@ Two hands work from this file, so each part has one name (`cloud-no-rust` has it
 [its own file](../../work/cloud-no-rust.md)).  A part without your name is not yours, also
 when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and one that is claimed is left.
 
-| Order for `tuxedo-porter` | Part 13 | Why here |
+| Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
+| 1 | [The C writer's time](#3-the-c-writers-time), piece 3: the file is free now | as that section says |
+| 2 | Programs the port refuses or takes and the Rust does not: `G-Mono/3216-…` and `N-List/3357-…` ("a text expected, a Ref found"); `ts[i] ?? return` over a tuple; a list of tuples that hold a record; a list in a template bound to a variant; `l[0] += [mk()]`; a `return` in a short lambda, which the port accepts | both halves answer the same, with a cell for each form that has none |
+| 3 | Part 8, rows 33 and 34: the switches the port does not read | a test for each switch |
+| 4 | Part 8, rows 31 and 32: a store that shrank is written together, and the notice of a newer release | a test for each |
+| 5 | Part 8, row 30: a library that runs in a process of its own, or on another machine | the programs of `PLACEMENT.md` answer as on the Rust |
+| 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
+| 7 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
+| 8 | Part 8, row 19: a host program that loads a loft program | the tests of `src/host.rs` pass over the port |
+| 9 | Part 8, rows 27 and 28: the day in the version of a daily build, and the rows of a release | as the rows say |
 
-`cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
+The rows have no order among themselves but this one: when a row waits for something, take the next and say so in
+the offer.  When fewer than three are left, say that too.
+
+`cloud-no-rust` has the rest of Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
 the ledger of the tests inside `src/` ([Part 13, 12](#12-the-ledger-says-what-is-there-today)).  Parts 0, 2, 4 and 9 are done but for what they name.
 
 ## Part 0 — The check says "pass" for a program the port refuses
@@ -181,6 +189,23 @@ The reading found more of the same, cured with them:
 A key range over an element (`v[i].a[1..9]`) or over a call stays refused by name: the Rust evaluates
 its source once per step (loft-lang/loft#3281), and the port takes up what that issue decides.
 
+Found by running the programs of the Rust's own tests on the port (the programs 34 test files start, recorded),
+and still open; `cloud-no-rust` works on them:
+
+- **A collection bound to a database** (`store_bind_lazy(rows, "sqlite:…")`, `"postgres://…"`): the port
+  fills neither `Bundle.lazy_drivers` nor `Bundle.sql_plans`, so a compiled program is told to define a
+  `lazy_fetch` it has, and its interpreter takes the name for a file.  What the Rust does is `data.rs`
+  `lazy_fetch_drivers`, `database/sql_query.rs` `derive_select` and `database/lazy.rs`.  A fault inside a
+  driver ends the lookup and not the program.
+- **A returned parameter takes no lease**: `fn same(p: H) -> H { p }` with `operator copy` on `H` answers
+  the caller's own resource, which is released twice; so do a returned member, an arm of a returned `if`
+  and an enum.  What the Rust does is `return_copies_a_leasing_value` in `parser/return_copy.rs`.
+- A copy of a parameter of which one member can be leased and another not is accepted: it is
+  `copy-of-droppable` in the Rust.
+- `store_persist_copy` answers false for a record that holds a `reference<R>?`.
+- `dead-assignment` is not said of a record local that a call's answer replaces, and `avoidable-copy` not
+  of a text in a loop.
+
 Left: `lil_middle` copies a node's children at each level of such a chain
 ([README § Where the port's time goes](README.md#where-the-ports-time-goes)); and a write through
 `place!` (`r.n! += 1`) is refused, its meaning not ruled.
@@ -246,7 +271,10 @@ A tuple written whole through a `&(…)` link and a member read as a `boolean` w
 (loft#3161, loft#3162), and are cured in both.  What the port still refuses and the Rust takes: a `!`
 on a tuple, and a record asked as a `boolean` in a field, a `??` or a `return`.
 
-Nothing is left here but the check below.
+Left: a designated function that reads a text into a type with a calculated default needs the
+capability which that default needs, however deep the type holds the field.  The Rust test is
+`a_read_that_computes_a_default_needs_what_the_default_needs`; the port owes a cell under
+`rules/capabilities/Cap-Deny` that shows the refusal, and the refusal if the cell finds none.
 
 **Done when** each is refused with the Rust's words and is a cell that needs no Rust.
 
@@ -297,29 +325,34 @@ Done, each with a test that is red on its fault:
 | 11 | The lifetime report knows a re-mint through a key | `selfhost/tests/lifetime_report_test.loft` |
 | 5 | A diagnostic says what to write instead, at the place it stands, and `loft fix` applies those edits alone; it guessed its own from the message.  On every program of the comparison: 74 fixes the same, none the Rust's alone, 2 the port's alone.  Codes the port does not raise bring none (`view-copied`, `walk-or-write` and 20 more) | `selfhost/tests/diagnostics_text_test.loft`; `probes/diag_compare.py --fixes` |
 | 6 | A fault that ends an interpreted program is shown with its source line and the calls that led there; a call too many names the function it was for, and what to write instead (`lil_fault`) | `tests/error_messages/cases/` 17–28: the 11 that compile give the Rust's text |
+| 16 | An interpreted program that ends by a signal in a C function of a package says which signal, which function, the source line and the calls that led there, and keeps that in a file (`LOFT_CRASH_FILE`).  The Rust names the nearest line it wrote down, which can be one of the standard library.  A fault in loft itself is told without a line | `selfhost/tests/crash_report_test.loft` |
+| 17 | A program or a directory whose name on disk is not valid UTF-8 is refused with that reason | `selfhost/tests/source_files_test.loft` |
+| 20 | Its own files go to `LOFT_TMPDIR`, and to a whole path whatever `TMPDIR` says.  A name of what lives a moment ends in its process, and the next loft that makes one drops those whose process is gone (`scratch`) | `selfhost/tests/file_name_test.loft`, `selfhost/tests/scratch_test.loft` |
+| 21 | A system's library that a component needs (`[native] runtime-libs`) and that is not there is told with the advice to install it, before the component is looked for | `selfhost/tests/components_test.loft` |
+| 22 | A `#c` binding that is not what the system's header declares is named, with both texts (`c_refusal`) | `selfhost/tests/c_refusal_test.loft` |
+| 23 | `LOFT_PAGE_CACHE_BYTES` bounds the memory that a store read over HTTP takes, in a compiled program of either half too (loft#3396) | `selfhost/tests/page_cap_test.loft` |
+| 26 | What a run keeps goes when it lay unused for `LOFT_CACHE_TTL_HOURS`, or when it is more than `LOFT_CACHE_MAX_MB`; a sidecar without its image goes; a header that another loft wrote is not read | `selfhost/tests/kept_file_test.loft`, `selfhost/tests/per_file_state_test.loft` |
+| 35 | An interpreted write into a value that `expose` pinned stops the program; the port let it through and said nothing.  A fault of the runtime ends a loop too, and no native is called after it | `selfhost/tests/exposed_write_test.loft` |
 
 Open, found by reading the rows that were to leave once more against R20:
 
 | Row | What the Rust has | State |
 |---|---|---|
-| 16 | An interpreted program that ends by a signal is reported: the function, the operator and the source line it was at, and the report is kept in a file (`LOFT_CRASH_FILE`, `src/crash_report.rs`).  The port names the signal of a compiled program alone | read |
-| 17 | A program or a directory whose name on disk is not valid UTF-8 is refused with that reason; the port says `no such file` | measured |
 | 18 | `LOFT_LIVE_FLIP`: a function of a compiled program is handed to the interpreter while the program runs (`src/live_dispatch.rs`) | read |
 | 19 | A host program loads a loft program and calls a function of it by name, with typed arguments and answers (`loft::host`, `src/host.rs`).  In C, over the units a program is compiled to | read |
-| 20 | Its own files go to `LOFT_TMPDIR`, and to a whole path whatever `TMPDIR` says; what a loft that was killed left behind is removed, and never what belongs to a process that lives | measured: `LOFT_TMPDIR` is not read |
-| 21 | A package that names a system's library in `[native] runtime-libs` is refused when that library is not there, with the advice to install it; a name of another system is passed over.  The port says it at `loft install` alone | measured |
-| 22 | Where the C declared by a `#c` binding is not that of the system's header, the message names the binding and quotes both; the port shows what the C compiler said | read |
-| 23 | `LOFT_PAGE_CACHE_BYTES` bounds the memory that a store read over HTTP takes (`REMOTE_STORES.md`) | read |
 | 24 | On Windows: a package is told from its neighbour whatever the case and the separator, `\\?\C:\work` is `C:\work`, a drive is taken only before a root, a library is linked with its `.lib`, a script runs with the bash beside Git.  On a Mac: a library carries `@rpath/<name>`.  Written for the most part; nothing runs it there | read |
-| 25 | The checks of the repository that stand in `src/`: Python reads UTF-8, the counts of what only one system can run, the corpus of the fuzzer, the reviewed list of operations that write, the times of the suites | read |
-| 26 | What is kept between two runs: a file nobody used for long goes, one that lost its image goes, a new file takes the place of an old one whole, a header of another compiler is not read, and a unit without code never stands for one with code | read |
+| 25 | The checks of the repository that stand in `src/`: the corpus of the fuzzer, the reviewed list of operations that write, the times of the suites.  What only one system can run is counted by `selfhost/tests/windows_hazards_test.loft`; its three lists still lie in `src/` | read |
+| 26 | A unit without code never stands for one with code, in a build per file (@PLN253 has that build in hand) | read |
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
 | 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
-| 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port nothing reads the key: every library runs inside, and nothing says so | read |
+| 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port nothing reads the key: every library runs inside, and nothing says so.  An `exit(7)` in such a library ends the whole program there; the Rust's interpreter names the call that did it and the program that called fails | measured |
 | 31 | A store read back whose free space is more than seven eighths is written together (`DATABASE.md`, `LOFT_NO_COMPACT_ON_LOAD`).  The C runtime does not, so a file that shrank stays as large in memory | read |
 | 32 | A pinned library that is behind the newest release is named once in a run, with the command that takes it (`PKG_REGISTRY_RESOLUTION.md`, `LOFT_NO_UPGRADE_NOTICE`) | read |
 | 33 | A warning can be turned off by itself: `LOFT_NO_API_ADVICE`, `LOFT_NO_CONSTANT_CONDITION`, `LOFT_NO_DEAD_STORES`, `LOFT_NO_HINT_NOT_NULL`, `LOFT_NO_LOST_TEMP_WRITE`, `LOFT_NO_NARROW_FALLBACK` and `LOFT_NO_VARIANT_FIELD` (`DIAGNOSTICS.md`).  The port raises the warnings and reads none of the seven | read |
 | 34 | `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error, and `LOFT_LIB_ORDER` prints each switch between libraries | read |
+
+**A program in a directory its user cannot write to does not run**, on either half (loft#3395); the port fails there
+with `LOFT_PER_FILE=0` too, which cures the Rust.
 
 Rows 30 to 34 come from holding the Rust's commands, options, switches, codes and manifest keys against the
 port's.  Of the commands, the 124 options and the codes of `DIAGNOSTICS.md` the port has each one; of the manifest
@@ -329,8 +362,8 @@ one pass of the Rust on or off or print what it did; the rest that a person can 
 
 **Row 29: there, and no test says so.**  Each needs one that goes red on the defect the ledger names:
 
-- a library's names, its aliases and its generics answer the same from the kept image as from the source; a
-  wrapper made while a library is read is found from every file; two types keep their names in a kept table;
+- a library's names, its aliases and its generics answer the same from the kept image as from the source; two
+  types keep their names in a kept table (a wrapper made while a library is read: `warm_run_test.loft`);
 - the header pass declares what the whole compile ends with, over every program;
 - both passes read one text of a file that changes on disk between them, and a source held in memory is
   compared by the path it was given;
@@ -373,6 +406,8 @@ The kept image of the standard library is named by the content of its sources an
 hole is code to it; the Rust leaves the hole as it is and changes a string inside one.
 
 `loft develop` and `loft cache status|prune` are ported (`selfhost/tests/develop_test.loft`, `cache_gc_test.loft`).
+Left: the directories that keep the per-file state of programs in a directory their user cannot write in
+are held to the time and size limits of the caches, as `program_dirs_are_held_to_the_caches_limits` tests in Rust.
 
 **Done when** each row has a test that needs no Rust and goes red on the fault.
 
@@ -405,7 +440,6 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | Order | What is missing | Seen |
 |---|---|---|
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
-| 9 | Under `--native` a test that leaves a store behind is neither told nor, with `LOFT_LEAK_CHECK=1`, failed: the driver does not ask the compiled test and does not read what it writes on stderr.  The interpreter runner does both (`lil_test_leaks`) | read |
 | 10 | 116 programs of `selfhost/tests/said/owed.txt`: ten the port accepts and the Rust refuses, five it cannot build, 24 warnings too many, and other words for the rest.  `cloud-no-rust` works on them | measured |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
@@ -514,22 +548,19 @@ with **0 branch-only failures**:
 ### 3. The C writer's time
 
 That loft in loft is too slow is a fault in itself, cured like a wrong answer: a program is never left out
-of the check for its time, and no limit is raised.  These three are yours.  Pieces 1 and 2 can start at
-once, before the merge above: make them on commit `2351980682` itself, and push that small cut to
-`refs/keep/porter-c-writer-time`, so that it can be joined without the rest of the branch.
+of the check for its time, and no limit is raised.  These three are yours.
 
 | Piece | Where | What it does too often | Share of the C writer | State |
 |---|---|---|---|---|
 | 1 | `lib/loft_opt/src/opt_vr_fresh.loft`, `opt_vr_shape.loft`, `opt_vr_view.loft` | each `for k in kids(…)` copies every child three times; walk the arms of the `match` in place | 3.6 % | **done** (`c34890cbf9`): 607/607 shard `0/8` corpus programs byte-for-byte `same`; `store_records_test.loft` `cgen` processor time `220.45 s` -> `189.45 s` |
 | 2 | `lib/loft_ir/src/own.loft`: `def_reaches`, `type_reaches` | goes through all definitions for each type to find its variants; an index from parent to children, made once | 1.5 % | **done** (`6b0eb0b7b0`, pushed to `refs/keep/porter-c-writer-time`): 607/607 shard `0/8` corpus programs byte-for-byte `same`; `store_records_test.loft` `cgen` processor time `189.45 s` -> `185.04 s` |
-| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % | waiting on upstream work in `opt_range.loft` |
+| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % | **free**: measure its share first, as the C writer has changed since |
 
 Two things to leave as they are: the function `kids` in `opt_vr_shape.loft` stays, as `wl_walk` in
 `opt_vr_facts.loft` still calls it; and `is_release_statement` and `place_ref_call_inner` in `own.loft`
 have other work in hand.
 
-Piece 3 waits: the same file has other work in hand, and its commit comes first.  Leave every other walk in
-`lib/loft_cgen` and `lib/loft_opt` alone for the same reason.
+Leave every other walk in `lib/loft_cgen` and `lib/loft_opt` alone: they have other work in hand.
 
 **Done when** each piece writes the same C, byte for byte, over a shard of the corpus, with the
 processor time of `store_records_test.loft` before and after in the commit text.  The check gives each step of a program 300 seconds.

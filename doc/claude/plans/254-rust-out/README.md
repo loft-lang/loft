@@ -259,8 +259,8 @@ named while the script read `tests/*.rs`.
 | script — runs a script or reads the tree | 85 | The ledger of scripts (R6) |
 | leaves — a Rust type or function | 268 | Nothing to make |
 
-Closed are 1,593 of them.  1,353 stand in one test, `selfhost/tests/said_test.loft`: it runs the programs of the
-Rust tests that name their diagnostics, and holds each answer to the letter, on either loft.
+Closed are 1,593 of them.  1,353 stand in the tests `selfhost/tests/said*_test.loft`: they run the programs of the
+Rust tests that name their diagnostics, and hold each answer to the letter, on either loft.
 
 So 3,150 of the 5,093 tests want a `.loft` equivalent; 461 of the language tests have a `.loft`
 test naming their rule or issue.
@@ -458,20 +458,20 @@ were run are named.
 
 ### The whole ledger
 
-All 1,488 tests inside `src/` have a property and a verdict, and a check of every push says so
+All 1,491 tests inside `src/` have a property and a verdict, and a check of every push says so
 (`probes/src_tests.py --check`): a `covered` row names a test that is there, a `made` row the Part of
 [PORT_WORK.md](PORT_WORK.md) that builds it, a `leaves` row its reason.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 548 | 57 | 17 | — |
-| Not ported when it was read: the tool must still do it | 95 | 40 | 8 | 1 |
-| The C runtime | 246 | 4 | 2 | — |
-| A loft program can see it | 226 | 3 | 2 | 1 |
+| The port has a counterpart | 576 | 32 | 9 | — |
+| Not ported when it was read: the tool must still do it | 121 | 14 | 3 | 1 |
+| The C runtime | 247 | 3 | 1 | — |
+| A loft program can see it | 229 | — | — | 1 |
 | The Rust alone | 16 | — | — | 251 |
-| **1,488** | **1,131** | **104** | **29** | **253** |
+| **1,491** | **1,189** | **49** | **13** | **253** |
 
-- **104 tests are still to write**, 25 of them for what the port has already (Part 8, row 29).
+- **49 tests are still to write**, most of them for what the port has already (Part 8, row 29).
 - **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
   fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real
   count of tests to write, the latter in C (R17).

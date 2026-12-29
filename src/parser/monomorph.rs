@@ -2332,7 +2332,7 @@ impl Parser {
                 let fnr = if rec == u32::MAX {
                     usize::MAX
                 } else {
-                    self.data.attr(rec, &name)
+                    self.capture_attr(self.context, rec, &name)
                 };
                 if fnr == usize::MAX || self.closure_param == u16::MAX {
                     return Value::Block(bl);
