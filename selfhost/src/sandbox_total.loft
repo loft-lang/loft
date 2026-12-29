@@ -140,17 +140,22 @@ fn referenced(b: ir::Bundle, nr: integer, n: ir::Node, out: &vector<integer>) {
   }
 }
 
-// The functions the body of `nr` calls or names as a value.
+// The functions the body of `nr` calls, names as a value, or can be given by what it loads.
 pub fn named_in(b: ir::Bundle, nr: integer) -> vector<integer> {
   out: vector<integer> = [];
   referenced(b, nr, body_of(b, nr), out);
+  for f in upgrade_names::named_by_loads(b, nr) {
+    note(out, f);
+  }
   out
 }
 
 fn refs_of(b: ir::Bundle, nr: integer) -> vector<integer> {
   out = named_in(b, nr);
   for made in upgrade_names::judged_with(b, nr) {
-    referenced(b, made, body_of(b, made), out);
+    for r in named_in(b, made) {
+      note(out, r);
+    }
   }
   sort(out);
   out

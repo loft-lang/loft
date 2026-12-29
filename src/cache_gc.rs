@@ -343,6 +343,61 @@ fn sibling_sources(so: &Path) -> Vec<PathBuf> {
     ]
 }
 
+/// The file in a program's build directory whose modification time says when it was last used.
+const USED: &str = "used";
+
+/// How long a use is not noted again, and nothing beside it is looked at: sizing the directories
+/// on every run of a program would cost more than it keeps.
+const NOTED_FOR: std::time::Duration = std::time::Duration::from_hours(1);
+
+/// `own`, a program's build directory in the user's cache (`native_utils::build_dirs`), is in
+/// use: hold the others beside it to the program cache's limits.  One that lay unused past
+/// [`crate::cache::cache_ttl`] goes, then the least recently used until all fit
+/// [`crate::cache::program_cache_budget_bytes`]; `own` stays.  A directory that is gone costs its
+/// program one build.
+pub fn bound_program_dirs(own: &Path) {
+    let (ttl, budget) = (
+        crate::cache::cache_ttl(),
+        crate::cache::program_cache_budget_bytes(),
+    );
+    bound_dirs_beside(own, ttl, budget);
+}
+
+fn bound_dirs_beside(own: &Path, ttl: std::time::Duration, budget: u64) {
+    let now = std::time::SystemTime::now();
+    let idle = |dir: &Path| {
+        crate::file_access::metadata(dir.join(USED))
+            .or_else(|_| crate::file_access::metadata(dir))
+            .and_then(|m| m.modified())
+            .map_or(std::time::Duration::ZERO, |t| {
+                now.duration_since(t).unwrap_or_default()
+            })
+    };
+    if crate::file_access::exists(own.join(USED)) && idle(own) < NOTED_FOR {
+        return;
+    }
+    let _ = crate::file_access::write(own.join(USED), b"");
+    let Some(all) = own.parent() else { return };
+    // Only a name `platform::owner_hash` gives is loft's to remove.
+    let is_key = |n: &str| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit());
+    let mut others: Vec<(std::time::Duration, PathBuf)> = crate::file_access::read_dir(all)
+        .unwrap_or_default()
+        .iter()
+        .filter(|d| crate::file_access::PathText::file_name(d).is_some_and(|n| is_key(&n)))
+        .map(|d| d.os_spelling())
+        .filter(|d| d != own && crate::file_access::own_dir_metadata(d).is_some())
+        .map(|d| (idle(&d), d))
+        .collect();
+    others.sort();
+    let mut kept = dir_bytes(own);
+    for (unused, dir) in others {
+        kept = kept.saturating_add(dir_bytes(&dir));
+        if unused > ttl || kept > budget {
+            let _ = crate::file_access::remove_dir_all(&dir);
+        }
+    }
+}
+
 /// Take the same advisory lock a build takes, so a prune cannot race one.
 ///
 /// Deleting an artifact a process already `dlopen`ed is safe on both unixes, and the
@@ -557,6 +612,58 @@ mod tests {
         let a = survey_build_cache(&missing, 1);
         let b = survey_native_auto(&missing, 8);
         assert_eq!((a.items, a.bytes, b.items, b.bytes), (0, 0, 0, 0));
+    }
+
+    /// The build directories of programs that lie where their user cannot write.  Each
+    /// holds 100 bytes; `own` is used now, the others were last used 2, 5 and 50 hours ago.
+    #[test]
+    fn program_dirs_are_held_to_the_caches_limits() {
+        use std::time::Duration;
+        let all = crate::platform::scratch_dir().join(format!("loft_progs_{}", std::process::id()));
+        let left_of = |ttl_hours: u64, budget: u64| {
+            let _ = crate::file_access::remove_dir_all(&all);
+            for (name, hours) in [
+                ("00000000000000aa", 2_u64),
+                ("00000000000000bb", 5),
+                ("00000000000000cc", 50),
+                ("someone-elses", 50),
+                ("00000000000000ff", 0),
+            ] {
+                let dir = all.join(name);
+                crate::file_access::create_dir_all(&dir).unwrap();
+                crate::file_access::write(dir.join("unit.o"), [0_u8; 100]).unwrap();
+                if hours > 0 {
+                    crate::file_access::write(dir.join(USED), b"").unwrap();
+                    let when = std::time::SystemTime::now() - Duration::from_hours(hours);
+                    crate::file_access::set_modified(
+                        crate::file_access::PathText::from_os(&dir.join(USED)),
+                        when,
+                    )
+                    .unwrap();
+                }
+            }
+            let own = all.join("00000000000000ff");
+            bound_dirs_beside(&own, Duration::from_hours(ttl_hours), budget);
+            let mut names: Vec<String> = crate::file_access::read_dir(&all)
+                .unwrap()
+                .iter()
+                .filter_map(crate::file_access::PathText::file_name)
+                .map(|n| n.trim_start_matches('0').to_string())
+                .collect();
+            names.sort();
+            names.join(" ")
+        };
+        assert_eq!(left_of(24, 1000), "aa bb ff someone-elses", "a day unused");
+        assert_eq!(left_of(100, 250), "aa ff someone-elses", "the least used");
+        assert_eq!(left_of(100, 10), "ff someone-elses", "its own stays");
+        assert_eq!(left_of(100, 1000), "aa bb cc ff someone-elses", "all fit");
+        let own = all.join("00000000000000ff");
+        bound_dirs_beside(&own, Duration::ZERO, 0);
+        assert!(
+            crate::file_access::exists(all.join("00000000000000aa")),
+            "a use noted within the hour looks at nothing"
+        );
+        let _ = crate::file_access::remove_dir_all(&all);
     }
 
     #[test]

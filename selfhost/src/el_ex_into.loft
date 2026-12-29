@@ -3762,6 +3762,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       val = ir::NdEnum { ord: omitted_variant + 1, tp: el::def(e, omitted_enum).known_type };
     }
   } else {
+    if el_ex_object::unnamed_function(e, at.name, ft) { return []; }
     val = el_ex_object::to_default(e, ft);
   }
   // `@FR-F-Default-Field` with `@FR-T-Chk-Lam` — a function-valued field's default (`= dbl`, or a

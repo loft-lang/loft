@@ -1176,6 +1176,17 @@ fn read_db_type(stores: &Stores, r: Record) -> SchemaType {
         field_groups,
     );
     tp.default_tag = r.field_byte(stores, ds::DBTYPE_DEFAULT_TAG);
+    let names = r.field_recvec(ds::DBTYPE_FUNCTION_NAMES, ds::NAMEREF_STRIDE);
+    let nrs = r.field_recvec(ds::DBTYPE_FUNCTION_NRS, ds::INT_STRIDE);
+    tp.functions = (0..names.len(stores))
+        .map(|i| crate::database::NamedFunction {
+            nr: nrs.get(i, stores).field_int(stores, 0) as u32,
+            name: names
+                .get(i, stores)
+                .field_str(stores, ds::NAMEREF_NAME)
+                .to_string(),
+        })
+        .collect();
     tp
 }
 

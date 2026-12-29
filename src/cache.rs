@@ -117,7 +117,11 @@ use sha2::{Digest, Sha256};
 ///
 /// 30 — `Variable` carries `nullable_buffer` (loft#3310): a warm load without it wrote a format's
 /// parts into an absent text, which made a text of the value alone.
-const CACHE_FORMAT_VERSION: u8 = 30;
+///
+/// 31 — `DbType` carries the functions a text can name in a slot of a function value
+/// (`function_names` at byte 32, `function_nrs` at byte 36, `complex` moved 32 → 40, stride
+/// 40 → 48).
+const CACHE_FORMAT_VERSION: u8 = 31;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -1250,7 +1254,7 @@ const DEFAULT_CACHE_MAX_MB: u64 = 512;
 /// The program-cache size budget in bytes (`LOFT_CACHE_MAX_MB` × 1 MiB, default
 /// [`DEFAULT_CACHE_MAX_MB`]).  A malformed value falls back to the default.
 #[must_use]
-fn program_cache_budget_bytes() -> u64 {
+pub(crate) fn program_cache_budget_bytes() -> u64 {
     std::env::var("LOFT_CACHE_MAX_MB")
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
@@ -1264,7 +1268,7 @@ fn program_cache_budget_bytes() -> u64 {
 /// indefinitely while a one-off ages out — "store common sets longer, clear when
 /// idle 24 h" (@C71).  A malformed value falls back to the default.
 #[must_use]
-fn cache_ttl() -> std::time::Duration {
+pub(crate) fn cache_ttl() -> std::time::Duration {
     let hours = std::env::var("LOFT_CACHE_TTL_HOURS")
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())

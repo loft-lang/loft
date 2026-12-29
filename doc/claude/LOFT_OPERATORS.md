@@ -438,6 +438,33 @@ text.  A field the text leaves out takes its default: an enum field its enum's f
 record with a field that has no default is refused by `text as T` and `T.parse(…)`
 (`text-parse-may-leave-a-field-unfilled`).
 
+**A function field is written as the function's name** (`@FR-D-Function`), in text, in JSON and in a
+store file, and read back from it:
+
+```
+struct Button { label: text, click: fn() -> text = nothing }
+fn nothing() -> text { "" }
+fn save() -> text { "saved" }
+
+b = Button { label: "Save", click: save };
+t = "{b:j}";                    // {"label":"Save","click":"save"}
+(t as Button).click();          // "saved"
+```
+
+The limits are part of the rule:
+
+1. A text gives the full name of a function, `save`, or `buttons::save` for one of another file; never
+   an expression, a closure, a lambda or a number.  A field that holds a closure or a lambda is left
+   out when it is written.
+2. The function's type is exactly the field's.
+3. It is one of the program's own functions, or a `pub` one of a library the program uses; never one
+   of the standard library, and never one a library keeps to itself.
+4. Which functions those are is fixed when the program is compiled.
+5. Anything else gives the field its default and a line in `#errors`; a field the text leaves out
+   takes its default.  A type with a function field that declares no default cannot be read, and a
+   literal has to name one.
+6. In a sandbox a load needs the grants of every function it can name, the default included.
+
 The checked `text as T?` answers null as soon as one value in the text does not fit (`@FR-N-Cast?`),
 at any depth: a wrong kind of value, a name the enum has no variant for, a `null` written for an
 enum field that may not be null, or no JSON at all.  `text as vector<T>?` is null for one bad row, and `text as T ?? d` answers

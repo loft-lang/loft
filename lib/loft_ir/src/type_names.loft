@@ -56,6 +56,38 @@ pub fn type_key(b: ir::Bundle, t: ir::TypeT) -> text? {
   }
 }
 
+// The name of the function type `t` (`fn(integer) -> text`), `Type::name`'s arm for one.  Null
+// where a type in it has no key name.
+pub fn function_key(b: ir::Bundle, t: ir::TypeT) -> text? {
+  match t {
+    TyFunction { args, result, dep: _, consts } => {
+      ps: vector<text> = [];
+      for a in args {
+        k = member_key(b, a);
+        if k == null {
+          return null;
+        }
+        ps += [if ((consts >> a#index) & 1) == 1 { "const {k!}" } else { k! }];
+      }
+      if result is TyVoid {
+        return "fn({ps.join(", ")})";
+      }
+      by_ref = ((consts >> 32) & 1) == 1;
+      of = if by_ref { match result { TyRefVar { inner } => inner, _ => result } } else { result };
+      k = member_key(b, of);
+      if k == null {
+        return null;
+      }
+      "fn({ps.join(", ")}) -> {if ((consts >> 33) & 1) == 1 { "const " } else { "" }}{if by_ref { "&" } else { "" }}{k!}"
+    }
+    _ => null,
+  }
+}
+
+fn member_key(b: ir::Bundle, t: ir::TypeT) -> text? {
+  if t is TyFunction { function_key(b, t) } else { type_key(b, t) }
+}
+
 // `@FR-G-Key`, `Data::tuple_key`: the name a tuple shape's record is registered under.  A member that names a
 // library's record or enum (itself, behind `?` or `&`, or as a vector's element) spells it
 // `lib::Name`, so two libraries' types of one name give two records; every other member keeps

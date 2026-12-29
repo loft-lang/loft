@@ -855,7 +855,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
 // row)`, a "reading file" block answering the local).  A text needs the explicit size; a read
 // with no cast, and one of a type with no byte layout, are refused by name.
 pub fn file_read(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, tp: integer) -> Ex {
-  rt0 = el_types::parse_type(e, tp);
+  rt0 = el_types::variant_or_type(e, tp);
   if rt0 == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

@@ -2461,7 +2461,7 @@ impl Parser {
                     // Capture the alias def_nr so size(N) can pick Parts::Int.
                     let alias_nr = self.data.def_nr(&type_name);
                     let tp = self
-                        .parse_type(u32::MAX, &type_name, false)
+                        .parse_asked_type(&type_name)
                         .unwrap_or(Type::Text(crate::data::Deps::none()));
                     let child = matches!(tp.base(), Type::Reference(d_nr, _)
                         if self.refuse_child_io("read_file", *d_nr));
@@ -8176,7 +8176,11 @@ impl Parser {
         }
         self.lexer.revert(link);
         self.lexer.rewind_diagnostics(mark);
-        let args: Vec<Type> = bindings.into_iter().map(|(_, b)| b).collect();
+        // `@FR-C-Var` — a field of type `T` is of the enum, as a field written out is.
+        let args: Vec<Type> = bindings
+            .into_iter()
+            .map(|(_, b)| Self::whole_element(&self.data, b))
+            .collect();
         let inst = self.instance_def(template, &args);
         (inst != u32::MAX).then_some(inst)
     }
@@ -10696,6 +10700,19 @@ impl Parser {
                 // yet, so they prime here as they always did.
                 self.object_init(list, tp, at, code, &HashSet::new(), &HashSet::new());
                 continue;
+            } else if default == Value::Null && crate::data::holds_bare_function(&tp) {
+                // `@FR-D-Function` — a function type has no null (`@FR-N-Opt`) and no value of its
+                // own: the literal names one, or the field declares one.
+                if !self.first_pass {
+                    let tn = tp.source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "field `{nm}: {tn}` is a function with no default — specify it in the \
+                         constructor, or give it `= <function>`"
+                    );
+                }
+                default = to_default(&tp, &self.data);
             } else if default == Value::Null {
                 // @FR-D-Enum — a BARE (non-`Optional`) enum field takes the variant its enum
                 // defaults to, never its zero, which is its null (variants are 1-based).  Built

@@ -3270,6 +3270,11 @@ pub fn diag_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyTrie { n } => "trie<{if n >= 0 { el::def(e, n).name } else { \"unknown\" }}>",
     TyIterator { step } => "iterator<{diag_type_name(e, step)}>",
     TyTuple { elems } => "({[for m in elems { diag_type_name(e, m) }].join(\", \")})",
+    TyFunction { args, result, consts } => {
+      params = [for a in args { "{if ((consts >> a#index) & 1) == 1 { \"const \" } else { \"\" }}{diag_type_name(e, a)}" }].join(", ");
+      shared = if ((consts >> 33) & 1) == 1 { "const " } else { "" };
+      if result is TyVoid { "fn({params})" } else { "fn({params}) -> {shared}{diag_type_name(e, result)}" }
+    },
     _ => "unknown"
   }
 }
@@ -3549,6 +3554,12 @@ pub fn redefined_fn(e: el::El, at: integer, name: text, prev_nr: integer) {
   el::diag_error(e, at, "Cannot redefine '{shown}' (already defined at {pos.file}:{pos.line}:{pos.pos})");
 }
 
+// A field `name` of `rec` whose type is a function, or holds one, and that names none.
+fn no_function(e: el::El, rec: text, name: text, tp: ir::TypeT) -> text {
+  tn = diag_type_name(e, tp);
+  "record `{rec}` has no default: field `{name}: {tn}` is a function with no default — add `{name}: {tn} = <function>`"
+}
+
 fn parse_unfillable_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {
   match el_types::base(tp) {
     TyVector { inner } => parse_unfillable_in(e, inner, seen),
@@ -3573,6 +3584,9 @@ fn parse_unfillable_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text
           continue;
         }
         ftp = at.typedef[0] ?? ir::TyVoid;
+        if el_types::holds_bare_function(ftp) {
+          return no_function(e, rec, at.name, ftp);
+        }
         if !(ftp is TyOptional) {
           en = match el_types::base(ftp) { TyEnum { n: en0 } => en0, _ => -1 };
           if en >= 0 {
@@ -3650,8 +3664,11 @@ fn has_default_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {
       for at in el::def(e, d_nr).attributes {
         av = at.value[0] ?? ir::NdNull;
         ftp = at.typedef[0] ?? ir::TyVoid;
-        if !(av is NdNull) || at.constant || at.hidden || (ftp is TyFunction) {
+        if !(av is NdNull) || at.constant || at.hidden {
           continue;
+        }
+        if el_types::holds_bare_function(ftp) {
+          return no_function(e, rec, at.name, ftp);
         }
         en = match ftp { TyEnum { n: en0 } => en0, _ => -1 };
         if en >= 0 {

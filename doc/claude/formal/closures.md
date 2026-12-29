@@ -62,7 +62,7 @@ pair `⟨code, env⟩`: the lambda body plus a captured environment (the outer v
              variable there is refused.  A generic `fn name<T>` and an `operator` stay
              definitions of the file scope (@C63).
   (L-FnAbsent)  a fn-ref read where nothing is — an element of a `vector<fn(…)>` out of range,
-             or a function field that the text of a parse left out — is the ABSENT function.  A function type has no null (types.md `(N-Opt)`), so the
+             or one that a text gives no function — is the ABSENT function.  A function type has no null (types.md `(N-Opt)`), so the
              absence is not a value a program can test: `f != null` and `f ?? g` are both
              refused, alike.  Calling the absent function is a fault in the sense of @C80: the
              call answers its return type's null (nothing for `void`) and the program goes on.
@@ -438,6 +438,19 @@ vector shares it — mutating a field of the captured value afterwards shows up 
 [calls.md](calls.md): heap is shared, scalars are copied.
 
 ### First-class — store, pass, return; application is a call
+
+**A function in a text** (types.md `(D-Function)`; a record written as text, as JSON or in a store
+file).  A function is written as its full name, `save` or `buttons::save`; a closure or a lambda has
+none, and its field is left out.  Read back, these limits hold:
+
+1. Only a full name gives a function: no expression, closure, lambda or number.
+2. The function's type is exactly the field's.
+3. It is one the program defines, or a library of it as `pub`; never one of the standard library or
+   a private one of a library.
+4. That set is fixed when the program is compiled.
+5. All else, and an absent field, takes the declared default, and is a misfit (@C148) unless absent.
+   A type without that default cannot be read.
+6. In a sandbox a load needs the grants of every function in the set and of the default.
 
 ```
   (L-Apply)   ⟨c(args), σ⟩   applies closure/fn-ref c: bind its parameters to args (calls.md

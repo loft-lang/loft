@@ -1,0 +1,176 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `Parser::read_ahead` (`@FR-F-Default-Field`): `text as T` and `T.parse(…)` where the text can
+// leave out a field whose default the program computes.  The read becomes a call the drain wraps
+// (`el_upgrade`), as a `store_load` is, and the cast answers the record it made:
+//
+//   OpCastVectorFromText(if store_parse_ahead(t, <T>, checked) { "" } else { "" }, <T>, checked + 2)
+//
+// Part of the parser (@I58).
+use ir;
+use el;
+use el_ir;
+use ptypes;
+
+// What the rewrite looks for and makes.
+struct Reads {
+  cast: integer,
+  json: integer,
+  ahead: integer,
+  ahead_json: integer,
+  // by type: 0 not asked, 1 it leaves no computed field out, 2 it can
+  owes: vector<integer>
+}
+
+pub fn read_ahead(e: el::El) {
+  if !any_computed(e) {
+    return;
+  }
+  r = Reads {
+    cast: el::def_nr(e, "OpCastVectorFromText"),
+    json: el::def_nr(e, "n_struct_from_jsonvalue"),
+    ahead: el::def_nr(e, "n_store_parse_ahead"),
+    ahead_json: el::def_nr(e, "n_store_parse_ahead_json"),
+    owes: [for _ in e.b.types { 0 }]
+  };
+  found: vector<integer> = [];
+  for d in e.b.data.definitions {
+    if len(d.code) > 0 && holds_read(e, d.code[0]!, r) {
+      found += [d#index];
+    }
+  }
+  for f in found {
+    e.b.data.definitions[f].code = [rewrite(e, e.b.data.definitions[f].code[0]!, r)];
+  }
+}
+
+fn int_of(n: ir::Node) -> integer? {
+  match n {
+    NdInt { n: v } => v,
+    NdSpan { inner } => int_of(inner),
+    _ => null
+  }
+}
+
+fn any_computed(e: el::El) -> boolean {
+  for t in e.b.types {
+    for part in t.parts {
+      if match part {
+        PtStruct { fields } => holds_computed(fields),
+        PtEnumValue { value: _, fields } => holds_computed(fields),
+        _ => false
+      } {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn holds_computed(fields: vector<ir::DbField>) -> boolean {
+  for f in fields {
+    if f.computed {
+      return true;
+    }
+  }
+  false
+}
+
+// Is a call of `def_nr` on `args` a read that can leave out a computed field, not rewritten yet?
+fn owing(e: el::El, def_nr: integer, args: vector<ir::Node>, r: Reads) -> boolean {
+  if (def_nr != r.cast && def_nr != r.json) || len(args) < 2 {
+    return false;
+  }
+  if len(args) > 2 && (int_of(args[2]!) ?? 0) >= 2 {
+    return false;
+  }
+  tp = int_of(args[1]!) ?? return false;
+  if tp < 0 || tp >= len(r.owes) {
+    return false;
+  }
+  if r.owes[tp]! == 0 {
+    r.owes[tp] = if ptypes::leaves_computed(e.b.types, tp, []) { 2 } else { 1 };
+  }
+  r.owes[tp]! == 2
+}
+
+fn any_read(e: el::El, l: vector<ir::Node>, r: Reads) -> boolean {
+  for n in l {
+    if holds_read(e, n, r) {
+      return true;
+    }
+  }
+  false
+}
+
+fn holds_read(e: el::El, n: ir::Node, r: Reads) -> boolean {
+  match n {
+    NdCall { def_nr, args } => owing(e, def_nr, args, r) || any_read(e, args, r),
+    NdSpan { inner } => holds_read(e, inner, r),
+    NdCallRef { args } => any_read(e, args, r),
+    NdBlock { block } => any_read(e, block[0]!.operators, r),
+    NdLoop { block } => any_read(e, block[0]!.operators, r),
+    NdInsert { items } => any_read(e, items, r),
+    NdTuple { items } => any_read(e, items, r),
+    NdParallel { arms } => any_read(e, arms, r),
+    NdSet { inner } => holds_read(e, inner, r),
+    NdReturn { inner } => holds_read(e, inner, r),
+    NdDrop { inner } => holds_read(e, inner, r),
+    NdYield { inner } => holds_read(e, inner, r),
+    NdTuplePut { inner } => holds_read(e, inner, r),
+    NdIf { cond, t, f } => holds_read(e, cond, r) || holds_read(e, t, r) || holds_read(e, f, r),
+    NdIter { create, next, init } => holds_read(e, create, r) || holds_read(e, next, r) || holds_read(e, init, r),
+    _ => false
+  }
+}
+
+fn rewrite_list(e: el::El, l: vector<ir::Node>, r: Reads) -> vector<ir::Node> {
+  [for x in l { rewrite(e, x, r) }]
+}
+
+fn rewrite(e: el::El, n: ir::Node, r: Reads) -> ir::Node {
+  match n {
+    NdCall { def_nr, args } => {
+      if !owing(e, def_nr, args, r) {
+        return ir::NdCall { def_nr: def_nr, args: rewrite_list(e, args, r) };
+      }
+      tp = int_of(args[1]!) ?? 0;
+      checked = len(args) > 2 && (int_of(args[2]!) ?? 0) == 1;
+      from = rewrite(e, args[0]!, r);
+      read = if def_nr == r.cast {
+        ir::NdCall { def_nr: r.ahead, args: [from, ir::NdInt { n: tp }, ir::NdBoolean { b: checked }] }
+      } else {
+        ir::NdCall { def_nr: r.ahead_json, args: [from, ir::NdInt { n: tp }] }
+      };
+      ir::NdCall { def_nr: r.cast, args: [
+        el_ir::v_if(read, ir::NdText { s: "" }, ir::NdText { s: "" }),
+        ir::NdInt { n: tp },
+        ir::NdInt { n: if checked { 3 } else { 2 } }
+      ] }
+    },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite(e, inner, r) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: rewrite_list(e, args, r) },
+    NdInsert { items } => ir::NdInsert { items: rewrite_list(e, items, r) },
+    NdTuple { items } => ir::NdTuple { items: rewrite_list(e, items, r) },
+    NdParallel { arms } => ir::NdParallel { arms: rewrite_list(e, arms, r) },
+    NdBlock { block } => {
+      b = block[0];
+      b.operators = rewrite_list(e, b.operators, r);
+      ir::NdBlock { block: [b] }
+    },
+    NdLoop { block } => {
+      b = block[0];
+      b.operators = rewrite_list(e, b.operators, r);
+      ir::NdLoop { block: [b] }
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: rewrite(e, inner, r) },
+    NdIf { cond, t, f } => ir::NdIf { cond: rewrite(e, cond, r), t: rewrite(e, t, r), f: rewrite(e, f, r) },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite(e, inner, r) },
+    NdDrop { inner } => ir::NdDrop { inner: rewrite(e, inner, r) },
+    NdYield { inner } => ir::NdYield { inner: rewrite(e, inner, r) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: rewrite(e, inner, r) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: rewrite(e, create, r), next: rewrite(e, next, r), init: rewrite(e, init, r) },
+    _ => n
+  }
+}

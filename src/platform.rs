@@ -419,6 +419,13 @@ pub fn build_scratch_dir(tag: &str) -> std::path::PathBuf {
     dir
 }
 
+/// The name a cache directory carries for its `owner`, a path: sixteen hexadecimal digits.
+#[must_use]
+pub fn owner_hash(owner: &str) -> String {
+    let (_, hash) = crate::lexer::content_stamp(owner.as_bytes());
+    format!("{hash:016x}")
+}
+
 /// This checkout's OWN native test cache under [`scratch_dir`]: `loft_native_cache_<hash>`,
 /// the hash naming the owner (the checkout's manifest directory).  Everything inside it was
 /// written by this checkout's test harness and nothing else, so a sweep of it can never take
@@ -426,12 +433,7 @@ pub fn build_scratch_dir(tag: &str) -> std::path::PathBuf {
 /// per-process artefacts (`loft_native_bin_<pid>`) stay in the parent.  Created if missing.
 #[must_use]
 pub fn native_cache_dir(owner: &str) -> std::path::PathBuf {
-    let mut h = 0xcbf2_9ce4_8422_2325_u64;
-    for b in owner.bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    let dir = scratch_dir().join(format!("loft_native_cache_{h:016x}"));
+    let dir = scratch_dir().join(format!("loft_native_cache_{}", owner_hash(owner)));
     let _ = crate::file_access::create_dir_all(&dir);
     dir
 }

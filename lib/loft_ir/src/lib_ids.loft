@@ -160,6 +160,10 @@ fn write_type_key(tn: TypeNames, b: ir::Bundle, tp: integer, path: vector<intege
     return "?{tp}";
   }
   row = b.types[tp]!;
+  // The slots of function values share one layout, and are told apart by the function's type.
+  if ident && ir::is_function_slot(row) {
+    return row.name;
+  }
   next_path = path + [tp];
   match row.parts[0]! {
     PtVector { content } => "vector<{write_type_key(tn, b, content, next_path, ident)}>",

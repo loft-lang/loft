@@ -27,11 +27,33 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A function field needs a function.**  `Button { label: "Save" }` for a record with `click: fn() -> text` is an
+error now, and so are `text as Button` and `Button.parse(…)`: nothing said which function an absent field holds,
+and calling it stopped the interpreter.  Name one in the literal, or give the field a default,
+`click: fn() -> text = nothing` (loft#3334).
+
+**A function in a text is its name.**  A record with a function field is written with the name of the function,
+`"click":"save"` or `"click":"buttons::save"`, and read back from it; it was a number, which meant
+another function as soon as the program changed.  A number in a text is no function: the field takes its default,
+and `#errors` says so.  A closure or a lambda has no name and its field is left out.  A store file holds the
+names too, so a program that has changed finds the same functions again (loft#3294).
+
 **A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
 `12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
 digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` still answers the nearest `float`;
 `as_long()` answers null when no `integer` holds the number, where it answered the largest one.
 `{v}`, which shows the variant and its fields, shows one field more, `digits` (loft#3359).
+
+**A variable, a list, a field and an answer are of the enum, never of one variant.**  `x: Dot = …`,
+`vector<Dot>`, `-> Dot`, `d: Dot` in a struct, a constant and a tuple's member are refused for a variant `Dot`
+of `Shape`: write `Shape`.  A parameter still takes one variant, and after `x = Dot { … }` both `x.r` and
+`only(x)` work without a check, as before.  `hash<Dot[id]>`, `sorted` and `index` are refused too; put the key
+beside the value, `struct Row { id: integer, value: Shape }` with `hash<Row[id]>`.  A value of a plain enum
+used as a type (`c: Red`) was accepted in a field or a variable and is refused there as well.
+A list that a loop, `map` or a generic function builds is now a `vector<Shape>`, as one written out already
+was, so it joins and takes any shape.  Reading a field of one variant in a walk over it gives the warning a
+written-out list gives.  In such a loop a body that answered `null` for one step stored a `Dot` with empty
+fields, silently; the list holds the `null` now (loft#3383).
 
 **A built page carries only the files the program names.**  A page (`--html`), an Android app and an ESP
 app took `loft.toml` along with every program, and the program's source when it logged a line or held an
@@ -102,6 +124,11 @@ now finishes the list it started with (#3323).
 changed the list it loops over, or a value handed to the worker, was refused.  One that called a closure
 doing the same was not, and no worker saw the change.  It is refused now, also where the closure is a
 field, or is handed to a function the body calls.  Change a copy, or make the change after the loop (#3131).
+**A calculated default is calculated when a text is read too.**  With `struct Box { w: integer, h: integer = 5,
+area: integer = $.w * $.h }`, `Box.parse(...)` of `{"w":3}` gave `area` 0 and said nothing; a literal and a loaded
+store gave 15.  Every read of a text or a `JsonValue` gives 15 now, in lists and keyed collections too, and a value
+the text writes itself still wins.  Where your code relied on the zero, write the value into the text or make the
+field nullable (#3294).
 
 **An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
 value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
@@ -1056,8 +1083,14 @@ stopped with "a store was freed twice", or a `drop` never ran.  Each closure now
 block.  In a loop, the `drop`s of a list that only one arm holds run at the end of that arm; they ran one
 pass later (#3140).
 
-**A call of a function that a text left out goes on.**  After `b = "{{\"n\":3}}" as Button;`, where `Button`
-also has a function field, `b.click()` stopped the interpreter with a memory fault or ran another function.
+**A field's default may name a function declared below the type.**  With `click: fn() -> text = nothing` and
+`fn nothing()` further down the file, the compiler said that `nothing` does not exist (loft#3294).
+
+**A function field of a value just read can be called in a compiled program.**  `(text as Button).click()` was refused
+by the compiler of `--native`; the interpreter ran it (loft#3294).
+
+**A call of a function that a list in a text left out goes on.**  With `acts: vector<fn(integer) -> integer>` read
+from `{"acts":[null]}`, `b.acts[0](1)` stopped the interpreter with a memory fault or ran another function.
 It answers null now, as the compiled program does (#3334).
 
 **A function may answer a tuple with a closure in it.**  `(fn() -> integer { low.n }, 1)` as the answer read

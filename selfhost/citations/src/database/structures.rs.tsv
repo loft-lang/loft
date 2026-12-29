@@ -2,7 +2,6 @@ uncarried	0
 port	lib/loft_ir/src/types.loft
 port	selfhost/src/scope_literal_host.loft
 registered	@C137	Store runtime code (record construction, keyed filing, field reads and writes, text reads into records, the cdylib bridge), which the port runs on the shared C runtime and has no function for.
-registered	@C143	Store runtime code (record construction, keyed filing, field reads and writes, text reads into records, the cdylib bridge), which the port runs on the shared C runtime and has no function for.
 registered	@C145	Store runtime code (record construction, keyed filing, field reads and writes, text reads into records, the cdylib bridge), which the port runs on the shared C runtime and has no function for.
 registered	@C148	Store runtime code (record construction, keyed filing, field reads and writes, text reads into records, the cdylib bridge), which the port runs on the shared C runtime and has no function for.
 registered	@C182	Store runtime code (record construction, keyed filing, field reads and writes, text reads into records, the cdylib bridge), which the port runs on the shared C runtime and has no function for.
