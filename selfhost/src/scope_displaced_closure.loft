@@ -426,6 +426,7 @@ fn answers(b: ir::Bundle, value: ir::Node, f: ir::Function) -> integer {
     NdBlock { block } => last_answers(b, block[0]!.operators, f),
     NdInsert { items } => last_answers(b, items, f),
     NdCall => if released_here(b, value, f) { SOLE } else { UNKNOWN },
+    NdCallRef => if released_here(b, value, f) { SOLE } else { UNKNOWN },
     _ => UNKNOWN
   }
 }
@@ -438,8 +439,11 @@ fn last_answers(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> intege
 // that can carry one but at a parameter it owns (a moved variant's)?  Then the closure it answers, if
 // any, is the caller's: it was made in the callee or below, or handed over to it, and no other name
 // for it outlives the call.
+// A call through a function value answers no closure the value was handed or holds: such a function
+// is refused as a value (`el_given_answers`).
 pub fn answers_own_closure(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(call) {
+    NdCallRef { var } => !scope_closure_copy::given_answer_refusal_off() && var >= 0 && var < scope_fn::count(f) && answers_a_function(scope_fn::tp(f, var)),
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
       if d.def_type != 1 || ir_pass_tree::is_operator(d) || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
@@ -454,6 +458,11 @@ pub fn answers_own_closure(b: ir::Bundle, call: ir::Node, f: ir::Function) -> bo
     },
     _ => false
   }
+}
+
+// Is `t` a function type whose answer is a function value?
+pub fn answers_a_function(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) { TyFunction { result } => scope_fn::base(result) is TyFunction, _ => false }
 }
 
 // `answers_own_closure`, with the callees' bodies read: a parameter the callee only calls is lent for

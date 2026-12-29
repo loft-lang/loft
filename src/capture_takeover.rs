@@ -848,17 +848,26 @@ fn owners(
     let mut out: Vec<(u16, Vec<Capture>, Hooks)> = Vec::new();
     let mut refused: Vec<u16> = Vec::new();
     data.def(d_nr).code.any_node(&mut |n| {
-        if let Value::Call(f, args) = n.unspan() {
-            for c in factory_captures(data, database, *f) {
+        let called = match n.unspan() {
+            Value::Call(f, args) => Some((*f, args)),
+            // `p = wrapc; p(f)` reaches `wrapc`.
+            Value::CallRef(p, args) => {
+                crate::closure_copy::known_target(data, d_nr, *p).map(|f| (f, args))
+            }
+            _ => None,
+        };
+        if let Some((f, args)) = called {
+            for c in factory_captures(data, database, f) {
                 // A fn-ref local handed to a fn-ref parameter (loft#2831): the local owns its
                 // closure record, and so does each compiler temp copied from it (the displaced
                 // value of a store-back, `f = wrapc(f)`).  The closure runs the record's hooks
                 // (`OpDropFnRef`) at its own release, so the plan is `Hooks::Captured`.
                 if c.fn_ref {
-                    let Some(Value::Var(a)) = args.get(c.param).map(Value::unspan) else {
+                    let Some(arg) = args.get(c.param) else {
                         continue;
                     };
-                    for o in fn_owners(data, d_nr, *a) {
+                    let named = crate::closure_copy::names_answered(data, arg);
+                    for o in named.into_iter().flat_map(|a| fn_owners(data, d_nr, a)) {
                         match out.iter().position(|(v, _, _)| *v == o) {
                             Some(i) if out[i].2 == Hooks::Captured => {
                                 if !out[i]
@@ -954,6 +963,25 @@ fn fn_owners(data: &Data, d_nr: u32, a: u16) -> Vec<u16> {
         return Vec::new();
     }
     let mut out = vec![a];
+    // A name given the answer of a call that hands back a closure holds what one of the names the
+    // call was given holds.
+    let mut at = 0;
+    while let Some(&held) = out.get(at) {
+        at += 1;
+        data.def(d_nr).code.any_node(&mut |n| {
+            if let Value::Set(t, val) = n
+                && *t == held
+                && matches!(val.unspan(), Value::Call(..))
+            {
+                for v in crate::closure_copy::names_answered(data, val) {
+                    if is_fn_local(data, d_nr, v) && !vars.is_argument(v) && !out.contains(&v) {
+                        out.push(v);
+                    }
+                }
+            }
+            false
+        });
+    }
     data.def(d_nr).code.any_node(&mut |n| {
         if let Value::Set(t, val) = n
             && matches!(val.unspan(), Value::Var(x) if *x == a)
@@ -1120,6 +1148,8 @@ fn store_owner(vars: &crate::variables::Function, v: u16) -> u16 {
 /// The closure records `f`'s answer holds a frame of (`Deps::callee_frame1`): the record type
 /// of each local a callee-frame note of its returned function type names.  A factory placed
 /// from its header (@PLN249) answers as its body did.
+/// The note names one local at most: a function that answers a lambda at one exit and another at
+/// the next is read exit by exit (`LOFT_NO_ANSWER_PER_EXIT=1` reads the note alone).
 pub(crate) fn frame_records(data: &Data, f: u32) -> Vec<u32> {
     if let Some(fact) = crate::scopes::placed_fact(data, f, crate::scopes::FACT_FRAME_RECORDS) {
         return fact
@@ -1147,6 +1177,13 @@ pub(crate) fn frame_records(data: &Data, f: u32) -> Vec<u32> {
         }
         if let Type::Reference(record, _) = def.variables.tp(w).base() {
             out.push(*record);
+        }
+    }
+    if !crate::env_once!(crate::keys::env_set("LOFT_NO_ANSWER_PER_EXIT")) {
+        for record in crate::closure_copy::answered_records(data, f) {
+            if record != u32::MAX && !out.contains(&record) {
+                out.push(record);
+            }
         }
     }
     out

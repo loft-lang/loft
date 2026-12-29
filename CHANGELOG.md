@@ -67,6 +67,13 @@ list it with `--assets`.  What the `[android]` table signs an app with is never 
 now.  Let the closure answer the function and write it outside, `g = h();`, or keep the function in a field of a
 struct.  A parameter cannot be written outside either: give the answer a new name, `g2 = h();` (#3279).
 
+**A function answers a closure it was given, or one it makes, and not one on some calls and the other on the rest.**
+`fn pick(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { f } else { made(9) } }` is refused: its caller
+could not tell which closure to release, so one stayed in memory or was released twice.  Answer a closure that
+calls the given one, `if c { fn() -> integer { f() } } else { made(9) }`.  For the same reason a function that always
+hands back the closure it was given (`fn back(f: …) -> … { f }`) can be called by its name but not used as a value,
+and a closure cannot answer a closure it captured or was given (#3031, #3032).
+
 **A closure that another closure captured is no arm of a choice.**  With `outer = fn() { s1() + 100 };`, the line
 `s2 = if p { nine } else { s1 };` is refused, and so are a `match` and `if p { s2 = s1; }`.  Handed out of the
 function, that closure read released memory.  A choice that stayed in the function was right, and is refused with the
@@ -1241,6 +1248,20 @@ value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller relea
 **A generic generator over a list whose elements may be absent hands over copies.**  `for x in l { yield x; }`
 in an `each<T>`, over a `vector<vector<integer>?>`, handed over the list's own element, and the program
 stopped with "a store was freed twice".  An absent element arrives as `null` (#3298).
+
+**A closure that a call hands back keeps its owner.**  With `h = made(5);`, `back(h)` at the end of a function, in an arm
+of an `if`, or given on to another call released the closure of `h` twice or never (#3234).
+
+**A closure that a call replaces on some paths is released once.**  With `r = R { a: 7 }; f = fn() -> integer { r.a };
+if c { f = made(2); }`, a function that then gave `r` a new value stopped with "a store was freed twice", and one that
+read `r` and answered `f` answered a closure whose value was gone (#2929).
+
+**A closure written in a loop stays alive in the closure made over it.**  With `a` from outside the loop,
+`f = fn() -> integer { i + 4 }; a = wrap(f)`, or the same with the function written in the call, let `a` answer null or
+a number of no meaning after the loop, where `wrap` answers a function that calls its parameter.
+
+**`f = if c { f } else { made(2) }` releases the closure `f` held.**  It stayed in memory wherever the other arm ran;
+the same in a `match` (#3235).
 
 **A local bound to an `if` owns the record its arm makes.**  `x = if c { null } else { find(1) ?? find(2) }`
 followed by a new value for `x`, or by an early `return`, stopped with "a store was freed twice" (#3291).

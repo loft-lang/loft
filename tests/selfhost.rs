@@ -135,12 +135,30 @@ selfhost_files! {
     the_selfhost_types_tests_pass => "types_test.loft",
     the_selfhost_verify_self_tests_pass => "verify_self_test.loft",
     the_selfhost_yank_tests_pass => "yank_test.loft",
+    the_selfhost_c_args_tests_pass => "c_args_test.loft",
+    the_selfhost_c_refusal_tests_pass => "c_refusal_test.loft",
+    the_selfhost_file_name_tests_pass => "file_name_test.loft",
+    the_selfhost_file_uri_tests_pass => "file_uri_test.loft",
+    the_selfhost_leak_report_tests_pass => "leak_report_test.loft",
+    the_selfhost_loft_root_tests_pass => "loft_root_test.loft",
+    the_selfhost_page_cap_tests_pass => "page_cap_test.loft",
+    the_selfhost_per_file_state_tests_pass => "per_file_state_test.loft",
+    the_selfhost_self_update_tests_pass => "self_update_test.loft",
+    the_selfhost_type_names_tests_pass => "type_names_test.loft",
+    the_selfhost_warm_run_tests_pass => "warm_run_test.loft",
+    the_selfhost_windows_hazards_tests_pass => "windows_hazards_test.loft",
+    the_selfhost_written_c_tests_pass => "written_c_test.loft",
 }
 
 /// Files that run the loft-written compiler itself (`selfhost/bench/lil_loft.py`), which this run
 /// does not have: building its three programs takes tens of minutes.  The port check
-/// (`selfhost/bench/lil_check.py`) has them built and runs these files on both halves.
-const PORT_CHECK_FILES: &[&str] = &["abstract_alias_test.loft", "superseded_lib_test.loft"];
+/// (`selfhost/bench/lil_check.py`) has them built and runs these files on both halves.  It also runs
+/// `said_test.loft`, which starts a program for each of its many cases and passes this run's limit.
+const PORT_CHECK_FILES: &[&str] = &[
+    "abstract_alias_test.loft",
+    "said_test.loft",
+    "superseded_lib_test.loft",
+];
 
 /// A test file added to `selfhost/tests/` runs only once it has its test above, or is one the port
 /// check runs.

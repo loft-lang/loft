@@ -954,6 +954,9 @@ pub fn walks_into_return(b: ir::Bundle, d_nr: integer) -> integer {
   if tail < 0 || own::is_argument(def.variables, tail) || len(own::depend_of(def.returned[0]!)) == 0 {
     return -1;
   }
+  if walk_record(tp(def.variables, tail)) < 0 || !binds_argument(b, def.variables, def.code[0]!, tail) {
+    return -1;
+  }
   ops = body_statements(def.code[0]!);
   if ops == null || len(ops!) == 0 {
     return -1;

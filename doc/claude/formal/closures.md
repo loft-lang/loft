@@ -195,6 +195,14 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  the argument is a closure nothing names (`same(made(6))`).  That one is handed
                  over: the callee answers it, gives it to the one record that captures it, or
                  releases it, and what the call answers is the caller's own.
+                 A function answers a closure it was GIVEN or one it MAKES, on every run the same.
+                 REFUSED (@C219) is a function that answers one at an exit and the other at the next,
+                 at its definition: its caller releases the second and not the first.  The answer of a
+                 call through a function value is always the caller's own, as no callee is named there
+                 to read: a function that hands a given closure back is no value, and a lambda answers
+                 neither a closure it captured nor one it was given.  The cure is the same for all
+                 three, a closure that calls it (`fn() -> integer { f() }`).  A call that always hands
+                 back one of its arguments answers that argument's closure under the name it has there.
                  A function whose returned closure captures a heap parameter therefore
                  BORROWS that parameter: its return names it (@FR-O-Borrow), and at the call
                  the result borrows the ARGUMENT.  Where that result reaches a holder that
@@ -250,8 +258,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  of a name that some bind gives the closure another name holds (an alias, an arm
                  of a branch, a parameter handed on), of a name that holds a closure written in
                  this function on one run and one a call answered on another, of a `&` parameter
-                 this function gives another closure, and of a name a choice may leave the
-                 closure it held (`f = if c { f } else { … }`).  A function without captures
+                 this function gives another closure.  An arm that answers the name itself (`f = if c
+                 { f } else { … }`) gives it nothing.  A function without captures
                  belongs to nobody and may stand beside either.  The cure the refusal names is a
                  name for each closure, with the choice inside the closure that calls them:
                  `twice = fn(x) { if member { off(x) * 2 } else { add(x) * 2 } }`.  That closure
@@ -516,16 +524,13 @@ with the closure's environment in scope.
 
 **OPEN: 3.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-54** *(loft#2929, loft#3002)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
-  stands for a closure the frame owns and one it does not:
-  the answer, called without a name, of a call that hands back the closure it was given or makes one
-  (`either(c, n)()`: leaked), where `n` is a parameter, is captured, or writes what it captured (a
-  local holding a factory's closure is handed over as a copy, `src/closure_copy.rs`); a lambda that answers a closure it captured (freed twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a parameter given to a
-  closure the caller links (`f: &fn() -> integer`, `f = g`: read after free); a name a choice
-  may leave the closure it held, where nothing captures it (`f = if c { f } else { made(2) }`: leaked).
-  A name given a closure written in the frame and a call's closure in statements (`f = fn() { r.a }; if c { f =
+- **D-clo-54** *(loft#2929, loft#3002, loft#3403)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name <!-- doc-lint: ok -->
+  stands for a closure the frame wrote and one a call made.
+  A name given both in statements (`f = fn() { r.a }; if c { f =
   made(2); }`) has one owner, the name.  Open there: `f` is returned and the frame reads `r` after the `if` (read
-  after free), or `r` is given another value after the build (freed twice).
+  after free), or `r` is given another value after the build (freed twice).  In `f = made(1); if c { f = fn() {
+  r.a }; }` the hook of `r` runs ahead of that of the closure `f` holds, where `(H-Drop)` says the reverse.
+  A closure a callee writes to its `&` parameter has no settled owner either (loft#3403). <!-- doc-lint: ok -->
   In a loop (loft#3002), a value that one closure writes, where a second closure over it is built in the <!-- doc-lint: ok -->
   opposite arm of a branch, or the struct is moved after the loop: a store leaks for each pass.
   A local that a branch gives either a call's closure or a lambda over a

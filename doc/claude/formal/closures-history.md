@@ -1855,6 +1855,22 @@ The copy is named as the construction it is.  Under a name of its own no reader 
 and a local that had built a record and was then bound from a capture leaked what it held: true
 of the plain bind as well, on the released build.
 
+## `D-clo-54`, the part a call decides (loft#3031, loft#3032, loft#3234, loft#3235), closed 2026-12-28
+
+`(L-CapOwn)` picked no owner for the answer of a call that hands back the closure it was given on one
+run and makes one on another: `either(c, n)()` leaked where `n` was a parameter, was captured or wrote
+what it captured, and `h = either(c, f)` with `f` a parameter was released twice.  A lambda that
+answers a closure it captured was released twice.  Three cures by code were measured first: a flag
+beside the closure (a run-time mechanism), a copy of the given closure (told from the original where it
+writes), and a second body per caller (the same question again at a call through a function value).  The
+owner chose the refusal (@C219): each function answers one kind, and a call through a function value
+always answers the caller's own.
+
+With that said, the rest had an owner the text names: `back(h)` is `h` (`given_closure.rs`), each arm of
+`f = if c { f } else { made(2) }` is an assignment or nothing, and `same(h())` hands on a closure of no
+name.  That last one was released twice while the cure was built, and 1,014 cell runs did not show
+it: the argument was a local or a call by name in every cell.
+
 ## A captured keyed local rebound outside the closure, before loft#1447
 
 `e =

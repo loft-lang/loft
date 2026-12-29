@@ -3,7 +3,7 @@
 
 // @I87 — what the C compiler is asked for (`c_args.loft`): its flags as `cl` spells them, the libraries a
 // unit names, and when a program that was built is taken again.
-// @ARGS: --lib lib/process/src --lib selfhost/crt/src
+// @ARGS: --lib lib/process/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/loft_cgen/src
 use c_args;
 use lil_shim;
 

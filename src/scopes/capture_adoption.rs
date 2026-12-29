@@ -2404,19 +2404,6 @@ pub(super) fn owning_record_locals(
     // a STRUCT capture names the local outright, a COLLECTION capture names a view whose
     // backing local is this one.
     let name = function.written_name(v).to_string();
-    // A scalar ARGUMENT the closure mutates lives in a shadow cell (`__bx_<name>`,
-    // `promote_boxed_scalar_arg`), and the record's attribute keeps the argument's name: the
-    // shadow answers to it.  Unnamed, a run that skipped the build released the cell nowhere
-    // (loft#2639).  `LOFT_NO_SHADOW_CELL_OWNER=1` matches the shadow's own name only.
-    let arg_name = match function.promoted_from(v) {
-        a if a != u16::MAX
-            && a < function.count()
-            && !crate::env_once!(std::env::var_os("LOFT_NO_SHADOW_CELL_OWNER").is_some()) =>
-        {
-            Some(function.name(a).to_string())
-        }
-        _ => None,
-    };
     // A captured closure is held through the closure half of its fn-ref.
     let clos_half = (crate::keys::captured_fn_conditional_release()
         && matches!(function.tp(v).base(), Type::Function(..)))
@@ -2450,7 +2437,6 @@ pub(super) fn owning_record_locals(
             let (local, record, a) = group[owner];
             let attr = super::capture_builds::capture_name(data, function, record, a);
             if clos_half.as_deref() == Some(attr.as_str())
-                || arg_name.as_deref() == Some(attr.as_str())
                 || slot_takes_store_of(data, function, builds, (local, record, a), v)
             {
                 locals.push(local);
