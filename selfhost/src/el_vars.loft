@@ -168,6 +168,9 @@ pub struct LoopLast {
 pub struct LoopColl {
   pub lv: integer,
   pub coll_var: integer = -1,
+  // The type of the collection walked: a field of a struct enum's value has none its place can
+  // tell, since each variant lays out its own.
+  pub coll_tp: ir::TypeT = ir::TyVoid,
   // The place the loop walks, as the program reads it.
   pub place: ir::Node = ir::NdNull,
   pub scratch_var: integer = -1,

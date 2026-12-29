@@ -27,6 +27,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
+use el_group;
 use el_vp_census;
 use el_ex_place;
 use el_ex_call;
@@ -1670,10 +1671,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         // A named argument of a function the name alone selects, at or after the position
-        // reached: the parameters it skips take their constant defaults, and it is read as the
+        // reached: the parameters it skips take their defaults, and it is read as the
         // argument of its own position, hinted as the positional spelling is (loft#1067).  Any
-        // other (an overload set, a parameter already given, a skipped one with no constant
-        // default) is refused by name.
+        // other (an overload set, a parameter already given) is refused by name.
         if an != "" {
           // (A qualified call names its library's one function of that name.)
           nhd = if hd >= 0 && fset < 0 { hd } else { named_set_hd };
@@ -1773,7 +1773,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   // `next(g)` advances a generator's handle (`OpCoroutineNext`, typed as its element) and
   // `exhausted(g)` asks whether it is done; a tuple element's advance is not carried.
   if special == "clear" && len(list) == 1 && (el_types::base(first) is TyVector || match first { TyRefVar { inner: cfri } => el_types::base(cfri) is TyVector, _ => false }) {
-    cops = el_ex_into::vector_clear_lowering(e, vars, list[0]!, first);
+    cops = el_group::vector_clear_lowering(e, vars, list[0]!, first);
     if cops != null {
       if el_trace::on() {
         el_trace::route(e, "call:clear");
@@ -2496,7 +2496,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
         // A named argument of a method the name alone selects, as a free call's: at or after
-        // the position reached, the parameters it skips taking their constant defaults.
+        // the position reached, the parameters it skips taking their defaults.
         if an != "" {
           mnp = if mnamed_hd >= 0 { attr_nr(el::def(e, mnamed_hd), an) } else { -1 };
           if !fill_named_gap(e, vars, mnamed_hd, mnp, list, types, built) {
@@ -2548,7 +2548,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // at its dense type whatever the chain's nullability.
   if name == "clear" && len(list) == 1 && (el_types::base(x.tp) is TyVector || match x.tp { TyRefVar { inner: cri } => el_types::base(cri) is TyVector, _ => false }) {
     ctp = match x.tp { TyRefVar { inner: cri2 } => el_types::base(cri2), _ => el_types::base(x.tp) };
-    mcops = el_ex_into::vector_clear_lowering(e, vars, x.code, ctp);
+    mcops = el_group::vector_clear_lowering(e, vars, x.code, ctp);
     if mcops != null {
       return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ir::NdInsert { items: mcops! } }, ir::TyVoid);
     }
@@ -3278,6 +3278,10 @@ fn set_named_arg_hint(e: el::El, set_nr: integer, pos_base: integer, args: vecto
   chosen
 }
 
+fn gap_constant(v: ir::Node) -> boolean {
+  v is NdInt || v is NdLong || v is NdFloat || v is NdSingle || v is NdBoolean || v is NdText
+}
+
 // Says what is wrong with the argument `an` of `d`, the one function the call can mean: no parameter has that
 // name, or the call has given it already (`count` arguments so far).  False where that is not the fault.
 fn named_wrongly(e: el::El, d: integer, alone: boolean, an: text, np: integer, count: integer, at: integer) -> boolean {
@@ -3301,19 +3305,26 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
   if np < len(list) || d < 0 {
     return false;
   }
+  computed = false;
   for k in len(list)..np {
     ka = el::def(e, d).attributes[k];
     kv = if ka == null { ir::NdNull } else { el_ir::unspan(ka!.value[0] ?? ir::NdNull) };
-    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_"), _ => false };
+    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && el::is_default_fn(e, hdn), _ => false };
     kempty = ka != null && !ka!.hidden && kv is NdNull;
-    if !(kv is NdInt || kv is NdLong || kv is NdFloat || kv is NdSingle || kv is NdBoolean || kv is NdText || khoist || kempty) {
+    if ka == null || ka!.hidden {
       return false;
     }
+    if !(gap_constant(kv) || khoist || kempty) {
+      computed = true;
+    }
   }
+  // (A default that is calculated is filled as a trailing one is, from the arguments before it
+  // (`@FR-F-Default`).)
+  read = if computed { el_held_args::reads(list) } else { el_held_args::Read {} };
   for k in len(list)..np {
     ka = el::def(e, d).attributes[k]!;
     kv = el_ir::unspan(ka.value[0] ?? ir::NdNull);
-    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") { hdn } else { -1 }, _ => -1 };
+    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && el::is_default_fn(e, hdn) { hdn } else { -1 }, _ => -1 };
     if khd >= 0 {
       khc = el_ex_call::call_args(e, vars, khd, [], []);
       list += [if khc == null { ir::NdNull } else { khc!.code }];
@@ -3331,6 +3342,13 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
         list += [if el_convert::plain_scalar(kbt) { el_ex_object::to_default(e, kbt) } else { ir::NdNull }];
         types += [kbt];
       }
+    } else if !gap_constant(kv) {
+      kom = el_ex_call::omitted_argument(e, vars, d, k, len(el::def(e, d).attributes), list, types, read);
+      if kom == null {
+        return false;
+      }
+      list += [kom!.code];
+      types += [kom!.tp];
     } else {
       list += [ka.value[0]!];
       types += [ka.typedef[0] ?? ir::TyVoid];

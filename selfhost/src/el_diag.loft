@@ -22,6 +22,7 @@ use diagnostics;
 use ir_tail_frame;
 use el_amp_advice;
 use el_groups;
+use el_def_fields;
 use el_default;
 use el_ex_base;
 use el_registry_hint;
@@ -2752,40 +2753,10 @@ fn fn_body_writes_var(e: el::El, n: ir::Node, x: integer) -> boolean {
   false
 }
 
-fn syn_mentions_ident(p: syntax::Syntax, idx: integer, want: text) -> boolean {
-  if idx < 0 || idx >= len(p.nodes) { return false; }
-  nd = p.nodes[idx]!;
-  match nd {
-    syntax::SName { name, member } => if member == "" && name == want { return true; },
-    syntax::SBin { l, r } => { return syn_mentions_ident(p, l, want) || syn_mentions_ident(p, r, want); },
-    syntax::SUnary { e: ue } => if ue != null { return syn_mentions_ident(p, ue!, want); },
-    syntax::SParen { e: pe } => if pe != null { return syn_mentions_ident(p, pe!, want); },
-    syntax::SCall { f, args } => {
-      if f != null && syn_mentions_ident(p, f!, want) { return true; }
-      for a in args { if syn_mentions_ident(p, a, want) { return true; } }
-    },
-    syntax::SArg { e: ae } => if ae != null { return syn_mentions_ident(p, ae!, want); },
-    syntax::SMember { e: me, args } => {
-      if me != null && syn_mentions_ident(p, me!, want) { return true; }
-      for a in args { if syn_mentions_ident(p, a, want) { return true; } }
-    },
-    syntax::SIndex { e: ie, keys } => {
-      if ie != null && syn_mentions_ident(p, ie!, want) { return true; }
-      for k in keys { if syn_mentions_ident(p, k, want) { return true; } }
-    },
-    syntax::SIf { cond, then, other } => {
-      if syn_mentions_ident(p, cond, want) || syn_mentions_ident(p, then, want) { return true; }
-      if other != null && syn_mentions_ident(p, other!, want) { return true; }
-    },
-    _ => {}
-  }
-  false
-}
-
 fn param_read_by_default(e: el::El, params: vector<integer>, pnm: text) -> boolean {
   for pi in params {
     match e.p.nodes[pi]! {
-      syntax::SParam { init } => if init != null && syn_mentions_ident(e.p, init!, pnm) {
+      syntax::SParam { init } => if init != null && el_def_fields::names_any(e, init!, [pnm]) {
         return true;
       },
       _ => {}

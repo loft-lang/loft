@@ -2026,9 +2026,9 @@ pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -
       TyReference { n: mrd } => {
         if el_types::is_pointer(ta.typedef[0]) {
           items += [el::cl(e, "OpGetDbRef", [r, mpos])];
-        } else if !(ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
+        } else if !(ta.typedef[0] is TyOptional) && mrd >= 0 && (el::def(e, mrd).def_type == el::DT_STRUCT || el::def(e, mrd).def_type == el::DT_ENUM_VALUE) {
           items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, mrd).known_type }])];
-        } else if e.first_pass && (ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
+        } else if e.first_pass && (ta.typedef[0] is TyOptional) && mrd >= 0 && (el::def(e, mrd).def_type == el::DT_STRUCT || el::def(e, mrd).def_type == el::DT_ENUM_VALUE) {
           items += [ir::NdNull];
         } else {
           el::refuse(e, "a tuple field with a member that is no plain scalar or text");

@@ -97,11 +97,31 @@ impl Parser {
         p
     }
 
+    /// Is the function being read the body of a lambda?
+    pub(super) fn in_lambda_body(&self) -> bool {
+        self.context != u32::MAX
+            && self
+                .data
+                .def(self.context)
+                .label()
+                .starts_with("n___lambda_")
+    }
+
+    /// Is `code` the record `$` names in the default being read?
+    pub(super) fn is_dollar(&self, code: &Value) -> bool {
+        if self.in_lambda_body() {
+            // (`Var(0)` is the lambda's own parameter.)
+            self.init_captured_record.as_ref() == Some(code)
+        } else {
+            *code == Value::Var(0)
+        }
+    }
+
     /// #91, `@FR-F-Default-Field`: note a field a default or computed value reads through
     /// `$` — every such read, a stored field's (`get_field`) and a computed one's, which is
     /// replayed rather than read.
     pub(super) fn note_dollar_field(&mut self, d_nr: u32, f_nr: usize, code: &Value) {
-        if self.init_field_tracking && *code == Value::Var(0) && f_nr != usize::MAX {
+        if self.init_field_tracking && self.is_dollar(code) && f_nr != usize::MAX {
             self.init_dollar_field_reads += 1;
             let name = self.data.attr_name(d_nr, f_nr);
             if !self.init_field_deps.contains(&name) {

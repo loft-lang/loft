@@ -526,7 +526,8 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
         // `@FR-L-Null-Tag` — the tag is how a list STORES the `S?` its author wrote, so a variable
         // that names the list's element is `S?`; inside a template the element is a holder.
         TyVector { inner: ai } => bind_type_vars(e, pi, if (pi is TyReference) && el_types::type_var(e, pi) >= 0 { el_types::element_value_type(e, ai) } else { ai }, b, false),
-        _ => { b.ok = false; }
+        // (An untyped `[]` names no element: another argument says what the variable is.)
+        _ => { b.ok = b.ok && (a is TyNull || el_types::is_unknown(a)); }
       }
     },
     // `@FR-G-Mono` — a cursor parameter binds through what it steps and what it walks
