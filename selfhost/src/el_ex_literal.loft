@@ -2605,7 +2605,7 @@ fn whole_apart(e: el::El, vars: el_vars::Vars, v: integer, in_t: ir::TypeT, r: V
   whole = ops[..lead] + before + literal_store(e, vars, apart, r);
   next_item = 0;
   for op in ops[lead..] {
-    if next_item < len(item_ops) && item_ops[next_item]! == op#index + lead {
+    if next_item < len(item_ops) && item_ops[next_item]! == op#index {
       whole += [reading[next_item]!];
       next_item += 1;
     } else {
