@@ -335,7 +335,7 @@ impl Parser {
         } else {
             self.build_nullable_set_null(syn, slot_ref.clone())
         };
-        let is_null = self.cl("OpRefIsNull", &[source.clone()]);
+        let is_null = self.cl("OpRefIsNull", std::slice::from_ref(source));
         let not_null = self.cl("OpNot", &[is_null]);
         v_if(not_null, Value::Insert(present), absent)
     }

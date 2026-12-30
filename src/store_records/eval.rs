@@ -1420,14 +1420,12 @@ impl Run<'_> {
                 .is_some()
         {
             let (s, bound) = self.bind_tuple_literal(x, prefix, xs, st)?;
-            return Some((
-                if releases.is_empty() {
-                    s
-                } else {
-                    self.seq(releases, s)?.0
-                },
-                bound,
-            ));
+            let s = if releases.is_empty() {
+                s
+            } else {
+                self.seq(releases, s)?.0
+            };
+            return Some((s, bound));
         }
         if self
             .first_sets
