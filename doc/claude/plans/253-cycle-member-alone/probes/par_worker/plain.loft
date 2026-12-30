@@ -1,0 +1,3 @@
+// @PLN253 (@FR-R-WorkBuffer): p.loft's unit differs with its user, m.loft (a par worker) or plain.loft.
+use p::*;
+fn main() { println("{sum_sq(Item { n: 5 })} {twice(Item { n: 4 })}"); }

@@ -1,0 +1,10 @@
+// @PLN253 (@FR-R-WorkBuffer): p.loft's unit differs with its user, m.loft (a par worker) or plain.loft.
+pub struct Item { pub n: integer }
+pub fn sum_sq(it: const Item) -> integer {
+  v: vector<integer> = [];
+  for i in 0..it.n { v += [i * i]; }
+  s = 0;
+  for x in v { s += x; }
+  s
+}
+pub fn twice(it: const Item) -> integer { sum_sq(it) + sum_sq(it) }
