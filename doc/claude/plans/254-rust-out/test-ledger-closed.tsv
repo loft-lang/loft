@@ -2062,11 +2062,11 @@ store_persist_loft.rs	paged_refusal_on_sorted_field_is_audible	closed: selfhost/
 store_persist_loft.rs	lazy_bound_collection_fetches_only_the_touched_entry_both_backends	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	a_refused_lazy_binding_is_visible_to_the_program_both_backends	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	lazy_graph_traversal_fetches_only_what_it_touches_both_backends	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
-store_persist_loft.rs	store_load_rejects_garbage_file	closed: selfhost/tests/images_more_test.loft::test_what_is_no_image_is_refused
-store_persist_loft.rs	reload_on_missing_file_refuses_and_writes_nothing	closed: selfhost/tests/images_more_test.loft::test_what_is_no_image_is_refused
+store_persist_loft.rs	store_load_rejects_garbage_file	closed: selfhost/tests/image_refusals_test.loft::test_what_is_no_image_is_refused
+store_persist_loft.rs	reload_on_missing_file_refuses_and_writes_nothing	closed: selfhost/tests/image_refusals_test.loft::test_what_is_no_image_is_refused
 store_persist_loft.rs	fresh_returns_true_and_file_appears	closed: selfhost/tests/images_more_test.loft::test_a_run_reads_its_own_image
-store_persist_loft.rs	a_store_image_cut_short_is_refused_on_every_backend	closed: selfhost/tests/images_more_test.loft::test_an_image_cut_short_is_refused
-store_persist_loft.rs	a_written_image_reports_a_trustworthy_mark	closed: selfhost/tests/images_more_test.loft::test_an_image_cut_short_is_refused (it walks the blocks of the file, which tile it)
+store_persist_loft.rs	a_store_image_cut_short_is_refused_on_every_backend	closed: selfhost/tests/image_refusals_test.loft::test_an_image_cut_short_is_refused
+store_persist_loft.rs	a_written_image_reports_a_trustworthy_mark	closed: selfhost/tests/image_refusals_test.loft::test_an_image_cut_short_is_refused (it walks the blocks of the file, which tile it)
 store_persist_loft.rs	persisted_size_tracks_content_not_construction	closed: selfhost/tests/image_content_test.loft::test_an_image_is_as_large_as_its_content
 store_persist_loft.rs	fixed_hash_seed_makes_a_persisted_store_reproducible	closed: selfhost/tests/image_content_test.loft::test_one_seed_writes_one_file
 store_persist_loft.rs	store_digest_b0_oracle_sees_loss_not_layout	closed: selfhost/tests/image_content_test.loft::test_a_loss_shows_and_an_order_does_not

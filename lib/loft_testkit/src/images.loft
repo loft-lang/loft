@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I74 — a store image that one run writes and another reads: the runs, the table of them and the loader's own counts.
-// The tests are `selfhost/tests/images_test.loft`, `images_more_test.loft`, `image_reads_test.loft`,
+// The tests are `selfhost/tests/images_test.loft`, `images_more_test.loft`, `image_refusals_test.loft`, `image_reads_test.loft`,
 // `image_order_test.loft` and `image_layouts_test.loft`.
 
 use process;
