@@ -444,12 +444,6 @@ impl PageSource {
         }
     }
 
-    /// PROBE (loft#729): bytes over DISTINCT offsets — how much of the image the
-    /// traversal actually touched, ignoring re-fetches. `bytes_fetched` minus
-    /// this is what the cache failed to keep, and the two answer different
-    /// questions: over-READ (touching bytes nobody wanted) versus re-READ
-    /// (touching the same bytes again). One is a layout/traversal cost, the
-    /// other is a cache cost, and a single total cannot tell them apart.
     /// Number of provider calls — the round-trip count an HTTP source pays,
     /// which bytes alone does not show.
     #[must_use]
@@ -473,18 +467,33 @@ impl PageSource {
         }
     }
 
+    /// PROBE (loft#729): the bytes fetched at least once — how much of the image the
+    /// traversal actually touched, ignoring re-fetches. `bytes_fetched` minus
+    /// this is what the cache failed to keep, and the two answer different
+    /// questions: over-READ (touching bytes nobody wanted) versus re-READ
+    /// (touching the same bytes again). One is a layout/traversal cost, the
+    /// other is a cache cost, and a single total cannot tell them apart.
     #[must_use]
     pub fn distinct_bytes(&self) -> usize {
-        let log = match self {
-            PageSource::Local(p) => &p.fetches,
-            PageSource::Http(p) => &p.fetches,
-        };
-        let mut seen = std::collections::HashSet::new();
-        log.iter()
-            .filter(|(off, _)| seen.insert(*off))
-            .map(|(_, l)| l)
-            .sum()
+        match self {
+            PageSource::Local(p) => covered_bytes(&p.fetches),
+            PageSource::Http(p) => covered_bytes(&p.fetches),
+        }
     }
+}
+
+/// The bytes that lie in at least one of `ranges`.  A page fetched in a run and again by itself
+/// starts elsewhere the second time, so the starts do not tell a page fetched twice.
+fn covered_bytes(ranges: &[(u64, usize)]) -> usize {
+    let mut sorted = ranges.to_vec();
+    sorted.sort_unstable();
+    let (mut covered, mut end) = (0, 0);
+    for (off, len) in sorted {
+        let to = off + len as u64;
+        covered += to.saturating_sub(off.max(end));
+        end = end.max(to);
+    }
+    usize::try_from(covered).unwrap_or(usize::MAX)
 }
 
 impl PageProvider for PageSource {
@@ -1989,6 +1998,15 @@ pub fn spatial_box_recs<P: PageProvider>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `@FR-S-Paged` — a page that was part of a run and is fetched again alone was fetched twice.
+    #[test]
+    fn a_page_fetched_again_out_of_a_run_is_not_distinct() {
+        assert_eq!(covered_bytes(&[]), 0);
+        assert_eq!(covered_bytes(&[(8, 8), (0, 8)]), 16);
+        assert_eq!(covered_bytes(&[(0, 32), (8, 8), (24, 16)]), 40);
+        assert_eq!(covered_bytes(&[(64, 8), (0, 8), (64, 8)]), 16);
+    }
 
     /// In-memory provider over a byte image — hermetic, and logs fetches like
     /// the file provider so residency/bounded-fetch tests need no disk.
