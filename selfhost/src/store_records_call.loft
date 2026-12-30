@@ -1652,7 +1652,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     for gv in vals {
       for gk in stores_of(gv.pts) {
         gs = skey_site(gk);
-        if gs >= 0 && gs < len(r.sites) && r.sites[gs]!.backing {
+        if gs >= 0 && gs < len(r.sites) && (r.sites[gs]!.backing || r.sites[gs]!.of_null) {
           s.placeholders = iset_rem(s.placeholders, gk);
         }
       }

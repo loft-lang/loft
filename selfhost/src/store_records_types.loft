@@ -913,6 +913,9 @@ pub struct SiteRec {
   pub yields: vector<Pt>,
   // A vector literal's backing: what it holds is what is put in it (`State.placeholders`).
   pub backing: boolean = false,
+  // The empty store a collection's null gives it (`null_init_mints`): it holds what is put in it too,
+  // and a path that puts nothing there owes no hook.
+  pub of_null: boolean = false,
 }
 
 pub struct Finding {
