@@ -462,6 +462,8 @@ pub struct Parser {
     /// (the `{`), which is what identifies it; a diagnostic ABOUT the function — the
     /// complexity and parameter-count advice — points at the name instead.
     pub(crate) fn_name_at: HashMap<u32, crate::lexer::Position>,
+    /// Where the text after a function's parameters starts: its result or its `{`.
+    pub(crate) fn_rest_at: HashMap<u32, crate::lexer::Position>,
     /// Control-flow nesting depth while parsing, for [`Parser::complexity`]. Bumped only
     /// around a construct's BODY, so an `else if` chain — which re-enters `parse_if` after
     /// the `then` body has closed — charges once per link at the chain's own depth rather
@@ -1326,6 +1328,15 @@ pub struct Parser {
     pub(crate) pass2_start: crate::fxhash::FxHashMap<u32, BodyStart>,
     /// `@FR-F-Default-Fit` — the small function made for a function named where a type with
     /// this many parameters is written.
+    /// The version of a function `parse_function` is to read (`group_versions`).
+    pub(crate) group_version: Option<group_versions::GroupVersion>,
+    /// The template each instance of a generic function was made of, and what its variables are.
+    pub(crate) instance_origins: crate::fxhash::FxHashMap<u32, (u32, Vec<(u32, Type)>)>,
+    /// The definition of the version `parse_function` read last.
+    pub(crate) version_read: u32,
+    /// The versions made, by function and the fields its parameters are handed.
+    pub(crate) group_versions: crate::fxhash::FxHashMap<group_versions::VersionKey, u32>,
+    pub(crate) group_version_names: crate::fxhash::FxHashSet<(u16, String)>,
     pub(crate) fitted: crate::fxhash::FxHashMap<(u32, usize), u32>,
     /// `@FR-O-Borrow-Final` — pass 2 is repeating (`settle_returns`): a body begins from `pass2_start`.
     pub(crate) pass2_repeating: bool,
@@ -2735,6 +2746,7 @@ mod generics;
 mod given_answers;
 mod given_closure;
 mod group_holders;
+mod group_versions;
 mod head_cells;
 mod header_sweep;
 mod held_defaults;
@@ -2928,6 +2940,7 @@ impl Parser {
             complexity: HashMap::new(),
             cc_deepest: HashMap::new(),
             fn_name_at: HashMap::new(),
+            fn_rest_at: HashMap::new(),
             cc_nest: 0,
             in_format_expr: false,
             prefix_operand: false,
@@ -3064,6 +3077,11 @@ impl Parser {
             pass1_defs: u32::MAX,
             body_order: Vec::new(),
             pass2_start: crate::fxhash::FxHashMap::default(),
+            group_version: None,
+            instance_origins: crate::fxhash::FxHashMap::default(),
+            version_read: u32::MAX,
+            group_versions: crate::fxhash::FxHashMap::default(),
+            group_version_names: crate::fxhash::FxHashSet::default(),
             fitted: crate::fxhash::FxHashMap::default(),
             pass2_repeating: false,
             pass1_ended: crate::fxhash::FxHashSet::default(),

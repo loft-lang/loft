@@ -1,0 +1,456 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//! `@FR-Col-Group` — a call that hands a member of a linked group to a `&` parameter
+//! (`add(s.es, 2)`, loft#3466) calls a version of the function made for that field: the
+//! parameter is the record the member lies in, and the name the body writes is a `&` link to
+//! the field.  It is what `fn add(s: S, k: integer) { v = &s.es; … }` would be, read from the
+//! function's own text, so every write in it keeps the other members right by the rules a
+//! written link has.  One version for each function and field, made after the last pass over the
+//! bodies, when every signature is final; a version's own calls ask for theirs in turn.
+
+use super::{Argument, Function, Parser, Type, Value};
+use crate::data::{Data, DefType, Deps, STD_SOURCE};
+use crate::diagnostics::{Level, diagnostic_format};
+use crate::lexer::Position;
+
+/// A function and, for each parameter that is handed a member: its place, the member's struct
+/// and field.
+pub(crate) type VersionKey = (u32, Vec<(usize, u32, String)>);
+
+/// Parameter `at` of a call is handed the field `field` of a record of `def`; `record` reads
+/// that record where the call stands.
+#[derive(Clone)]
+struct Handed {
+    at: usize,
+    def: u32,
+    field: String,
+    record: Value,
+}
+
+/// A link of a body that is handed to a call: what holds its record, and its read of the field
+/// through it.
+struct HandedLink {
+    link: u16,
+    handed: Handed,
+    bind: Option<Value>,
+    read: Value,
+}
+
+/// The version `parse_function` is reading: its name, its parameters, and the statements ahead of
+/// its body, each `name = &record.field`.
+pub(crate) struct GroupVersion {
+    pub(crate) name: String,
+    pub(crate) arguments: Vec<Argument>,
+    pub(crate) binds: Vec<[String; 3]>,
+    /// What the type variables of a generic function are in it.
+    pub(crate) type_vars: Vec<(String, u32)>,
+    /// Its definition, once the first pass made it.
+    made: u32,
+}
+
+impl Parser {
+    pub(crate) fn mint_group_versions(&mut self) {
+        if !self.database.links_records() {
+            return;
+        }
+        let mut work: Vec<u32> = (0..self.data.definitions())
+            .filter(|&d| {
+                matches!(self.data.def_type(d), DefType::Function)
+                    && matches!(self.data.def(d).code, Value::Block(_))
+            })
+            .collect();
+        while let Some(c) = work.pop() {
+            work.extend(self.versions_for(c));
+        }
+    }
+
+    /// Does function `d` take a `&` link to a collection, and have a body to be read again?
+    fn takes_member(&self, d: u32) -> bool {
+        let def = self.data.def(d);
+        matches!(def.def_type, DefType::Function)
+            && matches!(def.code, Value::Block(_))
+            && def.attributes().iter().any(|a| is_collection(&a.typedef))
+    }
+
+    /// The versions the calls in function `c` ask for that are new, each call pointed at its own.
+    fn versions_for(&mut self, c: u32) -> Vec<u32> {
+        let mut code = std::mem::replace(&mut self.data.definitions[c as usize].code, Value::Null);
+        let mut handed = Vec::new();
+        code.walk(&mut |n| {
+            if let Value::Call(d, args) = n
+                && self.takes_member(*d)
+            {
+                for (a, arg) in self.data.def(*d).attributes().iter().zip(args) {
+                    if is_collection(&a.typedef)
+                        && let Some(v) = self.link_handed(arg)
+                        && !handed.contains(&v)
+                    {
+                        handed.push(v);
+                    }
+                }
+            }
+        });
+        let mut made = Vec::new();
+        if !handed.is_empty() {
+            let outer = std::mem::replace(&mut self.context, c);
+            std::mem::swap(
+                &mut self.vars,
+                &mut self.data.definitions[c as usize].variables,
+            );
+            let closure = (0..self.vars.count()).find(|&v| self.vars.label(v) == "__closure");
+            let outer_closure =
+                std::mem::replace(&mut self.closure_param, closure.unwrap_or(u16::MAX));
+            let links: Vec<HandedLink> = handed
+                .into_iter()
+                .filter_map(|v| self.handed_link(&code, v))
+                .collect();
+            std::mem::swap(
+                &mut self.vars,
+                &mut self.data.definitions[c as usize].variables,
+            );
+            self.closure_param = outer_closure;
+            self.context = outer;
+            if !links.is_empty() {
+                let at = *self.data.def(c).position();
+                self.point_at_versions(&mut code, &links, at, &mut made);
+            }
+        }
+        self.data.definitions[c as usize].code = code;
+        made
+    }
+
+    /// The link an argument hands over: `OpCreateStack(link)`.
+    fn link_handed(&self, arg: &Value) -> Option<u16> {
+        match arg.unspan() {
+            Value::Call(d, args) if self.data.def(*d).name() == "OpCreateStack" => {
+                match args.first()?.unspan() {
+                    Value::Var(v) => Some(*v),
+                    _ => None,
+                }
+            }
+            Value::Insert(ops) => self.link_handed(ops.last()?),
+            _ => None,
+        }
+    }
+
+    /// What link `v` names, where it is a member of a linked group: the record is held in a
+    /// variable, as a written link holds it.
+    fn handed_link(&mut self, code: &Value, v: u16) -> Option<HandedLink> {
+        let mut bind = None;
+        code.walk(&mut |n| {
+            if let Value::Set(x, value) = n
+                && *x == v
+                && bind.is_none()
+                && !matches!(value.unspan(), Value::Null)
+            {
+                bind = Some((**value).clone());
+            }
+        });
+        let mut read = bind?;
+        let holders = self.group_holders(Self::checked_read(&read).unwrap_or(&read), None);
+        if !self.in_group(&holders) {
+            return None;
+        }
+        let (tp, off) = (holders[0].tp, holders[0].off);
+        let def = (0..self.data.definitions()).find(|&d| {
+            self.data.def(d).known_type() == tp
+                && matches!(self.data.def_type(d), DefType::Struct | DefType::EnumValue)
+        })?;
+        let field = self.database.field_index_at(tp, off)?;
+        let field = self.database.name_of_field(tp, field)?.to_string();
+        let link_tp = self.vars.tp(v).clone();
+        let bind = self.hold_group_record(&mut read, &link_tp, v);
+        let record = match &bind {
+            Some(Value::Set(held, _)) => Value::Var(*held),
+            _ => match Self::checked_read(&read).unwrap_or(&read).unspan() {
+                Value::Call(_, args) => args.first()?.clone(),
+                _ => return None,
+            },
+        };
+        Some(HandedLink {
+            link: v,
+            handed: Handed {
+                at: 0,
+                def,
+                field,
+                record,
+            },
+            bind,
+            read,
+        })
+    }
+
+    /// Bind each link of `links` in `n` through its held record, and point each call that is
+    /// handed one at the version for its fields.
+    fn point_at_versions(
+        &mut self,
+        n: &mut Value,
+        links: &[HandedLink],
+        at: Position,
+        made: &mut Vec<u32>,
+    ) {
+        let at = if let Value::Span(b) = n { b.0 } else { at };
+        if let Value::Set(v, value) = n
+            && let Some(l) = links.iter().find(|l| l.link == *v)
+            && !matches!(value.unspan(), Value::Null)
+        {
+            if let Some(bind) = &l.bind {
+                let link = Value::Set(*v, Box::new(l.read.clone()));
+                *n = Value::Insert(vec![bind.clone(), link]);
+            }
+            return;
+        }
+        n.for_each_child_mut(&mut |c| self.point_at_versions(c, links, at, made));
+        let Value::Call(d, args) = n else {
+            return;
+        };
+        if !self.takes_member(*d) {
+            return;
+        }
+        let handed: Vec<Handed> = self
+            .data
+            .def(*d)
+            .attributes()
+            .iter()
+            .zip(args.iter())
+            .enumerate()
+            .filter(|(_, (a, _))| is_collection(&a.typedef))
+            .filter_map(|(i, (_, arg))| {
+                let v = self.link_handed(arg)?;
+                let l = links.iter().find(|l| l.link == v)?;
+                Some(Handed {
+                    at: i,
+                    ..l.handed.clone()
+                })
+            })
+            .collect();
+        if handed.is_empty() {
+            return;
+        }
+        let Some(to) = self.group_version(*d, &handed, at, made) else {
+            return;
+        };
+        for h in handed {
+            match args[h.at].unspan_mut() {
+                Value::Insert(ops) => {
+                    ops.pop();
+                    ops.push(h.record);
+                }
+                arg => *arg = h.record,
+            }
+        }
+        *d = to;
+    }
+
+    /// The version of function `d` whose parameters `handed` are the records those fields lie in.
+    fn group_version(
+        &mut self,
+        d: u32,
+        handed: &[Handed],
+        call: Position,
+        made: &mut Vec<u32>,
+    ) -> Option<u32> {
+        use std::fmt::Write as _;
+        let def = self.data.def(d);
+        let source = def.source;
+        // `@` occurs in no other key, and every name decoder cuts at it: the version is the
+        // author's function in every message, trace and profile.
+        let mut name = format!("{}@of", def.original_name());
+        if !def.name().starts_with("n_") {
+            name += def.name();
+        }
+        for h in handed {
+            let _ = write!(
+                name,
+                "_{}_{}_{}",
+                h.at,
+                self.data.def(h.def).name(),
+                h.field
+            );
+        }
+        let key = (
+            d,
+            handed
+                .iter()
+                .map(|h| (h.at, h.def, h.field.clone()))
+                .collect::<Vec<_>>(),
+        );
+        if let Some(known) = self.group_versions.get(&key) {
+            return (*known != u32::MAX).then_some(*known);
+        }
+        // Two structs of one name in two files each have their version.
+        while self.group_version_names.contains(&(source, name.clone())) {
+            name.push('_');
+        }
+        self.group_version_names.insert((source, name.clone()));
+        let outer = std::mem::replace(&mut self.data.source, source);
+        let t = self.read_as_version(d, &name, handed, call);
+        made.extend(t);
+        self.group_versions.insert(key, t.unwrap_or(u32::MAX));
+        self.data.source = outer;
+        t
+    }
+
+    /// Function `d` with the records of `handed` as parameters.
+    fn as_version(
+        &self,
+        d: u32,
+        name: &str,
+        handed: &[Handed],
+        type_vars: &[(String, u32)],
+        made: u32,
+    ) -> GroupVersion {
+        let mut version = GroupVersion {
+            name: name.to_string(),
+            arguments: Vec::new(),
+            binds: Vec::new(),
+            type_vars: type_vars.to_vec(),
+            made,
+        };
+        for (i, a) in self.data.def(d).attributes().iter().enumerate() {
+            let label = a.name.clone();
+            if a.hidden {
+                continue;
+            }
+            let mut arg = Argument {
+                name: label.clone(),
+                typedef: a.typedef.without_deps(),
+                default: Value::Null,
+                constant: a.value_const,
+                ref_pos: (0, 0),
+                const_pos: (0, 0),
+                name_made: false,
+            };
+            if let Some(h) = handed.iter().find(|h| h.at == i) {
+                arg.name = format!("__of_{label}");
+                arg.typedef = Type::Reference(h.def, Deps::none());
+                arg.constant = false;
+                version
+                    .binds
+                    .push([label, arg.name.clone(), h.field.clone()]);
+            }
+            version.arguments.push(arg);
+        }
+        version
+    }
+
+    /// Read function `d` again, from its own file, through the two passes a function takes.
+    fn read_as_version(
+        &mut self,
+        d: u32,
+        name: &str,
+        handed: &[Handed],
+        call: Position,
+    ) -> Option<u32> {
+        let written = self.data.def(d).original_name().clone();
+        let (template, bindings) = self
+            .instance_origins
+            .get(&d)
+            .cloned()
+            .unwrap_or((d, Vec::new()));
+        let from = *self.fn_rest_at.get(&template)?;
+        let type_vars: Vec<(String, u32)> = bindings
+            .iter()
+            .map(|(var, tp)| {
+                let spelled = Data::type_var_spelling(self.data.def(*var).name()).to_string();
+                (spelled, self.type_named(tp))
+            })
+            .collect();
+        let types = self.data.definitions();
+        let mut made = u32::MAX;
+        let lambdas = format!("{}:{name}", self.data.source);
+        let mark = self.lexer.diagnostics().mark();
+        let errors = self.lexer.diagnostics().error_count();
+        let outer_vars = std::mem::replace(&mut self.vars, Function::new("", from.file.as_str()));
+        let outer_context = self.context;
+        let outer_default = std::mem::replace(&mut self.default, self.data.source == STD_SOURCE);
+        for first in [true, false] {
+            // Both passes number the body's lambdas from the first.
+            self.lambda_counters.remove(&lambdas);
+            self.group_version = Some(self.as_version(d, name, handed, &type_vars, made));
+            self.first_pass = first;
+            crate::diagnostics::set_first_pass(first);
+            if !self.lexer.resume_at(from) {
+                self.lexer.switch(from.file.as_str());
+                self.lexer.resume_at(from);
+            }
+            self.parse_function();
+            made = std::mem::replace(&mut self.version_read, u32::MAX);
+            if first {
+                self.lay_out_new_records(types);
+            }
+        }
+        self.group_version = None;
+        self.default = outer_default;
+        self.context = outer_context;
+        self.vars = outer_vars;
+        // What reading it again says was said of the function already.  Only an error is new: a
+        // write in it has no form for a member of a group, and that is for the call to hear.
+        let refused = (self.lexer.diagnostics().error_count() > errors)
+            .then(|| {
+                self.lexer.diagnostics().entries()[mark.0..]
+                    .iter()
+                    .find(|e| e.level >= Level::Error)
+                    .map(|e| (e.line, e.message.clone()))
+            })
+            .flatten();
+        self.lexer.rewind_diagnostics(mark);
+        if let Some((line, message)) = refused {
+            diagnostic_at!(
+                self.lexer,
+                &call,
+                Level::Error,
+                "`{written}` cannot be handed this collection, for what it does at line {line}: \
+                 {message}"
+            );
+        }
+        (made != u32::MAX).then_some(made)
+    }
+}
+
+impl Parser {
+    /// A definition that names type `tp`, for a type variable to stand for.
+    fn type_named(&mut self, tp: &Type) -> u32 {
+        if let Type::Reference(d, _) | Type::Enum(d, _, _) = tp {
+            return *d;
+        }
+        let outer = std::mem::replace(&mut self.data.source, STD_SOURCE);
+        let name = format!("{}@{}", tp.source_name(&self.data), self.data.definitions());
+        let d = self
+            .data
+            .add_made_def(&name, self.lexer.pos(), DefType::Type);
+        self.data.definitions[d as usize].returned = tp.without_deps();
+        self.data.source = outer;
+        d
+    }
+
+    /// The storage of the records declared from `start` on: the closures of a version.
+    fn lay_out_new_records(&mut self, start: u32) {
+        for d in start..self.data.definitions() {
+            if self.data.def_type(d) == DefType::Struct && self.data.def(d).known_type() == u16::MAX
+            {
+                crate::typedef::fill_database(&mut self.data, &mut self.database, d);
+                self.database.lay_out_record(self.data.def(d).known_type());
+            }
+        }
+    }
+
+    /// The definition of the version `parse_function` is reading.
+    pub(super) fn declare_version(
+        &mut self,
+        version: &GroupVersion,
+        arguments: &[Argument],
+    ) -> u32 {
+        self.version_read = if self.first_pass {
+            self.data
+                .add_made_fn(&mut self.lexer, &version.name, arguments)
+        } else {
+            version.made
+        };
+        self.version_read
+    }
+}
+
+fn is_collection(tp: &Type) -> bool {
+    matches!(tp, Type::RefVar(inner) if crate::data::is_collection(inner.base()))
+}
