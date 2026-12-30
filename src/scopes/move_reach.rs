@@ -72,7 +72,9 @@ fn walk(code: &[Value], sources: &HashSet<u16>, store: Store, places: Option<&Pl
         found: Reach::default(),
     };
     if !sources.is_empty() {
-        code.iter().for_each(|n| walk.node(n));
+        for n in code {
+            walk.node(n);
+        }
         walk.close_to(None);
     }
     walk.found
@@ -183,7 +185,9 @@ impl Walk<'_> {
         self.found
             .seen
             .extend(open.filter(|s| places.shows(*s, root, &steps)));
-        side.into_iter().for_each(|n| self.node(n));
+        for n in side {
+            self.node(n);
+        }
         true
     }
 

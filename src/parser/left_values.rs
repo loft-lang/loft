@@ -72,7 +72,7 @@ impl Parser {
         if self.first_pass || self.preset_rhs.is_some() || !self.left_values.contains(&key) {
             return None;
         }
-        let held = self.held_type(op, place)?;
+        let held = Self::held_type(op, place)?;
         self.left_values.remove(&key);
         let name = self.create_unique("value", &held);
         self.vars.defined(name);
@@ -84,7 +84,7 @@ impl Parser {
     }
 
     /// The type of the value `op` gives to a place of type `place`, where it may be built in it.
-    fn held_type(&self, op: &str, place: &Type) -> Option<Type> {
+    fn held_type(op: &str, place: &Type) -> Option<Type> {
         let place = match place.base() {
             Type::RefVar(named) => named.as_ref(),
             _ => place,

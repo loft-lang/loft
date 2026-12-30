@@ -282,13 +282,14 @@ pub fn ret_buffer_attr(def: &crate::data::Definition) -> Option<usize> {
 /// `break` or `continue` of a loop around it?  A jump that ends a loop inside `v` does not.
 pub(crate) fn can_leave(v: &Value) -> bool {
     fn within(v: &Value, loops: u16) -> bool {
-        match v {
+        match v.unspan() {
             Value::Return(_) => true,
             Value::Break(level) | Value::Continue(level) => *level >= loops,
             _ => {
-                let inner = loops + u16::from(matches!(v, Value::Loop(_)));
+                let inner = loops + u16::from(matches!(v.unspan(), Value::Loop(_)));
                 let mut found = false;
-                v.for_each_child(&mut |c| found |= within(c, inner));
+                v.unspan()
+                    .for_each_child(&mut |c| found |= within(c, inner));
                 found
             }
         }

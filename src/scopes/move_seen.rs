@@ -130,7 +130,7 @@ fn meet(a: &[i32], b: &[i32]) -> bool {
 /// Does `node` itself, not what it holds, read one of `names`, or let other code run that may?
 /// (An assignment reads nothing of the name it binds.)
 pub(super) fn names_here(node: &Value, names: &HashSet<u16>) -> bool {
-    match node {
+    match node.unspan() {
         Value::Var(v)
         | Value::CallRef(v, _)
         | Value::TupleGet(v, _)
