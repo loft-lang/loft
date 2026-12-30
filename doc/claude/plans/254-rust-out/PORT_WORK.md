@@ -58,6 +58,13 @@ The corpus jobs on `integration-ready` name these; the next pull request is cut 
 the current base first, since some may be right by then, and take the groups in this order.  Offer each
 group by itself as soon as it passes: a small offer is joined the same evening.
 
+- **A right program is refused: "a vector `return` before the body's end".**  First of all.  Both roads of loft in loft
+  refuse `F-Ret/3077-a-vector-member-of-a-discharged-call-reaches-a-nullable-result`,
+  `H-FreeTwice/a-discharged-call-is-answered-from-a-match-arm-and-by-its-member`, and in `selfhost/tests/` `places_test`
+  and `base_names_test`.  The Rust takes them all.
+- **`G-Mono`, a lambda in a generic**: `2947-a-lambda-in-a-generic-answers-what-its-twin-answers-whatever-it-captured`
+  answers "nullable 42", and `a-lambda-in-a-generic-answers-an-absent-list-as-absent` a list of 2233 where there is none.
+- **`B-Scope/a-read-in-its-own-binding-names-its-ways-out-refused`** ends with another text than the Rust.
 - **The corpus does not end**: your batches and the runner beside the stages are joined.  The next run on GitHub says
   how many of the 4,290 programs it reaches; read it first, and take the slowest ten when it still stops at its time.
 - **Past their time limit**, in `selfhost/tests/`, both halves: `lower_test`, `run_test`, `type_names_test`,
