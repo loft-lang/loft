@@ -5502,7 +5502,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let body_resolved = !crate::data::Data::type_has_unresolved(&elem_type);
         let same_kind = body_resolved && elem_type.is_equal(in_t);
         let same = same_kind && elem_type.same_element_storage(in_t);
-        if declared && same_kind && !self.first_pass {
+        if declared
+            && same_kind
+            && !self.first_pass
+            && matches!(value_tp.base(), Type::Integer(_) | Type::Tuple(_))
+        {
             let want = value_tp.clone();
             self.fit_comprehension_item(&mut body, &elem_type, &want, &body_pos);
         }
