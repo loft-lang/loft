@@ -365,3 +365,17 @@ borrows from none of the temps it took (`Scopes::lift_join_arm_tails`), so it re
 once the local is bound again to a part of another value, and lets the local borrow from the temps
 that are reset, so that nothing releases the record.  Guard
 `H-FreeTwice/3291b-a-bind-to-an-if-takes-the-literal-and-the-call-beside-its-join.loft`.
+
+**A returned choice hands its store up in the arm that chose it (`@FR-H-FreeTwice`, `@FR-H-Move`,
+default-ON, both backends).**  `return (if c { ident(V { … }) } else { V { … } }) ?? p` binds the
+`??` temp to the store of the arm that ran, and the releases of the exit follow it.  The arm
+that hands a temp's store up reads it out through an alias and leaves the temp the null sentinel,
+so the release of the temp stays plain (`scopes::arm_takes::take_in_arms`);
+**`LOFT_NO_ARM_TAKES=1`** leaves the store in the temp, and it is released twice.  An arm that
+chose a parameter copied it into a lift, and the return hands that copy up
+(`chosen_is_left_to_the_return`); **`LOFT_NO_CHOSEN_HAND_UP=1`** copies the copy, and the lift's
+record leaks.  A copy of the return buffer that one arm declares is not named at the exit;
+**`LOFT_NO_ARM_COPY_RELEASE=1`** releases it there, from a slot no path wrote.  A buffer whose
+adopter declines on it keeps its own release;
+**`LOFT_NO_DECLINED_BUFFER_FREE=1`** resets the buffer, and the record leaks.  Guard
+`H-FreeTwice/3588-a-returned-choice-with-a-default-releases-each-record-once.loft`.

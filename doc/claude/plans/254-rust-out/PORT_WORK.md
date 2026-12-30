@@ -15,6 +15,8 @@ python3 scripts/integration.py update      # merges origin/integration-ready, mo
 - It is a merge, never a rebase: the receipts of the tests name commits (`@falsified-at`), and a rebase
   gives those other names.  A branch without commits of its own simply moves forward.
 - The base is `integration-ready` as it stands when you fetch it.
+- Before you cure a shape, look whether `origin/tuxedo-merger` has it already:
+  `git log --oneline HEAD..origin/tuxedo-merger -- <the files you will change>`.
 - The same command fetches loft and the check tools of that base ready built (Linux x86_64).  Build none
   of them for the base; a tool is built only once you have changed what it is made of.
 - At a conflict it stops with the list: solve those, `git add` them and run it again.  Not `main`: that
@@ -36,6 +38,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
+| 0, now | **The offered cut "an early return of a generic's list" is not joined: the line has a cure of the same shapes.**  Merge `origin/tuxedo-merger` into your branch (`git merge origin/tuxedo-merger`, the suite at its pin), which is newer than `integration-ready`.  Take the line's side in `el_ex_base.loft` and `el_ex_deliver*.loft`, then run your new cell `an-early-return-of-a-generics-list-answers-it.loft`.  `own_list_tail`, `written_exits`, `exits_delivered` and `answers_beside_buffer` there do what your `own_store_vector_call` and the wider `fresh_tail_call` do.  Where a shape of the cell still fails, widen those functions; add no second one that asks the same | the cell passes interpreted and compiled, `F-Ret` and `H-Drop` stay as they are, and the cut holds only what the line did not have |
 | 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): what is left, in five points | each passes interpreted and compiled |
 | 2, an old issue | **#3142**: `promote_work_buffers` copies every child of a node, whole, at every level of its walk.  Your cures made `lifetime_report_test` and `op_names_test` quick by reading less source; look whether `load_test` stays within its limit too, and whether the walk still copies.  Measure its part of the time on a large program, for instance the elaborator read by itself | the three programs pass both halves within 300 s, and the walk visits a child without a copy, or the measurement says that it costs nothing that counts; `Fixes #3142` |
 | 3, a measurement | **Does loft in loft compile itself?**  Give the front end and the C writer of loft in loft their own sources: `cgen`, `lil_vm`, `lil_middle`, then `lil_elab`, under a memory cap, one at a time.  Cure nothing yet | a table: per tool what is refused (the message and the first place), the time and the peak memory, and whether the C equals the one the Rust writes.  It is step P0 of [toolchain-seed.md](../91-self-host/toolchain-seed.md), and the size of the rest hangs on it |
