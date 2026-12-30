@@ -1430,9 +1430,11 @@ static loft_fspan loft_st_foreign_span(loft_cx *cx, loft_store_t *s, uint32_t lo
 
 /* `Store::make_foreign`: the slot at (rec, pos) names `LOFT_FOREIGN_REC`, the header presents
  * the span's elements, and the span (its owner reference taken) is the store's.  A record the
- * slot named before goes back to the free tree. */
+ * slot named before goes back to the free tree.  The elements are bytes (`file_map`'s): a wider
+ * read goes through `loft_at_own`, which knows no foreign record. */
 static void loft_st_make_foreign(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t pos, loft_fspan span) {
     if (loft_st_is_foreign(cx, s) || s->read_only) { fputs("loft: make_foreign on a store that is already foreign or locked\n", stderr); abort(); }
+    if (span.elem != 1) { fputs("loft: foreign elements wider than a byte\n", stderr); abort(); }
     uint32_t old = loft_st_u32(cx, s, rec, pos);
     if (old != 0) loft_st_delete(cx, s, old);
     loft_st_set_u32(cx, s, rec, pos, LOFT_FOREIGN_REC);

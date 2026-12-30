@@ -184,7 +184,7 @@ fn main() {
   m = file_map(p) ?? [];
   println("mapped {len(m)} at 100 {m[100]}");
   g = file(p);
-  assert(g.set_file_size(0), "shortened");
+  assert(g.set_file_size(0).ok(), "shortened");
   println("after the cut {m[12000]}");
 }
 --- loft 135 --interpret <d>/bus.loft

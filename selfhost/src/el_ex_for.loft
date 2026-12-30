@@ -32,7 +32,6 @@ use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
 use el_ex_vector;
-use el_ex_deliver;
 use el_ex_into;
 use el_ex_proof;
 use el_ex_iter_attr;
@@ -863,7 +862,7 @@ pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node
   c = el_ex_assign::expression(e, vars, filter!);
   vars.capture_ok = false;
   el_ex_if::refuse_negated_captures(e, vars, filter!);
-  t = el_ex_pattern::condition(e, c, at: el_ex_null::node_start(e, filter!));
+  t = el_ex_pattern::condition(e, vars, c, "the filter of a loop", el_ex_null::node_start(e, filter!));
   if t == null {
     el::refuse(e, "a `for` filter that is not a boolean: {type_kind(c.tp)}");
     return null;

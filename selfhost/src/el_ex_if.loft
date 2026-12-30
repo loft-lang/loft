@@ -32,7 +32,7 @@ use el_ex_literal;
 use el_ex_vector;
 use el_compare;
 use el_ex_copy;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_name;
 use el_ex_into;
 use el_ex_iter_attr;
@@ -95,7 +95,7 @@ pub fn reads_arms(e: el::El, expected: ir::TypeT) -> boolean {
 pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::TypeT) {
   // (`@FR-L-Null-Tag`: where the place is a tagged slot, the arm's literal is built as its `Some`.)
   if is_nullable_wrapper(e, expected) {
-    slot_t = if e.p.nodes[arm] is SBlock { el_ex_deliver::tail_syntax(e, arm) } else { arm };
+    slot_t = if e.p.nodes[arm] is SBlock { el_ex_deliver_syntax::tail_syntax(e, arm) } else { arm };
     if slot_t >= 0 && takes_slot(e, slot_t) {
       vars.expect_node = slot_t;
       vars.expect = expected;
@@ -108,7 +108,7 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   // (`@FR-F-Target-Pos`: an arm whose value is a template, under an expected type that takes one
   // — `-> Q { if c { "b{n}" } else { "s{n}" } }` — builds that type.)
   if el_ex_format::interpolation_target(e, expected) >= 0 {
-    tst = if (e.p.nodes[arm] is SBlock) { el_ex_deliver::tail_syntax(e, arm) } else { arm };
+    tst = if (e.p.nodes[arm] is SBlock) { el_ex_deliver_syntax::tail_syntax(e, arm) } else { arm };
     if tst >= 0 && (e.p.nodes[tst] is SString || e.p.nodes[tst] is SIf || e.p.nodes[tst] is SMatch) {
       vars.expect_node = tst;
       vars.expect = el_types::without_deps(el_types::base(expected));
@@ -117,7 +117,7 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   }
   // (`@FR-F-Default-Fit`: a function named in an arm stands where the written function type does.)
   if el_types::base(expected) is TyFunction {
-    ft = if (e.p.nodes[arm] is SBlock) { el_ex_deliver::tail_syntax(e, arm) } else { arm };
+    ft = if (e.p.nodes[arm] is SBlock) { el_ex_deliver_syntax::tail_syntax(e, arm) } else { arm };
     if ft >= 0 && (e.p.nodes[ft] is SName || e.p.nodes[ft] is SIf || e.p.nodes[ft] is SMatch) {
       vars.expect_node = ft;
       vars.expect = expected;
@@ -126,7 +126,7 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   }
   // (Under an expected `vector<T>?` the arm's literal of records keeps its element temp bare.)
   if expected is TyOptional && rec_elem {
-    bt = if (e.p.nodes[arm] is SVecLit) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
+    bt = if (e.p.nodes[arm] is SVecLit) { arm } else { el_ex_deliver_syntax::tail_syntax(e, arm) };
     if bt >= 0 && e.p.nodes[bt] is SVecLit {
       vars.bare_literal = bt;
     }
@@ -134,7 +134,7 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   // (Under an expected KEYED collection the arm's literal is built as it, `keyed_literal`; under
   // an expected TUPLE the arm's tuple literal builds nullable members as `NullableSome`.)
   if el_types::base(expected) is TyTuple {
-    tat = if (e.p.nodes[arm] is STupleLit || e.p.nodes[arm] is SIf) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
+    tat = if (e.p.nodes[arm] is STupleLit || e.p.nodes[arm] is SIf) { arm } else { el_ex_deliver_syntax::tail_syntax(e, arm) };
     if tat >= 0 && (e.p.nodes[tat] is STupleLit || e.p.nodes[tat] is SIf) {
       vars.expect_node = tat;
       vars.expect = expected;
@@ -146,7 +146,7 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
     return;
   }
   // (A bare arm — a `match` arm's `[…]` — is the literal itself.)
-  at = if (e.p.nodes[arm] is SVecLit || e.p.nodes[arm] is SComprehension || e.p.nodes[arm] is SIf) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
+  at = if (e.p.nodes[arm] is SVecLit || e.p.nodes[arm] is SComprehension || e.p.nodes[arm] is SIf) { arm } else { el_ex_deliver_syntax::tail_syntax(e, arm) };
   arm_chain = if vec_exp { chain_literal(e, if (e.p.nodes[arm] is SBlock) { at } else { arm }, expected) } else { -1 };
   if arm_chain >= 0 {
     vars.expect_node = arm_chain;
@@ -381,26 +381,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // A template's first pass types an operator over its variable as the variable (`call_op`);
   // the second resolves it to the bound's stub.
   if !(e.first_pass && el_ex_substitute::generic_holder(e, c.tp) >= 0) {
-    if !e.first_pass {
-      // loft#1922: an untyped `[]` in a condition is judged as a vector of unknown element, shown as `vector`.
-      eff_tp = if untyped_empty(c) {
-        ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] }
-      // loft#1919: a vector slice in a condition is typed as its iterator; it is judged as the vector it becomes.
-      } else if !(c.tp is TyOptional) && (el_ir::unspan(c.code) is NdIter) {
-        match c.tp { TyIterator { step } => ir::TyVector { inner: step, dep: [] }, _ => c.tp }
-      } else {
-        c.tp
-      };
-      // `@FR-E-Truthy-1`: a non-null collection slot cannot read null and is always truthy.
-      if env_variable("LOFT_NO_CONSTANT_CONDITION") == null && !(eff_tp is TyOptional) && (eff_tp is TyVector || eff_tp is TyHash || eff_tp is TySorted || eff_tp is TyIndex) {
-        shown = match eff_tp {
-          TyVector { inner } => if el_types::is_unknown(inner) { "vector" } else { el_convert::source_type_name(e, eff_tp) },
-          _ => el_convert::source_type_name(e, eff_tp)
-        };
-        el::diag_warn(e, "constant-condition", el_ex_null::node_start(e, cond), "a non-null `{shown}` is always true in a `if` condition — a heap value is falsy only when absent, and this one cannot be");
-      }
-    }
-    cc = el_ex_pattern::condition(e, c, at: el_ex_null::node_start(e, cond));
+    cc = el_ex_pattern::condition(e, vars, c, "`if`", el_ex_null::node_start(e, cond));
     // A struct enum value is present by its own null test (`coalesce_not_null`'s enum arm).
     if cc == null && el_convert::struct_enum(el_types::base(el_types::peel_link(c.tp))) {
       absent = el_ex_null::enum_null_test(e, vars, c.code, el_types::base(el_types::peel_link(c.tp)));
@@ -694,7 +675,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     // DN1's literal arm (`null_arm_widens`): a non-optional else beside the `{ null }` then arm
     // joins to `et?` — lifted to the parent struct-enum when this `if` is the body's own tail.
     if !(et is TyOptional) {
-      nt_vtail = if vars.body >= 0 { el_ex_deliver::tail_syntax(e, vars.body) } else { -1 };
+      nt_vtail = if vars.body >= 0 { el_ex_deliver_syntax::tail_syntax(e, vars.body) } else { -1 };
       nt_tail_if = nt_vtail >= 0 && match e.p.nodes[nt_vtail] { SIf { cond: nvc } => nvc == cond, _ => false };
       nt_vrt = el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid);
       nt_vre = match nt_vrt { TyUnknown { n: nvun } => nvun, _ => el_types::struct_enum_def(nt_vrt) };
@@ -797,7 +778,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // enum `?` where this `if` is the body's own tail and the function answers that enum: the body
   // is typed by its declared result.
   variant_null = f.tp is TyNull && !(t.tp is TyOptional) && el_types::variant_parent(e, t.tp) >= 0;
-  vtail = if vars.body >= 0 { el_ex_deliver::tail_syntax(e, vars.body) } else { -1 };
+  vtail = if vars.body >= 0 { el_ex_deliver_syntax::tail_syntax(e, vars.body) } else { -1 };
   body_tail_if = vtail >= 0 && match e.p.nodes[vtail] { SIf { cond: vc } => vc == cond, _ => false };
   // (A result type declared below the function is still the forward `TyUnknown` naming it.)
   vrt = el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid);

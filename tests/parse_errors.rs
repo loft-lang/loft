@@ -405,14 +405,14 @@ fn record_errors_of_a_scalar_is_refused() {
         .error("`t#errors` asks a parsed record or vector for the errors of its parse, and `t` is text at record_errors_of_a_scalar_is_refused:1:65");
 }
 
-/// The truthiness test that asked "were there errors?" of the text is constant on a vector,
-/// and says so.
+/// The test that asked "were there errors?" of the text says nothing of a list, so it is refused
+/// and names the test to write.
 #[test]
 fn record_errors_as_a_condition_is_reported() {
     code!(
         "struct S { v: integer }\nfn test() { r = S.parse(\"x\"); if r#errors { r.v = 1; } }"
     )
-    .warning("a non-null `vector<text>` is always true in a `if` condition — a heap value is falsy only when absent, and this one cannot be at record_errors_as_a_condition_is_reported:2:34");
+    .error("`if` needs a `boolean`, and this is a value of type `vector<text>`, which becomes one by itself only with a `?` in its type — write the test: `len(x) > 0` at record_errors_as_a_condition_is_reported:2:34");
 }
 
 #[test]
@@ -3007,28 +3007,27 @@ fn gh256_bool_null_coalesce_supported() {
     expr!("false ?? true").result(Value::Boolean(false));
 }
 
-/// GitHub #253 — `!` on a `not null` non-boolean is always false (`!x` tests
-/// "is x null", and a `not null` value is never null).  Warn rather than error:
-/// nullable operands are a legitimate null test and boolean `!` is ordinary
-/// negation.
-/// @C69 — `!x` on a non-boolean is a null test.
+/// GitHub #253, `@FR-E-Truthy`, @C69 — `!` on a value whose type has no `?` is refused, a narrow
+/// range that has no null and an `integer` alike.
 #[test]
-fn gh253_bang_on_not_null_warns() {
-    // The `!x`-is-always-false diagnostic needs a slot with no null, which is a narrow range
-    // (C127).  It was spelled `integer not null` until that flag was measured to have no
-    // effect: such a local still reads null after an overflow, so `!h` on it is a real test.
-    code!("fn test() { h: u8 = 3; if !h { h = 4; } }").warning(
-        "'!' on a 'not null' u8 is always false — '!x' tests whether x \
-         is null, and a 'not null' value is never null at \
-         gh253_bang_on_not_null_warns:1:31",
-    );
+fn gh253_bang_on_a_present_value_is_refused() {
+    code!("fn test() { h: u8 = 3; n = 4; if !h { h = 4; } if !n { n = 5; } }")
+        .error(
+            "`!` needs a `boolean`, and this is a value of type `u8`, which becomes one by itself only \
+             with a `?` in its type — write the test: `h != 0` at \
+             gh253_bang_on_a_present_value_is_refused:1:35",
+        )
+        .error(
+            "`!` needs a `boolean`, and this is a value of type `integer`, which becomes one by itself only \
+             with a `?` in its type — write the test: `n != 0`, or `n != null` for a value that is there at \
+             gh253_bang_on_a_present_value_is_refused:1:52",
+        );
 }
 
-/// GitHub #253 companion — `!` on a *nullable* operand is the sanctioned null
-/// test (stdlib `min`/`max` use `!both`), so it must NOT warn.
+/// GitHub #253 companion — `!` on a value declared with a `?` asks whether it is absent.
 #[test]
 fn gh253_bang_on_nullable_is_quiet() {
-    code!("fn test() { n: integer = 3; if !n { n = 4; } assert(n == 3, \"ok\"); }");
+    code!("fn test() { n: integer? = 0; r = 3; if !n { r = 4; } assert(r == 3, \"ok\"); }");
 }
 
 /// A collection element is a plain fn-ref (DESIGN_DECISIONS.md C116, loft#247): a
@@ -7005,4 +7004,54 @@ fn a_droppable_write_is_never_a_dead_assignment() {
         "struct D { n: integer }\noperator drop(self: D) { print(\"d{self.n} \"); }\nfn make(n: integer) -> D { D { n: n } }\nfn test() {\n  x = make(7);\n  x = make(8);\n  { p = make(1); }\n  { p = make(2); }\n  y = 1;\n  y = 2;\n  assert(y == 2 && x.n == 8);\n}"
     )
     .warning("Dead assignment — 'y' is overwritten before being read at a_droppable_write_is_never_a_dead_assignment:9:9");
+}
+
+// `@FR-M-Sep`, loft#3596 — a `match` whose arm ends at a stray `]` or `)` stops there: the arm
+// loop asks that each arm took a token, whatever the subject is.  Read again at the same token,
+// the arm kept one finding more per round, until the memory was gone.
+#[test]
+fn a_stray_bracket_after_an_arm_ends_the_match() {
+    for body in [
+        "match n { A => 1 ] }",
+        "match n { 1 => 1 ) }",
+        "n = 3; match n { 1 => 1 ] }",
+        "n = 3; match n { 1 => 1, ] => 2 }",
+        "v = [1]; match v { [a] => a ] }",
+        "t = (1, 2); match t { (a, 2) => a ] }",
+        "s = S { a: 1 }; match s { S { a } => a ] }",
+        "e = B; match e { B => 1 ] }",
+    ] {
+        let source =
+            format!("struct S {{ a: integer }}\nenum E {{ A, B }}\nfn test() {{\n  {body}\n}}\n");
+        let mut p = loft::parser::Parser::new();
+        p.parse_dir("default", true, false).expect("stdlib");
+        p.parse_str(&source, "stray", false);
+        assert!(
+            p.diagnostics.level() >= loft::diagnostics::Level::Error,
+            "{body}"
+        );
+        assert!(
+            p.diagnostics.lines().len() < 20,
+            "{body}: {}",
+            p.diagnostics.lines().len()
+        );
+    }
+}
+
+// `@FR-N-List` — a list of only `null` that no place gives a type has no element type, and the
+// refusal says so, also where a later append would name one: the list would hold that type's
+// own value for the `null`.
+#[test]
+fn a_list_of_only_null_asks_for_its_type() {
+    let refusal = "a list of only `null` has no element type — write the type where it goes, as \
+                   in `x: vector<integer?> = [null]`";
+    code!("fn test() { x = [null]; x += [3]; assert(x[1]! == 3); }")
+        .error(&format!(
+            "{refusal} at a_list_of_only_null_asks_for_its_type:1:23"
+        ))
+        .warning(
+            "`null` is stored into element 0 of this vector literal of the non-null scalar type \
+         `integer` — the slot holds null; declare it `integer?` to make that explicit at \
+         a_list_of_only_null_asks_for_its_type:1:18",
+        );
 }

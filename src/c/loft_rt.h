@@ -2293,6 +2293,32 @@ LOFT_HOT_INLINE uint8_t *loft_at(loft_cx *cx, loft_store_t *s, uint32_t rec, uin
     return s->buf + (size_t) rec * 8 + byte;
 }
 
+/* `@FR-Const-Foreign` — `loft_at` for bytes no mapping holds: a field of two bytes or more, the
+ * slot that names a collection, a text's record.  A program maps a file as a `vector<u8>` alone
+ * (`loft_file_map`), so the foreign record is met only by the header and element base of a
+ * collection and by the read of one byte, which keep the test.  A unit compiled apart carries
+ * `LOFT_FOREIGN` whatever its program does, and here a program's hot loops do not pay for it.  A
+ * checking build stops where the claim is false. */
+#if defined(LOFT_FOREIGN) && defined(LOFT_STRICT_STORES)
+static LOFT_COLD void loft_foreign_met(void) {
+    fflush(stdout);
+    fputs("loft: a mapped file was read as a record of the program's own\n", stderr);
+    abort();
+}
+#endif
+LOFT_HOT_INLINE uint8_t *loft_at_own(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t byte) {
+#if defined(LOFT_FOREIGN) && defined(LOFT_STRICT_STORES)
+    if (LOFT_STRICT_ON && LOFT_UNLIKELY(rec == LOFT_FOREIGN_REC)) loft_foreign_met();
+#endif
+    loft_within(s, rec, byte, 1);
+    return s->buf + (size_t) rec * 8 + byte;
+}
+LOFT_HOT_INLINE uint32_t loft_u32_own(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t byte) {
+    uint32_t v;
+    memcpy(&v, loft_at_own(cx, s, rec, byte), 4);
+    return v;
+}
+
 /* `Store::elem_base`: where vector record `rec`'s elements begin, past its header — the foreign
  * bytes themselves for the foreign record. */
 LOFT_HOT_INLINE uint8_t *loft_elem_base(loft_cx *cx, loft_store_t *s, uint32_t rec) {
@@ -3919,7 +3945,7 @@ LOFT_HOT_INLINE loft_ref loft_field(loft_cx *cx, loft_ref r, uint32_t fld) {
 LOFT_HOT_INLINE int64_t loft_get_int(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return LOFT_NULL;
     int64_t v;
-    memcpy(&v, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), 8);
+    memcpy(&v, loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), 8);
     return v;
 }
 
@@ -4005,14 +4031,14 @@ static uint8_t *loft_rec_w(loft_cx *cx, loft_ref r) {
 LOFT_HOT_INLINE void loft_set_int(loft_cx *cx, loft_ref r, uint32_t fld, int64_t v) {
     if (r.rec == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, r))) return;
-    memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 8);
+    memcpy(loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 8);
 }
 
 LOFT_HOT_INLINE void loft_set_int4(loft_cx *cx, loft_ref r, uint32_t fld, int64_t v) {
     if (r.rec == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, r))) return;
     int32_t x = v == LOFT_NULL ? INT32_MIN : (int32_t) v;
-    memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &x, 4);
+    memcpy(loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &x, 4);
 }
 
 /* @PLN217 — the same for a value held in 32 bits: its null is the field's own (INT32_MIN), so
@@ -4020,7 +4046,7 @@ LOFT_HOT_INLINE void loft_set_int4(loft_cx *cx, loft_ref r, uint32_t fld, int64_
 LOFT_HOT_INLINE void loft_set_int4_32(loft_cx *cx, loft_ref r, uint32_t fld, int32_t v) {
     if (r.rec == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, r))) return;
-    memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 4);
+    memcpy(loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 4);
 }
 
 /* The narrow integer fields: a byte biased by `min` (255 the nullable form's null), a short
@@ -4084,7 +4110,7 @@ LOFT_HOT_INLINE int64_t loft_pa_short(loft_cx *cx, const uint8_t *p, uint32_t fl
 
 static int64_t loft_get_short(loft_cx *cx, loft_ref r, uint32_t fld, int64_t min) {
     if (r.rec == 0) return LOFT_NULL;
-    return loft_dec_short(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), min);
+    return loft_dec_short(cx, loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), min);
 }
 
 static void loft_set_short(loft_cx *cx, loft_ref r, uint32_t fld, int64_t min, int64_t v) {
@@ -4094,7 +4120,7 @@ static void loft_set_short(loft_cx *cx, loft_ref r, uint32_t fld, int64_t min, i
     /* Null is raw 0; out of range is the type's lowest value, raw 1 (loft#984). */
     uint16_t raw = 0;
     if (x != INT32_MIN) raw = (int64_t) x >= min && (int64_t) x <= min + 65534 ? (uint16_t) ((int64_t) x - min + 1) : 1;
-    memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &raw, 2);
+    memcpy(loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &raw, 2);
 }
 
 LOFT_HOT_INLINE int64_t loft_dec_short_raw(loft_cx *cx, const uint8_t *q, int64_t min) {
@@ -4109,7 +4135,7 @@ LOFT_HOT_INLINE int64_t loft_pa_short_raw(loft_cx *cx, const uint8_t *p, uint32_
 
 static int64_t loft_get_short_raw(loft_cx *cx, loft_ref r, uint32_t fld, int64_t min) {
     if (r.rec == 0) return LOFT_NULL;
-    return loft_dec_short_raw(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), min);
+    return loft_dec_short_raw(cx, loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), min);
 }
 
 static void loft_set_short_raw(loft_cx *cx, loft_ref r, uint32_t fld, int64_t min, int64_t v) {
@@ -4120,7 +4146,7 @@ static void loft_set_short_raw(loft_cx *cx, loft_ref r, uint32_t fld, int64_t mi
     if (x == INT32_MIN) raw = 0xFFFF;
     else if ((int64_t) x >= min && (int64_t) x <= min + 65535) raw = (uint16_t) ((int64_t) x - min);
     else raw = 0;
-    memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &raw, 2);
+    memcpy(loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &raw, 2);
 }
 
 LOFT_HOT_INLINE int64_t loft_dec_int4(loft_cx *cx, const uint8_t *q) {
@@ -4133,7 +4159,7 @@ LOFT_HOT_INLINE int64_t loft_pa_int4(loft_cx *cx, const uint8_t *p, uint32_t fld
 
 LOFT_HOT_INLINE int64_t loft_get_int4(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return LOFT_NULL;
-    return loft_dec_int4(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld));
+    return loft_dec_int4(cx, loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld));
 }
 
 /* OpGetInt4 in a 32-bit build (@PLN217): the field as it is stored, its null (INT32_MIN) being
@@ -4147,7 +4173,7 @@ LOFT_HOT_INLINE int32_t loft_pa_int4_32(loft_cx *cx, const uint8_t *p, uint32_t 
 
 LOFT_HOT_INLINE int32_t loft_get_int4_32(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return LOFT_NULL32;
-    return loft_pa_int4_32(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos), fld);
+    return loft_pa_int4_32(cx, loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos), fld);
 }
 
 /* OpGetInt4Raw / OpGetInt4Full / OpSetInt4Raw: an unsigned 4-byte field — the Raw form keeps
@@ -4164,7 +4190,7 @@ LOFT_HOT_INLINE int64_t loft_pa_int4_raw(loft_cx *cx, const uint8_t *p, uint32_t
 
 LOFT_HOT_INLINE int64_t loft_get_int4_raw(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return LOFT_NULL;
-    return loft_dec_int4_raw(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld));
+    return loft_dec_int4_raw(cx, loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld));
 }
 
 LOFT_HOT_INLINE int64_t loft_dec_int4_full(loft_cx *cx, const uint8_t *q) {
@@ -4179,7 +4205,7 @@ LOFT_HOT_INLINE int64_t loft_pa_int4_full(loft_cx *cx, const uint8_t *p, uint32_
 
 LOFT_HOT_INLINE int64_t loft_get_int4_full(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return LOFT_NULL;
-    return loft_dec_int4_full(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld));
+    return loft_dec_int4_full(cx, loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld));
 }
 
 LOFT_HOT_INLINE void loft_set_int4_raw(loft_cx *cx, loft_ref r, uint32_t fld, int64_t v) {
@@ -4190,14 +4216,14 @@ LOFT_HOT_INLINE void loft_set_int4_raw(loft_cx *cx, loft_ref r, uint32_t fld, in
 static uint32_t loft_get_char(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return 0;
     uint32_t c;
-    memcpy(&c, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), 4);
+    memcpy(&c, loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), 4);
     return c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) ? 0 : c;
 }
 
 static void loft_set_char(loft_cx *cx, loft_ref r, uint32_t fld, uint32_t c) {
     if (r.rec == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, r))) return;
-    memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &c, 4);
+    memcpy(loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &c, 4);
 }
 
 /* A whole reference held in a field (Stores::get_db_ref / set_db_ref): store, record and
@@ -4217,16 +4243,16 @@ LOFT_HOT_INLINE loft_ref loft_get_dbref(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return loft_ref_null(cx);
     loft_store_t *s = loft_store_of(cx, r);
     loft_ref x = {0};
-    x.store_nr = (uint16_t) loft_u32(cx, s, r.rec, r.pos + fld);
-    x.rec = loft_u32(cx, s, r.rec, r.pos + fld + 4);
-    x.pos = loft_u32(cx, s, r.rec, r.pos + fld + 8);
+    x.store_nr = (uint16_t) loft_u32_own(cx, s, r.rec, r.pos + fld);
+    x.rec = loft_u32_own(cx, s, r.rec, r.pos + fld + 4);
+    x.pos = loft_u32_own(cx, s, r.rec, r.pos + fld + 8);
     if (loft_record_removed(cx, x)) return loft_ref_null(cx);
     return x;
 }
 
 LOFT_HOT_INLINE loft_ref loft_get_ref(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0 || r.store_nr == 0xFFFF) return loft_ref_null(cx);
-    uint32_t rec = loft_u32(cx, loft_store_of(cx, r), r.rec, r.pos + fld);
+    uint32_t rec = loft_u32_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld);
     if (rec == 0) return loft_ref_null(cx);
     loft_ref x = { r.store_nr, rec, 8, 0 };
     if (loft_record_removed(cx, x)) return loft_ref_null(cx);
@@ -4246,7 +4272,7 @@ LOFT_HOT_INLINE void loft_set_dbref(loft_cx *cx, loft_ref r, uint32_t fld, loft_
 /* ── Vectors (src/vector.rs) ───────────────────────────────────────────────────────────── */
 
 LOFT_HOT_INLINE uint32_t loft_collection_rec(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t pos) {
-    uint32_t v = loft_u32(cx, s, rec, pos);
+    uint32_t v = loft_u32_own(cx, s, rec, pos);
     return v == 0xFFFFFFFFu ? 0 : v;
 }
 
@@ -5012,9 +5038,9 @@ static int loft_vec_absent(loft_cx *cx, loft_ref v) {
  * past the buffer. */
 LOFT_HOT_INLINE loft_str loft_store_str(loft_cx *cx, loft_store_t *s, uint32_t srec) {
     if (srec == 0 || srec > 0x7FFFFFFFu) return loft_null_text(cx);
-    uint32_t len = loft_u32(cx, s, srec, 4);
+    uint32_t len = loft_u32_own(cx, s, srec, 4);
     if (len / 8 + srec > s->size) return loft_null_text(cx);
-    const char *p = (const char *) loft_at(cx, s, srec, 8);
+    const char *p = (const char *) loft_at_own(cx, s, srec, 8);
     if (s->legacy_nul && len == 1 && p[0] == 0) return loft_null_text(cx);
     return loft_lit(cx, p, len);
 }
@@ -6061,14 +6087,14 @@ LOFT_HOT_INLINE int64_t loft_ph_get_int(loft_cx *cx, const loft_ph *h, uint32_t 
     int64_t f = from < 0 ? from + (int64_t) h->len : from;
     if (LOFT_UNLIKELY((uint64_t) f >= h->len)) return LOFT_NULL;
     int64_t v;
-    memcpy(&v, loft_at(cx, &cx->stores[h->v.store_nr], h->rec, 8 + (uint32_t) f * size + fld), 8);
+    memcpy(&v, loft_at_own(cx, &cx->stores[h->v.store_nr], h->rec, 8 + (uint32_t) f * size + fld), 8);
     return v;
 }
 LOFT_HOT_INLINE double loft_ph_get_float(loft_cx *cx, const loft_ph *h, uint32_t size, loft_int from, uint32_t fld) {
     int64_t f = from < 0 ? from + (int64_t) h->len : from;
     if (LOFT_UNLIKELY((uint64_t) f >= h->len)) return (double) NAN;
     double v;
-    memcpy(&v, loft_at(cx, &cx->stores[h->v.store_nr], h->rec, 8 + (uint32_t) f * size + fld), 8);
+    memcpy(&v, loft_at_own(cx, &cx->stores[h->v.store_nr], h->rec, 8 + (uint32_t) f * size + fld), 8);
     return v;
 }
 
@@ -7210,27 +7236,27 @@ LOFT_HOT_INLINE float loft_math2s(loft_cx *cx, int id, float a, float b) {
 LOFT_HOT_INLINE double loft_get_float(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return (double) NAN;
     double v;
-    memcpy(&v, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), 8);
+    memcpy(&v, loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), 8);
     return v;
 }
 
 LOFT_HOT_INLINE void loft_set_float(loft_cx *cx, loft_ref r, uint32_t fld, double v) {
     if (r.rec == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, r))) return;
-    memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 8);
+    memcpy(loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 8);
 }
 
 LOFT_HOT_INLINE float loft_get_single(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return (float) NAN;
     float v;
-    memcpy(&v, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), 4);
+    memcpy(&v, loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), 4);
     return v;
 }
 
 LOFT_HOT_INLINE void loft_set_single(loft_cx *cx, loft_ref r, uint32_t fld, float v) {
     if (r.rec == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, r))) return;
-    memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 4);
+    memcpy(loft_at_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 4);
 }
 
 /* The program's field writes (`OpSet*`): the setter, and a write through a null place reported

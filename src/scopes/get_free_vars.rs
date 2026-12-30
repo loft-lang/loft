@@ -1849,6 +1849,18 @@ impl Scopes<'_> {
                 i += 1;
                 continue;
             };
+            // The adopter's own free declines on this buffer (`witness_buffer`): what it leaves is
+            // the buffer's to release, so this free stays as it is.
+            // `LOFT_NO_DECLINED_BUFFER_FREE=1` resets the buffer, and nothing releases its store.
+            if !crate::keys::env_set("LOFT_NO_DECLINED_BUFFER_FREE")
+                && self
+                    .witness_buffer
+                    .get(&w)
+                    .is_some_and(|kept| kept.contains(&b))
+            {
+                i += 1;
+                continue;
+            }
             // loft#2766 — …and a CAPTURED adopter is released by the closure record that adopted
             // it (`@FR-L-CapOwn`): the record's cascade frees the store the adopter named at the
             // build, so the buffer releases only where it holds another

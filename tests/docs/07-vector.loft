@@ -106,10 +106,10 @@ fn main() {
   assert("{pows[..3]}" == "[1,2,4]", "Open-start sub-vector");
   // Negative indices in '-len(v)..-1' count from the end ('pows[-1]' is 16, not null),
   // while an index past either end ('i >= len(v)' or 'i < -len(v)') yields null instead
-  // of crashing. You can check for null with '!' (logical not) because null is falsy.
+  // of crashing. Compare with 'null' to find it.
   assert(pows[-1] == 16, "Negative index counts from the end");
-  assert(!pows[10], "Out-of-bounds access returns null");
-  assert(!pows[-10], "Past negative length returns null");
+  assert(pows[10] == null, "Out-of-bounds access returns null");
+  assert(pows[-10] == null, "Past negative length returns null");
   // ## Comprehensions
   // A comprehension is a concise way to build a new vector from a formula.
   // Syntax: '[for variable in range { expression }]'

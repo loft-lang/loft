@@ -11,7 +11,7 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_definitions;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 
 // The function type written where the name being read stands: a lambda's hint, the expected type of
 // the site, or the answer of the function whose tail it is; `void` where there is none.
@@ -22,7 +22,7 @@ pub fn function_hint(e: el::El, vars: el_vars::Vars) -> ir::TypeT {
   if vars.expect_node == vars.site && (el_types::base(vars.expect) is TyFunction) {
     return el_types::base(vars.expect);
   }
-  if e.context >= 0 && vars.site == el_ex_deliver::tail_syntax(e, vars.body) {
+  if e.context >= 0 && vars.site == el_ex_deliver_syntax::tail_syntax(e, vars.body) {
     ret = el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid);
     if ret is TyFunction {
       return ret;

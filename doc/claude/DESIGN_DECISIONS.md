@@ -25,7 +25,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C54.D](DESIGN_DECISIONS_VALUES.md#c54d--rust-style-numeric-literal-suffixes) — Rust-style numeric literal suffixes
 - [C64](DESIGN_DECISIONS_VALUES.md#c64--tuple-struct-ref-elements-use-move-semantics-not-copy--null) — Tuple struct-ref elements use MOVE semantics (not copy + null)
 - [C65](DESIGN_DECISIONS_VALUES.md#c65--tuple-structure-value-element-type-folded-into-reference-e5--e6) — Tuple "structure value" element type folded into reference (E5 = E6)
-- [C69](DESIGN_DECISIONS_VALUES.md#c69--x-on-a-non-boolean-is-a-null-test-not-logical-not) — `!x` on a non-boolean is a null test, not logical-not
+- [C69](DESIGN_DECISIONS_VALUES.md#c69--only-a-value-whose-type-has-a--becomes-a-boolean-by-itself) — only a value whose type has a `?` becomes a `boolean` by itself
 - [C73](DESIGN_DECISIONS_VALUES.md#c73--boolean-is-three-state-false--true--null--is-raw-truthiness-coerces) — `boolean` is three-state (false / true / null); `==` is raw, truthiness coerces
 - [C85](DESIGN_DECISIONS_VALUES.md#c85--overflow-arithmetic-types-non-null-the-game-keeps-running-dont-force-integer-on-every--) — Overflow arithmetic types NON-null; the game keeps running (don't force `integer?` on every `*`/`+`/`-`)
 - [C90](DESIGN_DECISIONS_VALUES.md#c90--each-nullable-scalar-reserves-one-bit-pattern-for-null-the-in-band-sentinel-residual-accepted-frozen) — Each nullable scalar reserves ONE bit-pattern for null (the in-band sentinel residual; accepted, frozen)

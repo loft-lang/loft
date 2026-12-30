@@ -656,6 +656,9 @@ pub struct Parser {
     /// @PLN187 — the locals declared with a PLAIN type annotation: an abstract value is not
     /// one of those.
     pub(crate) plain_declared: std::collections::HashSet<(u32, u16)>,
+    /// `@FR-N-List` — the lists of only `null` the first pass gave a local while no element type
+    /// was known: the function and the place of the closing `]`.
+    pub(crate) null_lists: std::collections::HashSet<(u32, (u32, u32))>,
     /// `@FR-F-Ret` (loft#2179) — the parameters an early `return` has merged into the return's
     /// deps, by `(function, first_pass)`.  A mid-body `return` site sees only its own value, so
     /// it cannot tell a parameter another `return` borrows from a stale one; this is how it
@@ -2803,6 +2806,7 @@ pub(super) mod store_text;
 mod suggest;
 mod sweep_check;
 mod text_return;
+mod truth;
 mod tuple_return;
 mod type_intrinsics;
 mod variant_answers;
@@ -2989,6 +2993,7 @@ impl Parser {
             operand_fact: crate::data::AliasFact::Plain,
             abstract_vars: std::collections::HashMap::new(),
             plain_declared: std::collections::HashSet::new(),
+            null_lists: std::collections::HashSet::new(),
             mid_return_param_deps: std::collections::HashSet::new(),
             mid_return_justified: std::collections::HashSet::new(),
             mid_return_prune_pending: std::collections::HashSet::new(),

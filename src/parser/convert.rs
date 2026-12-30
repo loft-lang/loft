@@ -45,7 +45,7 @@ impl Parser {
     /// next argument off its slot and ended a run in a SIGSEGV.  The type list is the one
     /// [`coalesce_not_null`](Parser::coalesce_not_null) uses, for the same reason.
     pub(crate) fn convert_condition(&mut self, code: &mut Value, tp: &Type) -> bool {
-        self.convert_condition_at(code, tp, None)
+        self.convert_condition_at(code, tp, "a condition", None)
     }
 
     /// [`convert_condition`](Parser::convert_condition) anchored at the condition's own
@@ -64,6 +64,7 @@ impl Parser {
         &mut self,
         code: &mut Value,
         tp: &Type,
+        place: &str,
         at: Option<&Position>,
     ) -> bool {
         if matches!(tp.base(), Type::Void) {
@@ -78,13 +79,8 @@ impl Parser {
             }
             return false;
         }
-        // `@FR-E-Truthy-1` — an UNTYPED `[]` is a vector VALUE like any other, so a truthiness
-        // position reads it as present.  With no element type to size a store it parses to the
-        // value-less placeholder (`parse_vector`), which reached the condition as nothing at
-        // all: the interpreter's jump read a stack byte (and the next local took the damage)
-        // and `--native` emitted `if ()`.  The literal has no effect to keep.
-        if !self.first_pass && Self::is_untyped_empty_literal(code, tp) {
-            *code = Value::Boolean(true);
+        if self.refuse_truth_of_present(code, tp, place, at) {
+            *code = Value::Boolean(false);
             return true;
         }
         // `(Slice-Value)` — a vector slice is a FRESH vector, owed at every position a value
@@ -256,6 +252,26 @@ impl Parser {
         let accepted = self.convert(code, is_type, should);
         self.admit_unwrap -= 1;
         accepted
+    }
+
+    /// The JOIN face: a value meets the type of the one beside it — the other arm of an `if` or a
+    /// `match`, the left side of a `??`.  Beside a `boolean` it owes the test every reader of one
+    /// asks for (`@FR-E-Truthy`), named by `place`; otherwise as [`Parser::convert_admitting`].
+    pub(crate) fn convert_joined(
+        &mut self,
+        code: &mut Value,
+        is_type: &Type,
+        should: &Type,
+        place: &str,
+        at: Option<&Position>,
+    ) -> bool {
+        if matches!(should.peel_link(), Type::Boolean)
+            && self.refuse_truth_of_present(code, is_type, place, at)
+        {
+            *code = Value::Boolean(false);
+            return true;
+        }
+        self.convert_admitting(code, is_type, should)
     }
 
     /// Is this binding's type a commitment the AUTHOR wrote — an explicit `: τ` annotation,
@@ -1354,6 +1370,34 @@ impl Parser {
         if element != *should && self.element_type(is_type.clone()) == *is_type {
             return self.convert(code, is_type, &element);
         }
+        // `@FR-E-Truthy` — a list, a keyed collection or a record with a `?` answers whether it is
+        // there; none of them has an operator that says so.
+        if !self.in_explicit_cast
+            && matches!(should.base(), Type::Boolean)
+            && is_type.link_nullable()
+            && Self::is_heap_handle(is_type)
+        {
+            if !self.first_pass {
+                *code = self.coalesce_not_null(&code.clone(), is_type.base());
+            }
+            return true;
+        }
+        // `@FR-E-Truthy` — a slot declared `boolean` asks whether a value with a `?` is there, and
+        // takes no other value: an absent one answers `false`, so there is no null to report.
+        if self.admit_unwrap == 0
+            && !self.in_explicit_cast
+            && matches!(should.base(), Type::Boolean)
+            && !matches!(is_type.peel_link(), Type::Boolean)
+        {
+            let (what, at, _) = self.store_slot();
+            if self.refuse_truth_of_present(code, is_type, &what, at.as_ref()) {
+                *code = Value::Boolean(false);
+                return true;
+            }
+            if is_type.link_nullable() {
+                return self.convert_admitting(code, is_type, should);
+            }
+        }
         // `@FR-Op-EnumNum` — a plain enum becomes its variant number only where the program asks
         // for it (`enum_number_asked`): `k as integer`, never a slot that happens to hold one.
         if !self.enum_number_asked
@@ -1793,6 +1837,7 @@ impl Parser {
                 _ => Vec::new(),
             };
             let mut all_compatible = true;
+            let reported = self.lexer.diagnostics().error_count();
             // @FR-N-Store — a tuple stores ELEMENT-WISE, so each member is its own slot and
             // the diagnostic names which (`element 0 of the field`); the tuple-literal
             // cells were silent while nothing named them.
@@ -1835,10 +1880,11 @@ impl Parser {
             // `integer?` member stored into a `u8?` one keeps the same stack word, so nothing
             // above rebuilt it, and `(255, 1)` held as `(integer?, integer)` read `255` out of
             // the `u8?` member it was stored into.  The member's own `convert`
-            // applies the guard.
+            // applies the guard.  A member refused above is not converted, and reported, again.
             if all_compatible
                 && !literal
                 && !self.first_pass
+                && self.lexer.diagnostics().error_count() == reported
                 && !matches!(is_type, Type::Optional(_))
                 && !matches!(should, Type::Optional(_))
                 && src_elems.iter().zip(dst_elems.iter()).any(|(s, d)| {

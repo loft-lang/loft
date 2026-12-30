@@ -292,21 +292,20 @@ puts a counted operand of every form into every operand position, on both backen
                 whether it means that — a guard first, `?? d`, or `!`.  The order itself
                 stays; a null inside a non-null `τ` ((E-Uncomp)'s overflow) shows in no type
                 and is not warned.
-  (E-Truthy)    a TRUTHINESS position reads `null` as `false` and yields a DEFINITE
-                two-state boolean.  The positions are the `if` / `while` / `assert`
-                condition, `!e`, and BOTH operands of `&&` / `||` — and nothing else:
-                elsewhere a `null` boolean stays null under (E-NullArg).  So
-                `true && null` is `false`, not `null`, and the result of `&&`/`||`
-                never holds the boolean null sentinel.
-  (E-Truthy-1)  and EVERY other value is true there — `LOFT.md` § Conversions, which this
-                rule recorded only half of until 2026-09-12.  So `if 0`, `if ""` and `if []`
-                all take the THEN branch.  Falsity is absence and nothing else, which makes
-                the two kinds differ: a SCALAR carries its absent value IN BAND (integer null
-                is `i64::MIN`), so `if d` on a plain `integer` is a real two-state test and an
-                `integer` holding the sentinel takes the ELSE branch; a HEAP value has no such
-                value, so a NON-optional one is unconditionally true and its condition cannot
-                fail.  That last case is `constant-condition`; the `!` spelling of the same
-                question is `redundant-null-negation`.
+  (E-Truthy)    `if` / `while` / `assert`, `!e`, both operands of `&&` / `||` and the filter
+                of a loop read a `boolean`, and a `null` there reads as `false`: the answer
+                is a DEFINITE two-state boolean, so `true && null` is `false`, not `null`.
+                Elsewhere a `null` boolean stays null under (E-NullArg).
+                A value of another type becomes a `boolean` BY ITSELF only when its declared
+                type has a `?`, and then it asks whether the value is there.  That holds at
+                those places and wherever a `boolean` is stored: a parameter, a result, a
+                field, an element, a member of a tuple, an arm or a `??` default beside a
+                `boolean`.  (A name declared `boolean` takes no other type, `(C-Only)`.)
+                A name a guard proved present keeps the `?` it was declared with.
+                Every other value is REFUSED there (`test-not-written`): the test is
+                written, `x != 0`, `len(x) > 0`, `x != null`.
+  (E-Truthy-1)  and a value that is there is true, whatever it is: `0`, `""` and `[]` of an
+                `integer?`, `text?` and `vector<τ>?` are true.  Falsity is absence.
   (E-Eq)        `==` compares CONTENT for every type (DESIGN_DECISIONS @C91): a scalar
                 by its value (`0.0 == -0.0`; null equals null), a `text` by its
                 characters, a `struct` or `value struct` field by field in declaration

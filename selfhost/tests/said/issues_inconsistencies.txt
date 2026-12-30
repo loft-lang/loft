@@ -112,9 +112,9 @@ pub fn test() {
 
 fn main() { test(); }
 --- run 0
-=== inc17_any_to_boolean_is_implicit
+=== inc17_a_value_with_a_question_mark_to_boolean_is_implicit
 fn run_bool() -> integer {
-    x_bool = 5;
+    x_bool: integer? = 5;
     if x_bool { 1 } else { 0 }
 }
 
@@ -461,7 +461,7 @@ fn main() { test(); }
 --- run 0
 === inc29_bang_integer_zero_is_not_null
 fn run() -> boolean {
-    count = 0;
+    count: integer? = 0;
     !count
 }
 

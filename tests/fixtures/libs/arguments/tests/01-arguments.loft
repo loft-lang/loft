@@ -150,11 +150,11 @@ fn main() {
   a = arguments::create("app", "1.0", "Test");
   a.option("o", "output", "FILE", "Output");
   a.parse([]);
-  assert(!a.get("output"), "unset: get returns null");
+  assert(a.get("output") == null, "unset: get returns null");
   assert(!a.has("output"), "unset: has returns false");
 
   // --- get for nonexistent option returns null ---
-  assert(!a.get("nonexistent"), "nonexistent: get returns null");
+  assert(a.get("nonexistent") == null, "nonexistent: get returns null");
   assert(!a.has("nonexistent"), "nonexistent: has returns false");
 
   // --- option without short name ---

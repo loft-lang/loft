@@ -15,6 +15,8 @@ python3 scripts/integration.py update      # merges origin/integration-ready, mo
 - It is a merge, never a rebase: the receipts of the tests name commits (`@falsified-at`), and a rebase
   gives those other names.  A branch without commits of its own simply moves forward.
 - The base is `integration-ready` as it stands when you fetch it.
+- Before you cure a shape, look whether `origin/tuxedo-merger` has it already:
+  `git log --oneline HEAD..origin/tuxedo-merger -- <the files you will change>`.
 - The same command fetches loft and the check tools of that base ready built (Linux x86_64).  Build none
   of them for the base; a tool is built only once you have changed what it is made of.
 - At a conflict it stops with the list: solve those, `git add` them and run it again.  Not `main`: that
@@ -36,6 +38,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
+| 0, now | **The offered cut "an early return of a generic's list" is not joined: the line has a cure of the same shapes.**  Merge `origin/tuxedo-merger` into your branch (`git merge origin/tuxedo-merger`, the suite at its pin), which is newer than `integration-ready`.  Take the line's side in `el_ex_base.loft` and `el_ex_deliver*.loft`, then run your new cell `an-early-return-of-a-generics-list-answers-it.loft`.  `own_list_tail`, `written_exits`, `exits_delivered` and `answers_beside_buffer` there do what your `own_store_vector_call` and the wider `fresh_tail_call` do.  Where a shape of the cell still fails, widen those functions; add no second one that asks the same | the cell passes interpreted and compiled, `F-Ret` and `H-Drop` stay as they are, and the cut holds only what the line did not have |
 | 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): what is left, in five points | each passes interpreted and compiled |
 | 2, an old issue | **#3142**: `promote_work_buffers` copies every child of a node, whole, at every level of its walk.  Your cures made `lifetime_report_test` and `op_names_test` quick by reading less source; look whether `load_test` stays within its limit too, and whether the walk still copies.  Measure its part of the time on a large program, for instance the elaborator read by itself | the three programs pass both halves within 300 s, and the walk visits a child without a copy, or the measurement says that it costs nothing that counts; `Fixes #3142` |
 | 3, a measurement | **Does loft in loft compile itself?**  Give the front end and the C writer of loft in loft their own sources: `cgen`, `lil_vm`, `lil_middle`, then `lil_elab`, under a memory cap, one at a time.  Cure nothing yet | a table: per tool what is refused (the message and the first place), the time and the peak memory, and whether the C equals the one the Rust writes.  It is step P0 of [toolchain-seed.md](../91-self-host/toolchain-seed.md), and the size of the rest hangs on it |
@@ -70,18 +73,14 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   tests of `selfhost/tests/` stand first and took its whole time.  The order of the run is changed by another hand;
   yours are the long tests: `called_test`, `pages_run_test`, `env_switches_test`, `placement_test` and `images_test`
   took five minutes or more each, `op_names_test` and `publish_test` came past their limit or near it.
-- **New in that run**, both halves: `debug_reverse_test` and `profile_inproc_test` end with exit 1 (`selfhost/tests/`).
-  `image_reads_test` interpreted, `test_a_page_fetched_ahead_is_not_fetched_again` ("store_load_keys"), right compiled;
-  `serve_test` compiled, `test_a_program_beside_the_session`, right interpreted.  Past their limit as well: `fill_test`,
-  `lazy_facts_test`, `types_test`, `bodies` and, interpreted only, `slot_matrix_test`.
-  `said_lints_test` and `small_programs_test` failed there with the Rust loft too: those are not yours.
-- **Past their time limit in the last full round**, in `selfhost/tests/`: nine tests are inside it on this machine since
-  their module lists were cut; the next round says whether they are on GitHub (`store_records_test` had 240 of 300 s).
-  A module list is cut by moving a shared rule to where both can read it, never by writing it twice:
-  `one_op_wrapper` stands in `opt_split_table.loft` and again in `scope_wrapper.loft`; give it one home in `lib/loft_ir`.
-  Interpreted past the limit and compiled with a failing test: `abstract_alias_test`, `env_switches_test`,
-  `superseded_lib_test` and `placement_test`; read that failure first, it may be the limit inside the test.  Look
-  whether they pull in the umbrella packages, as the eight did.  The limit stays.
+- **Joined since**: one home for `one_op_wrapper` in `lib/loft_ir`, `debug_reverse_test` and `profile_inproc_test`, the
+  package and registry tests without the elaborator, `image_reads_test`, `serve_test`, and shorter module lists for
+  `types_test`, `frame_test` and `lazy_facts_test`.  The next round on the base says what is still past its limit: read
+  that first.  The limit stays, and a module list is cut by moving a shared rule to where both can read it.
+- **Perhaps left of that run**: `bodies`, and interpreted only `slot_matrix_test`; interpreted past the limit and compiled
+  with a failing test: `abstract_alias_test`, `env_switches_test`, `superseded_lib_test` and `placement_test`.  Read that
+  failure first, it may be the limit inside the test.  `said_lints_test` and `small_programs_test` failed there with
+  the Rust loft too: those are not yours.
 - **A right program is refused**: `return g(mk, n);` before the end of a named function that answers a list.  The Rust
   runs it; three cells of `H-Drop` with a generic that answers a list show it.
 - **`E-Place/a-read-beside-a-key-that-moves-its-list-has-the-record-as-it-was`**: `test_a_hash` fails, "bound null".

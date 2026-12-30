@@ -74,7 +74,8 @@ static uint32_t loft_ffi_resize(loft_ffi_store_ctx c, uint32_t rec, uint32_t wor
 }
 
 /* Store `nr` as the library sees it.  A library that hands bytes over to be adopted
- * (`foreign_fn`) is not carried yet: the field is null, as on a host that predates it. */
+ * (`foreign_fn`) is not carried yet: the field is null, as on a host that predates it.  Carrying it
+ * for elements wider than a byte takes the foreign test back into the reads of `loft_at_own`. */
 static loft_ffi_store loft_ffi_store_of(loft_cx *cx, uint16_t nr) {
     loft_store_t *s = &cx->stores[nr];
     loft_ffi_store f;

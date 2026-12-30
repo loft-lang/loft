@@ -5,6 +5,9 @@ port	lib/loft_ir/src/ir.loft
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
 port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_deliver_arms.loft
+port	selfhost/src/el_ex_deliver_lambda.loft
+port	selfhost/src/el_ex_deliver_syntax.loft
 port	selfhost/src/el_ex_match.loft
 port	selfhost/src/el_vars.loft
 port	selfhost/src/scope_args.loft

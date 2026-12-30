@@ -614,7 +614,7 @@ impl Parser {
                     // An arm meeting its sibling's type is the JOIN (`(N-Join)`: the `if` is
                     // `τ?` when an arm is), not a store — wherever the joined value lands is
                     // asked there.
-                    self.convert_admitting(&mut l[last], t, result)
+                    self.convert_joined(&mut l[last], t, result, "this arm", ret_at.as_ref())
                 };
                 // `end_seek`, not a second `to`: the diagnostics raised just below are
                 // block-tail checks too, and a seek left standing switches `report_pos`

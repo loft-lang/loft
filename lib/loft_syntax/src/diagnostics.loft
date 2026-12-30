@@ -198,7 +198,6 @@ fn said_already(d: Diagnostics, lvl: integer, msg: text, target_file: text, ln: 
 // The switch that turns the warning `code` off by itself, "" for none (DIAGNOSTICS.md § Switches).
 fn switch_of(code: text) -> text {
   match code {
-    "constant-condition" => "LOFT_NO_CONSTANT_CONDITION",
     "narrow-fallback" => "LOFT_NO_NARROW_FALLBACK",
     "variant-field-unchecked" => "LOFT_NO_VARIANT_FIELD",
     _ => ""
