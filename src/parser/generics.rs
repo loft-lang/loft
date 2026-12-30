@@ -1797,6 +1797,7 @@ impl Parser {
             buf,
             clear: self.data.def_nr("OpClearVector"),
             append: self.data.def_nr("OpAppendVector"),
+            replace: Self::nullable_place(ret).then(|| self.data.def_nr("OpReplaceVector")),
             distinct: self.data.def_nr("OpDistinctStore"),
             elm_tp: self.append_elem_tp(&elm),
             tp: Type::Vector(Box::new(elm), crate::data::Deps::frame1(buf)),
@@ -3579,6 +3580,9 @@ struct Delivery {
     buf: u16,
     clear: u32,
     append: u32,
+    /// `OpReplaceVector`, which a `vector<T>?` is copied with: it carries an absent list over, and
+    /// an append to a cleared buffer answers an empty one (`@FR-L-Null`).
+    replace: Option<u32>,
     distinct: u32,
     elm_tp: i32,
     tp: Type,
@@ -3635,16 +3639,21 @@ impl Delivery {
                     None
                 };
                 let buf = Value::Var(self.buf);
-                let clear = Value::Call(self.clear, vec![buf.clone()]);
-                let append =
-                    Value::Call(self.append, vec![buf.clone(), x, Value::Int(self.elm_tp)]);
+                let copy = vec![buf.clone(), x, Value::Int(self.elm_tp)];
+                let fill = match self.replace {
+                    Some(replace) => vec![Value::Call(replace, copy)],
+                    None => vec![
+                        Value::Call(self.clear, vec![buf.clone()]),
+                        Value::Call(self.append, copy),
+                    ],
+                };
                 let mut ops = match src {
                     Some(s) => vec![crate::data::v_if(
                         Value::Call(self.distinct, vec![Value::Var(s), buf.clone()]),
-                        Value::Insert(vec![clear, append]),
+                        Value::Insert(fill),
                         Value::Null,
                     )],
-                    None => vec![clear, append],
+                    None => fill,
                 };
                 ops.push(buf);
                 *v = crate::data::v_block(ops, self.tp.clone(), "one_buffer_vec_copy");
