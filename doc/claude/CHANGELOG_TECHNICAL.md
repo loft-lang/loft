@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A `??` answer is not copied out of a buffer already cleared (loft#3614)
+
+In a circle of calls, `f(h!.n) ?? Leaf { … }` at a tail or a `return` leaves the `??` temp in the return buffer.  The copy
+read it through a handle (`__ret_src_N`), so `Parser::delivered_leaf_reads` did not see that the source was the buffer,
+and the buffer was cleared before the copy (`@FR-F-Ret`, `@FR-H-CopySelf`).  It reads what the handle is bound from now
+(`LOFT_NO_BOUND_SOURCE_READ=1` does not), and the store records report such a clear (`copy_source_in`).  No release
+carried the fault.
+
 ### A loop over a key range holds its source in a local (loft#3281, loft#3283)
 
 `parser/collections.rs::hold_range_source` (in loft `el_ex_key_range::range_source`) binds the source of a key range or a
