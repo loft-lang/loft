@@ -525,7 +525,16 @@ impl Parser {
             let at = [record, Value::Int(0), Value::Int(i32::from(record_tp))];
             self.cl("OpGetField", &at)
         };
-        let view = self.viewing_its_holder(&record, view);
+        let mut view = self.viewing_its_holder(&record, view);
+        // The name a `!` or `??` gave a step of the path ends with that step: the holder is what it views.
+        let roots = view.depend();
+        if roots.iter().any(|&r| self.vars.is_compiler_generated(r)) {
+            let viewed = roots.iter().flat_map(|&r| match self.vars.tp(r).depend() {
+                on if self.vars.is_compiler_generated(r) && !on.is_empty() => on,
+                _ => vec![r],
+            });
+            view = view.with_deps(&Deps::frame(viewed.collect()));
+        }
         let known = (link != u16::MAX)
             .then(|| self.held_records.get(&(self.context, link)).copied())
             .flatten()

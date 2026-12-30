@@ -36,6 +36,8 @@ A record filed under a key and an element of a list that shares its records with
 refused for their value too: `pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` needs `v = grow(e, 9);` first.  Two forms
 worked where the list happened to stay in place, and are refused all the same: `insert` and `remove` with a key that
 takes another element out of the outer list, `pick(e, 0).l.remove(cut(e, 0))`, or adds one that still fits.
+Only a value that adds behind the elements lets its place be found after it: with an `f` that inserts in front,
+removes, sorts or reverses, `e.ds[0].c[0].l = f(e)` writes the element that `0` named before `f` ran, as it did.
 
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted

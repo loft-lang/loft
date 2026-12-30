@@ -1728,6 +1728,8 @@ impl Scopes<'_> {
             function.tp(v).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
         ) || keyed_view)
+            // The record a write to a linked group stands in: a copy would take the write (`@FR-E-Place`).
+            && !super::acting_links::holds_a_group_record(function, v)
             && let Some(cause) = self.views_to_materialise.get(&v).copied()
             // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root,
             // no variable; the walk names the anchor that stands for the constant store

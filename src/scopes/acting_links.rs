@@ -151,7 +151,7 @@ fn steps(v: &Value, data: &Data, out: &mut HashSet<*const Value>, names: &mut Ha
 }
 
 /// Does the path of `at` cross an element between the link call and its end?
-fn crosses_an_element(v: &Value, link: &Value, data: &Data) -> bool {
+pub(super) fn crosses_an_element(v: &Value, link: &Value, data: &Data) -> bool {
     if std::ptr::eq(v.unspan(), link) {
         return false;
     }
@@ -314,7 +314,7 @@ fn group_writes<'v>(ops: &'v [Value], vars: &Function, data: &Data) -> Vec<Group
         let Value::Set(held, path) = op.unspan() else {
             continue;
         };
-        if !vars.name(*held).starts_with(HELD) {
+        if !holds_a_group_record(vars, *held) {
             continue;
         }
         let Some((link, holder)) = link_under(path, data) else {
@@ -358,34 +358,19 @@ fn group_writes<'v>(ops: &'v [Value], vars: &Function, data: &Data) -> Vec<Group
 
 /// The local that holds the record of a group's list over a key or a value that may move it
 /// (`Parser::hold_calling_place`).
-pub(super) const HELD: &str = "_called_";
+const HELD: &str = "_called_";
+
+/// Is `v` such a local?
+pub(super) fn holds_a_group_record(vars: &Function, v: u16) -> bool {
+    vars.is_compiler_generated(v) && vars.name(v).starts_with(HELD)
+}
 
 /// The block that makes the record a group's element is given, in front of the search for the element
 /// (`Parser::value_first`).
 pub(crate) const VALUE_FIRST: &str = "value_first";
 
-/// Does the key that runs while the first of `ops` holds a record move a list otherwise than by adding
-/// to it?  The key runs up to the first use of the held name; a value made there is no key.
-fn key_moves_elements(
-    ops: &[Value],
-    held: u16,
-    vars: &Function,
-    data: &Data,
-    disturbed: &DisturbedParams,
-    targets: &super::args::FnTargets,
-    seen: &mut std::collections::HashMap<u32, bool>,
-) -> bool {
-    for op in &ops[1..] {
-        if !matches!(op.unspan(), Value::Block(b) if b.name == VALUE_FIRST)
-            && calls_that_shift(op, vars, data, disturbed, targets, seen)
-        {
-            return true;
-        }
-        if op.reads_var(held) {
-            return false;
-        }
-    }
-    false
+pub(super) fn is_value_first(op: &Value) -> bool {
+    matches!(op.unspan(), Value::Block(b) if b.name == VALUE_FIRST)
 }
 
 /// Does `v` call a function that moves a list otherwise than by adding to it?
@@ -415,13 +400,14 @@ pub(super) fn calls_that_shift(
 }
 
 /// A record is held over what may move it only behind a link call with an effect of its own, or where the
-/// key moves elements otherwise than by adding: the path of any other is written out again where the
-/// held name stands, and finds the record where it is then.  Asked once every body is parsed, since a
+/// key moves elements otherwise than by adding; behind any other link call, where the value does so, it is
+/// held once the value is made.  The path of any other is written out again where the held name stands, and
+/// finds the record where it is then.  Asked once every body is parsed, since a
 /// function further down may be the one called.
 pub(super) fn name_idle_paths_again(data: &mut Data, database: &crate::database::Stores) {
     let holds = |d: u32, data: &Data| {
         let vars = &data.def(d).variables;
-        !vars.done && (0..vars.count()).any(|v| vars.name(v).starts_with(HELD))
+        !vars.done && (0..vars.count()).any(|v| holds_a_group_record(vars, v))
     };
     let holding: Vec<u32> = (0..data.definitions())
         .filter(|&d| holds(d, data))
@@ -440,6 +426,8 @@ pub(super) fn name_idle_paths_again(data: &mut Data, database: &crate::database:
         let vars = &def.variables;
         let targets = super::phase::collect_fnref_targets(&def.code, vars);
         let mut idle: HashMap<u16, Value> = HashMap::default();
+        // Held, once the value is made.
+        let mut late: HashSet<u16> = HashSet::default();
         def.code.walk(&mut |n| {
             let ops = match n {
                 Value::Insert(ops) => ops,
@@ -447,30 +435,52 @@ pub(super) fn name_idle_paths_again(data: &mut Data, database: &crate::database:
                 _ => return,
             };
             for (k, op) in ops.iter().enumerate() {
-                if let Value::Set(v, path) = op.unspan()
-                    && vars.name(*v).starts_with(HELD)
-                    && link_under(path, data).is_none_or(|(link, _)| {
-                        matches!(link.unspan(), Value::Call(l, _) if super::args::place_call_repeats(data, *l))
+                let Value::Set(v, path) = op.unspan() else {
+                    continue;
+                };
+                let link = link_under(path, data);
+                if !holds_a_group_record(vars, *v)
+                    || link.is_some_and(|(link, _)| {
+                        !matches!(link.unspan(), Value::Call(l, _) if super::args::place_call_repeats(data, *l))
                     })
-                    && !key_moves_elements(&ops[k..], *v, vars, data, &disturbed, &targets, &mut seen)
                 {
-                    let path = match path.unspan() {
-                        Value::Call(op, args)
-                            if data.def(*op).name() == "OpGetField" && args.get(1) == Some(&Value::Int(0)) =>
-                        {
-                            args[0].clone()
-                        }
-                        _ => path.as_ref().clone(),
-                    };
-                    idle.insert(*v, path);
+                    continue;
                 }
+                let mut shifts = |op: &Value| calls_that_shift(op, vars, data, &disturbed, &targets, &mut seen);
+                // The key runs up to the first use of the held name.
+                let used = ops[k + 1..].iter().position(|o| o.reads_var(*v)).map_or(k, |u| k + 1 + u);
+                if ops[k + 1..=used].iter().any(|o| !is_value_first(o) && shifts(o)) {
+                    continue;
+                }
+                if link.is_some() && ops[k + 1..=used].iter().any(|o| is_value_first(o) && shifts(o)) {
+                    late.insert(*v);
+                    continue;
+                }
+                let path = match path.unspan() {
+                    Value::Call(op, args)
+                        if data.def(*op).name() == "OpGetField" && args.get(1) == Some(&Value::Int(0)) =>
+                    {
+                        args[0].clone()
+                    }
+                    _ => path.as_ref().clone(),
+                };
+                idle.insert(*v, path);
             }
         });
-        if idle.is_empty() {
+        if idle.is_empty() && late.is_empty() {
             continue;
         }
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         code.map_nodes(&mut |n| {
+            if let Value::Insert(ops) = n
+                && let Some(at) = ops
+                    .iter()
+                    .position(|o| matches!(o.unspan(), Value::Set(v, _) if late.contains(v)))
+                && let Some(made) = ops.iter().position(is_value_first)
+                && at < made
+            {
+                ops[at..=made].rotate_left(1);
+            }
             if let Value::Set(v, _) = n
                 && idle.contains_key(v)
             {

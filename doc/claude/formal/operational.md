@@ -118,8 +118,11 @@ vector.  Guards: `loft-suite/rules/operational/E-Left/`.
                  1. the sub-expressions that address `p` (each index and key, each argument of the
                     call) are reduced to values where `p` is written, in order, each ONCE;
                  2. the other operands of the form are reduced, by (E-Left);
-                 3. the ADDRESS of `p` is taken over the values of step 1, in the store as step 2
-                    left it, and read or written.
+                 3. the ADDRESS of `p` is taken over the values of step 1 and read or written.
+             Where step 2 adds behind the elements of a list and does nothing else to one, the address
+             is taken in the store as step 2 left it: each index still names the element it named.
+             Where step 2 inserts, removes, sorts, reverses or writes an element or a list over, or runs
+             code nothing is known of, it is taken in the store as step 1 left it.
              A `-> &τ` call whose body has an effect of its own is reduced whole in step 1.
              Where an index or key behind it may move the list its answer lies in:
                  the form only reads there   ⟹   it reads the record as it was after the call
@@ -139,6 +142,15 @@ to `e.defs` and the list moves, the path still names element 1. A write is the s
 `e.defs[1]!.list += [grow(e)]` adds to the element where it now lies. `def(e, 1).list[grow(e)]`,
 with `fn def(e: E, n: integer) -> &D { e.defs[n]! }`, is that path under a name
 ((B-RefType-Return), binding.md) and answers alike.
+
+A `grow` that puts a record in FRONT is the other case. In `e.ds[0]!.c[0]!.l = front(e)`, index 0 named
+a record before `front` ran, and names the new one afterwards. The element is found first, so the write
+reaches the record the index named. An element that is removed or written over meanwhile takes the
+write with it. The value of a whole element, `e.ds[0]!.c[0] = R { a: 1, l: f(e) }`, is made before its
+place is looked for, and the index is read in the list that stands then.
+
+Behind a `-> &T` call without an effect, an element beside such an operand is read and written in a copy
+of the record the call answered: `look(e, 0).c[0]!.l = front(e)` leaves `e` as `front` made it.
 
 A path differs here from a VARIABLE, whose contents are its value: `v[set(v)]` reads the list `v`
 held before `set` ran ((E-Left)), and `e.v[set(e)]` reads the one `e.v` holds after it.
@@ -164,7 +176,8 @@ survives the list's move. `f(e, def(e, 0).list[1]!)`, with `f` growing the list,
 when it only reads the element. A write to a copy would be lost, so a function that writes the
 element after the move is refused, as (B-Ref-Reshape) refuses the path written out.
 
-Enforced by `scopes::args::lift_moved_places` for the operands of a call, by
+Which of the two an operand is, `scopes::args::list_move` answers. Enforced by
+`scopes::args::lift_moved_places` for the operands of a call, by
 `scopes::link_keep` for an element handed to a function or walked by a slice and for a read beside such
 an index, by `scopes::acting_links` for the write that is refused, by
 `scopes::held_places` for a place the lowering holds in a name of its own, and by

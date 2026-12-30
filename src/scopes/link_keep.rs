@@ -409,8 +409,9 @@ impl Facts<'_> {
     }
 
     /// The link calls whose record an operand of the same form moves otherwise than by adding to its list
-    /// (an insert, a removal, another order, an element written over): the record is copied where the call
-    /// stands, since the place it answered may be another element's by the time it is read or written.
+    /// (an insert, a removal, another order, an element written over), where the form reads or writes an
+    /// element behind the link: the record is copied where the call stands, since the place it answered may
+    /// be another element's by then.
     fn beside_a_shift(
         &self,
         code: &Value,
@@ -432,9 +433,14 @@ impl Facts<'_> {
         code.walk(&mut |n| match n {
             Value::Call(d, args) => {
                 // The value of a record copy runs before its place.
-                let copies = data.def(*d).name() == "OpCopyRecord";
+                let name = data.def(*d).name();
+                let copies = name == "OpCopyRecord";
+                // The form is the step to an element itself.
+                let steps = name == "OpSetKeyed"
+                    || name != "OpGetField" && crate::use_analysis::names_a_place(data, *d);
                 for (i, path) in args.iter().enumerate() {
                     if let Some((link, holder)) = link_under(path, data)
+                        && (steps || super::acting_links::crosses_an_element(path, link, data))
                         && args
                             .iter()
                             .enumerate()
@@ -565,8 +571,9 @@ impl Facts<'_> {
     }
 }
 
-/// The link calls behind a place the lowering named in `ops`, where a call before the last use of that name
-/// `shifts` what the link's holder holds; for the element of a linked group, also the value made before it.
+/// The link calls behind an element the lowering named in `ops`, where a call before the last use of that
+/// name `shifts` what the link's holder holds.  A linked group holds the record its element is found in, and
+/// makes the value in front of it.
 fn shifted_places(
     ops: &[Value],
     vars: &Function,
@@ -574,29 +581,32 @@ fn shifted_places(
     shifts: &mut dyn FnMut(&Value, u16) -> bool,
     found: &mut Vec<(*const Value, u16)>,
 ) {
-    let value = ops.iter().position(
-        |o| matches!(o.unspan(), Value::Block(b) if b.name == super::acting_links::VALUE_FIRST),
-    );
+    use super::acting_links::{crosses_an_element, holds_a_group_record, is_value_first};
     for (k, op) in ops.iter().enumerate() {
-        if value.is_some_and(|at| at < k) {
-            let value = &ops[value.unwrap_or(k)];
-            op.walk(&mut |n| {
-                if let Value::Call(_, args) = n
-                    && let Some(path) = args.first()
-                    && let Some((link, holder)) = link_under(path, data)
-                    && shifts(value, holder)
-                {
-                    found.push((std::ptr::from_ref(link), holder));
-                }
-            });
+        let Value::Set(v, path) = op.unspan() else {
+            continue;
+        };
+        if !vars.is_compiler_generated(*v) || !by_place(vars.tp(*v)) {
+            continue;
         }
-        if let Value::Set(v, path) = op.unspan()
-            && vars.is_compiler_generated(*v)
-            && by_place(vars.tp(*v))
-            && let Some((link, holder)) = link_under(path, data)
-            && let Some(last) = ops[k + 1..].iter().rposition(|o| o.reads_var(*v))
-            && ops[k + 1..=k + 1 + last].iter().any(|o| shifts(o, holder))
-        {
+        let Some((link, holder)) = link_under(path, data) else {
+            continue;
+        };
+        let Some(last) = ops[k + 1..].iter().rposition(|o| o.reads_var(*v)) else {
+            continue;
+        };
+        let used = &ops[k + 1..=k + 1 + last];
+        let grouped = holds_a_group_record(vars, *v);
+        let an_element = if grouped {
+            used.iter().any(|o| {
+                matches!(o.unspan(), Value::Set(_, from) if from.reads_var(*v)
+                    && !matches!(from.unspan(), Value::Call(d, _) if data.def(*d).name() == "OpGetField"))
+            })
+        } else {
+            crosses_an_element(path, link, data)
+        };
+        let made = ops[..k].iter().filter(|o| grouped && is_value_first(o));
+        if an_element && used.iter().chain(made).any(|o| shifts(o, holder)) {
             found.push((std::ptr::from_ref(link), holder));
         }
     }
