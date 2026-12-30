@@ -1,0 +1,87 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F134 — a local that is given a call's answer takes the answer's store and gives up its own, where it would have been
+// emptied and filled by a copy (@FR-H-SwapRebind, @FR-R-Rebind).  The answer is the same either way, so the exchanges
+// are counted: the running program tells each (`LOFT_TRACE_STORE_SWAP`), interpreted and built.
+// CHANNEL: the number of exchanges beside what the program writes, stores strictly checked.
+// WITNESS: a rebind within a walk exchanges nothing.
+// FALSIFIED: with `loft_swap_in` of `src/c/loft_rt.h` answering 0 every built program exchanges nothing, and with
+// `LOFT_NO_STORE_SWAP` set neither does one the loft written in Rust interprets.
+// HOLDS: the compiler is a loft program too when it is the loft written in loft, and tells its own exchanges under the
+// same name; there the interpreted program is asked by `LOFT_CRT_TRACE_STORE_SWAP`.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use exchanges;
+use said;
+
+fn test_a_returned_local_takes_its_calls_answer() {
+  exchanges::both("returned", `
+struct P {{ pts: vector<float>, n: integer = 0 }}
+fn mk_loc(i: integer) -> P {{ o = P {{ pts: [], n: i }}; o.pts += [i as float, 0.25]; o }}
+fn via(i: integer) -> P {{ n = mk_loc(i); n.n += 100; n }}
+fn main() {{ r = via(4); println("{{r.n}} {{len(r.pts)}} {{r.pts[0]?}}"); }}
+`, [exchanges::APART], 1, "104 2 4");
+}
+
+fn copied() -> text {
+  `
+struct S {{ v: integer, t: text }}
+fn either(a: S, b: S, i: integer) -> S {{ if i % 2 == 1 {{ a }} else {{ b }} }}
+fn one_of_two(u: S, w: S) -> integer {{
+  tot = 0;
+  for i in 0..2 {{
+    x = S {{ v: 1, t: "x{{i}}" }};
+    tot += x.v;
+    x = either(u, w, i);
+    x.v += 1;
+    tot += x.v;
+  }}
+  tot
+}}
+fn main() {{ u = S {{ v: 5, t: "u" }}; w = S {{ v: 7, t: "w" }}; println("{{one_of_two(u, w)}} {{u.v}} {{w.v}}"); }}
+`
+}
+
+fn test_a_copied_answer_goes_into_the_store_the_local_holds() {
+  exchanges::both("copied", copied(), [exchanges::APART], 2, "16 5 7");
+}
+
+fn walks(rebinds: text) -> text {
+  `
+struct E {{ k: integer, v: integer }}
+fn mk(n: integer, base: integer) -> hash<E[k]> {{
+  h: hash<E[k]> = [];
+  for i in 0..n {{ h += [E {{ k: i, v: base + i }}]; }}
+  h
+}}
+fn sumh(h: hash<E[k]>) -> integer {{ t = 0; for e in h {{ t += e.v; }} t }}
+fn main() {{
+  c = mk(1, 0);
+  w = mk(3, 0);
+  REBINDS
+  println("sum {{sumh(c)}} len {{len(c)}}");
+}}
+`.replace("REBINDS", rebinds)
+}
+
+fn test_nothing_is_exchanged_while_a_walk_is_live() {
+  dir = exchanges::folder("walks");
+  inside = walks("for e in w {{ c = mk(3, e.k * 10); }}");
+  after = walks("for e in w {{ t = e.k; }} for r in 0..3 {{ c = mk(3, r * 10); }}");
+  a = exchanges::interpreted(dir, "inside", inside, []);
+  b = exchanges::interpreted(dir, "after", after, []);
+  assert(a.out == "sum 63 len 3" && b.out == a.out && b.swaps - a.swaps == 3, "interpreted: {a.swaps} {a.out}, {b.swaps} {b.out}");
+  a = exchanges::built(dir, "inside", inside, []);
+  b = exchanges::built(dir, "after", after, []);
+  assert(a.out == "sum 63 len 3" && b.out == a.out && b.swaps - a.swaps == 3, "built: {a.swaps} {a.out}, {b.swaps} {b.out}");
+  said::clear_dir(dir);
+}
+
+fn test_the_rule_fires_in_the_script_of_the_rule() {
+  // (An answer that is always new is taken over as it is, which leaves nothing to exchange: switched off here.)
+  program = file("{source_dir()}/../../tests/scripts/a-rebind-from-a-fresh-result-exchanges-the-stores.loft").content() ?? "";
+  dir = exchanges::folder("cells");
+  on = exchanges::interpreted(dir, "on", program, ["LOFT_NO_REBIND_ADOPTS_MINTED=1"]);
+  assert(on.out.contains("done") && on.swaps >= 100000, "{on.swaps} exchanges\n{on.out}");
+  said::clear_dir(dir);
+}

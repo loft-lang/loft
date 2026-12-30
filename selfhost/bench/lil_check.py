@@ -2380,6 +2380,7 @@ LONG_PROGRAMS = {
     "selfhost/tests/lifetime_report_test.loft": 300,
     "selfhost/tests/profile_test.loft": 300,
     "selfhost/tests/run_test.loft": 300,
+    "selfhost/tests/run_stores_test.loft": 300,
     "selfhost/tests/store_records_test.loft": 300,
     "selfhost/tests/frame_test.loft": 200,
     "selfhost/tests/auto_install_test.loft": 180,

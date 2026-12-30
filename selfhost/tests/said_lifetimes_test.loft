@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I74 — what loft says, to the letter, about the programs of `said/`: when a value is copied, moved and released.
+// @I74 — what loft says, to the letter, about the programs of `said/`: when a value is copied, moved and lent.
 // `lib/loft_testkit/src/said.loft` tells how the cases are written.
 //
 // CHANNEL: the text and the exit code of each case.
@@ -16,16 +16,6 @@ fn test_escaping_closure_capture() { said::holds("escaping_closure_capture", 5);
 
 fn test_foreign_store() { said::holds("foreign_store", 3); }
 
-fn test_heap_sound() { said::holds("heap_sound", 38); }
-
 fn test_lease_refuse() { said::holds("lease_refuse", 24); }
 
-fn test_store_lifetime_890_889() { said::holds("store_lifetime_890_889", 1); }
-
 fn test_use_analysis() { said::holds("use_analysis", 9); }
-
-fn test_leaks_1() { said::part_holds("leaks", 44, 0, 3); }
-
-fn test_leaks_2() { said::part_holds("leaks", 44, 1, 3); }
-
-fn test_leaks_3() { said::part_holds("leaks", 44, 2, 3); }
