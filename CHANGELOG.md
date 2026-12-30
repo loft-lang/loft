@@ -1167,6 +1167,12 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A write to a list that shares its records with a hash works its path out once.**  With `rs: vector<R>` and
+`h: hash<R[a]>` in one struct, `pick(e, 0).rs.clear()` and `pick(e, 0).h[2] = null` called `pick` twice, and it is
+called once now.  A call in the index, the key or the value that is itself handed a record or a list can still
+make the path run again.  And `x#remove` in a loop over `pick(e, 0).rs` takes the record out of every member; a
+`sorted` one kept it.
+
 **The filter of a loop can take the fields of a variant, and braces that are taken as fields say so.**
 `for d in shapes if d is Dot { r } { total += r; }` and `[for d in shapes if d is Dot { r } { r * 2 }]` stopped the
 compiler, and so did `[for d in shapes if d is Dot { d }]`, where the braces name fields of `Dot` and no body is
