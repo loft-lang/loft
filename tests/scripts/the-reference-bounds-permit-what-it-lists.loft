@@ -133,6 +133,6 @@ fn a_constant_index_still_answers_null_on_an_empty_vector() {
   assert(ge_first == 10, "a filled vector answers its element");
   empty: vector<integer> = [];
   ge_none = empty[0];
-  assert(!ge_none, "`v[0]` on an empty vector is not null");
+  assert(ge_none == null, "`v[0]` on an empty vector is not null");
   assert(ge_none == null, "…and it compares equal to null");
 }

@@ -27,6 +27,13 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
+stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
+With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes
+the test out: *"`if` needs a `boolean`, and this is a value of type `integer`, … write the test: `n != 0`"*.  Write
+`n != 0`, `s != ""`, `len(v) > 0`, `r != null`, or `.ok()` for the answer of a file operation.  The two hints that
+warned of such a test, `constant-condition` and `redundant-null-negation`, are gone with it (loft#3225).
+
 **The name of a type is not a value.**  `x = Point`, `area(Shape)` and `return Color` compiled, and the name stood for
 `null`, so a forgotten `{ … }` or variant showed only much later.  All are refused now: *"`Point` is a type, not a
 value — `Point { … }` makes one"*.  Write the value that was meant, or `null` (loft#3456).

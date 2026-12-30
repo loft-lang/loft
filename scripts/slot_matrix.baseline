@@ -39,3 +39,6 @@ ct-tail.int-match-leaving.vector	-	refused
 ct-yield.int-match-leaving.vector	-	refused
 op-div.int-default.vector	-	refused
 op-div.int-default.vector.order	-	refused
+ct-there-item.nitem-var.vector	-	refused
+op-not-item.nitem-var.vector	-	refused
+cl-there-arg.nitem-var.vector	-	refused

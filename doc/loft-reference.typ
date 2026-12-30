@@ -2150,12 +2150,12 @@ A slice gives you part of a vector as a new vector. 'v\[a..b\]' contains element
   assert("{pows[..3]}" == "[1,2,4]", "Open-start sub-vector");
 ```
 
-Negative indices in '-len(v)..-1' count from the end ('pows\[-1\]' is 16, not null), while an index past either end ('i \>= len(v)' or 'i \< -len(v)') yields null instead of crashing. You can check for null with '!' (logical not) because null is falsy.
+Negative indices in '-len(v)..-1' count from the end ('pows\[-1\]' is 16, not null), while an index past either end ('i \>= len(v)' or 'i \< -len(v)') yields null instead of crashing. Compare with 'null' to find it.
 
 ```rust
   assert(pows[-1] == 16, "Negative index counts from the end");
-  assert(!pows[10], "Out-of-bounds access returns null");
-  assert(!pows[-10], "Past negative length returns null");
+  assert(pows[10] == null, "Out-of-bounds access returns null");
+  assert(pows[-10] == null, "Past negative length returns null");
 ```
 
 === Comprehensions
@@ -3433,7 +3433,7 @@ fn main() {
 
 === Basic Lookup
 
-Fill a hash the same way you fill a vector. Look up by key with square brackets. A found record is truthy; a missing key returns null.
+Fill a hash the same way you fill a vector. Look up by key with square brackets. A lookup asks whether the record is there: `if d.h\["one"\]`; a missing key returns null.
 
 ```rust
   d = Data { };
@@ -4942,7 +4942,7 @@ Text null is no text at all, not the empty string and not a NUL character. A `te
   opt = OptTextHolder.parse(`{{}}`);
   assert(!opt.s, "a missing `text?` field IS null — the declaration decides");
   empty = "";
-  assert(empty, "empty string is NOT null — this surprises most newcomers");
+  assert(empty != null, "empty string is NOT null — this surprises most newcomers");
 ```
 
 `boolean` is the exception, and the useful one: its null is a third byte state that no boolean expression can produce, so `false` is a value like any other and a `boolean?` tells all three apart.
@@ -4980,7 +4980,7 @@ Unlike a divide by zero, an overflow writes no log entry and prints no warning a
 
 ```rust
   huge = 9223372036854775807;
-  assert(! (huge + 1), "overflow yields null, not a wrapped value");
+  assert((huge + 1) == null, "overflow yields null, not a wrapped value");
 ```
 
 === Bitwise operators with zero
@@ -5001,7 +5001,7 @@ Floats store null as `NaN` internally, but null COMPARISON is uniform with every
 
 ```rust
   bad = 0.0 / 0.0 ?? null;
-  assert(!bad, "a null float is falsy");
+  assert(!bad, "a float that is not there asks as false");
   assert(bad == null, "detect a null float with `== null`");
   assert(bad == bad, "null == null is true (uniform null model)");
   assert(! (bad != null), "a null float `!= null` is false");
@@ -5435,7 +5435,7 @@ A field that is not there is `JNull`, not a fault — so a walk keeps going.
 
 ```rust
   assert(doc.field("absent").kind() == "JNull", "a missing field answers JNull");
-  assert(!doc.field("n").as_text(), "an `as_` on the wrong kind answers null");
+  assert(doc.field("n").as_text() == null, "an `as_` on the wrong kind answers null");
 ```
 
 Once you know the shape, hand the same tree to the struct form.
@@ -5598,7 +5598,7 @@ A CONSTANT index is trusted, and an empty vector is where that trust runs out: `
 
 ```rust
   empty: vector<integer> = [];
-  assert(!first_element(empty), "`v[0]` on an empty vector is null despite the `T` return");
+  assert(first_element(empty) == null, "`v[0]` on an empty vector is null despite the `T` return");
 }
 ```
 

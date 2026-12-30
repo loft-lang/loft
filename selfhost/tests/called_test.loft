@@ -109,8 +109,8 @@ fn test_what_a_call_leaves_of_a_view() { called::holds("calls_views", 18); }
 fn test_what_a_c_binding_carries() { called::holds("calls_bindings", 28); }
 
 // One program for each code that a diagnostic carries: what is said with `--explain`, and the rewrites `loft fix` offers.
-fn test_what_each_code_says_and_offers() { called::part_holds("calls_codes", 93, 0, 2); }
-fn test_what_each_code_says_and_offers_too() { called::part_holds("calls_codes", 93, 1, 2); }
+fn test_what_each_code_says_and_offers() { called::part_holds("calls_codes", 92, 0, 2); }
+fn test_what_each_code_says_and_offers_too() { called::part_holds("calls_codes", 92, 1, 2); }
 
 // What a package asks of the loft that reads it, where its dependencies are, and what its files see of each other.
 fn test_what_a_package_asks_for() { called::holds("calls_packages", 16); }

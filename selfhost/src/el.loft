@@ -1130,6 +1130,8 @@ pub struct El {
   // The captures the lambda being read has read, and every write of one, by its own body or a
   // lambda nested in it (`Parser::relayed_capture_writes`): pass 1 fills it, pass 2 reads it.
   pub capture_reads: vector<CaptureRead> = [],
+  // The captures declared with a `?` that a proof read without it (`@FR-E-Truthy`), as those reads.
+  pub capture_proven: vector<ir::Node> = [],
   pub capture_writes: vector<CapWrite> = [],
   pub cap_writes: vector<CapWrite> = [],
   pub lambda_nests: vector<LambdaNest> = [],
