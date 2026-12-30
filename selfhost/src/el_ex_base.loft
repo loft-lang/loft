@@ -3217,7 +3217,7 @@ pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolea
       }
     }
     if len([for je in jelems if el_types::base(je) is TyNull { 1 }]) > 0 {
-      el::diag_error(e, 0, "a member of this tuple is `null` and has no type — write the type of the tuple, as in `r: (text?, integer) = (null, 5)`");
+      el::diag_past(e, diagnostics::DG_FATAL, "", cb + 1, "a member of this tuple is `null` and has no type — write the type of the tuple, as in `r: (text?, integer) = (null, 5)`");
       return null;
     }
     el::refuse(e, "a vector of tuples with a member of this kind");

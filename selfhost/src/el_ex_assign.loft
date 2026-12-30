@@ -4711,7 +4711,8 @@ fn group_respell(e: el::El, n: ir::Node, b: integer, subj: ir::Node, kt: integer
 #long "inherited"
 // A keyed member (`t.0 = h`), and an inner tuple written from a literal (`t.0 = (x, 4)`): the value
 // copied in where it may be another's store (`tuple_member_write_copy`).  `null` for any other.
-fn assign_tuple_keyed_or_inner(e: el::El, vars: el_vars::Vars, tvar: integer, tix: integer, mt: ir::TypeT, tx: Ex, rhs: integer, pre_ops: vector<ir::Node>) -> Ex? {
+fn assign_tuple_keyed_or_inner(e: el::El, vars: el_vars::Vars, tvar: integer, tix: integer, mt: ir::TypeT, given: Ex, rhs: integer, pre_ops: vector<ir::Node>) -> Ex? {
+  tx = given;
   same_keyed = keyed_kind(el_types::base(mt)) && !(mt is TyOptional) && !(tx.tp is TyOptional) && el_types::is_equal(e, el_types::base(mt), el_types::peel_link(tx.tp));
   // (A tuple written to a tuple member is one of the member's types, each `null` in it that type's own.)
   conv = match mt { TyTuple { elems } => if !el_types::is_equal(e, mt, tx.tp) { el_ex_closure::tuple_declared(e, vars, tx, elems) } else { null }, _ => null };
@@ -4720,8 +4721,17 @@ fn assign_tuple_keyed_or_inner(e: el::El, vars: el_vars::Vars, tvar: integer, ti
   }
   inner = mt is TyTuple && (conv != null || el_types::is_equal(e, mt, tx.tp));
   // (A collection another name holds is copied in, as a list is.)
-  if !inner && (!same_keyed || el_ir::unspan(tx.code) is NdVar) {
-    return null;
+  if !inner {
+    if !same_keyed {
+      return null;
+    }
+    if el_ir::unspan(tx.code) is NdVar {
+      kc = el_ex_tuple::tuple_member_copy(e, vars, ex(tx.code, el_types::peel_link(tx.tp)));
+      if kc == null {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      tx = kc!;
+    }
   }
   held = match el_ir::unspan(tx.code) { NdVar { n: hv } => hv, _ => el_ex_tuple::tuple_member_base(tx.code) };
   copied = if inner && held >= 0 { el_ex_tuple::member_owned_copy(e, vars, held, tx.code, tx.tp) } else { null };
