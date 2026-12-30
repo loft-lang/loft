@@ -23,11 +23,312 @@ use scope_fn;
 use scope_pure;
 use scope_pure_reuse;
 use scope_scan;
-use scope_capture_keep;
+use opt_vr_disturb;
+use scope_link_keep;
+use scope_link_reaim;
+
+// What evaluating an operand does to the lists of the program, the least first: of two, the later one holds.
+pub const LM_NONE = 0;
+pub const LM_ADDS = 1;
+pub const LM_RENEWS = 2;
+pub const LM_OTHER = 3;
+
+pub struct PlaceItem {
+  pub root: integer,
+  pub depth: integer,
+}
+
+pub struct PlaceLists {
+  pub valid: boolean,
+  pub items: vector<PlaceItem>,
+}
+
+pub struct MoveDist {
+  pub dmap: vector<opt_vr_disturb::DPlace>,
+  pub dstart: vector<integer>,
+  pub dend: vector<integer>,
+  pub dhas: vector<boolean>,
+}
+
+pub struct ListMoveAns {
+  pub does: integer,
+  pub stands: boolean,
+}
+
+pub fn place_lists_of(b: ir::Bundle, places: vector<ir::Node>) -> PlaceLists {
+  items: vector<PlaceItem> = [];
+  for p in places {
+    pl = opt_vr_disturb::view_source_place(b, p);
+    if pl.v < 0 || pl.depth < 1 {
+      return PlaceLists { valid: false, items: [] };
+    }
+    items += [PlaceItem { root: pl.v, depth: pl.depth - 1 }];
+  }
+  PlaceLists { valid: true, items: items }
+}
+
+fn owners(v: integer, f: ir::Function, out: &vector<integer>) {
+  if out.contains(v) {
+    return;
+  }
+  out += [v];
+  for d in scope_fn::depend(scope_fn::tp(f, v)) {
+    owners(d, f, out);
+  }
+}
+
+pub fn place_lists_stand(places: PlaceLists, changed_root: integer, changed_depth: integer, frees: boolean, f: ir::Function) -> boolean {
+  if !places.valid || changed_root < 0 {
+    return false;
+  }
+  for it in places.items {
+    if it.root == changed_root {
+      if frees || !(changed_depth < it.depth) {
+        return false;
+      }
+    } else {
+      from: vector<integer> = [];
+      owners(changed_root, f, from);
+      own_v: vector<integer> = [];
+      owners(it.root, f, own_v);
+      for o in own_v {
+        if from.contains(o) {
+          return false;
+        }
+      }
+    }
+  }
+  true
+}
+
+pub fn place_goes_last(moves: vector<ListMoveAns>, any_may_move: boolean) -> boolean {
+  last = false;
+  other = false;
+  stands = true;
+  for ms in moves {
+    if ms.does == LM_ADDS || ms.does == LM_RENEWS {
+      last = true;
+    }
+    if ms.does == LM_OTHER {
+      other = true;
+    }
+    if !ms.stands {
+      stands = false;
+    }
+  }
+  if other { !stands && any_may_move } else { last }
+}
+
+fn list_at_place(b: ir::Bundle, place: ir::Node) -> PlaceItem {
+  match scope_fn::unspan(place) {
+    NdVar { n: v } => PlaceItem { root: v, depth: 0 },
+    _ => {
+      pl = opt_vr_disturb::view_source_place(b, place);
+      if pl.v < 0 { PlaceItem { root: -1, depth: 0 } } else { PlaceItem { root: pl.v, depth: pl.depth } }
+    }
+  }
+}
+
+fn may_move_here(b: ir::Bundle, n: ir::Node, disturbs: vector<boolean>) -> boolean {
+  if n is NdSpan {
+    return false;
+  }
+  match n {
+    NdCallRef => true,
+    NdCall { def_nr: d } => {
+      nm = def_name(b, d);
+      if nm.starts_with("Op") {
+        scope_args::is_vector_mutator(nm) || is_growth_op(nm) || nm == "OpCopyRecord"
+      } else if binds::loft_defined(b, d) {
+        disturbs[d] ?? true
+      } else {
+        !scope_pure_reuse::pure_native(b, d) && writes_a_heap_parameter(b, d)
+      }
+    },
+    _ => false
+  }
+}
+
+fn moves_an_argument(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> boolean {
+  for a in args {
+    if opt_vr_disturb::call_arg_place(b, a).v >= 0 && scope_link_keep::moves_through_a_name(b, d, a#index, -1, []) {
+      return true;
+    }
+  }
+  false
+}
+
+fn callee_move(b: ir::Bundle, d: integer, args: vector<ir::Node>, dist: MoveDist, places: PlaceLists, f: ir::Function, seen: &vector<scope_link_reaim::SeenCallee>) -> ListMoveAns {
+  does = LM_NONE;
+  stands = true;
+  def = &b.data.definitions[d]!;
+  if d >= 0 && d < len(dist.dstart) {
+    for idx in dist.dstart[d]!..dist.dend[d]! {
+      p = dist.dmap[idx]!;
+      slot = p.slot;
+      if slot < 0 || (slot < len(def.attributes) && def.attributes[slot]!.hidden) {
+        continue;
+      }
+      renewed = p.cleared || (p.cause != opt_vr_disturb::REMOVED && p.deepest > 0 && p.span > 4);
+      orders = p.cause == opt_vr_disturb::OVERWRITTEN && p.span < 0;
+      orders_or_takes = !p.cleared && (p.cause == opt_vr_disturb::REMOVED || orders);
+      if !(p.grows || renewed || orders_or_takes) {
+        continue;
+      }
+      if p.opaque {
+        stands = false;
+      }
+      p_does = if orders_or_takes { LM_OTHER } else if renewed { LM_RENEWS } else { LM_ADDS };
+      if does < p_does {
+        does = p_does;
+      }
+      below = if orders && p.deepest > 0 { p.deepest - 1 } else { p.deepest };
+      lroot = -1;
+      ldepth = 0;
+      if slot < len(args) {
+        ap = opt_vr_disturb::call_arg_place(b, args[slot]!);
+        if ap.v >= 0 {
+          lroot = ap.v;
+          ldepth = if ap.depth + below > 255 { 255 } else { ap.depth + below };
+        }
+      }
+      stands = stands && place_lists_stand(places, lroot, ldepth, renewed, f);
+    }
+  }
+  if does != LM_RENEWS && !scope_link_reaim::callee_appends_only(b, d, seen) {
+    does = LM_OTHER;
+  }
+  stands = stands && !moves_an_argument(b, d, args);
+  ListMoveAns { does: does, stands: stands }
+}
+
+fn list_move_walk(b: ir::Bundle, n: ir::Node, held: integer, places: PlaceLists, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>, made: &vector<integer>, ans: &ListMoveAns) {
+  match n {
+    NdSet { var: t, inner: value } => {
+      match scope_fn::unspan(value) {
+        NdCall { def_nr: sd } => {
+          snm = def_name(b, sd);
+          if snm == "OpInsertVector" || snm == "OpNewRecord" {
+            made += [t];
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  if !may_move_here(b, n, dist.dhas) {
+    match n {
+      NdCall { def_nr: cd, args: cargs } => {
+        any_arg_place = false;
+        for ca in cargs {
+          if opt_vr_disturb::call_arg_place(b, ca).v >= 0 {
+            any_arg_place = true;
+            break;
+          }
+        }
+        if binds::loft_defined(b, cd) && any_arg_place {
+          appends = scope_link_reaim::callee_appends_only(b, cd, seen);
+          writes = appends && moves_an_argument(b, cd, cargs);
+          if !appends {
+            ans.does = LM_OTHER;
+          } else if writes && ans.does < LM_ADDS {
+            ans.does = LM_ADDS;
+          }
+          ans.stands = ans.stands && appends && !writes;
+        } else if def_name(b, cd) == "OpReverseVector" {
+          ans.does = LM_OTHER;
+          rlp = if len(cargs) > 0 { list_at_place(b, cargs[0]!) } else { PlaceItem { root: -1, depth: 0 } };
+          ans.stands = ans.stands && place_lists_stand(places, rlp.root, rlp.depth, false, f);
+        }
+      },
+      _ => {}
+    }
+  } else {
+    d = -1;
+    args: vector<ir::Node> = [];
+    is_callref = false;
+    resolved = false;
+    match n {
+      NdCall { def_nr: cd, args: ca } => {
+        d = cd;
+        args = ca;
+        resolved = true;
+      },
+      NdCallRef { var: fv, args: ca } => {
+        t0 = own::fnref_target(defs, fv);
+        if t0 != null && t0! >= 0 && t0! < len(b.data.definitions) {
+          d = t0!;
+          args = ca;
+          is_callref = true;
+          resolved = true;
+        }
+      },
+      _ => {}
+    }
+    if !resolved {
+      ans.does = LM_OTHER;
+      ans.stands = false;
+    } else {
+      name = def_name(b, d);
+      is_held_write = false;
+      if name.starts_with("Op") && held >= 0 {
+        for a in args {
+          if scope_pure::root(b, a) == held {
+            is_held_write = true;
+            break;
+          }
+        }
+      }
+      if is_held_write {
+        // The write to the place itself.
+      } else if name == "OpCopyRecord" {
+        if len(args) <= 1 || lies_in_a_list(b, args[1]!) {
+          if ans.does < LM_RENEWS {
+            ans.does = LM_RENEWS;
+          }
+          clp = if len(args) > 1 { list_at_place(b, args[1]!) } else { PlaceItem { root: -1, depth: 0 } };
+          ans.stands = ans.stands && place_lists_stand(places, clp.root, clp.depth, true, f);
+        }
+      } else if name.starts_with("Op") {
+        clears = name == "OpClearVector";
+        moves = (!is_growth_op(name) && name != "OpReserveVector" && name != "OpClearVector") || name == "OpInsertVector" || name == "OpSetKeyed";
+        op_does = if moves { LM_OTHER } else if clears { LM_RENEWS } else { LM_ADDS };
+        if ans.does < op_does {
+          ans.does = op_does;
+        }
+        olp = if len(args) > 0 { list_at_place(b, args[0]!) } else { PlaceItem { root: -1, depth: 0 } };
+        ans.stands = ans.stands && ((olp.root >= 0 && made.contains(olp.root)) || place_lists_stand(places, olp.root, olp.depth, clears, f));
+      } else if d < len(dist.dstart) && dist.dend[d]! > dist.dstart[d]! {
+        cm = callee_move(b, d, args, dist, places, f, seen);
+        if ans.does < cm.does {
+          ans.does = cm.does;
+        }
+        ans.stands = ans.stands && cm.stands;
+      } else if !is_callref {
+        ans.does = LM_OTHER;
+        ans.stands = false;
+      }
+    }
+  }
+  for c in scope_fn::children(n) {
+    list_move_walk(b, c, held, places, f, dist, defs, seen, made, ans);
+  }
+}
+
+pub fn list_move(b: ir::Bundle, v: ir::Node, held: integer, places: PlaceLists, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>) -> ListMoveAns {
+  if len(dist.dhas) == 0 {
+    return ListMoveAns { does: LM_OTHER, stands: false };
+  }
+  made: vector<integer> = [];
+  ans = ListMoveAns { does: LM_NONE, stands: true };
+  list_move_walk(b, v, held, places, f, dist, defs, seen, made, ans);
+  ans
+}
 
 struct Held { v: integer, path: ir::Node }
 
-pub fn address_where_used(b: ir::Bundle, code: ir::Node, f: ir::Function, disturbs: vector<boolean>) -> ir::Node {
+pub fn address_where_used(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, dist: MoveDist, own_ops: own::Ops, standing: &vector<integer>) -> ir::Node {
   some = false;
   for v in 0..scope_fn::count(f) {
     if holds_a_place(f, v) {
@@ -39,29 +340,9 @@ pub fn address_where_used(b: ir::Bundle, code: ir::Node, f: ir::Function, distur
   }
   reads = [for _ in 0..scope_fn::count(f) { 0 }];
   count_reads(code, reads);
-  if !any_moved(b, code, f, disturbs, reads) {
-    return code;
-  }
-  in_lists(b, code, f, disturbs, reads)
-}
-
-// Has a statement list in `n` a held place to take apart?  Most bodies have none and stay as they are.
-fn any_moved(b: ir::Bundle, n: ir::Node, f: ir::Function, disturbs: vector<boolean>, reads: vector<integer>) -> boolean {
-  kids = scope_fn::children(n);
-  if n is NdBlock || n is NdLoop || n is NdInsert {
-    for at in 0..len(kids) {
-      held = held_place(b, kids[at]!, f);
-      if held != null && moved_before_its_last_use(b, kids, at, held!.v, held!.path, disturbs, reads) {
-        return true;
-      }
-    }
-  }
-  for c in kids {
-    if any_moved(b, c, f, disturbs, reads) {
-      return true;
-    }
-  }
-  false
+  defs = own::function_defs(b, d_nr, own_ops);
+  seen: vector<scope_link_reaim::SeenCallee> = [];
+  in_lists(b, code, f, dist, defs, seen, reads, standing)
 }
 
 fn count_reads(n: ir::Node, reads: vector<integer>) {
@@ -75,31 +356,39 @@ fn count_reads(n: ir::Node, reads: vector<integer>) {
 }
 
 // `n` with every statement list in it treated, an outer list before the lists its statements hold.
-fn in_lists(b: ir::Bundle, n: ir::Node, f: ir::Function, disturbs: vector<boolean>, reads: vector<integer>) -> ir::Node {
+fn in_lists(b: ir::Bundle, n: ir::Node, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>, reads: vector<integer>, standing: &vector<integer>) -> ir::Node {
   out = match n {
     NdBlock { block } => {
       bl = block[0]!;
-      bl.operators = one_list(b, bl.operators, f, disturbs, reads);
+      bl.operators = one_list(b, bl.operators, f, dist, defs, seen, reads, standing);
       ir::NdBlock { block: [bl] }
     },
     NdLoop { block } => {
       bl = block[0]!;
-      bl.operators = one_list(b, bl.operators, f, disturbs, reads);
+      bl.operators = one_list(b, bl.operators, f, dist, defs, seen, reads, standing);
       ir::NdLoop { block: [bl] }
     },
-    NdInsert { items } => ir::NdInsert { items: one_list(b, items, f, disturbs, reads) },
+    NdInsert { items } => ir::NdInsert { items: one_list(b, items, f, dist, defs, seen, reads, standing) },
     _ => n
   };
-  ir_pass_tree::with_children(out, [for c in scope_fn::children(out) { in_lists(b, c, f, disturbs, reads) }])
+  ir_pass_tree::with_children(out, [for c in scope_fn::children(out) { in_lists(b, c, f, dist, defs, seen, reads, standing) }])
 }
 
-fn one_list(b: ir::Bundle, list: vector<ir::Node>, f: ir::Function, disturbs: vector<boolean>, reads: vector<integer>) -> vector<ir::Node> {
+fn one_list(b: ir::Bundle, list: vector<ir::Node>, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>, reads: vector<integer>, standing: &vector<integer>) -> vector<ir::Node> {
   ops: vector<ir::Node> = [for o in list { o }];
   at = 0;
   #ends "each turn passes a statement or takes one apart into its indices, which hold no place"
   while at < len(ops) {
     held = held_place(b, ops[at]!, f);
-    if held == null || !moved_before_its_last_use(b, ops, at, held!.v, held!.path, disturbs, reads) {
+    if held == null {
+      at += 1;
+      continue;
+    }
+    stays = [-1];
+    if !moved_before_its_last_use(b, ops, at, held!.v, held!.path, f, dist, defs, seen, reads, stays) {
+      if stays[0]! >= 0 && !standing.contains(stays[0]!) {
+        standing += [stays[0]!];
+      }
       at += 1;
       continue;
     }
@@ -145,9 +434,9 @@ fn held_place(b: ir::Bundle, op: ir::Node, f: ir::Function) -> Held? {
   null
 }
 
-// Is `v` used only after `ops[at]`, with something that may move a list up to its last use, and
-// nothing there that gives a variable `path` starts at another value?
-fn moved_before_its_last_use(b: ir::Bundle, ops: vector<ir::Node>, at: integer, v: integer, path: ir::Node, disturbs: vector<boolean>, reads: vector<integer>) -> boolean {
+// Is `v` used only after `ops[at]`, may its place be found after what runs up to its last use
+// (`place_goes_last`), and does nothing there give a variable `path` starts at another value?
+fn moved_before_its_last_use(b: ir::Bundle, ops: vector<ir::Node>, at: integer, v: integer, path: ir::Node, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>, reads: vector<integer>, stays: vector<integer>) -> boolean {
   last = -1;
   uses = 0;
   for k in at + 1..len(ops) {
@@ -160,16 +449,33 @@ fn moved_before_its_last_use(b: ir::Bundle, ops: vector<ir::Node>, at: integer, 
   if last < 0 || uses != reads[v] {
     return false;
   }
-  moved = false;
+  any_may_move = false;
   for k in at + 1..last + 1 {
     if rebinds(ops[k]!, v, path) {
       return false;
     }
-    if !moved && may_move_a_list(b, ops[k]!, disturbs) {
-      moved = true;
+    if !any_may_move && may_move_a_list(b, ops[k]!, dist.dhas) {
+      any_may_move = true;
     }
   }
-  moved
+  if scope_link_keep::link_holder(b, path) >= 0 && any_may_move {
+    return true;
+  }
+  places = place_lists_of(b, [path]);
+  does: vector<ListMoveAns> = [];
+  all_stood = true;
+  for k in at + 1..last + 1 {
+    dm = list_move(b, ops[k]!, v, places, f, dist, defs, seen);
+    if !dm.stands {
+      all_stood = false;
+    }
+    does += [dm];
+  }
+  goes_last = place_goes_last(does, any_may_move);
+  if !goes_last && all_stood {
+    stays[0] = v;
+  }
+  goes_last
 }
 
 pub fn uses_of(n: ir::Node, v: integer) -> integer {
@@ -402,17 +708,6 @@ fn starts_at_a_capture(b: ir::Bundle, place: ir::Node, f: ir::Function) -> boole
   }
 }
 
-// Does the path `place` start at a pattern's capture that names a heap place?
-pub fn starts_at_a_capture(b: ir::Bundle, place: ir::Node, f: ir::Function) -> boolean {
-  match scope_fn::unspan(place) {
-    NdVar { n: v } => scope_capture_keep::views_a_place(f, v),
-    NdCall { def_nr: d, args } => names_a_place(b, d) && len(args) > 0 && starts_at_a_capture(b, args[0]!, f),
-    NdBlock { block } => holds_an_element(b, block[0]!)
-      && match scope_fn::unspan(block[0]!.operators[0]!) { NdSet { inner: held } => starts_at_a_capture(b, held, f), _ => false },
-    _ => false
-  }
-}
-
 // port: place_call_repeats — is `d` a `-> &T` function whose call may stand where its place is used?
 // It answers the same place then as where it was written, and running it has no other effect.  One
 // with an effect of its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
@@ -611,8 +906,7 @@ fn writes_a_heap_parameter(b: ir::Bundle, d: integer) -> boolean {
 
 // The growth ops (`is_growth_op`).
 pub fn is_growth_op(nm: text) -> boolean {
-  nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpFillKeyed" || nm == "OpPreAllocVector"
-    || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpSetKeyed"
+  binds::is_growth_op(nm)
 }
 
 // Runs a call of a loft function or through a fn-ref.

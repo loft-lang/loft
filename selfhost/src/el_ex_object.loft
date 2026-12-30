@@ -2815,7 +2815,11 @@ pub fn keyed_field_remove(e: el::El, vars: el_vars::Vars, coll: ir::Node, db_tp:
   el_vars::set_skip_free(vars, found, "keyed_group_remove");
   ops = held.ahead + [el_ir::v_set(found, rec_read)] + el_group::sibling_unlinks(e, vars, hcoll, ir::NdVar { n: found });
   ops += [el::cl(e, "OpHashRemove", [hcoll, ir::NdVar { n: found }, db_tp])];
-  ir::NdInsert { items: ops }
+  grouped = ir::NdInsert { items: ops };
+  if el_group::needs_alone_form(e, vars, coll, [key]) {
+    return el_group::wrap_group_write(coll, [key], grouped, el::cl(e, "OpHashRemove", [coll, get_rec, db_tp]), ir::TyVoid);
+  }
+  grouped
 }
 
 // `database::CLEAR_KEYED_VIEW`: an `OpHashRemove` that unlinks and never frees.

@@ -29,8 +29,87 @@ use scope_link_keep;
 use scope_pure;
 use scope_reshape_refusals;
 use scope_view_walk;
+use scope_link_reaim;
 
 pub const HELD = "_called_";
+pub const GROUP_WRITE = "group_write";
+pub const GROUP_ELEM_WRITE = "group_elem_write";
+
+fn has_group_write_choice(n: ir::Node) -> boolean {
+  match n {
+    NdBlock { block } => if len(block) > 0 && (block[0]!.name == GROUP_WRITE || block[0]!.name == GROUP_ELEM_WRITE) {
+      return true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if has_group_write_choice(c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn settle_group_write_node(b: ir::Bundle, n: ir::Node, f: ir::Function, dist: scope_held_places::MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>) -> ir::Node {
+  kids = scope_fn::children(n);
+  out = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { settle_group_write_node(b, c, f, dist, defs, seen) }]) };
+  match out {
+    NdBlock { block } => {
+      if len(block) == 0 {
+        return out;
+      }
+      bl = block[0]!;
+      element = bl.name == GROUP_ELEM_WRITE;
+      if (!element && bl.name != GROUP_WRITE) || len(bl.operators) < 3 {
+        return out;
+      }
+      last = len(bl.operators) - 1;
+      places = scope_held_places::place_lists_of(b, [bl.operators[2]!]);
+      moves = false;
+      stands = true;
+      for k in 3..len(bl.operators) {
+        dm = scope_held_places::list_move(b, bl.operators[k]!, -1, places, f, dist, defs, seen);
+        if dm.does == scope_held_places::LM_OTHER {
+          moves = true;
+        }
+        if !dm.stands {
+          stands = false;
+        }
+        if dm.does == scope_held_places::LM_RENEWS && element && k == last {
+          moves = true;
+          stands = true;
+          break;
+        }
+      }
+      return bl.operators[if moves && stands { 1 } else { 0 }]!;
+    },
+    _ => {}
+  }
+  out
+}
+
+// `@FR-E-Place` — settles each `GROUP_WRITE` / `GROUP_ELEM_WRITE` block.
+pub fn choose_group_writes(b: ir::Bundle, std_end: integer) {
+  writing: vector<integer> = [];
+  for d in std_end..len(b.data.definitions) {
+    def = &b.data.definitions[d]!;
+    if def.def_type == 1 && ir_pass_tree::has_body(def) && has_group_write_choice(def.code[0]!) {
+      writing += [d];
+    }
+  }
+  if len(writing) == 0 {
+    return;
+  }
+  vw = scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b, std_end));
+  dist = scope_held_places::MoveDist { dmap: vw.dmap, dstart: vw.dstart, dend: vw.dend, dhas: vw.dhas };
+  ops = own::ops_of(b);
+  seen: vector<scope_link_reaim::SeenCallee> = [];
+  for d in writing {
+    f = b.data.definitions[d]!.variables;
+    defs = if has_fn_var(f) { own::function_defs(b, d, ops) } else { own::new_defs() };
+    b.data.definitions[d].code = [settle_group_write_node(b, b.data.definitions[d]!.code[0]!, f, dist, defs, seen)];
+  }
+}
 
 pub struct IdList {
   pub ids: vector<integer>,

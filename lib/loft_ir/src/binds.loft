@@ -4414,3 +4414,21 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   }
   rb
 }
+
+// The growth ops (`is_growth_op`).
+pub fn is_growth_op(nm: text) -> boolean {
+  nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpFillKeyed" || nm == "OpPreAllocVector"
+    || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpSetKeyed"
+}
+
+// The ops that change a vector's elements or its length (`VECTOR_MUTATORS`).
+pub fn is_vector_mutator(nm: text) -> boolean {
+  nm == "OpClearVector" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector"
+    || nm == "OpInsertVector" || nm == "OpAppendVector" || nm == "OpSliceVector" || nm == "OpAdoptVector"
+    || nm == "OpReplaceVector" || nm == "OpMoveVector" || nm == "OpPreAllocVector" || nm == "OpReserveVector"
+}
+
+// Does operator `nm` add to, remove from or replace the room of its first argument (`moves_the_room`)?
+pub fn moves_the_room(nm: text) -> boolean {
+  nm.starts_with("Op") && (is_growth_op(nm) || is_vector_mutator(nm) || nm == "OpHashRemove")
+}

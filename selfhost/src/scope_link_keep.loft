@@ -496,7 +496,7 @@ fn moves_first(nm: text) -> boolean {
 }
 
 pub fn moves_the_room(nm: text) -> boolean {
-  nm.starts_with("Op") && (scope_held_places::is_growth_op(nm) || scope_args::is_vector_mutator(nm) || nm == "OpHashRemove")
+  binds::moves_the_room(nm)
 }
 
 // Does function `d` move a list that may hold a record of `target`, reached from its parameter `slot`
@@ -698,7 +698,7 @@ fn moved_in(b: ir::Bundle, facts: Facts, n: ir::Node, holds: integer, f: ir::Fun
 }
 
 // The holder of the link call the path `n` starts at, -1 for none.
-fn link_holder(b: ir::Bundle, n: ir::Node) -> integer {
+pub fn link_holder(b: ir::Bundle, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdCall { def_nr: d, args } => {
       if b.data.definitions[d]!.returned_ref {

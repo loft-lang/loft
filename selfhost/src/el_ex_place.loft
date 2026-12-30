@@ -976,12 +976,17 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
           return ex(ir::NdNull, ir::TyVoid);
         }
         hw = el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, gplace, rx_h!.code), ir::TyVoid, "nullable_elem_convert");
-        return ex(if gl == null { hw } else { group_elem_end(e, vars, gl!, [hw], true) }, ir::TyVoid);
+        if gl != null {
+          gw_h = group_elem_end(e, vars, gl!, [hw], true);
+          return ex(if el_group::elem_needs_alone_form(e, vars, place, nb!) { el_group::wrap_elem_group_write(place, nb!, gw_h, el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, place, rx_h!.code), ir::TyVoid, "nullable_elem_convert")) } else { gw_h }, ir::TyVoid);
+        }
+        return ex(hw, ir::TyVoid);
       }
       kt_n = el::def(e, syn).known_type;
       ncopy = el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, gplace, nb!, syn, kt_n), gplace, ir::NdInt { n: kt_n }]);
       if gl != null {
-        return ex(group_elem_end(e, vars, gl!, [ncopy], true), ir::TyVoid);
+        gw_n = group_elem_end(e, vars, gl!, [ncopy], true);
+        return ex(if el_group::elem_needs_alone_form(e, vars, place, nb!) { el_group::wrap_elem_group_write(place, nb!, gw_n, el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, place, nb!, syn, kt_n), place, ir::NdInt { n: kt_n }])) } else { gw_n }, ir::TyVoid);
       }
       return ex(ncopy, ir::TyVoid);
     }
@@ -998,7 +1003,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       // (A null leaves the group's keyed siblings and joins none: unlinked, not relinked.)
       gn = group_elem_begin(e, vars, place, p.tp);
       if gn != null {
-        return ex(group_elem_end(e, vars, gn!, [el_ex_slot::nullable_set_null(e, vars, syn, ir::NdVar { n: gn!.found })], false), ir::TyVoid);
+        gw_null = group_elem_end(e, vars, gn!, [el_ex_slot::nullable_set_null(e, vars, syn, ir::NdVar { n: gn!.found })], false);
+        return ex(if el_group::elem_needs_alone_form(e, vars, place, x.code) { el_group::wrap_elem_group_write(place, x.code, gw_null, el_ex_slot::nullable_set_null(e, vars, syn, place)) } else { gw_null }, ir::TyVoid);
       }
       return ex(el_ex_slot::nullable_set_null(e, vars, syn, place), ir::TyVoid);
     }
@@ -1006,7 +1012,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     if struct_ref(e, el_types::peel_link(x.tp)) == pay_sd {
       gx = group_elem_begin(e, vars, place, p.tp, val: x.code);
       if gx != null {
-        return ex(group_elem_end(e, vars, gx!, [el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, ir::NdVar { n: gx!.found }, x.code), ir::TyVoid, "nullable_elem_convert")], true), ir::TyVoid);
+        gw_pay = group_elem_end(e, vars, gx!, [el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, ir::NdVar { n: gx!.found }, x.code), ir::TyVoid, "nullable_elem_convert")], true);
+        return ex(if el_group::elem_needs_alone_form(e, vars, place, x.code) { el_group::wrap_elem_group_write(place, x.code, gw_pay, el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert")) } else { gw_pay }, ir::TyVoid);
       }
       return ex(el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
     }
@@ -2230,8 +2237,14 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   }
   if !e.first_pass {
     gw = group_elem_record_write(e, vars, place, pt, x.code, bit);
-    if gw != null {
+    if gw != null && !el_group::elem_needs_alone_form(e, vars, place, x.code) {
       return ex(gw!, ir::TyVoid);
+    }
+    if gw != null {
+      asrc = staged_place_source(e, vars, place, x.code, rd, kt);
+      adst = el_displaced_closures::release_displaced_closures(e, vars, raw_place, place, pt);
+      aat = if (adst is NdSpan) { adst } else { el_ex_deliver::respan(raw_place, adst) };
+      return ex(el_group::wrap_elem_group_write(place, x.code, gw!, el::cl(e, "OpCopyRecord", [asrc, aat, ir::NdInt { n: kt + bit }])), ir::TyVoid);
     }
   }
   src_code = if e.first_pass { x.code } else { staged_place_source(e, vars, place, x.code, rd, kt) };

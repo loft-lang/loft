@@ -18,6 +18,7 @@ use scope_scan;
 use binds;
 use scope_pure;
 use scope_inline_returns;
+use scope_link_keep;
 use scope_join_rewrite;
 use scope_buffers;
 use own;
@@ -1111,9 +1112,7 @@ fn is_place_projection(nm: text) -> boolean {
 
 // The ops that change a vector's elements or its length (`VECTOR_MUTATORS`).
 pub fn is_vector_mutator(nm: text) -> boolean {
-  nm == "OpClearVector" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector"
-    || nm == "OpInsertVector" || nm == "OpAppendVector" || nm == "OpSliceVector" || nm == "OpAdoptVector"
-    || nm == "OpReplaceVector" || nm == "OpMoveVector" || nm == "OpPreAllocVector" || nm == "OpReserveVector"
+  binds::is_vector_mutator(nm)
 }
 
 // Is argument `arg_idx` of `outer_call` the PLACE of a write
@@ -1914,6 +1913,9 @@ fn lift_rebound_place(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, pre
 // place lies in the room `grow` empties, so `c[0]` is found before it.  `LOFT_NO_MOVED_PLACE_LIFT=1`
 // leaves every path where it stands.
 fn lift_moved_places(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
+  if len(ls) < 2 {
+    return;
+  }
   first = -1;
   for o in ls {
     if first < 0 && scope_held_places::moves_with_a_list(b, o, f) {
@@ -1923,13 +1925,40 @@ fn lift_moved_places(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::
   if first < 0 {
     return;
   }
+  dist = scope_held_places::MoveDist { dmap: s.ops.dmap, dstart: s.ops.dstart, dend: s.ops.dend, dhas: s.ops.disturbs };
+  defs = scope_scan::defs(s, b);
+  none = scope_held_places::PlaceLists { valid: false, items: [] };
   last = -1;
-  for k in first + 1..len(ls) {
-    if scope_held_places::may_move_a_list(b, ls[k]!, s.ops.disturbs) {
-      last = k;
+  k_rev = len(ls) - 1;
+  #decreases k_rev
+  while k_rev > first {
+    if scope_held_places::may_move_a_list(b, ls[k_rev]!, s.ops.disturbs) || scope_held_places::list_move(b, ls[k_rev]!, -1, none, f, dist, defs, s.appending).does == scope_held_places::LM_ADDS {
+      last = k_rev;
+      break;
     }
+    k_rev -= 1;
   }
   if last < 0 || env_variable("LOFT_NO_MOVED_PLACE_LIFT") != null {
+    return;
+  }
+  place_nodes = [for o in ls[..last] if scope_held_places::moves_with_a_list(b, o, f) { o }];
+  places = scope_held_places::place_lists_of(b, place_nodes);
+  operands = [for o in ls[1..last + 1] { scope_held_places::list_move(b, o, -1, places, f, dist, defs, s.appending) }];
+  any_may_move = false;
+  for o in ls[1..last + 1] {
+    if scope_held_places::may_move_a_list(b, o, s.ops.disturbs) {
+      any_may_move = true;
+      break;
+    }
+  }
+  any_linked = false;
+  for pn in place_nodes {
+    if scope_link_keep::link_holder(b, pn) >= 0 {
+      any_linked = true;
+      break;
+    }
+  }
+  if !scope_held_places::place_goes_last(operands, any_may_move) && !any_linked {
     return;
   }
   for k in 0..last + 1 {

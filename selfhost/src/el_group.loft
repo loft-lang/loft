@@ -25,6 +25,10 @@ use el_place_node;
 use el_link_records;
 use el_convert;
 use el_diag;
+use binds;
+
+pub GROUP_WRITE = "group_write";
+pub GROUP_ELEM_WRITE = "group_elem_write";
 
 // One record type a collection field may be read from: `tag` is the ordinal of the variant the value
 // must hold (0 where nothing is to be asked) and `value` that value; `place` is the field read, its
@@ -326,7 +330,7 @@ pub fn hold_calling_place(e: el::El, vars: el_vars::Vars, place: ir::Node, tp: i
   }
   any_moves = false;
   for v in beside {
-    if may_move_a_record(e, v) {
+    if may_move_a_record(e, vars, v) {
       any_moves = true;
     }
   }
@@ -385,16 +389,93 @@ fn has_link_call(e: el::El, n: ir::Node) -> boolean {
   false
 }
 
-fn may_move_a_record(e: el::El, n: ir::Node) -> boolean {
+// `@FR-Col-Group`, `@FR-E-Place` — a write to a member of a linked group beside something that may move
+// the record its list lies in: `grouped` reaches every member, `alone` this one.  Which of them holds is
+// asked once every body is parsed (`scope_acting_links::choose_group_writes`), so the node keeps both,
+// the place, and what stands `beside` it.
+pub fn needs_alone_form(e: el::El, vars: el_vars::Vars, place: ir::Node, beside: vector<ir::Node>) -> boolean {
+  !has_link_call(e, place) && moved_behind_a_longer_path(e, vars, place, beside)
+}
+
+pub fn elem_needs_alone_form(e: el::El, vars: el_vars::Vars, to: ir::Node, val: ir::Node) -> boolean {
+  match el_ir::unspan(to) {
+    NdCall { args } => len(args) > 0 && needs_alone_form(e, vars, args[0]!, args[1..] + [val]),
+    _ => false
+  }
+}
+
+pub fn wrap_group_write(place: ir::Node, beside: vector<ir::Node>, grouped: ir::Node, alone: ir::Node, tp: ir::TypeT) -> ir::Node {
+  el_ir::v_block([grouped, alone, place] + beside, tp, GROUP_WRITE)
+}
+
+pub fn wrap_elem_group_write(to: ir::Node, val: ir::Node, grouped: ir::Node, alone: ir::Node) -> ir::Node {
+  match el_ir::unspan(to) {
+    NdCall { args } => if len(args) > 0 {
+      el_ir::v_block([grouped, alone, args[0]!] + args[1..] + [val], ir::TyVoid, GROUP_ELEM_WRITE)
+    } else {
+      grouped
+    },
+    _ => grouped
+  }
+}
+
+fn moved_behind_a_longer_path(e: el::El, vars: el_vars::Vars, place: ir::Node, beside: vector<ir::Node>) -> boolean {
+  if e.first_pass || plainly_reached(e, place) {
+    return false;
+  }
+  for v in beside {
+    if may_move_a_record(e, vars, v) {
+      return true;
+    }
+  }
+  false
+}
+
+fn plainly_reached(e: el::El, v: ir::Node) -> boolean {
+  match el_ir::unspan(el_walk_places::through_null_arm(e, v)) {
+    NdVar { n: _ } => true,
+    NdCall { def_nr, args } => {
+      nm = if def_nr >= 0 { el::def(e, def_nr).name } else { "" };
+      (nm == "OpGetField" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) > 0 && plainly_reached(e, args[0]!)
+    },
+    _ => false
+  }
+}
+
+fn op_target_root(e: el::El, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v,
+    NdCall { def_nr, args } => if def_nr >= 0 && starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 {
+      op_target_root(e, args[0]!)
+    } else {
+      -1
+    },
+    NdBlock { block } => if len(block) > 0 && len(block[0]!.operators) > 0 {
+      op_target_root(e, block[0]!.operators[-1]!)
+    } else {
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn may_move_a_record(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match n {
     NdCallRef => { return true; },
     NdYield => { return true; },
     NdParallel => { return true; },
-    NdCall { def_nr } => if def_nr >= 0 {
+    NdCall { def_nr, args } => if def_nr >= 0 {
       def = el::def(e, def_nr);
-      if !starts_with(def.name, "Op") {
+      if starts_with(def.name, "Op") {
+        if binds::moves_the_room(def.name) && len(args) > 0 {
+          r = op_target_root(e, args[0]!);
+          if r >= 0 && !el_vars::is_compiler_generated(vars, r) {
+            return true;
+          }
+        }
+      } else {
         for a in def.attributes {
-          if !scalar_or_text_param(el_types::base(a.typedef[0] ?? ir::TyVoid)) {
+          if !a.hidden && !a.value_const && !scalar_or_text_param(el_types::base(a.typedef[0] ?? ir::TyVoid)) {
             return true;
           }
         }
@@ -403,7 +484,7 @@ fn may_move_a_record(e: el::El, n: ir::Node) -> boolean {
     _ => {}
   }
   for c in el_ir::children(n) {
-    if may_move_a_record(e, c) {
+    if may_move_a_record(e, vars, c) {
       return true;
     }
   }
