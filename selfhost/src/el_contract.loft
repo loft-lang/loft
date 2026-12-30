@@ -16,7 +16,7 @@ use el_ex_instance;
 use el_expressions;
 use own;
 use binds;
-use opt_split_table;
+use ir_wrapper;
 use opt_names;
 use el_ir;
 use el_ex_base;
@@ -38,7 +38,7 @@ pub fn report(e: el::El, from: integer) -> text {
     bi = binds::hidden_return_buffer_attr(d);
     buffer = if bi != null && bi! >= 0 && bi! < len(d.attributes) { d.attributes[bi!].name } else { "-" };
     ops: vector<ir::Node> = [];
-    w = opt_split_table::one_op_wrapper(e.b, d#index, ops);
+    w = ir_wrapper::one_op_wrapper(e.b, d#index, ops);
     wrapper = if w >= 0 { e.b.data.definitions[w].name } else { "-" };
     rb = param_walk::query(e.b, d#index, rebinds_walk);
     rebinds = "";

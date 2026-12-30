@@ -302,7 +302,7 @@ pub fn u64_from_hex(hex: text) -> text {
   // 2^32 = 4 * 10^9 + 294967296.
   lo_part = (hi32 % base) * 294967296 + lo32;
   hi_part = hi32 * 4 + (hi32 / base) * 294967296 + (lo_part / base);
-  rem = lo_part % base;
+  rem = (lo_part % base) ?? 0;
   if hi_part == 0 { "{rem}" } else { "{hi_part}{pad9(rem)}" }
 }
 

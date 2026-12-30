@@ -1426,6 +1426,12 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 where `ident` answers its argument, stopped the program with a store freed twice, and so did the method form
 `V { x: 1 }.me() ?? …`.  2026.12.0 was right (loft#3538).
 
+**A returned choice with a default releases each record once.**  Inside a `for` loop, `return (if c {
+ident(V { … }) } else { V { … } }) ?? p` stopped the program with "a store was freed twice" where `ident`
+hands its argument back, and left one record behind where the arm made the record (loft#3588).  With a
+parameter in an arm and a call in the default, `return (if c { made(i) } else { p }) ?? ident(V { … })`,
+every call left one behind, in a loop or out of it.
+
 **A list read out of a default is answered as a copy.**  `return (may(k) ?? mk(7)).l;`, and the same as the
 last expression or given to a name that had a list already, answered a view of a record that was released
 right behind it: garbage on the interpreter, a crash of the compiled program (loft#3277).

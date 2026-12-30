@@ -12,17 +12,28 @@ Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
 cures.
 
-**Before you offer issue #3575**: `v: vector<u8> = [for i in 0..10 { i }]` is right today and would be refused.  The
-owner refuses a form only after the ways to keep it are tried, and P7-Q16 in your list of questions decides it alone.
-So put in the offer:
+**Issue #3575: a comprehension into a narrow list is never refused (owner, @C127).**  A value that does not fit takes the
+type's default, or null where the type has one.  Take the refusal out of both halves, and set P7-Q16, the changelog, the
+cells and the rule text to that.  So `[for i in 0..2 { n + i }]` with `n = 300` into a `vector<u8>` answers `[0,0]`, which
+is right.  What is wrong, and is the work:
 
-- how many lines in the libraries, the games and the suite would be refused, each with file and line;
-- whether what loft has can prove that such a number fits: the bounds of a `for` over a constant range, and a step from
-  it (`i * 2`), as a constant `[200]` is taken for a `u8` today;
-- what the same rule says of `m += [i]` in a written loop, which is refused already.
+| Program, with `n = 300` | Answers | By the rule |
+|---|---|---|
+| `vector<i8>` from `n + i` | `[-128,-128]` | `[0,0]` |
+| `vector<u32>` from `i - 5` | the two numbers plus 2³² | `[0,0]`, (I-Narrow-U32) |
+| `vector<i32>` from `n * n * n * n + i` | the low 32 bits | null, what an `i32` element answers for `+=` (C127's `templates()` row) |
+| `vector<u8>` from `(n + i) ?? 7` | `[0,0]` | `[7,7]` |
+| `vector<u8?>` from `n + i` | `[null,null]` | right |
 
-The two halves that stand apart, the value that does not fit and the fallback that is used, are wanted at once: offer
-#3517, #3518 and #3519, and the fallback, without waiting for this.  Then #3171, which stands first.
+- A `limit(lo, hi)` type takes zero where its range holds it, else the bound nearest zero.  The same in every place the
+  issue names: a field, a write to a field, `+=`, an argument, a returned value.
+- It says so as `x += 10` does on a `u8`: the advice `narrow-fallback` and the `range_defaulted` line, from the code that
+  gives them now.  An `else` behind the store runs.
+- **A loop over constant bounds proves its variable** in `int_range` (`src/parser/store_check.rs`), so `0..10` gives no
+  advice, and `v += [i]` and `x: u8 = i` in such a loop are taken.  A cut of its own, after the values.
+- The refusals of `x: u8 = n`, `[n]` and `v[0] = n` stay as they are: C127 asks the author there.
+
+Offer #3517, #3518 and #3519 without waiting for this.  Then #3171, which stands first.
 
 | Order | Work | Done when |
 |---|---|---|
