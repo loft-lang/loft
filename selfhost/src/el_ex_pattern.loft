@@ -2074,6 +2074,9 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
       return x;
     }
   }
+  if el_ex_if::widens_record(e, expected, x.tp) {
+    return x;
+  }
   abt = el_ex_tuple::arm_boxed_tuple(e, vars, x.code, x.tp, expected);
   if abt != null {
     return abt!;

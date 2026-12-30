@@ -1,0 +1,125 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rule: `@FR-N-Join`, crossed with `@FR-T-Record` and `@FR-O-Owned` (loft#3486).
+// The other order of loft#3480: a call that answers a tuple with a record, a text or a list comes first,
+// and a later arm writes `null` there.  The arms join to a tuple whose member may be absent, and each
+// path answers its own members.
+//
+// Axes it MOVES: `match` (a boolean, a number, a list, a tuple, a guard) and `if`; the member (a record, a
+//   text, a list, a number); how wide the later arm is (`null`, a value that may be absent, a call whose
+//   member may be absent); braces, an `else if`, a third arm, a tuple in a tuple; the join bound, bound in
+//   a loop, answered, unpacked or read at once.
+// Axes it HOLDS: the arm whose member is always there comes first.
+//
+// @falsified-at: 8653e6f52 — refused: `expected (Leaf, integer), got (null, integer) on a match arm`.
+//   CHANNEL: a refusal; both backends.
+//   WITNESS: `match c { true => always(4), _ => (null, 5) }`.
+//   ARMED: LOFT_LEAK_CHECK=1
+// HOLDS: nothing measured apart: the refusal stopped the whole file.
+
+struct Leaf {
+  n: integer,
+}
+
+fn always(k: integer) -> (Leaf, integer) {
+  (Leaf { n: k }, k)
+}
+
+fn may(k: integer) -> (Leaf?, integer) {
+  (if k > 0 { Leaf { n: k } } else { null }, k)
+}
+
+fn words(k: integer) -> (text, integer) {
+  ("a{k}", k)
+}
+
+fn list(k: integer) -> (vector<integer>, integer) {
+  ([k], k)
+}
+
+fn numbers(k: integer) -> (integer, integer) {
+  (k, k)
+}
+
+fn say(t: (Leaf?, integer)) -> text {
+  "{t.0.n ?? 100} {t.1}"
+}
+
+fn by_match(c: boolean) -> (Leaf?, integer) {
+  match c { true => always(4), _ => (null, 5) }
+}
+
+fn by_if(c: boolean) -> (Leaf?, integer) {
+  if c { always(4) } else { (null, 5) }
+}
+
+#test
+fn test_a_record_or_null() {
+  for c in [true, false] {
+    want = if c { "4 4" } else { "100 5" };
+    m = match c { true => always(4), _ => (null, 5) };
+    assert(say(m) == want, "a match: {say(m)}");
+    i = if c { always(4) } else { (null, 5) };
+    assert(say(i) == want, "an if: {say(i)}");
+    b = match c { true => { always(4) }, _ => { (null, 5) } };
+    assert(say(b) == want, "in braces: {say(b)}");
+    assert(say(by_match(c)) == want and say(by_if(c)) == want, "answered: {say(by_match(c))}, {say(by_if(c))}");
+    (leaf, k) = if c { always(4) } else { (null, 5) };
+    assert("{leaf.n ?? 100} {k}" == want, "unpacked: {k}");
+    assert((match c { true => always(4), _ => (null, 5) }).1 == (if c { 4 } else { 5 }), "read at once");
+  }
+}
+
+#test
+fn test_a_text_a_list_a_number() {
+  for c in [true, false] {
+    t = match c { true => words(4), _ => (null, 5) };
+    assert("{t.0 ?? "none"} {t.1}" == (if c { "a4 4" } else { "none 5" }), "a text: {t.1}");
+    v = if c { list(4) } else { (null, 5) };
+    assert("{v.0} {v.1}" == (if c { "[4] 4" } else { "null 5" }), "a list: {v.0} {v.1}");
+    n = match c { true => numbers(4), _ => (null, 5) };
+    assert("{n.0} {n.1}" == (if c { "4 4" } else { "null 5" }), "a number: {n.0} {n.1}");
+  }
+}
+
+#test
+fn test_a_wider_value_or_call() {
+  gone: Leaf? = null;
+  for c in [true, false] {
+    x = match c { true => always(4), _ => (gone, 5) };
+    assert(say(x) == (if c { "4 4" } else { "100 5" }), "a value that may be absent: {say(x)}");
+    y = match c { true => always(4), _ => may(0) };
+    assert(say(y) == (if c { "4 4" } else { "100 0" }), "a call whose member may be absent: {say(y)}");
+    z = if c { always(4) } else { may(6) };
+    assert(say(z) == (if c { "4 4" } else { "6 6" }), "in an if: {say(z)}");
+  }
+}
+
+#test
+fn test_a_third_arm() {
+  kept = Leaf { n: 7 };
+  got = "";
+  for k in 1..5 {
+    m = match k { 1 => always(1), 2 => (null, 2), 3 => (kept, 3), _ => may(4) };
+    i = if k == 1 { always(1) } else if k == 2 { (null, 2) } else { always(9) };
+    j = if k == 1 { always(1) } else if k == 2 { always(9) } else { (null, 2) };
+    got += "{say(m)}, {say(i)}, {say(j)}; ";
+  }
+  kept.n = 8;
+  assert(got == "1 1, 1 1, 1 1; 100 2, 100 2, 9 9; 7 3, 9 9, 100 2; 4 4, 9 9, 100 2; ", got);
+}
+
+#test
+fn test_other_subjects() {
+  l = match [1, 2] { [1] => always(4), [1, 2] => (null, 5), _ => always(6) };
+  assert(say(l) == "100 5", "a list: {say(l)}");
+  p = match (1, 2) { (1, 1) => always(4), (1, 2) => (null, 5), _ => always(6) };
+  assert(say(p) == "100 5", "a tuple: {say(p)}");
+  g = match 3 { x if x > 5 => always(4), x if x > 2 => (null, x), _ => always(6) };
+  assert(say(g) == "100 3", "a guard: {say(g)}");
+  for c in [true, false] {
+    d = match c { true => (always(4), 7), _ => ((null, 5), 8) };
+    assert("{say(d.0)} {d.1}" == (if c { "4 4 7" } else { "100 5 8" }), "a tuple in a tuple: {say(d.0)}");
+  }
+}

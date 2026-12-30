@@ -547,7 +547,10 @@ impl Parser {
                 && (Self::numeric_join(result, t).is_some()
                     // `@FR-L-Null-Which` — a record beside a `match`'s slot arms keeps its type
                     // the same way: the join moves to the pointer (`join_null_tuple_arm`).
-                    || self.slot_match_pointer(result, t).is_some());
+                    || self.slot_match_pointer(result, t).is_some()
+                    // `@FR-T-Record` — a tuple with a `null` beside a call's record moves the join
+                    // to the record that has room for it (`join_wider_record`).
+                    || self.widens_record(result, t));
             // @FR-F-Block — the arms of a construct in STATEMENT position yield nothing
             // anybody reads, so their types need not agree.  Only one ORDER used to compile:
             // a void THEN arm makes the expected type `void`, which accepts any else arm,

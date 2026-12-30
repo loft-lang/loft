@@ -1061,6 +1061,13 @@ impl Parser {
                     }
                     // Through the `?` (`@FR-N-Shape`): a member a sibling left optional joins
                     // by its base, and the join stays optional (`@FR-N-Join`).
+                    (x, y)
+                        if x.base().is_equal(y.base())
+                            && (matches!(x, Type::Optional(_))
+                                || matches!(y, Type::Optional(_))) =>
+                    {
+                        Type::optional(x.base().clone())
+                    }
                     // The member is the enum already and the arm names one of its variants:
                     // the enum is the join, unchanged (`@FR-C-Var`).
                     (x, y)
@@ -1229,6 +1236,62 @@ impl Parser {
         Some(tp.clone())
     }
 
+    /// `@FR-T-Record`, `@FR-N-Join` (loft#3486) — the other order of `join_record_beside_open`: the
+    /// arms so far answer a tuple as its record (a call's), and the arm `tp`, a written tuple or
+    /// another tuple's record, holds a member that has no room there: a `null`, or a value that
+    /// may be absent.  Answers the members the two join to, which is the one rule for both orders;
+    /// `None` where the arm goes whole into the record as it is, or the members do not join.
+    fn members_beside_record(&self, so_far: &Type, tp: &Type) -> Option<Vec<Type>> {
+        let own = Self::record_tuple_def(&self.data, so_far)?;
+        let other = Self::record_tuple_def(&self.data, tp);
+        if other == Some(own) {
+            return None;
+        }
+        let want = self.declared_tuple_elements(so_far);
+        let have = match other {
+            Some(_) => self.declared_tuple_elements(tp),
+            None => match tp {
+                Type::Tuple(elems) => elems.clone(),
+                _ => return None,
+            },
+        };
+        if self.members_go_whole(&have, &want) {
+            return None;
+        }
+        match self.join_tuple_arms(&Type::Tuple(want), &Type::Tuple(have))? {
+            Type::Tuple(elems) if self.data.tuple_key(&elems) != self.data.def(own).name() => {
+                Some(elems)
+            }
+            _ => None,
+        }
+    }
+
+    /// Does the arm `tp` move the join of the arms so far to a wider tuple's record?  Such an arm
+    /// keeps its own type where it ends, and the site that owns the join converts every arm
+    /// (`join_wider_record`).
+    pub(super) fn widens_record(&self, so_far: &Type, tp: &Type) -> bool {
+        self.members_beside_record(so_far, tp).is_some()
+    }
+
+    /// The record `members_beside_record` answers the members of, with this arm built into it.  The
+    /// arms before it follow (`reconvert_arm`).
+    pub(super) fn join_wider_record(
+        &mut self,
+        so_far: &Type,
+        arm: &mut Value,
+        tp: &mut Type,
+    ) -> Option<Type> {
+        let elems = self.members_beside_record(so_far, tp)?;
+        let record = self.data.tuple_def(&mut self.lexer, &elems);
+        if record == u32::MAX {
+            return None;
+        }
+        let joined = Type::Reference(record, Deps::none());
+        let from = tp.clone();
+        *tp = self.convert_arm_tail(arm, &from, &joined);
+        Some(tp.clone())
+    }
+
     /// Does every member of `have` go into its member of `want` with nothing lost?  An absent value
     /// into a plain member, or a number into a narrower one, is a store with a check of its own, and
     /// the two arms join to neither.
@@ -1284,6 +1347,9 @@ impl Parser {
         if let Some(pointer) = self.slot_match_pointer(result_type, arm_type) {
             *arm_type = pointer.clone();
             return Some(pointer);
+        }
+        if let Some(record) = self.join_wider_record(result_type, arm_body, arm_type) {
+            return Some(record);
         }
         if Self::misfits_named_width(result_type, arm_type) {
             if !self.arm_convert_reported {
@@ -1359,6 +1425,13 @@ impl Parser {
             || Self::numeric_join(arm_tp, joined).is_some()
             || self.arm_held_below(arm_tp, joined)
             || self.slot_match_pointer(arm_tp, joined).is_some()
+            || matches!(
+                (
+                    Self::record_tuple_def(&self.data, arm_tp),
+                    Self::record_tuple_def(&self.data, joined),
+                ),
+                (Some(own), Some(other)) if own != other
+            )
     }
 
     /// `@FR-I-Join` under `@FR-W-Op` — does an integer arm whose range lies inside i32 have to

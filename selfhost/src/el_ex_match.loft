@@ -950,14 +950,14 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         tuple_open_join = !unsettled(result) && (el_ex_if::open_tuple(result) || el_ex_if::open_tuple(b.tp)) && el_types::base(result) is TyTuple && el_types::base(b.tp) is TyTuple;
         tuple_diff_join = !unsettled(result) && !tuple_open_join && el_types::base(result) is TyTuple && el_types::base(b.tp) is TyTuple && !el_types::is_equal(e, el_types::without_deps(result), el_types::without_deps(b.tp));
         tj_cand = if tuple_open_join || tuple_diff_join { el_ex_if::join_tuple_arms(e, result, b.tp) } else { null };
-        record_arm = if !unsettled(result) && el_ex_if::open_tuple_arm(e, result) { el_ex_if::join_record_beside_open(e, vars, result, b) } else { null };
+        record_arm = if unsettled(result) { null } else if el_ex_if::open_tuple_arm(e, result) { el_ex_if::join_record_beside_open(e, vars, result, b) } else { el_ex_if::join_wider_record(e, vars, result, b) };
         if record_arm != null {
           // Beside a call's record the join is a record: the arms so far are built into one each
           // (`reconvert_null_tuple_arms`, loft#3480).
           b = record_arm!;
           result = b.tp;
           for oa in out {
-            if el_types::base(oa.tp) is TyTuple {
+            if el_ex_if::arm_takes_record(e, oa.tp, result) {
               boxed = el_ex_if::arm_into_record(e, vars, ex(oa.code, oa.tp), result);
               out[oa#index].code = boxed.code;
               out[oa#index].tp = boxed.tp;
