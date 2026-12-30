@@ -222,6 +222,7 @@ selfhost_files! {
     the_selfhost_kernel_serves_tests_pass => "kernel_serves_test.loft",
     the_selfhost_page_kernel_tests_pass => "page_kernel_test.loft",
     the_selfhost_processes_tests_pass => "processes_test.loft",
+    the_selfhost_stopped_programs_tests_pass => "stopped_programs_test.loft",
     the_selfhost_release_forms_tests_pass => "release_forms_test.loft",
     the_selfhost_placed_forms_tests_pass => "placed_forms_test.loft",
     the_selfhost_store_exchange_tests_pass => "store_exchange_test.loft",

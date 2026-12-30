@@ -3370,11 +3370,11 @@ lib_process.rs	a_stop_takes_the_tree_compiled	closed: selfhost/tests/processes_t
 lib_process.rs	forgotten_programs_are_let_go_of_interpreted	closed: selfhost/tests/processes_test.loft::test_programs_that_were_forgotten
 lib_process.rs	forgotten_programs_are_let_go_of_compiled	closed: selfhost/tests/processes_test.loft::test_programs_that_were_forgotten
 lib_process.rs	a_started_program_and_its_tree_under_the_emulated_windows_host	closed: selfhost/tests/processes_test.loft::test_the_rules_of_a_windows_host
-process_tree.rs	a_killed_loft_takes_its_programs_children_with_it	closed: selfhost/tests/processes_test.loft::test_a_killed_program_takes_what_it_started
-process_tree.rs	a_grandchild_started_at_once_is_in_the_tree	closed: selfhost/tests/processes_test.loft::test_a_killed_program_takes_what_it_started
-process_tree.rs	a_stopped_child_takes_its_programs_children_with_it	closed: selfhost/tests/processes_test.loft::test_a_stopped_program_takes_what_it_started
-process_tree.rs	a_killed_driver_takes_its_build_child_with_it	closed: selfhost/tests/processes_test.loft::test_a_killed_build_takes_its_compiler
-process_tree.rs	a_handover_target_outlives_its_driver	closed: selfhost/tests/processes_test.loft::test_what_is_started_apart_lives_on
+process_tree.rs	a_killed_loft_takes_its_programs_children_with_it	closed: selfhost/tests/stopped_programs_test.loft::test_a_killed_program_takes_what_it_started
+process_tree.rs	a_grandchild_started_at_once_is_in_the_tree	closed: selfhost/tests/stopped_programs_test.loft::test_a_killed_program_takes_what_it_started
+process_tree.rs	a_stopped_child_takes_its_programs_children_with_it	closed: selfhost/tests/stopped_programs_test.loft::test_a_stopped_program_takes_what_it_started
+process_tree.rs	a_killed_driver_takes_its_build_child_with_it	closed: selfhost/tests/stopped_programs_test.loft::test_a_killed_build_takes_its_compiler
+process_tree.rs	a_handover_target_outlives_its_driver	closed: selfhost/tests/stopped_programs_test.loft::test_what_is_started_apart_lives_on
 process_tree.rs	beat_role	leaves: No test: a part the other tests of the file start this program as
 process_tree.rs	driver_role	leaves: No test: a part the other tests of the file start this program as
 process_tree.rs	spawner_role	leaves: No test: a part the other tests of the file start this program as
