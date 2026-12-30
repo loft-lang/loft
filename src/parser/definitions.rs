@@ -5444,17 +5444,8 @@ impl Parser {
             if let Some(token) = self.try_cap_link() {
                 self.pending_param_locks.push((arguments.len(), token));
             }
-            if !self.first_pass
-                && typedef.is_unknown()
-                && val == Value::Null
-                && (!self.default || !matches!(typedef.base(), Type::Vector(_, _)))
-            {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "Expecting a clear type, found {}",
-                    typedef.source_name(&self.data)
-                );
+            if val == Value::Null && (!self.default || !matches!(typedef.base(), Type::Vector(..))) {
+                self.refuse_unclear_type(&typedef);
             }
             self.pending_param_facts
                 .push(std::mem::take(&mut self.type_fact));
@@ -6284,6 +6275,22 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Ret` — a parameter's and a return's type say what they hold: a `vector` without its
+    /// element type is a list whose elements have no size, and was read past its end (loft#3558).
+    /// The library's own operators take any list, so their callers leave a `vector` alone.
+    fn refuse_unclear_type(&mut self, tp: &Type) {
+        // (The answer of a function type is refused where it is read.)
+        let said = matches!(tp.base(), Type::Function(_, answer, ..) if answer.has_unknown());
+        if !self.first_pass && !said && tp.has_unknown() {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "Expecting a clear type, found {}",
+                tp.source_name(&self.data)
+            );
+        }
+    }
+
     /// `@FR-B-RefType-Return` — parse a `-> ...` return type, accepting `-> &T`, `-> const &T`,
     /// `-> &const T`, `-> const T`, or `-> T` (`@FR-Const-Foreign`, @C139 when `const`).
     /// Returns `(tp, returned_ref, returned_const, returned_not_null)`.
@@ -6299,6 +6306,9 @@ impl Parser {
         };
         if self.has_deprecated_not_null() {
             returned_not_null = true;
+        }
+        if !self.default {
+            self.refuse_unclear_type(&tp);
         }
         if returned_ref {
             if !self.first_pass && matches!(tp.base(), Type::Iterator(..)) {
