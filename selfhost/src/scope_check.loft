@@ -477,8 +477,18 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // …and its result clause (`host_result::rewrite_program`): split local, `place`,
   // `adopt_and_release`, and re-lay out the frame.
   for hd in 0..len(b.data.definitions) {
-    if hd >= from && (settled[hd] ?? false) && scope_host_result::rewrite_one(b, hd) {
+    if hd < from || !(settled[hd] ?? false) {
+      continue;
+    }
+    bodies = scope_host_result::rewrite_one(b, hd);
+    if bodies > 0 {
       relayout_host_result(b, hd, ivs_out);
+    }
+    if bodies == 2 {
+      // The store body, a definition of its own now.
+      settled += [true];
+      ivs_out += [empty_iv];
+      relayout_host_result(b, len(b.data.definitions) - 1, ivs_out);
     }
   }
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the

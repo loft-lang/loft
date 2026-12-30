@@ -181,63 +181,6 @@ fn fields_own(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<
   owns
 }
 
-// May a value of `tp` move to another store whole (`@FR-H-SwapIn`)?  Not when its tree holds a
-// stored reference, which could name the store it moves from: `Stores::tree_holds_no_stored_refs`
-//, the test the Rust interpreter's exchange makes.  Scalars,
-// structs and variants of them, vectors of them and a plain enum's values say yes; any other part —
-// a keyed collection, a reference, a child record — says no; a type met again on the way says yes.
-pub fn holds_no_stored_refs(ts: vector<ir::DbType>, tp: integer) -> boolean {
-  walking: vector<integer> = [];
-  no_refs(ts, tp, walking)
-}
-
-fn no_refs(ts: vector<ir::DbType>, tp: integer, walking: vector<integer>) -> boolean {
-  for w in walking {
-    if w == tp {
-      return true;
-    }
-  }
-  p = parts(ts, tp);
-  if p == null {
-    return false;
-  }
-  walking += [tp];
-  ok = match p {
-    // A struct enum names its variants' types; a plain enum's entries are values.
-    PtEnum { values } => {
-      all = true;
-      for v in values {
-        vp = parts(ts, v.nr);
-        if vp != null && (vp is PtEnumValue) && !no_refs(ts, v.nr, walking) {
-          all = false;
-        }
-      }
-      all
-    }
-    PtBase => true,
-    PtByte { start: _, nullable: _ } => true,
-    PtShort { start: _, nullable: _ } => true,
-    PtInt { start: _, nullable: _ } => true,
-    PtShortRaw { start: _, nullable: _ } => true,
-    PtIntRaw { start: _, nullable: _ } => true,
-    PtStruct { fields } => fields_no_refs(ts, fields, walking),
-    PtEnumValue { value: _, fields } => fields_no_refs(ts, fields, walking),
-    PtVector { content } => no_refs(ts, content, walking),
-    _ => false,
-  };
-  walking.remove(len(walking) - 1);
-  ok
-}
-
-fn fields_no_refs(ts: vector<ir::DbType>, fields: vector<ir::DbField>, walking: vector<integer>) -> boolean {
-  for f in fields {
-    if !no_refs(ts, f.content, walking) {
-      return false;
-    }
-  }
-  true
-}
-
 // `Stores::content`: a collection type's element, null for any other type.
 pub fn content_of(ts: vector<ir::DbType>, tp: integer) -> integer? {
   t = ts[tp];
@@ -317,7 +260,7 @@ pub fn is_keyed(ts: vector<ir::DbType>, tp: integer) -> boolean {
   }
 }
 
-// `Cx::swap_safe`: may a `tp` collection's element tree move whole — no stored reference
+// `Cx::swap_safe`: may a value of `tp` move to another store whole (`@FR-H-SwapIn`) — no stored reference
 // (`target`) and no `DbRef` anywhere inside it?  A keyed collection, an array or a child record
 // keeps its pointers as record numbers inside the store, so it moves with it and only its element
 // tree is asked (`@FR-H-SwapKeyed`).  A type met again on the walk answers yes.

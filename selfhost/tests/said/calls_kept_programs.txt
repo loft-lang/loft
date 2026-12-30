@@ -368,3 +368,216 @@ fn main() {
 }
 --- loft 0 --interpret <d>/arce.loft
 sum=115
+=== an_edited_stdlib_function_is_never_served_from_a_cache
+--- copy <loft>/default root/default
+--- file root/default/99_b1_probe.loft
+pub fn b1probe() -> integer { 1 }
+--- file prog.loft
+fn main() { println("v={b1probe()}"); }
+--- loft 0 --interpret --path <d>/root/ <d>/prog.loft
+v=1
+--- loft 0 --interpret --path <d>/root/ <d>/prog.loft
+v=1
+--- file root/default/99_b1_probe.loft
+pub fn b1probe() -> integer { 2 }
+--- loft 0 --interpret --path <d>/root/ <d>/prog.loft
+v=2
+--- file root/default/98_b1_extra.loft
+pub fn b1extra() -> integer { 7 }
+--- file prog.loft
+fn main() { println("v={b1extra()} {b1probe()}"); }
+--- loft 0 --interpret --path <d>/root/ <d>/prog.loft
+v=7 2
+--- gone root/default/98_b1_extra.loft
+--- loft 3 --interpret --path <d>/root/ <d>/prog.loft
+error: Unknown function b1extra
+  --> prog.loft:1:25
+  |
+1 | fn main() { println("v={b1extra()} {b1probe()}"); }
+  |                         ^
+
+error: aborting due to 1 previous error
+=== a_lowering_switch_is_part_of_the_program_cache_key
+--- file prog.loft
+fn envkey_sum(n: integer) -> integer {
+  v: vector<integer> = [];
+  for i in 0..n { v += [i * i]; }
+  t = 0;
+  for x in v { t += x; }
+  t
+}
+fn main() { println("{envkey_sum(10)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --native --native-emit <d>/first.c <d>/prog.loft
+--- loft 0 LOFT_NO_PUSH_FILL=1 --native --native-emit <d>/off.c <d>/prog.loft
+--- loft 0 --native --native-emit <d>/after.c <d>/prog.loft
+--- same first.c after.c
+--- has after.c
+loft_vec_reserve_more(cx, pv1,
+--- lacks off.c
+loft_vec_reserve_more(cx, pv1,
+--- loft 0 LOFT_TIMEOUT=31 --native --native-emit <d>/inert.c <d>/prog.loft
+--- same first.c inert.c
+--- loft 0 LOFT_NO_PUSH_FILL=1 --native --native-emit <d>/off2.c <d>/prog.loft
+--- same off.c off2.c
+=== a_read_only_cache_is_a_miss_never_a_crash
+--- file taken
+not a folder
+--- file prog.loft
+fn main() { println("ro={6 * 7}"); }
+--- loft 0 XDG_CACHE_HOME=<d>/taken --interpret <d>/prog.loft
+ro=42
+--- loft 0 XDG_CACHE_HOME=<d>/taken/deep --interpret <d>/prog.loft
+ro=42
+--- loft 0 XDG_CACHE_HOME=<d>/taken --native <d>/prog.loft
+ro=42
+=== a_warm_load_whose_shim_changed_names_the_new_shim
+--- file libs/thrice/loft.toml
+[package]
+name = "thrice"
+version = "0.1.0"
+loft = ">=2026.10.0"
+
+[library]
+entry = "src/thrice.loft"
+
+[c]
+shim = "c/thrice.c"
+--- file libs/thrice/c/thrice.h
+#include <stdint.h>
+#define TH_ADD 0
+int64_t th_mul(int64_t v);
+--- file libs/thrice/c/thrice.c
+#include "thrice.h"
+int64_t th_mul(int64_t v) { return v * 3 + TH_ADD; }
+--- file libs/thrice/src/thrice.loft
+fn th_mul(v: integer) -> integer;
+#c "th_mul" "int64_t(int64_t)"
+pub fn mul(v: integer) -> integer { th_mul(v) }
+--- file main.loft
+use thrice;
+fn main() { println("{thrice::mul(7)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/libs <d>/main.loft
+21
+--- loft 0 --interpret --lib <d>/libs <d>/main.loft
+21
+--- loft 0 --interpret --lib <d>/libs <d>/main.loft
+21
+--- loft 0 --native --native-emit <d>/cold.c --lib <d>/libs <d>/main.loft
+--- loft 0 --native --native-emit <d>/warm.c --lib <d>/libs <d>/main.loft
+--- same cold.c warm.c
+--- gone libs/thrice/native-auto
+--- loft 0 --native --native-emit <d>/gone.c --lib <d>/libs <d>/main.loft
+--- same cold.c gone.c
+--- file libs/thrice/c/thrice.c
+#include "thrice.h"
+int64_t th_mul(int64_t v) { return v * 5 + TH_ADD; }
+--- loft 0 --interpret --lib <d>/libs <d>/main.loft
+35
+--- loft 0 --native --lib <d>/libs <d>/main.loft
+35
+--- file libs/thrice/c/thrice.h
+#include <stdint.h>
+#define TH_ADD 1000
+int64_t th_mul(int64_t v);
+--- loft 0 --interpret --lib <d>/libs <d>/main.loft
+1035
+--- loft 0 --native --lib <d>/libs <d>/main.loft
+1035
+=== a_program_over_a_cached_standard_library_writes_the_same_c
+--- file other.loft
+fn main() { println("x"); }
+--- file chain.loft
+fn main() {
+  v = [1, 2, 3];
+  println("{v.filter(|n| { n > 1 }).map(|n| { n * 10 })}");
+}
+--- loft 0 --interpret <d>/other.loft
+x
+--- loft 0 --native --native-emit <d>/kept.c <d>/chain.loft
+--- loft 0 LOFT_NO_CACHE=1 --native --native-emit <d>/fresh.c <d>/chain.loft
+--- same kept.c fresh.c
+=== a_checked_build_after_a_shipped_one_keeps_its_assertions
+--- file checked.loft
+fn main() {
+  v = [1, 2, 3];
+  assert(len(v) == 3, "the assertion is here");
+}
+--- loft 0 --native --ship --native-emit <d>/ship.c <d>/checked.loft
+--- lacks ship.c
+the assertion is here
+--- loft 0 --emit-c <d>/checked.c <d>/checked.loft
+--- has checked.c
+the assertion is here
+--- loft 0 --native --ship --native-emit <d>/ship.c <d>/checked.loft
+--- loft 0 --native --lean --native-emit <d>/lean.c <d>/checked.loft
+--- has lean.c
+the assertion is here
+=== introspect_parses_fresh_under_a_warm_program_cache
+--- file in.loft
+fn main() {
+  total = 0;
+  for n in 1..4 { total = total + n; }
+  print("{total}\n");
+}
+--- loft 0 --interpret <d>/in.loft
+6
+--- loft 0 introspect <d>/in.loft
+\=== bytecode ===
+fn n_main() {#block(1):void
+  __work_1(1):text = "";
+  [2] total(1):integer = 0i32;
+  [3] {#For block(2):void
+    n#index(2):integer = 0i32;
+    loop {#For loop_3
+      n(3):integer = {#Iter range(4):integer
+        n#index(2):integer = OpAddInt(n#index(2), 1i32);
+        if OpLeInt(4i32, n#index(2)) break(0) else null;
+        n#index(2);
+      }#Iter range(4):integer;
+      {#block(5):void
+        total(1):integer = OpAddInt(total(1), n(3));
+      }#block(5):void;
+    }#For loop_3;
+  }#For block(2):void;
+  [4] n_print({#Formatted string(6):text["__work_1"]
+    __work_1(1):text = "";
+    OpFormatInt(__work_1(1), total(1), 10i32, 0i32, 32i32, false, false, 2i32);
+    OpAppendText(__work_1(1), "
+");
+    __work_1(1);
+  }#Formatted string(6):text["__work_1"]);
+  OpFreeText(__work_1(1));
+}#block(1):void
+
+byte-code for in.loft:n_main()
+%%%
+--- loft 0 introspect <d>/in.loft
+\=== bytecode ===
+fn n_main() {#block(1):void
+  __work_1(1):text = "";
+  [2] total(1):integer = 0i32;
+  [3] {#For block(2):void
+    n#index(2):integer = 0i32;
+    loop {#For loop_3
+      n(3):integer = {#Iter range(4):integer
+        n#index(2):integer = OpAddInt(n#index(2), 1i32);
+        if OpLeInt(4i32, n#index(2)) break(0) else null;
+        n#index(2);
+      }#Iter range(4):integer;
+      {#block(5):void
+        total(1):integer = OpAddInt(total(1), n(3));
+      }#block(5):void;
+    }#For loop_3;
+  }#For block(2):void;
+  [4] n_print({#Formatted string(6):text["__work_1"]
+    __work_1(1):text = "";
+    OpFormatInt(__work_1(1), total(1), 10i32, 0i32, 32i32, false, false, 2i32);
+    OpAppendText(__work_1(1), "
+");
+    __work_1(1);
+  }#Formatted string(6):text["__work_1"]);
+  OpFreeText(__work_1(1));
+}#block(1):void
+
+byte-code for in.loft:n_main()
+%%%

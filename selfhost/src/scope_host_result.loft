@@ -3,9 +3,9 @@
 //
 // @PLN91 — the admission of `@FR-R-HostStore`'s RESULT clause
 // (`@PLN219`), a recursion that answers the results of its own calls builds them all in one
-// store.  The rewrite itself (the split local, `place`, `adopt_and_release`, the frame laid out
-// again) is not transcribed: `check` asks `admits` of every settled function after `host_store` and
-// refuses the function where it answers yes.
+// store.  `rewrite_one` is asked of every settled function after `host_store`; `split_store_body`
+// then parts the function in an entry body that makes the store and a store body (`f@hs`) that is
+// only ever handed that store, so nothing asks at run time what kind of buffer it has.
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
@@ -13,6 +13,7 @@ use scope_fn;
 use scope_args;
 use binds;
 use ir_pass_tree;
+use scope_by_index;
 
 struct Ops {
   database: integer,
@@ -73,33 +74,39 @@ pub fn admits(b: ir::Bundle, d_nr: integer) -> boolean {
   admit_shape(b, d_nr, ops) != null
 }
 
-pub fn rewrite_one(b: ir::Bundle, d_nr: integer) -> boolean {
+// Rewrites `d_nr` where it is admitted: 0 where it is not, 1 where its one body is rewritten, 2
+// where a store body was added to the definitions as well.
+pub fn rewrite_one(b: ir::Bundle, d_nr: integer) -> integer {
   if (env_variable("LOFT_NO_HOST_RESULT") ?? "0") != "0" || env_variable("LOFT_NO_ADOPT_FIRST_BIND") != null {
-    return false;
+    return 0;
   }
   ops = make_ops(b);
   if ops.adopt < 0 || ops.store_buf < 0 || ops.store_buf_only < 0 || ops.release < 0 {
-    return false;
+    return 0;
   }
   d = b.data.definitions[d_nr]!;
   if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
-    return false;
+    return 0;
   }
   sh = admit_shape(b, d_nr, ops);
   if sh == null {
-    return false;
+    return 0;
   }
   // `@FR-R-TailSelf` — a jump keeps the buffer the frame has, and this one body hands a call the
   // store of an earlier result: a function whose tail self-call is a jump keeps its own form.
-  if scope_fn::has(b.tail_self_admitted, d_nr) {
-    return false;
+  if !static_bodies() && scope_fn::has(b.tail_self_admitted, d_nr) {
+    return 0;
+  }
+  // The entry body makes its own store, so a caller's store buffer would be ignored.
+  if static_bodies() && handed_a_store(b, d_nr, ops) {
+    return 0;
   }
   shape = sh!;
   code = d.code[0]!;
   tp = shape.tp;
   f = &b.data.definitions[d_nr].variables;
   if f == null {
-    return false;
+    return 0;
   }
   at_buf = -1;
   for r in shape.results {
@@ -138,7 +145,11 @@ pub fn rewrite_one(b: ir::Bundle, d_nr: integer) -> boolean {
   code = place_node(code, shape, ops, []);
   code = adopt_and_release(code, shape, ops, tp);
   b.data.definitions[d_nr].code = [code];
-  true
+  if !static_bodies() {
+    return 1;
+  }
+  split_store_body(b, d_nr, ops, shape);
+  2
 }
 
 fn var_of(v: ir::Node) -> integer {
@@ -826,6 +837,120 @@ fn distinct_store_guard(cx: Check, c: ir::Node, t: ir::Node) -> boolean {
   };
   guard && match scope_fn::unspan(t) {
     NdCall { def_nr, args } => def_nr == cx.ops.free_distinct && len(args) > 0 && var_of(args[0]!) == cx.buf,
+    _ => false
+  }
+}
+
+// `LOFT_NO_HOST_RESULT_STATIC=1` keeps the one body whose placement and releases read the
+// buffer's kind at run time (`OpStoreBufOnly`, `OpReleaseRecIfDistinct`).
+fn static_bodies() -> boolean {
+  env_variable("LOFT_NO_HOST_RESULT_STATIC") == null
+}
+
+// Does some call hand `d_nr` a store buffer (`OpStoreBuf(x)`, of `host_store`'s field and literal
+// clauses, which run first)?
+fn handed_a_store(b: ir::Bundle, d_nr: integer, ops: Ops) -> boolean {
+  for d in b.data.definitions {
+    if d.def_type == 1 && len(d.code) > 0 && hands_a_store(d.code[0]!, d_nr, ops.store_buf) {
+      return true;
+    }
+  }
+  false
+}
+
+fn hands_a_store(n: ir::Node, d_nr: integer, store_buf: integer) -> boolean {
+  match n {
+    NdCall { def_nr, args } => if def_nr == d_nr {
+      for a in args {
+        if match scope_fn::unspan(a) { NdCall { def_nr: s } => s == store_buf, _ => false } {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if hands_a_store(c, d_nr, store_buf) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-R-HostStore`'s result clause with the buffer's kind decided at compile time.  In the store
+// body `f@hs` every call to itself is handed the buffer itself and every answered literal is
+// claimed in its store, so a result a path drops is released as a record of it
+// (`OpFreeRecordIn`), and the work reference of an answered literal holds the answer or null, so
+// its free goes.  The entry body makes the store (`OpDatabase` on a local of its own: the root is
+// a record no answer is) and hands it over; the answer is never null, so the store goes with it.
+fn split_store_body(b: ir::Bundle, d_nr: integer, ops: Ops, shape: Shape) {
+  hs = scope_by_index::add_ir_twin(b, d_nr, "{b.data.definitions[d_nr]!.name}@hs");
+  b.data.definitions[hs].synthetic = "a store body (@PLN239 P4 S4, @FR-R-HostStore)";
+  free_in = scope_fn::def_nr(b, "OpFreeRecordIn");
+  b.data.definitions[hs].code = [store_body(b.data.definitions[hs]!.code[0]!, d_nr, hs, shape, ops, free_in)];
+  // `@FR-R-TailSelf` — the calls to itself are the store body's now, and each is handed the buffer
+  // that body holds, which is what a jump keeps: the parser's promise goes with them.
+  if scope_fn::has(b.tail_self_admitted, d_nr) {
+    b.tail_self_admitted = [for x in b.tail_self_admitted if x != d_nr { x }] + [hs];
+  }
+  old = b.data.definitions[d_nr]!.code[0]!;
+  scope = match scope_fn::unspan(old) { NdBlock { block } => block[0]!.scope, _ => 0 };
+  result = match scope_fn::unspan(old) { NdBlock { block } => block[0]!.result, _ => b.data.definitions[d_nr]!.returned };
+  vars = scope_fn::copy_function(b.data.definitions[d_nr]!.variables);
+  rec_tp = ir_pass_tree::with_deps(scope_fn::tp(vars, shape.results[0]!), []);
+  store = ir_pass_tree::add_unique(vars, "hs_store", rec_tp, scope);
+  answer = ir_pass_tree::add_unique(vars, "hs_answer", rec_tp, scope);
+  args: vector<ir::Node> = [];
+  for a in b.data.definitions[d_nr]!.attributes {
+    args += [if a#index == shape.buf_at { store_of(ops, store) } else { ir::NdVar { n: scope_fn::var(vars, a.name) } }];
+  }
+  b.data.definitions[d_nr].variables = vars;
+  b.data.definitions[d_nr].code = [ir::NdBlock { block: [ir::Block { name: "host_store_entry", operators: [
+    ir::NdSet { var: store, inner: ir::NdNull },
+    ir::NdCall { def_nr: ops.database, args: [ir::NdVar { n: store }, ir::NdInt { n: shape.tp }] },
+    ir::NdSet { var: answer, inner: ir::NdCall { def_nr: hs, args: args } },
+    ir::NdReturn { inner: ir::NdVar { n: answer } }
+  ], result: result, scope: scope, var_size: 0 }] }];
+}
+
+fn store_of(ops: Ops, v: integer) -> ir::Node {
+  ir::NdCall { def_nr: ops.store_buf, args: [ir::NdVar { n: v }] }
+}
+
+// The store body: every placement names the buffer, every call to `f` the store body `hs`, every
+// dropped result is released as a record, and the frees of an answered literal's work reference
+// go.
+fn store_body(n: ir::Node, f: integer, hs: integer, shape: Shape, ops: Ops, free_in: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: store_body(inner, f, hs, shape, ops, free_in) }; },
+    NdCall { def_nr, args } => {
+      // The buffer itself, as a call: a store buffer's `OpStoreBuf` is the same buffer, and a
+      // plain bind from the variable would be lowered as one that reads its record.
+      if def_nr == ops.store_buf || def_nr == ops.store_buf_only {
+        return store_of(ops, shape.buf);
+      }
+      if def_nr == ops.release {
+        return ir::NdCall { def_nr: free_in, args: [args[0]!, args[2]!] };
+      }
+      to = if def_nr == f { hs } else { def_nr };
+      return ir::NdCall { def_nr: to, args: [for a in args { store_body(a, f, hs, shape, ops, free_in) }] };
+    },
+    NdBlock { block } => {
+      kept = [for o in block[0]!.operators if !frees_literal(o, shape, ops) { store_body(o, f, hs, shape, ops, free_in) }];
+      return ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, kept)] };
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { store_body(c, f, hs, shape, ops, free_in) }])
+}
+
+fn frees_literal(n: ir::Node, shape: Shape, ops: Ops) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => def_nr == ops.free_distinct && len(args) > 0 && scope_fn::has(shape.minted, var_of(args[0]!)),
     _ => false
   }
 }

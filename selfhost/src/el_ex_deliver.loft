@@ -3098,9 +3098,10 @@ pub fn rewrite_defining_call_buf(n: ir::Node, buf_v: integer) -> ir::Node? {
 
 // A vector field read off a user call's answer (`def(e, h).bounds`): `return_projects_into_local`'s
 // call leg — the answer may view the call's argument, so the field is copied before it escapes.
+// So is one of a record copied out of the answer (`wrapg().inner.es`, an `inline ref copy`).
 fn call_field_tail(e: el::El, tail: ir::Node) -> boolean {
   match tail {
-    NdCall { def_nr: tfd, args: tfa } => el::def(e, tfd).name == "OpGetField" && len(tfa) == 3 && match el_ir::unspan(tfa[0]!) { NdCall { def_nr: tcd } => starts_with(el::def(e, tcd).name, "n_"), _ => el_ex_base::held_discharge(tfa[0]!) },
+    NdCall { def_nr: tfd, args: tfa } => el::def(e, tfd).name == "OpGetField" && len(tfa) == 3 && match el_ir::unspan(tfa[0]!) { NdCall { def_nr: tcd } => starts_with(el::def(e, tcd).name, "n_"), NdBlock { block: tcb } => tcb[0].name == "inline ref copy", _ => el_ex_base::held_discharge(tfa[0]!) },
     _ => false
   }
 }

@@ -250,7 +250,7 @@ pub F_KEYED_ELEMENT = 4;
 pub F_VECTOR_ELEMENT = 5;
 pub F_PARENT_SIZE = 6;
 pub F_OWNS_HEAP = 7;
-pub F_NO_STORED_REFS = 8;
+pub F_MOVES_WHOLE = 8;
 pub F_NULLABLE_ELEMENT = 9;
 pub F_COUNT = 10;
 
@@ -1645,8 +1645,8 @@ fn derive_fact(self: State, k: integer, tp: integer) -> integer? {
     types::enum_parent_size(ts, tp)
   } else if k == F_OWNS_HEAP {
     if types::owns_heap(ts, tp) { 1 } else { 0 }
-  } else if k == F_NO_STORED_REFS {
-    if types::holds_no_stored_refs(ts, tp) { 1 } else { 0 }
+  } else if k == F_MOVES_WHOLE {
+    if types::swap_safe(ts, tp) { 1 } else { 0 }
   } else if k == F_NULLABLE_ELEMENT {
     if types::nullable_element(ts, tp) { 1 } else { 0 }
   } else {
@@ -2019,10 +2019,10 @@ pub fn format_float(self: State) {
   crt::append_float(self.stk, -1, self.stack_pos - (pos - 24), val, width, precision, token, plus, dir, false);
 }
 
-// A copy's type operand as flags: the source freed (0x8000), the type holding no stored
-// references, the destination fresh (0x4000).
+// A copy's type operand as flags: the source freed (0x8000), the record one that moves whole
+// (`@FR-H-SwapIn`), the destination fresh (0x4000).
 fn copy_flags(self: State, raw: integer) -> integer {
-  (if raw & 32768 != 0 { 1 } else { 0 }) + (if self.has(F_NO_STORED_REFS, raw & 16383) { 2 } else { 0 }) + (if raw & 16384 != 0 { 4 } else { 0 })
+  (if raw & 32768 != 0 { 1 } else { 0 }) + (if self.has(F_MOVES_WHOLE, raw & 16383) { 2 } else { 0 }) + (if raw & 16384 != 0 { 4 } else { 0 })
 }
 
 // `State::const_ref_at`: constant `d`'s root, in the store adopted for it.

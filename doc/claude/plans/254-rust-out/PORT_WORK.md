@@ -504,6 +504,10 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 | 35 | What an interpreted fault wrote to the log: twice for one fault, at the wrong line, without the value, and a dropped write told twice.  The compiler's own unguarded reads stood in the program's log, and in a `.loft/log.txt` beside the tool where nothing was configured | **written**, `calls_fault_log`; to run on the next port.  Reads of a vector of an enum with fields remain, by loft-lang/loft#3519 |
 | 36 | A bare `loft` printed the help in place of the prompt, and the prompt refused a statement with a comment behind it | **written**, `calls_repl`; to run on the next port |
 | 37 | The sandbox did not judge what a release runs, and did not end on a type that holds itself | **written** (`sandbox.loft`), `calls_sandbox`; to run on the next port |
+| 38 | A recursion that answers its own results asked at run time what kind of buffer it was handed, and a field stored back in a host that is there asked whose store the answer is (`@FR-R-HostStore`): the static forms, `LOFT_NO_HOST_RESULT_STATIC` and `LOFT_NO_HOST_STORE_STATIC`, were missing | **written** (`scope_host_result.loft`, `scope_host_store.loft`), `release_forms_test.loft`; to run on the next port |
+| 39 | `--report-copies` was taken and said nothing | **written** (`post_scope_avoidable_copy.loft`), `calls_copies`; to run on the next port |
+| 40 | A file without `main` was refused under `--native`, an empty test file too, and every interpreted program with `engine_host` (its natives that answer a text were not known) | **written** (`lil_cli.loft`, `lil_components.loft`), `calls_own_modules`, `kernel_serves_test.loft`; to run on the next port |
+| 41 | A syntax error in a library was not told, or as a wrong `use` | **written** (`syntax.loft`, `el_def_package.loft`), `calls_own_modules`; to run on the next port |
 
 **Done when** each row has a test that needs no Rust, or a ruling that the feature goes, taken in the
 Rust first.

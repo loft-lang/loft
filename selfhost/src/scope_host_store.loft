@@ -16,6 +16,8 @@ use ir;
 use scope_fn;
 use scope_args;
 use ir_pass_tree;
+use ir_buffer_guards;
+use binds;
 
 struct Ids {
   free_ref: integer,
@@ -24,7 +26,8 @@ struct Ids {
   adopt: integer,
   store_buf: integer,
   get_field: integer,
-  from_child: integer
+  from_child: integer,
+  is_null: integer
 }
 
 // The function being rewritten, its body as it was before the rewrite, the functions settled
@@ -50,7 +53,8 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -
     adopt: scope_fn::def_nr(b, "OpAdoptChildRec"),
     store_buf: scope_fn::def_nr(b, "OpStoreBuf"),
     get_field: scope_fn::def_nr(b, "OpGetField"),
-    from_child: scope_fn::def_nr(b, "OpRefFromChildRec")
+    from_child: scope_fn::def_nr(b, "OpRefFromChildRec"),
+    is_null: scope_fn::def_nr(b, "OpRefIsNull")
   };
   if ids.adopt < 0 || ids.store_buf < 0 {
     return refused;
@@ -147,6 +151,11 @@ fn rewrite(b: ir::Bundle, n: ir::Node, ids: Ids, me: Me) -> ir::Node {
         if plan != null {
           ops[0] = replace_bound_arg(ops[0]!, plan!.buf_at, ir::NdCall { def_nr: ids.store_buf, args: [ir::NdVar { n: plan!.host }] });
           ops[1] = with_op(ops[1]!, ids.adopt, false);
+          // The release of an answer in a store of its own goes where no answer can be one.  The
+          // `if` is known by its branch: `write_back_call` guards that release and nothing else.
+          if len(ops) == 3 && guarded_free(ops[2]!, ids.free_distinct) && answer_in_host(b, ids, me, plan!) {
+            ops = [ops[0]!, ops[1]!];
+          }
           changed = true;
         }
       }
@@ -435,7 +444,7 @@ fn mentions(n: ir::Node, x: integer) -> boolean {
   false
 }
 
-struct Plan { host: integer, buf_at: integer }
+struct Plan { host: integer, buf_at: integer, callee: integer, arg_at: integer }
 
 // The host variable and the buffer's argument position of an
 // admitted write-back.  A callee whose literal exits build into its buffer (`@FR-R-Place`'s callee
@@ -494,7 +503,7 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, ids: Ids, me: Me) -> Plan? {
   if code == null {
     return null;
   }
-  if answers_only(b, code!, arg_at, buf_at) { Plan { host: host, buf_at: buf_at } } else { null }
+  if answers_only(b, code!, arg_at, buf_at) { Plan { host: host, buf_at: buf_at, callee: f, arg_at: arg_at } } else { null }
 }
 
 // The value a node answers: a block's last operator, read through.
@@ -557,4 +566,82 @@ fn answers_walk(b: ir::Bundle, n: ir::Node, arg: integer, buf: integer, st: Answ
   for c in scope_fn::children(u) {
     answers_walk(b, c, arg, buf, st);
   }
+}
+
+// Is `n` an `if` whose branch is the one call `OpFreeRefIfDistinct(…)`?
+fn guarded_free(n: ir::Node, free_distinct: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf { cond: _, t, f: _ } => match scope_fn::unspan(t) { NdCall { def_nr } => def_nr == free_distinct, _ => false },
+    _ => false
+  }
+}
+
+// Is every answer of an admitted write-back in the host's own store, so that the parser's
+// `if OpDistinctStore(r, host) OpFreeRefIfDistinct(r, …)` after the adopt can never free?  The
+// callee answers its argument, its buffer or null (`answers_only`).  The argument is the field's
+// child, a record in the host's store, unless the callee rebinds it; the buffer names the host's
+// store unless the host is null at the call.  So: the host is not null at the call, by its type
+// or by a leading `if host == null { return … }` after which nothing rebinds it, and the callee
+// never writes the slot of the parameter the child arrives in.  `LOFT_NO_HOST_STORE_STATIC=1`
+// keeps the test.
+fn answer_in_host(b: ir::Bundle, ids: Ids, me: Me, plan: Plan) -> boolean {
+  if (env_variable("LOFT_NO_HOST_STORE_STATIC") ?? "0") != "0" {
+    return false;
+  }
+  tp = scope_fn::tp(b.data.definitions[me.d_nr]!.variables, plan.host);
+  if !(match scope_fn::base(tp) { TyReference => true, _ => false }) {
+    return false;
+  }
+  if is_optional(tp) && !guarded_after(b, me.code, ids, plan.host) {
+    return false;
+  }
+  code = code_of(b, me, plan.callee);
+  code != null && !ir_buffer_guards::writes_slot(b, code!, plan.arg_at, false)
+}
+
+fn is_optional(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional => true,
+    TyRewritten { inner } => is_optional(inner),
+    _ => false
+  }
+}
+
+// Does `code` open — past null inits, binds of `host` and line markers — with `if
+// OpRefIsNull(host) {…}` whose branch never falls through (a `never` block: it returns), with no
+// statement after it writing `host`'s slot?  Then every later statement runs with `host` not null.
+fn guarded_after(b: ir::Bundle, code: ir::Node, ids: Ids, host: integer) -> boolean {
+  ops = match scope_fn::unspan(code) { NdBlock { block } => block[0]!.operators, _ => return false };
+  for stmt in ops {
+    match scope_fn::unspan(stmt) {
+      NdLine => {},
+      NdNull => {},
+      NdSet { var, inner } => if var != host && !scope_fn::is_null(inner) { return false; },
+      NdIf { cond, t, f: _ } => {
+        asks = match scope_fn::unspan(cond) {
+          NdCall { def_nr, args } => def_nr == ids.is_null && len(args) > 0 && names_var(args[0]!, host),
+          _ => false
+        };
+        leaves = match scope_fn::unspan(t) {
+          NdBlock { block } => (match scope_fn::base(block[0]!.result[0] ?? ir::TyVoid) { TyNever => true, _ => false }),
+          _ => false
+        };
+        if !asks || !leaves {
+          return false;
+        }
+        for later in ops {
+          if later#index > stmt#index && ir_buffer_guards::writes_slot(b, later, host, false) {
+            return false;
+          }
+        }
+        return true;
+      },
+      _ => return false
+    }
+  }
+  false
+}
+
+fn names_var(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) { NdVar { n: x } => x == v, _ => false }
 }

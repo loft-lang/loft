@@ -69,6 +69,7 @@ use lil_fault;
 use lex_syntax_diag;
 use el_diag;
 use post_scope_lints;
+use post_scope_avoidable_copy;
 use sandbox;
 use sandbox_policy;
 use lil_test_ann;
@@ -687,6 +688,7 @@ pub fn compile_bundle_with_placed(
     if !diagnostics::has_errors(e.diags) {
       b = b_for_lint;
       if !diagnostics::has_errors(e.diags) {
+        post_scope_avoidable_copy::report_copies(e, b, upto);
         port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
         with_headers = per_file::write_dir() != "" || (env_variable("LOFT_CHECK_HEADERS") ?? "") != "";
         bodies: hash<header_write::ParseBody[d]> = [];

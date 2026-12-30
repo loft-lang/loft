@@ -764,9 +764,11 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           // (A constant — loft#2585's option 1, loft30-gate c56adea85 — is copied as a
           // parameter's field is: the caller gets its own store.)
           fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => starts_with(el::def(e, rcd0).name, "n_") || starts_with(el::def(e, rcd0).name, "t_"), _ => el_ex_base::held_discharge(rfa[0]!) };
-          if (rfn == "OpGetField" && ((froot >= 0 && !hidden_param(e, vars, froot)) || fcall_root)) || rfn == "OpConstRef" {
+          // (`return wrapg().inner.es`: a list of the record copied out of the call's answer, an `inline ref copy`.)
+          fcopied = rfn == "OpGetField" && len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdBlock { block: ircb } => ircb[0].name == "inline ref copy", NdCall { def_nr: ird } => e.first_pass && el::def(e, ird).name == "OpGetField" && arm_projects_call(e, rfa[0]!), _ => false };
+          if (rfn == "OpGetField" && ((froot >= 0 && !hidden_param(e, vars, froot)) || fcall_root || fcopied)) || rfn == "OpConstRef" {
             if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
-              if e.first_pass && fcall_root && !e.owed_buffer.contains(e.context) {
+              if e.first_pass && (fcall_root || fcopied) && !e.owed_buffer.contains(e.context) {
                 e.owed_buffer += [e.context];
               }
               return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
@@ -785,27 +787,6 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
               }
               fb = ir::NdVar { n: fbuf };
               return ex(ir::NdInsert { items: copy_view_into(e, fb, v.code, frow) + [ir::NdReturn { inner: fb }] }, ir::TyNever);
-            }
-          }
-          // `return wrapg().inner.es`: `OpGetField` over an `"inline ref copy"` block (`164` `d7`).
-          irc_p1 = e.first_pass && len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: ird } => el::def(e, ird).name == "OpGetField" && arm_projects_call(e, rfa[0]!), _ => false };
-          if rfn == "OpGetField" && len(rfa) > 0 && (irc_p1 || match el_ir::unspan(rfa[0]!) { NdBlock { block: ircb } => ircb[0].name == "inline ref copy", _ => false }) {
-            if e.first_pass {
-              if !e.owed_buffer.contains(e.context) {
-                e.owed_buffer += [e.context];
-              }
-              return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
-            }
-            irc_w = el_types::deps(v.tp)[0] ?? -1;
-            irc_buf = vector_buffer(e, vars);
-            irc_ba = attr_nr(el::def(e, e.context), "__retbuf");
-            if irc_w >= 0 && irc_buf >= 0 && irc_ba >= 0 {
-              el_trace::retpromo(e, vars, irc_w, "Bind");
-              irc_ret = el::def(e, e.context).returned[0] ?? result;
-              irc_del = el_types::with_deps(el_types::without_deps(el_types::base(irc_ret)), [irc_ba]);
-              e.b.data.definitions[e.context].returned = [if irc_ret is TyOptional { ir::TyOptional { inner: irc_del } } else { irc_del }];
-              el_vars::unregister_work_ref(vars, irc_w);
-              return ex(ir::NdReturn { inner: el_ex_base::rename_var(v.code, irc_w, irc_buf) }, ir::TyNever);
             }
           }
         },

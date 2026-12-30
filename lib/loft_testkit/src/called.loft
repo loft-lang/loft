@@ -8,7 +8,7 @@
 // `said/<name>.txt` holds the cases.  A case is `=== <name>` and then its steps:
 //   `--- file <path>`   the lines below it are that file; `--- file- <path>` for one whose last line does not end.
 //   `--- dir <path>`    a folder with nothing in it.
-//   `--- gone <path>`   that file is not there any more.
+//   `--- gone <path>`   that file, or that folder with all in it, is not there any more.
 //   `--- move <path> <path>`, `--- copy <path> <path>`  a file or a folder, with all in it; `<loft>/…` may be copied.
 //   `--- holds <path>`  the calls before it left that file with the lines below it.
 //   `--- has <path> [<function>]`, `--- lacks <path> [<function>]`  each line below it stands somewhere in that file,
@@ -26,7 +26,7 @@
 //   `--- node <code> [NAME=value…] <script> <word…>`  node on that script of the repository, or on one of the case (`<d>/…`); what
 //                       it writes is held as a call's is.
 // A line of a file or of what is said that begins as a step, a case or with `\` stands behind a `\`.
-// In a word of a call `%20` is a space, `%00` is no word at all but an empty one, , `<d>` is the folder and `<loft>`
+// In a word of a call `%20` is a space, `%00` is no word at all but an empty one, `<d>` is the folder and `<loft>`
 // the root of the repository; in the text both are left out of every path.
 // In what is said `%%` stands for what differs each time (a duration, a number of a process), a line `%%%` for all
 // that follows, a place written
@@ -328,7 +328,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
             _ = write_bytes("{d}/{named[1]!}", bytes);
             continue;
           }
-          if s.what == "gone" { _ = delete(p); continue; }
+          if s.what == "gone" { if delete(p) == FileResult.IsDirectory { said::clear_dir(p); } continue; }
           if s.what == "move" || s.what == "copy" {
             // (`cp -R` into a folder that is not there yet makes it that folder.)
             m: process::Command = "sh";

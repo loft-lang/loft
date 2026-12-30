@@ -35,7 +35,7 @@ fn test_a_library_compiled_or_not() { called::holds("calls_native_parity", 10); 
 fn test_a_compiled_library() { called::holds("calls_native_libraries", 18); }
 
 // A program that is kept compiled answers as it did cold, until something it was made from changes.
-fn test_a_kept_program() { called::holds("calls_kept_programs", 15); }
+fn test_a_kept_program() { called::holds("calls_kept_programs", 22); }
 
 // What `--native` hands a test, and what the C compiler refuses; a walk over a range of a sorted list.
 fn test_what_a_native_run_adds() { called::holds("calls_natively", 3); }
@@ -115,8 +115,12 @@ fn test_what_each_code_says_and_offers_too() { called::part_holds("calls_codes",
 // What a package asks of the loft that reads it, where its dependencies are, and what its files see of each other.
 fn test_what_a_package_asks_for() { called::holds("calls_packages", 16); }
 
+// What a tuple, a rebound answer and a projection of an answer release, over memory that is overwritten when it is freed
+// (loft#1506, loft#1511, loft#1512, loft#1513).
+fn test_a_release_reads_no_freed_memory() { called::holds("calls_poison", 4); }
+
 // Which of two copies of one value could have been a move.
-fn test_which_copy_is_named() { called::holds("calls_copies", 3); }
+fn test_which_copy_is_named() { called::holds("calls_copies", 13); }
 
 // A library that asks for a process of its own (`placement`) answers as one beside the program does.
 fn test_a_library_in_another_process_answers_the_same() { called::holds("calls_placement", 19); }
