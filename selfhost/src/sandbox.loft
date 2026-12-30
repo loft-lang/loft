@@ -233,6 +233,8 @@ pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
   info
 }
 
+// What its author named a definition: the word a refusal says, and what the selector `fn:<name>` of a designation
+// names (loft#3593).
 fn display_def_name(nm: text) -> text {
   if nm.starts_with("n_") {
     return nm[2..nm.size()];

@@ -18,10 +18,15 @@ pub const SOURCE_ROOT = "LOFT_SOURCE_ROOT";
 
 const OVERFLOW_HELP = "help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it\n";
 
+// `RuntimeError::ExposedWrite`, as it begins.
+const EXPOSED = "write to a value exposed to the host";
+
 // Where a fault is told: the line the program was at.  For one call too many, the line where the function
 // that made it starts, of `defs`; for an assertion, the line it names, which is its caller's in a library.
 fn told_at(s: state::State, defs: const vector<ir::Definition>) -> state_ops::Place {
   at = s.place();
+  // (The store refuses such a write, and the run notices at a later step: the line it is at by then is not the write's.)
+  if s.fault.starts_with(EXPOSED) { return state_ops::Place { path: "", line: 0 }; }
   if s.overflowed >= 0 && s.overflowed < len(defs) {
     at.path = defs[s.overflowed]!.position.file;
     at.line = defs[s.overflowed]!.position.line;
