@@ -68,10 +68,16 @@ pub fn nullable_set_null(e: el::El, vars: el_vars::Vars, syn: integer, to: ir::N
 // an `S` that may be the null sentinel — where present, the slot's old payload is released, the
 // discriminant set present and the payload copied in; where absent, the slot is set absent.
 pub fn nullable_slot_write_from(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, src: integer, fresh: boolean = false) -> ir::Node {
+  nullable_slot_write_of(e, vars, syn, slot_ref, ir::NdVar { n: src }, fresh)
+}
+
+// port: fn nullable_slot_write_of
+// The same from a source that is READ more than once: a variable or a tuple's member.
+fn nullable_slot_write_of(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, source: ir::Node, fresh: boolean) -> ir::Node {
   steps: vector<ir::Node> = [];
   held = held_slot(e, vars, syn, slot_ref, steps);
   if held != null {
-    write = nullable_slot_write_from(e, vars, syn, held!, src, fresh);
+    write = nullable_slot_write_of(e, vars, syn, held!, source, fresh);
     return ir::NdInsert { items: steps + [write] };
   }
   sd = el_ex_into::nullable_payload(e, syn);
@@ -88,12 +94,12 @@ pub fn nullable_slot_write_from(e: el::El, vars: el_vars::Vars, syn: integer, sl
   pay_kt = ir::NdInt { n: el::def(e, sd).known_type };
   pay_field = el::cl(e, "OpGetField", [slot_ref, ir::NdInt { n: el_schema::field_position(e, some_kt, "payload") }, pay_kt]);
   copy_op = if homed {
-    el::cl(e, "OpSetChildRec", [pay_field, ir::NdVar { n: src }, pay_kt])
+    el::cl(e, "OpSetChildRec", [pay_field, source, pay_kt])
   } else {
-    el::cl(e, "OpCopyRecord", [ir::NdVar { n: src }, pay_field, s_kt])
+    el::cl(e, "OpCopyRecord", [source, pay_field, s_kt])
   };
   present += [el::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 2, tp: el_schema::NO_TYPE }]), copy_op];
-  test = el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [ir::NdVar { n: src }])]);
+  test = el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [source])]);
   absent = if fresh { el::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el_schema::NO_TYPE }]) } else { nullable_set_null(e, vars, syn, slot_ref) };
   el_ir::v_if(test, ir::NdInsert { items: present }, absent)
 }
@@ -169,6 +175,14 @@ fn stash_views(e: el::El, vars: el_vars::Vars, src: integer, sd: integer, value:
 // `nullable_slot_write_from`.
 pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, value: ir::Node, fresh: boolean = false) -> vector<ir::Node> {
   sd = el_ex_into::nullable_payload(e, syn);
+  // `@FR-H-Move` — a member of the temporary a tuple is converted through is a read with nothing to
+  // run twice, and it names the record the write takes over: named by a stash, the converted tuple's
+  // record kept its own release beside the slot's (loft#3524).  A tuple of the program keeps the
+  // stash, which takes the member whichever arm of the write runs.
+  held = match el_ir::unspan(value) { NdTupleGet { var } => vars.vars[var]!.name, _ => "" };
+  if !e.first_pass && (held.starts_with("__tret_") || held.starts_with("__tconv_")) && !el_schema::on_size_cycle(e, sd) {
+    return [nullable_slot_write_of(e, vars, syn, slot_ref, value, fresh)];
+  }
   src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
   write = nullable_slot_write_from(e, vars, syn, slot_ref, src, fresh);
   stash_views(e, vars, src, sd, value);
@@ -482,6 +496,15 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
     _ => {}
   }
   code
+}
+
+// A tagged `S?` slot of type `wt` that may be read twice, as the value a tuple's member is: its
+// payload, or the absent record (`@FR-L-Null-Tag`).
+pub fn nullable_member_read(e: el::El, slot: ir::Node, wt: ir::TypeT) -> ir::Node {
+  syn = el_types::struct_enum_def(wt);
+  sd = el_ex_into::nullable_payload(e, syn);
+  some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
+  nullable_pick(e, slot, el_schema::field_position(e, some_kt, "payload"), el::def(e, sd).known_type, homed: el_schema::payload_has_home(e, sd))
 }
 
 // `nullable_pick`: the payload of slot `slot` where its discriminant says present, else the

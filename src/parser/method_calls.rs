@@ -49,9 +49,22 @@ impl Parser {
         }
     }
 
-    /// Is `elem` the element of this template's own `vector<T?>`, or a vector of such vectors?
+    /// Is `elem` the element of this template's own `vector<T?>`, or a vector of such vectors?  Or
+    /// a tuple with such a member (`vector<(T?, integer)>`), all its type variables the template's.
     fn names_own_nullable_element(&self, elem: &Type) -> bool {
         match elem.base() {
+            Type::Tuple(members) => {
+                let own = |m: &Type| match m.base() {
+                    Type::Reference(tv, _) => self.is_header_type_var(*tv),
+                    _ => false,
+                };
+                members
+                    .iter()
+                    .all(|m| own(m) || !self.data.mentions_type_var(m))
+                    && members
+                        .iter()
+                        .any(|m| own(m) && matches!(m, Type::Optional(_)))
+            }
             Type::Vector(inner, _) => self.names_own_nullable_element(inner),
             Type::Reference(holder, _) => self
                 .data

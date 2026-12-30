@@ -18,6 +18,7 @@ use own;
 use scope_args;
 use ir_pass_tree;
 use scope_buffers;
+use scope_capture_keep;
 use scope_fn;
 use scope_pure;
 use scope_pure_reuse;
@@ -308,6 +309,23 @@ pub fn lies_in_a_list(b: ir::Bundle, place: ir::Node) -> boolean {
   }
 }
 
+// Is `place` a path through a list whose address is taken after the operands beside it have run?
+pub fn moves_with_a_list(b: ir::Bundle, place: ir::Node, f: ir::Function) -> boolean {
+  lies_in_a_list(b, place) && !starts_at_a_capture(b, place, f)
+}
+
+// port: starts_at_a_capture — does the path `place` start at a pattern's capture that names a heap
+// place?
+fn starts_at_a_capture(b: ir::Bundle, place: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(place) {
+    NdVar { n: v } => scope_capture_keep::views_a_place(f, v),
+    NdCall { def_nr: d, args } => names_a_place(b, d) && len(args) > 0 && starts_at_a_capture(b, args[0]!, f),
+    NdBlock { block } => holds_an_element(b, block[0]!)
+      && match scope_fn::unspan(block[0]!.operators[0]!) { NdSet { inner: held } => starts_at_a_capture(b, held, f), _ => false },
+    _ => false
+  }
+}
+
 // port: place_call_repeats — is `d` a `-> &T` function whose call may stand where its place is used?
 // It answers the same place then as where it was written, and running it has no other effect.  One
 // with an effect of its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
@@ -353,7 +371,7 @@ fn acts(b: ir::Bundle, n: ir::Node, f: ir::Function, ps: vector<integer>, depth:
     NdYield => { return true; },
     NdCall { def_nr: d, args } => {
       nm = def_name(b, d);
-      if !(nm == "n_panic" || scope_pure::reads_only(nm) || scope_pure_reuse::pure_native(b, d)) {
+      if !(nm == "n_panic" || scope_pure::reads_only(nm) || names_a_place(b, d) || scope_pure_reuse::pure_native(b, d)) {
         if !nm.starts_with("Op") {
           if !only_reads(b, d, depth + 1) {
             return true;

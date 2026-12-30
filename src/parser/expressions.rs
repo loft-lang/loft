@@ -30,7 +30,7 @@ fn lhs_root_var(v: &Value) -> Option<u16> {
 /// `(host_ref, first_element_position)` where `first_element_position`
 /// equals `host_field_pos + element_offset[0]`.  For nested-tuple
 /// reads, recurses into the inner `Value::Tuple`.
-fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
+pub(crate) fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
     // Plan-07 phase 1: unspan() so wraps on `.` (step 1.12) don't
     // hide the field-read shape of the tuple-LHS.
     match v.unspan() {
@@ -44,6 +44,11 @@ fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
         // A link-word member's read, `OpRefFromChildRec(OpGetField(host, pos, kt))` (`@C182`).
         Value::Call(_, args) if args.len() == 1 => leaf_tuple_lhs(&args[0]),
         Value::Tuple(inner) if !inner.is_empty() => leaf_tuple_lhs(&inner[0]),
+        // An `S?` member's read (`@FR-L-Null-Tag`): its tag asked, then the payload in its slot.
+        Value::If(_, present, _) => match present.unspan() {
+            Value::Call(_, args) => args.first().and_then(leaf_tuple_lhs),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -5399,10 +5404,12 @@ use a separate collection or add after the loop"
         if self.amp_pending {
             return None;
         }
-        let Type::RefVar(inner) = self.vars.tp(p).base() else {
-            return None;
+        // A local linked to a stored tuple (`e = &v[0]`) is typed by the tuple's record itself.
+        let declared = match self.vars.tp(p).base() {
+            Type::RefVar(inner) => inner.base().clone(),
+            linked if self.vars.is_amp_link(p) => linked.clone(),
+            _ => return None,
         };
-        let declared = inner.base().clone();
         let (record, members) = match &declared {
             Type::Tuple(elems) => (None, elems.clone()),
             Type::Reference(d, _) if self.data.def(*d).name().starts_with("__tuple<") => {
@@ -8663,7 +8670,12 @@ use a separate collection or add after the loop"
         {
             self.vars.set_type(var_nr, s_type.without_deps());
         }
-        if op == "=" && !keeps_record && self.unboxes_stored_tuple(&s_type, f_type) {
+        if op == "="
+            && !keeps_record
+            && (self.unboxes_stored_tuple(&s_type, f_type)
+                || matches!(f_type.base(), Type::Tuple(_))
+                    && self.stored_tuple_widens(&s_type, f_type))
+        {
             let names_a_place = self.tuple_choice_answers_place(code);
             if self.convert(code, &s_type, f_type) {
                 s_type = f_type.clone();
@@ -12731,7 +12743,7 @@ use a separate collection or add after the loop"
                 if !rhs_type.is_unknown() && !self.convert(&mut rhs, &rhs_type, &want) {
                     self.validate_convert("assignment", &rhs_type, &want, &rhs_pos);
                 }
-                let ops = self.emit_tuple_set_ops(&host_ref, host_field_pos, &elems_vec, rhs);
+                let ops = self.tuple_place_write(&host_ref, host_field_pos, &elems_vec, rhs);
                 *code = crate::data::v_block(ops, Type::Void, "tuple_field_set_via_assign");
                 // P17-R1 stage 1 — the first write of a tuple a closure writes makes its cell.
                 *code = self.maybe_prepend_cell_alloc(code.clone(), &host_ref);
@@ -14523,6 +14535,13 @@ use a separate collection or add after the loop"
             }
             _ => {}
         }
+        self.refuse_narrow_members(slots, values);
+    }
+
+    /// The members of a tuple of `values` that may not fit the slots they are stored in, each
+    /// refused (`@FR-I-Narrow`); a slot written `τ?` takes any value.
+    pub(crate) fn refuse_narrow_members(&mut self, slots: &[Type], values: &[Type]) -> Vec<usize> {
+        let mut unfit = Vec::new();
         for (i, (slot, value)) in slots.iter().zip(values).enumerate() {
             if !matches!(slot, Type::Optional(_))
                 && Self::is_narrowing_int_store(value.base(), slot)
@@ -14536,8 +14555,10 @@ use a separate collection or add after the loop"
                      the tuple with a value that fits, or make the member `{dst}?` so a value \
                      that does not fit reads null"
                 );
+                unfit.push(i);
             }
         }
+        unfit
     }
 
     /// `@FR-C-Num` — the numeric widenings the conversion table makes implicit: an integer or

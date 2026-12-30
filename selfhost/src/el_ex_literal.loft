@@ -1770,6 +1770,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if ubtd >= 0 {
       match in_t {
         TyTuple { elems: ube } => {
+          // Another tuple's record, each of whose members goes into the declared one (loft#3524): read at
+          // its own members, not at the declared ones, which lie elsewhere in it.
+          other = el_ex_tuple::as_other_tuple(e, vars, x, in_t);
+          if other != null {
+            conv += [other!];
+            continue;
+          }
           ub = el_ex_tuple::boxed_value_read(e, vars, x, ubtd, ube);
           if ub != null {
             conv += [ex(ub!.code, ub!.tp)];

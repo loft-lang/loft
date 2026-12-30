@@ -2593,8 +2593,13 @@ def main():
     try:
         pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")
         pre_stages = os.environ.get("LOFT_LIL_STAGES")
-        if pre_runner or pre_stages:
-            os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
+        ephemeral_vc = bool(pre_runner or pre_stages or pre_cgen) and not os.environ.get("LOFT_NO_VERDICT_CACHE")
+        if ephemeral_vc:
+            # Explicit stage binaries may not match what the persistent verdict cache keys on:
+            # isolate warm-up batch stage artifacts in this run's scratch directory so 24-file
+            # `lil_elab --batch-tests` and `lil_middle --batch-close` batches still amortize
+            # `std.store` loading without reading or writing the checkout's persistent cache.
+            verdict_cache.set_cache_root(os.path.join(tmp, "verdict-cache"))
         given = None
         if pre_stages and not pre_runner:
             given = tuple(os.path.join(pre_stages, n, n) for n in scratch.STAGES)
@@ -2620,13 +2625,17 @@ def main():
         if verdict_cache.keep_stages():
             verdict_cache.set_std_digest(verdict_cache.image_pair_sha(std))
         RUN_TOOLS.update(LOFT_LIL_CGEN=cgen, LOFT_LIL_STD_STORE=std)
-        # A program that runs the loft-written compiler itself is handed the one built beside the
-        # given stages (`--build-tool runner` writes both): without it, it builds all three.
+        # A program that runs the loft-written compiler itself (`lil_loft.py`) needs `LOFT_LIL_RUNNER`:
+        # use `run_front` beside `LOFT_LIL_STAGES` when present, else write a `run_front` shim in
+        # `tmp` wrapping `given` so child `lil_loft.py` invocations reuse the given stages instead
+        # of rebuilding all three compiler stages from scratch.
         beside = os.path.join(os.path.dirname(os.path.abspath(pre_stages)), "run_front") if given else ""
         if not given:
             RUN_TOOLS["LOFT_LIL_RUNNER"] = pre_runner or build_runner(o.loft, None, env)
         elif os.access(beside, os.X_OK):
             RUN_TOOLS["LOFT_LIL_RUNNER"] = beside
+        else:
+            RUN_TOOLS["LOFT_LIL_RUNNER"] = scratch.write_runner_shim(ROOT, given, tmp)
         bound_memory()
         target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
         _fetch_package_deps(target_paths.values(), o.loft, env, o.timeout)
@@ -2634,7 +2643,7 @@ def main():
         if verdict_cache.keep_stages() and verdict_cache.enabled():
             oracle_phase = _take_oracle_sigs(
                 [target_paths[n] for n in names], o.loft, env, suite, tmp, o.timeout, o.jobs)
-        if not pre_cgen:
+        if stages:
             verdict_cache.OBSERVER = None
             prewarm_targets = [
                 target_paths[n]
@@ -2657,7 +2666,7 @@ def main():
                     o.loft, runner, cgen, std, tmp, env,
                     min(o.timeout, 15) if (not o.write and "timeout" in " ".join(known_fails.get(n, ()))) else o.timeout,
                     suite=suite,
-                    cacheable_cgen=not pre_cgen, skip_cgen_on_hold=o.skip_cgen_on_hold,
+                    cacheable_cgen=(not pre_cgen) or ephemeral_vc, skip_cgen_on_hold=o.skip_cgen_on_hold,
                     stages=stages,
                 ): n
                 # The compiler's own tests are the long ones: begun last, one of them alone would
@@ -2684,6 +2693,7 @@ def main():
         for n, _, fresh in (audit[1] if audit else ()):
             results[n] = fresh
     finally:
+        verdict_cache.set_cache_root(None)
         shutil.rmtree(tmp, ignore_errors=True)
     if o.cache_report or o.cache_audit:
         _report_cache(o, audit, suite, oracle_phase)

@@ -69,6 +69,7 @@ use param_walk;
 use el_ex_text_return;
 use el_ex_substitute;
 use el_ex_slot;
+use el_place_write;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -2301,7 +2302,13 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         te_base = if len(ops) == 3 { match el_ir::unspan(ops[2]!) { NdInt { n: tbp } => tbp, _ => 0 } } else { 0 };
         saved_fp_te = e.first_pass;
         e.first_pass = false;
-        tes_out = el_ex_object::tuple_field_set(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set");
+        // An element being appended is a new one: no member of its value reads it.
+        appended = match el_ir::unspan(ops[0]!) { NdVar { n: tev } => tev >= 0 && tev < len(vars.vars) && vars.inline_refs.contains(tev), _ => false };
+        tes_out = if appended {
+          el_ex_object::tuple_field_set(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set")
+        } else {
+          el_place_write::tuple_place_write(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set")
+        };
         e.first_pass = saved_fp_te;
         if tes_out != null {
           return tes_out!;
