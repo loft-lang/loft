@@ -109,3 +109,4 @@ registered	loft#1232	The collection-literal store seam that warns at every width
 registered	loft#1281	A captured heap parameter a lambda rebinds whole is refused at the lambda's exit by the port's closure elaboration (`reject_rebound_heap_parameter_captures`; the plan 246 cell w08 passes both halves).	selfhost/src/el_ex_closure.loft
 registered	loft#2922	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	loft#2008	The port counts the staged reads of a keyed destination, which takes no snapshot, in its variable table (`keyed_stage_len`), set by the keyed append and read where the `=` puts its clear.	selfhost/src/el_vars.loft
+registered	@C127	The port keeps the ranges a statement's comprehensions may leave with its variables.	selfhost/src/el_vars.loft

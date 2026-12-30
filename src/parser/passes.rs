@@ -198,8 +198,9 @@ impl Parser {
         // post-scope lints are handed.  Same place and same entry file as `source_dir`
         // just below, which answers the same shape of question.
         if !default {
-            self.lexer.set_lint_scope_for(filename);
-            self.diagnostics.set_lint_scope_for(filename);
+            let addressed = crate::per_file::addressed_entry(filename);
+            self.lexer.set_lint_scope_for(&addressed);
+            self.diagnostics.set_lint_scope_for(&addressed);
             self.note_entry_dir(filename);
             if self.own_lib.is_none() {
                 self.own_lib = self.own_lib_of(filename);

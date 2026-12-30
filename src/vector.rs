@@ -861,8 +861,10 @@ pub fn get_vector(db: &DbRef, size: u32, from: i64, stores: &[Store]) -> DbRef {
     // absence, `nullref`, and an element read is the point the value is minted
     // (`DbRef::or_null`).  Answering the container's `store_nr` with `rec == 0` instead
     // was a second spelling that only `rec`-testing consumers could read.
+    // It is the REPORTED null: a plain read has written its line, and a guard owns the null of
+    // a silent one, so a write that lands nowhere through it adds none (`@FR-E-Report`).
     if db.is_null() {
-        return DbRef::NULL;
+        return DbRef::NULL_REPORTED;
     }
     #[cfg(debug_assertions)]
     if db.store_nr != u16::MAX {
@@ -874,7 +876,7 @@ pub fn get_vector(db: &DbRef, size: u32, from: i64, stores: &[Store]) -> DbRef {
     }
     let (v_rec, len) = rec_and_len(db, stores);
     match elem_index(from, len) {
-        None => DbRef::NULL,
+        None => DbRef::NULL_REPORTED,
         Some(f) => DbRef {
             store_nr: db.store_nr,
             rec: v_rec,

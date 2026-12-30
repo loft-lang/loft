@@ -1086,6 +1086,7 @@ impl Parser {
             // scalar but one: on a boolean it is the negation, so a `null` arm took `false`
             // too.  A boolean's absence is its own value, asked for by `==` (`@FR-M-Absent`, @C210, P7-D1).
             if self.lexer.has_token("null") {
+                self.match_takes_null = true;
                 let mut null_cond = Value::Null;
                 if *subject_type == Type::Boolean {
                     let null = self.null_value(&Type::Boolean);

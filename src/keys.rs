@@ -423,8 +423,8 @@ impl DbRef {
     };
 
     /// A null whose absence is already ACCOUNTED for: the access that found the place absent
-    /// reported it (an out-of-range index, `@FR-H-Index`), or a store's `else` arm owns it
-    /// (`@FR-H-Write-Else`).  A write that lands nowhere through it says nothing more; a write
+    /// reported it (an out-of-range index, `@FR-H-Index`), a guard owns the null (the silent
+    /// read), or a store's `else` arm does (`@FR-H-Write-Else`).  A write that lands nowhere through it says nothing more; a write
     /// through any other null reports `write_dropped` (`@FR-E-Report`).  The mark is the top
     /// bit of `pos`, a word a null never reads — every null test asks `rec` or `store_nr` —
     /// and `pos + field` keeps the bit, so a field written under a reported element is
@@ -441,6 +441,13 @@ impl DbRef {
     #[must_use]
     pub const fn absence_unreported(&self) -> bool {
         self.rec == 0 && self.pos & REPORTED_BIT == 0
+    }
+
+    /// True for a place that is absent and whose absence is accounted for already: an access
+    /// further along it says nothing more (`@FR-E-Report`).
+    #[must_use]
+    pub const fn absence_reported(&self) -> bool {
+        self.rec == 0 && self.pos & REPORTED_BIT != 0
     }
 
     /// True when this reference is the null sentinel (absent value).  The

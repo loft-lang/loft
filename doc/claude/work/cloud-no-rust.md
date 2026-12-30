@@ -29,6 +29,12 @@ language suite now; merge `tuxedo-merger` before you go on.  What you finish nex
 | 4 | Issue #3593: the refusal of a sandboxed call names `fn:t_4Held_go`, a selector that does nothing for a method or a `drop` hook | the selector in the message works when it is followed, in both halves |
 | waits | Class `host`: it moves with the tool it tests, when there is one `loft` program | |
 
+**Every batch of programs closes its rows in the same commit.**  Your groups `calls_loads`, `calls_depths`,
+`calls_values`, `calls_leaks` and `calls_warned` hold 67 programs of the Rust tests, and the ledger still counts those
+tests as `open`: close their rows first, each with the file and case that asserts all of it.  Where a program holds
+only a part of its test, the row stays open and says which part is missing.  The count of open rows is how the owner
+sees this work.
+
 Offer the ledger often, about every fifty rows, with the count of open rows per class before and after in the commit
 text.  A program that answers wrong in loft in loft on the way: write it down for `tuxedo-porter` in the commit text
 and go on with the next row; a wrong answer of the Rust is an issue, filed and left free.

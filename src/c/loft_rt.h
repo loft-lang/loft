@@ -1672,11 +1672,16 @@ LOFT_HOT_INLINE loft_ref loft_ref_null(loft_cx *cx) {
     return r;
 }
 
-/* `DbRef::NULL_REPORTED`: the null an `else` arm or a reported access owns (`@FR-E-Report`). */
-static loft_ref loft_ref_null_reported(loft_cx *cx) {
+/* `DbRef::NULL_REPORTED`: the null an `else` arm, a guard or a reported access owns
+ * (`@FR-E-Report`). */
+LOFT_HOT_INLINE loft_ref loft_ref_null_reported(loft_cx *cx) {
     loft_ref r = loft_ref_null(cx);
     r.pos = 0x80000000u;
     return r;
+}
+/* `DbRef::absence_reported`: an absent place whose absence is accounted for already. */
+LOFT_HOT_INLINE int loft_ref_reported(loft_ref r) {
+    return r.rec == 0 && (r.pos & 0x80000000u) != 0;
 }
 
 /* `@FR-E-Report` (`Stores::raise_recoverable_runtime`): a recoverable fault at an unguarded
@@ -4251,7 +4256,7 @@ LOFT_HOT_INLINE loft_ref loft_get_dbref(loft_cx *cx, loft_ref r, uint32_t fld) {
 }
 
 LOFT_HOT_INLINE loft_ref loft_get_ref(loft_cx *cx, loft_ref r, uint32_t fld) {
-    if (r.rec == 0 || r.store_nr == 0xFFFF) return loft_ref_null(cx);
+    if (r.rec == 0 || r.store_nr == 0xFFFF) return loft_ref_reported(r) ? loft_ref_null_reported(cx) : loft_ref_null(cx);
     uint32_t rec = loft_u32_own(cx, loft_store_of(cx, r), r.rec, r.pos + fld);
     if (rec == 0) return loft_ref_null(cx);
     loft_ref x = { r.store_nr, rec, 8, 0 };
@@ -4512,8 +4517,10 @@ static void loft_fill(loft_cx *cx, loft_ref r, const uint8_t *image, uint32_t n)
 /* get_vector: the element at `from` (negative counts from the end), or the null reference. */
 /* `@FR-R-ElementPath`: the collection record and the length read once each, one unsigned
  * compare (a negative index past the front fails it too), the element's reference built here. */
+/* The null of an index that names no element is the REPORTED one: a guard owns it here, and
+ * `loft_vec_get_at` has written its line. */
 LOFT_HOT_INLINE loft_ref loft_vec_get(loft_cx *cx, loft_ref v, uint32_t size, int64_t from) {
-    loft_ref e = loft_ref_null(cx);
+    loft_ref e = loft_ref_null_reported(cx);
     if (v.store_nr == 0xFFFF || v.rec == 0 || v.pos == 0) return e;
     loft_store_t *s = loft_store_of(cx, v);
     uint32_t r = loft_collection_rec(cx, s, v.rec, v.pos);
@@ -4597,7 +4604,7 @@ LOFT_HOT_INLINE loft_int loft_vh_index(loft_cx *cx, loft_vh h, uint32_t size, lo
 
 LOFT_HOT_INLINE loft_ref loft_vh_get(loft_cx *cx, loft_vh h, uint32_t size, loft_int from) {
     loft_int f = loft_vh_index(cx, h, size, from);
-    if (f < 0) return loft_ref_null(cx);
+    if (f < 0) return loft_ref_null_reported(cx);
     loft_ref e = {0};
     e.store_nr = h.store_nr;
     e.rec = h.rec;
@@ -10043,7 +10050,8 @@ LOFT_HOT_INLINE loft_ref loft_vec_get_at(loft_cx *cx, loft_ref v, uint32_t size,
                                          uint32_t line) {
     loft_ref e = loft_vec_get(cx, v, size, from);
     if (LOFT_UNLIKELY(e.rec == 0)) {
-        loft_index_miss(cx, from, loft_vec_len(cx, v), file, line);
+        /* A vector in a place whose absence was reported adds no line. */
+        if (!loft_ref_reported(v)) loft_index_miss(cx, from, loft_vec_len(cx, v), file, line);
         return loft_ref_null_reported(cx);
     }
     return e;
@@ -10053,7 +10061,7 @@ LOFT_HOT_INLINE loft_ref loft_vec_get_at(loft_cx *cx, loft_ref v, uint32_t size,
  * unsigned compare are 32-bit arithmetic.  A null index is the most negative one, and wraps to
  * past the end of any vector an `i32` can count; a longer one takes the 64-bit path. */
 LOFT_HOT_INLINE loft_ref loft_vec_get32(loft_cx *cx, loft_ref v, uint32_t size, int32_t from) {
-    loft_ref e = loft_ref_null(cx);
+    loft_ref e = loft_ref_null_reported(cx);
     if (v.store_nr == 0xFFFF || v.rec == 0 || v.pos == 0) return e;
     loft_store_t *s = loft_store_of(cx, v);
     uint32_t r = loft_collection_rec(cx, s, v.rec, v.pos);
@@ -10071,7 +10079,7 @@ LOFT_HOT_INLINE loft_ref loft_vec_get32_at(loft_cx *cx, loft_ref v, uint32_t siz
                                            uint32_t line) {
     loft_ref e = loft_vec_get32(cx, v, size, from);
     if (LOFT_UNLIKELY(e.rec == 0)) {
-        loft_index_miss(cx, loft_w64(cx, from), loft_vec_len(cx, v), file, line);
+        if (!loft_ref_reported(v)) loft_index_miss(cx, loft_w64(cx, from), loft_vec_len(cx, v), file, line);
         return loft_ref_null_reported(cx);
     }
     return e;
@@ -10144,7 +10152,7 @@ LOFT_HOT_INLINE void loft_vh_set_float_at(loft_cx *cx, loft_vh h, uint32_t size,
  * helper answering -1 and a second test kept both branches).  A miss is reported and answers as
  * the wrapping accessors do. */
 LOFT_HOT_INLINE loft_ref loft_vh_get_nn(loft_cx *cx, loft_vh h, uint32_t size, loft_int f) {
-    if (LOFT_VH_OUT(h, f)) return loft_ref_null(cx);
+    if (LOFT_VH_OUT(h, f)) return loft_ref_null_reported(cx);
     loft_ref e = {0};
     e.store_nr = h.store_nr;
     e.rec = h.rec;
@@ -10243,7 +10251,7 @@ LOFT_HOT_INLINE void loft_vh_set_float_at_nn(loft_cx *cx, loft_vh h, uint32_t si
     if (LOFT_VH_OUT(h, f)) f = -1
 LOFT_HOT_INLINE loft_ref loft_vh_get_lt(loft_cx *cx, loft_vh h, uint32_t size, loft_int from) {
     LOFT_VH_LT(h, from, f);
-    if (LOFT_UNLIKELY(f < 0)) return loft_ref_null(cx);
+    if (LOFT_UNLIKELY(f < 0)) return loft_ref_null_reported(cx);
     loft_ref e = {0};
     e.store_nr = h.store_nr;
     e.rec = h.rec;

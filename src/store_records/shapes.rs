@@ -435,6 +435,15 @@ impl Graph {
         Tgt::Node(u16::try_from(self.nodes.len() - 1).unwrap_or(u16::MAX))
     }
 
+    /// Does a local other than `x` name the store `t`?
+    fn shared_name(&self, x: u16, t: Tgt) -> bool {
+        matches!(t, Tgt::Node(_))
+            && self
+                .names
+                .iter()
+                .any(|(&y, &n)| y != x && y != RESULT && n == t)
+    }
+
     /// `@FR-O-Borrow` — slot `off` of `t`, where `t` is a parameter's record and the slot is
     /// unwritten here: the record it names is the caller's, never null, so it is made a node
     /// of that parameter on first read.  Any other unwritten slot stays null (`slot`).
@@ -1001,6 +1010,34 @@ impl Run<'_> {
         }
     }
 
+    /// A read of a parameter's `reference<T>` slot (`OpGetDbRef(p, off)`): the parameter and the
+    /// offset.  The record it names is made a node before a bind reads it (`Graph::param_slot`).
+    fn param_slot_read(&self, tail: &Value) -> Option<(u16, i32)> {
+        let Value::Call(d, a) = tail else {
+            return None;
+        };
+        if *d != self.ops.get_dbref || !param_slots() {
+            return None;
+        }
+        match (a.first().map(Value::unspan), Self::const_offset(a.get(1))) {
+            (Some(Value::Var(r)), Some(off)) => Some((*r, off)),
+            _ => None,
+        }
+    }
+
+    /// Is `node` a null written to a keyed local, which empties the store the local holds
+    /// (`ReArm::KeyedNull`)?  The local goes on naming that store, as the records read it.
+    /// `LOFT_RECORDS_SHAPES_NO_KEYED_CLEAR=1` binds it to null, and a later free of the local is
+    /// lost to the graphs.  A store another local names too was handed on (`t.0 = __kvb`); what
+    /// kept it from being emptied is a test the graphs do not read (`OpVectorIsNull(t.0)`), so
+    /// there the local is bound to null (`Graph::shared_name`).
+    fn clears_in_place(&self, node: &Value) -> bool {
+        self.rebinds
+            .get(&(std::ptr::from_ref(node) as usize))
+            .is_some_and(|rb| rb.arm == crate::bind_lowering::ReArm::KeyedNull)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_KEYED_CLEAR").is_some())
+    }
+
     /// `x = val` (the bind `node`), after the records bound it.  A store the records minted AT
     /// this bind — a copy the lowering makes (`c = a` of a value struct), or the answer of the
     /// call the value is — is a new node, whatever the value's form; a mint nested inside the
@@ -1065,17 +1102,8 @@ impl Run<'_> {
         // advance of an exhausted cursor — `@FR-G-Own`): each graph splits into one where `x`
         // names the new store and one where it is null, so a test of `x` reaches both arms.
         // `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
-        // A read of a parameter's `reference<T>` slot (`OpGetDbRef(p, off)`): the record it
-        // names is made a node before the bind reads it (`Graph::param_slot`).
-        let param_slot_read = match tail {
-            Value::Call(d, a) if *d == self.ops.get_dbref && param_slots() => {
-                match (a.first().map(Value::unspan), Self::const_offset(a.get(1))) {
-                    (Some(Value::Var(r)), Some(off)) => Some((*r, off)),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
+        let param_slot_read = self.param_slot_read(tail);
+        let cleared_in_place = self.clears_in_place(node);
         let null_answer = bound_pts.contains(&super::Pt::Null)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER").is_some());
         self.shapes_map(st, |run, g| {
@@ -1090,9 +1118,14 @@ impl Run<'_> {
                 else {
                     continue;
                 };
+                let old = g.get(x);
+                let t = if cleared_in_place && !g.shared_name(x, old) {
+                    old
+                } else {
+                    t
+                };
                 let t = allowed.reduce(&g, t);
                 let t = run.host_record(&mut g, val, t);
-                let old = g.get(x);
                 // A parameter's store is released by the stashed free only where the records said
                 // the local named it alone before the bind, as they judge it.
                 if stash
@@ -2145,6 +2178,7 @@ impl Run<'_> {
                 && !crate::env_once!(
                     std::env::var_os("LOFT_RECORDS_NO_WRITE_BACK_MAYBE").is_some()
                 );
+            let entry_only = self.writes_an_entry(d, i, w);
             self.shapes_map(st, |run, mut g| {
                 let own = g.get(w);
                 if let Tgt::Node(n) = own {
@@ -2158,12 +2192,21 @@ impl Run<'_> {
                     }
                     run.shape.lost.insert(node.site);
                 }
-                if !run.below_walked(&g, w, t) {
+                if !entry_only && !run.below_walked(&g, w, t) {
                     run.replace_walked(&mut g, t, &cause);
                 }
                 vec![g]
             });
         }
+    }
+
+    /// Does the call `d` write entries of the keyed collection `w` it takes as its `&` argument
+    /// `i` (`s[k] = null`) and never the collection itself?  A walk over `w` goes on over the
+    /// collection it started with.
+    fn writes_an_entry(&self, d: u32, i: usize, w: u16) -> bool {
+        crate::data::is_keyed(self.data.def(self.d_nr).variables.tp(w).base())
+            && !super::call::may_write_back(self.data, d, i)
+            && !super::call::replaces_keyed_in_place(self.data, d, i, 0)
     }
 
     /// The node the collection local `c` is kept in: its own, or — for a collection the graphs
@@ -2244,6 +2287,9 @@ impl Run<'_> {
         let hold = x < vars.count() && vars.is_walk_hold(x);
         let src = match val.unspan() {
             Value::Call(d, a) if self.op_name(*d) == "OpIterate" => a.first(),
+            // A hold bound to null (its declaration, or its reset past the walk) walks nothing.
+            Value::Null => None,
+            Value::Call(d, _) if self.op_name(*d) == "OpNullRefSentinel" => None,
             _ if hold => Some(val),
             _ => None,
         };
@@ -2434,8 +2480,7 @@ impl Run<'_> {
                 // (`Run::keyed_remint_container`): the record holding the field it views ends.
                 // Which record that is, the records say (`Run::keyed_ended`, filled by their
                 // twin `Run::remint_ends_placed`) — the graphs may not follow the view: a `&`
-                // parameter's field has no node, and a keyed `= null` binds null here where the
-                // lowering clears in place.
+                // parameter's field has no node.
                 let caller = Self::pts(st, r).iter().find_map(|p| match *p {
                     super::Pt::Param(q) if self.keyed_remint_container(r, q) => Some(q),
                     _ => None,

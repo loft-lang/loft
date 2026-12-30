@@ -294,6 +294,9 @@ scripts/suite_pin.py	--help
 scripts/sweep_ignored.sh	--help
 scripts/sweep_scratch.sh	--help
 scripts/sweep_target.py	--help
+scripts/switch_ab.py	--help
+scripts/switch_kinds.py	--help
+scripts/switch_kinds_test.py	--help
 scripts/tanmatsu_log.py	--help
 scripts/test_speed.py	--help
 scripts/thirdparty.py	--help
