@@ -245,8 +245,7 @@ impl Type {
 
     /// @FR-N-Store, (E-Truthy-1) — can a value read from a NON-nullable slot of this type be
     /// null?  The one home for the question every "this is never null" lint asks
-    /// (`redundant-null-negation`, `redundant-null-check`, `redundant-coalesce`,
-    /// `redundant-default-fallback`, `constant-condition`).
+    /// (`redundant-null-check`, `redundant-coalesce`, `redundant-default-fallback`).
     ///
     /// Yes for every kind that spells absence IN BAND — a wide integer, `boolean`, `float`,
     /// `single`, `character`, `text` and an enum: `(N-Store)` lets a null into such a slot with
@@ -281,6 +280,19 @@ impl Type {
     /// @PLN25 — the base type with any `Optional` wrapper removed (the agnostic peel).
     pub fn base(&self) -> &Type {
         self.peel_optional().0
+    }
+
+    /// `@FR-N-Coal` — the type a value of this one has once its absence is taken away: `base()`,
+    /// also under the `Rewritten` marker [`Type::optional`] keeps outermost, which stays.
+    #[must_use]
+    pub fn present(&self) -> Type {
+        let built = self.peel_rewritten();
+        let there = built.base().clone();
+        if std::ptr::eq(self, built) {
+            there
+        } else {
+            Type::Rewritten(Box::new(there))
+        }
     }
 
     /// The type's DATA SHAPE — `base()` with every `&` link peeled as well.

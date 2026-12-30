@@ -2144,7 +2144,13 @@ impl Parser {
                 let Type::Tuple(elems) = bl.result.base().clone() else {
                     return Value::Null;
                 };
-                let ops = self.emit_tuple_set_ops(&elm, base_pos, &elems, src);
+                // An element being appended is a new one: no member of its value reads it.
+                let appended = matches!(elm.unspan(), Value::Var(v) if self.vars.is_inline_ref(*v));
+                let ops = if appended {
+                    self.emit_tuple_set_ops(&elm, base_pos, &elems, src)
+                } else {
+                    self.tuple_place_write(&elm, base_pos, &elems, src)
+                };
                 v_block(ops, Type::Void, "tuple_elem_set")
             }
             // `@FR-G-Mono` — the deferred `== null` / `!= null`.  `bl.result` came through
@@ -2600,6 +2606,22 @@ impl Parser {
             if self.assign_vector_field(&mut code, &to, &f_type, &src_tp, &parent_tp, 0) {
                 return code;
             }
+        }
+        // `@FR-E-Asgn` — a whole tuple is stored member by member at the field's place, as the
+        // twin's write is.
+        if op == "="
+            && let Type::Tuple(elems) = f_type.base()
+            && let Value::Tuple(reads) = to.unspan()
+            && let Some((host, first)) = reads
+                .first()
+                .and_then(crate::parser::expressions::leaf_tuple_lhs)
+        {
+            let elems = elems.clone();
+            let at = (first as u16).saturating_sub(self.first_leaf_offset(&elems));
+            let mut value = value;
+            self.convert(&mut value, &src_tp, &f_type);
+            let ops = self.tuple_place_write(&host, at, &elems, value);
+            return v_block(ops, Type::Void, "tuple_field_set_via_assign");
         }
         // `+=` (deferred as `+`) on a keyed field files the records the template built apart into the field, as
         // the twin's literal files each into it: through `record_finish`, by the field's number

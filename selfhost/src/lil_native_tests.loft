@@ -172,7 +172,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     }
     placed = per_file::empty_placed_state();
     compiled = lil_test_run::compile_bundle_with_placed(std, std, path_part, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed, false);
-    if apart != null && (compiled == null || rep.diag_done || len(ann.expect_fail_file) > 0) {
+    if apart != null && (compiled == null || rep.diag_done) {
       let_go(apart!, path_part);
       apart = null;
     }

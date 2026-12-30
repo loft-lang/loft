@@ -2623,13 +2623,42 @@ impl<'a> Ownership<'a> {
         let class = self
             .classify_sites(&early, d_nr, &defs)
             .into_iter()
-            .fold(class, Own::join);
+            .fold(class, |a, b| self.join_answers(a, b, &def.variables));
         self.visiting_vars = outer_vars;
         self.frames.pop();
         self.visiting.remove(&d_nr);
         // No site at all — a void body ending in a loop answers nothing; `Owned` is what the
         // fallback read for that tail before, and no caller asks after a void result.
         if class == NOT_YET { Own::Owned } else { class }
+    }
+
+    /// [`Own::join`] of two arms of `func`.  In the class of a function's return (a frame is open)
+    /// a `Join` is witnessed by a parameter where an arm names one: the caller has no other name of
+    /// the function's.  Read as `ident(V { … })`'s own buffer beside a returned `p`, the caller
+    /// adopted `p`'s record and released it again (loft#3546).  The return buffer, under a local's
+    /// name or its own, is no such parameter.
+    fn join_answers(&self, a: Own, b: Own, func: &Function) -> Own {
+        let Some(&(d_nr, _)) = self.frames.last() else {
+            return a.join(b);
+        };
+        let def = self.data.def(d_nr);
+        let hidden = |v: u16| {
+            let slot = def.attr_names.get(func.name(v));
+            slot.is_some_and(|&at| def.attributes()[at].hidden)
+        };
+        let is_param = |o: Own| {
+            o.base()
+                .is_some_and(|v| v < func.count() && func.is_argument(v) && !hidden(v))
+        };
+        match a.join(b) {
+            Own::Join { base } if !is_param(Own::Join { base }) => {
+                let named = [a, b].into_iter().find(|&o| o != NOT_YET && is_param(o));
+                Own::Join {
+                    base: named.and_then(Own::base).unwrap_or(base),
+                }
+            }
+            joined => joined,
+        }
     }
 
     /// Every EARLY `return <e>` in the body of `d_nr`, classified the way
@@ -2839,8 +2868,11 @@ impl<'a> Ownership<'a> {
             Value::If(_, then, els) => {
                 let seen = through_null_arm(self.data, node);
                 if matches!(seen.unspan(), Value::If(_, _, _)) {
-                    self.classify(then, func, defs)
-                        .join(self.classify(els, func, defs))
+                    let (then, els) = (
+                        self.classify(then, func, defs),
+                        self.classify(els, func, defs),
+                    );
+                    self.join_answers(then, els, func)
                 } else {
                     self.classify(seen, func, defs)
                 }
@@ -5666,12 +5698,29 @@ pub fn callref_join_first_bind(
 /// call may hand back is skip-free, and a copy into it would be a store nobody frees.  A
 /// resolved target answers `None` — the heap first-bind dispatch's `CallRef` arms decide
 /// those from the callee's own return summary, which is the stronger fact.
+///
+/// Nor for a function value that answers a PLACE (`fn(&S) -> &S`, `@FR-B-RefType-Return`): the
+/// place is an argument's on every path, so there is nothing to adopt, and the bind copies.
 #[must_use]
-pub fn opaque_callref_bind(data: &Data, d_nr: u32, tp: &Type, value: &Value) -> Option<u32> {
-    if !tp.depend().is_empty() {
+pub fn opaque_callref_bind(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+    v: u16,
+    value: &Value,
+) -> Option<u32> {
+    let tp = function.tp(v);
+    if !tp.depend().is_empty() || callref_answers_a_place(function, value) {
         return None;
     }
     opaque_callref_record(data, d_nr, tp, value)
+}
+
+/// `@FR-B-RefType-Return` — is `value` a call through a function value that answers a place?
+#[must_use]
+pub fn callref_answers_a_place(function: &Function, value: &Value) -> bool {
+    matches!(value.unspan(), Value::CallRef(fv, _)
+        if function.tp(*fv).function_consts().is_some_and(crate::data::ConstParams::ret_ref))
 }
 
 /// The SHAPE half of [`opaque_callref_bind`]: a record `CallRef` whose target cannot be
@@ -9166,6 +9215,18 @@ pub fn warn_dead_stores(
                 );
                 continue;
             }
+            if captures_a_value(func, v) {
+                report_lost_value_writes(
+                    data,
+                    def,
+                    v,
+                    def_file,
+                    diags,
+                    &mut confined,
+                    &mut answer_apart,
+                );
+                continue;
+            }
             let name = func.name(v);
             // C23-R12 — a `_` name is unused on purpose; the lint reads the spelling.
             if name.starts_with('_')
@@ -9234,8 +9295,9 @@ pub fn warn_dead_stores(
             // text local bound from a field (`t = s.name`) carries the field's base (loft#1840).
             // The scope pass's too: a bind it MATERIALISED holds a copy whatever dep the type
             // kept before the copy was decided (`Function::holds_a_copy`).
-            let owns = func.holds_a_copy(v)
-                || is_value_struct_local(func.tp(v), data)
+            // A record a call answered from a place of the caller's (`b = whole(a)`) is a copy
+            // too, once the local's type keeps nothing of that place (`(F-Ret)`).
+            let owns = holds_a_reachable_copy(data, func, &def.code, v)
                 || match ownership_of(data, d_nr, &Value::Var(v)) {
                     // A LINT screen, not an emitter: `owns` decides whether to look at `v`
                     // at all, so keeping `Owned`'s answer costs at most a diagnostic that is
@@ -9360,10 +9422,7 @@ fn report_lost_field_writes(
     if !matches!(data.def(*d).def_type, DefType::Struct) || holds_a_group(data, *d) {
         return;
     }
-    let copies = func.holds_a_copy(v)
-        || is_value_struct_local(func.tp(v).base(), data)
-        || binds_a_returned_place(data, func, &def.code, v);
-    if !copies {
+    if !holds_a_reachable_copy(data, func, &def.code, v) {
         return;
     }
     let mut walk = FieldUses {
@@ -9491,7 +9550,7 @@ fn report_writes_dead_after(
     if !copies || other || generator {
         return false;
     }
-    let lost = writes_dead_after(data, def, v, None, confined, answer_apart);
+    let lost = writes_dead_after(data, def, (v, None), None, confined, answer_apart);
     let any = !lost.is_empty();
     for (file, line, col) in lost {
         let file = if file.is_empty() { def_file } else { &file };
@@ -9501,12 +9560,13 @@ fn report_writes_dead_after(
 }
 
 /// Where a write to what `v` holds, or to a view of it, is read by no path before it dies:
-/// file (empty for the function's own), line and column, each place once.  With `within`, only the
-/// writes in those statements.
+/// file (empty for the function's own), line and column, each place once.  `capture` is the pattern
+/// capture that names what `v` holds, `None` for a local: every operator that changes what it holds
+/// counts there, an append as well as a store.  With `within`, only the writes in those statements.
 fn writes_dead_after(
     data: &Data,
     def: &crate::data::Definition,
-    v: u16,
+    (v, capture): (u16, Option<u16>),
     within: Option<&HashSet<*const Value>>,
     confined: &mut HashMap<u32, bool>,
     answer_apart: &mut HashMap<(u32, u16), bool>,
@@ -9550,6 +9610,7 @@ fn writes_dead_after(
         data,
         func,
         v,
+        capture,
         group: &group,
         cx: AccessCx::new(data, func),
         distinct: data.def_nr("OpDistinctStore"),
@@ -9600,30 +9661,108 @@ fn report_lost_capture_writes(
 ) {
     let after = crate::scopes::after_keep(&def.code, kept);
     let name = crate::variables::author_spelling(def.variables.name(capture));
+    for (file, line, col) in writes_dead_after(
+        data,
+        def,
+        (kept, Some(capture)),
+        Some(&after),
+        confined,
+        answer_apart,
+    ) {
+        let file = if file.is_empty() { def_file } else { &file };
+        let why =
+            "The place it was matched in has got a new value, so the write lands in the old one.";
+        let meant = "the write is meant to change the new value";
+        report_lost_capture_write(&name, (why, meant), file, (line, col), diags);
+    }
+}
+
+fn report_lost_capture_write(
+    name: &str,
+    (why, meant): (&str, &str),
+    file: &str,
+    (line, col): (u32, u32),
+    diags: &mut crate::diagnostics::Diagnostics,
+) {
+    diags.add_at_coded(
+        crate::diagnostics::Level::Warning,
+        Some("lost-write"),
+        &format!(
+            "'{name}' keeps the value it matched, and nothing reads it after this write — the \
+             write is LOST. {why}"
+        ),
+        file,
+        line,
+        col,
+    );
+    diags.fix_last(crate::diagnostics::Fix {
+        kind: crate::diagnostics::FixKind::Conditional,
+        title: format!("write through the subject of the match instead of `{name}`"),
+        condition: Some(meant.to_string()),
+        edit: None,
+        concept: "reference",
+        concept_ref: "@F21",
+    });
+}
+
+/// Is `v` a pattern capture that holds the value it matched, a scalar or a `text`, and no view of
+/// its place (`@FR-P-Cap-View`)?
+fn captures_a_value(func: &Function, v: u16) -> bool {
+    (func.pattern_captures.contains(&v) || func.label(v).starts_with("_mv_"))
+        && !func.is_captured(v)
+        && matches!(
+            func.tp(v).base(),
+            Type::Integer(_)
+                | Type::Boolean
+                | Type::Float
+                | Type::Single
+                | Type::Character
+                | Type::Text(_)
+                | Type::Enum(_, false, _)
+        )
+}
+
+/// Is `v` read in `node` anywhere but in a new value for itself (`v += 1`)?
+fn read_beside_its_binds(node: &Value, v: u16) -> bool {
+    match node {
+        Value::Set(to, _) if *to == v => false,
+        Value::Var(x) => *x == v,
+        _ => {
+            let mut read = false;
+            node.for_each_child(&mut |c| read = read || read_beside_its_binds(c, v));
+            read
+        }
+    }
+}
+
+/// `lost-write` for a pattern capture that holds a value (`@FR-P-Cap-View`): a write to it that no
+/// path reads afterwards.  Where the write to a `text` reaches the subject, the statement that
+/// writes it back is such a read.  A number nothing reads at all is
+/// `never-read`'s, which every name gets but the `_mv_` ones an enum's arm makes.
+fn report_lost_value_writes(
+    data: &Data,
+    def: &crate::data::Definition,
+    v: u16,
+    def_file: &str,
+    diags: &mut crate::diagnostics::Diagnostics,
+    confined: &mut HashMap<u32, bool>,
+    answer_apart: &mut HashMap<(u32, u16), bool>,
+) {
+    let func = &def.variables;
+    if !matches!(func.tp(v).base(), Type::Text(_))
+        && !func.label(v).starts_with("_mv_")
+        && !read_beside_its_binds(&def.code, v)
+    {
+        return;
+    }
+    let name = crate::variables::author_spelling(func.name(v));
     for (file, line, col) in
-        writes_dead_after(data, def, kept, Some(&after), confined, answer_apart)
+        writes_dead_after(data, def, (v, Some(v)), None, confined, answer_apart)
     {
         let file = if file.is_empty() { def_file } else { &file };
-        diags.add_at_coded(
-            crate::diagnostics::Level::Warning,
-            Some("lost-write"),
-            &format!(
-                "'{name}' keeps the value it matched, and nothing reads it after this write — the \
-                 write is LOST. The place it was matched in has got a new value, so the write \
-                 lands in the old one."
-            ),
-            file,
-            line,
-            col,
-        );
-        diags.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: format!("write through the subject of the match instead of `{name}`"),
-            condition: Some("the write is meant to change the new value".to_string()),
-            edit: None,
-            concept: "reference",
-            concept_ref: "@F21",
-        });
+        let why = "A number or a text is captured as a value, so the write does not reach the place it was matched in.";
+        let meant = "the write is meant to change the value the pattern matched";
+        report_lost_capture_write(&name, (why, meant), file, (line, col), diags);
     }
 }
 
@@ -9846,6 +9985,8 @@ struct PathLive<'a> {
     data: &'a Data,
     func: &'a Function,
     v: u16,
+    /// The pattern capture that names what `v` holds ([`writes_dead_after`]).
+    capture: Option<u16>,
     group: &'a HashSet<u16>,
     cx: AccessCx<'a>,
     /// `OpDistinctStore` — the scope pass's own ownership test, which observes nothing.
@@ -10007,7 +10148,7 @@ impl PathLive<'_> {
                 writes += u32::from(w);
             }
         }
-        writes += self.call_writes(node);
+        writes += self.call_writes(node) + u32::from(self.writes_the_capture(node));
         if report
             && writes > 0
             && !out
@@ -10181,6 +10322,27 @@ impl PathLive<'_> {
         ok && (!outward || group_namings(node, group) == excused)
     }
 
+    /// Does the statement `node` change what the capture holds (`@FR-P-Cap-View`)?  An append, a
+    /// clear or a store through it does, and so does a number given a new value from its own
+    /// (`n += 1`), which is a bind.
+    fn writes_the_capture(&self, node: &Value) -> bool {
+        let Some(capture) = self.capture else {
+            return false;
+        };
+        let own = |v: u16| v == self.v || v == capture;
+        match node.unspan() {
+            Value::Set(to, rhs) => own(*to) && rhs.reads_var(*to),
+            Value::Call(op, args) => {
+                crate::pure_reuse::text_write_target(self.data.def(*op).name())
+                    .or_else(|| self.cx.writes.contains(op).then_some(0))
+                    .and_then(|t| args.get(t))
+                    .and_then(|a| place_root(a, self.data))
+                    .is_some_and(own)
+            }
+            _ => false,
+        }
+    }
+
     /// The writes `node` makes through a CALL (`@FR-B-Copy`): the copy handed to a parameter the
     /// callee writes through (`q = out.quads; box_add(q, …)`) is written as surely as by a field
     /// store — [`classify_access`] counts the argument a read only.  Only the copy itself counts:
@@ -10207,6 +10369,16 @@ impl PathLive<'_> {
         });
         writes
     }
+}
+
+/// Does the local `v` hold a copy of its own of a place the program can still reach, so that a
+/// write into it stays in the copy (`@FR-B-Copy`, `@FR-F-Ret`)?  A bind by a link (`e = &w`) names a
+/// place as well, and keeps it in the local's type.
+fn holds_a_reachable_copy(data: &Data, func: &Function, code: &Value, v: u16) -> bool {
+    func.holds_a_copy(v)
+        || is_value_struct_local(func.tp(v).base(), data)
+        // @FR-O-Proxy asks copy: a borrow names the place itself.  A lint: nothing is released.
+        || (func.tp(v).depend().is_empty() && binds_a_returned_place(data, func, code, v))
 }
 
 /// Is `v` bound somewhere by a copy of a place the program can still reach?

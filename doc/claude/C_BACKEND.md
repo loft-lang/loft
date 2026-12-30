@@ -615,12 +615,17 @@ a store of its own whose root slot names the one synthetic record `LOFT_FOREIGN_
 file mapped read-only (`mmap`) behind it, the mapping released with the last span over it.
 `loft_at` serves that record from the mapping — the header (size word, length) below byte 8,
 the file's bytes past it — so every vector read, the hoisted ones included (`loft_vh.base` is
-the element base, `Store::elem_base`), reads a mapping as it reads a record.  A slice bound to
+the element base, `Store::elem_base`), reads a mapping as it reads a record.  A mapping is a
+`vector<u8>` and nothing else, so a field of two bytes or more, the slot that names a collection
+and a text's record go through `loft_at_own`, which has no such test: a producer of foreign
+elements wider than a byte has to give those reads the test back.  A checking build
+(`LOFT_STRICT_STORES=1`) stops where one of them meets a mapping.  A slice bound to
 a local of its own (`OpSliceView`) is a VIEW sharing the owner; a clear, a rebind or the free
 drops it; a mapped vector copied as a record's field is copied element by element
 (`@FR-Const-Foreign`).  Without POSIX the file is read as `read_bytes` reads it, as the
 interpreter does without `mmap`.  The emitter defines `LOFT_FOREIGN` only for a unit that
-reaches `file_map`, so no other program pays the record test in `loft_at`.
+reaches `file_map` and for every unit of a split build, which is written without knowing what the
+program's other files reach.
 
 **JSON and `T.parse`.**  `loft_json.h` is `JParser` over the lexer's JSON mode, token for
 token: the offsets, the JSON pointer and the message of every error are json.rs's, and

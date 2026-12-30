@@ -14,7 +14,6 @@ fn test_branch_join() { said::holds("branch_join", 1); }
 
 fn test_callee_disturb() { said::holds("callee_disturb", 3); }
 
-fn test_constant_condition_lint() { said::holds("constant_condition_lint", 11); }
 
 fn test_copy_advice_value_struct() { said::holds("copy_advice_value_struct", 10); }
 
@@ -32,9 +31,9 @@ fn test_log_source_path() { said::holds("log_source_path", 6); }
 
 fn test_runtime_logging() { said::holds("runtime_logging", 20); }
 
-fn test_runtime_warnings_1() { said::part_holds("runtime_warnings", 76, 0, 2); }
+fn test_runtime_warnings_1() { said::part_holds("runtime_warnings", 69, 0, 2); }
 
-fn test_runtime_warnings_2() { said::part_holds("runtime_warnings", 76, 1, 2); }
+fn test_runtime_warnings_2() { said::part_holds("runtime_warnings", 69, 1, 2); }
 
 fn test_script_mode() { said::holds("script_mode", 3); }
 

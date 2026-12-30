@@ -819,8 +819,8 @@ fn something(a: integer) {}
 Error: Expect type definitions to be in camel case style at incorrect_name.loft:1:16
 Error: Cannot redefine 'something' (already defined at incorrect_name.loft:1:16) at incorrect_name.loft:2:27
 --- or
+Error: Expect type definitions to be in camel case style at incorrect_name.loft:1:16
 Warning[never-read]: Parameter a is never read at incorrect_name.loft:2:27
-Error: Expect type definitions to be in camel case style at incorrect_name.loft:1:1
 === interface_op_sugar_is_refused_naming_the_operator_member
 interface Rankable { op >= (self: Self, other: Self) -> boolean }
 fn test() {}
@@ -939,10 +939,8 @@ Error: `&` is not a general operator — it binds a reference only as the whole 
 === record_errors_as_a_condition_is_reported
 struct S { v: integer }
 fn test() { r = S.parse("x"); if r#errors { r.v = 1; } }
-
-fn main() { test(); }
---- run 0
-Warning[constant-condition]: a non-null `vector<text>` is always true in a `if` condition — a heap value is falsy only when absent, and this one cannot be at record_errors_as_a_condition_is_reported.loft:2:34
+--- check 3
+Error[test-not-written]: `if` needs a `boolean`, and this is a value of type `vector<text>`, which becomes one by itself only with a `?` in its type — write the test: `len(x) > 0` at record_errors_as_a_condition_is_reported.loft:2:34
 === shadow_different_type
 fn test() {
     x = 1.5;

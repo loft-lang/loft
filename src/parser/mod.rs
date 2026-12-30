@@ -656,6 +656,9 @@ pub struct Parser {
     /// @PLN187 — the locals declared with a PLAIN type annotation: an abstract value is not
     /// one of those.
     pub(crate) plain_declared: std::collections::HashSet<(u32, u16)>,
+    /// `@FR-N-List` — the lists of only `null` the first pass gave a local while no element type
+    /// was known: the function and the place of the closing `]`.
+    pub(crate) null_lists: std::collections::HashSet<(u32, (u32, u32))>,
     /// `@FR-F-Ret` (loft#2179) — the parameters an early `return` has merged into the return's
     /// deps, by `(function, first_pass)`.  A mid-body `return` site sees only its own value, so
     /// it cannot tell a parameter another `return` borrows from a stale one; this is how it
@@ -1142,6 +1145,10 @@ pub struct Parser {
     /// A library that `use`s it back binds the definitions already here
     /// (`source_loaded_from`), as a library of a `use` cycle does.
     main_file: Option<crate::lexer::FileName>,
+    /// The first lines of the text being parsed that the session itself wrote
+    /// (`ReplSession::parse_wrapped`): the values it holds, each a literal.  Such a literal may
+    /// name a private field, where one the reader writes may not (`check_visibility`).
+    pub(crate) own_lines: u32,
     /// loft#1687 — per package a declared scope could not satisfy from the cache: the
     /// constraint and the versions the cache holds, so "library not found" can say which
     /// declaration was unmet instead of implying nothing is there.
@@ -1324,6 +1331,17 @@ pub struct Parser {
     /// may repeat: a repeated body starts from it, so it lowers as it did on pass 2.  Only the
     /// bodies pass 2 parses (the main file's), so the stdlib's definitions cost nothing.
     pub(crate) pass2_start: crate::fxhash::FxHashMap<u32, BodyStart>,
+    /// The version of a function `parse_function` is to read (`group_versions`).
+    pub(crate) group_version: Option<group_versions::GroupVersion>,
+    /// The template each instance of a generic function was made of, and what its variables are.
+    pub(crate) instance_origins: crate::fxhash::FxHashMap<u32, (u32, Vec<(u32, Type)>)>,
+    /// The definition of the version `parse_function` read last.
+    pub(crate) version_read: u32,
+    /// The `{` whose place the links ahead of a version's body bear.
+    pub(crate) version_links_at: Option<crate::lexer::Position>,
+    /// The versions made, by function and the fields its parameters are handed.
+    pub(crate) group_versions: crate::fxhash::FxHashMap<group_versions::VersionKey, u32>,
+    pub(crate) group_version_names: crate::fxhash::FxHashSet<String>,
     /// `@FR-F-Default-Fit` — the small function made for a function named where a type with
     /// this many parameters is written.
     pub(crate) fitted: crate::fxhash::FxHashMap<(u32, usize), u32>,
@@ -1829,8 +1847,8 @@ pub struct Parser {
     /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
     /// header sweep declared mentions, by that function.  `LOFT_TRACE_MENTIONS=1` prints them.
     mentions: std::collections::BTreeMap<u32, std::collections::BTreeSet<String>>,
-    /// What the header sweep declared, read by `header_sweep_tests` against the finished parse.
-    #[cfg(test)]
+    /// What the header sweep declared, held against the finished parse by `sweep_check`; empty
+    /// where nothing asks.
     swept_declarations: Vec<crate::data::Definition>,
     /// How many identifiers pass 1 could not resolve to anything, and so turned into a
     /// fresh variable of unknown type.
@@ -1945,6 +1963,9 @@ pub struct Parser {
     /// Set by `dynamic_dispatcher` when it refused a leaf, so the call site returns rather
     /// than falling to the ladder and reporting the same site a second way.
     pub(crate) reported_dynamic_refusal: bool,
+    /// While a call that names arguments is selected: what each argument of the ordered list was
+    /// given as (`named_arguments`).  Empty for every other call.
+    pub(crate) placed_names: Vec<String>,
     /// Whether the function whose annotations are being read was written with a body: a
     /// `#c` binding has none, a `#c_twin` must have one.
     pub(crate) fn_has_body: bool,
@@ -2357,6 +2378,10 @@ pub struct Parser {
     pub(crate) link_structs: HashMap<(u32, String), u32>,
     /// The links the lambda being read captured, by name.
     pub(crate) capture_links: HashMap<String, link_records::CapturedLink>,
+    /// The `&` argument being converted was a link on the first pass (`hand_over_link`).
+    pub(crate) link_handed_over: bool,
+    /// The records lambdas hand a list of over, by lambda and closure slot.
+    pub(crate) captured_records: HashMap<(u32, i32), Type>,
     pub(crate) capture_links_saved: Vec<HashMap<String, link_records::CapturedLink>>,
     /// `@FR-O-Detach` for a tuple — the snapshot an assignment's value must read instead of
     /// the tuple it writes (`Parser::snapshot_tuple_self_read`), run as a statement of its own
@@ -2735,6 +2760,7 @@ mod generics;
 mod given_answers;
 mod given_closure;
 mod group_holders;
+mod group_versions;
 mod head_cells;
 mod header_sweep;
 mod held_defaults;
@@ -2755,6 +2781,7 @@ mod match_sequences;
 mod members;
 mod method_calls;
 mod monomorph;
+mod named_arguments;
 mod nullable_slots;
 mod packages;
 mod par_input;
@@ -2777,7 +2804,9 @@ mod store_check;
 pub(super) mod store_else;
 pub(super) mod store_text;
 mod suggest;
+mod sweep_check;
 mod text_return;
+mod truth;
 mod tuple_return;
 mod type_intrinsics;
 mod variant_answers;
@@ -2912,7 +2941,6 @@ impl Parser {
             read_untyped_constant: false,
             walk: walk_order::Walk::default(),
             mentions: std::collections::BTreeMap::new(),
-            #[cfg(test)]
             swept_declarations: Vec::new(),
             unresolved_names: 0,
             unresolved_types: 0,
@@ -2965,6 +2993,7 @@ impl Parser {
             operand_fact: crate::data::AliasFact::Plain,
             abstract_vars: std::collections::HashMap::new(),
             plain_declared: std::collections::HashSet::new(),
+            null_lists: std::collections::HashSet::new(),
             mid_return_param_deps: std::collections::HashSet::new(),
             mid_return_justified: std::collections::HashSet::new(),
             mid_return_prune_pending: std::collections::HashSet::new(),
@@ -3064,6 +3093,12 @@ impl Parser {
             pass1_defs: u32::MAX,
             body_order: Vec::new(),
             pass2_start: crate::fxhash::FxHashMap::default(),
+            group_version: None,
+            instance_origins: crate::fxhash::FxHashMap::default(),
+            version_read: u32::MAX,
+            version_links_at: None,
+            group_versions: crate::fxhash::FxHashMap::default(),
+            group_version_names: crate::fxhash::FxHashSet::default(),
             fitted: crate::fxhash::FxHashMap::default(),
             pass2_repeating: false,
             pass1_ended: crate::fxhash::FxHashSet::default(),
@@ -3208,6 +3243,7 @@ impl Parser {
             program_scope: None,
             program_entry: None,
             main_file: None,
+            own_lines: 0,
             cache_unmet: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
             registry_refused: std::collections::HashSet::new(),
@@ -3254,6 +3290,7 @@ impl Parser {
             reread_literals: HashSet::new(),
             expected: Type::Unknown(0),
             reported_dynamic_refusal: false,
+            placed_names: Vec::new(),
             fn_has_body: false,
             unhinted_set: None,
             unhinted_set_refused: false,
@@ -3368,6 +3405,8 @@ impl Parser {
             links_moved_in_loop: HashSet::new(),
             link_structs: HashMap::new(),
             capture_links: HashMap::new(),
+            link_handed_over: false,
+            captured_records: HashMap::new(),
             capture_links_saved: Vec::new(),
             tuple_self_snapshot: None,
             ncc_default_end: None,
@@ -5041,6 +5080,12 @@ pub(crate) fn find_written_vars_by(
                 && let Some(receiver) = block.operators.get(3)
             {
                 collect_write_roots(receiver, data, written);
+            }
+            // So does the write of a tuple of a type variable into an element (`TV_TUPLE_ELEM`).
+            if block.name == Parser::TV_TUPLE_ELEM
+                && let Some(place) = block.operators.first()
+            {
+                collect_write_roots(place, data, written);
             }
             for item in &block.operators {
                 find_written_vars_by(item, data, vars, written, callee_writes);

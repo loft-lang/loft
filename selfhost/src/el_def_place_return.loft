@@ -28,7 +28,6 @@ use el_op_def;
 use el_schema;
 use el_cell;
 use el_trace;
-use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_link;
 use el_walk_replace;
@@ -188,8 +187,8 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       // `PlaceRoot::Local` (`resolve_place_leaf_root`'s `user_owned_local`).  A plain bind of a
       // part (`q = w.items[0]`) is a copy (`@FR-B-Copy`): Rust types it as borrowing nothing when
       // the exits are checked, a later pass making it a view where only read.  Here it may
-      // already borrow, so only a `&` the program wrote makes it a link.
-      amp_made = vars.amp_places.contains(v) || vars.amp_vectors.contains(v) || vars.amp_keyed.contains(v);
+      // already borrow, so only a `&` the program wrote makes it a link, or the record held for one.
+      amp_made = vars.amp_places.contains(v) || vars.amp_vectors.contains(v) || vars.amp_keyed.contains(v) || len([for h in vars.links.held if h.held == v { 1 }]) > 0;
       if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && !el_vars::is_compiler_generated(vars, v) && !(el_types::base(el_vars::tp(vars, v)) is TyRefVar) && (len(el_types::deps(el_vars::tp(vars, v))) == 0 || !amp_made) && !el_definitions::bound_to_ref_call(e, env, v) {
         if marks[1] == 0 {
           marks[1] = PLACE_LOCAL;

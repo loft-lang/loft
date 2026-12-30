@@ -118,8 +118,11 @@ vector.  Guards: `loft-suite/rules/operational/E-Left/`.
                  1. the sub-expressions that address `p` (each index and key, each argument of the
                     call) are reduced to values where `p` is written, in order, each ONCE;
                  2. the other operands of the form are reduced, by (E-Left);
-                 3. the ADDRESS of `p` is taken over the values of step 1, in the store as step 2
-                    left it, and read or written.
+                 3. the ADDRESS of `p` is taken over the values of step 1 and read or written.
+             Where step 2 inserts into, removes from or reorders a list, and changes only lists that
+             lie outside the one the element of `p` stands in, the address is taken in the store as
+             step 1 left it.  In every other case it is taken in the store as step 2 left it, and so
+             it always is behind a `-> &τ` call.
              A `-> &τ` call whose body has an effect of its own is reduced whole in step 1.
              Where an index or key behind it may move the list its answer lies in:
                  the form only reads there   ⟹   it reads the record as it was after the call
@@ -139,6 +142,14 @@ to `e.defs` and the list moves, the path still names element 1. A write is the s
 `e.defs[1]!.list += [grow(e)]` adds to the element where it now lies. `def(e, 1).list[grow(e)]`,
 with `fn def(e: E, n: integer) -> &D { e.defs[n]! }`, is that path under a name
 ((B-RefType-Return), binding.md) and answers alike.
+
+A `grow` that puts a record in FRONT is the other case. In `e.ds[0]!.c[0]!.l = front(e)`, index 0 named
+a record before `front` ran, and names the new one afterwards. The element lies in the list `c`, which
+`front` leaves alone, so its address is found first and the write reaches the record the index named.
+A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes. No address of it
+stands, and the index names the new record: D-op-29. The value of a whole element,
+`e.ds[0]!.c[0] = R { a: 1, l: f(e) }`, is made before its place is looked for, and the index is read in the
+list that stands then.
 
 A path differs here from a VARIABLE, whose contents are its value: `v[set(v)]` reads the list `v`
 held before `set` ran ((E-Left)), and `e.v[set(e)]` reads the one `e.v` holds after it.
@@ -164,7 +175,8 @@ survives the list's move. `f(e, def(e, 0).list[1]!)`, with `f` growing the list,
 when it only reads the element. A write to a copy would be lost, so a function that writes the
 element after the move is refused, as (B-Ref-Reshape) refuses the path written out.
 
-Enforced by `scopes::args::lift_moved_places` for the operands of a call, by
+Which of the two an operand is, `scopes::args::list_move` answers. Enforced by
+`scopes::args::lift_moved_places` for the operands of a call, by
 `scopes::link_keep` for an element handed to a function or walked by a slice and for a read beside such
 an index, by `scopes::acting_links` for the write that is refused, by
 `scopes::held_places` for a place the lowering holds in a name of its own, and by
@@ -280,21 +292,20 @@ puts a counted operand of every form into every operand position, on both backen
                 whether it means that — a guard first, `?? d`, or `!`.  The order itself
                 stays; a null inside a non-null `τ` ((E-Uncomp)'s overflow) shows in no type
                 and is not warned.
-  (E-Truthy)    a TRUTHINESS position reads `null` as `false` and yields a DEFINITE
-                two-state boolean.  The positions are the `if` / `while` / `assert`
-                condition, `!e`, and BOTH operands of `&&` / `||` — and nothing else:
-                elsewhere a `null` boolean stays null under (E-NullArg).  So
-                `true && null` is `false`, not `null`, and the result of `&&`/`||`
-                never holds the boolean null sentinel.
-  (E-Truthy-1)  and EVERY other value is true there — `LOFT.md` § Conversions, which this
-                rule recorded only half of until 2026-09-12.  So `if 0`, `if ""` and `if []`
-                all take the THEN branch.  Falsity is absence and nothing else, which makes
-                the two kinds differ: a SCALAR carries its absent value IN BAND (integer null
-                is `i64::MIN`), so `if d` on a plain `integer` is a real two-state test and an
-                `integer` holding the sentinel takes the ELSE branch; a HEAP value has no such
-                value, so a NON-optional one is unconditionally true and its condition cannot
-                fail.  That last case is `constant-condition`; the `!` spelling of the same
-                question is `redundant-null-negation`.
+  (E-Truthy)    `if` / `while` / `assert`, `!e`, both operands of `&&` / `||` and the filter
+                of a loop read a `boolean`, and a `null` there reads as `false`: the answer
+                is a DEFINITE two-state boolean, so `true && null` is `false`, not `null`.
+                Elsewhere a `null` boolean stays null under (E-NullArg).
+                A value of another type becomes a `boolean` BY ITSELF only when its declared
+                type has a `?`, and then it asks whether the value is there.  That holds at
+                those places and wherever a `boolean` is stored: a parameter, a result, a
+                field, an element, a member of a tuple, an arm or a `??` default beside a
+                `boolean`.  (A name declared `boolean` takes no other type, `(C-Only)`.)
+                A name a guard proved present keeps the `?` it was declared with.
+                Every other value is REFUSED there (`test-not-written`): the test is
+                written, `x != 0`, `len(x) > 0`, `x != null`.
+  (E-Truthy-1)  and a value that is there is true, whatever it is: `0`, `""` and `[]` of an
+                `integer?`, `text?` and `vector<τ>?` are true.  Falsity is absence.
   (E-Eq)        `==` compares CONTENT for every type (DESIGN_DECISIONS @C91): a scalar
                 by its value (`0.0 == -0.0`; null equals null), a `text` by its
                 characters, a `struct` or `value struct` field by field in declaration
@@ -699,7 +710,7 @@ drift apart; verified both backends —
 
 ## Deviations
 
-**OPEN: 3.**
+**OPEN: 4.**
 - **D-op-1** — there is no shared operational semantics — the interpreter is the spec.  Not
   resolvable in a release: two implementations, and nothing links them into one executable
   semantics outside the tests that run both; @PLN89's differential oracle narrows it, and each
@@ -710,6 +721,11 @@ drift apart; verified both backends —
   with a `!` (`e.defs[0]!.list += […]`).  Handed as a written-out path (`e.defs[0]!.list[1]!`) it is
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
+
+- **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves elements, where no address <!-- doc-lint: ok -->
+  found before it stands: to a field that lies in an element of that very list (`e.ds[0]!.n = front(e)`),
+  or behind a `-> &τ` call.  It lands in the element that stands in the place afterwards.  A write that goes
+  deeper loses its value when the operand removes its element.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

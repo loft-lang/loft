@@ -841,8 +841,13 @@ impl Run<'_> {
 
     /// The record variable a member copy's source projects out of: `OpGetField(w, …)`, or out of
     /// a block whose value is `w` (`OpGetField({#ncr w = mk(); …; w}, …)`, a `!`-unwrapped call),
-    /// or `None` for any other source (a whole value, a tuple member), whose copy moves its lease.
+    /// or a member of a tuple that only views the stored tuple in `w` (`__tconv_1.0`, read out of a
+    /// call's record), or `None` for any other source (a whole value, a member its tuple owns),
+    /// whose copy moves its lease.
     fn member_copy_source(&self, src: &Value) -> Option<u16> {
+        if let Value::TupleGet(t, i) = src.unspan() {
+            return self.stored_tuple_viewed(*t, *i);
+        }
         let Value::Call(g, gargs) = src.unspan() else {
             return None;
         };
@@ -857,6 +862,24 @@ impl Run<'_> {
             Value::Var(w) => Some(*w),
             _ => None,
         }
+    }
+
+    /// The variable holding the stored tuple member `i` of tuple local `t` is a view into.
+    fn stored_tuple_viewed(&self, t: u16, i: u16) -> Option<u16> {
+        let vars = &self.data.def(self.d_nr).variables;
+        if t >= vars.count() {
+            return None;
+        }
+        let crate::data::Type::Tuple(members) = vars.tp(t).base() else {
+            return None;
+        };
+        let deps = members.get(usize::from(i))?.depend();
+        let [w] = deps.as_slice() else {
+            return None;
+        };
+        matches!(vars.tp(*w).base(), crate::data::Type::Reference(d, _)
+            if self.data.def(*d).name().starts_with("__tuple<"))
+        .then_some(*w)
     }
 
     /// Does a copy into `dst` make a second structure whose release runs the hook again: its
@@ -1656,7 +1679,8 @@ impl Run<'_> {
         let (mut s, vals) = evaluated?;
         if !Self::reads_no_element(self.data.def(d).name(), args) {
             for k in vals.iter().flat_map(|v| Self::stores_of(&v.pts)) {
-                if self.sites[k.site as usize].backing {
+                let site = &self.sites[k.site as usize];
+                if site.backing || site.of_null {
                     s.placeholders.remove(&k);
                 }
             }

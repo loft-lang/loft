@@ -252,7 +252,10 @@ impl Parser {
         database: &mut Stores,
     ) -> Value {
         if let [Value::Var(v), _, Value::Int(size)] = args.as_mut_slice()
-            && let Type::Vector(elem, _) = vars.tp(*v).base()
+            && let Type::Vector(elem, _) = match vars.tp(*v).base() {
+                Type::RefVar(reached) => reached.base(),
+                own => own,
+            }
             && let Some(row) = data.vector_element_type(elem, database)
         {
             *size = i32::from(database.size(row));

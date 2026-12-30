@@ -375,7 +375,7 @@ asyncify for binary size).
 ### The resume loop — `AsyncifyCtrl` + scheduler
 
 Any suspending import — `loft_gl.loft_gl_swap_buffers` (games) and
-`loft_web.ws_yield` (the `web` library's WebSocket `frame_yield`) — drives the
+`loft_web.ws_yield` (the `web` library's `frame_yield`, `engine_host`'s turn) — drives the
 same `AsyncifyCtrl` in `doc/loft-gl-wasm.js`.  Two correctness rules are
 load-bearing for the suspend/rewind ABI; getting either wrong leaves the
 program stuck on its FIRST suspend (the symptom of issue #450 — the page
@@ -405,6 +405,20 @@ arrives again.  The asyncify-aware Node driver `tools/wasm_ws_repro.mjs` carries
 same corrected `AsyncifyCtrl` and pumps on `setImmediate`; the browser gate is
 `tests/html_asyncify.rs` (asserts a multi-suspend program reaches its final line
 visible, hidden, and visible with no frames granted).
+
+### `engine_host` in a page
+
+`run_local` and `run_client` run in a page as on a native seat: the C kernel (`src/c/loft_engine.h`,
+under `LOFT_BROWSER`) uses the page's `WebSocket` and `fetch` through the `loft_web` imports, and each
+turn of the loop ends in `ws_yield`.  `http_fetch` answers with the same kind-3 event, and
+`default_host()` is the host that served the page.  Three things a page has not:
+
+- it cannot be connected to: `run` and `listen` answer that they cannot listen, and say why;
+- it has no UDP path, so a fast kind arrives over the socket, still as its newest value;
+- `swap_start` answers false.
+
+The kernel's natives are the runtime's in a page too, never imports of the page's script.  Test:
+`selfhost/tests/page_kernel_test.loft`.
 
 ## Reading a store in the page (@PLN146 F4)
 

@@ -161,9 +161,9 @@ pub fn of_code(code: text) -> vector<Fix> {
       Fix { title: "handle the failure: `<place> += n else {{ … }}`", condition: "the step can leave the range and the program must know — the arm runs exactly when the value did not fit (`@FR-H-Write-Else`), and nothing is stored beside the value", door: "ranged integer types · @F4" },
       Fix { title: "choose the value: `<place> = (<place> + n) ?? <d>`", condition: "a different fallback than the type's default is wanted", door: "ranged integer types · @F4" },
     ],
-    "constant-condition" => [
-      Fix { title: "compare explicitly — `if d != 0`, `if len(v) > 0`, `if s != \"\"`", condition: "a value of this type has no `false` state, so the branch it guards always runs", door: "truthiness · @F12" },
-      Fix { title: "for a PRESENCE test the value must be nullable (`d: integer?`)", condition: "`(E-Truthy)` reads an absent value as false, which is the two-state test this spelling looks like", door: "truthiness · @F12" },
+    "test-not-written" => [
+      Fix { title: "write the test — `n != 0`, `len(v) > 0`, `s != \"\"`", condition: "the question is what the value holds", door: "truthiness · @F12" },
+      Fix { title: "declare the value with a `?` (`n: integer?`)", condition: "the question is whether the value is there", door: "truthiness · @F12" },
     ],
     "unreachable-match-arm" => [
       Fix { title: "delete the arm — an earlier one already matches", condition: "", door: "pattern matching · @F29" },
@@ -218,9 +218,6 @@ pub fn of_code(code: text) -> vector<Fix> {
     ],
     "else-never-runs" => [
       Fix { title: "drop the `?` / `?? Type {{ … }}` from the place", condition: "if the arm should run when the element is absent; otherwise drop the `else`", door: "a store's failure arm · @F126" },
-    ],
-    "redundant-null-negation" => [
-      Fix { title: "compare the VALUE instead (`x == 0`)", condition: "you meant to test what the value IS, not whether it is present", door: "nullable values · @F1" },
     ],
     "unary-minus-binds-tighter" => [
       Fix { title: "parenthesise as `-(x ** y)`", condition: "you meant to negate the POWER, not the base", door: "operators · @F37" },

@@ -81,4 +81,4 @@ Warning[lost-write]: 'p' is written but never read — the write is LOST. A valu
 struct S986 { a: integer }
 fn main() { s = S986 { a: 1 }; println("{s.nosuch(width: 3)}"); }
 --- run 3
-Error: Unknown field S986.nosuch at an_unknown_method_with_a_named_argument_reports_one_error.loft:2:51|43
+Error: Unknown field S986.nosuch at an_unknown_method_with_a_named_argument_reports_one_error.loft:2:51|44

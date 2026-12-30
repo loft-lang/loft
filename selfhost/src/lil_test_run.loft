@@ -28,10 +28,12 @@ use el_ex_match;
 use el_ex_match_checks;
 use el_loop_walk;
 use el_buffers;
+use el_group_versions;
 use el_store_text;
 use el_tret;
 use el_drop;
 use el_ship_assertions;
+use el_sweep_check;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
@@ -337,6 +339,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
   el_ex_match_checks::check_match_post_pass2(e);
+  el_group_versions::mint_group_versions(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
@@ -355,6 +358,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_headers::refuse_lone_cycles(e);
   link_types::adopt(e);
   el_ship_assertions::strip(e);
+  el_sweep_check::report(e);
 }
 
 fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::El? {

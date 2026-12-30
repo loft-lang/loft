@@ -69,6 +69,7 @@ use param_walk;
 use el_ex_text_return;
 use el_ex_substitute;
 use el_ex_slot;
+use el_place_write;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -498,6 +499,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
 // (`@FR-F-Ret`): the substitution drops them, and they say which argument the answer borrows.
 fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text) -> integer {
   d = el::add_def(e, nm, ir::Position { ..el::def(e, g).position }, el::DT_FUNCTION);
+  e.instance_origins += [el::InstanceOrigin { d: d, template: g, vars: b.vars, types: b.types }];
   // `@FR-Cap-Call` — the instance is the template at these types, behind the same gate.
   e.b.data.definitions[d].cap = el::def(e, g).cap;
   ai = 0;
@@ -2212,6 +2214,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         sel_name = match el_ir::unspan(ops[2]!) { NdText { s: snm } => snm, _ => "" };
         sel_list: vector<ir::Node> = [];
         sel_tps: vector<ir::TypeT> = [];
+        sel_names: vector<text> = [];
         rhs_s = if len(ahs) > 0 { ahs } else { [h] };
         rbs_s = if len(abounds) > 0 { abounds } else { [bound] };
         for sop in ops[3..] {
@@ -2225,6 +2228,8 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
               }
               sel_list += [sab[0].operators[0] ?? ir::NdNull];
               sel_tps += [satp];
+            } else if sab[0].name == "tvselectnames" {
+              sel_names = [for snn in sab[0].operators { match snn { NdText { s: sns } => sns, _ => "" } }];
             },
             _ => {}
           }
@@ -2236,7 +2241,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           }
         }
         if el_types::any_names_type_var(e, sel_tps) {
-          re_ops: vector<ir::Node> = [ops[0]!, ops[1]!, ops[2]!] + [for sv0 in sel_list { el_ir::v_block([sv0], sel_tps[sv0#index] ?? ir::TyVoid, "tvselectarg") }];
+          re_ops: vector<ir::Node> = [ops[0]!, ops[1]!, ops[2]!] + [for sv0 in sel_list { el_ir::v_block([sv0], sel_tps[sv0#index] ?? ir::TyVoid, "tvselectarg") }] + (if len(sel_names) == 0 { [] } else { [ops[len(ops) - 1]!] });
           bl.operators = re_ops;
           bl.result = [exp_ret];
           return ir::NdBlock { block: [bl] };
@@ -2249,7 +2254,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         sel_set = if sel_set0 >= 0 && el::def(e, sel_set0).def_type == el::DT_DYNAMIC { sel_set0 } else { -1 };
         sel_pos = if ctx_d >= 0 { ir::Position { ..el::def(e, ctx_d).position } } else { ir::Position { file: e.file, line: 1, pos: 1 } };
         sel_d = if sel_set >= 0 || len(el_ex_substitute::visible_iface_defaults(e, sel_src, sel_name)) > 0 {
-          el_dispatch::select(e, sel_set, sel_name, sel_tps, sel_pos, only: sel_src, arg_vals: sel_list)
+          el_dispatch::select(e, sel_set, sel_name, sel_tps, sel_pos, only: sel_src, arg_vals: sel_list, names: sel_names)
         } else {
           el_ex_member::find_fn(e, sel_name, if len(sel_tps) > 0 { el_ex_member::routed_receiver(sel_tps[0]!, sel_tps) } else { ir::TyVoid }, sel_src)
         };
@@ -2298,7 +2303,13 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         te_base = if len(ops) == 3 { match el_ir::unspan(ops[2]!) { NdInt { n: tbp } => tbp, _ => 0 } } else { 0 };
         saved_fp_te = e.first_pass;
         e.first_pass = false;
-        tes_out = el_ex_object::tuple_field_set(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set");
+        // An element being appended is a new one: no member of its value reads it.
+        appended = match el_ir::unspan(ops[0]!) { NdVar { n: tev } => tev >= 0 && tev < len(vars.vars) && vars.inline_refs.contains(tev), _ => false };
+        tes_out = if appended {
+          el_ex_object::tuple_field_set(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set")
+        } else {
+          el_place_write::tuple_place_write(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set")
+        };
         e.first_pass = saved_fp_te;
         if tes_out != null {
           return tes_out!;
@@ -2832,10 +2843,10 @@ fn join_leaves(e: el::El, f: ir::Function, n: ir::Node, params: vector<integer>,
         // A temp the branch itself hoists its subject into (`v[0] ?? d`, `v[0]!`) is that
         // subject; any other local owns what it holds.
         subject = hoisted_subject(root, v);
-        if subject is NdNull || (match el_ir::unspan(subject) { NdVar { n: sv } => sv == v, _ => false }) {
+        if len(subject) == 0 || (match el_ir::unspan(subject[0]!) { NdVar { n: sv } => sv == v, _ => false }) {
           marks[0] = 1;
         } else {
-          join_leaves(e, f, subject, params, marks, root);
+          join_leaves(e, f, subject[0]!, params, marks, root);
         }
       }
     },
@@ -2844,14 +2855,15 @@ fn join_leaves(e: el::El, f: ir::Function, n: ir::Node, params: vector<integer>,
   }
 }
 
-// What the branch `n` binds its own temp `v` to, or `NdNull` where it binds it to nothing.
-fn hoisted_subject(n: ir::Node, v: integer) -> ir::Node {
+// What the branch `n` first binds its own temp `v` to; empty where it binds it to nothing.  (A temp
+// that starts at null, as a copied view's does, is bound: it holds no value the arm built.)
+fn hoisted_subject(n: ir::Node, v: integer) -> vector<ir::Node> {
   match el_ir::unspan(n) {
-    NdSet { var, inner } => if var == v { return inner; },
+    NdSet { var, inner } => if var == v { return [inner]; },
     NdBlock { block } => {
       for o in block[0].operators {
         hb = hoisted_subject(o, v);
-        if !(hb is NdNull) {
+        if len(hb) > 0 {
           return hb;
         }
       }
@@ -2859,18 +2871,18 @@ fn hoisted_subject(n: ir::Node, v: integer) -> ir::Node {
     NdInsert { items } => {
       for o in items {
         hi = hoisted_subject(o, v);
-        if !(hi is NdNull) {
+        if len(hi) > 0 {
           return hi;
         }
       }
     },
     NdIf { t, f: el } => {
       ht = hoisted_subject(t, v);
-      return if ht is NdNull { hoisted_subject(el, v) } else { ht };
+      return if len(ht) > 0 { ht } else { hoisted_subject(el, v) };
     },
     _ => {}
   }
-  ir::NdNull
+  []
 }
 
 pub fn bare_param_leaf(f: ir::Function, n: ir::Node) -> boolean {

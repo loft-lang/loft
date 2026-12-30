@@ -366,7 +366,7 @@ loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuil
 such a store, a record's or a collection's (`Data::release_cascade_nr`;
 `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
-its own), it holds a record nobody built, as does a vector literal's backing no element was put in (`LOFT_RECORDS_NO_PLACEHOLDER=1` reads both as built).  An element copied out of such a backing shares its lease (`LOFT_RECORDS_NO_ELEMENT_LEASE=1` lets it be).
+its own), it holds a record nobody built, as does a vector literal's backing no element was put in, or the empty store a list's null gives it (`LOFT_RECORDS_NO_PLACEHOLDER=1` reads all three as built).  An element copied out of such a backing shares its lease (`LOFT_RECORDS_NO_ELEMENT_LEASE=1` lets it be).
 The answer of a call that is copied or appended whole hands its lease to the copy, and its buffer is
 freed bare (`[mk(2), mk(3)]` of vectors; `LOFT_RECORDS_NO_COPIED_ANSWER_LEASE=1` leaves the lease there).
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
@@ -456,6 +456,10 @@ A store keeps a COVER: the variables that, on every path where it is live, name 
 under its key (an older generation stands for several).  A bind adds its name and a rebind drops
 it; a capture slot, a record field or a hand-over makes it unknown.  A certain free that empties
 it leaves the key not live: its names are all freed (`LOFT_RECORDS_NO_COVER=1`).
+The members a stored tuple is read into (`{ __ref_2 = make(i); (…); OpFreeRef(__disp_1) }`) are the
+tuple literal's, not the last statement's: the scope pass puts its releases after it
+(`value_statement`).  With `LOFT_NO_TUPLE_RECORD_MOVE=1` the record such a tuple was read from
+releases its members beside the tuple they went into (cell `C-Tuple/3524-a-converted-…`).
 A tuple value no tuple local takes (a function's answer, an argument) hands on what each member
 names, and a later free of one is a `wrong-end` (`@FR-L-CapOwn`).  The heap graphs do not follow
 a tuple's members (their value register reads unknown there), so they veto no finding about a

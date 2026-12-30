@@ -47,7 +47,7 @@ No probe file or harness is committed yet.
 | LB4 infinite generator | **PASS** both (2026-09-22, loft#1586) | was: native runs away, OOM-killed at the 2 GB cap — `while` was outside CL-9 slice 1 |
 | LB5 abandon frees | **PASS** both | |
 | LC1 action table of fn-refs | **PASS** both | real keyed form: `struct Action { name: text, f: fn(Player) }` in `hash<Action[name]>`, use site `(actions[cmd] ?? noop).f(p)` — one line |
-| LC2 with captures | FAIL | named refusal: *"collection of a struct type that holds a capturing closure is not supported"* (OCAML_BAR B1's root) |
+| LC2 with captures | FAIL | named refusal: *"a collection cannot hold `Action`: its field `f` stores a closure with captures"* (OCAML_BAR B1's root) |
 | LC3 function by runtime name | FAIL | no `fn_named`; and calling a parenthesised fn value, `(f ?? g)(p)`, does not parse |
 | LC4 variadics | PARTIAL | refused at parse time (*"Syntax error: unexpected '..'"*), no crash — but it names no alternative |
 | LD1 type-directed inner literal | **PASS** both | `spawns: [{ x: 1, y: 2, kind: Bat }, …]` works — the entry expected FAIL |

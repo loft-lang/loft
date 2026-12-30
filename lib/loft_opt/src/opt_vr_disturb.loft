@@ -489,7 +489,7 @@ fn collect_leaf_place(b: ir::Bundle, val: ir::Node, param_var: integer, nullable
 }
 
 // `projection_walk` (no nullable reads): the place a projection chain names.
-fn projection_place(b: ir::Bundle, value: ir::Node) -> Place {
+pub fn projection_place(b: ir::Bundle, value: ir::Node) -> Place {
   projection_walk(b, value, false, 0)
 }
 

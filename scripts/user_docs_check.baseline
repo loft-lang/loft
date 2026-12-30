@@ -3,7 +3,6 @@ tests/comparisons/enum-dispatch.loft	empty-body-return	1
 tests/comparisons/enum-dispatch.loft	never-read	6
 tests/comparisons/enum-dispatch.loft	variant-field-unchecked	1
 tests/comparisons/loops.loft	never-read	1
-tests/comparisons/null.loft	warning	1
 tests/comparisons/structs.loft	lost-write	1
 tests/docs/03-integer.loft	narrow-fallback	1
 tests/docs/08-struct.loft	omitted-field-zero	1
@@ -21,5 +20,4 @@ tests/reference/skill-is-and-match.loft	variant-field-unchecked	3
 tests/reference/tree-walk.loft	never-read	1
 tests/reference/two-collections.loft	warning	1
 tests/reference/types-null-arithmetic.loft	divide-by-constant-zero	1
-tests/reference/types-null-arithmetic.loft	redundant-null-negation	1
 tests/reference/vector-views.loft	warning	3

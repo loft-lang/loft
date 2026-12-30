@@ -96,14 +96,14 @@ fn the_reserved_null_of_each_scalar_is_the_value_the_page_names() {
   assert(sf_float != 0.0, "the float null compares equal to zero");
 
   sf_char = '\0';
-  assert(!sf_char, "the NUL character is not the character null");
+  assert(sf_char == null, "the NUL character is not the character null");
   assert((sf_char ?? 'x') == 'x', "`??` does not discharge the NUL character");
 
   sf_text = "\0";
   assert(sf_text != null, "a single NUL is the text null");
   assert((sf_text ?? "d") == "\0", "`??` discharges the NUL text");
   assert(len(sf_text) == 1, "the NUL text has no character: {len(sf_text)}");
-  assert(!(!""), "the empty string reads as null");
+  assert("" != null, "the empty string reads as null");
 
   // Three states, and each pair of them is distinguishable.
   sf_missing = SafetyBool.parse(`{{}}`);

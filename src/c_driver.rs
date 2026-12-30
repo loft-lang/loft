@@ -868,9 +868,11 @@ fn wasm_build_failure(cc: &str, said: &str) -> String {
         "unable to find",
         // A header found on the HOST's path: no WASI sysroot was found at all.
         "/usr/include/",
-    ]
-    .iter()
-    .any(|m| said.contains(m));
+    ];
+    // (Debian keeps the WASI libc itself under `/usr/include/wasm32-wasi`, so an error of the C
+    // that names one of its headers is no missing toolchain.)
+    let said_elsewhere = said.replace("/usr/include/wasm32", "");
+    let missing = missing.iter().any(|m| said_elsewhere.contains(m));
     if missing {
         return format!(
             "--native-wasm: the wasm32 toolchain is incomplete; {}.\n{}",
@@ -1309,7 +1311,7 @@ fn split_build(
         .cloned()
         .collect();
     let cache = cache.filter(|dir| cache_dir_ready(dir));
-    crate::build_times::since_mark("program front end", "this process");
+    crate::build_times::since_mark("C written", "this process");
     let front = loft::timeout::file_samples();
     let units: Vec<&str> = text
         .split(loft::c::SPLIT_UNIT)

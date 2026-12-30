@@ -62,7 +62,11 @@ fn is_text(t: ir::TypeT) -> boolean {
 
 // Can the script supply it?  An import answers a scalar or nothing, and is handed scalars, texts and
 // vectors; a native whose symbol is its own function's name is one of loft's.
+// The kernel's (`engine_host`) are loft's whatever they are called: the runtime has them in a page too.
 fn imported(def: const ir::Definition) -> boolean {
+  if opt_native_refusal::in_binary(def.native).starts_with("loft_kernel_") {
+    return false;
+  }
   answer = def.returned[0] ?? ir::TyVoid;
   if def.native == def.name || is_text(answer) || is_vector(answer) || own::has_heap_dep(answer) {
     return false;

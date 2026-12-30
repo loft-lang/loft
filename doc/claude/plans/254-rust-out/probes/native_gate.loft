@@ -1,0 +1,281 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which functions of a library run compiled under an interpreted program (`@F128`, @C71).
+//
+// A function is compiled when its body and every function it calls can be, so compiled code never
+// needs a function that is interpreted, and when its parameters and its answer cross the bridge
+// between the two.  When unsure, it is interpreted: the answer is the same, only slower.
+
+use ir;
+use binds;
+use own;
+use el_ir;
+use type_names;
+
+const DEF_FUNCTION = 1;
+const DEF_INTERFACE = 10;
+
+pub enum Decline {
+  Compiles,
+  NotFunction,
+  CBinding,
+  Yields,
+  CallsValue,
+  Calls { callee: integer },
+  ReflectsByName,
+}
+
+// What a parameter is to the bridge: a value of the caller's, a text the bridge holds for the
+// call, or the place the answer is built in.
+pub enum Crossing { AsValue, AsWorkText, AsDestination }
+
+fn full_scalar(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyInteger { spec } => spec.forced_size == 0,
+    TyFloat => true,
+    TyBoolean => true,
+    _ => false
+  }
+}
+
+fn scalar(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyInteger => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    _ => false
+  }
+}
+
+// Can compiled code call a value of this function type that names a function it does not have, by
+// calling back into the interpreter?
+pub fn upcall_carries(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyFunction { args, result } => {
+      for p in args {
+        if !(full_scalar(p) || binds::base(p) is TyText || own::is_dbref(binds::base(p))) { return false; }
+      }
+      full_scalar(result) || match binds::base(result) {
+        TyVoid => true,
+        TyNull => true,
+        TyText => true,
+        TyReference => true,
+        TyVector => true,
+        TyEnum { is_ref } => is_ref,
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+fn generator_crosses(t: ir::TypeT) -> boolean {
+  full_scalar(t) || binds::base(t) is TyText || own::is_dbref(binds::base(t))
+}
+
+// Has a generator that yields `t` a form in compiled code?
+fn yield_carried(t: ir::TypeT) -> boolean {
+  match t {
+    TyTuple { elems } => len(elems) > 0 && len([for x in elems if !tuple_slot(x) { 1 }]) == 0,
+    TyFunction => true,
+    TyEnum => true,
+    _ => binds::base(t) is TyText || own::is_dbref(binds::base(t)) || own::is_scalar(t)
+  }
+}
+
+fn tuple_slot(t: ir::TypeT) -> boolean {
+  own::is_scalar(t) || binds::base(t) is TyText || own::is_dbref(binds::base(t))
+}
+
+fn returned_leaf(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyTuple { elems } => len(elems) > 0 && len([for x in elems if !returned_leaf(x) { 1 }]) == 0,
+    _ => full_scalar(t)
+  }
+}
+
+fn handed_leaf(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyTuple { elems } => len([for x in elems if !handed_leaf(x) { 1 }]) == 0,
+    _ => full_scalar(t) || binds::base(t) is TyText || own::is_dbref(binds::base(t))
+  }
+}
+
+fn bridge_type(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyTuple { elems } => len([for x in elems if !handed_leaf(x) { 1 }]) == 0,
+    TyRefVar { inner } => full_scalar(inner) || own::is_dbref(binds::base(inner)),
+    TyIterator { step } => generator_crosses(step),
+    TyText => true,
+    TyEnum => true,
+    _ => scalar(t) || own::is_dbref(binds::base(t))
+  }
+}
+
+pub fn is_text_work_buffer(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyRefVar { inner } => binds::base(inner) is TyText,
+    _ => false
+  }
+}
+
+// How parameter `a` crosses; null when it cannot.
+pub fn crossing(a: ir::Attribute, answers_text: boolean) -> Crossing? {
+  t: ir::TypeT = a.typedef[0] ?? ir::TyVoid;
+  if is_text_work_buffer(t) {
+    return if answers_text { AsWorkText } else { null };
+  }
+  if a.hidden {
+    return match binds::base(t) {
+      TyVector => AsDestination,
+      TyReference => AsDestination,
+      TyEnum { is_ref } => if is_ref { AsDestination } else { null },
+      _ => null
+    };
+  }
+  if binds::base(t) is TyFunction {
+    return if upcall_carries(t) { AsValue } else { null };
+  }
+  if bridge_type(t) { AsValue } else { null }
+}
+
+fn answer_crosses(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyVoid => true,
+    TyNull => true,
+    TyText => true,
+    TyEnum => true,
+    TyFunction => true,
+    TyIterator { step } => generator_crosses(step),
+    TyTuple => returned_leaf(t),
+    _ => scalar(t) || own::is_dbref(binds::base(t))
+  }
+}
+
+// Why the parameters or the answer of `d` cannot cross; "" when they can.
+pub fn bridge_decline(b: ir::Bundle, d: integer) -> text {
+  def = b.data.definitions[d]!;
+  ret: ir::TypeT = def.returned[0] ?? ir::TyVoid;
+  if !answer_crosses(ret) {
+    return "it returns `{type_names::type_name(b, ret)}`, which the bridge cannot carry";
+  }
+  for a in def.attributes {
+    if crossing(a, binds::base(ret) is TyText) == null {
+      return "its parameter `{a.name}: {type_names::type_name(b, a.typedef[0] ?? ir::TyVoid)}` cannot cross the bridge";
+    }
+  }
+  ""
+}
+
+// A member an interface declares, or the stand-in for one on a type variable: nothing calls it.
+pub fn is_interface_member(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d]!;
+  (def.name.starts_with("t_") && def.name.contains("#g")) || (def.parent >= 0 && def.parent < len(b.data.definitions) && b.data.definitions[def.parent]!.def_type == DEF_INTERFACE)
+}
+
+fn fn_decline(b: ir::Bundle, d: integer, seen: vector<boolean>) -> Decline {
+  if d < 0 || d >= len(b.data.definitions) { return NotFunction; }
+  // (A cycle: it is being read further up.)
+  if seen[d]! { return Compiles; }
+  seen[d] = true;
+  def = b.data.definitions[d]!;
+  if def.def_type != DEF_FUNCTION || is_interface_member(b, d) { return NotFunction; }
+  // (What a C symbol implements is not compiled again.)
+  if def.c_symbol != "" { return CBinding; }
+  // (A unit knows its library's types alone; the caller names one of the program's.)
+  if def.name == "n_type_named" { return ReflectsByName; }
+  match binds::base(def.returned[0] ?? ir::TyVoid) {
+    TyIterator { step } => if !yield_carried(step) { return Yields; },
+    _ => {}
+  }
+  walk(b, d, def.code[0] ?? ir::NdNull, seen)
+}
+
+fn walk_all(b: ir::Bundle, owner: integer, items: vector<ir::Node>, seen: vector<boolean>) -> Decline {
+  for x in items {
+    r = walk(b, owner, x, seen);
+    if !(r is Compiles) { return r; }
+  }
+  Compiles
+}
+
+// The first thing in `n`, code of function `owner`, that keeps it from being compiled.
+pub fn walk(b: ir::Bundle, owner: integer, n: ir::Node, seen: vector<boolean>) -> Decline {
+  match n {
+    NdCallRef { var, args } => {
+      tp = if owner >= 0 && owner < len(b.data.definitions) { b.data.definitions[owner]!.variables.variables[var]?.type_def[0] ?? ir::TyVoid } else { ir::TyVoid };
+      if upcall_carries(tp) { walk_all(b, owner, args, seen) } else { CallsValue }
+    },
+    NdCall { def_nr, args } => {
+      if !(def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.c_symbol != "") {
+        r = fn_decline(b, def_nr, seen);
+        if !(r is Compiles) { return Calls { callee: def_nr }; }
+      }
+      walk_all(b, owner, args, seen)
+    },
+    _ => walk_all(b, owner, el_ir::children(n), seen)
+  }
+}
+
+fn fresh(b: ir::Bundle) -> vector<boolean> { [for _ in b.data.definitions { false }] }
+
+// Why the body of `d` cannot be compiled.
+pub fn decline(b: ir::Bundle, d: integer) -> Decline { fn_decline(b, d, fresh(b)) }
+
+// Does function `d` run compiled in a library's unit?
+pub fn runs_compiled(b: ir::Bundle, d: integer) -> boolean {
+  decline(b, d) is Compiles && bridge_decline(b, d) == ""
+}
+
+// Why function `d` is interpreted, as the trace says it; "" when it is not.
+pub fn explain(b: ir::Bundle, d: integer) -> text {
+  chain: vector<text> = [];
+  at = d;
+  #ends "each round follows one call, eight at most"
+  while true {
+    why = match decline(b, at) {
+      Compiles => "",
+      Calls { callee } => {
+        if len(chain) < 8 && callee != at {
+          chain += [if callee >= 0 && callee < len(b.data.definitions) { b.data.definitions[callee]!.name } else { "?" }];
+          at = callee;
+          continue;
+        }
+        "a cycle through `{b.data.definitions[callee]?.name ?? "?"}`"
+      },
+      NotFunction => "an unknown callee",
+      CBinding => "a `#c` binding (the C symbol is the implementation)",
+      Yields => "a generator whose yield has no compiled form",
+      CallsValue => "a call through a function value of a signature the interpreter cannot be called back with",
+      ReflectsByName => "`type_named`, which a library unit answers from its own types only"
+    };
+    if why == "" { break; }
+    return if len(chain) == 0 { "its body uses {why}" } else { "it calls `{chain.join("` → `")}`, which uses {why}" };
+  }
+  bridge_decline(b, d)
+}
+
+// The functions under directory `dir` that a program can name and that a unit may answer for: public,
+// written in loft, and no instance of a generic one.
+pub fn candidates(b: ir::Bundle, dir: text) -> vector<integer> {
+  [for def in b.data.definitions if def.def_type == DEF_FUNCTION && def.pub_visible && !own_name(def.name).starts_with("__")
+    && !is_interface_member(b, def#index) && def.instance_of < 0
+    && (def.native == "" || def.native.starts_with("loft_shared_")) && def.c_sig == ""
+    && def.position.file.starts_with("{dir}/") { def#index }]
+}
+
+fn own_name(stored: text) -> text { if stored.starts_with("n_") { stored[2..] } else { stored } }
+
+// What `LOFT_TRACE_NATIVE_GATE` prints of library `name` in `dir`.
+pub fn partition_lines(b: ir::Bundle, dir: text, name: text) -> vector<text> {
+  at = candidates(b, dir);
+  why: vector<text> = [for d in at { explain(b, d) }];
+  out: vector<text> = ["[native-gate] {name}: {len([for w in why if w == "" { 1 }])} of {len(at)} callable functions compiled"];
+  lines: vector<text> = [for d in at if why[d#index]! != "" { "[native-gate]   `{b.data.definitions[d]!.name}` interpreted — {why[d#index]!}" }];
+  lines.sort();
+  out + lines
+}

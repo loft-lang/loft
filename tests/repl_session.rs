@@ -2359,29 +2359,34 @@ fn a_hash_session_variable_keeps_its_changes() {
     let _ = fa::remove_file(&path);
 }
 
-/// An enum declared in the session whose record variant shares its name with a stdlib one
-/// (`FileResult.Other`) leaves the stdlib's variant its own type.  A variant's bare name is
-/// the first declared, so a cast that names it reads the stdlib's plain value and is refused
-/// as such — what a file declaring two such enums answers — never a crash in the cast.
+/// `(F-Std)` — an enum declared in the session whose record variant shares its name with a stdlib
+/// one (`FileResult.Other`): the bare name is the session's, as a file's own is there, and the
+/// stdlib's variant keeps its own type behind its enum.
 /// @falsified-at: the variant-type sync looking the name up flat (`def_nr`), which wrote
 ///   `Op`'s type onto `FileResult.Other`: the cast indexed its empty field list and panicked.
 #[test]
 fn a_variant_named_like_a_stdlib_one_leaves_the_stdlib_variant_its_type() {
     let mut s = session();
-    assert!(matches!(
-        s.eval("enum Op { Block { length: integer }, Other { n: integer } }"),
-        Eval::Ran
-    ));
-    let Eval::Error(diags) = s.eval("fn f(e: Op) -> integer { (e as Other?).n ?? -1 }") else {
-        panic!("the cast of a bare variant name the stdlib declared first is not refused");
-    };
-    assert!(
-        diags
-            .iter()
-            .any(|d| d.message.contains("a value of the plain enum 'FileResult'")),
-        "the refusal names another cause: {:?}",
-        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
-    );
+    for line in [
+        "enum Op { Block { length: integer }, Other { n: integer } }",
+        "fn f(e: Op) -> integer { (e as Other?).n ?? -1 }",
+        "r = FileResult.Other",
+    ] {
+        let r = s.eval(line);
+        assert!(matches!(r, Eval::Ran), "`{line}`: {r:?}");
+    }
+    for (read, want) in [
+        ("f(Other { n: 4 })", "4"),
+        ("f(Block { length: 2 })", "-1"),
+        ("r == FileResult.Other", "true"),
+        ("r == FileResult.Ok", "false"),
+    ] {
+        assert_eq!(
+            s.eval_value(read).expect("read evaluates").as_deref(),
+            Some(want),
+            "`{read}`"
+        );
+    }
     assert!(matches!(s.eval("y: Op = Other { n: 6 }"), Eval::Ran));
     assert!(matches!(
         s.eval("assert(match y { Other { n } => n, Block { length } => length } == 6, \"y\")"),
@@ -2546,4 +2551,286 @@ fn a_name_at_a_stop_is_the_stopped_functions() {
     assert!(!s.debug_continue());
     assert_eq!(s.value_of("n").as_deref(), Some("77"));
     assert_eq!(s.value_of("m").as_deref(), Some("\"sess\""));
+}
+
+/// `(F-Std)` at the prompt: a session's own declarations stand beside the standard library's, as
+/// a program's do.  Each cell: the declaration, what makes a value of it, what reading it shows.
+#[test]
+fn a_session_declares_the_names_a_program_may_declare() {
+    for (declare, make, read, want) in [
+        (
+            "struct Other { z: integer }",
+            "o = Other { z: 3 }",
+            "o.z",
+            "3",
+        ),
+        (
+            "struct NotFound { z: integer }",
+            "o = NotFound { z: 4 }",
+            "o.z",
+            "4",
+        ),
+        (
+            "struct File { z: integer }",
+            "o = File { z: 5 }",
+            "o.z",
+            "5",
+        ),
+        ("enum Format { Aa, Bb }", "o = Format.Bb", "o", "Format.Bb"),
+        ("enum Other { Aa, Bb }", "o = Other.Bb", "o", "Other.Bb"),
+        (
+            "enum Format { Aa, Bb }",
+            "o = [Format.Bb, Format.Aa]",
+            "o",
+            "[Format.Bb,Format.Aa]",
+        ),
+        (
+            "struct File { z: integer }",
+            "o = [File { z: 5 }]",
+            "o[0]",
+            "File{z:5}",
+        ),
+        ("type Format = integer;", "o: Format = 6", "o", "6"),
+        ("struct Other<T> { z: T }", "o = Other { z: 7 }", "o.z", "7"),
+    ] {
+        let mut s = session();
+        for line in [declare, make] {
+            let r = s.eval(line);
+            assert!(matches!(r, Eval::Ran), "`{line}`: {r:?}");
+        }
+        assert_eq!(
+            s.eval_value(read).expect("read evaluates").as_deref(),
+            Some(want),
+            "`{read}` after `{declare}`"
+        );
+    }
+}
+
+/// `(F-Std)` at a stop: a local is read at its own type, not at the library type of the same name.
+/// Each cell is asked bare, through a member and through an element, and one is written.
+/// @falsified-at: the frame readers finding a value's store type by its NAME
+///   (`Stores::name("File")`): `f` was read with the library `File`'s fields, past its record.
+#[test]
+fn a_stop_reads_a_local_whose_type_has_a_library_name() {
+    let mut s = session();
+    for d in [
+        "struct File { z: integer, w: text }",
+        "enum Format { Aa, Bb }",
+        "struct Holder { f: File, e: Format }",
+        "fn probe(k: integer) -> integer {\n  f = File { z: k + 4, w: \"ww\" };\n  \
+           fs = [File { z: 8, w: \"q\" }, f];\n  e = Format.Bb;\n  \
+           es = [Format.Bb, Format.Aa];\n  h = Holder { f: f, e: e };\n  \
+           k + f.z + len(fs) + len(es) + h.f.z + (if e == Format.Bb { 1 } else { 0 })\n}",
+    ] {
+        assert!(matches!(s.eval(d), Eval::Ran), "def {d:?}");
+    }
+    s.debug_stepping(true);
+    s.add_breakpoint("probe:7");
+    assert!(matches!(s.eval("probe(1)"), Eval::Paused), "paused");
+    for (read, want) in [
+        ("f", "File{z:5,w:\"ww\"}"),
+        ("f.z", "5"),
+        ("fs", "[File{z:8,w:\"q\"},File{z:5,w:\"ww\"}]"),
+        ("fs[0]", "File{z:8,w:\"q\"}"),
+        ("e", "Format.Bb"),
+        ("es", "[Format.Bb,Format.Aa]"),
+        ("es[1]", "Format.Aa"),
+        ("h", "Holder{f:File{z:5,w:\"ww\"},e:Format.Bb}"),
+        ("h.e", "Format.Bb"),
+    ] {
+        assert_eq!(s.debug_eval(read).as_deref(), Some(want), "`{read}`");
+    }
+}
+
+/// `(F-Std)`: the standard library's own `File` stays reached under the session's `File`, and a
+/// value of it is kept.
+#[test]
+fn a_sessions_type_and_the_standard_librarys_of_that_name_are_two() {
+    let mut s = session();
+    for line in [
+        "struct File { z: integer }",
+        "f = file(\"nothing.txt\")",
+        "g = File { z: 1 }",
+        "v = [f]",
+    ] {
+        let r = s.eval(line);
+        assert!(matches!(r, Eval::Ran), "`{line}`: {r:?}");
+    }
+    for (read, want) in [
+        ("f.path", "\"nothing.txt\""),
+        ("g.z", "1"),
+        ("v[0].path", "\"nothing.txt\""),
+        ("len(v)", "1"),
+    ] {
+        assert_eq!(
+            s.eval_value(read).expect("read evaluates").as_deref(),
+            Some(want),
+            "`{read}`"
+        );
+    }
+}
+
+/// A session keeps a value as a literal that names its type, so a declaration that takes that
+/// name is refused while the value is held — and the session goes on.
+#[test]
+fn a_declaration_that_takes_a_held_values_type_is_refused() {
+    let mut s = session();
+    assert!(matches!(s.eval("f = file(\"nothing.txt\")"), Eval::Ran));
+    let Eval::Error(why) = s.eval("enum Format { Aa, Bb }") else {
+        panic!("`Format` was accepted under a held `File`");
+    };
+    assert!(
+        why.iter()
+            .any(|e| e.message.contains("this session holds a value")),
+        "{why:?}"
+    );
+    assert_eq!(
+        s.eval_value("f.path").expect("read evaluates").as_deref(),
+        Some("\"nothing.txt\"")
+    );
+    assert!(matches!(s.eval("struct Other { z: integer }"), Eval::Ran));
+}
+
+/// `(E-Once)`: an input of several statements runs once, when it is typed, and every name it
+/// binds keeps its value; a list of records is no exception.
+#[test]
+fn a_line_of_several_statements_runs_once_and_keeps_what_it_binds() {
+    let log = std::env::temp_dir().join(format!("loft_once_{}.txt", std::process::id()));
+    let path = log.display().to_string().replace('\\', "/");
+    let mk = format!(
+        "fn mk() -> R {{ f = file(\"{path}\"); _ = f.write(\"{{f.content() ?? \"\"}}m\"); R {{ n: 2 }} }}"
+    );
+    let mut s = session();
+    for line in [
+        "struct R { n: integer }",
+        mk.as_str(),
+        "x = 4; mk(); y = x + 1",
+        "println(\"a;b\"); z: float = 1",
+        "v = [mk()]; w = v; v[0]!.n = 5",
+        "u = [mk()]",
+    ] {
+        let r = s.eval(line);
+        assert!(matches!(r, Eval::Ran), "`{line}`: {r:?}");
+    }
+    let ran = || fa::read_to_string(&log).expect("the log of the runs");
+    assert_eq!(ran(), "mmm", "each line ran when it was typed");
+    for (read, want) in [
+        ("x + y", "9"),
+        ("z", "1.0"),
+        ("v[0]!.n", "5"),
+        ("w[0]!.n", "2"),
+        ("u[0]!.n", "2"),
+    ] {
+        let got = s.eval_value(read).expect("read evaluates");
+        assert_eq!(got.as_deref(), Some(want), "`{read}`");
+    }
+    assert_eq!(ran(), "mmm", "a read runs nothing again");
+    let _ = fa::remove_file(&log);
+}
+
+/// A line that is refused leaves nothing of itself: the next one is told of an unknown name, not
+/// of a block that ended.
+#[test]
+fn a_refused_line_leaves_no_trace_of_what_it_bound() {
+    let mut s = session();
+    assert!(matches!(s.eval("x = 4; nope()"), Eval::Error(_)));
+    let Eval::Error(told) = s.eval("x") else {
+        panic!("`x` was never bound");
+    };
+    assert!(
+        told.iter().all(|d| d.message.contains("Unknown variable")),
+        "{told:?}"
+    );
+}
+
+/// loft#3543 — a declaration the session refuses leaves what stood before it as it was.  Each
+/// cell: the inputs that hold, the refused one, the inputs after it, and the answer.
+#[test]
+fn a_refused_declaration_leaves_nothing_behind() {
+    for (before, refused, after, read, want) in [
+        (
+            &["struct Ot { z: integer }"][..],
+            "fn go(self: Ot) -> integer { self.z + nope }",
+            &["fn go(self: Ot) -> integer { self.z }", "o = Ot { z: 3 }"][..],
+            "o.go()",
+            "3",
+        ),
+        (
+            &["fn f(a: integer) -> integer { a }"],
+            "fn f(a: text) -> integer { nope }",
+            &["fn f(a: text) -> integer { a.len() }"],
+            "f(1) + f(\"abc\")",
+            "4",
+        ),
+        (
+            &["struct Ot { z: integer }", "o = Ot { z: 3 }"],
+            "struct Ot { y: integer }",
+            &["struct Row<T> { a: T }", "r = Row { a: o }"],
+            "r.a.z",
+            "3",
+        ),
+        (
+            &["struct Ot { z: integer }"],
+            "struct Ot { const z: integer }",
+            &["o = Ot { z: 3 }", "o.z = 5"],
+            "o.z",
+            "5",
+        ),
+        (
+            &["enum En { Aa { a: integer }, Bb }", "e: En = Aa { a: 8 }"],
+            "enum En { Aa { b: text }, Dd { a: integer } }",
+            &[],
+            "match e { Aa { a } => a, Bb => 2 }",
+            "8",
+        ),
+    ] {
+        let mut s = session();
+        for line in before {
+            let r = s.eval(line);
+            assert!(matches!(r, Eval::Ran), "`{line}`: {r:?}");
+        }
+        assert!(matches!(s.eval(refused), Eval::Error(_)), "`{refused}`");
+        for line in after {
+            let r = s.eval(line);
+            assert!(matches!(r, Eval::Ran), "`{line}` after `{refused}`: {r:?}");
+        }
+        assert_eq!(
+            s.eval_value(read).expect("read evaluates").as_deref(),
+            Some(want),
+            "`{read}` after `{refused}`"
+        );
+    }
+}
+
+/// loft#3544 and `(F-Visible)`: a private field of a library's record is refused at the prompt as
+/// in a program, and the session's own copy of such a record still answers.
+#[test]
+fn a_librarys_private_field_is_refused_and_its_record_still_answers() {
+    let dir = std::env::temp_dir().join(format!("loft_private_{}", std::process::id()));
+    fa::create_dir_all(dir.join("hidden/src")).expect("make the library");
+    fa::write(
+        dir.join("hidden/loft.toml"),
+        "[package]\nname = \"hidden\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("write its manifest");
+    fa::write(
+        dir.join("hidden/src/hidden.loft"),
+        "pub struct Box { pub n: integer, hid: integer }\n\
+         pub fn mk(n: integer) -> Box { Box { n: n, hid: n * 2 } }\n\
+         pub fn big(self: Box) -> boolean { self.hid > 5 }\n",
+    )
+    .expect("write its source");
+    let libs = vec![dir.to_string_lossy().into_owned()];
+    let mut s = ReplSession::new_with_libs("default", &libs).expect("load stdlib");
+    for line in ["use hidden::*;", "b = mk(4)"] {
+        let r = s.eval(line);
+        assert!(matches!(r, Eval::Ran), "`{line}`: {r:?}");
+    }
+    assert_eq!(
+        s.eval_value("b.big()").expect("read evaluates").as_deref(),
+        Some("true")
+    );
+    assert!(matches!(s.eval("x = b.hid"), Eval::Error(_)));
+    assert!(matches!(s.eval("c = Box { n: 1, hid: 2 }"), Eval::Error(_)));
+    let _ = fa::remove_dir_all(&dir);
 }

@@ -3926,6 +3926,10 @@ impl Parser {
                 && !self.vars.is_argument(*nr)
                 // `read-in-own-binding` named the read already.
                 && !self.starts_binding(*nr)
+                // The element a list's item is built in stands where the item itself has no
+                // value: the name that left it so has its report.
+                && !(self.vars.name(*nr).starts_with("_elm_")
+                    && self.lexer.diagnostics().level() >= Level::Error)
             {
                 // Name it, like every sibling site does (`objects.rs` reports `Unknown
                 // variable 'x' — did you mean 'y'?`).  A bare "Unknown variable" leaves
@@ -5138,7 +5142,7 @@ impl Parser {
         }
         *ctp = match &*ctp {
             Type::RefVar(inner) => inner.base().clone(),
-            other => other.base().clone(),
+            other => other.present(),
         };
         let lhs_type = ctp.clone();
         // @PLN17: boolean now has a real null sentinel (255), so `??` works — the
@@ -5778,6 +5782,7 @@ impl Parser {
         // not contain.  The parenthesised `(v?)[0]` escaped only because a sub-expression
         // parse enters with no expected type, which falls through to the same `lhs_type.base()`
         // this now takes directly.
+        let default_at = *self.lexer.peek_pos();
         let postfix_default = self.pending_default_src.is_some();
         let rhs_hint = if postfix_default || matches!(var_tp, Type::Unknown(_) | Type::Null) {
             lhs_type.base()
@@ -6059,8 +6064,13 @@ impl Parser {
         // unknown function, an undefined type — so there is no value type for the default to
         // miss, and a report here is that one error said again for every `??` downstream of
         // it (a library's one unresolved name gave sixteen).
-        if !self.convert_admitting(&mut rhs, &rhs_type, &result_type)
-            && !self.first_pass
+        if !self.convert_joined(
+            &mut rhs,
+            &rhs_type,
+            &result_type,
+            "the default of `??`",
+            Some(&default_at),
+        ) && !self.first_pass
             && !matches!(result_type.unrewritten(), Type::Never)
         {
             // @PLN102 arc-E — `convert` FAILED: the default `d` is not assignable to the
@@ -6110,6 +6120,12 @@ impl Parser {
                 concept: "null coalescing",
                 concept_ref: "@F2",
             });
+            if precedence {
+                // Read as it was meant, a test: its reader has nothing more to report.
+                *code = Value::Boolean(false);
+                *ctp = Type::Boolean;
+                return;
+            }
         }
         // `convert(value → result_type)` widens the value branch when widen_ints,
         // and is a no-op otherwise (result_type == lhs_type).
@@ -6506,8 +6522,10 @@ impl Parser {
         // shape question answers alike for `τ` and `τ?`.  A `-> S?` callee delivers the same
         // record a `-> S` one does (`@FR-L-Null`: same layout, same store), so a bare
         // `matches!` here would answer NO for exactly the subjects `?` is written on.
+        // A branch of literals wears the first pass's marker around that shape, and the return's
+        // delivery is chosen in that pass.
         matches!(
-            lhs_type.base(),
+            lhs_type.peel_rewritten().base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
         ) && (self.every_tail_is_an_owned_call(code) || self.branch_mints_on_every_arm(code))
     }
@@ -6583,12 +6601,29 @@ impl Parser {
             Value::Null | Value::Enum(..) => true,
             Value::Call(d, _) if self.data.def(*d).name() == "OpNullRefSentinel" => true,
             Value::Block(bl) if bl.name == "Object" || bl.name == "EnumUnitLit" => true,
-            // The first pass writes a literal with no buffer (`default_is_owned`).
+            // The first pass writes a literal with no buffer (`default_is_owned`), one of a single
+            // field as the write of that field into nothing.
             Value::Insert(_) if self.first_pass => true,
-            Value::If(_, a, b) => self.arm_mints(a) && self.arm_mints(b),
-            Value::Block(bl) if bl.name != "ncc" => {
-                bl.operators.last().is_some_and(|t| self.arm_mints(t))
+            Value::Call(d, args)
+                if self.first_pass
+                    && matches!(args.first(), Some(Value::Null))
+                    && crate::parser::op_writes_first_arg(self.data.def(*d).name()) =>
+            {
+                true
             }
+            // A call which may hand back its argument, held in a temp and copied out
+            // (`Parser::lift_borrowing_call_value`); the first pass reads it as the call it is.
+            Value::Insert(ops) => {
+                matches!(ops.first().map(Value::unspan), Some(Value::Set(h, call))
+                if self.vars.name(*h).starts_with("___arm_call")
+                    && self.every_tail_is_an_owned_call(call))
+            }
+            Value::If(_, a, b) => self.arm_mints(a) && self.arm_mints(b),
+            // (A literal that names no field, `W { }`, is nothing at all in the first pass.)
+            Value::Block(bl) if bl.name != "ncc" => bl
+                .operators
+                .last()
+                .map_or(self.first_pass, |t| self.arm_mints(t)),
             other => self.every_tail_is_an_owned_call(other),
         }
     }
@@ -6608,6 +6643,7 @@ impl Parser {
             Type::Optional(inner) => {
                 Self::frame_view_of(inner, tmp).map(|v| Type::Optional(Box::new(v)))
             }
+            Type::Rewritten(inner) => Self::frame_view_of(inner, tmp),
             // A tuple subject arrives boxed in `__ncc_N` and is unboxed into member reads of
             // that store: each heap member views it as a record result does (attic 1451 — typed
             // owning, the binding freed `t.0`, a field of the box, and `__ncc_N` freed the box).

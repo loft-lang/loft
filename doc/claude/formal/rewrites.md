@@ -4358,7 +4358,9 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  runtime enters, a host's call — takes the rebound-parameter road at
                  that same site: a store of its own, minted there and released at exit
                  against the entry witness (O-Buffer's callee half), so no route owes
-                 the callee a buffer and a null is never a wrong answer.  The mention
+                 the callee a buffer and a null is never a wrong answer.  A program that
+                 is edited while it runs (Disp-World) lends no list: a saved body that
+                 builds one more would need another frame of its call sites.  The mention
                  test IS the escape proof: with a scalar element every admitted operand
                  position yields a scalar or nothing, so no view, copy or link of the
                  store can leave the frame.  A loft-bodied callee may take the local BY
@@ -4388,15 +4390,16 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  dead-store lint's subject; an ENTRY POINT, which no caller hands a buffer,
                  and a HOOK (`OpDrop`, the cascade that calls it, `OpCopy`), whose calls the
                  scope pass places after the rewrite with the record alone;
-                 a local numbered before an argument in a function whose RETURN TYPE
-                 carries deps — the swap that puts it after the arguments renumbers frame
-                 numbers, and those deps are attribute-space (the debug-assertions gate
-                 caught the swap rewriting `text[0]` to `text[3]`); a mention in a return or a tail,
+                 a mention in a return or a tail,
                  in a literal, a tuple, a link or a capture, a second assignment, a copy
                  into a local that is then not so used; an element type that is a
                  record or a text; a body that suspends or forks; `main`; a generic, a
                  synthetic, a lambda, a function a `FnRef` node names (a capturing
                  closure, a function value an iterator yields); a `par` worker.
+                 NUMBERING: attributes follow argument numbers, so a local numbered before
+                 an argument (a record that became the return buffer) first takes a new number
+                 past them all.  The result types of the body's own value keep their deps,
+                 which are attribute numbers.
                  TRANSITIVELY: a caller's work-ref minted for such a buffer, whose only
                  mentions are its entry null-init and work-buffer argument positions, is
                  itself a local that never leaves the frame and becomes a hidden

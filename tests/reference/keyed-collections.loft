@@ -41,7 +41,7 @@ fn test_a_lookup_is_a_test_and_a_miss_is_null() {
   found = false;
   if h[key] { found = true; }
   elem = idx[42, "foo"];    // null if not present
-  assert(found, "a present key is truthy");
+  assert(found, "a key that is present asks as true");
   assert((elem.v ?? -1) == 5, "the compound key found the row");
   assert(idx[42, "bar"] == null, "a miss is null");
 }

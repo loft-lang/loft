@@ -44,7 +44,7 @@ use el_ex_pattern;
 use el_ex_vector;
 use el_link_records;
 use el_cell;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_assign;
 use el_ex_proof;
 use el_ex_tuple;
@@ -723,6 +723,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.link_path = saved_path + vars.block_path;
       saved_reads = e.capture_reads;
       e.capture_reads = [];
+      saved_proven = e.capture_proven;
+      e.capture_proven = [];
       saved_rec = e.closure_rec;
       saved_var = e.closure_var;
       e.captures = caps;
@@ -773,6 +775,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.captures = saved_caps;
       e.link_path = saved_path;
       e.capture_reads = saved_reads;
+      e.capture_proven = saved_proven;
       e.closure_rec = saved_rec;
       e.closure_var = saved_var;
       e.context = ctx;
@@ -1212,7 +1215,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   // whose answer READS a shared record capture it also writes (`p.n = "z"; p.n`) borrows the
   // closure record (`text["__closure", "__work_ret"]`), which this port does not reproduce:
   // refused by name.  (Writing the capture and answering something else is carried.)
-  ltail = el_ex_deliver::tail_syntax(e, body);
+  ltail = el_ex_deliver_syntax::tail_syntax(e, body);
   if !e.first_pass && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyText {
     for c in caps {
       if record_type(e, c.tp) && writes_through(e, body, c.name) && ltail >= 0 && answers_field_of(e, ltail, c.name) && el_cell::cell_of(e, c.tp) < 0 {
@@ -2924,7 +2927,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       };
       // (One read off a tuple that is no literal is the same value in a slot that may be absent.)
       as_is = len(lit) != len(want) && !e.first_pass && !(hv is TyNull) && el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)));
-      ok = nested_ok || as_is || ((rebuilt || len(lit) == len(want)) && ((hv is TyNull && w is TyOptional && (wb is TyReference || wb is TyVector || keyed_kind(wb))) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
+      ok = nested_ok || as_is || ((rebuilt || len(lit) == len(want)) && ((hv is TyNull && w is TyOptional && (wb is TyReference || wb is TyVector || keyed_kind(wb) || el_convert::struct_enum(wb))) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
       if !ok {
         return null;
       }
@@ -2934,6 +2937,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
   base_tw = if pw != "the slot" { pw } else { "this tuple" };
   prev_tw = e.nstore_what;
   held = -1;
+  value = x.code;
   if len(lit) != len(want) {
     lit_tails = tuple_literal_tails(x.code);
     needs_rebuild = tuple_needs_rebuild(e, have, want, lit_tails);
@@ -2964,6 +2968,8 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       }
       return x.code;
     }
+    // (A list's element is a place: it is read into its members before it is converted.)
+    value = (el_ex_tuple::unbox_tuple_element(e, vars, x) ?? x).code;
     held = el_vars::create_unique(vars, "_tconv", x.tp);
     el_vars::set_var_type(vars, held, x.tp);
   }
@@ -3003,7 +3009,8 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       if oc == null {
         return null;
       }
-      c = oc!.code;
+      // `@FR-H-Move`: the temporary ends here, so its member moves.
+      c = el_ex_tuple::named_move(oc!.code);
       ct = oc!.tp;
     }
     out += [c!];
@@ -3013,7 +3020,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     return ir::NdTuple { items: out };
   }
   wt = ir::TyTuple { elems: tps };
-  el_ir::v_block([el_ir::v_set(held, x.code), ir::NdTuple { items: out }], wt, "tuple_convert")
+  el_ir::v_block([el_ir::v_set(held, value), ir::NdTuple { items: out }], wt, "tuple_convert")
 }
 
 // A bare name in the syntax at `n` that names a local of the enclosing body (`vars`) and no

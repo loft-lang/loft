@@ -24,6 +24,9 @@ pub const MORE = 1;
 pub const WRONG = 2;
 pub const PAUSED = 3;
 
+// A name an input binds, and the type it declares for it, "" for none.
+struct Bound { name: text, typed: text }
+
 const NAME = "<repl>";
 const BODY = "replmain";
 const VALUE = "replval__";
@@ -113,6 +116,23 @@ fn binding(t: text) -> vector<text>? {
   name = left[0..colon].trim();
   typed = left[colon + 1..left.size()].trim();
   if is_name(name) && typed != "" && !typed.starts_with(":") { [name, typed] } else { null }
+}
+
+// Every binding at the top level of `t`, as `binding` gives it: the last one of a name.
+fn bindings(t: text) -> vector<Bound> {
+  out: vector<Bound> = [];
+  for s in script::statements(t) {
+    b = binding(s);
+    if b == null { continue; }
+    before = -1;
+    for o in out { if o.name == b![0]! { before = o#index; } }
+    if before < 0 {
+      out += [Bound { name: b![0]!, typed: b![1]! }];
+    } else if b![1]! != "" {
+      out[before] = Bound { name: b![0]!, typed: b![1]! };
+    }
+  }
+  out
 }
 
 // ── What is compiled ──
@@ -216,8 +236,8 @@ fn written(p: Prompt, entry: text) {
 pub fn variables(p: Prompt) -> vector<text> {
   out: vector<text> = [];
   for l in p.lines {
-    n = if l.name != "" { l.name } else { (binding(l.source) ?? [""])[0]! };
-    if n != "" && !out.contains(n) { out += [n]; }
+    names = if l.name != "" { [l.name] } else { [for b in bindings(l.source) { b.name }] };
+    for n in names { if !out.contains(n) { out += [n]; } }
   }
   out
 }
@@ -258,12 +278,13 @@ fn bound(p: Prompt, name: text, typed: text, now: const vector<text>) -> boolean
 
 // Read back what the input left in `names`, or keep the input itself when it changed one of them that has
 // no source.
-fn keep(p: Prompt, ses: lil_debug::Session, input: text, names: const vector<text>, typed: text, made: text) {
+fn keep(p: Prompt, ses: lil_debug::Session, input: text, names: const vector<text>, made: const vector<Bound>) {
   now: vector<Line> = [];
+  bound_here = [for b in made { b.name }];
   for n in names {
     k = lil_debug::kept(ses, n);
     if k == null || k![1]!.starts_with("<") {
-      if n == made || writes(input, n) {
+      if bound_here.contains(n) || writes(input, n) {
         p.lines += [Line { name: "", typed: "", value: "", source: input }];
         written(p, input);
         return;
@@ -273,7 +294,9 @@ fn keep(p: Prompt, ses: lil_debug::Session, input: text, names: const vector<tex
     now += [Line { name: n, typed: k![0]!, value: k![1]!, source: "" }];
   }
   for l in now {
-    if !bound(p, l.name, if l.name == made { typed } else { "" }, [l.typed, l.value]) && (l.name == made || writes(input, l.name)) {
+    typed = "";
+    for b in made { if b.name == l.name { typed = b.typed; } }
+    if !bound(p, l.name, typed, [l.typed, l.value]) && (bound_here.contains(l.name) || writes(input, l.name)) {
       p.lines += [Line { name: "", typed: "", value: "", source: input }];
       written(p, input);
       return;
@@ -283,8 +306,10 @@ fn keep(p: Prompt, ses: lil_debug::Session, input: text, names: const vector<tex
 
 // Does `input` visibly write `name`: an assignment to it or into it, or a call of one of its methods?
 fn writes(input: text, name: text) -> boolean {
-  at = assigns_at(input);
-  if at > 0 && lil_debug::names_in(input[0..at])[0] == name { return true; }
+  for s in script::statements(input) {
+    at = assigns_at(s);
+    if at > 0 && lil_debug::names_in(s[0..at])[0] == name { return true; }
+  }
   input.contains("{name}.") && input.contains("(")
 }
 
@@ -298,13 +323,12 @@ pub struct Turn {
   pub told: text,
   input: text,
   names: vector<text>,
-  typed: text,
-  made: text,
+  made: vector<Bound>,
   at: Made,
 }
 
 fn turn(how: integer, told: text) -> Turn {
-  Turn { how: how, told: told, input: "", names: [], typed: "", made: "", at: Made { source: "", from: 0, end: 0 } }
+  Turn { how: how, told: told, input: "", names: [], made: [], at: Made { source: "", from: 0, end: 0 } }
 }
 
 // Take in definition `d`.
@@ -338,13 +362,12 @@ pub fn started(p: Prompt, typed: text, t: &Turn) -> lil_debug::Session? {
     t = defined(p, if typed.trim().ends_with(";") { "{input};" } else { input });
     return null;
   }
-  b = binding(input);
-  made = if b == null { "" } else { b![0]! };
+  made = bindings(input);
   known = variables(p);
-  names: vector<text> = if made == "" { [] } else { [made] };
+  names = [for b in made { b.name }];
   if assigns_at(input) >= 0 || input.contains("(") || input.contains("=") {
     for n in lil_debug::names_in(input) {
-      if n != made && known.contains(n) { names += [n]; }
+      if known.contains(n) && !names.contains(n) { names += [n]; }
     }
   }
   // An expression shows its value; what has none is run as it stands.
@@ -368,7 +391,7 @@ pub fn started(p: Prompt, typed: text, t: &Turn) -> lil_debug::Session? {
       return null;
     }
     for x in p.breaks { _ = lil_debug::break_said(s, x.word, placed(p, x.rest)); }
-    t = Turn { how: RAN, told: "", input: input, names: names, typed: if b == null { "" } else { b![1]! }, made: made, at: at };
+    t = Turn { how: RAN, told: "", input: input, names: names, made: made, at: at };
     return s;
   }
   null
@@ -409,7 +432,7 @@ pub fn run(p: Prompt, ses: lil_debug::Session, t: &Turn) {
 
 // The run reached its end: keep what it left.
 pub fn finished(p: Prompt, ses: lil_debug::Session, t: const Turn) {
-  if len(t.names) > 0 { keep(p, ses, t.input, t.names, t.typed, t.made); }
+  if len(t.names) > 0 { keep(p, ses, t.input, t.names, t.made); }
 }
 
 // ── Asking about the session ──
@@ -504,7 +527,7 @@ fn take_in(p: Prompt, e: text) -> boolean {
   if checked(p, ended(e)) != "" { return false; }
   b = binding(e);
   at = assigns_at(e);
-  if b == null || at < 0 {
+  if b == null || at < 0 || len(script::statements(e)) > 1 {
     p.lines += [Line { name: "", typed: "", value: "", source: e }];
     return true;
   }

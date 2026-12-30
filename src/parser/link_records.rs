@@ -12,6 +12,7 @@
 //! list as the record's field, so a write in it reaches the other members as one in the frame does.
 
 use super::{DefType, Parser, Type, Value};
+use crate::diagnostics::diagnostic_format;
 use crate::lexer::Position;
 use crate::variables::{Function, VarName};
 use std::collections::HashMap;
@@ -187,6 +188,81 @@ impl Parser {
         });
     }
 
+    /// The argument `code` of a `&` collection parameter: a link to a member of a group is handed
+    /// over as the member it names here, read from the record held for it, so that the callee's
+    /// writes reach the group (`parser/group_versions.rs`).  It is a write through the link, and is
+    /// refused where one would be.
+    pub(super) fn hand_over_link(&mut self, code: &mut Value) {
+        if self.first_pass {
+            return;
+        }
+        if let Some(off) = self.captured_member(code) {
+            if let Some(record) = self.captured_record_type(off) {
+                self.captured_records.insert((self.context, off), record);
+            }
+            return;
+        }
+        let Value::Var(v) = code.unspan() else {
+            return;
+        };
+        let v = *v;
+        self.note_link_write(v);
+        self.end_proofs_of(v);
+        let Some(binds) = self.link_binds.get(&(self.context, v)) else {
+            return;
+        };
+        // Where the binds name lists of two structs the write above is refused.
+        if !binds.iter().any(|b| self.owes_a_group(b))
+            || !binds.iter().all(|b| b.same_struct(&binds[0]))
+        {
+            return;
+        }
+        let member = |b: &LinkBind| {
+            let Value::Call(d, args) = b.origin.as_ref()?.0.unspan() else {
+                return None;
+            };
+            let mut args = args.clone();
+            *args.first_mut()? = Value::Var(b.held?);
+            Some(Value::Call(*d, args))
+        };
+        let read =
+            member(&binds[0]).filter(|r| binds.iter().all(|b| member(b).as_ref() == Some(r)));
+        if let Some(read) = read {
+            self.link_handed_over = true;
+            *code = read;
+        } else if binds.len() == 1 {
+            if let Some((read, _)) = &binds[0].origin {
+                self.link_handed_over = true;
+                *code = read.clone();
+            }
+        } else {
+            let of = self.list_named(&binds[0]);
+            let name = self.vars.shown_name(v).to_string();
+            diagnostic!(
+                self.lexer,
+                super::Level::Error,
+                "cannot hand `{name}` over here: it links {of} or another of its lists, and what \
+                 is written enters the other lists as well. Make the call in the block that binds \
+                 `{name}`, or give each list a link of its own"
+            );
+        }
+    }
+
+    /// The slot of this lambda's closure record that `code` reads a list's record from.
+    fn captured_member(&self, code: &Value) -> Option<i32> {
+        let mut found = None;
+        code.walk(&mut |n| {
+            if let Value::Call(d, args) = n
+                && self.data.def(*d).name() == "OpGetDbRef"
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(c)) if *c == self.closure_param)
+                && let Some(Value::Int(off)) = args.get(1).map(Value::unspan)
+            {
+                found = Some(*off);
+            }
+        });
+        found
+    }
+
     /// Refuse the writes noted so far whose list may be one of two structs, where a group is owed;
     /// `last` where no bind can follow.
     pub(super) fn report_link_writes(&mut self, last: bool) {
@@ -356,6 +432,9 @@ impl Parser {
 
     /// The type of the record this lambda reads from the slot at `off` of its closure record.
     pub(super) fn captured_record_type(&self, off: i32) -> Option<Type> {
+        if let Some(record) = self.captured_records.get(&(self.context, off)) {
+            return Some(record.clone());
+        }
         let (name, slot) = self.captured_slot(off)?;
         Some(match self.capture_links.get(&name) {
             Some(CapturedLink::Record(link)) => link.record.clone(),

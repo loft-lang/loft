@@ -96,7 +96,7 @@ fn two(t: Outer) -> integer {
   b.inner.ks += [Kid { n: 20 }];
   ea = a.inner.ks[3];
   eb = b.inner.ks[3];
-  (if ea { ea.n } else { -1 }) * 100 + (if eb { eb.n } else { -1 })
+  (if ea != null { ea.n } else { -1 }) * 100 + (if eb != null { eb.n } else { -1 })
 }
 
 fn bump(t: Outer) -> integer {

@@ -328,7 +328,7 @@ do by looking up the pair in this table:
 
 | From → To                          | Mode          | Notes |
 |------------------------------------|---------------|-------|
-| Any type → `boolean` (in `if`, `!v`, `while`, `assert`) | Implicit | `false` and null are falsy (an `integer` holding its null, `i64::MIN`, is falsy); every other value is truthy.  See [LOFT.md § Null representation](LOFT.md#null-representation) for the null-sentinel table.  **These four POSITIONS are the whole of it** — a `vector` passed where a `boolean` PARAMETER is declared stays an error, because there the coercion would hide a mistake rather than express one.  An EMPTY collection and a payload-less enum variant are values, so both are truthy; only null is falsy. |
+| `τ?` → `boolean` | Implicit | asks whether the value is there: null is `false`, every other value `true`, `0`, `""` and `[]` too.  A `τ` without the `?` is refused wherever a `boolean` is wanted (`test-not-written`): write the test.  See [LOFT.md § Null representation](LOFT.md#null-representation) |
 | Integer ↔ `float` in arithmetic    | Implicit      | `3 + 1.5` is `4.5` — the integer widens to the float operand's width |
 | Integer / `single` → `float`       | Implicit      | widening; `single` (32-bit) widens to `float` (64-bit) with no loss |
 | Integer → `single`                 | Implicit      | `[1, 2]` is a valid `vector<single>` |

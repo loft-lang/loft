@@ -60,6 +60,23 @@ impl Scopes<'_> {
         promoted_ret_buffer(data, self.d_nr, function, v)
     }
 
+    /// `@FR-H-FreeTwice` — is `v` a copy of the return buffer that ONE arm of the value returned
+    /// declares, builds and hands up?  On that arm's run it is the value returned, and on every
+    /// other it was never set: the exit has nothing of it to release, and a release naming it
+    /// reads a slot no path wrote.  `LOFT_NO_ARM_COPY_RELEASE=1` answers no.
+    fn built_by_its_own_arm(
+        &self,
+        function: &Function,
+        data: &Data,
+        v: u16,
+        live_at_exit: &[u16],
+    ) -> bool {
+        !crate::keys::env_set("LOFT_NO_ARM_COPY_RELEASE")
+            && !function.is_argument(v)
+            && !live_at_exit.contains(&v)
+            && (function.label(v) == "__retbuf" || self.is_promoted_ret_buffer(function, data, v))
+    }
+
     /// Enforces @FR-O-Derived: free placement is DERIVED, not decided — a local is freed
     /// iff it owns its store and does not transfer it out, once, at scope exit.  A
     /// per-site heuristic anywhere else in codegen is the bug that rule names.
@@ -771,6 +788,11 @@ impl Scopes<'_> {
                     null_arm_record_sources.push(v);
                 }
             }
+            if !null_arm_record_sources.is_empty() {
+                let live_at_exit = self.variables(to_scope);
+                null_arm_record_sources
+                    .retain(|&v| !self.built_by_its_own_arm(function, data, v, &live_at_exit));
+            }
             sources.into_iter().collect()
         } else {
             HashSet::default()
@@ -855,43 +877,17 @@ impl Scopes<'_> {
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             )
         {
-            let free_nr = data.def_nr("OpFreeRef");
-            let free_if = data.def_nr("OpFreeRefIfDistinct");
-            for op in &mut ls {
-                // ANY record-typed local's store may BE the returned store —
-                // not only a parser-minted work ref: a NAMED local aliased
-                // into the hidden return-buffer param (`best = cand` — the
-                // NRVO buffer keeps raw-alias Sets by design) had its
-                // unconditional free kill the returned store on the
-                // reassigned path (the 150-i306 `choose` shape; poison read
-                // the caller's field as 0xDEADBEEF).  Distinct stores free
-                // exactly as before.
-                //
-                // A local no reference moved between it and the returned value cannot hold the
-                // returned store, so its free stays plain (`@FR-O-Derived`, `StoreFlow`).  Except a
-                // closure record with a cascade: a plain free of one is where the cascade of what it
-                // adopted is placed, which this guard keeps out of.
-                if let Value::Call(d, args) = op
-                    && *d == free_nr
-                    && let Some(a0) = args.first()
-                    && let Value::Var(w) = a0.unspan()
-                    && matches!(
-                        function.tp(*w),
-                        Type::Reference(_, _) | Type::Enum(_, true, _)
-                    )
-                    && (!self.flow_at_return().apart(*w, ret_var)
-                        || crate::scopes::capture_adoption::cascades_on_release(
-                            data,
-                            function.tp(*w),
-                        ))
-                {
-                    *op = Value::Call(free_if, vec![Value::Var(*w), Value::Var(ret_var)]);
-                }
-            }
-            keep_returned_lifts(&mut ls, ret_var, function, data, |w| {
-                self.flow_at_return().apart(w, ret_var)
+            // ANY record-typed local's store may BE the returned store — not only a parser-minted
+            // work ref: a NAMED local aliased into the hidden return-buffer param (`best = cand` —
+            // the NRVO buffer keeps raw-alias Sets by design) had its unconditional free kill the
+            // returned store on the reassigned path (the 150-i306 `choose` shape; poison read the
+            // caller's field as 0xDEADBEEF).  Distinct stores free exactly as before.
+            //
+            // A local no reference moved between it and the returned value cannot hold the returned
+            // store, so its free stays plain (`@FR-O-Derived`, `StoreFlow`).
+            guard_on_returned(&mut ls, ret_var, false, function, data, &|w| {
+                !self.flow_at_return().apart(w, ret_var)
             });
-            hooks_follow_returned_frees(&mut ls, ret_var, data);
         }
         // The B5-L3 wrap (Set(__ret_N, expr); free ops; Return(Var(__ret_N)))
         // must not fire when `expr` is already a `Return` or contains one
@@ -966,26 +962,6 @@ impl Scopes<'_> {
             // Freed only when it is not the store returned.
             if matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _)) {
                 let free_distinct = data.def_nr("OpFreeRefIfDistinct");
-                let free_nr = data.def_nr("OpFreeRef");
-                // A local no store reaches from the value returned keeps its plain free (the
-                // `ret_var` leg's `StoreFlow` reading, asked of the joined value).
-                for op in &mut ls {
-                    if let Value::Call(d, args) = op
-                        && *d == free_nr
-                        && let Some(Value::Var(w)) = args.first().map(Value::unspan)
-                        && matches!(
-                            function.tp(*w).base(),
-                            Type::Reference(_, _) | Type::Enum(_, true, _)
-                        )
-                        && (!self.flow_at_return().apart_from(*w, expr)
-                            || crate::scopes::capture_adoption::cascades_on_release(
-                                data,
-                                function.tp(*w),
-                            ))
-                    {
-                        *op = Value::Call(free_distinct, vec![Value::Var(*w), Value::Var(tmp)]);
-                    }
-                }
                 // loft#2671, `@FR-O-Buffer` + `@FR-O-Move` — a buffer the sweep keeps where a
                 // source that owns nothing still names it declines for the CALLER, which is
                 // right only on the run that hands that source out.  Keyed on the value
@@ -994,10 +970,9 @@ impl Scopes<'_> {
                 for op in &mut ls {
                     rekey_guard(op, &view_sources, tmp, free_distinct);
                 }
-                keep_returned_lifts(&mut ls, tmp, function, data, |w| {
-                    self.flow_at_return().apart_from(w, expr)
+                guard_on_returned(&mut ls, tmp, true, function, data, &|w| {
+                    !self.flow_at_return().apart_from(w, expr)
                 });
-                hooks_follow_returned_frees(&mut ls, tmp, data);
             }
             result.append(&mut ls);
             let guarded_sources: &[u16] = if released_in_arms {
@@ -1698,6 +1673,45 @@ fn guard_against(op: &Value, witnesses: &[u16], free_if: u32) -> bool {
         }
         _ => false,
     }
+}
+
+/// `@FR-H-FreeTwice` — the record frees `ls` that run behind `tmp = <expr>`, the value a return
+/// hands out: each asks that its local's store is not that value's, where it `may_hold` it.  Any
+/// other keeps its plain free.  Except a closure record with a cascade: a plain free of one is where
+/// the cascade of what it adopted is placed, which this guard keeps out of.  `through_base` reads a
+/// nullable local as the dense one.
+pub(super) fn guard_on_returned(
+    ls: &mut [Value],
+    tmp: u16,
+    through_base: bool,
+    function: &Function,
+    data: &Data,
+    may_hold: &dyn Fn(u16) -> bool,
+) {
+    let free_nr = data.def_nr("OpFreeRef");
+    for op in ls.iter_mut() {
+        if let Value::Call(d, args) = op
+            && *d == free_nr
+            && let Some(Value::Var(w)) = args.first().map(Value::unspan)
+            && matches!(
+                if through_base {
+                    function.tp(*w).base()
+                } else {
+                    function.tp(*w)
+                },
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            && (may_hold(*w)
+                || crate::scopes::capture_adoption::cascades_on_release(data, function.tp(*w)))
+        {
+            *op = Value::Call(
+                data.def_nr("OpFreeRefIfDistinct"),
+                vec![Value::Var(*w), Value::Var(tmp)],
+            );
+        }
+    }
+    keep_returned_lifts(ls, tmp, function, data, |w| !may_hold(w));
+    hooks_follow_returned_frees(ls, tmp, data);
 }
 
 /// `@FR-H-FreeTwice` — a lifted call result guarded against the buffer it may name

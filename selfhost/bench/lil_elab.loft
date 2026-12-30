@@ -18,6 +18,7 @@ use el_ex_instance;
 use el_ex_closure;
 use el_ex_match;
 use el_ex_match_checks;
+use el_group_versions;
 use el_loop_walk;
 use el_schema;
 use el_buffers;
@@ -25,6 +26,7 @@ use el_store_text;
 use el_tret;
 use el_drop;
 use el_ship_assertions;
+use el_sweep_check;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
@@ -187,6 +189,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean
   el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
   el_ex_match_checks::check_match_post_pass2(e);
+  el_group_versions::mint_group_versions(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
@@ -203,6 +206,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean
   el_definitions::mark_width32(e, upto);
   el_headers::refuse_lone_cycles(e);
   el_ship_assertions::strip(e);
+  el_sweep_check::report(e);
 }
 
 fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs, observes: boolean) -> el::El? {
@@ -599,6 +603,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_ex_instance::rebuild_stale(e);
     el_ex_closure::check_closure_keeps(e);
     el_ex_match_checks::check_match_post_pass2(e);
+    el_group_versions::mint_group_versions(e);
     el_tret::promote_text_returns(e);
     el_buffers::promote_work_buffers(e);
     el_store_text::mint_store_text_instances(e);
@@ -613,6 +618,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_drop::synth_drop_cascades(e);
     el_definitions::mark_width32(e, upto);
     el_ship_assertions::strip(e);
+    el_sweep_check::report(e);
   }
   print(report::defs_report(e.b, upto, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
   if env_variable("LOFT_REPORT_STATE") == "1" {

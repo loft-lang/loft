@@ -2,15 +2,16 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your twenty-one cures are joined**, the list of droppables (#3507) with them, and they go into the
-next pull request.  Merge `origin/tuxedo-merger` before you go on, and look at what the join changed in your work:
+**Your five issues are joined** (a list a function hands on, names in a call, the name of a type, `engine_host` in a
+page, a link's plain bind), with your last commits.  The five cells stand in the language suite.  Merge
+`origin/tuxedo-merger` before you go on.  Clippy refused three names in `named_arguments.rs` and one condition in
+`calls.rs`; both are repaired: run `cargo clippy --bin loft -- -D warnings` before an offer.  Put nothing new into
+`el_ex_deliver.loft`: it stands near the ceiling of 5000 lines and is split soon.  Go on with row 1.
 
-- your 32 cells stand in the language suite; the two of the sandbox lie under `Cap-Safe`, the rule they cite;
-- `el_ex_base.loft` keeps `is_record(e, t)`, which asks what your `record_ref` asked; `record_ref` is gone;
-- `pure_reuse` and `shared_call` stand in the layer of the parser (`scripts/crate_layers.py`), since they ask it now;
-- a commit that cures an issue says `Fixes #<number>` on a line of its own, one per issue: #3507 had none.
-
-A cure is merged as soon as its commit carries `Ready-to-merge:`; do not wait for the rest.
+`B-Ref-Intro/a-link-to-a-fn-value-is-a-link-like-any-other`, which you saw release a store twice, passes for another
+hand on a later tree, a release build, both backends, the store checks on.  Run it once on a build of your merged tree.
+Does it still fail, then say in your next commit text: the sha of the tree, the kind of build, the switches, and the
+line and message it ends with.
 
 The owner's rule behind this list: loft in loft is the whole of the Rust version, or better.  It drops nothing
 by itself.  A feature goes only when it is unstable in the Rust version too, and then it leaves the Rust first.
@@ -20,13 +21,17 @@ language suite now; merge `tuxedo-merger` before you go on.  What you finish nex
 
 | Order | Work | Done when |
 |---|---|---|
-| first | **The rest you named yourself**: the cure of `v: vector<text> not null` on the built port, and the 2 of 431 cases in which `said_parse` differs | offered with a `Ready-to-merge:` line |
-| next | **#3540**: a list of a native that a function hands on is never released where a field, a tuple or an `if` takes it.  It belongs to #3360 and #3539, which are joined; claim it | the program of the issue leaves nothing behind, on both backends and in both halves |
-| after it | **#3456**, the name of a type written as a value is taken for `null`: claim it, and look at it with #3454 as one set (a value where a type stands, and the reverse) | cured in both halves with a refusal cell |
-| with #3460 | **#3462**: a named argument takes no part in the choice of an overload.  One set with #3460, the choice of an overload; claim it first | both forms answer alike in both halves, with a cell |
-| after those | **#3476**: `loft --html` with `engine_host` says the toolchain is incomplete.  The message first: it names what a page has not; then `run_local` and `run_client` in a page, as the library says of itself | the program of the issue, as a page |
-| 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
-| 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
+| **0, first** | **Three of your tests are red on macOS on `main`** (the job "Test (macos-latest) [heavy]" of its newest CI run). `no_compiler_test`: `/bin/false` is not there on a Mac (it is `/usr/bin/false`), and the message ends in "install the Xcode command-line tools (`xcode-select --install`)". `lang_server_test::test_an_overview_is_offered_and_opened`: a count comes with spaces before or after it from the Mac's `wc` or `uniq`, `"127        1"`. `https_test`: more than 120 s in `test_a_paged_load_says_what_it_does_not_trust` | each asks the same on Linux and macOS, none skips there, and `https_test` takes under 30 s here without losing a case; no limit is raised |
+| **0b, with it** | **Six of your tests are red on Windows on `main`** (the job "Test (windows-latest) [heavy]" of the same run). `git_test`: the working tree and "not a git repository" print Windows paths and line ends. `introspect_test::test_the_names_a_source_can_see`: `D:\a\…` with `\` and `/` mixed. `no_compiler_test`: `cl.exe` is found where the test expects no compiler, and it is given what `cc` would take. `pipes_test::test_a_full_disk_is_a_failure`: there is no `/dev/full`. `store_trace_test`: `NAME=C:/…` is read as a path. `processes_test`: more than 120 s | each asks the same there; what Windows does not have is named in the test and left out there only. A place where loft itself is wrong is an issue, not a changed test |
+| **1, the main work (owner)** | **The Rust tests that have no loft test yet**: the rows of [test-ledger-tests.tsv](../plans/254-rust-out/test-ledger-tests.tsv) whose status is `open`.  First class `wrapper` (they run a `.loft` file that is there), then `language`, those with a candidate in the column `first` before the rest.  Per test: read what it asserts; name the cell or `.loft` test that asserts all of it, or write that cell; run it on both backends and through both halves of loft in loft; then its row in `test-ledger-closed.tsv` | no row of class `wrapper` or `language` is `open` |
+| 2 | Class `output`, the tests of the emitted C and of dumps: which can be asked of loft in loft's own output today, through `cgen` and `lil_middle`; the others name what they wait for | each row is closed or names what it waits for |
+| 3 | The 29 rows of `src-ledger-judged.tsv` marked `made`, Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
+| 4 | Issue #3593: the refusal of a sandboxed call names `fn:t_4Held_go`, a selector that does nothing for a method or a `drop` hook | the selector in the message works when it is followed, in both halves |
+| waits | Class `host`: it moves with the tool it tests, when there is one `loft` program | |
+
+Offer the ledger often, about every fifty rows, with the count of open rows per class before and after in the commit
+text.  A program that answers wrong in loft in loft on the way: write it down for `tuxedo-porter` in the commit text
+and go on with the next row; a wrong answer of the Rust is an issue, filed and left free.
 
 Cells that you cannot push to `loft-suite`: `doc/claude/plans/254-rust-out/cells/rules/<chapter>/<Rule>/`.
 

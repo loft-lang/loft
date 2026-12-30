@@ -313,17 +313,9 @@ x=0
 === never_null_lints_are_quiet_on_an_overflowed_integer_field
 struct S { i: integer }
 fn big() -> integer { 4611686018427387904 }
-fn main() { s = S { i: 1 }; s.i = big() * 4; print("<{!s.i} {s.i == null} {s.i ?? 7}>"); }
+fn main() { s = S { i: 1 }; s.i = big() * 4; print("<{s.i == null} {s.i ?? 7}>"); }
 --- run 0
-<true true 7>
-=== never_null_lints_speak_only_where_the_slot_has_no_null
-enum Col { Red, Green }
-struct P { x: integer }
-struct S { f: integer }
-fn main() { s = S { f: null }; print("<{!s.f}>"); }
---- run 0
-<true>
-Warning: `null` is stored into the field of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.loft:4:24
+<true 7>
 === never_null_lints_speak_only_where_the_slot_has_no_null.2
 enum Col { Red, Green }
 struct P { x: integer }
@@ -348,14 +340,6 @@ fn main() { s = S { f: null }; print("<{s.f?}>"); }
 --- run 0
 <0>
 Warning: `null` is stored into the field of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.4.loft:4:24
-=== never_null_lints_speak_only_where_the_slot_has_no_null.5
-enum Col { Red, Green }
-struct P { x: integer }
-struct S { f: float }
-fn main() { s = S { f: null }; print("<{!s.f}>"); }
---- run 0
-<true>
-Warning: `null` is stored into the field of the non-null scalar type `float` — the slot holds null; declare it `float?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.5.loft:4:24
 === never_null_lints_speak_only_where_the_slot_has_no_null.6
 enum Col { Red, Green }
 struct P { x: integer }
@@ -380,14 +364,6 @@ fn main() { s = S { f: null }; print("<{s.f?}>"); }
 --- run 0
 <0>
 Warning: `null` is stored into the field of the non-null scalar type `float` — the slot holds null; declare it `float?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.8.loft:4:24
-=== never_null_lints_speak_only_where_the_slot_has_no_null.9
-enum Col { Red, Green }
-struct P { x: integer }
-struct S { f: text }
-fn main() { s = S { f: null }; print("<{!s.f}>"); }
---- run 0
-<true>
-Warning: `null` is stored into the field of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.9.loft:4:24
 === never_null_lints_speak_only_where_the_slot_has_no_null.10
 enum Col { Red, Green }
 struct P { x: integer }
@@ -412,14 +388,6 @@ fn main() { s = S { f: null }; print("<{s.f?}>"); }
 --- run 0
 <>
 Warning: `null` is stored into the field of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.12.loft:4:24
-=== never_null_lints_speak_only_where_the_slot_has_no_null.13
-enum Col { Red, Green }
-struct P { x: integer }
-struct S { f: Col }
-fn main() { s = S { f: null }; print("<{!s.f}>"); }
---- run 0
-<true>
-Warning: `null` is stored into the field of the non-null type `Col` — the slot holds null; declare it `Col?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.13.loft:4:24
 === never_null_lints_speak_only_where_the_slot_has_no_null.14
 enum Col { Red, Green }
 struct P { x: integer }
@@ -444,14 +412,6 @@ fn main() { s = S { f: null }; print("<{s.f?}>"); }
 --- run 0
 <Red>
 Warning: `null` is stored into the field of the non-null type `Col` — the slot holds null; declare it `Col?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.16.loft:4:24
-=== never_null_lints_speak_only_where_the_slot_has_no_null.17
-enum Col { Red, Green }
-struct P { x: integer }
-struct S { f: u8 }
-fn main() { s = S { f: 5 }; print("<{!s.f}>"); }
---- run 0
-<false>
-Warning[redundant-null-negation]: '!' on a 'not null' u8 is always false — '!x' tests whether x is null, and a 'not null' value is never null at never_null_lints_speak_only_where_the_slot_has_no_null.17.loft:4:43|38
 === never_null_lints_speak_only_where_the_slot_has_no_null.18
 enum Col { Red, Green }
 struct P { x: integer }
@@ -476,15 +436,6 @@ fn main() { s = S { f: 5 }; print("<{s.f?}>"); }
 --- run 0
 <5>
 Warning[redundant-default-fallback]: Redundant `?` — 'f' is 'not null', so the type default is never used at never_null_lints_speak_only_where_the_slot_has_no_null.20.loft:4:43
-=== never_null_lints_speak_only_where_the_slot_has_no_null.21
-enum Col { Red, Green }
-struct P { x: integer }
-struct S { f: P }
-fn main() { s = S { f: null }; print("<{!s.f}>"); }
---- run 0
-<false>
-Warning: `null` is stored into the field of the non-null type `P` — the slot holds null; declare it `P?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.21.loft:4:24
-Warning[redundant-null-negation]: '!' on a 'not null' P is always false — '!x' tests whether x is null, and a 'not null' value is never null at never_null_lints_speak_only_where_the_slot_has_no_null.21.loft:4:46|41
 === never_null_lints_speak_only_where_the_slot_has_no_null.22
 enum Col { Red, Green }
 struct P { x: integer }
@@ -512,15 +463,6 @@ fn main() { s = S { f: null }; print("<{s.f?}>"); }
 <{x:0}>
 Warning: `null` is stored into the field of the non-null type `P` — the slot holds null; declare it `P?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.24.loft:4:24
 Warning[redundant-default-fallback]: Redundant `?` — 'f' is 'not null', so the type default is never used at never_null_lints_speak_only_where_the_slot_has_no_null.24.loft:4:46
-=== never_null_lints_speak_only_where_the_slot_has_no_null.25
-enum Col { Red, Green }
-struct P { x: integer }
-struct S { f: vector<integer> }
-fn main() { s = S { f: null }; print("<{!s.f}>"); }
---- run 0
-<false>
-Warning: `null` is stored into the field of the non-null type `vector<integer>` — the slot holds null; declare it `vector<integer>?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.25.loft:4:24
-Warning[redundant-null-negation]: '!' on a 'not null' vector<integer> is always false — '!x' tests whether x is null, and a 'not null' value is never null at never_null_lints_speak_only_where_the_slot_has_no_null.25.loft:4:46|41
 === never_null_lints_speak_only_where_the_slot_has_no_null.26
 enum Col { Red, Green }
 struct P { x: integer }

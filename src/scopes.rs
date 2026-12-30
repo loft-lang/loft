@@ -79,6 +79,7 @@ pub(crate) mod args;
 mod arm_binds;
 mod arm_bodies;
 mod arm_lift;
+mod arm_takes;
 mod backings;
 mod branches;
 mod buffer_detach;
@@ -115,6 +116,7 @@ pub(crate) use outlived_closures::held_by;
 pub(crate) use wrapped_builds::{leaves_with, name_built_arguments};
 pub(crate) use wrapper_chains::{call_by_name, name_inner_calls};
 pub(crate) use written_answers::bind_written;
+pub(crate) use written_releases::release_written;
 mod disturbance;
 mod drops;
 mod fn_param_targets;
@@ -127,10 +129,11 @@ mod index_proof;
 mod link_reaim;
 pub(crate) use link_reaim::rewrite_program as reaim_element_links;
 mod acting_links;
+pub(crate) use acting_links::{GROUP_ELEM_WRITE, GROUP_WRITE, choose_group_writes};
 mod held_answer;
 mod held_places;
 mod link_keep;
-pub(crate) use link_keep::{by_place, rewrite_program as keep_called_links};
+pub(crate) use link_keep::{by_place, moves_the_room, rewrite_program as keep_called_links};
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;
@@ -182,6 +185,7 @@ mod witness;
 mod wrapped_builds;
 pub(crate) mod wrapper_chains;
 mod written_answers;
+mod written_releases;
 pub(crate) use witness::{binds_a_moved_join, projection_roots, witnessed_mix_locals};
 
 pub(crate) use backings::tuple_projection_of;
@@ -378,6 +382,9 @@ struct Scopes<'s> {
     /// native guards with its `_rb_w_` witness fires unguarded on the interpreter), so the
     /// caller's next turn reads a recycled store.  Reuse for this callee shape is @PLN164 B1b.
     minted_pairs: HashSet<u16>,
+    /// The locals whose store an arm hands to the return ([`arm_takes`]): no release of the body
+    /// asks one of these which buffer it was built in, so that buffer stays out of the pool.
+    handed_out: HashSet<u16>,
     /// loft#1317 — the `__ref_N` an inline record LITERAL minted, mapped to the local it was
     /// then aliased into.  Separate from [`Scopes::paired_witness`] because the free it
     /// governs is conditional on a fact only `get_free_vars` holds: whether that local is
@@ -803,6 +810,10 @@ struct Scopes<'s> {
     /// The places of its parameters each function disturbs, closed over the call graph
     /// (`disturbed_params_map`), as `lift_moved_places` asks it of a call.
     disturbed: Option<&'s DisturbedParams>,
+    /// The function each function value of the body holds.
+    fn_targets: args::FnTargets,
+    /// What `callee_appends_only` answered of the functions asked so far.
+    appending: std::collections::HashMap<u32, bool>,
     /// loft#854 — the whole-function half of the ownership oracle, computed once
     /// for `d_nr` instead of once per question.
     ///

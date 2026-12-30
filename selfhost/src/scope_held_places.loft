@@ -18,6 +18,7 @@ use own;
 use scope_args;
 use ir_pass_tree;
 use scope_buffers;
+use scope_capture_keep;
 use scope_fn;
 use scope_pure;
 use scope_pure_reuse;
@@ -203,19 +204,27 @@ fn is_heap_root(path: ir::Node, v: integer) -> boolean {
     NdVar { n } => n == v,
     NdCall { args } => len(args) > 0 && is_heap_root(args[0]!, v),
     NdBlock { block } => {
-      if len(block[0]!.operators) == 0 {
+      if held_bind_at(block[0]!) < 0 {
         return false;
       }
-      match scope_fn::unspan(block[0]!.operators[0]!) { NdSet { inner } => is_heap_root(inner, v), _ => false }
+      match held_bind(block[0]!) { NdSet { inner } => is_heap_root(inner, v), _ => false }
     },
     _ => false
   }
 }
 
 // port: lift_indices — the indices of `place` evaluated into temps, their binds added to `before` in
-// source order: each one that runs a call and, with `every`, each one that is no literal.  Answers
-// the place over the temps.  `s` homes the temps when the scan asks; the pass before it has none.
+// source order: each one that runs a call and, with `every`, each one that is no literal, and before
+// them the receiver the path starts at (`receiver_type`).  Answers the place over the temps.  `s` homes the temps when the scan asks; the pass before it has none.
 pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean) -> ir::Node {
+  receiver = receiver_type(b, place, f);
+  if receiver != null {
+    held = new_temp(s, f, receiver!);
+    // The buffer the value stands in is released by its own owner.
+    f.variables[held].skip_free = true;
+    before += [scope_fn::v_set(held, place)];
+    return ir::NdVar { n: held };
+  }
   match place {
     NdSpan { pos, inner } => {
       r = lift_indices(s, b, inner, before, f, every);
@@ -227,7 +236,20 @@ pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, befo
         return place;
       }
       bl = block[0]!;
-      bl.operators[0] = lift_in_bind(s, b, bl.operators[0]!, before, f, every);
+      at = held_bind_at(bl);
+      ahead: vector<ir::Node> = [];
+      bl.operators[at] = lift_in_bind(s, b, bl.operators[at]!, ahead, f, every);
+      if len(ahead) > 0 {
+        // A name that starts at null inside starts before what now runs ahead.
+        for o in bl.operators[..at] {
+          before += [o];
+        }
+        for o in ahead {
+          before += [o];
+        }
+        rest: vector<ir::Node> = [for o in bl.operators[at..] { o }];
+        bl.operators = rest;
+      }
       return ir::NdBlock { block: [bl] };
     },
     _ => {}
@@ -254,11 +276,7 @@ pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, befo
     if runs_a_call(b, a) || every && !is_literal(a) {
       tp = operand_value_type(b, a, f);
       if tp != null {
-        tmp = if s == null {
-          scope_fn::add_temp_var(f, "__at_{scope_fn::count(f)}", tp!)
-        } else {
-          scope_scan::new_lift_var(s!, f, tp!)
-        };
+        tmp = new_temp(s, f, tp!);
         before += [scope_fn::v_set(tmp, a)];
         out += [ir::NdVar { n: tmp }];
         continue;
@@ -267,6 +285,64 @@ pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, befo
     out += [a];
   }
   ir::NdCall { def_nr: d, args: out }
+}
+
+fn new_temp(s: scope_scan::Scopes?, f: ir::Function, tp: ir::TypeT) -> integer {
+  if s == null {
+    scope_fn::add_temp_var(f, "__at_{scope_fn::count(f)}", tp)
+  } else {
+    scope_scan::new_lift_var(s!, f, tp)
+  }
+}
+
+// port: receiver_type — `@FR-E-Left`: the receiver a place's path starts at, when it runs a call or
+// chooses a value (`mk(c)[i]`, `[f(), 2][i]`, `(if a { v } else { w })[i]`): the type of the name that
+// holds it, so that it runs before the indices and before the value.  Null for a variable, and for a
+// value whose address does not stand while a list is moved, as the place a `-> &T` call answers.
+fn receiver_type(b: ir::Bundle, v: ir::Node, f: ir::Function) -> ir::TypeT? {
+  if !(runs_a_call(b, v) || scope_fn::unspan(v) is NdIf) || !receiver_stands(b, v, f) {
+    return null;
+  }
+  scope_args::built_value_type(b, v)
+}
+
+// port: receiver_stands — does the address `v` answers stand while the lists of the program are
+// changed?  It does in a buffer of this frame, and in a field of a record that lies in no list.
+fn receiver_stands(b: ir::Bundle, v: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar { n: x } => len(scope_fn::deps(f, x)) == 0,
+    NdCall { def_nr: d, args } => names_a_place(b, d) && !lies_in_a_list(b, v)
+      && len(args) > 0 && receiver_stands(b, args[0]!, f),
+    NdBlock { block } => {
+      bl = block[0]!;
+      n = len(bl.operators);
+      in_buffers(f, scope_fn::depend(bl.result[0] ?? ir::TyVoid))
+        || bl.name != "inline_container" && n > 0 && receiver_stands(b, bl.operators[n - 1]!, f)
+    },
+    NdInsert { items } => len(items) > 0 && receiver_stands(b, items[len(items) - 1]!, f),
+    NdIf { t: yes, f: no } => receiver_stands(b, yes, f) && receiver_stands(b, no, f),
+    _ => false
+  }
+}
+
+// Is every variable behind `views` a buffer the compiler made in this frame?
+fn in_buffers(f: ir::Function, views: vector<integer>) -> boolean {
+  own: vector<integer> = [for v in views { v }];
+  at = 0;
+  #ends "each turn passes one variable, and a variable is added once"
+  while at < len(own) {
+    v = own[at]!;
+    if !scope_fn::is_compiler_generated(f, v) || scope_fn::is_argument(f, v) {
+      return false;
+    }
+    for d in scope_fn::deps(f, v) {
+      if !scope_fn::has(own, d) {
+        own += [d];
+      }
+    }
+    at += 1;
+  }
+  at > 0
 }
 
 fn lift_in_bind(s: scope_scan::Scopes?, b: ir::Bundle, op: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean) -> ir::Node {
@@ -304,7 +380,24 @@ pub fn lies_in_a_list(b: ir::Bundle, place: ir::Node) -> boolean {
       !field || (len(args) > 0 && lies_in_a_list(b, args[0]!))
     },
     NdBlock { block } => holds_an_element(b, block[0]!)
-      && match scope_fn::unspan(block[0]!.operators[0]!) { NdSet { inner: held } => lies_in_a_list(b, held), _ => false },
+      && match held_bind(block[0]!) { NdSet { inner: held } => lies_in_a_list(b, held), _ => false },
+    _ => false
+  }
+}
+
+// Is `place` a path through a list whose address is taken after the operands beside it have run?
+pub fn moves_with_a_list(b: ir::Bundle, place: ir::Node, f: ir::Function) -> boolean {
+  lies_in_a_list(b, place) && !starts_at_a_capture(b, place, f)
+}
+
+// port: starts_at_a_capture — does the path `place` start at a pattern's capture that names a heap
+// place?
+fn starts_at_a_capture(b: ir::Bundle, place: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(place) {
+    NdVar { n: v } => scope_capture_keep::views_a_place(f, v),
+    NdCall { def_nr: d, args } => names_a_place(b, d) && len(args) > 0 && starts_at_a_capture(b, args[0]!, f),
+    NdBlock { block } => holds_an_element(b, block[0]!)
+      && match held_bind(block[0]!) { NdSet { inner: held } => starts_at_a_capture(b, held, f), _ => false },
     _ => false
   }
 }
@@ -420,7 +513,7 @@ fn path_repeats(b: ir::Bundle, place: ir::Node, f: ir::Function) -> boolean {
       return true;
     },
     NdBlock { block } => if holds_an_element(b, block[0]!) {
-      return match scope_fn::unspan(block[0]!.operators[0]!) { NdSet { inner } => path_repeats(b, inner, f), _ => false };
+      return match held_bind(block[0]!) { NdSet { inner } => path_repeats(b, inner, f), _ => false };
     },
     _ => {}
   }
@@ -443,7 +536,8 @@ pub fn element_of(b: ir::Bundle, row: integer) -> ir::TypeT? {
 // port: held_element — does `bl` start by binding the element a `!` (`ncr`) or a `?` (`ncc`) reads?
 // A `?? d` whose default runs a call is no such read, as that call has a turn of its own.
 fn holds_an_element(b: ir::Bundle, bl: ir::Block) -> boolean {
-  if len(bl.operators) == 0 || !(scope_fn::unspan(bl.operators[0]!) is NdSet) {
+  at = held_bind_at(bl);
+  if at < 0 {
     return false;
   }
   if bl.name == "ncr" {
@@ -452,12 +546,28 @@ fn holds_an_element(b: ir::Bundle, bl: ir::Block) -> boolean {
   if bl.name != "ncc" {
     return false;
   }
-  for op in bl.operators[1..] {
+  for op in bl.operators[at + 1..] {
     if runs_a_call(b, op) {
       return false;
     }
   }
   true
+}
+
+// port: held_bind_at — where in `bl` the bind of the element stands, behind the null starts of the
+// names its path uses; -1 where another statement comes first.
+fn held_bind_at(bl: ir::Block) -> integer {
+  for op in bl.operators {
+    match scope_fn::unspan(op) {
+      NdSet { inner } => if !(inner is NdNull) { return op#index; },
+      _ => { return -1; }
+    }
+  }
+  -1
+}
+
+fn held_bind(bl: ir::Block) -> ir::Node {
+  scope_fn::unspan(bl.operators[held_bind_at(bl)]!)
 }
 
 // port: may_move_a_list — may evaluating `n` move the elements of a list: a call through a

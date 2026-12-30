@@ -11,6 +11,7 @@
 // (`el_group::hold`).  The slot of the link holds that record, and the lambda reads the list as the
 // record's field, so a write in it reaches the other members as one in the frame does.
 use el_ex_base::*;
+use el_ex_proof;
 use ir;
 use syntax::*;
 use el;
@@ -308,6 +309,68 @@ fn push_write(e: el::El, vars: el_vars::Vars, ctx: integer, link: integer, name:
   }];
 }
 
+// `Parser::hand_over_link`: the argument `code` of a `&` collection parameter.  A link to a member of a
+// group is handed over as the member it names here, read from the record held for it, so that the
+// callee's writes reach the group (`el_group_versions`).  It is a write through the link, and is refused
+// where one would be.
+pub fn hand_over(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
+  if e.first_pass {
+    return code;
+  }
+  v = match el_ir::unspan(code) { NdVar { n } => n, _ => -1 };
+  if v < 0 {
+    note_handed_capture(e, code);
+    return code;
+  }
+  note_write(e, vars, v, e.at);
+  el_ex_proof::end_proofs_of(e, vars, v);
+  binds = reaching(vars, v);
+  // Where the binds name lists of two structs the write above is refused.
+  if len(binds) == 0 || len([for b in binds if el_group::owes_a_group(e, b) { 1 }]) == 0 || len([for b in binds if !same_struct(e, b, binds[0]!) { 1 }]) > 0 {
+    return code;
+  }
+  read = member_read(binds[0]!);
+  if !(read is NdNull) && len([for b in binds if member_read(b) != read { 1 }]) == 0 {
+    e.link_handed_over = true;
+    return read;
+  }
+  if len(binds) == 1 {
+    if binds[0]!.read is NdNull {
+      return code;
+    }
+    e.link_handed_over = true;
+    return binds[0]!.read;
+  }
+  of = list_named(e, binds[0]!);
+  name = el_vars::written_name_of(vars, v);
+  el::diag_error(e, -1, "cannot hand `{name}` over here: it links {of} or another of its lists, and what is written enters the other lists as well. Make the call in the block that binds `{name}`, or give each list a link of its own");
+  code
+}
+
+// The list bind `b` names, read from the record held for it.
+fn member_read(b: el::LinkBind) -> ir::Node {
+  match el_ir::unspan(b.read) {
+    NdCall { def_nr, args } => if b.held >= 0 && len(args) > 0 { ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: b.held }] + args[1..] } } else { ir::NdNull },
+    _ => ir::NdNull
+  }
+}
+
+// A list of a record this lambda captured is handed over: what record that is, is asked again once the
+// lambda is read.
+fn note_handed_capture(e: el::El, code: ir::Node) {
+  off = el_captured_slot::slot_read_at(e, code);
+  if off >= 0 {
+    tp = el_captured_slot::slot_type(e, code);
+    if tp != null && el_captured_slot::handed_record(e, code) == null {
+      e.captured_records += [el::CapturedRecord { ctx: e.context, off: off, tp: tp! }];
+    }
+    return;
+  }
+  for c in el_ir::children(code) {
+    note_handed_capture(e, c);
+  }
+}
+
 // `Parser::report_link_writes`: refuse the writes noted so far whose list may be one of two structs,
 // where a group is owed; `last` where no bind can follow.
 fn report(e: el::El, last: boolean) {
@@ -417,6 +480,10 @@ pub fn captured_place(e: el::El, c: el::Capture, slot: ir::Node) -> ir::Node {
 // `Parser::captured_record_type`: the type of the record a lambda reads by `place` from the slot of a
 // link it captured; null for any other place.
 pub fn captured_record(e: el::El, place: ir::Node) -> ir::TypeT? {
+  known = el_captured_slot::handed_record(e, place);
+  if known != null {
+    return known;
+  }
   c = el_captured_slot::slot_capture(e, place);
   if c == null || c!.link.held < 0 { null } else { el_captured_slot::link_record(e, c!) }
 }

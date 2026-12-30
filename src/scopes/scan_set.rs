@@ -17,7 +17,7 @@ use super::drops::drop_hook;
 use super::handles::{handle_rhs_kinds, tag_handle_leaves};
 use super::handoff::{copy_moves_drop_from, per_path_stops, value_moves_its_target, var_copy_owns};
 use super::join_rewrite::branch_tail_vars;
-use super::places::keyed_payload_view;
+use super::places::{answers_a_place, keyed_payload_view};
 use super::returns::projection_root;
 use super::tuple_members::{
     MemberFacts, branch_tuple_call_mints, tuple_call_mints, tuple_owned_elem_frees,
@@ -1429,7 +1429,10 @@ impl Scopes<'_> {
                             std::env::var_os("LOFT_NO_COALESCE_SAME_SCOPE_WITNESS").is_some()
                         );
                     if v_scope <= av_scope && v_scope != u16::MAX && !same_scope_coalesce {
-                        if !may_leave {
+                        // `@FR-O-Buffer` — a local renamed onto the return buffer is a parameter by
+                        // slot: it holds a store ahead of its bind too, so the buffer's free may
+                        // ask it at every exit, the one the coalesce leaves by included.
+                        if !may_leave || self.entry_witness.is_some_and(|(buf, _)| buf == v) {
                             self.paired_witness.entry(*av).or_insert(v);
                         }
                     } else if v_scope != u16::MAX && av_scope != u16::MAX && v_scope >= av_scope {
@@ -1736,6 +1739,8 @@ impl Scopes<'_> {
             Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
         ) || keyed_view)
             && let Some(cause) = self.views_to_materialise.get(&v).copied()
+            // `@FR-E-Place` — the place of a write whose address stands: a copy would take the write.
+            && !function.standing_places.contains(&v)
             // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root,
             // no variable; the walk names the anchor that stands for the constant store
             // (`Function::const_views`) as its container.
@@ -1744,7 +1749,12 @@ impl Scopes<'_> {
             {
                 Some(cause.container)
             } else {
-                base_container_var(unspanned_value, data)
+                // `@FR-B-RefType-Return` — a call that answers a place reads out of its
+                // argument, which a `&` parameter takes through a temp (`__ref_n = n.es`)
+                // that names no container: the walk followed it, so its answer stands.
+                base_container_var(unspanned_value, data).or_else(|| {
+                    answers_a_place(data, function, unspanned_value).then_some(cause.container)
+                })
             }
             // Every dep this binding carries names the container being disturbed — a VIEW
             // test, not an ownership one, and deliberately not the empty-deps proxy: what
@@ -2126,6 +2136,13 @@ impl Scopes<'_> {
             && matches!(function.tp(v).base(), Type::Reference(_, _))
             && !data.type_owns_droppable_anywhere(function.tp(v))
         {
+            // A lift made for the arm's own call (`ident(V { … })`) is hoisted by nobody, and `v`
+            // names its store on that path all the same.
+            for t in branch_tail_vars(&scanned) {
+                if t != v && !viewed.contains(&t) && function.is_lift_temp(t) {
+                    viewed.push(t);
+                }
+            }
             viewed.retain(|&t| {
                 let moves = function.is_lift_temp(t)
                     && arm_tail_names_store_of(&scanned, t, data)
@@ -2174,7 +2191,11 @@ impl Scopes<'_> {
         // through the call (`delivered_work_ref`, loft#1575's `s = me(Bx { … })`): the binding
         // adopts that work-ref's store and the work-ref is disarmed, so the bind must stay the
         // plain adopt — flattened, the split would copy and the disarmed store would leak.
-        let delivered = delivered_work_ref(value, function, data).is_some();
+        let delivered_in = delivered_work_ref(value, function, data);
+        let delivered = delivered_in.is_some();
+        // A value with no position hides nothing, and the same answer goes for it where `v` is
+        // paired with that work-ref: its free is the pairing's to drop.
+        let kept_whole = delivered_in.is_some_and(|w| self.literal_buffer.get(&w) == Some(&v));
         let scanned = match scanned {
             Value::Span(b)
                 if !delivered && matches!(&b.1, Value::Insert(ops) if ops.len() >= 2) =>
@@ -2191,7 +2212,7 @@ impl Scopes<'_> {
             other => other,
         };
         let (mut ls, mut set_value) = if let Value::Insert(mut ops) = scanned {
-            if ops.len() >= 2 {
+            if ops.len() >= 2 && !kept_whole {
                 let final_val = ops.pop().unwrap();
                 (ops, final_val)
             } else {
@@ -3044,25 +3065,6 @@ impl Scopes<'_> {
             // Bound again elsewhere, the local keeps its owning type; on THIS bind it names the
             // lift's store, so its own frees decline while it does (`lift_viewers`).
             self.note_lift_viewers(v, &[root]);
-        } else if !lift_projection_view_off()
-            && crate::data::is_dbref(function.tp(v).base())
-            && let Some(roots) = chosen_view_roots(&set_value, data)
-            // A name of the program, and the hold of a `??`, had their view from the parser.
-            && roots.iter().all(|&r| {
-                r != v
-                    && r < function.count()
-                    && (function.is_lift_temp(r) || function.label(r).starts_with("_ncr_"))
-            })
-        {
-            // A part of what a choice or a `!` answers (`(if c { mk(1) } else { mk(2) }).xs`) lies
-            // in the record of the arm that ran, which that record's own name releases (loft#3509).
-            if self.multi_assigned.contains(&ov) {
-                self.note_lift_viewers(v, &roots);
-            // @FR-O-Proxy asks copy — view or owner; adding the deps authorises no free.
-            } else if function.tp(v).depend().is_empty() {
-                let viewed = function.tp(v).with_deps(&crate::data::Deps::frame(roots));
-                function.set_type(v, viewed);
-            }
         }
         // A KEPT local (loft#1522's veto: it adopted a construction buffer's store, which the
         // buffer releases) frees nothing at a rebind.  Since a projection rebound into it is
@@ -3343,34 +3345,6 @@ fn lifted_view_root(value: &Value, data: &Data) -> Option<u16> {
     crate::use_analysis::projection_root(value, data).or_else(|| call_view_root(value, data))
 }
 
-/// The variables a projection of a choice reads from: the name each arm ends in.  A `!` over a call
-/// is a choice of one (`mo(x)!.xs`).  `None` for any other value, and where an arm ends in a value
-/// that has no name.
-fn chosen_view_roots(value: &Value, data: &Data) -> Option<Vec<u16>> {
-    fn ends(node: &Value, data: &Data, out: &mut Vec<u16>) -> bool {
-        match node.unspan() {
-            Value::Var(x) => {
-                if !out.contains(x) {
-                    out.push(*x);
-                }
-                true
-            }
-            Value::If(_, t, e) => ends(t, data, out) && ends(e, data, out),
-            Value::Insert(ops) => ops.last().is_some_and(|l| ends(l, data, out)),
-            Value::Block(bl) => bl
-                .operators
-                .iter()
-                .rev()
-                .find(|op| !crate::op_sets::is_release_statement(data, op))
-                .is_some_and(|l| ends(l, data, out)),
-            _ => false,
-        }
-    }
-    let source = crate::use_analysis::projected_source(data, value, true)?;
-    let mut out = Vec::new();
-    (!matches!(source, Value::Var(_)) && ends(source, data, &mut out)).then_some(out)
-}
-
 /// Does some arm of `value` END in `t` or a projection of it, so that the binding it is assigned
 /// to names `t`'s store on that path?  Through `if` arms and block tails only; any other tail
 /// (a call, a literal) is a value of its own, and a lift it reads is not the binding's —
@@ -3382,6 +3356,9 @@ fn arm_tail_names_store_of(value: &Value, t: u16, data: &Data) -> bool {
         }
         Value::Block(bl) => bl
             .operators
+            .last()
+            .is_some_and(|l| arm_tail_names_store_of(l, t, data)),
+        Value::Insert(ops) => ops
             .last()
             .is_some_and(|l| arm_tail_names_store_of(l, t, data)),
         Value::Var(x) => *x == t,
@@ -3718,7 +3695,7 @@ impl Scopes<'_> {
 
     /// `@FR-H-Move` — a record written out behind `!` or `?? return` moves into the `v` that is
     /// bound from it (loft#3525): the buffer it was built in is reset behind the bind of `ov`.
-    /// The temporary it passed through hands its store on too, so it no longer answers for the
+    /// The temporary it passed through hands its store on too, so it does not answer for the
     /// buffer of a call in an arm beside the literal, and that buffer is not kept for reuse.
     fn move_discharged_literals(&mut self, v: u16, ov: u16, value: &Value, function: &Function) {
         // @FR-O-Proxy asks free — only a `v` that owns releases what moves in.
@@ -4300,6 +4277,7 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function, data: &Data
                             {
                                 let mut arms = Vec::new();
                                 super::witness::value_tails(made, &mut arms);
+                                super::arm_lift::copied_arm_calls(made, data, &mut arms);
                                 holders.extend(arms.into_iter().filter_map(|a| match a {
                                     Value::Var(h) => (*h != t).then_some(*h),
                                     call if !super::capture_builds::call_delivered_pair_off() => {

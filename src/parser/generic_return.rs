@@ -1833,7 +1833,11 @@ impl Parser {
                         let mut deps = self.vars.tp(y).depend();
                         deps.sort_unstable();
                         deps.dedup();
-                        (!stores.is_empty() && deps != stores) || self.bound_to_a_part(ops, y)
+                        (!stores.is_empty() && deps != stores)
+                            || self.bound_to_a_part(ops, y)
+                            || (!choice_return_copy_off()
+                                && (Self::chosen_again(ops, y)
+                                    || self.built_stores(ops, y).iter().any(|s| !deps.contains(s))))
                     }
             })
             .collect()
@@ -1860,6 +1864,84 @@ impl Parser {
         stores.sort_unstable();
         stores.dedup();
         stores
+    }
+
+    /// Does `x` take one of several values (`v = if c { [a, a] } else { [a] }`) in a bind that runs
+    /// again, or beside another bind?  Each arm fills a store of its own, so a later bind leaves the
+    /// store of an earlier one behind, and which of them the return hands up is a fact of the run
+    /// (loft#3271).  A choice made once fills one store, and that one is handed up.
+    fn chosen_again(ops: &[Value], x: u16) -> bool {
+        fn choice(v: &Value) -> bool {
+            match v.unspan() {
+                Value::If(..) => true,
+                Value::Block(b) => b.operators.last().is_some_and(choice),
+                Value::Insert(ops) => ops.last().is_some_and(choice),
+                _ => false,
+            }
+        }
+        // (the binds of a value, one of them a choice, one of those in a loop)
+        fn note(n: &Value, x: u16, looped: bool, seen: &mut (usize, bool, bool)) {
+            if let Value::Set(y, rhs) = n
+                && *y == x
+                && !matches!(rhs.unspan(), Value::Null)
+            {
+                seen.0 += 1;
+                if choice(rhs) {
+                    seen.1 = true;
+                    seen.2 |= looped;
+                }
+            }
+            let looped = looped || matches!(n, Value::Loop(_));
+            n.for_each_child(&mut |c| note(c, x, looped, seen));
+        }
+        let mut seen = (0, false, false);
+        for op in ops {
+            note(op, x, false, &mut seen);
+        }
+        seen.1 && (seen.2 || seen.0 > 1)
+    }
+
+    /// The stores of the lists the body builds in a bind of `x`: `v = o ?? [a, a]` copies `o` into
+    /// a store of `v`'s own, and takes the literal where it was built.
+    fn built_stores(&self, ops: &[Value], x: u16) -> Vec<u16> {
+        fn leaves(v: &Value, out: &mut Vec<u16>) {
+            match v.unspan() {
+                Value::Var(t) => out.push(*t),
+                Value::If(_, t, e) => {
+                    leaves(t, out);
+                    leaves(e, out);
+                }
+                Value::Block(b) => {
+                    if let Some(o) = b.operators.last() {
+                        leaves(o, out);
+                    }
+                }
+                Value::Insert(ops) => {
+                    if let Some(o) = ops.last() {
+                        leaves(o, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut built = Vec::new();
+        for op in ops {
+            op.walk(&mut |v| {
+                if let Value::Set(y, rhs) = v
+                    && *y == x
+                    && !matches!(rhs.unspan(), Value::Var(_))
+                {
+                    leaves(rhs, &mut built);
+                }
+            });
+        }
+        built.sort_unstable();
+        built.dedup();
+        built
+            .iter()
+            .filter(|&&t| t != x && !self.vars.is_argument(t))
+            .flat_map(|&t| self.bound_stores(ops, t))
+            .collect()
     }
 
     /// Does a bind give `x` a part of what no variable names (`if c { w = r[0]!.xs }`)?  It lies in
@@ -2877,4 +2959,10 @@ fn view_copy_yielded(v: &Value) -> Option<u16> {
         Value::If(_, _, present) => view_copy_yielded(present),
         last => view_copy_yielded(last),
     }
+}
+
+/// `LOFT_NO_CHOICE_RETURN_COPY=1`: a generic hands up a list local that a choice, or a list built in
+/// place, gave its value as it stands (loft#3271).
+fn choice_return_copy_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_CHOICE_RETURN_COPY").is_some())
 }

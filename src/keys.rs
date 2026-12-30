@@ -722,20 +722,6 @@ pub fn warn_copies_enabled() -> bool {
 /// suite-wide sweep proved the whole corpus clean (stdlib + all `tests/scripts` + fixture libs +
 /// `tests/lib` + examples); `LOFT_NO_DEAD_STORES` opts out. One cached env read. See
 /// `use_analysis::warn_dead_stores`, `doc/claude/plans/107-dead-code-lint/`.
-/// `@FR-E-Truthy` — the constant-condition warning: a non-optional HEAP value in an
-/// `if`/`while` condition cannot be absent, and a heap value is falsy only when absent, so the
-/// test cannot fail.  `LOFT_NO_CONSTANT_CONDITION` opts out.  One cached env read.
-///
-/// Scalars are deliberately outside it: their absent value is IN-BAND and reachable from a
-/// non-optional declaration (`LOFT.md` § Conversions — *"an `integer` holding its null, `i64::MIN`, is falsy"*), so
-/// `if d` on a plain `integer` is a real two-state test.  See
-/// `Parser::warn_constant_condition`.
-#[must_use]
-pub fn constant_condition_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !env_set("LOFT_NO_CONSTANT_CONDITION"))
-}
-
 /// `LOFT_TAIL_CALL_IN_NAMED_BUFFER=1` — a tail self-call is written into a text buffer that is
 /// the author's own local directly again, where the jump cannot find it
 /// (`scopes::insert_free::text_return_buffer_for`, `(R-TailSelf)`).
@@ -4058,6 +4044,23 @@ pub fn hand_back_name_off() -> bool {
 pub fn loop_build_snapshot() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_BUILD_SNAPSHOT"))
+}
+
+/// `LOFT_NO_REPEAT_COUNT_STAGING=1` — the count of `[x; n]`, evaluated ahead of a list that is
+/// written from what it held, is taken for a `return` (`@FR-E-Asgn-Compound`).
+#[must_use]
+pub fn repeat_count_is_a_statement() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_REPEAT_COUNT_STAGING"))
+}
+
+/// `LOFT_NO_GUARDED_HOLDER_PLACE=1` — a list in a variant's record or a tuple member's record is no
+/// place of its own, so one written from what it held reads it after the clear
+/// (`@FR-E-Asgn-Compound`).
+#[must_use]
+pub fn guarded_holder_unnamed() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_GUARDED_HOLDER_PLACE"))
 }
 
 /// `LOFT_NO_RECORD_TESTS_DECIDED=1` — a release that asks whether a closure record was built asks it

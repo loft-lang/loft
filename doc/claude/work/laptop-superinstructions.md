@@ -2,21 +2,44 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-Your last offer is joined, all eleven cures; their cells stand in the language suite, so write the receipts there
-(or offer the changed cells as new ones, as below).  A pull request is open and takes only cures of its own
-regressions: what you offer now goes into the next one.
+**Your four cures of the prompt and of `-> vector` are joined**, and the new cell stands in the language suite.  Merge
+`origin/tuxedo-merger` before you go on.  `B-Ref-Intro/a-link-to-a-fn-value-is-a-link-like-any-other`, which you saw
+fail, passes for another hand on the tree you merged with, one more cure in it, a release build, both backends, the store checks on.  So
+say in your next commit text how you ran it: the sha of the tree, the backend, the kind of build, the switches, and the
+line and message it ends with.
 
-Merge `tuxedo-merger` before you go on: it holds the merge of #3440, your #3385 with its cells in the language suite, and a second single-file cut that changes how tuples are answered and copied.  Before an offer, run the quick checks: `scripts/ir_walker_audit.py optional --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.
+Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_walker_audit.py optional
+--check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
+cures.
+
+**Issue #3575: a comprehension into a narrow list is never refused (owner, @C127).**  A value that does not fit takes the
+type's default, or null where the type has one.  Take the refusal out of both halves, and set P7-Q16, the changelog, the
+cells and the rule text to that.  So `[for i in 0..2 { n + i }]` with `n = 300` into a `vector<u8>` answers `[0,0]`, which
+is right.  What is wrong, and is the work:
+
+| Program, with `n = 300` | Answers | By the rule |
+|---|---|---|
+| `vector<i8>` from `n + i` | `[-128,-128]` | `[0,0]` |
+| `vector<u32>` from `i - 5` | the two numbers plus 2³² | `[0,0]`, (I-Narrow-U32) |
+| `vector<i32>` from `n * n * n * n + i` | the low 32 bits | null, what an `i32` element answers for `+=` (C127's `templates()` row) |
+| `vector<u8>` from `(n + i) ?? 7` | `[0,0]` | `[7,7]` |
+| `vector<u8?>` from `n + i` | `[null,null]` | right |
+
+- A `limit(lo, hi)` type takes zero where its range holds it, else the bound nearest zero.  The same in every place the
+  issue names: a field, a write to a field, `+=`, an argument, a returned value.
+- It says so as `x += 10` does on a `u8`: the advice `narrow-fallback` and the `range_defaulted` line, from the code that
+  gives them now.  An `else` behind the store runs.
+- **A loop over constant bounds proves its variable** in `int_range` (`src/parser/store_check.rs`), so `0..10` gives no
+  advice, and `v += [i]` and `x: u8 = i` in such a loop are taken.  A cut of its own, after the values.
+- The refusals of `x: u8 = n`, `[n]` and `v[0] = n` stay as they are: C127 asks the author there.
+
+Offer #3517, #3518 and #3519 without waiting for this.  Then #3171, which stands first.
 
 | Order | Work | Done when |
 |---|---|---|
-| 7 | **#3524** with **#3486**, one set.  #3524: a call that answers `(L, integer)` is refused where `(L?, integer)` is declared, for a record, a text or a list.  #3486, the rest of the set of the joined #3479 and #3480: an arm that writes `null` in a tuple is refused after a call whose tuple has a plain record there | a cell for the order that is left, on both halves |
-| 7a | **#3530**: a tuple in a field or a list element, built from its own members (`b.t = (b.t.1, b.t.0)`), reads what it just wrote; wrong without a word | as the issue says: a local, a field, an element and a nested tuple, both halves |
-| 7b | **#3534**, **#3535**, **#3536** and **#3537**, the rest of the stored tuples, one set with 7 and 7a.  #3534 first, it answers wrong without a word: `b.t = (null, 7)` keeps the old enum value.  Then a tuple with a list written into a list element (compiled), and two refusals in a generic | each program of the issues answers as it says, for a field, an element and a link to one, both halves |
-| 8 | **#3471**: a library's method over the variants of an enum answers `a.area(5)`, and `area(a, 5)` is an unknown function.  `(F-OneBody)` says one definition answers both; both halves, Rust and loft in loft | as the issue says |
-| 11 | **#3492**, **#3513** and **#3529**, one set of false warnings beside the joined #3404: after `?? return` a local still counts as absent where the record is written out in an arm; `?? R { … }` leaves the `?` on a record chosen by an `if`, and a store through a `&T?` parameter is judged by what a guard showed of a read | no warning on both programs, and the right ones still there; both halves |
-| 12 | **#3516**: the prompt refuses a struct named like an enum variant of the standard library, which a file accepts | the prompt answers as the file does, both halves |
+| first, one of the oldest | **#3171**, one of the oldest, a design first: a function that answers a part of its argument hands up a copy, so a walk over a nested value costs the square of its depth. The meaning stays, the answer is the caller's own; the question is when the compiler may leave the copy out, because the caller only reads the answer and drops it. #3147 and #3165 changed that place, so measure again on the base. No run-time test and no counter may decide it, and the plain spelling is the one to make fast | on the issue: the rule in a few lines, what each side must know at compile time, two or three small programs that would break a wrong rule, and what it wins in the walk of the issue. Build it only after that is read **The design stands on the issue** and waits to be read; nothing is built. |
 | 13 | **#3517, #3518 and #3519**, one set: what is logged for an index out of range (rule `E-Report`). It is logged twice where the vector's records are referred to elsewhere, and in a vector of an enum with fields; a guarded read is logged there too, and in a library function that answers a text | a guarded read logs nothing, an unguarded one logs once, both halves |
+| 15 | **#3575**: a `[for …]` given to a list of a narrow number stores what does not fit. It is refused as `[n]` and `[n; 2]` are, and a fallback (`?? 7`) is used, in both halves | every place the issue names has a cell; the libraries, on a copy, compile as before, or the offer names each line that does not |
 
 ## Where new cells go
 

@@ -160,10 +160,10 @@ fn test_values_that_wait_count_for_the_frame() {
 fn test_a_warning_is_turned_off_by_its_switch() {
   d = room("switches");
   _ = file("{d}/a.loft").write(
-    "enum Sh {{ Ci {{ r: integer }}, Sq {{ w: integer }} }}\nstruct I {{ x: integer }}\nstruct O {{ it: vector<I>, n: u8 }}\nfn mk(o: O) -> I {{ o.it[0]! }}\nfn main() {{\n  v: vector<integer> = [1];\n  if v {{ println(\"t\"); }}\n  c: Sh = Ci {{ r: 1 }};\n  println(\"{{c.r}}\");\n  o = O {{ it: [I {{ x: 1 }}], n: 3 }};\n  o.n += 200 ?? 0;\n  mk(o).x = 5;\n  k = o.it[0]!;\n  k.x = 9;\n}}\n"
+    "enum Sh {{ Ci {{ r: integer }}, Sq {{ w: integer }} }}\nstruct I {{ x: integer }}\nstruct O {{ it: vector<I>, n: u8 }}\nfn mk(o: O) -> I {{ o.it[0]! }}\nfn main() {{\n  c: Sh = Ci {{ r: 1 }};\n  println(\"{{c.r}}\");\n  o = O {{ it: [I {{ x: 1 }}], n: 3 }};\n  o.n += 200 ?? 0;\n  mk(o).x = 5;\n  k = o.it[0]!;\n  k.x = 9;\n}}\n"
   );
-  names = ["LOFT_NO_CONSTANT_CONDITION", "LOFT_NO_VARIANT_FIELD", "LOFT_NO_NARROW_FALLBACK", "LOFT_NO_LOST_TEMP_WRITE", "LOFT_NO_DEAD_STORES"];
-  words = ["constant-condition", "variant-field-unchecked", "narrow-fallback", "into the value RETURNED by a call", "'k' is mutated"];
+  names = ["LOFT_NO_VARIANT_FIELD", "LOFT_NO_NARROW_FALLBACK", "LOFT_NO_LOST_TEMP_WRITE", "LOFT_NO_DEAD_STORES"];
+  words = ["variant-field-unchecked", "narrow-fallback", "into the value RETURNED by a call", "'k' is mutated"];
   all = loft("--interpret", ["{d}/a.loft"]);
   for w in words { holds(all, 0, w); }
   for n in names {

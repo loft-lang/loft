@@ -23,6 +23,7 @@
 // switch the same parts off; `LOFT_MOVED_VARIANT=report` prints the line Rust prints per site.
 
 use ir;
+use per_file;
 use type_hooks;
 use own;
 use binds;
@@ -1074,6 +1075,11 @@ fn returns_in(n: ir::Node, out: vector<ir::Node>) {
 // A function of this compilation with a body of its own
 // that a variant can copy.
 pub fn movable_callee(b: ir::Bundle, from: integer, caller: integer, g: integer) -> boolean {
+  copied_callee(b, from, caller, g) && !per_file::is_copied_body(b.data.definitions[g]!)
+}
+
+// `movable_callee`, or a twin of one: the caller says which twins it takes.
+pub fn copied_callee(b: ir::Bundle, from: integer, caller: integer, g: integer) -> boolean {
   if g < from || g >= len(b.data.definitions) || !in_reach(b, caller, g) {
     return false;
   }
@@ -1086,7 +1092,6 @@ pub fn movable_callee(b: ir::Bundle, from: integer, caller: integer, g: integer)
     && len(def.type_params) == 0
     && (def.closure_record < 0 || def.closure_record >= NONE)
     && !def.returned_ref
-    && !def.name.contains("@")
     && !has_yield(body_of(b, g))
 }
 
@@ -2731,7 +2736,7 @@ fn copies_call_leaf(b: ir::Bundle, f: integer, c: integer, args: vector<ir::Node
   w = retbuf_var(b, f);
   ret = b.data.definitions[f]!.returned[0] ?? ir::TyVoid;
   nm = def_name(b, f);
-  if !(nm.starts_with(VALUE_BODY_PREFIX) || nm.starts_with("n___lambda")) || nm.contains("@") || copied_record(ret) < 0 || ((ret is TyOptional) && !chainable(b, c)) || env_variable("LOFT_NO_CALL_LEAF_COPY") != null {
+  if !(nm.starts_with(VALUE_BODY_PREFIX) || nm.starts_with("n___lambda")) || per_file::is_copied_body(b.data.definitions[f]!) || copied_record(ret) < 0 || ((ret is TyOptional) && !chainable(b, c)) || env_variable("LOFT_NO_CALL_LEAF_COPY") != null {
     return false;
   }
   for a in args {

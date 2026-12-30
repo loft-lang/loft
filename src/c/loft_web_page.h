@@ -20,6 +20,11 @@ LOFT_WB_IMPORT(ws_msg_len) int32_t loft_wbi_ws_msg_len(int32_t h);
 LOFT_WB_IMPORT(ws_msg_copy) void loft_wbi_ws_msg_copy(int32_t h, char *p);
 LOFT_WB_IMPORT(ws_opcode) int32_t loft_wbi_ws_opcode(int32_t h);
 LOFT_WB_IMPORT(ws_close) void loft_wbi_ws_close(int32_t h);
+/* 0 while it connects, 1 while it is open, 2 once it is closed or was refused. */
+LOFT_WB_IMPORT(ws_state) int32_t loft_wbi_ws_state(int32_t h);
+/* The name of the host that served the page; none for a page opened from a file. */
+LOFT_WB_IMPORT(origin_len) int32_t loft_wbi_origin_len(void);
+LOFT_WB_IMPORT(origin_copy) void loft_wbi_origin_copy(int32_t h, char *p);
 LOFT_WB_IMPORT(ws_yield) void loft_wbi_ws_yield(void);
 LOFT_WB_IMPORT(http_start) int32_t loft_wbi_http_start(const char *m, size_t ml, const char *u,
                                                        size_t ul, const char *b, size_t bl,

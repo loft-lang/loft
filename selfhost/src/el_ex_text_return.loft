@@ -16,7 +16,7 @@ use own;
 use binds;
 use el_ex_if;
 use el_ex_copy;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_into;
 use el_ex_instance;
 use el_expressions;
@@ -453,7 +453,7 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
     // A match over a struct enum answers `null` on the first pass: its arms, kept by the match,
     // are what Rust's `ls` reads (a call arm's hidden `__ref_N`).
     if tail is NdNull {
-      ts = el_ex_deliver::tail_syntax(e, vars.body);
+      ts = el_ex_deliver_syntax::tail_syntax(e, vars.body);
       if ts >= 0 {
         match e.p.nodes[ts] {
           SMatch { at: ma } => {
@@ -574,8 +574,9 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   }
   if v >= 0 {
     // Each parameter an arm hands back beside the renamed local is `MergeAttr`: the result
-    // borrows it too.
-    if tail is NdIf {
+    // borrows it too.  (Not at an exit that reads an answer nobody has settled: every arm is
+    // copied into the buffer there, `@FR-O-Borrow-Final`.)
+    if tail is NdIf && !e.ret_site_unsettled {
       ps: vector<integer> = [];
       if el_ex_into::branch_params(vars, tail, ps) || len(ps) > 0 {
         d = e.context;

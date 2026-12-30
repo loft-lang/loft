@@ -85,11 +85,11 @@ Loft uses in-band sentinel values to represent `null`. Each type has a dedicated
 |------|---------------|-------|
 | `boolean` | byte `255` (@PLN17) | Three-state: `false`=0, `true`=1, `null`=255 — stored like a 2-variant plain enum.  `null` is held and distinguished everywhere a boolean lives (locals, params, returns, fields, vector/keyed elements); test it with `b == null`.  `null` coerces to `false` only in boolean *logic* (`if`/`while`/`!`/`&&`/`\|\|`); `==`/`!=` are raw, so `null == false` is `false`.  A plain `boolean` is non-null: storing `null` into one warns (`(N-Store)`); declare `boolean?` for the third state.  `!b` is true for both `null` and `false` (both coerce to false). |
 | `integer` | `i64::MIN` | 8-byte storage; the sentinel sits at the far edge of the i64 range. |
-| `float` | `NaN` | IEEE 754: `NaN != NaN`, but `!f` correctly detects null |
+| `float` | `NaN` | IEEE 754: `NaN != NaN`, but `f == null` correctly detects null |
 | `single` | `NaN` (32-bit) | Same as `float` |
 | `character` | `'\0'` (NUL) | The null character is not a valid loft character value |
-| `text` | no text (never a content) | Opaque; `!t` and `t == null` detect it, and `""` and `"\0"` are texts.  `len` / `size` take a non-null `text`, so passing a `text?` warns — discharge it first (`len(t?)`) |
-| `reference` | record 0 | Opaque; `!r` detects it |
+| `text` | no text (never a content) | Opaque; `t == null` detects it, and `""` and `"\0"` are texts.  `len` / `size` take a non-null `text`, so passing a `text?` warns — discharge it first (`len(t?)`) |
+| `reference` | record 0 | Opaque; `r == null` detects it |
 | plain `enum` | byte `255` **or** byte `0` | Limits plain enums to 254 variants.  **Two bytes mean absent, and every test accepts both:** an explicit `null` writes `255`, while zero-initialised storage and a read of an absent record produce `0`.  Variants are numbered from 1, so `0` is a variant of no enum — which is why the renderer has always shown both as `null`.  A `??` that recognised only `255` let `v[9] ?? d` and a field never set answer `null` through a coalesce. |
 | narrow int (`u8`/`u16`/`i8`/`i16`) | top of the packed range | e.g. `i8::MIN` for `i8`; stored compactly in `Parts::Byte`/`Short` |
 | `i32` / `integer size(4)` | `i32::MIN` | 4-byte storage via `Parts::Int`; widens to i64 on the stack |
@@ -138,31 +138,26 @@ A binary format with narrower fields needs an explicit width cast —
 `f += 2 as i32;` for a 4-byte field, `f += 0 as u8;` for a byte, `f += v as u16;`
 for a 2-byte field.
 
-**`!value` asymmetry — read carefully:** the unary `!` operator reads as "is null
-or default?" but the answer differs by type because the null sentinel is in-band.
-For `boolean`, `!b` is true for **both** `null` and `false` (both coerce to false in
-boolean logic) — so `!b` alone can't tell them apart; use `b == null` for that
-(@PLN17 — boolean is now three-state, false=0 / true=1 / null=255).  For `integer`,
-`0` is a valid non-null value — `!n` fires **only** for `i64::MIN`, not for `0`.  Code
-ported from a boolean guard to an integer guard (or vice versa) silently changes
-meaning:
+**A value as a condition:** `if`, `while`, `assert`, `!`, `&&` and `||` take a `boolean`.  A value
+whose type has a `?` may stand there too, and in any other place that wants a `boolean`: it asks
+whether the value is there.  Zero, an empty text and an empty list ARE there.  A value without a
+`?` is an error (`test-not-written`), and the message shows the test to write:
 
 <!-- from tests/reference/types-null-arithmetic.loft -->
 ```loft
 flag: boolean = false;
-if !flag { ran += 1; }       // catches both null and false
+if !flag { ran += 1; }       // both null and false
 
-count: integer = 0;
-if !count { skipped += 1; }  // catches only null; zero passes through
+count: integer? = 0;
+if !count { skipped += 1; }  // only null; zero is there
+if count == 0 { zeros += 1; }  // the value itself
 ```
 
-The idiomatic "zero or null" check on an integer is `count == 0 or !count`,
-or simply `count == 0` if the sentinel and zero should be treated the same.
-This asymmetry is a deliberate, settled choice — see
-[DESIGN_DECISIONS.md § @C69](DESIGN_DECISIONS_VALUES.md#c69--x-on-a-non-boolean-is-a-null-test-not-logical-not).
-The compiler warns (`redundant-null-negation`) when `!` is applied to a value whose type
-keeps no code for null — a non-null `u8` / `i8` / `u16` / `i16` / `u32` / `limit` slot —
-since `!x` there is always false; the one exception, directly after a store, is below.
+For a `boolean`, `!b` is true for both `null` and `false`; `b == null` tells them apart (it is
+three-state: false=0 / true=1 / null=255).  A plain `integer` can still hold a null after an
+overflow, and `n == null` finds it.  The one other place for `!x` is directly after a store,
+below.  Why it is so:
+[DESIGN_DECISIONS.md § @C69](DESIGN_DECISIONS_VALUES.md#c69--only-a-value-whose-type-has-a--becomes-a-boolean-by-itself).
 
 Integer ranges can be constrained with `limit`:
 ```
@@ -228,12 +223,10 @@ answers whether the store fit.  The value is unchanged either way — the slot s
 
 - **The `if` must be the very next statement.** Past that there is nothing left to carry
   the status but the slot itself, and writing it there would cost every element of a
-  `vector<u8>` the byte the type was chosen for.  Move the line and the check goes back
-  to meaning *is this null*, which on such a type is always false — the compiler says so
-  (`redundant-null-negation`), so a moved line reports itself rather than going quiet.
+  `vector<u8>` the byte the type was chosen for.  Move the line and `!x` is an error
+  (`test-not-written`), so a moved line reports itself rather than going quiet.
 - **Only where the type has no code of its own.** `integer`, `i32` and every nullable
-  spelling (`u8?`) keep a sentinel, so `!x` already reads their failure anywhere, and
-  nothing about them changes.
+  spelling (`u8?`) keep one, so `x == null` reads their failure anywhere.
 
 `?? <value>` is the other half of the same edge and works in the same place: it names
 what the slot takes instead of the type's default (`health = (health + 10) ?? 255`).

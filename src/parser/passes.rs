@@ -321,6 +321,7 @@ impl Parser {
         self.strip_ship_assertions(default);
         // The coding standard's census, for a program whose error stops it before the scope pass.
         crate::cs_census::report_refused(&self.data, default, self.lexer.diagnostics().level());
+        self.report_sweep();
         self.fill_diagnostics_in_walk_order();
         self.diagnostics.is_empty()
     }
@@ -1080,6 +1081,8 @@ impl Parser {
     pub(crate) fn after_pass2(&mut self) {
         // `@FR-F-Reach` — the `use` graph is whole now.
         self.check_qualifier_reach();
+        // `@FR-Col-Group` — first: a version is a function as any other to all that follows.
+        self.mint_group_versions();
         crate::typedef::fold_late_defaults(&self.data, &mut self.database);
         // Before the first question of who may call a function (`Data::callable_elsewhere`).
         self.data.note_copied_callees();
@@ -1798,6 +1801,13 @@ impl Parser {
                     )
             }) {
                 continue;
+            }
+            // A first pass that calls a parameter's default gives it no buffer, for there is none
+            // yet.  Its file's header says so, or a caller that places the file numbers the
+            // buffer's variable elsewhere than one that reads it (`add_defaults_to`).
+            if self.data.def(d).label().contains("___dflt_") {
+                let n = u16::try_from(self.data.attributes(d)).unwrap_or(u16::MAX);
+                self.data.declared_attrs.insert(d, n);
             }
             let a = self
                 .data
@@ -2975,6 +2985,18 @@ impl Parser {
     /// Only parse a specific string, only useful for parser tests.
     #[allow(dead_code)]
     pub fn parse_str(&mut self, text: &str, filename: &str, logging: bool) {
+        self.parse_text(text, filename, logging, crate::data::STD_SOURCE);
+    }
+
+    /// `@FR-F-Std` — an input of a session (the prompt, the debugger, a program loaded into
+    /// either): [`Self::parse_str`] in the scope a program file has.  So a declaration at the
+    /// prompt may take a name of the standard library where the same declaration in a file may
+    /// (loft#3516), and every later input finds it under that scope.
+    pub fn parse_input(&mut self, text: &str, filename: &str) {
+        self.parse_text(text, filename, false, crate::data::MAIN_SOURCE);
+    }
+
+    fn parse_text(&mut self, text: &str, filename: &str, logging: bool, source: u16) {
         self.data.limits = self.data.limits.min(crate::limits::Limits::from_env());
         // Start each standalone parse on a fresh lexer.  `restart` resets the
         // cursor but not the diagnostics or format-mode flags, and
@@ -2992,13 +3014,12 @@ impl Parser {
         self.deferred_import_misses.clear();
         self.resolutions.clear();
         self.data.reset();
+        self.data.source = source;
         // A REPL input reuses its virtual file name with new text.
         self.declared_fn_names.clear();
-        // The source stays the stdlib's, 0: this is the REPL session's entry, where every
-        // later input and a debugger's eval resolve their names under that scope, and where
-        // a definition colliding with a stdlib one is a collision of ONE key.  A gate that
-        // asks "is this the reader's code?" therefore reads the definition's FILE, not this
-        // id.
+        // Under `parse_str` the source stays the stdlib's, 0, where a definition colliding with
+        // a stdlib one is a collision of ONE key.  A gate that asks "is this the reader's
+        // code?" therefore reads the definition's FILE, not this id.
         //
         // The lambda counter CONTINUES where the session left it, and only the two passes of
         // THIS input share a start (`lambda_base` below).  Reset to 0 here, a second REPL
@@ -3029,6 +3050,7 @@ impl Parser {
         self.deferred_import_misses.clear();
         self.resolutions.clear();
         self.data.reset();
+        self.data.source = source;
         // Pass 2 mints the same names pass 1 did, so it starts where pass 1 started.
         self.lambda_counters = lambda_base;
         self.fn_lambdas.clear();

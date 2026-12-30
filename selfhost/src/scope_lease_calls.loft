@@ -686,7 +686,7 @@ fn has_return_node(n: ir::Node) -> boolean {
 }
 
 // The tuple local a tuple-return block copies member by member straight from the local, or -1.
-fn tuple_returned_by_members(ops: vector<ir::Node>, copy_d: integer) -> integer {
+pub fn tuple_returned_by_members(ops: vector<ir::Node>, copy_d: integer) -> integer {
   roots: vector<integer> = [];
   for op in ops {
     tuple_returned_walk(op, copy_d, roots);

@@ -5,6 +5,9 @@ port	lib/loft_ir/src/ir.loft
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
 port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_deliver_arms.loft
+port	selfhost/src/el_ex_deliver_lambda.loft
+port	selfhost/src/el_ex_deliver_syntax.loft
 port	selfhost/src/el_ex_match.loft
 port	selfhost/src/el_vars.loft
 port	selfhost/src/scope_args.loft
@@ -46,7 +49,6 @@ registered	loft#1146	The port refuses a local that changes type ("a local that c
 registered	loft#1717	The port binds a `#fields` walk's variable as a loop's where it lowers the walk.	selfhost/src/el_ex_for.loft
 registered	loft#2017	The port answers who owes a local's free in its expression pass, not in its variable table.	selfhost/src/el_expressions.loft
 registered	@FR-I-Keep	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"); it has no refinement test between a declared and an incoming type.
-registered	@FR-G-Mono	The port substitutes an instance's variable types and drops its dangling deps where it instantiates a template.	selfhost/src/el_ex_generic.loft
 registered	@FR-R-CopyView	The port runs the read-only copy rewrite, its walk clause included, in its own pass.	selfhost/src/scope_copy_view.loft
 registered	@FR-O-Borrow-Scalar	The port stretches a link's place over the link in its slot allocator, reading the link edges from the code rather than from a mark on the variable.	selfhost/src/scope.loft
 registered	@PLN101	The port runs the value-struct copy in its own pass, which lifts the never-free mark where it makes a local an owner.	selfhost/src/scope_value_struct.loft

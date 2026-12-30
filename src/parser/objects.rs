@@ -171,6 +171,24 @@ impl Parser {
             )
     }
 
+    /// `@FR-T-Syn` — what is said of the type `d`, whose name stands where a value is wanted,
+    /// or `None` where `d` is no type.  Taken for `null`, it reached the program as a value
+    /// nobody wrote (loft#3456).
+    fn type_as_value(&self, d: u32, name: &str) -> Option<String> {
+        let def = self.data.def(d);
+        let cure = match def.def_type() {
+            DefType::Struct => format!(" — `{name} {{ … }}` makes one"),
+            DefType::Enum => match def.attributes().first() {
+                Some(v) => format!(" — name one of its variants, as in `{name}.{}`", v.name),
+                None => String::new(),
+            },
+            DefType::Type | DefType::Vector | DefType::TypeTemplate => String::new(),
+            DefType::Interface => return Some(format!("`{name}` is an interface, not a value")),
+            _ => return None,
+        };
+        Some(format!("`{name}` is a type, not a value{cure}"))
+    }
+
     /// The refusal for a GENERIC function named where a value is wanted (`f = idf`), or
     /// `None` when `name` names no generic.  A template has a body only once a call has
     /// fixed its type variables, so there is no one function to bind; one call of it
@@ -566,6 +584,11 @@ impl Parser {
         if !visible && !self.first_pass {
             self.report_out_of_scope(name, name_pos);
         }
+    }
+
+    /// Forget where the locals of the functions from `first` on were bound, as those go.
+    pub(crate) fn forget_blocks_from(&mut self, first: u32) {
+        self.bound_in_block.retain(|&(_, d, _), _| d < first);
     }
 
     /// `local-out-of-scope` — `name` is read where the binding it names has ended.
@@ -1360,7 +1383,13 @@ impl Parser {
                 let mut p = Value::Null;
                 let et = self.expression(&mut p);
                 self.lexer.token(")");
-                let tp = self.data.def(self.data.type_def_nr(&et)).known_type();
+                // (A refused argument, the name of a type, has no type to answer.)
+                let td = self.data.type_def_nr(&et);
+                let tp = if td == u32::MAX {
+                    0
+                } else {
+                    self.data.def(td).known_type()
+                };
                 t = Type::Integer(IntegerSpec {
                     min: 0,
                     max: 65536,
@@ -1425,6 +1454,9 @@ impl Parser {
             t = t.depending(self.closure_param);
             if matches!(t, Type::Optional(_)) && self.capture_proven(name, closure_d_nr, fnr, code)
             {
+                if !self.proven_capture(code) {
+                    self.capture_proofs.proven.push(code.clone());
+                }
                 t = proven_present(&t);
             }
         } else if name == "_" && self.at_binding_name() {
@@ -3843,6 +3875,19 @@ impl Parser {
                 && self.data.variant_attr(en, name).is_some()
             {
                 return self.emit_variant_value(en, name, code);
+            }
+            if !self.first_pass
+                && !self.lexer.peek_token(".")
+                // (A function may carry the name of a built-in type: `radix(…)` is its call.)
+                && !self.lexer.peek_token("(")
+                && !self.at_binding_name()
+                && !self
+                    .vars
+                    .name_exists(crate::variables::VarName::written(name))
+                && let Some(msg) = self.type_as_value(d_nr, name)
+            {
+                diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+                return self.reported_call(code);
             }
         }
         // #271 — a brace-construction `Name { … }` of a type that exists in a
@@ -10541,7 +10586,7 @@ impl Parser {
         let handed: HashSet<u16> = filled.iter().map(|f| self.field_position(d, f)).collect();
         for to in fills {
             let holders = self.group_holders(to, Some(&parent_ty));
-            if self.group_filled_twice(&holders, &handed) {
+            if self.group_filled_twice(&holders, &handed) || self.files_in_group(list, &holders) {
                 list.extend(self.group_sibling_resets(&holders));
             }
             list.extend(self.group_sibling_fills(&holders));
@@ -11479,6 +11524,22 @@ impl Parser {
                     return Some(field_ref);
                 }
                 list.push(value.clone());
+                // A literal or a `[for …]` built in the field: a part of it that came in bulk owes
+                // the group the same (`@FR-Col-Group`).
+                if !self.first_pass
+                    && let Value::Insert(ops) = &*value
+                {
+                    let known = self.data.def(td_nr).known_type();
+                    let pos = self.database.position(known, field);
+                    if !self.database.keyed_group_members(known, pos).is_empty() {
+                        let vec_tp = i32::from(self.vector_of(content));
+                        let at = Value::Int(i32::from(pos));
+                        let to = self.cl("OpGetField", &[code.clone(), at, Value::Int(vec_tp)]);
+                        if ops.iter().any(|op| self.writes_in_bulk(op, &to)) {
+                            return Some(to);
+                        }
+                    }
+                }
             } else if let Some(kt) = self.keyed_field_kt(&td_base)
                 && !self.first_pass
                 && !matches!(value, Value::Insert(_) | Value::Null)

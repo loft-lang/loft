@@ -228,6 +228,14 @@ impl Data {
         d
     }
 
+    /// Make source `home` the one that declares made definition `d`.
+    pub(crate) fn declare_in(&mut self, d: u32, home: u16) {
+        let def = &mut self.definitions[d as usize];
+        let key = made_key(&def.name, def.made);
+        def.source = home;
+        self.def_names.insert(&key, home, d);
+    }
+
     /// The current source's own binding of `name`, else the standard library's — what
     /// [`Self::def_nr`] answered before a private stdlib item became the compiler's.
     #[must_use]

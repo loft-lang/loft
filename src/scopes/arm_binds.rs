@@ -54,6 +54,16 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
             continue;
         }
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut owned_by_parser = HashSet::default();
+        if owned_lists() {
+            code.walk(&mut |n| {
+                if let Value::Set(q, value) = n
+                    && super::backings::value_call_owner(value).is_some()
+                {
+                    owned_by_parser.insert(*q);
+                }
+            });
+        }
         let mut arms = Arms {
             vars: data.definitions[d as usize].variables.clone(),
             data,
@@ -61,6 +71,7 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
             replace: data.def_nr("OpReplaceVector"),
             copy: data.def_nr("OpCopyRecord"),
             asked,
+            owned_by_parser,
             named: HashSet::default(),
             minted: Vec::new(),
         };
@@ -126,6 +137,8 @@ struct Arms<'a> {
     copy: u32,
     /// The locals a branch is asked of.
     asked: Vec<bool>,
+    /// The locals bound to a call the parser gave an owner, typed by their other binds alone.
+    owned_by_parser: HashSet<u16>,
     /// The locals an earlier statement names: a bind of any other declares it.
     named: HashSet<u16>,
     /// The producers made for calls through a function value, declared at the body's head.
@@ -150,10 +163,16 @@ impl Arms<'_> {
         }
         if let Value::Set(q, value) = n
             && self.asks(*q)
-            && value.value_call().is_some()
+            && self.data.answers_own_list(value)
         {
             let w = owned_value_call(&mut self.vars, *q, value);
             self.minted.push(w);
+            views(&mut self.vars, *q, vec![w]);
+        } else if let Value::Set(q, value) = n
+            && self.asks(*q)
+            && self.owned_by_parser.contains(q)
+            && let Some(w) = super::backings::value_call_owner(value)
+        {
             views(&mut self.vars, *q, vec![w]);
         }
         if let Value::Call(d, args) = n
@@ -228,7 +247,11 @@ impl Arms<'_> {
     /// it is no branch, one literal's backing is all it fills, or an arm hands on what is not
     /// fresh.  Two literals fill a backing each, and both hand their elements on where `q` moves.
     fn in_arms(&mut self, q: u16, value: &Value) -> Option<(Value, Vec<u16>)> {
-        if !super::witness::is_value_branch(value) {
+        // A branch the parser wrote out binds its literal as one value: beside a call's owner the
+        // literal's backing is a producer too, so it is bound where it is made.
+        let literal = self.owned_by_parser.contains(&q)
+            && matches!(value.unspan(), Value::Block(bl) if is_literal_block(bl));
+        if !literal && !super::witness::is_value_branch(value) {
             return None;
         }
         let mut out = value.clone();
@@ -240,7 +263,7 @@ impl Arms<'_> {
             minted: Vec::new(),
             calls: false,
         };
-        if !sink.arm(&mut out) || !sink.calls && sink.producers.len() < 2 {
+        if !sink.arm(&mut out) || !literal && !sink.calls && sink.producers.len() < 2 {
             return None;
         }
         let (producers, minted) = (sink.producers, sink.minted);
@@ -325,12 +348,12 @@ impl Sink<'_> {
     /// Write `n`, the value of an arm, as the statement that binds it.
     fn arm(&mut self, n: &mut Value) -> bool {
         let n = n.unspan_mut();
-        let value_call = n.value_call().is_some();
+        let value_call = self.data.answers_own_list(n);
         match n {
             // What a `??` already bound, or `q` itself: the arm keeps it.
             Value::Var(v) if *v == self.q => *n = Value::Insert(Vec::new()),
             Value::Null => *n = Value::Set(self.q, Box::new(Value::Null)),
-            Value::Call(..) => {
+            Value::Call(..) if !value_call => {
                 let Some(b) = call_buffer_of(n, self.vars) else {
                     return false;
                 };
@@ -355,6 +378,15 @@ impl Sink<'_> {
                 in_block(f);
             }
             Value::Block(bl) if matches!(bl.result.base(), Type::Never) => {}
+            // An arm's list the parser gave an owner (`{ __ref_p2_N = g(1); __ref_p2_N }`): that owner
+            // is the producer (loft#3554).
+            Value::Block(bl) if let Some(w) = self.owned_arm(bl) => {
+                self.calls = true;
+                self.binds(w);
+                bl.name = "owned_fresh_bind";
+                let own = std::mem::replace(n, Value::Null);
+                *n = Value::Set(self.q, Box::new(own));
+            }
             Value::Block(bl) => {
                 if bl.name == "ncc" && !self.holds(bl) {
                     return false;
@@ -369,6 +401,23 @@ impl Sink<'_> {
             _ => return false,
         }
         true
+    }
+
+    /// The owner `bl` holds a list in that no buffer named ([`Data::answers_unnamed_list`]).
+    fn owned_arm(&self, bl: &Block) -> Option<u16> {
+        match &bl.operators[..] {
+            [first, last] if bl.name == crate::parser::Parser::JOIN_ARM_OWNER => {
+                match (first.unspan(), last.unspan()) {
+                    (Value::Set(w, call), Value::Var(t))
+                        if w == t && self.data.answers_own_list(call) =>
+                    {
+                        Some(*w)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// The last of `ops` is the arm's value.
@@ -413,12 +462,18 @@ impl Sink<'_> {
         }
         // The subject's call fills a producer as an arm's does (loft#3133): uncounted, a literal
         // default was the only one, and the branch was left bound as one value.
-        if let Some(Value::Set(_, subject)) = bl.operators.first_mut().map(Value::unspan_mut)
-            && matches!(subject.unspan(), Value::Call(..))
-            && let Some(b) = call_buffer_of(subject, self.vars)
-        {
-            self.calls = true;
-            self.binds(b);
+        if let Some(Value::Set(_, subject)) = bl.operators.first_mut().map(Value::unspan_mut) {
+            if self.data.answers_own_list(subject) {
+                let w = owned_value_call(self.vars, self.q, subject);
+                self.minted.push(w);
+                self.calls = true;
+                self.binds(w);
+            } else if matches!(subject.unspan(), Value::Call(..))
+                && let Some(b) = call_buffer_of(subject, self.vars)
+            {
+                self.calls = true;
+                self.binds(b);
+            }
         }
         true
     }
@@ -430,11 +485,21 @@ impl Sink<'_> {
     }
 }
 
+/// `LOFT_NO_OWNED_LIST=1` ([`Data::answers_unnamed_list`]) switches the element's half off too.
+pub(super) fn owned_lists() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_OWNED_LIST").is_some())
+}
+
 /// Give the vector a function value answers a producer of its own, the bind's value after it;
 /// answers that producer.
 fn owned_value_call(vars: &mut Function, q: u16, value: &mut Value) -> u16 {
     let tp = vars.tp(q).base().without_deps();
-    let w = vars.value_call_buffer(&tp);
+    owned_list(vars, &tp, value)
+}
+
+/// [`owned_value_call`] for a list of type `tp` that no local names.
+pub(super) fn owned_list(vars: &mut Function, tp: &Type, value: &mut Value) -> u16 {
+    let w = vars.value_call_buffer(tp);
     let call = std::mem::replace(value, Value::Null);
     *value = Value::Block(Box::new(Block {
         name: "owned_fresh_bind",

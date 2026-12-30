@@ -547,7 +547,10 @@ impl Parser {
                 && (Self::numeric_join(result, t).is_some()
                     // `@FR-L-Null-Which` — a record beside a `match`'s slot arms keeps its type
                     // the same way: the join moves to the pointer (`join_null_tuple_arm`).
-                    || self.slot_match_pointer(result, t).is_some());
+                    || self.slot_match_pointer(result, t).is_some()
+                    // `@FR-T-Record` — a tuple with a `null` beside a call's record moves the join
+                    // to the record that has room for it (`join_wider_record`).
+                    || self.widens_record(result, t));
             // @FR-F-Block — the arms of a construct in STATEMENT position yield nothing
             // anybody reads, so their types need not agree.  Only one ORDER used to compile:
             // a void THEN arm makes the expected type `void`, which accepts any else arm,
@@ -611,7 +614,7 @@ impl Parser {
                     // An arm meeting its sibling's type is the JOIN (`(N-Join)`: the `if` is
                     // `τ?` when an arm is), not a store — wherever the joined value lands is
                     // asked there.
-                    self.convert_admitting(&mut l[last], t, result)
+                    self.convert_joined(&mut l[last], t, result, "this arm", ret_at.as_ref())
                 };
                 // `end_seek`, not a second `to`: the diagnostics raised just below are
                 // block-tail checks too, and a seek left standing switches `report_pos`
@@ -973,6 +976,32 @@ impl Parser {
                 let tail_at = l.len() - 1;
                 self.deliver_mid_vector_returns(&elm_ty, &mut l[..tail_at], buf_var);
                 self.dispatch_vector_delivery(Delivery::Materialize, &elm_ty, l);
+            } else if !self.first_pass
+                && !vec_arm_handled
+                && context == "return from block"
+                && self.in_lambda_body()
+                && let Type::Vector(elm, _) = result.ret_promo_base()
+                && l.last().is_some_and(|x| match x.unspan() {
+                    Value::Return(x) => match x.unspan() {
+                        // @FR-O-Proxy asks copy: a local's own list is copied into the buffer;
+                        // nothing is freed here.
+                        Value::Var(v) => {
+                            !self.vars.is_argument(*v) && self.vars.tp(*v).depend().is_empty()
+                        }
+                        x => self.answers_apart(x),
+                    },
+                    _ => false,
+                })
+                && let Some((buf_attr, buf_var)) = self.return_buffer()
+                && !crate::env_once!(std::env::var_os("LOFT_NO_MID_FORWARD_DELIVERY").is_some())
+            {
+                // `@FR-O-Buffer` — a lambda answers its buffer on every exit, and a body that
+                // closes with `return h(n);` is typed as one that never ends, so no arm here
+                // read that exit.  The call's list went out in a store of its own beside the
+                // buffer, and nobody released it (loft#3554).
+                let elm_ty = (**elm).clone();
+                self.deliver_mid_vector_returns(&elm_ty, l, buf_var);
+                self.set_delivered_vector_return(elm_ty, buf_attr);
             } else if let Type::Text(ls) = t.base() {
                 // @PLN25 slice (c): `.base()` — a `-> text?` return dispatches to the same
                 // work-buffer conversion as `-> text` (text_return re-applies the `?`).

@@ -85,6 +85,35 @@ fn copied_arm_value<'a>(arm: &'a Value, data: &Data) -> Option<&'a Value> {
     }
 }
 
+/// Adds to `out` the calls that the arms of the branch `made` bind themselves once it is written
+/// out per arm ([`copied_arm_value`]): a temp holding the branch then has what such a call hands
+/// back, not the copy.
+pub(super) fn copied_arm_calls<'a>(made: &'a Value, data: &Data, out: &mut Vec<&'a Value>) {
+    if let Some(call) = copied_arm_value(made, data) {
+        if matches!(call.unspan(), Value::Call(..)) {
+            out.push(call.unspan());
+        }
+        return;
+    }
+    match made.unspan() {
+        Value::If(_, t, f) => {
+            copied_arm_calls(t, data, out);
+            copied_arm_calls(f, data, out);
+        }
+        Value::Block(b) => {
+            if let Some(last) = b.operators.last() {
+                copied_arm_calls(last, data, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                copied_arm_calls(last, data, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// What a value-branch arm tail is rewritten into ([`Scopes::arm_bind`]).
 enum ArmBind {
     /// `{ __lift_N = <tail>; __lift_N }` — a temp of this type, bound by the single-bind
@@ -132,6 +161,19 @@ fn drop_unread(node: &Value, copied: &[(u16, u16)], left: &[u16], deps: &mut Vec
     super::witness::value_tails(node, &mut tails);
     let gone = |d: u16| left.contains(&d) || copied.iter().any(|&(src, _)| src == d);
     deps.retain(|d| !gone(*d) || tails.iter().any(|t| t.reads_var(*d)));
+}
+
+/// `@FR-B-RefType-Return` — does the block `value` end in a call that answers a place
+/// (`b = { f(n.es) }`)?  It is bound as the call alone is, in a temp of its own.
+fn block_answers_a_place(data: &Data, function: &Function, value: &Value) -> bool {
+    let mut tail = match value.unspan() {
+        Value::Block(bl) => bl.operators.last(),
+        _ => None,
+    };
+    while let Some(Value::Insert(ops)) = tail.map(Value::unspan) {
+        tail = ops.last();
+    }
+    tail.is_some_and(|t| super::places::answers_a_place(data, function, t))
 }
 
 /// Does `tail` read a place inside another value: a projection, or a tuple's member?
@@ -503,6 +545,8 @@ impl Scopes<'_> {
         !function.is_place_temp(v)
             && (Self::is_value_branch(value)
                 || local_tail
+                || self.views_to_materialise.contains_key(&v)
+                    && block_answers_a_place(data, function, value)
                 || self.witnessed_copy(value, v, function, data))
             && self.arm_tails_need_binding(value, v, data, function)
     }
@@ -1459,9 +1503,6 @@ impl Scopes<'_> {
         materialised: &mut bool,
     ) -> Option<ArmBind> {
         match tail.unspan() {
-            Value::CallRef(_, _) => self
-                .arm_callref_lift_type(tail, data, function)
-                .map(ArmBind::Bind),
             // A PROJECTION tail, when the joined binding is one `(B-View)`'s materialise clause
             // names: this arm VIEWS a container that is disturbed while the binding is live, so
             // this path needs a store of its own — `(O-Complete)`, per binding and per PATH.
@@ -1474,10 +1515,12 @@ impl Scopes<'_> {
             // and copying it would lose a write that lands today.  Only the ARM is rewritten;
             // an arm that mints keeps its own store and the join reconciles them as before.
             // A tuple's member is such a place too: the tuple releases it (loft#3074).
-            Value::Call(..) | Value::TupleGet(..)
+            Value::Call(..) | Value::CallRef(..) | Value::TupleGet(..)
                 if bound != u16::MAX
                     && self.views_to_materialise.contains_key(&bound)
-                    && names_a_member(data, tail.unspan()) =>
+                    && (names_a_member(data, tail.unspan())
+                        || matches!(function.tp(bound).base(), Type::Vector(_, _))
+                            && super::places::answers_a_place(data, function, tail)) =>
             {
                 *materialised = true;
                 let (base, opt) = function.tp(bound).peel_optional();
@@ -1509,6 +1552,9 @@ impl Scopes<'_> {
                     _ => None,
                 }
             }
+            Value::CallRef(_, _) => self
+                .arm_callref_lift_type(tail, data, function)
+                .map(ArmBind::Bind),
             Value::Call(d, _) => self.call_arm_bind(*d, tail, bound, data, function),
             Value::Var(x) => {
                 // A branch consumed as a call ARGUMENT binds nothing: the argument ALIASES
@@ -1663,6 +1709,23 @@ impl Scopes<'_> {
         let Value::CallRef(v_nr, _) = val.unspan() else {
             return None;
         };
+        // `@FR-B-RefType-Return` — a function value that answers a place gives the arm a record
+        // copied from it, as [`Self::call_arm_bind`] gives the same call by name; a collection
+        // is copied where the walk names the binding ([`Self::arm_bind`]).
+        if crate::use_analysis::callref_answers_a_place(function, val) {
+            let Type::Function(_, ret, ..) = function.tp(*v_nr).peel_link() else {
+                return None;
+            };
+            let rec = ret.heap_def_nr()?;
+            if crate::keys::lent_answer_copy()
+                && data.drop_cascade_nr(rec) != u32::MAX
+                && !crate::lease::leases_whole(data, rec)
+            {
+                return None;
+            }
+            let (returned, opt) = ret.peel_optional();
+            return Some(Self::reopt(opt, returned.with_deps(&Deps::none())));
+        }
         let d_nr = match self.fnref_target.get(v_nr).copied() {
             Some(d) if d != u32::MAX => d,
             // `@FR-O-Owner` — a function value nothing resolves (a parameter, a local bound to

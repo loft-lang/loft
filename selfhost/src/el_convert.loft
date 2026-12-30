@@ -12,6 +12,7 @@ use el;
 use el_ir;
 use el_types;
 use el_vars;
+use el_truth;
 use el_ex_base;
 use el_ex_call;
 use el_ex_closure;
@@ -679,6 +680,47 @@ pub fn member_converts(from: ir::TypeT, to: ir::TypeT) -> boolean {
   }
 }
 
+// port: fn stored_tuple_widens
+// `@FR-C-Tuple` — does the record of one tuple go into ANOTHER tuple member by member: each member is
+// the declared one, one a value may be absent from (`(L, integer)` where `(L?, integer)` stands,
+// loft#3524), or one that is converted?  The record is read into its own members first, since the two
+// records differ in layout.
+pub fn stored_tuple_widens(e: el::El, from: ir::TypeT, to: ir::TypeT) -> boolean {
+  own = el_ex_tuple::record_tuple_def(e, from);
+  if own < 0 || el_ex_base::unboxes_stored_tuple(e, from, to) {
+    return false;
+  }
+  if !(el_types::base(to) is TyTuple) {
+    other = el_ex_tuple::record_tuple_def(e, to);
+    if other < 0 || other == own {
+      return false;
+    }
+  }
+  have = match el_ex_tuple::tuple_hint_type(e, from) { TyTuple { elems } => elems, _ => return false };
+  want = match el_ex_tuple::tuple_hint_type(e, to) { TyTuple { elems } => elems, _ => return false };
+  members_widen(e, have, want)
+}
+
+fn members_widen(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>) -> boolean {
+  if len(have) != len(want) {
+    return false;
+  }
+  for w in want {
+    h = have[w#index]!;
+    inner_h = match el_ex_tuple::tuple_hint_type(e, h) { TyTuple { elems } => elems, _ => [] };
+    inner_w = match el_ex_tuple::tuple_hint_type(e, w) { TyTuple { elems } => elems, _ => [] };
+    goes = if len(inner_h) > 0 && len(inner_w) > 0 {
+      members_widen(e, inner_h, inner_w)
+    } else {
+      el_types::is_equal(e, el_types::without_deps(h), el_types::without_deps(w)) || (w is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(h)), el_types::without_deps(el_types::base(w)))) || member_changes(e, h, w)
+    };
+    if !goes {
+      return false;
+    }
+  }
+  true
+}
+
 fn representation_members(e: el::El, t: ir::TypeT) -> vector<ir::TypeT>? {
   match el_types::base(t) {
     TyTuple { elems } => elems,
@@ -842,6 +884,19 @@ pub fn into_u32_with_default(e: el::El, code: ir::Node, should: ir::TypeT) -> ir
 // `Parser::is_narrowing_int_store`, the one test every implicit integer store asks (`@FR-I-Sub`).
 pub fn narrowing_store(src: ir::TypeT, dst: ir::TypeT) -> boolean {
   narrowing_int(src, dst) || store_narrows(src, dst)
+}
+
+// `@FR-I-Narrow` at an item of a list whose element is the narrow integer `slot`: one that may not
+// fit is the program's error, said here.  A fallback, a constant that fits and the guard of a `u32`
+// are answers of their own.
+pub fn refuse_narrow_item(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, slot: ir::TypeT) {
+  if e.first_pass || slot is TyOptional || !narrowing_store(el_types::base(src), slot) {
+    return;
+  }
+  if value_fits(e, vars, code, slot) || discharge_guarded(code) || width32_store(e, code, src, slot) != null || into_u32_with_default(e, code, slot) != null || guard_discharge(e, vars, code, slot) != null {
+    return;
+  }
+  _ = report_narrowing_if_applicable(e, vars, code, src, slot);
 }
 
 // `Parser::can_convert` or `converts_implicitly` for the values a call passes: one of the
@@ -1149,15 +1204,25 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
   }
   // Any other tuple is asked by its member types: nothing here can choose what a member that does
   // not fit becomes.
-  if e.source != el::STD_SOURCE {
-    for slot in slots {
-      if !(slot is TyOptional) && narrowing_store(el_types::base(values[slot#index]!), slot) {
-        dst = int_alias_name(e, slot);
-        el::diag_past(e, diagnostics::DG_ERROR, "", e.at, "cannot implicitly narrow member {slot#index} ({int_alias_name(e, values[slot#index]!)}) to {dst} (may lose data) — build the tuple with a value that fits, or make the member `{dst}?` so a value that does not fit reads null");
-      }
+  _ = refuse_narrow_members(e, slots, values);
+  code
+}
+
+// The members of a tuple of `values` that may not fit the slots they are stored in, each refused
+// (`@FR-I-Narrow`); a slot written `τ?` takes any value.
+pub fn refuse_narrow_members(e: el::El, slots: vector<ir::TypeT>, values: vector<ir::TypeT>) -> vector<integer> {
+  unfit: vector<integer> = [];
+  if e.first_pass || e.source == el::STD_SOURCE || len(slots) != len(values) {
+    return unfit;
+  }
+  for slot in slots {
+    if !(slot is TyOptional) && narrowing_store(el_types::base(values[slot#index]!), slot) {
+      dst = int_alias_name(e, slot);
+      el::diag_past(e, diagnostics::DG_ERROR, "", e.at, "cannot implicitly narrow member {slot#index} ({int_alias_name(e, values[slot#index]!)}) to {dst} (may lose data) — build the tuple with a value that fits, or make the member `{dst}?` so a value that does not fit reads null");
+      unfit += [slot#index];
     }
   }
-  code
+  unfit
 }
 
 fn ends_in_halt_call(e: el::El, n: ir::Node) -> boolean {
@@ -1363,7 +1428,7 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyOptional { inner } => "{source_type_name(e, inner)}?",
     TyRefVar { inner } => "&{source_type_name(e, inner)}",
     TyRewritten { inner } => source_type_name(e, inner),
-    TyVector { inner, dep: _ } => if el_types::is_unknown(inner) { "vector" } else { "vector<{source_type_name(e, inner)}>" },
+    TyVector { inner, dep: _ } => if inner is TyUnknown { "vector" } else { "vector<{source_type_name(e, inner)}>" },
     TyTuple { elems } => "({[for x in elems { source_type_name(e, x) }].join(", ")})",
     TyFunction { args, result, consts } => {
       pnames = [for a in args { "{if ((consts >> a#index) & 1) == 1 { "const " } else { "" }}{source_type_name(e, a)}" }];
@@ -1392,6 +1457,9 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
         "({[for a in el::def(e, n).attributes { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ")})"
       } else if dnm.starts_with("__nullable<") {
         "{el_ex_base::instance_display(e, el_ex_into::nullable_payload(e, n))}?"
+      } else if el_types::is_type_var_placeholder(e, n) {
+        // (A second header's `T` is held as `T#4`; the reader wrote `T`.)
+        dnm[0..dnm.find("#") ?? len(dnm)]
       } else {
         el_ex_base::instance_display(e, n)
       }
@@ -2255,10 +2323,9 @@ fn narrowing_cures(e: el::El, code: ir::Node, dst_tp: ir::TypeT, dst: text) -> t
   out
 }
 
-// Is a text or a record stored where a `boolean` is declared?  It is read as a flag there.
+// Is a text stored where a `boolean` is declared?  It is read as a flag there.
 pub fn asks_flag(have: ir::TypeT, want: ir::TypeT) -> boolean {
-  hb = el_types::base(have);
-  el_types::base(want) is TyBoolean && (hb is TyText || hb is TyReference || struct_enum(hb))
+  el_types::base(want) is TyBoolean && el_types::base(have) is TyText
 }
 
 // `convert` at a store, with the nullable arms (`@FR-N-Intro`): a bare `null` into a nullable
@@ -2269,6 +2336,22 @@ pub fn asks_flag(have: ir::TypeT, want: ir::TypeT) -> boolean {
 pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, quiet: boolean = false) -> ir::Node? {
   if el_types::stores_nullable(e, should) && !el_types::stores_nullable(e, src) {
     return convert_store(e, vars, code, src, el_types::element_type(e, should), quiet);
+  }
+  // `@FR-E-Truthy`: a slot declared `boolean` asks whether a value with a `?` is there, and takes
+  // no other value; an absent one answers `false`, so there is no null to report.
+  if e.first_pass && el_truth::asks_presence(src, should) {
+    return code;
+  }
+  if !e.first_pass && el_types::base(should) is TyBoolean && !(el_types::peel_link(src) is TyBoolean) {
+    if !quiet && el_truth::refuse_present(e, vars, code, src, nstore_place_what(e), if e.nstore_at >= 0 { e.nstore_at } else { e.at }) {
+      return ir::NdBoolean { b: false };
+    }
+    if el_truth::asks_presence(src, should) {
+      return el_truth::presence(e, vars, code, src);
+    }
+    if !quiet && el_types::link_nullable(src) {
+      return convert_store(e, vars, code, src, should, quiet: true);
+    }
   }
   if !e.first_pass && src is TyNull && !(el_ir::unspan(code) is NdNull) {
     sb = el_types::base(should);
@@ -2413,6 +2496,10 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         own_cs = [for ta in el::def(e, ubtd_cs).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }];
         ub_cs = el_ex_tuple::unbox_tuple_dbref(e, vars, code, ubtd_cs, own_cs);
         if ub_cs != null {
+          // (`@FR-I-Narrow` per member: one that may not fit is said once, here.)
+          if !quiet && len(refuse_narrow_members(e, want, own_cs)) > 0 {
+            return ub_cs!.code;
+          }
           return convert_store(e, vars, ub_cs!.code, ub_cs!.tp, should, quiet: quiet);
         }
       }
@@ -2450,8 +2537,9 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       }
       // `convert`'s tuple arm over a value that is no literal, one whose members change
       // representation on the way: held once and rebuilt from its members (`tuple_convert`).  A
-      // stored tuple (`__tuple<…>`) is read out at its OWN members first.
-      if !e.first_pass && !(src is TyOptional) && changes_representation(e, src, should) {
+      // stored tuple (`__tuple<…>`) is read out at its OWN members first, one whose member takes a
+      // `?` too.
+      if !e.first_pass && !(src is TyOptional) && (changes_representation(e, src, should) || stored_tuple_widens(e, src, should)) {
         held = el_ex_tuple::unbox_for_declared(e, vars, el_ex_base::ex(code, src), should);
         if held.tp is TyTuple {
           return el_ex_closure::tuple_declared(e, vars, held, want);
@@ -2485,9 +2573,9 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
     }
     return convert_cursor_keeps(e, code, src, should);
   }
-  // (A flag is asked of a text or a record as it is of a scalar: `OpConvBoolFromText`, `…FromRef`.)
+  // (A flag is asked of a text as it is of a scalar: `OpConvBoolFromText`.)
   if asks_flag(src, should) {
-    return el::cl(e, if el_types::base(src) is TyText { "OpConvBoolFromText" } else { "OpConvBoolFromRef" }, [code]);
+    return el::cl(e, "OpConvBoolFromText", [code]);
   }
   if !plain_scalar(src) || !plain_scalar(should) {
     return if el_types::is_equal(e, src, should) { code } else { null };

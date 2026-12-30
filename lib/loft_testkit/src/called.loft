@@ -379,10 +379,8 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
         if got != "" && !got.ends_with("\n") { got += "\n"; }
         if r.code != s.code || !holds_text(got, s.body) && (s.also == null || !holds_text(got, s.also ?? "")) {
           many += 1;
-          if many <= 5 {
-            also = if s.also == null { "" } else { "nor:\n{s.also ?? ""}" };
-            wrong += "\n== {c.name}: {s.words.join(" ")}: exit {r.code}, not {s.code}\nsaid:\n{got}not:\n{s.body}{also}";
-          }
+          nor = if s.also == null { "" } else { "nor:\n{s.also ?? ""}" };
+          if many <= 5 { wrong += "\n== {c.name}: {s.words.join(" ")}: exit {r.code}, not {s.code}\nsaid:\n{got}not:\n{s.body}{nor}"; }
           // What follows rests on this call.
           next[w] = len(c.steps);
         }

@@ -204,7 +204,9 @@ default-ON, parse time, both backends).**  A function whose signature names its 
 answers it on every exit; a call that answers a store of its own — a bodiless native whose
 declared vector names no argument (`parse`, `list_dir`), a call through a function value — never
 writes it, so `return <call>` binds the answer to a local the scope frees and copies it in, as
-`r = <call>; return r;` does.  **`LOFT_NO_MID_FORWARD_DELIVERY=1`** returns the call's store
+`r = <call>; return r;` does.  The same holds for the tail, for an arm of an `if` or a `match`
+and behind `!`, and for a call that takes no buffer, such as an instance of a generic
+(`3540-an-exit-that-hands-on-a-list-fills-the-buffer.loft`).  **`LOFT_NO_MID_FORWARD_DELIVERY=1`** returns the call's store
 again: the caller reads the buffer and the call's store is left to the run-time hand-up or leaks
 — the bisect step for a store left per call by an early `return` of a native's answer
 (`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).
@@ -246,6 +248,13 @@ the bisect step for a lost or overwritten element out of such an append.
 local it is assigned to (`v = [f(v)]`, `v = if c { w[0..len(v)] } else { w }`) empty its buffer
 before the build reads that local — with it off, the reads are taken first; it is the bisect
 step for a zero, an empty vector or a null element from the second pass on.
+**`LOFT_NO_GUARDED_HOLDER_PLACE=1`** (`@FR-E-Asgn-Compound`) lets a list in a variant's record or
+a tuple member's record (`s.w = [9] + s.w`, `t.0.w = [len(t.0.w)]`) be cleared before the value
+that reads it — with it off, the list is copied first, as a plain record's is; it is the bisect
+step for a list that lost what it held in such a write.
+**`LOFT_NO_REPEAT_COUNT_STAGING=1`** (`@FR-E-Asgn-Compound`) takes the count of a repeat that is
+evaluated ahead of the list it goes into (`v += [7; len(v)]`) for a `return`, so the function ends
+there; it is the bisect step for code after such a write that never runs.
 
 **A literal assigned to the record it reads reads the old record (`@FR-E-Record`, `@FR-B-Copy`,
 default-ON, parse time, both backends):** a field that reads a PART of the target (`a = T {
@@ -356,3 +365,17 @@ borrows from none of the temps it took (`Scopes::lift_join_arm_tails`), so it re
 once the local is bound again to a part of another value, and lets the local borrow from the temps
 that are reset, so that nothing releases the record.  Guard
 `H-FreeTwice/3291b-a-bind-to-an-if-takes-the-literal-and-the-call-beside-its-join.loft`.
+
+**A returned choice hands its store up in the arm that chose it (`@FR-H-FreeTwice`, `@FR-H-Move`,
+default-ON, both backends).**  `return (if c { ident(V { … }) } else { V { … } }) ?? p` binds the
+`??` temp to the store of the arm that ran, and the releases of the exit follow it.  The arm
+that hands a temp's store up reads it out through an alias and leaves the temp the null sentinel,
+so the release of the temp stays plain (`scopes::arm_takes::take_in_arms`);
+**`LOFT_NO_ARM_TAKES=1`** leaves the store in the temp, and it is released twice.  An arm that
+chose a parameter copied it into a lift, and the return hands that copy up
+(`chosen_is_left_to_the_return`); **`LOFT_NO_CHOSEN_HAND_UP=1`** copies the copy, and the lift's
+record leaks.  A copy of the return buffer that one arm declares is not named at the exit;
+**`LOFT_NO_ARM_COPY_RELEASE=1`** releases it there, from a slot no path wrote.  A buffer whose
+adopter declines on it keeps its own release;
+**`LOFT_NO_DECLINED_BUFFER_FREE=1`** resets the buffer, and the record leaks.  Guard
+`H-FreeTwice/3588-a-returned-choice-with-a-default-releases-each-record-once.loft`.

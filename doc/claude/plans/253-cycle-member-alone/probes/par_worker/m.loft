@@ -1,0 +1,11 @@
+// @PLN253 (@FR-R-WorkBuffer): p.loft's unit differs with its user, m.loft (a par worker) or plain.loft.
+use p::*;
+struct Items { items: vector<Item> }
+fn main() {
+  l = Items { items: [for i in 0..6 { Item { n: i } }] };
+  s = 0;
+  for it in l.items par(r = sum_sq(it), 3) { s += r; }
+  t = 0;
+  for it in l.items par(r = twice(it), 3) { t += r; }
+  println("{s} {t} {sum_sq(l.items[3]!)}");
+}

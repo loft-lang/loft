@@ -7,6 +7,9 @@ port	selfhost/src/el_def_place_return.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_deliver_arms.loft
+port	selfhost/src/el_ex_deliver_lambda.loft
+port	selfhost/src/el_ex_deliver_syntax.loft
 port	selfhost/src/el_ex_for.loft
 port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_instance.loft

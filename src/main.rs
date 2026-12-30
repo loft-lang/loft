@@ -9880,6 +9880,7 @@ fn main() {
     // A lint that needs what the scope pass decided asks the deciding pass rather than
     // re-deriving it — the copy notice asks `place_result` (@PLN164 B2 units 2-3).
     let parse_user_ms = t_parse_user.elapsed().as_secs_f64() * 1000.0;
+    build_times::since_mark("parse", "this process");
     let (mut scopes_ms, mut lints_ms) = (0.0, 0.0);
     // @PLN91 1a — `LOFT_EMIT_PARSED=<out.store>`: the image of the program as the PARSER left
     // it, before the scope pass and the program's close, the oracle the front end written in
@@ -9903,8 +9904,10 @@ fn main() {
         if loft::per_file::write_dir().is_some() || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
         {
             loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, fact_hooks());
+            build_times::since_mark("header facts", "this process");
         }
         scopes::check(&mut p.data, &mut p.database);
+        build_times::since_mark("scope pass", "this process");
         // @PLN91 — `LOFT_EMIT_SCOPED=<out.store>`: the image right AFTER the scope pass, before
         // the IR passes and the program's close: the oracle the scope pass written in loft
         // (`selfhost/src/scope.loft`) is compared against, definition by definition.
@@ -9959,6 +9962,7 @@ fn main() {
     // @PLN102 build step 2/3 — report-only link oracles (no-op unless LOFT_DUMP_LINK_SAFE/OBS).
     loft::use_analysis::dump_link_safety(&p.data);
     loft::use_analysis::dump_link_observability(&p.data);
+    build_times::since_mark("lints", "this process");
     // @PLN249 B2 — each used file's header written, or read back against this program.
     #[cfg(feature = "mmap")]
     if std::env::var_os("LOFT_CHECK_HEADERS").is_some() || loft::per_file::write_dir().is_some() {
@@ -10497,6 +10501,7 @@ fn main() {
     }
     let t_byte_code = std::time::Instant::now();
     compile::byte_code_with_store(&mut state, &mut p.data, warm_store.as_ref());
+    build_times::since_mark("bytecode", "this process");
     loft::platform::phase("byte_code", t_byte_code.elapsed().as_secs_f64());
     // @PLN91 — the run image is taken from the bytecode as the interpreter would run it.
     if let Some(out) = &emit_run_image {

@@ -293,8 +293,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     // value: when the local keeps its borrow deps (`e = first(s)`), it views the returned place
     // directly (`FirstArm::Plain`, zero copy); when its deps were stripped (materialised before a
     // disturbance of `s`, or `first(mk())` over a temporary), `CallCopy` copies into `e`'s store.
-    let is_ret_ref_callref = matches!(value.unspan(), Value::CallRef(fv, _)
-        if function.tp(*fv).function_consts().is_some_and(crate::data::ConstParams::ret_ref));
+    let is_ret_ref_callref = crate::use_analysis::callref_answers_a_place(function, value);
     if (is_ret_ref_callref
         || crate::use_analysis::callee_of(data, d_nr, value)
             .is_some_and(|fn_nr| data.def(fn_nr).returned_ref))
@@ -309,7 +308,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     {
         return FirstArm::CallCopy { d_nr: rec };
     }
-    if let Some(rec) = crate::use_analysis::opaque_callref_bind(data, d_nr, tp, value) {
+    if let Some(rec) = crate::use_analysis::opaque_callref_bind(data, d_nr, function, v, value) {
         return FirstArm::OpaqueCallRef { rec };
     }
     // A call to a loft-defined function (`Call` and a `CallRef` that reaches a definition,
@@ -1793,11 +1792,23 @@ fn re_arm(
     if !((rb.owned_ref || rb.witnessed || rb.buffer_kept) && !rb.s1_substituted) {
         return ReArm::Plain;
     }
+    // `@FR-B-RefType-Return`, `@FR-B-Copy` — the place a function value answers is copied into a
+    // local that owns, as a first bind copies it (`FirstArm::CallCopy`) and as the same call by
+    // name does below: adopted, the local and the place's container each released one store.
+    if tp.depend().is_empty()
+        && opaque_call_destination(data, d_nr, function, v, rb)
+        && !function.is_skip_free(v)
+        && !function.is_view_elided(v)
+        && crate::use_analysis::callref_answers_a_place(function, value)
+        && let Some(rec) = tp.base().heap_def_nr()
+    {
+        return ReArm::ElementCopy { d_nr: rec };
+    }
     if rb.owned_ref
         && !rb.witnessed
         && opaque_call_destination(data, d_nr, function, v, rb)
         && !function.is_view_elided(v)
-        && let Some(rec) = crate::use_analysis::opaque_callref_bind(data, d_nr, tp, value)
+        && let Some(rec) = crate::use_analysis::opaque_callref_bind(data, d_nr, function, v, value)
     {
         return ReArm::OpaqueCallRef { rec };
     }

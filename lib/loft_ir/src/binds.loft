@@ -1808,13 +1808,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
   if ref_or_enum && (u is NdCallRef) && own::named_join_base(own::ownership_of_with(b, ops, d, value, defs)) != null {
     return true;
   }
-  ret_ref_callref = match u {
-    NdCallRef { var: fv, args: _ } => match base(tp(f, fv)) {
-      TyFunction { args: _, result: _, dep: _, consts } => ((consts >> 32) & 1) != 0,
-      _ => false,
-    },
-    _ => false,
-  };
+  ret_ref_callref = callref_answers_a_place(f, value);
   callee = callee_of(b, defs, value);
   if (ret_ref_callref || (callee != null && b.data.definitions[callee!]!.returned_ref)) && !no_deps {
     return false;
@@ -1828,7 +1822,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
   if ret_ref_callref && no_deps && shape_rec {
     return true;
   }
-  if opaque_callref_bind(b, defs, t, value) != null {
+  if opaque_callref_bind(b, defs, f, t, value) != null {
     return true;
   }
   if shape_rec && callee != null && loft_defined(b, callee!) {
@@ -3323,8 +3317,11 @@ pub fn join_record(t: ir::TypeT) -> integer? {
 
 // A record `CallRef` whose target cannot be
 // resolved, into a binding with no deps: the copy-or-adopt bind's record (`R2a`, `F8`).
-pub fn opaque_callref_bind(b: ir::Bundle, defs: own::Defs, t: ir::TypeT, value: ir::Node) -> integer? {
-  if !has_no_deps(t) {
+//
+// Nor for a function value that answers a PLACE (`fn(&S) -> &S`, `@FR-B-RefType-Return`): the
+// place is an argument's on every path, so there is nothing to adopt, and the bind copies.
+pub fn opaque_callref_bind(b: ir::Bundle, defs: own::Defs, f: ir::Function, t: ir::TypeT, value: ir::Node) -> integer? {
+  if !has_no_deps(t) || callref_answers_a_place(f, value) {
     return null;
   }
   rec = join_record(base(t));
@@ -3332,6 +3329,17 @@ pub fn opaque_callref_bind(b: ir::Bundle, defs: own::Defs, t: ir::TypeT, value: 
     return null;
   }
   rec
+}
+
+// `@FR-B-RefType-Return` — is `value` a call through a function value that answers a place?
+pub fn callref_answers_a_place(f: ir::Function, value: ir::Node) -> boolean {
+  match unspan_node(value) {
+    NdCallRef { var: fv, args: _ } => fv >= 0 && fv < len(f.variables) && match base(tp(f, fv)) {
+      TyFunction { args: _, result: _, dep: _, consts } => ((consts >> 32) & 1) != 0,
+      _ => false,
+    },
+    _ => false,
+  }
 }
 
 // `Value::unspan`: the node a span wraps.
@@ -3463,6 +3471,24 @@ pub fn moved_params(d: ir::Definition) -> integer {
     }
   }
   if at < 0 { 0 } else { nm[at + 3..nm.size()] as integer ?? 0 }
+}
+
+// `Definition::released_params`: the `&` parameters whose closure a twin (`<key>@rl<mask>`) releases at
+// each write that replaces it; 0 none.
+pub fn released_params(d: ir::Definition) -> integer {
+  nm = d.name;
+  at = -1;
+  for i in 0..nm.size() - 2 {
+    if nm[i..i + 3] == "@rl" {
+      at = i;
+    }
+  }
+  if at < 0 { 0 } else { nm[at + 3..nm.size()] as integer ?? 0 }
+}
+
+// Does this function release what `&` parameter `i` holds where it writes another closure there?
+pub fn releases_param(d: ir::Definition, i: integer) -> boolean {
+  i <= 62 && (released_params(d) & (1 << i)) != 0
 }
 
 // `@PLN239` P4 S4: does `value` call a moved variant that
@@ -4303,11 +4329,23 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     return rb;
   }
   promoted = is_promoted_return_buffer(b, d, f, v);
+  // `@FR-B-RefType-Return`, `@FR-B-Copy` — the place a function value answers is copied into a
+  // local that owns, as a first bind copies it and as the same call by name does below: adopted,
+  // the local and the place's container each released one store.
+  if has_no_deps(tp) && (!var.argument || (promoted && entry_w != null)) && !own::is_skip_free(f, v)
+      && !var.view_elided && callref_answers_a_place(f, value) {
+    placed = own::heap_def_nr(tp);
+    if placed != null {
+      rb.arm = "R2d";
+      rb.rec = placed!;
+      return rb;
+    }
+  }
   // A closure call whose target is unresolved: copied when its answer predates the call,
   // adopted when the call minted it (`@FR-O-Unknown`), into any local or a renamed return
   // buffer whose entry witness tells the caller's store apart.
   if owned_r && !witnessed && (!var.argument || (promoted && entry_w != null)) && !var.view_elided {
-    opaque = opaque_callref_bind(b, defs, tp, value);
+    opaque = opaque_callref_bind(b, defs, f, tp, value);
     if opaque != null {
       rb.arm = "R2a";
       rb.rec = opaque!;

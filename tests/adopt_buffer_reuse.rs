@@ -121,10 +121,20 @@ fn the_pool_takes_an_adopting_callees_buffer() {
         section(&ir, "n_r9").contains("if OpRefIsNull(__ref_1(1)) {"),
         "r9: the chain callee's buffer is pooled"
     );
-    // A body the scan wrapped around its hoisted result (`Insert([Set(sc, null), Block])`).
+    // The result local is the return buffer (`@FR-H-FreeAll`), and the loop's callee still takes
+    // the pool.
+    const POOLED: &str = "if OpRefIsNull(__ref_2(1)) {";
     let scene = section(&ir, "n_scene_at");
     assert!(
-        scene.contains("sc(1):ref(Sk) = null") && scene.contains("if OpRefIsNull(__ref_"),
+        scene.contains("else OpDatabase(sc(0), ") && scene.contains(POOLED),
+        "scene_at: a body whose result is the return buffer takes the pool"
+    );
+    // A body the scan wrapped around its hoisted result (`Insert([Set(sc, null), Block])`), which
+    // this result is with its buffer refused.
+    let ir = introspect(&[("LOFT_NO_APPENDED_RECORD_BUFFER", "1")]);
+    let scene = section(&ir, "n_scene_at");
+    assert!(
+        scene.contains("sc(1):ref(Sk) = null") && scene.contains(POOLED),
         "scene_at: the wrapped body still takes the pool"
     );
 }

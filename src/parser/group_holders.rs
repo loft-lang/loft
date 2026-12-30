@@ -18,7 +18,7 @@ pub(crate) struct GroupHolder {
     tag: i32,
     value: Value,
     /// The field read, its guard kept: `OpGetField(base, off, ..)`.
-    place: Value,
+    pub(crate) place: Value,
     pub(crate) tp: u16,
     pub(crate) off: u16,
 }
@@ -361,16 +361,101 @@ impl Parser {
         self.hold_record_as(place, tp, u16::MAX, name)
     }
 
-    /// Does `v` call something that is handed more than a scalar or a text, so that a record held over
-    /// it may have moved?
+    /// `@FR-Col-Group`, `@FR-E-Place` — a write to a member of a linked group beside something that may move
+    /// the record its list lies in: `grouped` reaches every member, `alone` this one.  Which of them holds
+    /// is asked once every body is parsed (`scopes::acting_links::choose_group_writes`), so the node keeps
+    /// both, the place, and what stands `beside` it.
+    pub(crate) fn grouped_or_alone(
+        &mut self,
+        place: &Value,
+        beside: &[Value],
+        grouped: Value,
+        alone: impl FnOnce(&mut Self) -> Value,
+        tp: &Type,
+    ) -> Value {
+        // Behind a `-> &T` call the record is found again, or the write is refused
+        // (`scopes::acting_links`).
+        let linked = place
+            .any_node(&mut |n| matches!(n, Value::Call(d, _) if self.data.def(*d).returned_ref));
+        if linked || !self.moved_behind_a_longer_path(place, beside) {
+            return grouped;
+        }
+        let mut forms = vec![grouped, alone(self), place.clone()];
+        forms.extend_from_slice(beside);
+        crate::data::v_block(forms, tp.clone(), crate::scopes::GROUP_WRITE)
+    }
+
+    /// [`Self::grouped_or_alone`] of a write to `to`, an element of a list, given `val`.
+    pub(crate) fn elem_grouped_or_alone(
+        &mut self,
+        to: &Value,
+        val: &Value,
+        grouped: Vec<Value>,
+        alone: impl FnOnce(&mut Self) -> Value,
+    ) -> Value {
+        let grouped = Value::Insert(grouped);
+        let Value::Call(_, args) = to.unspan() else {
+            return grouped;
+        };
+        let Some((list, index)) = args.split_first() else {
+            return grouped;
+        };
+        let beside = [index, std::slice::from_ref(val)].concat();
+        let mut write = self.grouped_or_alone(list, &beside, grouped, alone, &Type::Void);
+        if let Value::Block(b) = &mut write
+            && b.name == crate::scopes::GROUP_WRITE
+        {
+            b.name = crate::scopes::GROUP_ELEM_WRITE;
+        }
+        write
+    }
+
+    /// Is the list at `place` reached by more than fields and elements of a variable (a `!`, a `?? d`, a
+    /// call, a record found by its key), beside something that may move the record it lies in?  Whether
+    /// it does is known once every body is parsed.
+    fn moved_behind_a_longer_path(&self, place: &Value, beside: &[Value]) -> bool {
+        !self.first_pass
+            && !self.plainly_reached(place)
+            && beside.iter().any(|v| self.may_move_a_record(v))
+    }
+
+    fn plainly_reached(&self, v: &Value) -> bool {
+        match through_null_arm(&self.data, v).unspan() {
+            Value::Var(_) => true,
+            Value::Call(d, args) => {
+                matches!(
+                    self.data.def(*d).name(),
+                    "OpGetField"
+                        | "OpVectorRef"
+                        | "OpVectorRefNullable"
+                        | "OpGetVector"
+                        | "OpGetVectorNullable"
+                ) && args.first().is_some_and(|base| self.plainly_reached(base))
+            }
+            _ => false,
+        }
+    }
+
+    /// Does `v` add to or take from a list of the program, or call something that is handed more than a
+    /// scalar or a text to write, so that a record held over it may have moved?
     fn may_move_a_record(&self, v: &Value) -> bool {
         v.any_node(&mut |n| match n {
             Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => true,
-            Value::Call(d, _) => {
+            Value::Call(d, args) => {
                 let def = self.data.def(*d);
-                !def.name().starts_with("Op")
-                    && def.attributes().iter().any(|a| {
-                        !matches!(
+                if def.name().starts_with("Op") {
+                    return crate::scopes::moves_the_room(def.name())
+                        && args
+                            .first()
+                            .and_then(|to| crate::pure_reuse::root(to, &self.data))
+                            .is_some_and(|to| !self.vars.is_compiler_generated(to));
+                }
+                def.attributes().iter().any(|a| {
+                    // (A hidden one is the buffer the call answers in, and a `const` one is not
+                    // written.)
+                    !a.hidden
+                        && !a.value_const
+                        && !matches!(
                             a.typedef.base(),
                             Type::Integer(_)
                                 | Type::Boolean
@@ -380,7 +465,7 @@ impl Parser {
                                 | Type::Text(_)
                                 | Type::Enum(_, false, _)
                         )
-                    })
+                })
             }
             _ => false,
         })
@@ -567,6 +652,60 @@ impl Parser {
                 .filter(|(off, _, _)| handed.contains(off))
                 .count()
                 > 1
+        })
+    }
+
+    /// Does `op` fill the list `to` past its group's other members?  `OpAppendVector` moves records
+    /// in bulk, an optional list takes its value with `OpReplaceVector`, `[x; n]` repeats `x` with
+    /// `OpAppendCopy`, and a `[for …]` makes each
+    /// element in the list and files it in no other member.
+    pub(crate) fn writes_in_bulk(&self, op: &Value, to: &Value) -> bool {
+        let append = self.data.def_nr("OpAppendVector");
+        let replace = self.data.def_nr("OpReplaceVector");
+        let repeat = self.data.def_nr("OpAppendCopy");
+        let record = self.data.def_nr("OpNewRecord");
+        match op.unspan() {
+            Value::Call(d, args) => {
+                (*d == append || *d == replace || *d == repeat)
+                    && args.len() == 3
+                    && *args[0].unspan() == *to.unspan()
+            }
+            Value::Loop(_) => op.any_node(&mut |n| {
+                matches!(n.unspan(), Value::Call(d, args)
+                    if *d == record && *args[0].unspan() == *to.unspan()
+                        && matches!(args[2].unspan(), Value::Int(65535)))
+            }),
+            _ => false,
+        }
+    }
+
+    /// Does one of `ops` make a record in a member of the group?  `OpFinishRecord` files it in
+    /// every keyed member at once, so a re-index that follows owes them a reset first, or files
+    /// the record twice (`@FR-Col-Group`).  `LOFT_NO_GROUP_RESET_AFTER_FILING=1` answers no.
+    pub(crate) fn files_in_group(&self, ops: &[Value], holders: &[GroupHolder]) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_NO_GROUP_RESET_AFTER_FILING").is_some()) {
+            return false;
+        }
+        let finish = self.data.def_nr("OpFinishRecord");
+        holders.iter().any(|h| {
+            let Value::Call(_, place) = h.place.unspan() else {
+                return false;
+            };
+            let members: Vec<i32> = self
+                .database
+                .keyed_group_members(h.tp, h.off)
+                .iter()
+                .filter_map(|(off, _, _)| self.database.field_index_at(h.tp, *off))
+                .map(i32::from)
+                .collect();
+            ops.iter().any(|op| {
+                op.any_node(&mut |n| {
+                    matches!(n.unspan(), Value::Call(d, args)
+                        if *d == finish && args.len() == 4
+                            && *args[0].unspan() == *place[0].unspan()
+                            && matches!(args[3].unspan(), Value::Int(f) if members.contains(f)))
+                })
+            })
         })
     }
 

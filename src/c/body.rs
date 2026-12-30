@@ -7994,7 +7994,14 @@ impl FnWriter<'_> {
                 crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, var, x).arm,
                 crate::bind_lowering::ReArm::CallCopy { .. }
                     | crate::bind_lowering::ReArm::Join { .. }
-            );
+            )
+            // The place a function value answers (`@FR-B-RefType-Return`) is copied by the
+            // element copy's arm, which `element_copy` below takes for a projection only.
+            || (crate::use_analysis::callref_answers_a_place(self.vars, x)
+                && matches!(
+                    crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, var, x).arm,
+                    crate::bind_lowering::ReArm::ElementCopy { .. }
+                ));
         if rebind_copies && let Some((tp, frees)) = self.call_copy(var, x, first) {
             self.set_arm(if frees { "call-copy-free" } else { "call-copy" });
             let bytes = self.copyable(tp)?;
@@ -8391,7 +8398,7 @@ impl FnWriter<'_> {
     ) -> Result<bool, String> {
         let data = self.cx.data;
         if !matches!(x.unspan(), Value::CallRef(_, _))
-            || crate::use_analysis::opaque_callref_bind(data, self.d, self.vars.tp(var), x.unspan())
+            || crate::use_analysis::opaque_callref_bind(data, self.d, self.vars, var, x.unspan())
                 .is_none()
         {
             return Ok(false);
@@ -13329,9 +13336,6 @@ impl FnWriter<'_> {
                 let tp = u16::try_from(Self::literal(tp, "vector type")?)
                     .map_err(|_| "a vector type out of range")?;
                 let ctp = self.cx.stores.content(tp);
-                if self.cx.stores.is_linked(ctp) {
-                    return Err("a repeat of a linked element type".into());
-                }
                 self.cx.copy_type(ctp)?;
                 let (v, count) = self.two(name, &[v, count], ind)?;
                 Ok(E::new(

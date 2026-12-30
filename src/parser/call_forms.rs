@@ -233,7 +233,7 @@ impl Parser {
             // a heap handle raw here: the interpreter accepted `assert(v)` while `--native`
             // refused to compile it (`(DbRef) as u8`), which is one program and two drivers
             // disagreeing about whether it is a program at all.
-            self.convert_condition_at(&mut test, &types[0], Some(call_pos));
+            self.convert_condition_at(&mut test, &types[0], "`assert`", Some(call_pos));
             let message = if list.len() > 1 {
                 list[1].clone()
             } else {
@@ -497,7 +497,9 @@ impl Parser {
                 // #432 — a named vector-literal argument (`f(v: [10, 255, 20])`)
                 // builds at the parameter's element width too.  Map the name to its
                 // parameter to seed the hint, then clear it after parsing.
-                let hint_d_nr = self.free_call_hint(source, name, &types);
+                let hint_d_nr = self
+                    .named_hint(source, name, types.len(), &named_args, &arg_name)
+                    .unwrap_or_else(|| self.free_call_hint(source, name, &types));
                 if hint_d_nr != u32::MAX {
                     for a in 0..self.data.attributes(hint_d_nr) {
                         if self.data.attr_name(hint_d_nr, a) == arg_name {
@@ -1676,6 +1678,11 @@ impl Parser {
                         param: String::new(),
                     };
                     self.refuse_binder_link(*v, &how, &here);
+                }
+                if matches!(expected.base(), Type::RefVar(inner) if crate::data::is_collection(inner.base()))
+                    && !param_consts.is(i)
+                {
+                    self.hand_over_link(&mut converted[i]);
                 }
                 self.convert_fn_value_arg(
                     &mut converted[i],

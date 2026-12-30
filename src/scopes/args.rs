@@ -6,8 +6,15 @@
 //! borrowed argument to the store it reads, and writes a `&` argument back.
 
 use super::Scopes;
+use super::link_keep::moves_through_a_name;
+use super::link_reaim::callee_appends_only;
+use super::places::call_arg_at;
 use crate::data::{Data, Deps, Type, Value, v_set};
 use crate::variables::Function;
+use std::collections::HashMap;
+
+/// The function each function value of a body holds, `u32::MAX` for more than one.
+pub(super) type FnTargets = crate::fxhash::FxHashMap<u16, u32>;
 
 /// What an argument LIFTED into a `__lift_N` temp borrows — the deps its type must carry.
 ///
@@ -437,11 +444,75 @@ fn element_of(row: i32, data: &Data) -> Option<Type> {
 /// What holds the element a `!` (`ncr`) or a `?` (`ncc`) reads: the bind its block starts with.
 /// A `?? d` whose default runs a call is no such read, as that call has a turn of its own.
 fn held_element<'a>(b: &'a crate::data::Block, data: &Data) -> Option<&'a Value> {
-    let Some(Value::Set(_, held)) = b.operators.first().map(Value::unspan) else {
+    let at = held_bind_at(b)?;
+    let Value::Set(_, held) = b.operators[at].unspan() else {
         return None;
     };
-    (b.name == "ncr" || b.name == "ncc" && !b.operators[1..].iter().any(|op| runs_a_call(op, data)))
-        .then_some(held)
+    (b.name == "ncr"
+        || b.name == "ncc" && !b.operators[at + 1..].iter().any(|op| runs_a_call(op, data)))
+    .then_some(held)
+}
+
+/// Where in `b` the bind of the element stands: behind the null starts of the names its path uses.
+fn held_bind_at(b: &crate::data::Block) -> Option<usize> {
+    let at = b
+        .operators
+        .iter()
+        .position(|op| !matches!(op.unspan(), Value::Set(_, v) if matches!(**v, Value::Null)))?;
+    matches!(b.operators[at].unspan(), Value::Set(..)).then_some(at)
+}
+
+/// `@FR-E-Left` — the receiver a place's path starts at, when it runs a call or chooses a value
+/// (`mk(c)[i]`, `[f(), 2][i]`, `(if a { v } else { w })[i]`): the type of the name that holds it, so
+/// that it runs before the indices and before the value.  `None` for a variable, and for a value
+/// whose address does not stand while a list is moved, as the place a `-> &T` call answers.
+fn receiver_type(v: &Value, function: &Function, data: &Data) -> Option<Type> {
+    if !(runs_a_call(v, data) || matches!(v.unspan(), Value::If(..)))
+        || !receiver_stands(v, function, data)
+    {
+        return None;
+    }
+    built_value_type(v, data)
+}
+
+/// Does the address `v` answers stand while the lists of the program are changed?  It does in a
+/// buffer of this frame, and in a field of a record that lies in no list.
+fn receiver_stands(v: &Value, function: &Function, data: &Data) -> bool {
+    // Every variable it views is a buffer the compiler made in this frame.
+    let in_buffers = |tp: &Type| {
+        let mut own = Vec::new();
+        for d in tp.depend() {
+            owners(d, function, &mut own);
+        }
+        !own.is_empty()
+            && own
+                .iter()
+                .all(|&o| function.is_compiler_generated(o) && !function.is_argument(o))
+    };
+    match v.unspan() {
+        // @FR-O-Proxy asks copy: a name that views nothing keeps its address; no free is decided here.
+        Value::Var(x) => function.tp(*x).depend().is_empty(),
+        Value::Call(d, args) if crate::use_analysis::names_a_place(data, *d) => {
+            !lies_in_a_list(v, data)
+                && args
+                    .first()
+                    .is_some_and(|a| receiver_stands(a, function, data))
+        }
+        Value::Block(b) => {
+            in_buffers(&b.result)
+                || b.name != "inline_container"
+                    && b.operators
+                        .last()
+                        .is_some_and(|l| receiver_stands(l, function, data))
+        }
+        Value::Insert(ops) => ops
+            .last()
+            .is_some_and(|l| receiver_stands(l, function, data)),
+        Value::If(_, t, e) => {
+            receiver_stands(t, function, data) && receiver_stands(e, function, data)
+        }
+        _ => false,
+    }
 }
 
 fn runs_a_call(v: &Value, data: &Data) -> bool {
@@ -459,7 +530,16 @@ pub(super) fn may_move_a_list(
     data: &Data,
     disturbed: Option<&super::DisturbedParams>,
 ) -> bool {
-    v.any_node(&mut |n| match n {
+    v.any_node(&mut |n| may_move_here(n, data, disturbed))
+}
+
+/// [`may_move_a_list`] of node `n` alone, its operands left out.
+fn may_move_here(n: &Value, data: &Data, disturbed: Option<&super::DisturbedParams>) -> bool {
+    // What a `Span` holds is a node of its own to the walks that ask.
+    if matches!(n, Value::Span(..)) {
+        return false;
+    }
+    match n {
         Value::CallRef(..) => true,
         Value::Call(d, _) => {
             let def = data.def(*d);
@@ -480,13 +560,262 @@ pub(super) fn may_move_a_list(
             }
         }
         _ => false,
+    }
+}
+
+/// What evaluating an operand does to the lists of the program, the least first: of two, the later one holds.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ListMove {
+    None,
+    /// It adds behind the elements: a list may have a new room, and each index names the element it named.
+    Adds,
+    /// It gives a list or an element of one a whole new value: what the old one held is gone, and an index
+    /// names what stands in its place.
+    Renews,
+    /// An insert, a removal, another order; or a native or a function value nothing is known of.  An index
+    /// may name another element afterwards.
+    Other,
+}
+
+/// The lists the elements of some places stand in: the variable each path starts at, and the element reads
+/// between it and the list.
+pub(super) struct PlaceLists(Option<Vec<(u16, u8)>>);
+
+impl PlaceLists {
+    pub(super) fn of<'a>(places: impl Iterator<Item = &'a Value>, data: &Data) -> Self {
+        PlaceLists(
+            places
+                .map(|p| {
+                    let ((root, _), elements) =
+                        crate::use_analysis::view_source_place_depth(data, p)?;
+                    Some((root, elements.checked_sub(1)?))
+                })
+                .collect(),
+        )
+    }
+
+    /// Do the addresses of the places stand while the list `depth` element reads below `root` is changed?
+    /// They do where that list lies outside the ones they stand in, or belongs to another variable; with
+    /// `frees`, where what the list held is released, in the second case only.
+    fn stand(&self, changed: Option<(u16, u8)>, frees: bool, vars: &Function) -> bool {
+        let (Some(lists), Some((root, depth))) = (&self.0, changed) else {
+            return false;
+        };
+        lists.iter().all(|&(r, list)| {
+            if r == root {
+                !frees && depth < list
+            } else {
+                let mut from = Vec::new();
+                owners(root, vars, &mut from);
+                let mut own = Vec::new();
+                owners(r, vars, &mut own);
+                !own.iter().any(|o| from.contains(o))
+            }
+        })
+    }
+}
+
+/// The variables that hold what `v` views, `v` itself where it views nothing.
+fn owners(v: u16, vars: &Function, out: &mut Vec<u16>) {
+    if out.contains(&v) {
+        return;
+    }
+    out.push(v);
+    for d in vars.tp(v).depend() {
+        owners(d, vars, out);
+    }
+}
+
+/// `@FR-E-Place` — is a place found after operands that do `moves` to the lists?  Yes where one adds to a list
+/// or renews it and none moves elements.  Where one does, the place is found first if its address stands
+/// ([`PlaceLists::stand`]); an address in a list that is changed would lead into the room the list left, so
+/// such a place is found after an operand that `may_move` a list.
+pub(super) fn place_goes_last(
+    moves: impl Iterator<Item = (ListMove, bool)>,
+    may_move: impl FnOnce() -> bool,
+) -> bool {
+    let (mut last, mut other, mut stands) = (false, false, true);
+    for (m, s) in moves {
+        last |= matches!(m, ListMove::Adds | ListMove::Renews);
+        other |= m == ListMove::Other;
+        stands &= s;
+    }
+    if other { !stands && may_move() } else { last }
+}
+
+/// What [`list_move`] asks of the body an operand stands in.
+pub(super) struct MoveFacts<'a> {
+    pub(super) data: &'a Data,
+    pub(super) vars: &'a Function,
+    pub(super) disturbed: Option<&'a super::DisturbedParams>,
+    /// The functions the body's function values hold.
+    pub(super) targets: &'a FnTargets,
+}
+
+/// What evaluating `v` does to a list, and whether the addresses in `places` stand meanwhile.  `held` is the
+/// name the place stands in, if any, whose own writes do not count; `seen` is [`callee_appends_only`]'s.
+pub(super) fn list_move(
+    v: &Value,
+    held: Option<u16>,
+    places: &PlaceLists,
+    facts: &MoveFacts,
+    seen: &mut HashMap<u32, bool>,
+) -> (ListMove, bool) {
+    let data = facts.data;
+    let Some(disturbed) = facts.disturbed else {
+        return (ListMove::Other, false);
+    };
+    let (mut does, mut stands) = (ListMove::None, true);
+    let list_at = |place: &Value| match place.unspan() {
+        Value::Var(v) => Some((*v, 0)),
+        place => {
+            let ((root, _), depth) = crate::use_analysis::view_source_place_depth(data, place)?;
+            Some((root, depth))
+        }
+    };
+    // The names of the elements `v` makes: nothing found before leads into one.
+    let mut made: Vec<u16> = Vec::new();
+    v.walk(&mut |n| {
+        if let Value::Set(t, value) = n
+            && matches!(value.unspan(), Value::Call(d, _)
+                if matches!(data.def(*d).name(), "OpInsertVector" | "OpNewRecord"))
+        {
+            made.push(*t);
+        }
+        if !may_move_here(n, data, Some(disturbed)) {
+            // `reverse` moves elements between their places, and is no event of `disturbed`; nor is an
+            // append through a name the callee gives the list (`v = &e.ds; v += [x]`).
+            if let Value::Call(d, args) = n {
+                if data.loft_defined(*d) && args.iter().any(|a| call_arg_at(a, data).is_some()) {
+                    let appends = callee_appends_only(data, *d, seen);
+                    let writes = appends && moves_an_argument(*d, args, data);
+                    if !appends {
+                        does = ListMove::Other;
+                    } else if writes {
+                        does = does.max(ListMove::Adds);
+                    }
+                    stands &= appends && !writes;
+                } else if data.def(*d).name() == "OpReverseVector" {
+                    does = ListMove::Other;
+                    stands &= places.stand(args.first().and_then(list_at), false, facts.vars);
+                }
+            }
+            return;
+        }
+        let (d, args) = match n {
+            Value::Call(d, args) => (d, args),
+            Value::CallRef(f, args) if facts.targets.get(f).is_some_and(|&d| d != u32::MAX) => {
+                (&facts.targets[f], args)
+            }
+            _ => {
+                (does, stands) = (ListMove::Other, false);
+                return;
+            }
+        };
+        let name = data.def(*d).name();
+        if name.starts_with("Op")
+            && held.is_some()
+            && args
+                .iter()
+                .any(|a| crate::pure_reuse::root(a, data) == held)
+        {
+            // The write to the place itself.
+        } else if name == "OpCopyRecord" {
+            if args.get(1).is_none_or(|to| lies_in_a_list(to, data)) {
+                does = does.max(ListMove::Renews);
+                stands &= places.stand(args.get(1).and_then(list_at), true, facts.vars);
+            }
+        } else if name.starts_with("Op") {
+            let clears = name == "OpClearVector";
+            let moves = !super::disturbance::is_growth_op(name)
+                && !matches!(name, "OpReserveVector" | "OpClearVector")
+                || matches!(name, "OpInsertVector" | "OpSetKeyed");
+            does = does.max(match (moves, clears) {
+                (true, _) => ListMove::Other,
+                (_, true) => ListMove::Renews,
+                _ => ListMove::Adds,
+            });
+            let list = args.first().and_then(list_at);
+            stands &= list.is_some_and(|(root, _)| made.contains(&root))
+                || places.stand(list, clears, facts.vars);
+        } else if let Some(changes) = disturbed.get(d) {
+            let (callee, stood) = callee_move(*d, args, changes, places, facts, seen);
+            does = does.max(callee);
+            stands &= stood;
+        } else if !matches!(n, Value::CallRef(..)) {
+            // (A function value whose function disturbs nothing moves nothing.)
+            (does, stands) = (ListMove::Other, false);
+        }
+    });
+    (does, stands)
+}
+
+/// [`list_move`] of a call of `d`, of which `changes` tells what it does to the lists behind its parameters.
+fn callee_move(
+    d: u32,
+    args: &[Value],
+    changes: &crate::fxhash::FxHashMap<
+        super::places::ParamPlace,
+        super::disturbance::ParamDisturbance,
+    >,
+    places: &PlaceLists,
+    facts: &MoveFacts,
+    seen: &mut HashMap<u32, bool>,
+) -> (ListMove, bool) {
+    use super::disturbance::ViewCause;
+    let data = facts.data;
+    let (mut does, mut stands) = (ListMove::None, true);
+    for (&(slot, _), p) in changes {
+        let slot = usize::from(slot);
+        if (data.def(d).attributes().get(slot)).is_some_and(|a| a.hidden) {
+            continue;
+        }
+        // A text or a link written into an element leaves the element.
+        let renewed = p.cleared
+            || p.cause != ViewCause::Reshaped && p.at.deepest > 0 && p.span.is_some_and(|s| s > 4);
+        let orders = p.cause == ViewCause::Overwritten && p.span.is_none();
+        let orders_or_takes = !p.cleared && (p.cause == ViewCause::Reshaped || orders);
+        if !(p.grows || renewed || orders_or_takes) {
+            continue;
+        }
+        stands &= !p.opaque;
+        does = does.max(if orders_or_takes {
+            ListMove::Other
+        } else if renewed {
+            ListMove::Renews
+        } else {
+            ListMove::Adds
+        });
+        // Another order is an event of the elements, one read below their list.
+        let below = p.at.deepest.saturating_sub(u8::from(orders));
+        let list = (args.get(slot).and_then(|a| call_arg_at(a, data)))
+            .map(|((root, _), at)| (root, at.depth.saturating_add(below)));
+        stands &= places.stand(list, renewed, facts.vars);
+    }
+    // An insert is recorded as a growth, and a list moved through a name of the callee's own not
+    // at all.
+    if does != ListMove::Renews && !callee_appends_only(data, d, seen) {
+        does = ListMove::Other;
+    }
+    stands &= !moves_an_argument(d, args, data);
+    (does, stands)
+}
+
+/// Does a call of `d` move a list below one of `args` through a name of its own
+/// ([`moves_through_a_name`])?  A callee that writes a scalar or a text of the record moves none.
+fn moves_an_argument(d: u32, args: &[Value], data: &Data) -> bool {
+    args.iter().enumerate().any(|(i, a)| {
+        u16::try_from(i).is_ok_and(|i| {
+            call_arg_at(a, data).is_some()
+                && moves_through_a_name(data, d, i, None, &mut crate::fxhash::FxHashSet::default())
+        })
     })
 }
 
 /// Evaluate the indices of `place` into temps `temp` makes, their binds pushed on `before` in
-/// source order: each one that runs a call and, with `every`, each one that is no literal.  The
-/// arguments of a `-> &T` call address the place it answers (`@FR-B-RefType-Return`), so they
-/// count as indices.
+/// source order: each one that runs a call and, with `every`, each one that is no literal, and
+/// before them the receiver the path starts at ([`receiver_type`]).  The arguments of a `-> &T` call
+/// address the place it answers (`@FR-B-RefType-Return`), so they count as indices.
 pub(super) fn lift_indices(
     place: &mut Value,
     before: &mut Vec<Value>,
@@ -495,12 +824,26 @@ pub(super) fn lift_indices(
     every: bool,
     temp: &mut dyn FnMut(&mut Function, &Type) -> u16,
 ) {
+    if let Some(tp) = receiver_type(place, function, data) {
+        let held = temp(function, &tp);
+        // The buffer the value stands in is released by its own owner.
+        function.set_skip_free(held);
+        before.push(v_set(held, std::mem::replace(place, Value::Var(held))));
+        return;
+    }
     let target = place.unspan_mut();
     if let Value::Block(b) = target {
         if held_element(b, data).is_some()
-            && let Some(Value::Set(_, held)) = b.operators.first_mut().map(Value::unspan_mut)
+            && let Some(at) = held_bind_at(b)
         {
-            lift_indices(held, before, function, data, every, temp);
+            let starts = before.len();
+            if let Value::Set(_, held) = b.operators[at].unspan_mut() {
+                lift_indices(held, before, function, data, every, temp);
+            }
+            if before.len() > starts {
+                // A name that starts at null inside starts before what now runs ahead.
+                before.splice(starts..starts, b.operators.drain(..at));
+            }
         }
         return;
     }
@@ -831,7 +1174,11 @@ impl Scopes<'_> {
             && (outer_call == data.def_nr("OpAppendVector")
                 || outer_call == data.def_nr("OpReplaceVector"));
         let copied_arg = if outer_call == copy_record_nr
-            && super::handoff::copy_record_moves_source(args, function, data)
+            && (super::handoff::copy_record_moves_source(args, function, data)
+                || super::arm_binds::owned_lists()
+                    && args
+                        .get(1)
+                        .is_some_and(|d| super::handoff::is_list_element(d, function, data)))
         {
             Some(0)
         } else {
@@ -1575,12 +1922,37 @@ impl Scopes<'_> {
         if ls.len() < 2 || !ls.iter().any(|o| moves(o, function)) {
             return;
         }
-        let Some(last) = (1..ls.len())
-            .rev()
-            .find(|&k| may_move_a_list(&ls[k], data, self.disturbed))
-        else {
+        let disturbed = self.disturbed;
+        let facts = MoveFacts {
+            data,
+            vars: function,
+            disturbed,
+            targets: &self.fn_targets,
+        };
+        let none = PlaceLists(None);
+        let seen = &mut self.appending;
+        let Some(last) = (1..ls.len()).rev().find(|&k| {
+            may_move_a_list(&ls[k], data, disturbed)
+                || list_move(&ls[k], None, &none, &facts, seen).0 == ListMove::Adds
+        }) else {
             return;
         };
+        // A place behind a `-> &T` call is found again, or the write is refused (`acting_links`).
+        let linked = |o: &Value| super::link_keep::link_under(o, data).is_some();
+        let places = PlaceLists::of(ls[..last].iter().filter(|o| moves(o, function)), data);
+        let operands = ls[1..=last]
+            .iter()
+            .map(|o| list_move(o, None, &places, &facts, seen));
+        let may_move = || {
+            ls[1..=last]
+                .iter()
+                .any(|o| may_move_a_list(o, data, disturbed))
+        };
+        if !place_goes_last(operands, may_move)
+            && !ls[..last].iter().any(|o| moves(o, function) && linked(o))
+        {
+            return;
+        }
         if !crate::keys::moved_place_lift_enabled()
             || !ls[..last].iter().any(|o| moves(o, function))
         {

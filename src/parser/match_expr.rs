@@ -482,12 +482,8 @@ impl Parser {
         // total arm's own tail reports the arm right after it, this head every later one.
         let mut after_total: Option<String> = None;
         let mut next_reported = false;
-        loop {
-            // The end of the file ends the arms too: an arm that consumed nothing there would
-            // be read again for ever.
-            if self.lexer.peek_token("}") || matches!(self.lexer.peek().has, LexItem::None) {
-                break;
-            }
+        let mut arm_at = None;
+        while self.arm_follows(&mut arm_at) {
             if let Some(msg) = &after_total {
                 if next_reported {
                     next_reported = false;
@@ -697,8 +693,10 @@ impl Parser {
 
             if pattern_name == "_" {
                 // loft#1682 / loft#1793 — a result the wildcard can still widen: an open tuple
-                // member, or a numeric type a wider arm joins past.
+                // member, a numeric type a wider arm joins past, or a tuple's record a `null`
+                // member has no room in (loft#3486).
                 let before = (self.tuple_join_open(&result_type)
+                    || Self::record_tuple_def(&self.data, &result_type).is_some()
                     || matches!(result_type.base(), Type::Integer(_) | Type::Single))
                 .then(|| result_type.clone());
                 let (arm, is_exhaustive) = self.parse_match_wildcard_arm(&mut result_type);
@@ -1731,6 +1729,18 @@ impl Parser {
         }
     }
 
+    /// Whether an arm loop reads another arm: not at the closing `}`, not at the end of the
+    /// file, and not where the arm before it began (`last`).  An arm that took no token, as one
+    /// at a stray `]` does, would be read again for ever, its finding kept every time; the
+    /// caller's closing-brace expectation reports that token instead.
+    pub(super) fn arm_follows(&mut self, last: &mut Option<(u32, u32)>) -> bool {
+        if self.lexer.peek_token("}") || matches!(self.lexer.peek().has, LexItem::None) {
+            return false;
+        }
+        let here = self.lexer.at();
+        last.replace(here) != Some(here)
+    }
+
     /// `@FR-M-Sep` — the separator after a match arm: a comma, which may be left out before the
     /// closing `}` and after an arm whose body is a block (`=> { … }`), as in Rust.
     pub(super) fn match_arm_separator(&mut self) {
@@ -1918,7 +1928,7 @@ impl Parser {
         }
         // @FR-I-Widen — an arm wider than its siblings widens the join, and the match site
         // converts the siblings (`join_open_arm`); `block_result` carves out the same case.
-        if Self::numeric_join(expected, &t).is_some() {
+        if Self::numeric_join(expected, &t).is_some() || self.widens_record(expected, &t) {
             return t;
         }
         // A struct-enum pattern binding yields a BORROW — `Ship { carrier } => carrier` is
@@ -1941,7 +1951,7 @@ impl Parser {
         if let Some(w) = self.box_sibling_tuple(&t, expected, arm_code) {
             return expected.with_deps(&Deps::frame1(w));
         }
-        if !self.convert_admitting(arm_code, &t, expected) {
+        if !self.convert_joined(arm_code, &t, expected, "this arm", Some(&at)) {
             self.validate_convert("match_arm", &t, expected, &at);
             self.arm_convert_reported = true;
             return t;

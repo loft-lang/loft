@@ -1212,8 +1212,25 @@ impl Parser {
         f_type: &Type,
     ) -> Value {
         if let Some(group) = self.keyed_group_remove(coll, db_tp, &rec, f_type) {
-            return group;
+            let mut key = rec.clone();
+            key.map_nodes(&mut |n| {
+                if n.unspan() == coll.unspan() {
+                    *n = Value::Null;
+                }
+            });
+            return self.grouped_or_alone(
+                coll,
+                &[key],
+                group,
+                |p| p.keyed_record_out(coll, db_tp, rec, f_type),
+                &Type::Void,
+            );
         }
+        self.keyed_record_out(coll, db_tp, rec, f_type)
+    }
+
+    /// [`Self::keyed_remove_record`] for a collection that shares its records with no other.
+    fn keyed_record_out(&mut self, coll: &Value, db_tp: i32, rec: Value, f_type: &Type) -> Value {
         // @FR-G-Hold — the record taken out releases the generator frames it
         // holds, and nothing else (`@FR-H-Drop-Not`).  Looked up where it is used rather
         // than bound: a binding would be a view of the collection the removal changes.
@@ -2202,7 +2219,9 @@ impl Parser {
             if let Some(ops) = self.group_elem_write(to, f_type, val, false, |p, t, _| {
                 p.build_nullable_set_null(syn, t)
             }) {
-                return Value::Insert(ops);
+                return self.elem_grouped_or_alone(to, val, ops, |p| {
+                    p.build_nullable_set_null(syn, to.clone())
+                });
             }
             return self.build_nullable_set_null(syn, to.clone());
         }
@@ -2269,7 +2288,10 @@ impl Parser {
                 let write = p.emit_nullable_slot_write(syn, &t, val.clone(), false);
                 v_block(write, Type::Void, "nullable_elem_convert")
             }) {
-                return Value::Insert(ops);
+                return self.elem_grouped_or_alone(to, val, ops, |p| {
+                    let write = p.emit_nullable_slot_write(syn, to, val.clone(), false);
+                    v_block(write, Type::Void, "nullable_elem_convert")
+                });
             }
             let write = self.emit_nullable_slot_write(syn, to, val.clone(), false);
             return v_block(write, Type::Void, "nullable_elem_convert");
@@ -2345,7 +2367,9 @@ impl Parser {
                         p.copy_ref(&t, &composed, f_type.base())
                     })
             {
-                return Value::Insert(ops);
+                return self.elem_grouped_or_alone(to, &composed, ops, |p| {
+                    p.copy_keeping_keys(&place, composed.clone(), f_type.base())
+                });
             }
             let write = self.copy_keeping_keys(&place, composed, f_type.base());
             if setup.is_empty() {
@@ -2437,7 +2461,8 @@ impl Parser {
             if let Some(ops) = self.group_elem_write(to, f_type.base(), val, true, |p, t, _| {
                 p.copy_ref(&t, val, f_type.base())
             }) {
-                return Value::Insert(ops);
+                return self
+                    .elem_grouped_or_alone(to, val, ops, |p| p.copy_ref(to, val, f_type.base()));
             }
             if let Value::Var(v) = to.unspan()
                 && self.vars.is_keyed_link(*v)
@@ -2468,7 +2493,7 @@ impl Parser {
             // is left alone: it is a place read (a var or a field chain), pure address
             // arithmetic that costs nothing to repeat.
             let (dest, mut ops) = self.hoist_index_arg(dest);
-            ops.extend(self.emit_tuple_set_ops(&dest, 0, &elems, val.clone()));
+            ops.extend(self.tuple_place_write(&dest, 0, &elems, val.clone()));
             return v_block(ops, Type::Void, "tuple_elem_index_set");
         }
         // `@FR-L-Escape` — `h.f = inc` on a fn-typed struct FIELD, and `v[0] = inc` on a
@@ -10140,9 +10165,6 @@ use #count instead"
         // `insert(w, 0, 2)` on a `vector<float>` the integer's bits, and `insert(b, 0, 300)`
         // on a `vector<u8>` a silent 0.  A monomorph lowers a template's site with the element
         // already its type (`TV_INSERT` passes the vector alone).
-        let mut opened = list.to_vec();
-        let mut steps_ahead = self.open_checked(&mut opened[0], &types[0], &list[1..]);
-        let list = opened.as_slice();
         let mut elem = list[2].clone();
         let elem_given = types.get(2).cloned().unwrap_or_else(|| elm_tp.clone());
         if !self.convert_store(
@@ -10162,13 +10184,57 @@ use #count instead"
             );
             return Type::Void;
         }
-        let elm_size = Value::Int(self.element_store_size(&elm_tp));
-        let db_tp = self.type_info(&elm_tp);
-        let ed_nr = self.data.type_def_nr(&elm_tp);
+        let mut opened = list[0].clone();
+        let ahead = self.open_checked(&mut opened, &types[0], &list[1..]);
+        let grouped = !self.first_pass && self.in_group(&self.group_holders(&opened, None));
+        let write = self.insert_at(
+            ahead,
+            &[opened, list[1].clone(), elem.clone()],
+            &types[0],
+            &elm_tp,
+            true,
+        );
+        *val = if grouped {
+            let place = list[0].clone();
+            self.grouped_or_alone(
+                &place,
+                &list[1..],
+                write,
+                |p| {
+                    p.insert_at(
+                        Vec::new(),
+                        &[place.clone(), list[1].clone(), elem],
+                        &types[0],
+                        &elm_tp,
+                        false,
+                    )
+                },
+                &Type::Void,
+            )
+        } else {
+            write
+        };
+        Type::Void
+    }
+
+    /// The write of `insert(list, index, elem)`, behind the steps `ahead`: `elem` is converted to the
+    /// element type `elm_tp`.  `grouped` hands the new record to the members that share it.
+    fn insert_at(
+        &mut self,
+        ahead: Vec<Value>,
+        list: &[Value; 3],
+        list_tp: &Type,
+        elm_tp: &Type,
+        grouped: bool,
+    ) -> Value {
+        let elem = list[2].clone();
+        let elm_size = Value::Int(self.element_store_size(elm_tp));
+        let db_tp = self.type_info(elm_tp);
+        let ed_nr = self.data.type_def_nr(elm_tp);
         let (mut steps, index, elem) =
-            self.stage_insert_arguments(&list[0], &list[1], elem, &elm_tp);
+            self.stage_insert_arguments(&list[0], &list[1], elem, elm_tp);
         // Create a temp var with dependency on the vector to prevent premature free
-        let ref_tp = Type::Reference(ed_nr, crate::data::Deps::frame(types[0].depend()));
+        let ref_tp = Type::Reference(ed_nr, crate::data::Deps::frame(list_tp.depend()));
         let tmp = self.create_unique("ins", &ref_tp);
         if let Value::Var(vec_var) = &list[0] {
             self.vars.depend(tmp, *vec_var);
@@ -10187,14 +10253,14 @@ use #count instead"
             let field = self.cl("OpGetField", &[Value::Var(tmp), Value::Int(0), db_tp]);
             self.cl("OpAppendVector", &[field, elem, inner_row])
         } else if let Some(narrow) =
-            crate::parser::vectors::narrow_elm_write(&elm_tp, Value::Var(tmp), &elem, &self.data)
+            crate::parser::vectors::narrow_elm_write(elm_tp, Value::Var(tmp), &elem, &self.data)
         {
             // A narrow integer element takes the element write every vector build takes — a
             // `τ?` its null code and offset — not a field's (`set_element` wrote `i8?`'s 7 with
             // the non-null offset, read back as 8).
             narrow
         } else {
-            self.set_element(&elm_tp, 0, Value::Var(tmp), elem)
+            self.set_element(elm_tp, 0, Value::Var(tmp), elem)
         };
         steps.push(v_set(tmp, insert_call));
         steps.push(set_val);
@@ -10203,12 +10269,12 @@ use #count instead"
         // reaches no such point, so the new element is handed to them here, once its fields
         // (and so its key) are written — the relink an element write through the group does
         // (`group_elem_write`, loft#1670).
-        let holders = self.group_holders(&list[0], None);
-        let owed = self.group_relink(&holders, &Value::Var(tmp));
-        steps.extend(self.owed_where_present(&list[0], owed));
-        steps_ahead.append(&mut steps);
-        *val = v_block(steps_ahead, Type::Void, "insert");
-        Type::Void
+        if grouped {
+            let holders = self.group_holders(&list[0], None);
+            let owed = self.group_relink(&holders, &Value::Var(tmp));
+            steps.extend(self.owed_where_present(&list[0], owed));
+        }
+        v_block([ahead, steps].concat(), Type::Void, "insert")
     }
 
     /// @FR-F-Args — `insert(v, i, e)` is a call, so `i` and then `e` are VALUES before the
@@ -10571,7 +10637,7 @@ use #count instead"
             Value::Insert(brk)
         } else {
             let mut test_for = Value::Var(step_var);
-            self.convert(&mut test_for, &var_tp, &Type::Boolean);
+            self.convert_admitting(&mut test_for, &var_tp, &Type::Boolean);
             let not_test = self.cl("OpNot", &[test_for]);
             v_if(
                 not_test,
