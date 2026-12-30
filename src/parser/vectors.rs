@@ -376,7 +376,8 @@ impl Parser {
         }
         let end = bl.operators.len() - 1;
         bl.operators.splice(end..end, after);
-        bl.operators.splice(bind + 1..bind + 1, before);
+        let first = bind + 1;
+        bl.operators.splice(first..first, before);
         Some(tp.clone())
     }
 

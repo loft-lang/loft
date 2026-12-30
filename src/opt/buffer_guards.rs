@@ -979,6 +979,18 @@ fn always_null_slots(code: &Value, data: &Data) -> HashSet<u16> {
         .collect()
 }
 
+/// The body of `d`, to be rewritten and put back.  A function that calls itself is asked what it
+/// answers while its guards are decided, so its body stays in the table; every other one is
+/// only moved out.
+fn body_to_rewrite(data: &mut Data, d: u32) -> Value {
+    let held = &mut data.definitions[d as usize].code;
+    if held.any_node(&mut |n| matches!(n, Value::Call(f, _) if *f == d)) {
+        held.clone()
+    } else {
+        std::mem::replace(held, Value::Null)
+    }
+}
+
 /// Remove (or, in report mode, list) every call-buffer guard over an always-null buffer;
 /// answers how many.
 pub fn rewrite_program(data: &mut Data) -> usize {
@@ -1002,17 +1014,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             continue;
         }
         if answers {
-            // A function that calls itself is asked what it answers while its guards are
-            // decided, so its body stays in the table; every other one is only moved out.
-            let own = def
-                .code()
-                .any_node(&mut |n| matches!(n, Value::Call(f, _) if *f == d));
-            let held = &mut data.definitions[d as usize].code;
-            let mut code = if own {
-                held.clone()
-            } else {
-                std::mem::replace(held, Value::Null)
-            };
+            let mut code = body_to_rewrite(data, d);
             let name = data.def(d).name().to_string();
             total += drop_never_free(&mut code, guarded, data, report.then_some(&name));
             if !crate::keys::env_set("LOFT_NO_LIVE_BUFFER_GUARDS") {
