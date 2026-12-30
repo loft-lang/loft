@@ -802,7 +802,10 @@ gap, see [../plans/102-stability-contract/formal-audit.md](../plans/102-stabilit
                 – e is a literal whose value ∈ range(σ), or
                 – σ is NULLABLE (σ = τ?), in which case the narrowing is implicit and
                   CHECKED: it is  e as τ?  , yielding the value when it fits and `null`
-                  when it does not (I-Narrow-Opt, below).
+                  when it does not (I-Narrow-Opt, below), or
+                – e is the number a comprehension gives to a list of σ, wherever the list goes:
+                  CHECKED, a misfit taking σ's default (E-Uncomp-NN), or null where σ keeps
+                  one (`i32`); `e ?? d` answers  d  for it.
   (I-Narrow-Opt)  a narrowing into  τ?  is the checked cast, not a refusal.  The reason the
                   first two clauses ask for an `as` is that a narrowing has no defined
                   answer for a value outside the range, and the author is the only one who

@@ -14,6 +14,15 @@ use el_walk_rec;
 use el_ir;
 use own;
 
+// `Parser::range_advice` (`@C127`): the range a comprehension's number may leave, the default it
+// then takes, and the token of the comprehension's body.
+pub struct RangeAdvice {
+  pub lo: integer,
+  pub hi: integer,
+  pub dflt: integer,
+  pub at: integer
+}
+
 pub struct VarName {
   pub name: text,
   pub nr: integer
@@ -788,6 +797,9 @@ pub struct Vars {
   // step just stored into (empty for none), the `_fit_N` temp a `!place` in the next `if`'s
   // condition took (-1 until one did), and whether that condition is being read.
   pub fit_read: vector<ir::Node> = [],
+  // The ranges the comprehensions of the statement being read may leave, told when it ends: an
+  // `else` behind it answers for them instead.
+  pub range_advice: vector<RangeAdvice> = [],
   pub fit_var: integer = -1,
   pub fit_cond: boolean = false,
   // The plain enum a bare variant name resolves in first (`enum_hint`, `@FR-T-Chk-Var`): set

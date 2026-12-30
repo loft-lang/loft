@@ -566,7 +566,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if (semi || s#index < len(stmts) - 1 || result is TyVoid) && orelse == null && e.p.nodes[se!] is SIndex {
           vars.slice_node = el_ex_vector::slice_target(e, se!);
         }
-        x = el_ex_store::statement(e, vars, se ?? 0, orelse);
+        // (The last statement of a block may be the value of the statement around it, whose `else`
+        // is not read yet.)
+        x = el_ex_store::statement(e, vars, se ?? 0, orelse, !semi && s#index == len(stmts) - 1 && context != "return from block");
         vars.slice_node = keep_slice;
         if seeded {
           vars.expect = keep_ex;

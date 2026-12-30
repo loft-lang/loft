@@ -1,0 +1,95 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rules: `@FR-H-Write-Else`, `@FR-E-Uncomp-NN`, `@FR-H-CopySelf` (loft#3575).
+// `place = [for …] else { B }` and `place += [for …] else { B }`: `B` runs once when a number did not fit the
+// element, or when there is no such place, and not when the store took.  The list holds what it holds with no arm.
+//
+// Axes it MOVES: the place (a local declared, set again and grown, a field set and grown, a link, an element that is
+//                not there), whether the numbers fit, a fallback in the body, a list made of the one it replaces, a
+//                member of a tuple, a list in a list, a body with a store of its own, an element that fits any number.
+// Axes it HOLDS: the arm counts, so running it twice shows.
+//
+// @falsified-at: 0a1dcdde8 — refused: "this statement writes no place", for each comprehension behind a
+//   field and `+=`; `s.m = w else { … }` too; both backends.
+//   CHANNEL: the program does not compile.
+//   WITNESS: `h.m = [for i in 0..2 { n + i }] else { ran += 1; };`.
+//   ARMED: `n` is a parameter, so nothing about it is known.
+//   HOLDS: every assertion on both backends, no leak.
+
+struct Held {
+  m: vector<i8>
+}
+
+struct Wide {
+  w: vector<integer>,
+  lists: vector<vector<i8>>,
+  pairs: vector<(i8, text)>
+}
+
+fn locals(n: integer) -> integer {
+  ran = 0;
+  a: vector<i8> = [for i in 0..2 { n + i }] else { ran += 1; };
+  assert("{a} {ran}" == if n > 100 { "[0,0] 1" } else { "[5,6] 0" }, "declared: {a} {ran}");
+  a = [for i in 0..3 { n + i }] else { ran += 1; };
+  assert("{a} {ran}" == if n > 100 { "[0,0,0] 2" } else { "[5,6,7] 0" }, "set again: {a} {ran}");
+  a += [for i in 0..1 { n + i }] else { ran += 1; };
+  assert("{a} {ran}" == if n > 100 { "[0,0,0,0] 3" } else { "[5,6,7,5] 0" }, "grown: {a} {ran}");
+  ran
+}
+
+fn grown(v: &vector<i8>, n: integer) -> integer {
+  ran = 0;
+  v += [for i in 0..2 { n + i }] else { ran += 1; };
+  ran
+}
+
+fn fields(n: integer) -> integer {
+  ran = 0;
+  h = Held { m: [1] };
+  h.m += [for i in 0..2 { n + i }] else { ran += 1; };
+  assert("{h.m} {ran}" == if n > 100 { "[1,0,0] 1" } else { "[1,5,6] 0" }, "a field grown: {h.m} {ran}");
+  h.m = [for i in 0..2 { n + i }] else { ran += 1; };
+  assert("{h.m} {ran}" == if n > 100 { "[0,0] 2" } else { "[5,6] 0" }, "a field set: {h.m} {ran}");
+  h.m = [for e in h.m { e + n }] else { ran += 1; };
+  assert("{h.m} {ran}" == if n > 100 { "[0,0] 3" } else { "[10,11] 0" }, "made of itself: {h.m} {ran}");
+  h.m = [for i in 0..2 { (n + i) ?? 7 }] else { ran += 1; };
+  assert("{h.m} {ran}" == if n > 100 { "[7,7] 3" } else { "[5,6] 0" }, "a fallback answers: {h.m} {ran}");
+  ran
+}
+
+fn shapes(n: integer) -> integer {
+  ran = 0;
+  s = Wide { w: [], lists: [], pairs: [] };
+  s.lists = [for i in 0..2 { [for j in 0..2 { n + i + j }] }] else { ran += 1; };
+  assert("{s.lists} {ran}" == if n > 100 { "[[0,0],[0,0]] 1" } else { "[[5,6],[6,7]] 0" }, "a list in a list: {s.lists} {ran}");
+  s.pairs = [for i in 0..2 { (n * i, "p{i}") }] else { ran += 1; };
+  assert("{s.pairs[1].0}{s.pairs[1].1} {ran}" == if n > 100 { "0p1 2" } else { "5p1 0" }, "a member: {s.pairs[1].0}{s.pairs[1].1} {ran}");
+  s.w = [for i in 0..2 { n + i }] else { ran += 100; };
+  assert("{s.w}" == "[{n},{n + 1}]", "any number fits: {s.w}");
+  s.w = [for i in 0..2 { own: i8 = 120; own += 100; i + own }] else { ran += 100; };
+  assert("{s.w}" == "[0,1]", "a store of the body's own: {s.w}");
+  other = [1, 2];
+  s.w = other else { ran += 100; };
+  assert("{s.w}" == "[1,2]", "a list copied in: {s.w}");
+  ran
+}
+
+fn absent() -> integer {
+  ran = 0;
+  all = [Held { m: [1] }];
+  at = len(all);
+  all[at].m = [for i in 0..2 { i & 1 }] else { ran += 1; };
+  all[at].m += [for i in 0..2 { i & 1 }] else { ran += 1; };
+  assert("{all[0].m}" == "[1]", "the one that is there: {all[0].m}");
+  ran
+}
+
+fn main() {
+  assert(locals(300) == 3 and locals(5) == 0, "locals");
+  v: vector<i8> = [1];
+  assert(grown(v, 300) == 1 and grown(v, 5) == 0 and "{v}" == "[1,0,0,5,6]", "through a link: {v}");
+  assert(fields(300) == 3 and fields(5) == 0, "fields");
+  assert(shapes(300) == 2 and shapes(5) == 0, "shapes");
+  assert(absent() == 2, "no such place");
+}

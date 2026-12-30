@@ -1223,6 +1223,15 @@ records of the list belong to a hash or an index as well, and in a list of an en
 program tests, `x = v[9]; if x == null { … }`, was reported there too, and in a library function that answers a text
 (loft#3517, loft#3518, loft#3519).
 
+**A number that does not fit the list a `[for …]` fills takes the element's default.**  With `n = 300`,
+`m: vector<i8> = [for i in 0..2 { n + i }]` stored `[-128,-128]`, a `vector<u32>` took -5 as 4294967291, and an
+`i32` list lost the high part of each number.  They hold `[0,0]` now, and null in an `i32` list, as `x += n`
+does, in a local, a field, `+=`, an argument and an answer; the compiler says so with the advice
+`narrow-fallback`, and a log names each number.  A fallback in the body is used:
+`[for i in 0..2 { (n + i) ?? 7 }]` gave `[0,0]` and gives `[7,7]`.  `s.m = [for …] else { … }` and
+`s.m = other else { … }` were refused; the `else` runs when a number did not fit or when there is no such
+place (loft#3575).
+
 **An element outside a list of an enum with fields counts as absent.**  `if v[9] { … }`, `!v[9]` and a `match` with
 a `null` arm took it for a value that is there (loft#3519).
 

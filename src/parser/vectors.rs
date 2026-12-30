@@ -5502,6 +5502,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let body_resolved = !crate::data::Data::type_has_unresolved(&elem_type);
         let same_kind = body_resolved && elem_type.is_equal(in_t);
         let same = same_kind && elem_type.same_element_storage(in_t);
+        if declared && same_kind && !self.first_pass {
+            let want = value_tp.clone();
+            if let Some(spec) = self.fit_comprehension_item(&mut body, &elem_type, &want) {
+                self.range_advice.push((spec, body_pos));
+                if self.context == u32::MAX {
+                    self.tell_range_advice(0);
+                }
+            }
+        }
         if !nullable_hint
             && !boxed
             && (!declared || same || crate::data::Data::type_has_unresolved(in_t))
@@ -5832,6 +5841,62 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             block,
             tp,
         )
+    }
+
+    /// `@C127`, `@FR-E-Uncomp-NN` — a comprehension's number that does not fit the element takes the
+    /// element's default, or null where the element has one; it is never refused.  A `?? d` written
+    /// in the body answers for the misfit instead, as in a list written out (`@FR-I-Narrow`).
+    ///
+    /// Answers the range of a number that may take the default, for the one advice its caller gives.
+    fn fit_comprehension_item(
+        &mut self,
+        body: &mut Value,
+        have: &Type,
+        want: &Type,
+    ) -> Option<crate::narrow::IntegerSpec> {
+        if let (Type::Tuple(haves), Type::Tuple(wants)) = (have.base(), want.base()) {
+            let mut told = None;
+            for ((item, h), w) in Self::tuple_items(body)?.iter_mut().zip(haves).zip(wants) {
+                told = self.fit_comprehension_item(item, h, w).or(told);
+            }
+            return told;
+        }
+        let Type::Integer(spec) = *want else {
+            return None;
+        };
+        // `@FR-I-Narrow-U32`: a `u32` takes any number, and nothing is said about it.
+        if !Self::is_narrowing_int_store(have.base(), want)
+            || self.int_value_fits(body, want)
+            || self.range_guard_inside_discharge(body, want)
+        {
+            return None;
+        }
+        match body.unspan_mut() {
+            // The number is the last expression of the body's block, or of the arm taken.
+            Value::Block(bl) if bl.name != "ncc" => {
+                return self.fit_comprehension_item(bl.operators.last_mut()?, have, want);
+            }
+            Value::If(_, then, els) => {
+                let told = self.fit_comprehension_item(then, have, want);
+                return self.fit_comprehension_item(els, have, want).or(told);
+            }
+            Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => return None,
+            _ => {}
+        }
+        if self.narrow_into_u32_with_default(body, want) {
+            return None;
+        }
+        let (_, _, dflt) = self.guard_compound_range(body, want, false)?;
+        (dflt != i64::MIN).then_some(spec)
+    }
+
+    /// The items of a tuple written as the last expression of `v`.
+    fn tuple_items(v: &mut Value) -> Option<&mut Vec<Value>> {
+        match v.unspan_mut() {
+            Value::Tuple(items) => Some(items),
+            Value::Block(bl) => bl.operators.last_mut().and_then(Self::tuple_items),
+            _ => None,
+        }
     }
 
     /// The type of `_comp_N`, the slot a comprehension's body is evaluated into.

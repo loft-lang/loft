@@ -194,9 +194,10 @@ Holds at [NATIVE.md § Optimisation tiers](NATIVE.md#optimisation-tiers--semanti
 `u8`/`i8`/`u16`/`i16`/`u32`) has no null: an unfitting value takes the type's DEFAULT — zero where
 the range holds it, else the bound nearest zero — for a local, field, element, parameter and return
 alike.  Where the author can be made to choose, the narrowing is refused (`?`, `?? d` or `as T?`
-cures it) — a local, a parameter, a field, an element, a cast; the one shape it cannot ask about,
-a compound step (`x += 10`), carries the advice `narrow-fallback` — advice, because the default IS
-the promised answer (the two-tier rule).  Plain `integer` and `i32` keep @C85's sentinel — a
+cures it) — a local, a parameter, a field, an element, a cast; two shapes take the default and
+carry the advice `narrow-fallback`: a compound step (`x += 10`), and the number a comprehension
+gives to a list (`v: vector<u8> = [for i in 0..2 { n + i }]`, loft#3575) — advice, because the
+default IS the promised answer (the two-tier rule).  Plain `integer` and `i32` keep @C85's sentinel — a
 PRAGMATIC exemption, not a line to extend.  **Why.** Null-on-overflow depended on whether the range
 left a spare code, so two non-nullable declarations behaved oppositely.
 

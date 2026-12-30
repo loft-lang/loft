@@ -353,10 +353,193 @@ pub fn reserve_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
 }
 
 // One statement's expression, and its store `else` arm when it has one (`parse_store_else`).
-pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) -> Ex {
+pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?, tail: boolean = false) -> Ex {
+  told = len(vars.range_advice);
   x = el_ex_assign::expression(e, vars, se);
-  code = if orelse == null { x.code } else { store_else(e, vars, x.code, orelse!, se) };
+  code = if orelse == null { x.code } else { store_else(e, vars, x.code, orelse!, se, told) };
+  if !tail {
+    tell_range_advice(e, vars, told);
+  }
   ex(el_ex_report::report_reads_once(e, code), x.tp)
+}
+
+// `Parser::tell_range_advice` (`@C127`): the advice for each comprehension read since `from` whose
+// number may take the default.
+pub fn tell_range_advice(e: el::El, vars: el_vars::Vars, from: integer) {
+  if len(vars.range_advice) <= from {
+    return;
+  }
+  if env_variable("LOFT_NO_NARROW_FALLBACK") == null {
+    for r in vars.range_advice[from..] {
+      el::diag_advice(e, "narrow-fallback", r.at, "a number past `{r.lo}..{r.hi}` takes this type's default, `{r.dflt}` — nothing here says which values the number may have");
+    }
+  }
+  vars.range_advice = vars.range_advice[..from];
+}
+
+// What `store_else` knows of the comprehensions a statement gives to its place: whether a number
+// of theirs has a range check, and the flag that says one did not fit (-1 while it only looks).
+struct Misfits {
+  flag: integer,
+  found: boolean
+}
+
+// A temp for a value checked against a slot's bounds, and the test that it does not fit
+// (`Parser::misfit_test`).  The checked value is a full-width `integer?`, so the slot's own top
+// code (`@FR-N-Reserve`) is never mistaken for a misfit.
+struct MisfitTest {
+  fv: integer,
+  cond: ir::Node
+}
+
+fn misfit_test(e: el::El, vars: el_vars::Vars, lo: integer, hi: integer) -> MisfitTest {
+  fv = el_vars::create_unique(vars, "store_value", ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } });
+  el_vars::set_defined(vars, fv);
+  below = el::cl(e, "OpLtInt", [ir::NdVar { n: fv }, ir::NdLong { n: lo }]);
+  above = el::cl(e, "OpLtInt", [ir::NdLong { n: hi }, ir::NdVar { n: fv }]);
+  missing = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [ir::NdVar { n: fv }])]);
+  MisfitTest { fv: fv, cond: el_ir::v_if(missing, ir::NdBoolean { b: true }, el_ir::v_if(below, ir::NdBoolean { b: true }, above)) }
+}
+
+// `Parser::each_push`: the places the comprehension loops of a step push into directly.  A
+// comprehension that fills a list of its own first writes no place, and what a body does is no
+// write of the statement.  With `to` >= 0 each push into `target` goes through that variable.
+fn comprehension_pushes(e: el::El, step: ir::Node, places: vector<ir::Node>, target: ir::Node, to: integer) -> ir::Node {
+  match step {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: comprehension_pushes(e, inner, places, target, to) },
+    NdLoop { block } => {
+      lp = block[0]!;
+      if lp.name != "For comprehension" {
+        return step;
+      }
+      ops: vector<ir::Node> = [];
+      for s in lp.operators {
+        ops += [pushes_of(e, s, places, target, to)];
+      }
+      lp.operators = ops;
+      ir::NdLoop { block: [lp] }
+    },
+    _ => step
+  }
+}
+
+fn pushes_of(e: el::El, s: ir::Node, places: vector<ir::Node>, target: ir::Node, to: integer) -> ir::Node {
+  match s {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: pushes_of(e, inner, places, target, to) },
+    NdSet { var, inner } => if el_ir::unspan(inner) is NdCall { ir::NdSet { var: var, inner: pushes_of(e, inner, places, target, to) } } else { s },
+    NdCall { def_nr, args } => {
+      if !append_op(e, def_nr) || len(args) == 0 {
+        return s;
+      }
+      place = el_ir::unspan(args[0]!);
+      places += [place];
+      if to >= 0 && place == target { ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: to }] + args[1..] } } else { s }
+    },
+    _ => s
+  }
+}
+
+// `each_item_guard`: the range check of every number the comprehensions of a step give to their
+// list — the last expression of the body, in each arm it may take and each tuple member it has, and
+// the numbers of a comprehension that is itself the item.  A check anywhere else in a body belongs
+// to a store the body makes.
+fn step_misfits(e: el::El, vars: el_vars::Vars, n: ir::Node, m: Misfits) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: step_misfits(e, vars, inner, m) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: step_misfits(e, vars, inner, m) },
+    NdLoop { block } => {
+      lp = block[0]!;
+      if lp.name != "For comprehension" {
+        return n;
+      }
+      ops: vector<ir::Node> = [];
+      for s in lp.operators {
+        ops += [match s { NdSet { var, inner } => if starts_with(el_vars::name_of(vars, var), "_comp_") { ir::NdSet { var: var, inner: item_misfits(e, vars, inner, m) } } else { s }, _ => s }];
+      }
+      lp.operators = ops;
+      ir::NdLoop { block: [lp] }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name != "Vector comprehension" {
+        return n;
+      }
+      bl.operators = [for s in bl.operators { step_misfits(e, vars, s, m) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpAppendVector" { ir::NdCall { def_nr: def_nr, args: [for a in args { step_misfits(e, vars, a, m) }] } } else { n },
+    _ => n
+  }
+}
+
+// `item_guards`: the checks of one item's value.  Each found one hands its slot the null for a
+// number that does not fit, so the default is stored and nothing is logged (`@FR-E-Report`), and
+// the flag says so.
+fn item_misfits(e: el::El, vars: el_vars::Vars, n: ir::Node, m: Misfits) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: item_misfits(e, vars, inner, m) },
+    NdCall { def_nr, args } => {
+      if len(args) != 4 || !(args[1]! is NdLong) || !(args[2]! is NdLong) {
+        return n;
+      }
+      m.found = true;
+      if m.flag < 0 {
+        return n;
+      }
+      lo = match args[1]! { NdLong { n: l } => l ?? 0, _ => 0 };
+      hi = match args[2]! { NdLong { n: h } => h ?? 0, _ => 0 };
+      t = misfit_test(e, vars, lo, hi);
+      checked = el_ir::v_if(t.cond, el::cl(e, "OpConvIntFromNull", []), ir::NdVar { n: t.fv });
+      el_ir::v_block([
+        el_ir::v_set(t.fv, args[0]!),
+        el_ir::v_if(t.cond, el_ir::v_set(m.flag, ir::NdBoolean { b: true }), ir::NdNull),
+        ir::NdCall { def_nr: def_nr, args: [checked] + args[1..] }
+      ], ir::TyInteger { spec: wide_spec() }, "store fits")
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "Vector comprehension" {
+        return step_misfits(e, vars, n, m);
+      }
+      if len(bl.operators) == 0 {
+        return n;
+      }
+      bl.operators[len(bl.operators) - 1] = item_misfits(e, vars, bl.operators[-1]!, m);
+      ir::NdBlock { block: [bl] }
+    },
+    NdIf { cond, t, f } => {
+      yes = item_misfits(e, vars, t, m);
+      ir::NdIf { cond: cond, t: yes, f: item_misfits(e, vars, f, m) }
+    },
+    NdTuple { items } => ir::NdTuple { items: [for i in items { item_misfits(e, vars, i, m) }] },
+    _ => n
+  }
+}
+
+// `Parser::local_list_shape`: does the statement give a local a list it makes itself
+// (`OpDatabase`)?  Such a store always lands, so its arm runs only for a number the element cannot
+// hold.
+fn makes_local_list(e: el::El, steps: vector<ir::Node>, places: vector<ir::Node>) -> boolean {
+  made: vector<integer> = [];
+  for st in steps {
+    match el_ir::unspan(st) {
+      NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpDatabase" && len(args) > 0 { made += [borrow_source(args[0]!)]; },
+      NdSet { var, inner } => {
+        src = borrow_source(inner);
+        if src >= 0 && made.contains(src) {
+          made += [var];
+        }
+      },
+      _ => {}
+    }
+  }
+  for p in places {
+    match p {
+      NdVar { n } => if made.contains(n) { return true; },
+      _ => {}
+    }
+  }
+  false
 }
 
 // `Parser::parse_store_else`, `place = value else { B }` (@C130, `@FR-H-Write-Else`): B runs
@@ -369,7 +552,7 @@ pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) 
 // `_store_value_N`, its range guard reading that.  A statement that writes no place is refused
 // by name (Rust reports it).
 #long "inherited"
-pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer, se: integer = -1) -> ir::Node {
+pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer, se: integer = -1, advice_from: integer = 0) -> ir::Node {
   // The arm may not run: a write in it cannot make a write before the store dead.
   writes = el_vars::set_writes_aside(vars);
   arm = el_ex_assign::parse_block(e, vars, orelse, "else", ir::TyVoid).code;
@@ -389,7 +572,33 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
   // null collection it answers a null element, whose writes skip (`@FR-H-WriteNull`) — so they
   // are not a second target.
   elements: vector<integer> = [];
+  // A comprehension given to the place itself pushes each item into it, and its numbers may not
+  // fit the element (`comprehension_misfits`).
+  places: vector<ir::Node> = [];
+  loop_at = -1;
+  look = Misfits { flag: -1, found: false };
   for st in steps {
+    _ = comprehension_pushes(e, st, places, ir::NdNull, -1);
+    if loop_at < 0 && len(places) > 0 {
+      loop_at = st#index;
+    }
+    _ = step_misfits(e, vars, st, look);
+  }
+  makes_list = look.found && makes_local_list(e, steps, places);
+  if len(places) > 0 && !makes_list {
+    target = places[0]!;
+    has_target = true;
+  }
+  for p in places {
+    if !makes_list && p != target {
+      el::refuse(e, "a store `else` over writes to two places");
+      return code;
+    }
+  }
+  for st in steps {
+    if makes_list {
+      break;
+    }
     op = -1;
     args: vector<ir::Node> = [];
     match el_ir::unspan(st) {
@@ -426,6 +635,11 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
     }
     if arg >= 0 && arg < len(args) {
       t = el_ir::unspan(args[arg]!);
+      // (The value of a store that reads its own place is staged in a temp of its own,
+      // `@FR-H-CopySelf`: no second place.)
+      if match t { NdVar { n: stg } => starts_with(el_vars::name_of(vars, stg), "__p154_rhs"), _ => false } {
+        continue;
+      }
       if has_target && t != target {
         el::refuse(e, "a store `else` over writes to two places");
         return code;
@@ -447,7 +661,7 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
       hi = r!.hi;
     }
   }
-  if !has_target {
+  if !has_target && !makes_list {
     last = ir::NdNull;
     for st in steps {
       if !el_ir::is_line(st) {
@@ -475,6 +689,9 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
     wt = store_target(e, vars, target);
     for w in write_steps {
       steps[w] = with_arg(steps[w]!, write_args[w#index]!, ir::NdVar { n: wt });
+    }
+    if loop_at >= 0 {
+      steps = [for st in steps { comprehension_pushes(e, st, [], target, wt) }];
     }
   }
   if e.first_pass {
@@ -513,20 +730,15 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
     rd = match el_types::base(tp) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
     bound = if target is NdVar && rd >= 0 { el::cl(e, "OpGetField", [target, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, rd).known_type }]) } else { target };
     head_ops: vector<ir::Node> = [el_ir::v_set(wt, bound), el_ir::v_if(take_over, el_ir::v_set(wt, el::cl(e, "OpNullReported", [])), ir::NdNull)];
-    pre_at += [write_steps[0]!];
+    pre_at += [if loop_at >= 0 && (len(write_steps) == 0 || loop_at < write_steps[0]!) { loop_at } else { write_steps[0]! }];
     pre_ops += [head_ops];
     absent = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }])]);
   }
   misfit = ir::NdNull;
-  // The checked value is a full-width `integer?`, so the slot's own top code (`@FR-N-Reserve`)
-  // is never mistaken for a misfit.
   if narrow_at >= 0 {
-    fv = el_vars::create_unique(vars, "store_value", ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } });
-    el_vars::set_defined(vars, fv);
-    below = el::cl(e, "OpLtInt", [ir::NdVar { n: fv }, ir::NdLong { n: lo }]);
-    above = el::cl(e, "OpLtInt", [ir::NdLong { n: hi }, ir::NdVar { n: fv }]);
-    missing = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [ir::NdVar { n: fv }])]);
-    cond = el_ir::v_if(missing, ir::NdBoolean { b: true }, el_ir::v_if(below, ir::NdBoolean { b: true }, above));
+    mt = misfit_test(e, vars, lo, hi);
+    fv = mt.fv;
+    cond = mt.cond;
     checked = el_ir::v_if(cond, el::cl(e, "OpConvIntFromNull", []), ir::NdVar { n: fv });
     tk = take_range_operand(steps[narrow_at]!, checked);
     if tk.taken != null {
@@ -538,6 +750,15 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
   }
   // Each group goes in front of its step, the target's before the value's at one step.
   out: vector<ir::Node> = [];
+  if look.found {
+    // The arm answers for the misfits: the advice of this statement's comprehensions goes.
+    vars.range_advice = vars.range_advice[..advice_from];
+    mark = Misfits { flag: el_vars::create_unique(vars, "misfit", ir::TyBoolean), found: false };
+    el_vars::set_defined(vars, mark.flag);
+    steps = [for st in steps { step_misfits(e, vars, st, mark) }];
+    out += [el_ir::v_set(mark.flag, ir::NdBoolean { b: false })];
+    misfit = if misfit is NdNull { ir::NdVar { n: mark.flag } } else { el_ir::v_if(misfit, ir::NdBoolean { b: true }, ir::NdVar { n: mark.flag }) };
+  }
   for st in steps {
     for g in pre_at {
       if g == st#index {
@@ -604,7 +825,11 @@ fn store_temp_type(e: el::El, vars: el_vars::Vars, target: ir::Node) -> ir::Type
 // (`k[5]?.f`) is the block answering the element or the fallback (loft#2570).
 fn store_target_type(e: el::El, vars: el_vars::Vars, target: ir::Node) -> ir::TypeT {
   match target {
-    NdVar { n } => el_vars::tp(vars, n),
+    // (A `&` parameter's place is the list it is linked to.)
+    NdVar { n } => {
+      own = el_vars::tp(vars, n);
+      if own is TyRefVar && el_types::is_collection(el_types::peel_link(own)) { el_types::peel_link(own) } else { own }
+    },
     NdCall { def_nr } => el::def(e, def_nr).returned[0] ?? ir::TyVoid,
     NdBlock { block } => if len(block) > 0 { block[0].result[0] ?? ir::TyVoid } else { ir::TyVoid },
     _ => ir::TyVoid
