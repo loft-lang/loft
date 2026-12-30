@@ -894,8 +894,8 @@ exit_codes.rs	parse_error_exits_nonzero	language	—	—	0	—	closed: selfhost/
 exit_codes.rs	loft_test_reports_a_compile_error_instead_of_a_scope_panic	wrapper	@FR-F-Exit	—	2	loft-suite/rules/calls/F-Exit/an-exit-ends-the-test-where-it-is-called.loft	closed: selfhost/tests/called_test.loft::test_what_stops_a_run (the case of that name in calls_phases.txt)
 exit_codes.rs	an_exit_in_a_test_names_its_code_on_both_backends	language	@FR-F-Exit	—	2	loft-suite/rules/calls/F-Exit/an-exit-ends-the-test-where-it-is-called.loft	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
 exit_codes.rs	an_exit_ends_the_program_where_it_is_called_on_both_backends	language	@FR-F-Exit	—	2	loft-suite/rules/calls/F-Exit/an-exit-ends-the-test-where-it-is-called.loft	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
-exit_codes.rs	a_match_over_an_iterator_stops_at_max_lookahead	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_exit_codes (said/exit_codes.txt)
-exit_codes.rs	unresolved_native_warns_at_load_not_at_call	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_exit_codes (said/exit_codes.txt)
+exit_codes.rs	a_match_over_an_iterator_stops_at_max_lookahead	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_exit_codes (said/exit_codes.txt)
+exit_codes.rs	unresolved_native_warns_at_load_not_at_call	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_exit_codes (said/exit_codes.txt)
 exit_codes.rs	p131_cli_forwards_script_dashdash_arg	host	—	—	0	—	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
 exit_codes.rs	p131_cli_explicit_dashdash_separator	host	—	—	0	—	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
 exit_codes.rs	p131_arguments_returns_only_script_args	language	—	—	0	—	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
@@ -906,8 +906,8 @@ exit_codes.rs	p171_native_copy_record_high_bit_does_not_panic	wrapper	—	#229	0
 exit_codes.rs	tail_capture_lifted_arg_compiles_native	wrapper	—	#433	3	tests/oracle/19-reject-type-mismatch.loft	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
 exit_codes.rs	ijoin_multiply_assigned_widens_native	wrapper	—	—	0	—	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
 exit_codes.rs	p166_content_on_binary_file_warns	language	—	—	0	—	closed: selfhost/tests/called_test.loft::test_what_stops_a_run (the case of that name in calls_phases.txt)
-exit_codes.rs	p168_arguments_empty_when_no_script_args	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_exit_codes (said/exit_codes.txt)
-exit_codes.rs	p169_lambda_suggestion_mentions_omitting_return_type	language	—	#282 #460 #461	1	loft-suite/attic/scripts/22e-par-many-materialise.loft	closed: selfhost/tests/said_nulls_test.loft::test_exit_codes (said/exit_codes.txt)
+exit_codes.rs	p168_arguments_empty_when_no_script_args	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_exit_codes (said/exit_codes.txt)
+exit_codes.rs	p169_lambda_suggestion_mentions_omitting_return_type	language	—	#282 #460 #461	1	loft-suite/attic/scripts/22e-par-many-materialise.loft	closed: selfhost/tests/said_halts_test.loft::test_exit_codes (said/exit_codes.txt)
 exit_codes.rs	moros_glb_cli_end_to_end	host	—	#460 #461	0	—	open
 exit_codes.rs	p166_content_on_text_file_no_warning	language	—	—	0	—	closed: selfhost/tests/called_test.loft::test_what_stops_a_run (the case p166_content_on_binary_file_warns)
 exit_codes.rs	introspect_diff_against_baseline	output	—	—	0	—	closed: selfhost/tests/introspect_test.loft::test_a_kept_text_is_compared_with
@@ -915,16 +915,16 @@ exit_codes.rs	introspect_show_types_trace_renders_per_expression	output	—	—	
 exit_codes.rs	introspect_show_types_renders_deps	output	—	#367	0	—	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
 exit_codes.rs	tests_runner_fails_on_assert_and_fault	host	—	#367	0	—	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
 exit_codes.rs	tests_runner_expect_fail_still_passes	host	—	#367 #368	1	loft-suite/attic/scripts/368-nullable-struct-return-heap-param.loft	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
-exit_codes.rs	div_by_literal_constant_no_warning	language	—	#333 #368	5	loft-suite/attic/scripts/368-nullable-struct-return-heap-param.loft	closed: selfhost/tests/said_nulls_test.loft::test_exit_codes (said/exit_codes.txt)
-exit_codes.rs	issue_333_div_zero_null_continues	language	—	#333	4	tests/fixtures/libs/moros_render/tests/geometry.loft	closed: selfhost/tests/said_nulls_test.loft::test_exit_codes (said/exit_codes.txt)
+exit_codes.rs	div_by_literal_constant_no_warning	language	—	#333 #368	5	loft-suite/attic/scripts/368-nullable-struct-return-heap-param.loft	closed: selfhost/tests/said_halts_test.loft::test_exit_codes (said/exit_codes.txt)
+exit_codes.rs	issue_333_div_zero_null_continues	language	—	#333	4	tests/fixtures/libs/moros_render/tests/geometry.loft	closed: selfhost/tests/said_halts_test.loft::test_exit_codes (said/exit_codes.txt)
 exit_codes.rs	verify_self_exits_two_when_it_verified_nothing	language	—	—	0	—	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
 exit_codes.rs	a_reader_that_stops_reading_does_not_fault_the_interpreter	wrapper	—	—	0	—	closed: selfhost/tests/pipes_test.loft::test_a_reader_that_leaves_ends_a_program_quietly
 exit_codes.rs	a_reader_that_stops_reading_does_not_fault_the_native_backend	wrapper	—	—	0	—	closed: selfhost/tests/pipes_test.loft::test_a_reader_that_leaves_ends_a_program_quietly
 exit_codes.rs	stderr_sharing_a_closed_pipe_does_not_abort_or_write_a_crash_report	language	—	—	0	—	closed: selfhost/tests/pipes_test.loft::test_a_warning_goes_down_the_same_pipe
 exit_codes.rs	a_full_disk_is_still_a_failure	host	—	—	0	—	closed: selfhost/tests/pipes_test.loft::test_a_full_disk_is_a_failure
-exit_codes.rs	a_compile_error_still_exits_nonzero_through_a_closed_pipe	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_exit_codes (said/exit_codes.txt)
+exit_codes.rs	a_compile_error_still_exits_nonzero_through_a_closed_pipe	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_exit_codes (said/exit_codes.txt)
 exit_codes.rs	the_cli_own_output_ends_quietly_when_its_reader_has_left	output	—	—	0	—	closed: selfhost/tests/pipes_test.loft::test_the_output_of_the_tool_itself_ends_quietly
-exit_codes.rs	a_constant_handed_to_a_writing_parameter_is_copied_for_the_call	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_exit_codes (said/exit_codes.txt)
+exit_codes.rs	a_constant_handed_to_a_writing_parameter_is_copied_for_the_call	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_exit_codes (said/exit_codes.txt)
 exit_codes.rs	a_missing_c_compiler_falls_back_to_the_interpreter_unless_native_is_required	language	—	—	0	—	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
 exit_codes.rs	a_refused_program_stops_where_native_was_asked_for	language	—	—	0	—	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
 exit_codes.rs	a_refused_program_run_in_a_checkout_says_why_it_interprets	language	—	—	0	—	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
@@ -1215,18 +1215,18 @@ heap_nstore.rs	a_collection_field_clear_is_not_a_store	language	—	#328	5	tests
 heap_nstore.rs	a_pointer_field_store_lands_and_is_silent	language	—	#328	5	tests/scripts/89-sizeof.loft	closed: selfhost/tests/said_nulls_test.loft::test_heap_nstore (said/heap_nstore.txt)
 heap_nstore.rs	a_present_record_assignment_is_silent	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_heap_nstore (said/heap_nstore.txt)
 heap_nstore.rs	the_four_shipped_positions_keep_their_wording	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_heap_nstore (said/heap_nstore.txt)
-heap_sound.rs	a_rebind_never_frees_the_pooled_buffer_its_call_was_handed	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
-heap_sound.rs	a_loop_buffer_is_not_kept_when_a_local_frees_its_store	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
-heap_sound.rs	a_displaced_free_never_releases_the_callers_buffer	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
-heap_sound.rs	a_store_handed_up_through_a_generic_instance_is_released	language	@FR-O-Buffer	—	79	tests/scripts/a-nullable-call-temp-keeps-the-pooled-buffer-it-displaces.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
-heap_sound.rs	a_vector_buffer_bound_to_a_forwarding_call_is_filled	language	@FR-O-Buffer	—	79	tests/scripts/a-nullable-call-temp-keeps-the-pooled-buffer-it-displaces.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
-heap_sound.rs	a_discarded_record_result_is_released_beside_a_value_record	language	@FR-R-ValueRecord	—	39	tests/scripts/a-tail-recursive-small-record-function-is-a-loop.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
-heap_sound.rs	a_dead_work_buffer_is_not_minted_at_its_declaration	language	@FR-O-Witness @FR-R-ValueRecord	—	88	tests/scripts/a-tail-recursive-small-record-function-is-a-loop.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
-heap_sound.rs	a_copied_call_result_is_released_when_rebound	language	@FR-O-Witness	—	49	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
-heap_sound.rs	a_minted_store_in_a_reused_slot_is_still_released	language	@FR-O-Owner	—	40	tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_rebind_never_frees_the_pooled_buffer_its_call_was_handed	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_loop_buffer_is_not_kept_when_a_local_frees_its_store	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_displaced_free_never_releases_the_callers_buffer	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_store_handed_up_through_a_generic_instance_is_released	language	@FR-O-Buffer	—	79	tests/scripts/a-nullable-call-temp-keeps-the-pooled-buffer-it-displaces.loft	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_vector_buffer_bound_to_a_forwarding_call_is_filled	language	@FR-O-Buffer	—	79	tests/scripts/a-nullable-call-temp-keeps-the-pooled-buffer-it-displaces.loft	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_discarded_record_result_is_released_beside_a_value_record	language	@FR-R-ValueRecord	—	39	tests/scripts/a-tail-recursive-small-record-function-is-a-loop.loft	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_dead_work_buffer_is_not_minted_at_its_declaration	language	@FR-O-Witness @FR-R-ValueRecord	—	88	tests/scripts/a-tail-recursive-small-record-function-is-a-loop.loft	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_copied_call_result_is_released_when_rebound	language	@FR-O-Witness	—	49	tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_minted_store_in_a_reused_slot_is_still_released	language	@FR-O-Owner	—	40	tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
 heap_sound.rs	a_buffer_whose_store_an_owner_took_is_never_released_twice	language	@FR-O-Owner	—	40	tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft	open
-heap_sound.rs	a_coalesced_closure_result_is_released_every_pass	language	@FR-H-Read @FR-I-Snapshot	—	11	loft-suite/rules/heap/H-RefVal/a-heap-read-and-write-follow-the-null-and-index-rules.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
-heap_sound.rs	a_walks_snapshot_is_released_before_the_collection_it_walks	language	@FR-H-Read @FR-I-Snapshot	—	11	loft-suite/rules/heap/H-RefVal/a-heap-read-and-write-follow-the-null-and-index-rules.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_coalesced_closure_result_is_released_every_pass	language	@FR-H-Read @FR-I-Snapshot	—	11	loft-suite/rules/heap/H-RefVal/a-heap-read-and-write-follow-the-null-and-index-rules.loft	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
+heap_sound.rs	a_walks_snapshot_is_released_before_the_collection_it_walks	language	@FR-H-Read @FR-I-Snapshot	—	11	loft-suite/rules/heap/H-RefVal/a-heap-read-and-write-follow-the-null-and-index-rules.loft	closed: selfhost/tests/said_leaks_test.loft::test_heap_sound (said/heap_sound.txt)
 hoist_gate.rs	native_op_parameters_are_visible	language	—	—	0	—	open
 hoist_gate.rs	mutators_write_a_store	language	—	—	0	—	open
 hoist_gate.rs	readers_and_arithmetic_are_store_free	language	—	—	0	—	open
@@ -1545,56 +1545,56 @@ leaf_inline.rs	the_reader_clause_fires_where_its_cells_say	output	@FR-R-InlineLe
 leaf_inline.rs	the_cells_hold_under_every_switch	output	—	—	0	—	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case of that name)
 leaf_inline.rs	the_hash_loop_no_longer_calls_its_leaf	output	—	—	0	—	open
 leaf_inline.rs	a_programs_non_null_facts_do_not_reach_the_next_program	language	—	—	0	—	open
-leak.rs	local_var_return_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	direct_return_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	local_var_return_repeated	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	local_var_return_shifted_var_nr	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	local_var_return_deep_chain	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	reassign_ref_call_in_loop	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	local_var_return_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	direct_return_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	local_var_return_repeated	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	local_var_return_shifted_var_nr	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	local_var_return_deep_chain	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	reassign_ref_call_in_loop	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
 leak.rs	p146_script_95_alias_copy_leak	leaves	—	—	0	—	closed: tests/scripts/95-alias-copy.loft (the runner reports a store that is left)
 leak.rs	p147_script_81_iterator_protocol_leak	leaves	—	—	0	—	closed: tests/scripts/81-iterator-protocol.loft (the runner reports a store that is left)
 leak.rs	p148_script_45_field_iteration_leak	leaves	—	—	0	—	closed: tests/scripts/45-field-iter.loft (the runner reports a store that is left)
 leak.rs	p149_script_76_nested_struct_segv	leaves	—	—	0	—	closed: tests/scripts/76-struct-vector-return.loft (the runner reports a store that is left)
-leak.rs	p150_early_return_struct_orphans_caller_pre_alloc	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p291_vector_append_fn_call_result_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p291_vector_append_with_inner_vector_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p290_iter_struct_hash_field_no_panic	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p150_early_return_struct_orphans_caller_pre_alloc	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p291_vector_append_fn_call_result_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p291_vector_append_with_inner_vector_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p290_iter_struct_hash_field_no_panic	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
 leak.rs	dclo2_stored_short_lambda_map_no_crash	leaves	—	—	0	—	closed: loft-suite rules/closures/L-Fn/a-short-lambda-stored-first-is-refused-where-its-type-is-asked.loft
-leak.rs	p290_sret_struct_with_hash_field_deep_copy_no_crash	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p150_moros_map_serial_leak	leaves	—	—	0	—	closed: selfhost/tests/library_programs_test.loft::test_a_library_runs_its_own_tests (moros_map)
+leak.rs	p290_sret_struct_with_hash_field_deep_copy_no_crash	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p150_moros_map_serial_leak	leaves	—	—	0	—	closed: selfhost/tests/library_runs_test.loft::test_a_library_runs_its_own_tests (moros_map)
 leak.rs	brick_buster_yield_resume	leaves	—	—	0	—	closed: tests/scripts/85-yield-resume.loft (the runner reports a store that is left)
-leak.rs	p15_phase03_closure_text_capture_field_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p15_phase03_closure_text_capture_local_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p15_phase04_closure_ref_capture_field_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p15_phase04_closure_ref_capture_local_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p22_phase02c_auto_reference_capture_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p22_phase02d_iii_e_scalar_capture_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p22_phase02d_vi_text_capture_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p22_phase03_factory_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p22_phase03_multi_factory_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p22_phase02d_vii_text_return_with_closure_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p22_phase02d_v_boolean_capture_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p22_phase02d_iv_multi_type_capture_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p15_phase05_nested_closure_no_leak	language	—	#295	3	tests/scripts/119-keyed-local-reassign.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p295_keyed_reassign_no_leak	language	—	#295	3	tests/scripts/119-keyed-local-reassign.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p295_keyed_reassign_call_rhs_no_leak	language	—	#291 #295 #297	7	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p297_nested_call_arg_temp_no_leak	language	—	#291 #297	4	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p297_arg_temp_bound_local_control_no_leak	language	—	#297 #394	6	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	p394_bare_unit_variant_no_leak_across_consumers	language	—	#394	3	loft-suite/attic/scripts/167-p394-vector-var-copy.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln25_inline_struct_enum_payload_free	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln85_nullable_return_caller_binding_freed	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln87_struct_amp_writeback_is_leak_free	language	@FR-F-ParamNoAssign	—	34	tests/docs/31-ref-forward.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln87_vector_rebind_no_leak	language	@FR-F-ParamNoAssign	—	34	tests/docs/31-ref-forward.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln87_vector_repeated_rebind_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln87_vector_conditional_rebind_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln87_vector_amp_writeback_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln87_element_reference_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln87_field_reference_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln87_heap_reference_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln87_struct_amp_literal_writeback_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln25_text_opt_reassign_no_leak	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	pln25_text_opt_field_churn_no_leak	language	@FR-H-DropOnce @FR-H-FreeTwice @FR-O-Complete	—	195	tests/fixtures/3177_default_over_a_branch.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
-leak.rs	n3177_default_over_a_branch_of_fresh_records	wrapper	@FR-H-DropOnce @FR-H-FreeTwice @FR-O-Complete	—	195	tests/fixtures/3177_default_over_a_branch.loft	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p15_phase03_closure_text_capture_field_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p15_phase03_closure_text_capture_local_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p15_phase04_closure_ref_capture_field_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p15_phase04_closure_ref_capture_local_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02c_auto_reference_capture_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02d_iii_e_scalar_capture_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02d_vi_text_capture_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase03_factory_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase03_multi_factory_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02d_vii_text_return_with_closure_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02d_v_boolean_capture_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02d_iv_multi_type_capture_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p15_phase05_nested_closure_no_leak	language	—	#295	3	tests/scripts/119-keyed-local-reassign.loft	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p295_keyed_reassign_no_leak	language	—	#295	3	tests/scripts/119-keyed-local-reassign.loft	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p295_keyed_reassign_call_rhs_no_leak	language	—	#291 #295 #297	7	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p297_nested_call_arg_temp_no_leak	language	—	#291 #297	4	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p297_arg_temp_bound_local_control_no_leak	language	—	#297 #394	6	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p394_bare_unit_variant_no_leak_across_consumers	language	—	#394	3	loft-suite/attic/scripts/167-p394-vector-var-copy.loft	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln25_inline_struct_enum_payload_free	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln85_nullable_return_caller_binding_freed	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_struct_amp_writeback_is_leak_free	language	@FR-F-ParamNoAssign	—	34	tests/docs/31-ref-forward.loft	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_vector_rebind_no_leak	language	@FR-F-ParamNoAssign	—	34	tests/docs/31-ref-forward.loft	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_vector_repeated_rebind_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_vector_conditional_rebind_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_vector_amp_writeback_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_element_reference_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_field_reference_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_heap_reference_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_struct_amp_literal_writeback_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln25_text_opt_reassign_no_leak	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln25_text_opt_field_churn_no_leak	language	@FR-H-DropOnce @FR-H-FreeTwice @FR-O-Complete	—	195	tests/fixtures/3177_default_over_a_branch.loft	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	n3177_default_over_a_branch_of_fresh_records	wrapper	@FR-H-DropOnce @FR-H-FreeTwice @FR-O-Complete	—	195	tests/fixtures/3177_default_over_a_branch.loft	closed: selfhost/tests/said_leaks_test.loft::test_leaks_1 (said/leaks.txt)
 leak_cases.rs	leak_cases_interp	wrapper	—	—	0	—	open
 leak_cases.rs	leak_cases_native	wrapper	—	—	0	—	open
 leak_cross_mode.rs	p297_nested_call_arg_temp_leak_free_both_backends	language	—	#297 #298	4	tests/leak_cases/clean/p297_nested_call_arg_temp.loft	open
@@ -1888,13 +1888,13 @@ match_tail_return.rs	a_view_bound_twice_under_one_name_keeps_its_base_native_c	l
 match_tail_return.rs	a_self_tail_return_in_an_arm_releases_the_frame_once_interpret	wrapper	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_match_tail_return (said/match_tail_return.txt)
 match_tail_return.rs	a_self_tail_return_in_an_arm_releases_the_frame_once_native_c	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_match_tail_return (said/match_tail_return.txt)
 match_tail_return.rs	a_loop_over_a_returned_locals_name_parses_alike_on_both_passes	wrapper	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_match_tail_return (said/match_tail_return.txt)
-math_domain.rs	math_domain_takes_the_guard_licence	wrapper	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_math_domain (said/math_domain.txt)
-math_domain.rs	math_domain_guard_proves_only_what_it_proves	wrapper	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_math_domain (said/math_domain.txt)
+math_domain.rs	math_domain_takes_the_guard_licence	wrapper	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_math_domain (said/math_domain.txt)
+math_domain.rs	math_domain_guard_proves_only_what_it_proves	wrapper	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_math_domain (said/math_domain.txt)
 math_domain.rs	math_domain_opt_out_keeps_expression_args_forced	wrapper	—	—	0	—	open
-math_domain.rs	math_domain_softens_provable_args_by_default	wrapper	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_math_domain (said/math_domain.txt)
-math_domain.rs	math_domain_keeps_unprovable_args_nullable	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_math_domain (said/math_domain.txt)
-math_domain.rs	math_domain_two_sided_asin_acos	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_math_domain (said/math_domain.txt)
-math_domain.rs	math_domain_folds_call_valued_pi_e_consts	wrapper	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_math_domain (said/math_domain.txt)
+math_domain.rs	math_domain_softens_provable_args_by_default	wrapper	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_math_domain (said/math_domain.txt)
+math_domain.rs	math_domain_keeps_unprovable_args_nullable	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_math_domain (said/math_domain.txt)
+math_domain.rs	math_domain_two_sided_asin_acos	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_math_domain (said/math_domain.txt)
+math_domain.rs	math_domain_folds_call_valued_pi_e_consts	wrapper	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_math_domain (said/math_domain.txt)
 mint_hoist.rs	the_switch_restores_the_per_iteration_reads	output	—	—	0	—	open
 mint_window.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output	—	—	0	—	open
 mock_registry.rs	mock_index_parses	host	—	—	0	—	open
@@ -2232,21 +2232,21 @@ paged_read_alloc.rs	the_allocation_count_does_not_grow_with_the_number_of_reads	
 paged_read_alloc.rs	a_seam_crossing_small_read_does_not_allocate	output	—	—	0	—	open
 paged_read_alloc.rs	a_span_read_may_still_allocate_once	output	—	—	0	—	open
 paged_read_alloc.rs	a_resident_read_hashes_the_page_key_once	output	—	—	0	—	open
-panic_halts_both_backends.rs	panic_halts_reports_and_exits_nonzero_on_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_panic_halts_both_backends (said/panic_halts_both_backends.txt)
+panic_halts_both_backends.rs	panic_halts_reports_and_exits_nonzero_on_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_panic_halts_both_backends (said/panic_halts_both_backends.txt)
 panic_halts_both_backends.rs	a_write_to_a_user_locked_store_is_a_loft_fault_on_both_backends	output	@FR-F-Bound	—	3	loft-suite/rules/calls/F-Bound/a-bound-that-is-not-an-integer-is-refused.loft	open
-panic_halts_both_backends.rs	assert_still_halts_on_both_backends	language	@FR-F-Bound	—	3	loft-suite/rules/calls/F-Bound/a-bound-that-is-not-an-integer-is-refused.loft	closed: selfhost/tests/said_nulls_test.loft::test_panic_halts_both_backends (said/panic_halts_both_backends.txt)
+panic_halts_both_backends.rs	assert_still_halts_on_both_backends	language	@FR-F-Bound	—	3	loft-suite/rules/calls/F-Bound/a-bound-that-is-not-an-integer-is-refused.loft	closed: selfhost/tests/said_halts_test.loft::test_panic_halts_both_backends (said/panic_halts_both_backends.txt)
 panic_halts_both_backends.rs	a_bound_leaves_a_shipped_build_as_the_unmarked_loop	output	@FR-E-Assert @FR-F-Bound	—	8	loft-suite/rules/calls/F-Bound/a-bound-that-is-not-an-integer-is-refused.loft	open
 panic_halts_both_backends.rs	a_shipped_build_carries_no_assertion	output	@FR-E-Assert	—	5	tests/scripts/a-decoded-text-is-read-where-it-lies.loft	open
 panic_halts_both_backends.rs	a_shipped_build_keeps_the_effect_of_an_assertion	output	@FR-E-Assert @FR-F-Mark	—	9	tests/reference/deviation-markers.loft	open
 panic_halts_both_backends.rs	a_shipped_build_pays_nothing_for_a_loop_marker	output	@FR-F-Mark	—	4	tests/reference/deviation-markers.loft	open
-panic_halts_both_backends.rs	log_family_writes_on_both_backends	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_panic_halts_both_backends (said/panic_halts_both_backends.txt)
+panic_halts_both_backends.rs	log_family_writes_on_both_backends	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_panic_halts_both_backends (said/panic_halts_both_backends.txt)
 panic_halts_both_backends.rs	production_mode_logs_and_continues_on_both_backends	language	@FR-F-Decreases @FR-H-FreeTwice @FR-N-Guard @FR-N-Present	—	163	tests/scripts/25-nullable-read-consumption.loft	open
 panic_halts_both_backends.rs	a_store_freed_twice_stops_development_and_is_logged_in_production_on_both_backends	language	@FR-H-FreeTwice	—	118	tests/fixtures/3177_default_over_a_branch.loft	open
-panic_halts_both_backends.rs	a_check_that_fails_in_a_worker_makes_a_production_run_exit_1_on_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_panic_halts_both_backends (said/panic_halts_both_backends.txt)
+panic_halts_both_backends.rs	a_check_that_fails_in_a_worker_makes_a_production_run_exit_1_on_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_panic_halts_both_backends (said/panic_halts_both_backends.txt)
 panic_halts_both_backends.rs	a_check_that_fails_in_a_worker_stops_the_program_on_both_backends	wrapper	—	—	0	—	open
 panic_halts_both_backends.rs	exit_ends_the_program_with_its_code_silently_on_both_backends	language	—	—	0	—	open
 panic_halts_both_backends.rs	a_halting_call_is_a_coalesce_default	language	—	—	0	—	open
-panic_halts_both_backends.rs	a_fault_releases_what_the_abandoned_call_made_on_both_backends	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_panic_halts_both_backends (said/panic_halts_both_backends.txt)
+panic_halts_both_backends.rs	a_fault_releases_what_the_abandoned_call_made_on_both_backends	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_panic_halts_both_backends (said/panic_halts_both_backends.txt)
 par_contexts.rs	loops_at_once_answer_the_sequential_values_on_the_interpreter	wrapper	—	—	0	—	open
 par_contexts.rs	loops_at_once_answer_the_sequential_values_on_the_c	output	—	—	0	—	open
 par_contexts.rs	loops_at_once_race_on_nothing_under_thread_sanitizer	output	@FR-C-Own @FR-C-Publish	—	1	loft-suite/rules/concurrency/C-Own/a-walk-inside-a-par-worker-follows-its-elements-in-the-workers-own-table.loft	open
@@ -3357,38 +3357,38 @@ rpc.rs	rpc_debugs_a_program_using_a_library_with_a_tuple_parameter	leaves	—	�
 rpc.rs	rpc_stops_in_a_compiled_library_and_its_callees_stay_compiled	host	—	—	0	—	closed: selfhost/tests/debug_wire_test.loft (falsification owed)
 rpc.rs	rpc_steps_into_compiled_routines_as_into_interpreted_ones	host	—	—	0	—	closed: selfhost/tests/debug_wire_test.loft (falsification owed)
 rpc.rs	rpc_a_failed_run_says_what_ended_it	language	—	—	0	—	open
-runtime_errors.rs	kind_user_panic_prints_pretty_error	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	assert_eq_reports_both_sides_and_halts_at_the_call_site	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	assert_eq_without_a_label_reports_the_two_values_alone	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	assert_ne_names_the_shared_value	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	kind_assertion_failed_prints_pretty_error_after_partial_stdout	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	kind_divide_by_zero_int_returns_null_and_continues	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	kind_mod_by_zero_int_returns_null_and_continues	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	divide_by_zero_with_nullable_rescue_does_not_raise	language	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	kind_index_out_of_bounds_vector_returns_null_and_continues	language	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	kind_user_panic_prints_pretty_error	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	assert_eq_reports_both_sides_and_halts_at_the_call_site	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	assert_eq_without_a_label_reports_the_two_values_alone	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	assert_ne_names_the_shared_value	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	kind_assertion_failed_prints_pretty_error_after_partial_stdout	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	kind_divide_by_zero_int_returns_null_and_continues	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	kind_mod_by_zero_int_returns_null_and_continues	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	divide_by_zero_with_nullable_rescue_does_not_raise	language	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	kind_index_out_of_bounds_vector_returns_null_and_continues	language	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
 runtime_errors.rs	kind_index_out_of_bounds_vector_soft_halt_surfaces	language	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	open
 runtime_errors.rs	kind_negative_index_vector_returns_null_and_continues	language	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	open
 runtime_errors.rs	kind_index_out_of_bounds_vector_of_struct_soft_halt_surfaces	language	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	open
 runtime_errors.rs	kind_index_out_of_bounds_text_returns_null_and_continues	language	—	#356	1	loft-suite/attic/scripts/repro_p356.loft	open
-runtime_errors.rs	no_runtime_error_exits_clean	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	no_runtime_error_exits_clean	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
 runtime_errors.rs	i1053_parallel_block_arm_assert_halts_the_program	language	—	—	0	—	open
-runtime_errors.rs	i1053_par_queue_worker_assert_halts_the_program	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1053_par_discard_worker_assert_halts_the_program	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1053_par_fold_worker_assert_halts_the_program	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1053_par_worker_panic_halts_the_program	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1053_clean_par_programs_are_unaffected	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1056_assert_renders_as_a_loft_diagnostic_on_both_backends	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1056_a_fault_names_the_calls_that_reached_it	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1056_a_par_worker_fault_names_the_workers_own_frames	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1056_a_halting_fault_is_reported_once	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1056_a_clean_program_renders_no_fault	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends	language	@FR-R-TailSelf	—	24	tests/error_messages/cases/26_runtime_recursion_overflow.loft	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1058_an_overflow_reports_the_running_function_on_both_backends	language	@FR-R-TailSelf	—	24	tests/error_messages/cases/26_runtime_recursion_overflow.loft	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1058_the_call_stack_budget_is_the_same_on_both_backends	language	@FR-F-Rec	—	7	tests/scripts/08-functions.loft	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	a_frame_is_kept_whatever_the_function_answers	language	@FR-F-Rec	—	7	tests/scripts/08-functions.loft	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1058_an_overflow_inside_a_lazy_driver_is_contained_on_both_backends	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	i1058_after_a_contained_overflow_the_call_stack_is_balanced	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
-runtime_errors.rs	a_generic_structs_field_check_fails_where_its_twins_does	language	—	—	0	—	closed: selfhost/tests/said_nulls_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1053_par_queue_worker_assert_halts_the_program	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1053_par_discard_worker_assert_halts_the_program	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1053_par_fold_worker_assert_halts_the_program	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1053_par_worker_panic_halts_the_program	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1053_clean_par_programs_are_unaffected	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1056_assert_renders_as_a_loft_diagnostic_on_both_backends	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1056_a_fault_names_the_calls_that_reached_it	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1056_a_par_worker_fault_names_the_workers_own_frames	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1056_a_halting_fault_is_reported_once	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1056_a_clean_program_renders_no_fault	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1056_a_fault_inside_a_lazy_driver_is_contained_on_both_backends	language	@FR-R-TailSelf	—	24	tests/error_messages/cases/26_runtime_recursion_overflow.loft	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1058_an_overflow_reports_the_running_function_on_both_backends	language	@FR-R-TailSelf	—	24	tests/error_messages/cases/26_runtime_recursion_overflow.loft	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1058_the_call_stack_budget_is_the_same_on_both_backends	language	@FR-F-Rec	—	7	tests/scripts/08-functions.loft	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	a_frame_is_kept_whatever_the_function_answers	language	@FR-F-Rec	—	7	tests/scripts/08-functions.loft	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1058_an_overflow_inside_a_lazy_driver_is_contained_on_both_backends	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	i1058_after_a_contained_overflow_the_call_stack_is_balanced	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
+runtime_errors.rs	a_generic_structs_field_check_fails_where_its_twins_does	language	—	—	0	—	closed: selfhost/tests/said_halts_test.loft::test_runtime_errors (said/runtime_errors.txt)
 runtime_logging.rs	prod_user_panic_logs_and_continues	language	—	—	0	—	closed: selfhost/tests/said_lints_test.loft::test_runtime_logging (said/runtime_logging.txt)
 runtime_logging.rs	prod_assertion_failed_logs_and_continues	language	—	—	0	—	closed: selfhost/tests/said_lints_test.loft::test_runtime_logging (said/runtime_logging.txt)
 runtime_logging.rs	prod_divide_by_zero_logs_and_continues	language	—	—	0	—	closed: selfhost/tests/said_lints_test.loft::test_runtime_logging (said/runtime_logging.txt)
@@ -3677,7 +3677,7 @@ store_lifetime_890_889.rs	call_field_cells_native	wrapper	—	—	0	—	closed: 
 store_lifetime_890_889.rs	call_field_cells_poison_interpret	wrapper	—	—	0	—	closed: tests/scripts/889-collection-through-a-call-s-field.loft (@ARMED: default / LOFT_POISON=1; the runner checks for leaks on both halves)
 store_lifetime_890_889.rs	call_field_cells_poison_native	wrapper	—	—	0	—	closed: tests/scripts/889-collection-through-a-call-s-field.loft (@ARMED: default / LOFT_POISON=1; the runner checks for leaks on both halves)
 store_lifetime_890_889.rs	call_field_stays_leak_free	wrapper	—	—	0	—	closed: tests/scripts/889-collection-through-a-call-s-field.loft (@ARMED: default / LOFT_POISON=1; the runner checks for leaks on both halves)
-store_lifetime_890_889.rs	a_false_assertion_fails_the_script	language	—	—	0	—	closed: selfhost/tests/said_lifetimes_test.loft::test_store_lifetime_890_889 (said/store_lifetime_890_889.txt)
+store_lifetime_890_889.rs	a_false_assertion_fails_the_script	language	—	—	0	—	closed: selfhost/tests/said_leaks_test.loft::test_store_lifetime_890_889 (said/store_lifetime_890_889.txt)
 store_lifetime_953.rs	call_result_into_a_nested_vector_leaves_the_buffer_alone	wrapper	—	—	0	—	closed: tests/scripts/953-call-result-into-nested-vector.loft (@ARMED: LOFT_STRICT_STORES=1)
 store_lifetime_953.rs	without_the_guard_the_oracle_still_fires	wrapper	—	—	0	—	closed: tests/scripts/953-call-result-into-nested-vector.loft (@ARMED_FAIL: --interpret-only LOFT_NO_RETBUF_CLAIM_GUARD=1 LOFT_STRICT_STORES=1 -- USE AFTER FREE)
 store_memory_limit.rs	a_runaway_allocation_stops_at_the_ceiling_and_names_the_type	language	—	—	0	—	open
@@ -3701,7 +3701,7 @@ store_persist_loft.rs	store_load_rejects_garbage_file	language	—	—	0	—	clo
 store_persist_loft.rs	a_store_image_cut_short_is_refused_on_every_backend	host	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_cut_short_is_refused
 store_persist_loft.rs	store_load_key_loads_only_the_requested_key_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	store_load_keys_loads_the_requested_subset_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
-store_persist_loft.rs	an_image_sheds_the_slack_its_vectors_grew_to	wrapper	@FR-H-LazyFree	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_sheds_the_room_a_vector_grew_to
+store_persist_loft.rs	an_image_sheds_the_slack_its_vectors_grew_to	wrapper	@FR-H-LazyFree	—	0	—	closed: selfhost/tests/image_content_test.loft::test_an_image_sheds_the_room_a_vector_grew_to
 store_persist_loft.rs	a_bulk_record_read_loads_exactly_what_the_word_at_a_time_read_did	language	—	—	0	—	closed: selfhost/tests/image_reads_test.loft::test_elements_are_read_in_blocks
 store_persist_loft.rs	store_load_key_relocates_a_text_field_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	store_load_key_relocates_a_vector_field_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
@@ -3725,13 +3725,13 @@ store_persist_loft.rs	handoff_text_residency_survives_a_separate_process	wrapper
 store_persist_loft.rs	handoff_text_residency_reads_on_native_backend	wrapper	—	#632	4	tests/scripts/129-lazy-sql-owner.loft	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	paged_load_accepts_a_hash_declared_as_a_struct_field	wrapper	—	#632	4	tests/scripts/129-lazy-sql-owner.loft	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	paged_refusal_on_sorted_field_is_audible	wrapper	—	#632	4	tests/scripts/129-lazy-sql-owner.loft	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
-store_persist_loft.rs	persisted_size_tracks_content_not_construction	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_as_large_as_its_content
-store_persist_loft.rs	store_digest_b0_oracle_sees_loss_not_layout	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_a_loss_shows_and_an_order_does_not
-store_persist_loft.rs	store_rebuild_b1_recovers_the_interior_and_is_idempotent	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_has_no_holes
-store_persist_loft.rs	store_compact_b2_rebuilds_at_load_without_losing_anything	wrapper	—	#309	4	tests/scripts/store_compact_kinds.loft	closed: selfhost/tests/images_test.loft::test_an_image_laid_out_anew_keeps_its_data
-store_persist_loft.rs	compaction_is_correct_for_every_collection_kind_it_accepts	wrapper	—	#309	4	tests/scripts/store_compact_kinds.loft	closed: selfhost/tests/images_test.loft::test_each_kind_of_collection_is_kept
-store_persist_loft.rs	fixed_hash_seed_makes_a_persisted_store_reproducible	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_one_seed_writes_one_file
-store_persist_loft.rs	reading_a_collection_leaks_nothing_into_its_store	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_a_read_takes_nothing_in_the_store
+store_persist_loft.rs	persisted_size_tracks_content_not_construction	wrapper	—	—	0	—	closed: selfhost/tests/image_content_test.loft::test_an_image_is_as_large_as_its_content
+store_persist_loft.rs	store_digest_b0_oracle_sees_loss_not_layout	wrapper	—	—	0	—	closed: selfhost/tests/image_content_test.loft::test_a_loss_shows_and_an_order_does_not
+store_persist_loft.rs	store_rebuild_b1_recovers_the_interior_and_is_idempotent	wrapper	—	—	0	—	closed: selfhost/tests/image_content_test.loft::test_an_image_has_no_holes
+store_persist_loft.rs	store_compact_b2_rebuilds_at_load_without_losing_anything	wrapper	—	#309	4	tests/scripts/store_compact_kinds.loft	closed: selfhost/tests/image_content_test.loft::test_an_image_laid_out_anew_keeps_its_data
+store_persist_loft.rs	compaction_is_correct_for_every_collection_kind_it_accepts	wrapper	—	#309	4	tests/scripts/store_compact_kinds.loft	closed: selfhost/tests/image_content_test.loft::test_each_kind_of_collection_is_kept
+store_persist_loft.rs	fixed_hash_seed_makes_a_persisted_store_reproducible	wrapper	—	—	0	—	closed: selfhost/tests/image_content_test.loft::test_one_seed_writes_one_file
+store_persist_loft.rs	reading_a_collection_leaks_nothing_into_its_store	wrapper	—	—	0	—	closed: selfhost/tests/image_content_test.loft::test_a_read_takes_nothing_in_the_store
 store_persist_loft.rs	lazy_bound_collection_fetches_only_the_touched_entry_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	a_refused_lazy_binding_is_visible_to_the_program_both_backends	wrapper	—	#632	4	tests/scripts/129-lazy-sql-owner.loft	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	lazy_graph_traversal_fetches_only_what_it_touches_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
