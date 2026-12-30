@@ -1,36 +1,54 @@
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
 #
-# switch-ab — every rewrite BOTH backends run, off against on, every night.
+# switch-ab — the optimisations BOTH backends run, on against off.
 #
-# A rewrite the parser, the scope pass or the runtime applies gives the interpreter and
+# An optimisation the parser, the scope pass or the runtime applies gives the interpreter and
 # native the SAME answer, right or wrong, so their agreement proves nothing, and
-# LOFT_STRICT_STORES / LOFT_POISON catch a leak or a double free, not a stale value.  Its
-# switch is the only second answer there is — and by C122 a complete one: a rewrite is free
-# exactly where its conditions hold, so any output that moves with the switch is a defect.
-# loft#1647 read a loop's first pass on both backends for six days on main, seen by nothing;
-# `LOFT_NO_LAZY_BUFFER=1` told the difference at once.
+# LOFT_STRICT_STORES / LOFT_POISON catch a leak or a double free, not a stale value.  Its switch
+# is the only second answer there is, and by C122 a complete one: a rewrite is free exactly where
+# its conditions hold, so an output that moves with the switch is a defect.  The rule is
+# (R-Switch)'s both-backend clause (doc/claude/formal/rewrites.md).
 #
-# The rule this enforces is `(R-Switch)`'s both-backend clause (doc/claude/formal/rewrites.md):
-# such a rewrite lands only with this A/B green.  Each leg runs `scripts/switch_ab.sh` —
-# the tests/scripts corpus with the switch off and on, plus the public consumers' suites —
-# and reports DEFECT / NOISE / TIMEOUT / CAUGHT / VACUOUS per program.  The same script runs locally.
+# Which switches: `scripts/switch_kinds.py` reads them, there is no list here.
+#   - Every week, on one machine: the optimisations added or changed in the last seven days, and
+#     one day more, since a scheduled run may start hours late.  A week without any builds
+#     nothing and ends green.
+#   - For a release (`release-gate.yml` calls this with `what: all`): every optimisation, over four
+#     machines.
+#   - By hand, `switch=`: one switch, or several with a space between them — a rewrite before it
+#     is joined.
+# Up to four switches are off in one run of the corpus, and a program that differs is asked again
+# with each alone (`scripts/switch_ab.py`), which also runs here at a desk.
 #
-# The list is the rewrites whose switch CLAUDE.md documents as applying on BOTH backends;
-# a native-only rewrite has the interpreter as its oracle and is not listed.  A new
-# both-backend rewrite adds its switch here in the commit that lands it.  Some listed
-# switches belong to CURES (owner witness, callee disturb, append staging, join buffer witness):
-# their off form is the defect, and their guards declare `// @catches:` and must move — (R-Switch)'s cure clause.
+# A switch that turns a FIX off is not compared: its off form is the defect.  The programs that say
+# `// @catches:` hold it, in every PR (`scripts/catches_records.py`).
 name: switch-ab
 
 on:
   schedule:
-    - cron: '45 6 * * *'   # after consumer-main-health (06:15)
+    - cron: '45 6 * * 0'   # Sunday, when the machines are free
   workflow_dispatch:
     inputs:
       switch:
-        description: 'One LOFT_NO_<REWRITE> to run alone (default: every listed switch)'
+        description: 'LOFT_NO_<REWRITE>, one or more with spaces between them (default: what changed)'
         required: false
+        type: string
+      what:
+        description: 'changed or all'
+        required: false
+        type: string
+        default: changed
+      days:
+        description: 'How far back a change counts'
+        required: false
+        type: string
+        default: '8'
+  workflow_call:
+    inputs:
+      what:
+        description: 'changed, all, or none (the caller runs beside the weekly run)'
+        required: true
         type: string
 
 permissions:
@@ -46,131 +64,85 @@ env:
 
 jobs:
   ab:
-    # @windows-exempt: a timing A/B on one reference machine
+    name: on against off (${{ matrix.part }})
+    # @windows-exempt: a comparison of two runs on one machine
     runs-on: ubuntu-latest
     timeout-minutes: 150
     strategy:
       fail-fast: false   # one moving rewrite must not hide the state of the others
       matrix:
-        switch:
-          # the ownership / buffer family — no in-process checking form at all
-          - LOFT_NO_LAZY_BUFFER
-          - LOFT_NO_WORK_BUFFER
-          - LOFT_NO_WORK_BUFFER_POOL
-          - LOFT_NO_ADOPT_FIRST_BIND
-          - LOFT_NO_ADOPT_BUFFER_REUSE
-          - LOFT_NO_PLACE_RESULT
-          - LOFT_NO_ELEMENT_IN_PLACE
-          - LOFT_NO_NESTED_IN_PLACE
-          - LOFT_NO_BUFFER_IS_PLACE
-          - LOFT_NO_LITERAL_EXIT_BUFFER
-          - LOFT_NO_CALLEE_DISTURB
-          - LOFT_NO_FN_PARAM_TARGETS
-          - LOFT_NO_UPDATE_THROUGH_LINK
-          - LOFT_NO_JOIN_BUFFER_WITNESS
-          - LOFT_NO_OWNER_WITNESS
-          - LOFT_NO_CONF_RECOVER
-          - LOFT_NO_APPEND_STAGING
-          - LOFT_NO_NEXT_COUNTER
-          - LOFT_NO_FIELD_FILL
-          # runtime levers — the store allocator, vector fills, the keyed class
-          - LOFT_NO_BLOCK_REPEAT
-          - LOFT_NO_SELF_APPEND_BLOCK
-          - LOFT_NO_FAST_ORDER
-          - LOFT_NO_ONE_PROBE_INSERT
-          - LOFT_NO_HALF_LOAD
-          - LOFT_NO_HASH_NARROW
-          - LOFT_NO_STORE_RESET_CLEAR
-          - LOFT_NO_RESET_CAPACITY
-          - LOFT_NO_CLEAR_RELEASE
-          - LOFT_NO_PREFILL_IMAGE
-          - LOFT_NO_FREE_FOOTER
-          - LOFT_NO_WILDERNESS
-          - LOFT_NO_CARVE_IN_PLACE
+        part: ${{ fromJSON(inputs.what == 'all' && !inputs.switch && '["1/4","2/4","3/4","4/4"]' || '["1/1"]') }}
     steps:
-      - name: Selected?
-        id: sel
-        env:
-          ONLY: ${{ inputs.switch }}
-        run: |
-          if [ -z "${ONLY:-}" ] || [ "$ONLY" = "${{ matrix.switch }}" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Checkout loft
-        if: steps.sel.outputs.run == 'true'
+      - name: Checkout loft, with its history and without the old files
         uses: actions/checkout@v4
         with:
           path: loft-src
+          fetch-depth: 0
+          filter: blob:none
 
-      # The C backend's compiler on Windows: MSYS2 gcc 16, not the runner's MinGW-Builds 15.2.
-      # A no-op on a Linux or macOS leg; the `if` keeps an older checkout's missing action unread.
-      - if: runner.os == 'Windows'
-        uses: ./loft-src/.github/actions/windows-gcc
+      - name: Which switches
+        id: which
+        working-directory: loft-src
+        env:
+          SWITCH: ${{ inputs.switch }}
+          WHAT: ${{ inputs.what || 'changed' }}
+          DAYS: ${{ inputs.days || '8' }}
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          if [ -n "$SWITCH" ]; then
+            tr -s ' ' '\n' <<< "$SWITCH" | sed '/^$/d' > ../switches
+          elif [ "$WHAT" = all ]; then
+            python3 scripts/switch_kinds.py all --size 4 --part "$PART" > ../switches
+          elif [ "$WHAT" = changed ]; then
+            python3 scripts/switch_kinds.py changed --days "$DAYS" --size 4 -v > ../switches 2> ../why
+          else
+            : > ../switches
+          fi
+          touch ../why
+          cat ../why ../switches
+          n=$(tr '+' '\n' < ../switches | sed '/^$/d' | wc -l)
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+          {
+            if [ "$n" = 0 ] && [ "$WHAT" = none ]; then
+              echo "Left to the weekly run."
+            elif [ "$n" = 0 ]; then
+              echo "Nothing new: no optimisation was added or changed in the last $DAYS days."
+            else
+              echo "### $n optimisation(s) on against off, loft@$GITHUB_SHA, part $PART"
+              if [ -s ../why ]; then
+                echo; echo '<details><summary>What changed, and where</summary>'; echo; echo '```'; cat ../why; echo '```'; echo '</details>'
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Checkout the language suite (its programs are in the A/B too)
-        if: steps.sel.outputs.run == 'true'
+      - name: Checkout the language suite (its programs are compared too)
+        if: steps.which.outputs.n != '0'
         uses: ./loft-src/.github/actions/checkout-suite
         with:
           pin: loft-src/tests/loft-suite.pin
 
-      - name: Checkout the public consumers
-        if: steps.sel.outputs.run == 'true'
-        run: |
-          git clone --quiet --depth 1 https://github.com/jjstwerff/moros.git moros
-          git clone --quiet --depth 1 https://github.com/jjstwerff/dryopea.git dryopea
-          mkdir -p dryopea/tests/actual
-
       - name: Install mold
-        if: steps.sel.outputs.run == 'true'
+        if: steps.which.outputs.n != '0'
         run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold
 
-      - name: Cache cargo + loft build
-        if: steps.sel.outputs.run == 'true'
-        id: cargo-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            loft-src/target
-          key: switch-ab-${{ hashFiles('loft-src/Cargo.lock') }}
-          restore-keys: switch-ab-
-
       - name: Build loft
-        if: steps.sel.outputs.run == 'true'
+        if: steps.which.outputs.n != '0'
         working-directory: loft-src
         run: cargo build --release --bin loft
 
-      - name: A/B ${{ matrix.switch }}
-        if: steps.sel.outputs.run == 'true'
+      - name: The corpus, on against off
+        if: steps.which.outputs.n != '0'
         run: |
           set -u
-          consumers=()
-          for d in moros/lib/* dryopea; do
-            [ -d "$d/tests" ] && [ -f "$d/loft.toml" ] && consumers+=(--consumer "$PWD/$d")
-          done
-          loft="$PWD/loft-src/target/release/loft"
-          for d in moros/lib/* dryopea; do ( cd "$d" 2>/dev/null && "$loft" install >/dev/null 2>&1 ) || true; done
+          mapfile -t switches < switches
           set +e
-          JOBS=4 loft-src/scripts/switch_ab.sh "${{ matrix.switch }}" "${consumers[@]}" | tee ab.log
+          python3 -u loft-src/scripts/switch_ab.py --jobs 4 "${switches[@]}" | tee ab.log
           rc=${PIPESTATUS[0]}
           {
-            echo "### ${{ matrix.switch }} — off vs on, loft@${{ github.sha }}"
             echo
             echo '```'
-            grep -E '^(DEFECT|NOISE|TIMEOUT|VACUOUS)|programs,' ab.log | head -60
+            grep -vE '^(OBSERVED|CAUGHT)' ab.log | head -200
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
-      - name: Save cargo cache (main only)
-        if: steps.sel.outputs.run == 'true' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            loft-src/target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}

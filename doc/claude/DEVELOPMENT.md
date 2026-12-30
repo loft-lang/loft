@@ -508,7 +508,7 @@ beside the push included.  What stays a judgement is the head: dispatch on one t
 carries every known fix, because a push replaces the head and the run on the old one is
 runner time spent on nothing (`gh run cancel` it).
 
-A nightly red in a consumer's suite (`switch-ab`, `consumer-main-health`) is triaged before
+A nightly red in a consumer's suite (`consumer-main-health`) is triaged before
 it is fixed: run the consumer's suite on `main`'s own binary.  A failure there too is the
 consumer lagging the language (a stale lock, an API the rules now refuse), not this PR's
 regression.  The consumer's tree stays read-only (CLAUDE.md § Dogfood loop): its fix is made

@@ -71,7 +71,7 @@ order	verdict	uses	script	lines	callers	evidence	by
 1	binary	binary	scripts/repro-flags.sh	70	ci,script	CARGO_HOME	pattern
 1	binary	binary	scripts/repro-roundtrip.sh	102	ci	CARGO_TARGET_DIR	pattern
 1	binary	binary	scripts/rewrite_census.py	348	make,ci,script	cargo build	pattern
-1	binary	binary	scripts/switch_ab.sh	218	ci,script	target/release/	pattern
+1	binary	binary	scripts/switch_ab.py	218	ci,script	target/release/	pattern
 1	binary	binary	scripts/vet-lib.sh	185	—	cargo run	pattern
 1	binary	retarget+tests	selfhost/bench/lil_check.py	1890	ci,script	"src" · tests/doc_hygiene.rs	read
 1	binary	binary	selfhost/compare/compare.py	457	ci,script	cargo build	pattern
