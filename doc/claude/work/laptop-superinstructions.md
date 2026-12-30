@@ -13,7 +13,8 @@ Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_
 cures.
 
 **#3517, #3518, #3519 and #3575 are offered**, with #3601, found on the way: a list took the range of a `[for …]` in its
-source for its own.  #3171 stands first and waits until its design is read; #3604 goes on meanwhile.
+source for its own.  #3171 stands first and waits until its design is read; #3604 goes on meanwhile,
+with #3606, on which its cure stands: a local built into a place whose store does not run.
 
 | Order | Work | Done when |
 |---|---|---|
