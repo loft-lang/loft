@@ -12,9 +12,10 @@
 //! operands of each such use (`lift_moved_places`).  `LOFT_NO_MOVED_PLACE_LIFT=1` keeps the name.
 
 use super::DisturbedParams;
-use super::args::{lies_in_a_list, lift_indices, may_move_a_list, path_repeats};
+use super::args::{ListMove, lies_in_a_list, lift_indices, list_move, path_repeats};
 use crate::data::{Data, Value};
 use crate::variables::Function;
+use std::collections::HashMap;
 
 pub(super) fn address_where_used(
     code: &mut Value,
@@ -27,6 +28,8 @@ pub(super) fn address_where_used(
     {
         return;
     }
+    let mut seen = HashMap::default();
+    let targets = super::phase::collect_fnref_targets(code, vars);
     let mut reads = vec![0usize; usize::from(vars.next_var())];
     code.walk(&mut |n| {
         if let Value::Var(v) = n
@@ -44,7 +47,13 @@ pub(super) fn address_where_used(
         let mut at = 0;
         while at < ops.len() {
             if let Some((held, path)) = held_place(&ops[at], vars, data)
-                && moved_before_its_last_use(&ops[at + 1..], held, &path, data, disturbed, &reads)
+                && moved_before_its_last_use(&ops[at + 1..], held, &path, &reads, &mut |ops| {
+                    ListMove::place_goes_last(
+                        ops.iter().map(|op| {
+                            list_move(op, Some(held), data, disturbed, &targets, &mut seen)
+                        }),
+                    )
+                })
             {
                 let mut path = path;
                 let mut indices = Vec::new();
@@ -85,15 +94,14 @@ fn held_place(op: &Value, vars: &Function, data: &Data) -> Option<(u16, Value)> 
         .then(|| (*v, path.as_ref().clone()))
 }
 
-/// Is `held` used only in `rest`, with something that may move a list up to its last use, and
-/// nothing there that gives a variable of `path` another value?
+/// Is `held` used only in `rest`, may its place be found after what runs up to its last use
+/// ([`ListMove::place_goes_last`]), and does nothing there give a variable of `path` another value?
 fn moved_before_its_last_use(
     rest: &[Value],
     held: u16,
     path: &Value,
-    data: &Data,
-    disturbed: Option<&DisturbedParams>,
     reads: &[usize],
+    goes_last: &mut dyn FnMut(&[Value]) -> bool,
 ) -> bool {
     let uses = |op: &Value| {
         let mut n = 0;
@@ -105,7 +113,7 @@ fn moved_before_its_last_use(
     };
     let span = &rest[..=last];
     span.iter().map(uses).sum::<usize>() == reads[usize::from(held)]
-        && span.iter().any(|op| may_move_a_list(op, data, disturbed))
+        && goes_last(span)
         && !span.iter().any(|op| {
             op.any_node(
                 &mut |n| matches!(n, Value::Set(v, _) if *v == held || is_heap_root(path, *v)),

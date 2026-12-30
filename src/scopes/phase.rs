@@ -188,6 +188,8 @@ pub(super) fn run_scan_phase(
         literal_moves_in(orig_code, orig_vars, data, &null_led_first);
     let mut scopes = Scopes {
         database,
+        fn_targets: collect_fnref_targets(orig_code, orig_vars),
+        appending: std::collections::HashMap::new(),
         d_nr,
         captured_fnref_sets: None,
         max_scope: 1,

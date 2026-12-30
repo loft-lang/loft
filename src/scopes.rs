@@ -802,6 +802,10 @@ struct Scopes<'s> {
     /// The places of its parameters each function disturbs, closed over the call graph
     /// (`disturbed_params_map`), as `lift_moved_places` asks it of a call.
     disturbed: Option<&'s DisturbedParams>,
+    /// The function each function value of the body holds.
+    fn_targets: args::FnTargets,
+    /// What `callee_appends_only` answered of the functions asked so far.
+    appending: std::collections::HashMap<u32, bool>,
     /// loft#854 — the whole-function half of the ownership oracle, computed once
     /// for `d_nr` instead of once per question.
     ///

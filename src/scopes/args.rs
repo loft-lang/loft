@@ -6,8 +6,14 @@
 //! borrowed argument to the store it reads, and writes a `&` argument back.
 
 use super::Scopes;
+use super::link_reaim::callee_appends_only;
+use super::places::call_arg_at;
 use crate::data::{Data, Deps, Type, Value, v_set};
 use crate::variables::Function;
+use std::collections::HashMap;
+
+/// The function each function value of a body holds, `u32::MAX` for more than one.
+pub(super) type FnTargets = crate::fxhash::FxHashMap<u16, u32>;
 
 /// What an argument LIFTED into a `__lift_N` temp borrows — the deps its type must carry.
 ///
@@ -459,7 +465,12 @@ pub(super) fn may_move_a_list(
     data: &Data,
     disturbed: Option<&super::DisturbedParams>,
 ) -> bool {
-    v.any_node(&mut |n| match n {
+    v.any_node(&mut |n| may_move_here(n, data, disturbed))
+}
+
+/// [`may_move_a_list`] of node `n` alone, its operands left out.
+fn may_move_here(n: &Value, data: &Data, disturbed: Option<&super::DisturbedParams>) -> bool {
+    match n {
         Value::CallRef(..) => true,
         Value::Call(d, _) => {
             let def = data.def(*d);
@@ -480,7 +491,120 @@ pub(super) fn may_move_a_list(
             }
         }
         _ => false,
-    })
+    }
+}
+
+/// What evaluating an operand does to the lists of the program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListMove {
+    None,
+    /// It adds behind the elements: a list may have a new room, and each index names the element it named.
+    Adds,
+    /// An insert, a removal, another order, an element or a list written over; or a native or a function
+    /// value nothing is known of.  An index may name another element afterwards.
+    Other,
+}
+
+impl ListMove {
+    /// `@FR-E-Place` — may a place be found after these operands?  Only where one of them adds to a list and
+    /// none does anything else to one.  In every other case the place is found first, as written.
+    pub(super) fn place_goes_last(moves: impl Iterator<Item = ListMove>) -> bool {
+        let mut adds = false;
+        for m in moves {
+            match m {
+                ListMove::None => {}
+                ListMove::Adds => adds = true,
+                ListMove::Other => return false,
+            }
+        }
+        adds
+    }
+}
+
+/// What evaluating `v` does to a list.  `held` is the name the place stands in, if any, whose own writes do
+/// not count; `targets` are the functions the body's function values hold; `seen` is
+/// [`callee_appends_only`]'s.
+pub(super) fn list_move(
+    v: &Value,
+    held: Option<u16>,
+    data: &Data,
+    disturbed: Option<&super::DisturbedParams>,
+    targets: &FnTargets,
+    seen: &mut HashMap<u32, bool>,
+) -> ListMove {
+    let Some(disturbed) = disturbed else {
+        return ListMove::Other;
+    };
+    let mut adds = false;
+    let mut other = false;
+    v.walk(&mut |n| {
+        if other {
+            return;
+        }
+        if !may_move_here(n, data, Some(disturbed)) {
+            // `reverse` moves elements between their places, and is no event of `disturbed`.
+            other = matches!(n, Value::Call(d, args) if data.loft_defined(*d)
+                && args.iter().any(|a| call_arg_at(a, data).is_some())
+                && !callee_appends_only(data, *d, seen))
+                || matches!(n, Value::Call(d, _) if data.def(*d).name() == "OpReverseVector");
+            return;
+        }
+        let (d, args) = match n {
+            Value::Call(d, args) => (d, args),
+            Value::CallRef(f, args) if targets.get(f).is_some_and(|&d| d != u32::MAX) => {
+                (&targets[f], args)
+            }
+            _ => {
+                other = true;
+                return;
+            }
+        };
+        let name = data.def(*d).name();
+        if name.starts_with("Op")
+            && held.is_some()
+            && args
+                .iter()
+                .any(|a| crate::pure_reuse::root(a, data) == held)
+        {
+            // The write to the place itself.
+        } else if name == "OpCopyRecord" {
+            other = args.get(1).is_none_or(|to| lies_in_a_list(to, data));
+        } else if name.starts_with("Op") {
+            adds = true;
+            other = !super::disturbance::is_growth_op(name) && name != "OpReserveVector"
+                || matches!(name, "OpInsertVector" | "OpSetKeyed");
+        } else if let Some(places) = disturbed.get(d) {
+            let hidden = |slot: u16| {
+                let at = data.def(*d).attributes().get(usize::from(slot));
+                at.is_some_and(|a| a.hidden)
+            };
+            let handed = |(&(slot, _), p)| (!hidden(slot)).then_some(p);
+            adds |= places.iter().filter_map(handed).any(|p| p.grows);
+            other = places.iter().filter_map(handed).any(rearranges)
+                || !callee_appends_only(data, *d, seen);
+        } else {
+            // A function value whose function disturbs nothing moves nothing.
+            other = !matches!(n, Value::CallRef(..));
+        }
+    });
+    if other {
+        ListMove::Other
+    } else if adds {
+        ListMove::Adds
+    } else {
+        ListMove::None
+    }
+}
+
+/// Does `p` change which element an index names, or what the element it names holds?
+fn rearranges(p: &super::disturbance::ParamDisturbance) -> bool {
+    use super::disturbance::ViewCause;
+    match p.cause {
+        ViewCause::Reshaped => true,
+        // A text or a link written into an element leaves the element.
+        _ if p.span.is_some() => p.at.deepest > 0 && p.span.is_some_and(|s| s > 4),
+        cause => cause == ViewCause::Overwritten,
+    }
 }
 
 /// Evaluate the indices of `place` into temps `temp` makes, their binds pushed on `before` in
@@ -1581,6 +1705,19 @@ impl Scopes<'_> {
         else {
             return;
         };
+        let operands = ls[1..=last].iter().map(|o| {
+            list_move(
+                o,
+                None,
+                data,
+                self.disturbed,
+                &self.fn_targets,
+                &mut self.appending,
+            )
+        });
+        if !ListMove::place_goes_last(operands) {
+            return;
+        }
         if !crate::keys::moved_place_lift_enabled()
             || !ls[..last].iter().any(|o| moves(o, function))
         {
