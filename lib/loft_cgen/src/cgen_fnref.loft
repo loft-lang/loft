@@ -51,7 +51,7 @@ fn scalar_call(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
 
 // A bind `v = <call through a function value of a record>` (`opaque_callref_bind`).
 fn opaque_bind(b: ir::Bundle, w: W, f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
-  binds::opaque_callref_bind(b, w.defs, f.variables[v]!.type_def[0] ?? ir::TyVoid, loop_shape::unspan(rhs)) != null
+  binds::opaque_callref_bind(b, w.defs, f, f.variables[v]!.type_def[0] ?? ir::TyVoid, loop_shape::unspan(rhs)) != null
 }
 
 // The candidate's per-pass drop, as `scan_loops`' `block_ops` reads one: `Set(v, null)` or a

@@ -363,12 +363,24 @@ impl Data {
     /// ONE rendering both call spellings' diagnostics use.
     #[must_use]
     pub fn overload_signature(&self, fn_name: &str, r: u32) -> String {
+        self.overload_signature_as(fn_name, r, false)
+    }
+
+    /// [`Self::overload_signature`], each parameter with its name where the call gives names.
+    pub fn overload_signature_as(&self, fn_name: &str, r: u32, named: bool) -> String {
         let params: Vec<String> = self
             .def(r)
             .attributes
             .iter()
             .filter(|p| !p.hidden)
-            .map(|p| p.typedef.source_name(self))
+            .map(|p| {
+                let tp = p.typedef.source_name(self);
+                if named {
+                    format!("{}: {tp}", p.name)
+                } else {
+                    tp
+                }
+            })
             .collect();
         // A TEMPLATE member (@PLN165 B3) is named with its header, the way its author wrote
         // it — `show<T: Named>(T)` — so a refusal naming it says which definition it means.

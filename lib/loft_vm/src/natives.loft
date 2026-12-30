@@ -750,13 +750,14 @@ fn call_jv(w: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector
   }
   // A reference answer.
   ji = 0;
-  jf = 0.0;
+  jf: float? = 0.0;
   jt = "";
   if w == 1 {
     ji = if get_bool(stk, sp - 8) { 1 } else { 0 };
     sp -= 8;
   } else if w == 2 {
-    jf = get_f(stk, sp - 8) ?? 0.0;
+    // (A null number goes on as one: it is stored as `JNull`.)
+    jf = get_f(stk, sp - 8);
     sp -= 8;
   } else if w == 3 {
     jt = crt::stack_str(stk, sp - 16) ?? "";

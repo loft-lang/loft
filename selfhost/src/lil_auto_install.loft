@@ -197,7 +197,7 @@ fn version_in(p: const lil_release::Plan, name: text) -> text {
 fn advise(name: text, version: text, kept: el_ask_registry::Kept) -> el_ask_registry::Said {
   if !kept.have_feed {
     kept.have_feed = true;
-    o = lil_install::default_options(lil_version::effective_version());
+    o = lil_install::default_options(lil_install::running_version(lil_version::effective_version()));
     o.offline = true;
     got = lil_install::load_feed(o);
     kept.feed_there = got.there;
@@ -215,7 +215,7 @@ fn newest(name: text, kept: el_ask_registry::Kept) -> text {
   if is_set("LOFT_OFFLINE") || is_set("LOFT_NO_UPGRADE_NOTICE") {
     return "";
   }
-  newest_known(name, kept, lil_install::default_options(lil_install::running_version(loft_version::LOFT_VERSION)))
+  newest_known(name, kept, lil_install::default_options(lil_install::running_version(lil_version::effective_version())))
 }
 
 pub fn newest_known(name: text, kept: el_ask_registry::Kept, o: const lil_install::Options) -> text {

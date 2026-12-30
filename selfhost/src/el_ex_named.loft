@@ -1,0 +1,224 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Named arguments of a call of an overload set (`@FR-Disp-Applicable`, loft#3462): a name is part
+// of what the call says, so a definition without a parameter of that name does not take it, and
+// each argument is held against the parameter it names.  `f(1, c: 4)` reaches
+// `f(a: integer, c: float)` beside `f(a: integer, b: integer)`.  Part of the parser (`@I58`).
+//
+// The arguments are read in the order written, each beside its name ("" for a positional one, the
+// receiver included); `place` then puts them in the order of the parameters, a skipped parameter
+// filled with its default and marked `GAP`, and the ordinary selection runs over the definitions
+// that have the names there (`el_dispatch::placed_as`).
+use syntax::*;
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_dispatch;
+use el_ex_base;
+use el_ex_member;
+
+// The name of a parameter the call left out, filled with its default: no parameter is called so.
+pub const GAP = "=";
+
+// The names of `args` behind `base` receivers, or none where the call gives no name, or gives its
+// names wrongly (`misplaced_args` says how).
+pub fn written(e: el::El, args: vector<integer>, base: integer) -> vector<text> {
+  names: vector<text> = [for _ in 0..base { "" }];
+  named = false;
+  for a in args {
+    match e.p.nodes[a] {
+      SArg { name, e: value } => {
+        if value == null || (named && (name == "" || names.contains(name))) {
+          return [];
+        }
+        named = named || name != "";
+        names += [name];
+      },
+      _ => {
+        return [];
+      }
+    }
+  }
+  if named { names } else { [] }
+}
+
+// Does the call give names, and gives them wrongly?  (Asked where `written` answers none.)
+pub fn wrongly(e: el::El, args: vector<integer>) -> boolean {
+  len([for a in args if match e.p.nodes[a] { SArg { name, e: value } => name != "" && value != null, _ => false } { 1 }]) > 0
+}
+
+// Which parameter of `d` each argument goes to, or none where `d` does not take the names: it lacks
+// one, the call gave it by position already, or a parameter left out has no default.
+fn places(e: el::El, d: integer, names: vector<text>) -> vector<integer> {
+  slots: vector<integer> = [];
+  def = el::def(e, d);
+  given = len([for n in names if n == "" { 1 }]);
+  for n in names {
+    at = if n == "" { n#index } else { el_ex_base::attr_nr(def, n) };
+    if at < 0 || at >= len(def.attributes) || (n != "" && at < given) || slots.contains(at) || def.attributes[at]!.hidden {
+      return [];
+    }
+    slots += [at];
+  }
+  for a in def.attributes {
+    if !a.hidden && !slots.contains(a#index) && el_ir::is_null(a.value[0] ?? ir::NdNull) {
+      return [];
+    }
+  }
+  slots
+}
+
+// The definitions of `set` that take the names, whatever the types.
+pub fn fitting(e: el::El, set: integer, names: vector<text>, only: integer) -> vector<integer> {
+  [for d in el_dispatch::members(e, set, [], only, "") if len(places(e, d, names)) > 0 { d }]
+}
+
+// The receiver's own one method, which the set need not hold, where it takes the names.
+pub fn of_receiver(e: el::El, called: text, receiver: ir::TypeT, names: vector<text>) -> vector<integer> {
+  [for d in el_dispatch::candidates(e, called, receiver) if len(places(e, d, names)) > 0 { d }]
+}
+
+// The definition whose parameter `name` types the argument given to it (a short lambda, a bare
+// variant): any of `fit` where they agree about that parameter, or -1.
+pub fn hint(e: el::El, fit: vector<integer>, name: text) -> integer {
+  found = -1;
+  for d in fit {
+    if found < 0 {
+      found = d;
+    } else if !el_types::is_equal(e, parameter(e, found, name), parameter(e, d, name)) {
+      return -1;
+    }
+  }
+  found
+}
+
+fn parameter(e: el::El, d: integer, name: text) -> ir::TypeT {
+  def = el::def(e, d);
+  at = el_ex_base::attr_nr(def, name);
+  if at < 0 { ir::TyVoid } else { def.attributes[at]!.typedef[0] ?? ir::TyVoid }
+}
+
+// Puts the arguments in the order of the parameters and answers their names there, or null where no
+// definition takes them (reported on the second pass).
+pub fn place(e: el::El, vars: el_vars::Vars, set: integer, called: text, names: vector<text>, list: &vector<ir::Node>, types: &vector<ir::TypeT>, built: &vector<ir::TypeT>, only: integer) -> vector<text>? {
+  routed = el_dispatch::routed(types);
+  fit = [for m in el_dispatch::members(e, set, routed, only, called) if len(places(e, m, names)) > 0 { m }];
+  if len(fit) == 0 && names[0] == "" {
+    fit = of_receiver(e, called, routed[0] ?? ir::TyVoid, names)[..1];
+  }
+  d = if len(fit) == 0 { -1 } else if one_shape(e, fit, names) { fit[0]! } else { nearest(e, set, called, fit, names, routed, only) };
+  if d < 0 {
+    if len(fit) == 0 && !e.first_pass {
+      el_dispatch::report_selection(e, set, called, types, [], only, names: names);
+    }
+    return null;
+  }
+  slots = places(e, d, names);
+  put: vector<ir::Node> = [];
+  put_types: vector<ir::TypeT> = [];
+  put_built: vector<ir::TypeT> = [];
+  put_names: vector<text> = [];
+  for target in 0..len(el::def(e, d).attributes) {
+    from = -1;
+    for s in slots {
+      if s == target {
+        from = s#index;
+      }
+    }
+    if from < 0 {
+      continue;
+    }
+    if !el_ex_member::fill_named_gap(e, vars, d, target, put, put_types, put_built) {
+      el::refuse(e, "a named argument");
+      return null;
+    }
+    for _ in len(put_names)..target {
+      put_names += [GAP];
+    }
+    put += [list[from] ?? ir::NdNull];
+    put_types += [types[from] ?? ir::TyVoid];
+    put_built += [built[from] ?? ir::TyUnknown { n: 0 }];
+    put_names += [names[from] ?? ""];
+  }
+  list = put;
+  types = put_types;
+  built = put_built;
+  put_names
+}
+
+// Do all of `fit` put the arguments at the same parameters, with the same defaults between them?
+fn one_shape(e: el::El, fit: vector<integer>, names: vector<text>) -> boolean {
+  first = places(e, fit[0]!, names);
+  last = max_of(first);
+  for d in fit[1..] {
+    if places(e, d, names) != first {
+      return false;
+    }
+    for at in 0..last {
+      if !first.contains(at) && left_out(e, d, at) != left_out(e, fit[0]!, at) {
+        return false;
+      }
+    }
+  }
+  true
+}
+
+fn left_out(e: el::El, d: integer, at: integer) -> ir::Node {
+  el_ir::unspan(el::def(e, d).attributes[at]!.value[0] ?? ir::NdNull)
+}
+
+fn max_of(v: vector<integer>) -> integer {
+  m = -1;
+  for x in v {
+    if x > m {
+      m = x;
+    }
+  }
+  m
+}
+
+// The one of `fit` nearest to the arguments where the definitions put them at different parameters
+// (`@FR-Disp-Specific`, asked of the arguments given), or -1.  Where a value's variant, or a
+// type variable, decides which definition it is, there is no one order to hand the arguments on in.
+fn nearest(e: el::El, set: integer, called: text, fit: vector<integer>, names: vector<text>, args: vector<ir::TypeT>, only: integer) -> integer {
+  for t in args {
+    if el_types::is_unknown(t) {
+      return -1;
+    }
+  }
+  later = el_types::any_names_type_var(e, args);
+  taking: vector<el_dispatch::Ranked> = [];
+  for d in fit {
+    slots = places(e, d, names);
+    whole: vector<ir::TypeT> = [];
+    for at in 0..=max_of(slots) {
+      whole += [el::def(e, d).attributes[at]!.typedef[0] ?? ir::TyVoid];
+    }
+    for s in slots {
+      whole[s] = args[s#index]!;
+      if el_dispatch::by_variant(e, d, s, args[s#index]!) {
+        later = true;
+      }
+    }
+    ranks = el_dispatch::definition_ranks(e, d, whole);
+    if ranks != null {
+      taking += [el_dispatch::Ranked { d: d, ranks: [for s in slots { ranks![s] ?? 0 }], slots: slots }];
+    }
+  }
+  if later {
+    if !e.first_pass {
+      el::diag_error(e, -1, "the named arguments of `{called}` stand at different places in its definitions, and which definition it is shows only later — give the arguments by position");
+    }
+    return -1;
+  }
+  minimal = el_dispatch::least(e, taking);
+  if len(minimal) == 1 {
+    return minimal[0]!;
+  }
+  if !e.first_pass {
+    el_dispatch::report_selection(e, set, called, args, minimal, only, names: names);
+  }
+  -1
+}

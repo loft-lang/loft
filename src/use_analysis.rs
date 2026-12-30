@@ -5698,12 +5698,29 @@ pub fn callref_join_first_bind(
 /// call may hand back is skip-free, and a copy into it would be a store nobody frees.  A
 /// resolved target answers `None` — the heap first-bind dispatch's `CallRef` arms decide
 /// those from the callee's own return summary, which is the stronger fact.
+///
+/// Nor for a function value that answers a PLACE (`fn(&S) -> &S`, `@FR-B-RefType-Return`): the
+/// place is an argument's on every path, so there is nothing to adopt, and the bind copies.
 #[must_use]
-pub fn opaque_callref_bind(data: &Data, d_nr: u32, tp: &Type, value: &Value) -> Option<u32> {
-    if !tp.depend().is_empty() {
+pub fn opaque_callref_bind(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+    v: u16,
+    value: &Value,
+) -> Option<u32> {
+    let tp = function.tp(v);
+    if !tp.depend().is_empty() || callref_answers_a_place(function, value) {
         return None;
     }
     opaque_callref_record(data, d_nr, tp, value)
+}
+
+/// `@FR-B-RefType-Return` — is `value` a call through a function value that answers a place?
+#[must_use]
+pub fn callref_answers_a_place(function: &Function, value: &Value) -> bool {
+    matches!(value.unspan(), Value::CallRef(fv, _)
+        if function.tp(*fv).function_consts().is_some_and(crate::data::ConstParams::ret_ref))
 }
 
 /// The SHAPE half of [`opaque_callref_bind`]: a record `CallRef` whose target cannot be

@@ -27,6 +27,10 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**The name of a type is not a value.**  `x = Point`, `area(Shape)` and `return Color` compiled, and the name stood for
+`null`, so a forgotten `{ … }` or variant showed only much later.  All are refused now: *"`Point` is a type, not a
+value — `Point { … }` makes one"*.  Write the value that was meant, or `null` (loft#3456).
+
 **A list of an enum that keeps a closure with captures is refused.**  With `enum V { A { n: integer, h: fn(integer) ->
 integer }, B }`, `l = [A { n: 1, h: |x| { x + k } }]` compiled.  Such a list was right where the closure captured one
 number.  With a captured text or list, with two such closures, or with an element taken from a variable it gave wrong
@@ -1214,6 +1218,20 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
+wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native
+seat, with `client_send`, `post` and `http_fetch`; a program that listens is told that a page cannot
+be connected to (loft#3476).
+
+**The name of an argument takes part in which function a call reaches.**  With `fn f(a: integer)` and
+`fn f(a: integer, b: integer)`, `f(1, b: 4)` was refused with *"Unknown parameter 'b'"*, and `f(a: 3)` beside an
+`f(s: text)` was called ambiguous.  Each named argument is now held against the parameter it names, for a method
+too (loft#3462).
+
+**What a call answers by `&` is copied by a plain `a = f(n.es)`, whatever was given to it.**  Where `f` takes a list or
+a record by `&` and answers that link, a variable was copied and a field was shared: a write to `a` changed `n`, in
+silence.  Write `a = &f(x)` where the link is wanted (loft#3567).
+
 **A list written in parts reaches the hash beside it.**  In a struct whose list and hash share their records,
 `b.v = [x] + more` put `x` in the hash twice.  In a struct literal, `Box { h: [], v: [x] + more }` put only `x` in the
 hash, and `v: [for …]` put nothing there.  The hash now holds each record of the list once (loft#3549).
@@ -1258,6 +1276,11 @@ a generic function and a function of a library as well (loft#3466).
 called once now.  A call in the index, the key or the value that is itself handed a record or a list can still
 make the path run again.  And `x#remove` in a loop over `pick(e, 0).rs` takes the record out of every member; a
 `sorted` one kept it.
+
+**A list a function hands on is released wherever its answer goes.**  With
+`fn names(j: JsonValue) -> vector<text> { j.keys() }`, each `h.ks = names(j)`, `t = (names(j), 1)` and
+`v = if c { names(j) } else { [] }` left a list behind, and a long loop ended in `store table exhausted`.  So did
+a function that answers such a list from an arm, a `match` or a call of itself (loft#3540).
 
 **A list appended to nothing is no longer lost.**  Where a member of a tuple held `null`, `t.0 += [7]` left it
 `null`, and where a local did, `x = [7]; v += x` did the same.  Each now starts from an empty list (loft#3473, loft#3501).

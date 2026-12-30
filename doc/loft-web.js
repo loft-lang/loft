@@ -123,6 +123,22 @@
       return conn && conn.current ? conn.current.op : 1;
     };
 
+    // 0 while it connects, 1 while it is open, 2 once it is closed or was refused.
+    ns.ws_state = function (h) {
+      const conn = conns.get(h);
+      if (!conn || conn.closed) return 2;
+      return conn.socket.readyState > 1 /* CLOSING, CLOSED */ ? 2 : conn.socket.readyState;
+    };
+
+    // The name of the host that served the page; empty for a page opened from a file.
+    const origin = enc.encode((globalThis.location && globalThis.location.hostname) || '');
+    ns.origin_len = function () {
+      return origin.length;
+    };
+    ns.origin_copy = function (_h, ptr) {
+      new Uint8Array(getMem().buffer, ptr, origin.length).set(origin);
+    };
+
     ns.ws_close = function (h) {
       const conn = conns.get(h);
       if (!conn) return;

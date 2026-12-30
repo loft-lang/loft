@@ -101,7 +101,7 @@ fn test() {
   }
 }
 --- check 3
-Error: a field capture cannot be combined with a condition — `is Circle { radius }` binds its fields for the body that follows it, and nowhere else.  Nest the test, `if s is Circle { radius } { if … { … } }`, or use a `match` guard, `match s { Circle { radius } if … => …, _ => … }` at a_capture_combined_with_a_condition_names_the_nesting.loft:4:32
+Error: a field capture cannot be combined with a condition — `is Circle { radius }` binds its fields for the body that follows it, and nowhere else.  Nest the test, `if s is Circle { radius } { if … { … } }`, or use a `match` guard, `match s { Circle { radius } if … => …, _ => … }` at a_capture_combined_with_a_condition_names_the_nesting.loft:4:32|6
 === a_capture_in_a_later_listed_patterns_sub_pattern_is_nullable
 enum Sub { Sp { x: integer }, Sq }
 enum Rec { Ra { i: Sub, k: integer }, Rb { i: Sub, k: integer } }
@@ -538,7 +538,7 @@ Error: `k` is not a loop variable — `k#continue` names the loop to continue by
 === a_non_numeric_element_refusal_names_no_precision_loss.3
 fn test() { v: vector<integer> = [1.5]; }
 --- check 3
-Error: cannot store float elements in a vector<integer> (would lose precision); cast each element explicitly with 'as integer' at a_non_numeric_element_refusal_names_no_precision_loss.3.loft:1:39|38
+Error: cannot store float elements in a vector<integer> (would lose precision); cast each element explicitly with 'as integer' at a_non_numeric_element_refusal_names_no_precision_loss.3.loft:1:39|35
 === a_null_guard_narrows_a_nullable_struct_enum
 enum Sh { Ci { r: integer }, Do { n: integer } }
 fn size(s: Sh) -> integer { match s { Ci { r } => r, Do { n } => n } }
@@ -2748,8 +2748,8 @@ Error: Unknown variable 'undefinedvar' at p302_unknown_var_arg_column.loft:1:19
 === p315_float_literal_into_single_vector
 fn test() { v: vector<single> = [1.0, 2.0]; }
 --- check 3
-Error: cannot store float elements in a vector<single> (would lose precision); write `single` literals with the `f` suffix (`[1.0f, 2.0f]`), or cast each element with 'as single' at p315_float_literal_into_single_vector.loft:1:38|42
-Error: cannot store float elements in a vector<single> (would lose precision); write `single` literals with the `f` suffix (`[1.0f, 2.0f]`), or cast each element with 'as single' at p315_float_literal_into_single_vector.loft:1:43|42
+Error: cannot store float elements in a vector<single> (would lose precision); write `single` literals with the `f` suffix (`[1.0f, 2.0f]`), or cast each element with 'as single' at p315_float_literal_into_single_vector.loft:1:38|34
+Error: cannot store float elements in a vector<single> (would lose precision); write `single` literals with the `f` suffix (`[1.0f, 2.0f]`), or cast each element with 'as single' at p315_float_literal_into_single_vector.loft:1:43|39
 === p376_undefined_fn_rhs_no_cascade
 fn test() { p = nofn(1); print("{p.name}"); }
 --- check 3
@@ -2948,7 +2948,7 @@ Error: read_file: 'Record' has variable-width field 'items' (text/vector/collect
 struct S { v: integer }
 fn test() { r = S.parse("x"); if r#errors != "" { r.v = 1; } }
 --- check 3
-Error: No matching operator '!=' on 'vector<text>' and 'text' at record_errors_compared_with_a_text_is_refused.loft:2:49|43
+Error: No matching operator '!=' on 'vector<text>' and 'text' at record_errors_compared_with_a_text_is_refused.loft:2:49|34
 === record_errors_into_a_text_local_is_refused
 struct S { v: integer }
 fn test() { r = S.parse("x"); e: text = r#errors; r.v = len(e); }

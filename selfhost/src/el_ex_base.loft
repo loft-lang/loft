@@ -1032,6 +1032,30 @@ pub fn calls_without_a_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> bo
   }
 }
 
+// `Parser::answers_beside_buffer` (`@FR-O-Buffer`): does the call `n` answer a list of its own,
+// which is not the buffer of the function it stands in?  A native registered under its own name
+// (`keys`) has no text that says so.
+pub fn answers_beside_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || el_ir::is_null(n) {
+        return false;
+      }
+      def = el::def(e, def_nr);
+      ret = def.returned[0] ?? ir::TyVoid;
+      by_name = !starts_with(def.name, "Op") && el_walk::native_here(e, def_nr) && (binds::hidden_return_buffer_attr(def) ?? -1) < 0 && el_types::base(ret) is TyVector && len(el_types::deps(ret)) == 0;
+      by_name || answers_own_store(e, def_nr, len(args)) || calls_without_a_buffer(e, vars, n)
+    },
+    _ => calls_through_a_value(vars, n)
+  }
+}
+
+// Is such a list copied into the buffer at the exit that hands it on?
+// `LOFT_NO_MID_FORWARD_DELIVERY=1` hands the call's list on.
+pub fn exits_fill_the_buffer() -> boolean {
+  env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null
+}
+
 // `answers_caller_buffer`: is one of `args` a buffer this frame made for the call's answer?
 pub fn takes_hidden_buffer(vars: el_vars::Vars, args: vector<ir::Node>) -> boolean {
   for a in args {
@@ -1051,7 +1075,7 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
       // under its capability's `?` too) never writes the buffer: its answer is bound to a local
       // the scope frees and copied in, as a returned local is (`r = read_bytes(p); return r;`).
       // `LOFT_NO_MID_FORWARD_DELIVERY=1` returns the call's store again.
-      _ if answers_apart(e, vars, inner) && env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null => {
+      _ if (answers_beside_buffer(e, vars, inner) || answers_apart(e, vars, inner)) && exits_fill_the_buffer() => {
         // (Typed by the function's own element, the buffer's: a cast answers a bare `vector`.)
         // (A literal's backing taken for the buffer is typed as its wrapper: the result says it.)
         fwd_elm = match el_types::base(el_vars::tp(vars, buf)) { TyVector { inner: fwe } => fwe, _ => match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyVector { inner: fre } => fre, _ => ir::TyVoid } };

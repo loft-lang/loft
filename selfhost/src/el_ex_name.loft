@@ -1333,10 +1333,36 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
     el_diag::unknown_variable(e, vars, name, kind);
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
-  } else {
+  }
+  typed = type_as_value(e, d, name);
+  if typed == "" || site_followed_by_dot(e, vars) {
     el::refuse(e, "a name that is not a variable: {kind}");
+  } else if !e.first_pass {
+    el::diag_error(e, e.at, typed);
+    return ex(ir::NdNull, ir::TyNever);
   }
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
+// `Parser::type_as_value` (`@FR-T-Syn`): what is said of the type `d`, whose name stands
+// where a value is wanted, or nothing where `d` is no type.  Taken for `null`, it reached the
+// program as a value nobody wrote (loft#3456).
+fn type_as_value(e: el::El, d: integer, name: text) -> text {
+  def = el::def(e, d);
+  if def.def_type == el::DT_INTERFACE {
+    return "`{name}` is an interface, not a value";
+  }
+  if ![el::DT_STRUCT, el::DT_ENUM, el::DT_TYPE, el::DT_VECTOR, el::DT_TYPE_TEMPLATE].contains(def.def_type) {
+    return "";
+  }
+  cure = if def.def_type == el::DT_STRUCT {
+    " — `{name} {{ … }}` makes one"
+  } else if def.def_type == el::DT_ENUM && len(def.attributes) > 0 {
+    " — name one of its variants, as in `{name}.{def.attributes[0]!.name}`"
+  } else {
+    ""
+  };
+  "`{name}` is a type, not a value{cure}"
 }
 
 // `Parser::overload_as_value` (loft#1829): select the one overload member matching the expected `fn(…) -> R`.

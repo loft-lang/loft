@@ -10,8 +10,13 @@
  * `D!:` debug control channel answers as a build with no live tier does, but for the rebuild
  * and the swap, which a C build carries (below).  `http_fetch` returns at
  * once and completes as a kind-3 event, its request on a worker thread.  Every host with sockets
- * (`loft_sock.h`: POSIX and Windows); elsewhere the kernel cannot listen or connect.  Compiled in
- * for a unit that reaches a kernel native (LOFT_ENGINE). */
+ * (`loft_sock.h`: POSIX and Windows).
+ *
+ * A browser page (LOFT_BROWSER) has the connector's half: `run_local` and `run_client` over the
+ * page's own WebSocket and `fetch` (`loft_web_page.h`), a turn of the loop ending in a wait for the
+ * next frame.  It cannot listen, has no UDP path and swaps no build itself.  Elsewhere the kernel
+ * can neither listen nor connect.  Compiled in for a unit that reaches a kernel native
+ * (LOFT_ENGINE). */
 #ifdef LOFT_ENGINE
 #include <ctype.h>
 #if defined(LOFT_SOCKETS) && !defined(LOFT_NO_THREADS) && !defined(LOFT_STRICT)
@@ -274,7 +279,41 @@ static void loft_eh_park(loft_cx *cx, int64_t id, int64_t status, const char *bo
     LOFT_EH_UNLOCK();
 }
 
+#if defined(LOFT_BROWSER)
+/* The requests of a page: each one's `fetch`, asked every turn, and when it is given up. */
+typedef struct { int64_t id, by; int32_t h; } loft_eh_fetch;
+LOFT_STATE loft_eh_fetch *loft_eh_fetches LOFT_INIT(0);
+LOFT_STATE size_t loft_eh_nfetch LOFT_INIT(0);
+
+static void loft_eh_poll_fetches(loft_cx *cx) {
+    size_t kept = 0;
+    for (size_t i = 0; i < loft_eh_nfetch; i++) {
+        loft_eh_fetch f = loft_eh_fetches[i];
+        int32_t got = loft_wbi_http_poll(f.h);
+        if (got == 0 && loft_now_us(cx) < f.by) {
+            loft_eh_fetches[kept++] = f;
+            continue;
+        }
+        if (got == 1) {
+            loft_text body = { 0, 0, 0 };
+            loft_wp_fill(cx, &body, loft_wbi_http_body_len(f.h), f.h, loft_wbi_http_body_copy);
+            loft_eh_park(cx, f.id, loft_wbi_http_status(f.h), body.p ? body.p : "", body.len);
+            free(body.p);
+        } else {
+            static const char lost[] = "the request failed", late[] = "the request timed out";
+            if (got == 0) loft_eh_park(cx, f.id, -1, late, sizeof late - 1);
+            else loft_eh_park(cx, f.id, -1, lost, sizeof lost - 1);
+        }
+        loft_wbi_http_free(f.h);
+    }
+    loft_eh_nfetch = kept;
+}
+#endif
+
 static void loft_eh_drain_http(loft_cx *cx, loft_eh_queue *q) {
+#if defined(LOFT_BROWSER)
+    loft_eh_poll_fetches(cx);
+#endif
     LOFT_EH_LOCK();
     for (size_t i = 0; i < loft_eh_ndone; i++) {
         loft_eh_push(cx, q, loft_eh_dones[i].id, 3, loft_eh_dones[i].status, loft_eh_dones[i].body.p,
@@ -773,8 +812,10 @@ typedef struct {
     uint8_t key[LOFT_EH_KEY];      /* that key */
     loft_eh_replay rx;             /* the authenticated seqs taken from this client */
     int bound;
+#if defined(LOFT_SOCKETS)
     struct sockaddr_storage addr;
     socklen_t alen;
+#endif
     int64_t last_seen, out_seq;
     loft_eh_slots slots;
     char *debug_name;  /* a debug client's registered name */
@@ -803,7 +844,9 @@ static void loft_eh_conn_reset(loft_cx *cx, loft_eh_conn *c) {
     c->rx.hi = 0;
     c->rx.seen = 0;
     c->bound = 0;
+#if defined(LOFT_SOCKETS)
     c->alen = 0;
+#endif
     c->last_seen = 0;
     c->out_seq = 0;
     loft_eh_slots_free(cx, &c->slots);
@@ -1235,6 +1278,9 @@ static uint8_t loft_kernel_listen(loft_cx *cx, int64_t port, int64_t tick_us) {
     }
     return 1;
 #else
+#if defined(LOFT_BROWSER)
+    fputs("engine_host: a page cannot be connected to: `run_client` and `run_local` run in one\n", stderr);
+#endif
     (void) port;
     (void) tick_us;
     return 0;
@@ -1372,7 +1418,9 @@ static int64_t loft_kernel_broadcast(loft_cx *cx, loft_str msg) {
  * 1803+, what `std::thread::sleep` uses) keeps it, and `Sleep` rounded UP is the fallback. */
 static void loft_eh_sleep_us(loft_cx *cx, int64_t us) {
     if (us <= 0) return;
-#if defined(_WIN32)
+#if defined(LOFT_BROWSER)
+    /* The wait of a page is the frame its turn ends in. */
+#elif defined(_WIN32)
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
@@ -1416,7 +1464,11 @@ static uint8_t loft_kernel_alive(loft_cx *cx) { return loft_ehk.up && loft_ehk.a
 static void loft_kernel_stop(loft_cx *cx) {
     if (loft_ehk.up) loft_ehk.alive = 0;
 }
-static void loft_kernel_frame(loft_cx *cx) {}
+static void loft_kernel_frame(loft_cx *cx) {
+#if defined(LOFT_BROWSER)
+    loft_wbi_ws_yield();
+#endif
+}
 
 /* `post`: a local event (`cid -1`) on the active role's queue, the connector's first. */
 static uint8_t loft_kernel_post(loft_cx *cx, loft_str msg) {
@@ -1592,6 +1644,8 @@ static void loft_ehc_reset(loft_cx *cx, int64_t tick_us) {
         for (size_t i = 0; i < loft_ehc.nctl; i++)
             if (loft_ehc.ctl_conns[i] >= 0) loft_sock_close(cx, loft_ehc.ctl_conns[i]);
     }
+#elif defined(LOFT_BROWSER)
+    if (loft_ehc.up && loft_ehc.conn >= 0) loft_wbi_ws_close(loft_ehc.conn);
 #endif
     free(loft_ehc.ctl_conns);
     loft_ehc.ctl_conns = 0;
@@ -1737,6 +1791,23 @@ static uint8_t loft_kernel_connect(loft_cx *cx, loft_str host, int64_t port, int
     loft_ehc.ctl = loft_ehc_ctl_listener(cx);
     loft_eh_touch_ready(cx, "connected", 1);
     return 1;
+#elif defined(LOFT_BROWSER)
+    /* The page waits, frame by frame, until its socket is open or refused. */
+    char *h = loft_cstr_own(cx, host), url[1024];
+    int n = snprintf(url, sizeof url, "ws://%s:%u/ws", h, (unsigned) (uint16_t) port);
+    free(h);
+    int32_t ws = n > 0 && (size_t) n < sizeof url ? loft_wbi_ws_connect(url, (size_t) n) : -1;
+    if (ws < 0) return 0;
+    int32_t state;
+    while ((state = loft_wbi_ws_state(ws)) == 0) loft_wbi_ws_yield();
+    if (state != 1) {
+        loft_wbi_ws_close(ws);
+        return 0;
+    }
+    loft_ehc_reset(cx, tick_us);
+    loft_ehc.conn = ws;
+    loft_eh_push(cx, &loft_ehc.events, 0, 0, 0, "", 0);
+    return 1;
 #else
     (void) host;
     (void) port;
@@ -1749,6 +1820,24 @@ static void loft_ehc_lost(loft_cx *cx) {
     loft_ehc.alive = 0;
     loft_ehc.udp_bound = 0;
     loft_eh_push(cx, &loft_ehc.events, 0, 2, 0, "", 0);
+}
+
+/* One frame of the server: a keyframe (`S:`) and a sync kind go to the newest-value slots, any
+ * other is an event, and then 1. */
+static int loft_ehc_take(loft_cx *cx, const loft_text *msg) {
+    int64_t seq;
+    const char *body;
+    size_t bl;
+    if (loft_eh_seq_frame(cx, msg->p, msg->len, &seq, &body, &bl)) {
+        loft_eh_conflate(cx, &loft_ehc.slots, seq, body, bl);
+        return 0;
+    }
+    if (loft_eh_is_sync(cx, msg->p, msg->len)) {
+        loft_eh_conflate_ws(cx, &loft_ehc.slots, msg->p, msg->len);
+        return 0;
+    }
+    loft_eh_push(cx, &loft_ehc.events, 0, 1, 0, msg->p, msg->len);
+    return 1;
 }
 
 /* `pump_client`: the control endpoint, HTTP completions, the server's WS frames (an `S:`-framed
@@ -1781,16 +1870,8 @@ static int64_t loft_kernel_client_pump(loft_cx *cx) {
         }
         frames++;
         bytes += msg.len;
-        int64_t seq;
-        const char *body;
-        size_t bl;
-        if (loft_eh_seq_frame(cx, msg.p, msg.len, &seq, &body, &bl)) {
-            loft_eh_conflate(cx, &loft_ehc.slots, seq, body, bl);
-        } else if (loft_eh_is_sync(cx, msg.p, msg.len)) {
-            loft_eh_conflate_ws(cx, &loft_ehc.slots, msg.p, msg.len);
-        } else {
+        if (loft_ehc_take(cx, &msg)) {
             queued += msg.len;
-            loft_eh_push(cx, &loft_ehc.events, 0, 1, 0, msg.p, msg.len);
             added++;
         }
         free(msg.p);
@@ -1842,6 +1923,27 @@ static int64_t loft_kernel_client_pump(loft_cx *cx) {
             else loft_ehc.last_keepalive = now;
         }
     }
+#elif defined(LOFT_BROWSER)
+    size_t queued = loft_eh_queued(cx, &loft_ehc.events), frames = 0, bytes = 0;
+    while (loft_ehc.alive && loft_ehc.conn >= 0 && loft_eh_room(cx, &loft_ehc.events, queued, frames, bytes)) {
+        if (loft_wbi_ws_poll(loft_ehc.conn) != 1) {
+            /* What the server sent before it closed has been read. */
+            if (loft_wbi_ws_state(loft_ehc.conn) != 1) {
+                loft_ehc_lost(cx);
+                added++;
+            }
+            break;
+        }
+        loft_text msg = { 0, 0, 0 };
+        loft_wp_fill(cx, &msg, loft_wbi_ws_msg_len(loft_ehc.conn), loft_ehc.conn, loft_wbi_ws_msg_copy);
+        frames++;
+        bytes += msg.len;
+        if (loft_ehc_take(cx, &msg)) {
+            queued += msg.len;
+            added++;
+        }
+        free(msg.p);
+    }
 #endif
     return added;
 }
@@ -1890,6 +1992,8 @@ static uint8_t loft_kernel_client_send(loft_cx *cx, loft_str msg) {
         return 0;
     }
     return 1;
+#elif defined(LOFT_BROWSER)
+    return loft_ehc.conn >= 0 && loft_wbi_ws_send(loft_ehc.conn, msg.p, msg.len) == 1;
 #else
     return 0;
 #endif
@@ -1915,11 +2019,15 @@ static loft_text loft_kernel_client_sync_payload(loft_cx *cx) {
     return t;
 }
 static uint8_t loft_kernel_client_udp_bound(loft_cx *cx) { return loft_ehc.up && loft_ehc.udp_bound; }
-static void loft_kernel_client_frame(loft_cx *cx) {}
+static void loft_kernel_client_frame(loft_cx *cx) { loft_kernel_frame(cx); }
 
-/* `default_host`: LOFT_HOST, else loopback. */
+/* `default_host`: LOFT_HOST, else loopback; in a page the host that served it. */
 static loft_text loft_kernel_default_host(loft_cx *cx) {
     loft_text t = { 0, 0, 0 };
+#if defined(LOFT_BROWSER)
+    loft_wp_fill(cx, &t, loft_wbi_origin_len(), 0, loft_wbi_origin_copy);
+    if (t.len) return t;
+#endif
     const char *h = getenv("LOFT_HOST");
     loft_push_cstr(cx, &t, h ? h : "127.0.0.1");
     return t;
@@ -2687,6 +2795,13 @@ static int64_t loft_kernel_http_fetch(loft_cx *cx, loft_str method, loft_str url
         free(q->headers);
         free(q);
     }
+#elif defined(LOFT_BROWSER)
+    int32_t h = loft_wbi_http_start(method.p, method.len, url.p, url.len, body.p, body.len, headers.p, headers.len);
+    loft_eh_fetches = (loft_eh_fetch *) realloc(loft_eh_fetches, (loft_eh_nfetch + 1) * sizeof *loft_eh_fetches);
+    if (!loft_eh_fetches) { fputs("loft: out of memory\n", stderr); abort(); }
+    loft_eh_fetches[loft_eh_nfetch].id = id;
+    loft_eh_fetches[loft_eh_nfetch].by = loft_now_us(cx) + 30000000;
+    loft_eh_fetches[loft_eh_nfetch++].h = h;
 #else
     (void) method;
     (void) url;
