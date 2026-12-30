@@ -20,9 +20,41 @@ use ir;
 use crt;
 use state;
 use fill_run;
-use bgen_image;
-use lil_frame;
 use lil_sampling;
+
+// The place in `tbl`'s (position, value) pairs of the last one at or before `pc`; -1 for none.
+fn pair_before(tbl: const vector<u32>, pc: integer) -> integer {
+  lo = 0;
+  hi = len(tbl) / 2;
+  #decreases hi - lo
+  while lo < hi {
+    mid = (lo + hi) / 2;
+    if (tbl[2 * mid] ?? 0) as integer <= pc { lo = mid + 1; } else { hi = mid; }
+  }
+  lo - 1
+}
+
+fn line_at(lines: const vector<u32>, pc: integer) -> integer {
+  k = pair_before(lines, pc);
+  if k < 0 { 0 } else { (lines[2 * k + 1] ?? 0) as integer }
+}
+
+fn lines_of(starts: const vector<u32>, lines: const vector<u32>, d: integer) -> vector<integer> {
+  from = (starts[d] ?? 0) as integer;
+  till = (starts[d + 1] ?? 0) as integer;
+  out: vector<integer> = [];
+  k = pair_before(lines, from - 1) + 1;
+  #decreases len(lines) / 2 - k
+  while 2 * k + 1 < len(lines) {
+    pc = (lines[2 * k] ?? 0) as integer;
+    if pc >= till {
+      break;
+    }
+    out += [pc, (lines[2 * k + 1] ?? 0) as integer];
+    k += 1;
+  }
+  out
+}
 
 // An operator this long, in microseconds, is given to its own line when it ends.
 const LONG = 50;
@@ -294,14 +326,14 @@ fn add_ngram(p: Prof, key: integer) {
 
 // One more run of operator `op`, under the line of the entry function that led to it, and its n-gram
 // window inside the current function.
-fn counted(p: Prof, st: const bgen_image::Stream, s: state::State, pc: integer, op: integer) {
+fn counted(p: Prof, img: ir::RunImage, s: state::State, pc: integer, op: integer) {
   d = s.frame_at(s.depth - 1).d_nr;
   if p.census != "" {
     settle_moved(p);
     // `call_pos` names the byte after the call instruction; subtract 1 so a statement-final call in
     // `main` attributes to its own line rather than the next (loft#1753).
     at = if s.depth > 1 { max(s.frame_at(1).call_pos - 1, 0) } else { pc };
-    line = lil_frame::line_at(st, at);
+    line = line_at(img.lines, at);
     key = "{line}:{d}:{op}";
     if p.counts[key] == null {
       p.counts += [Count { key: key, line: line, d: d, op: op, times: 0, copy: 0, relocate: 0, text_b: 0 }];
@@ -334,7 +366,7 @@ fn counted(p: Prof, st: const bgen_image::Stream, s: state::State, pc: integer, 
 
 // Function `d` of the program run to its end, as `fill_run::run_def` runs it, and measured into `t`.  A
 // program (not a test of a `suite`) reports what is asked of it here.
-pub fn run(b: ir::Bundle, img: ir::RunImage, st: const bgen_image::Stream, s: state::State, d: integer, t: Totals, suite: boolean) -> boolean {
+pub fn run(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer, t: Totals, suite: boolean) -> boolean {
   ef = fill_run::prepare_def(b, img, s, d);
   if !ef.ok {
     return false;
@@ -375,7 +407,7 @@ pub fn run(b: ir::Bundle, img: ir::RunImage, st: const bgen_image::Stream, s: st
       }
     }
     if p.census != "" || p.ngrams_out != "" {
-      counted(p, st, s, pc, op);
+      counted(p, img, s, pc, op);
     }
     if watched {
       _ = crt::watch_step(pc + 1);
@@ -396,8 +428,8 @@ pub fn run(b: ir::Bundle, img: ir::RunImage, st: const bgen_image::Stream, s: st
       if told != 0 || late {
         p.next_flush = ticks() as integer + p.flush_every;
         so_far = totals();
-        fold(so_far, p, b, st);
-        shown(p, b, st, so_far);
+        fold(so_far, p, b, img);
+        shown(p, b, img, so_far);
       }
       if told > 1 {
         if p.census != "" {
@@ -417,9 +449,9 @@ pub fn run(b: ir::Bundle, img: ir::RunImage, st: const bgen_image::Stream, s: st
     settle_moved(p);
     crt::op_census_arm(false);
   }
-  fold(t, p, b, st);
+  fold(t, p, b, img);
   if !suite {
-    shown(p, b, st, t);
+    shown(p, b, img, t);
     write_census(p, b, img);
     write_ngrams(p, img);
   }
@@ -440,9 +472,9 @@ fn function_name(b: ir::Bundle, d: integer) -> text {
   if n.starts_with("n_") || n.starts_with("t_") { ir::reader_name_of_key(n) } else { n }
 }
 
-fn function_at(st: const bgen_image::Stream, b: ir::Bundle, pc: integer) -> integer {
+fn function_at(starts: const vector<u32>, b: ir::Bundle, pc: integer) -> integer {
   for d in 0..len(b.data.definitions) {
-    if (st.starts[d] ?? 0) as integer <= pc && pc < (st.starts[d + 1] ?? 0) as integer {
+    if (starts[d] ?? 0) as integer <= pc && pc < (starts[d + 1] ?? 0) as integer {
       return d;
     }
   }
@@ -451,16 +483,16 @@ fn function_at(st: const bgen_image::Stream, b: ir::Bundle, pc: integer) -> inte
 
 struct Spot { func: text, place: text }
 
-fn spot(b: ir::Bundle, st: const bgen_image::Stream, pc: integer) -> Spot {
+fn spot(b: ir::Bundle, img: ir::RunImage, pc: integer) -> Spot {
   if pc <= 0 {
     return Spot { func: "(runtime)", place: "no site — before the first op" };
   }
-  d = function_at(st, b, pc);
+  d = function_at(img.starts, b, pc);
   if d < 0 {
-    return Spot { func: "?", place: "pc={pc} (line {lil_frame::line_at(st, pc)})" };
+    return Spot { func: "?", place: "pc={pc} (line {line_at(img.lines, pc)})" };
   }
   // What lays out the frame comes before the body's first line, and is the body's.
-  ls = lil_frame::lines_of(st, d);
+  ls = lines_of(img.starts, img.lines, d);
   line = ls[1] ?? 0;
   for i in 0..len(ls) / 2 {
     if ls[2 * i]! <= pc {
@@ -488,7 +520,7 @@ fn add_row(rows: &hash<Row[name]>, name: text, samples: integer, micros: integer
   rows[name]!.micros += micros;
 }
 
-fn fold(t: Totals, p: const Prof, b: ir::Bundle, st: const bgen_image::Stream) {
+fn fold(t: Totals, p: const Prof, b: ir::Bundle, img: ir::RunImage) {
   t.runs += 1;
   t.cpu = t.cpu || p.cpu;
   t.samples += p.samples;
@@ -501,7 +533,7 @@ fn fold(t: Totals, p: const Prof, b: ir::Bundle, st: const bgen_image::Stream) {
   t.alloc_sampled += p.alloc_sampled;
   if p.cpu {
     for x in p.sites {
-      at = spot(b, st, x.pc);
+      at = spot(b, img, x.pc);
       add_row(t.by_fn.of, at.func, x.samples, x.micros);
       add_row(t.by_line.of, "{at.place:<28} {at.func}", x.samples, x.micros);
     }
@@ -510,7 +542,7 @@ fn fold(t: Totals, p: const Prof, b: ir::Bundle, st: const bgen_image::Stream) {
     }
   }
   for x in p.allocs {
-    at = spot(b, st, x.pc);
+    at = spot(b, img, x.pc);
     path = chain(b, x.frames);
     key = "{at.func}\t{at.place}\t{path}";
     if t.allocs[key] == null {
@@ -678,7 +710,7 @@ struct FnRanked { bytes: integer, func: text, stores: integer }
 
 // Where the heap was when it was at its largest, or close below: what a program that gives all of it back
 // no longer shows at its end.
-fn report_heap(b: ir::Bundle, st: const bgen_image::Stream) {
+fn report_heap(b: ir::Bundle, img: ir::RunImage) {
   taken = crt::heap_peak();
   peak = taken[0] ?? 0;
   at = taken[1] ?? 0;
@@ -708,7 +740,7 @@ fn report_heap(b: ir::Bundle, st: const bgen_image::Stream) {
       break;
     }
     shown_rows += 1;
-    where_at = spot(b, st, h.pc);
+    where_at = spot(b, img, h.pc);
     named = if h.known < 0 || h.known >= len(b.types) { "?" } else { b.types[h.known]!.name };
     eprintln("  {size_of(h.bytes):>10}  {h.stores:>6} {if h.stores == 1 { "store" } else { "stores" }:<6}  {named:<24} {where_at.func:<20} {where_at.place}");
   }
@@ -721,7 +753,7 @@ fn report_heap(b: ir::Bundle, st: const bgen_image::Stream) {
       if seen > SITE_ROWS {
         rest += h.bytes;
       }
-      func = spot(b, st, h.pc).func;
+      func = spot(b, img, h.pc).func;
       if by_fn[func] == null {
         by_fn += [FnHeld { func: func, bytes: 0, stores: 0 }];
       }
@@ -746,9 +778,9 @@ fn report_heap(b: ir::Bundle, st: const bgen_image::Stream) {
   eprintln("  (texts held outside a store are not counted here)");
 }
 
-fn shown(p: const Prof, b: ir::Bundle, st: const bgen_image::Stream, t: const Totals) {
+fn shown(p: const Prof, b: ir::Bundle, img: ir::RunImage, t: const Totals) {
   if p.heap {
-    report_heap(b, st);
+    report_heap(b, img);
   }
   report(t);
 }
