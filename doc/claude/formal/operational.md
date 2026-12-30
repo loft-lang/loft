@@ -119,6 +119,13 @@ vector.  Guards: `loft-suite/rules/operational/E-Left/`.
                     call) are reduced to values where `p` is written, in order, each ONCE;
                  2. the other operands of the form are reduced, by (E-Left);
                  3. the ADDRESS of `p` is taken over the values of step 1 and read or written.
+             A position of step 1 names the ELEMENT that stood there.  Where step 2 moves that element
+             in its list (an insert, a removal, a reverse), a write to `p`, or to an element of the
+             list as a whole, goes to the element at its new position:
+                 `v[1] = f(v)`, `v[1].n = f(v)`, f puts one in front   ⟹   v[2] is written
+             Where step 2 removes it, or puts another record in its place that `p` goes deeper into,
+             the write goes nowhere, and the author is told where the program names that element.
+             A list that is given new contents as a whole keeps the position.
              Where step 2 inserts into, removes from or reorders a list, and changes only lists that
              lie outside the one the element of `p` stands in, the address is taken in the store as
              step 1 left it.  In every other case it is taken in the store as step 2 left it, and so
@@ -146,10 +153,11 @@ with `fn def(e: E, n: integer) -> &D { e.defs[n]! }`, is that path under a name
 A `grow` that puts a record in FRONT is the other case. In `e.ds[0]!.c[0]!.l = front(e)`, index 0 named
 a record before `front` ran, and names the new one afterwards. The element lies in the list `c`, which
 `front` leaves alone, so its address is found first and the write reaches the record the index named.
-A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes. No address of it
-stands, and the index names the new record: D-op-29. The value of a whole element,
-`e.ds[0]!.c[0] = R { a: 1, l: f(e) }`, is made before its place is looked for, and the index is read in the
-list that stands then.
+A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes, so no address of it
+stands. There the position moves with the element, as a walk's `x#index` does ((I-Index), iteration.md): the
+compiler keeps it in a local and writes its change beside the insert or the removal. A function that makes the
+move runs in a form that is handed the position and moves it (`parser::place_follow`). A write whose operands
+move nothing has no such local. What is not followed yet is D-op-29.
 
 A path differs here from a VARIABLE, whose contents are its value: `v[set(v)]` reads the list `v`
 held before `set` ran ((E-Left)), and `e.v[set(e)]` reads the one `e.v` holds after it.
@@ -723,10 +731,10 @@ drift apart; verified both backends —
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
 
-- **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves elements, where no address <!-- doc-lint: ok -->
-  found before it stands: to a field that lies in an element of that very list (`e.ds[0]!.n = front(e)`),
-  or behind a `-> &τ` call.  It lands in the element that stands in the place afterwards.  A write that goes
-  deeper loses its value when the operand removes its element.
+- **D-op-29** *(loft#3532, loft#3533)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
+  the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
+  `-> &τ` call; beside a `sort`; beside a call through a function value whose function is not known where it is
+  called; and where the operand moves the list a member of a linked group is itself written in.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

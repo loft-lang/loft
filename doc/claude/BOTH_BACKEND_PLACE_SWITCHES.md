@@ -107,3 +107,10 @@ struct argument a later argument rebinds is handed over as the new record
 With it off `args::copy_heap_operand` copies the operand into a store of its own first: for an
 operator wherever a later operand writes it, for a call only where it is rebound.  A call's
 argument written THROUGH its name stays shared (`@FR-F-ParamHeap`).
+
+**`LOFT_NO_PLACE_FOLLOW=1`** (`@FR-E-Place`, before the scope pass, BOTH backends) leaves a written place at the
+position the program wrote, where the right side moves the elements of its list: `v[1]!.n = f(v)`, with `f`
+inserting in front, then writes the element that arrived there.  With it off the position is a local that is
+changed beside each insert, removal or reverse, and a function that moves the list runs in a form handed that
+local (`f@pf_…`).  The first bisect step for a write that lands in a neighbour.
+`LOFT_PLACE_FOLLOW=report` names each write that is not followed, with the reason.

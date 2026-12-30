@@ -57,7 +57,9 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
                followed alike where the callee removes from it once, outside a loop, and
                does nothing else to it: the callee runs in a form that moves x#index and
                the walk's cursor beside its removal, and x is read again after the call
-               (C13 step 4).  Any other move inside a callee is not followed.  (A text's or text
+               (C13 step 4).  Any other move inside a callee is not followed.  The position a
+               program writes in the place of a write follows alike, and also through a
+               callee's inserts and reverses (operational.md, E-Place).  (A text's or text
                slice's c#index and c#after are its byte offsets in the underlying text t,
                (I-Text).)  The word is the loop's on every value a loop walks: on a File loop
                variable f, f#index is the loop's position, and the File's own offset is

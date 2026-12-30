@@ -47,8 +47,8 @@ refused for their value too: `pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` needs
 worked where the list happened to stay in place, and are refused all the same: `insert` and `remove` with a key that
 takes another element out of the outer list, `pick(e, 0).l.remove(cut(e, 0))`, or adds one that still fits.
 A value that inserts in front, removes, sorts or reverses leaves the write on the element its index named before it
-ran, where that element lies in a list of its own: `e.ds[0].c[0].l = f(e)`.  A field of the moved element itself,
-`e.ds[0].n = f(e)`, still lands in the element that stands there afterwards: take the value first, `v = f(e);`.
+ran: `e.ds[0].c[0].l = f(e)`.  Behind a link call, `pick(e, 0).n = f(e)`, and beside a `sort`, the write still lands
+in the element that stands there afterwards: take the value first, `v = f(e);`.
 
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
@@ -196,6 +196,13 @@ a value of its own.  Closures that only read the value are right now (loft#3364,
 `fn view(o: Holds) -> fn() -> integer { q = o.i; fn() -> integer { q.a } }` the closure still saw what the
 caller wrote into `o.i` afterwards, where every other plain bind is a copy.  To go on reading the caller's
 value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> integer { o.i.a }` (#3016).
+
+**A write follows its element when the right side moves the list.**  In `v[1].n = f(v)`, with `f` inserting a record
+in front, the write landed in the record that stood at position 1 afterwards; it goes to the record that
+stood there when the line began.  `v[1] = f(v)`, `v[1].n += f(v)` and `v[1].l.insert(0, f(v))` go the same way,
+for a removal, a reverse and an insert, in the line itself or in the functions it calls.  Where the right side
+removes that very record the write goes nowhere, and a warning says so.  A program that meant the position
+takes the value first: `x = f(v); v[1].n = x;` (loft#3555).
 
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
 `made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
@@ -1197,6 +1204,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
+`e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).
 
 **A write to a list that shares its records with a hash works its path out once.**  With `rs: vector<R>` and
 `h: hash<R[a]>` in one struct, `pick(e, 0).rs.clear()` and `pick(e, 0).h[2] = null` called `pick` twice, and it is

@@ -175,6 +175,7 @@ src/parser/method_calls.rs	not ported
 src/parser/nullable_slots.rs	not ported
 src/parser/parallel.rs	not ported
 src/parser/passes.rs	not ported
+src/parser/place_follow.rs	not ported
 src/parser/place_values.rs	not ported
 src/parser/places.rs	not ported
 src/parser/kept_kinds_tests.rs	host

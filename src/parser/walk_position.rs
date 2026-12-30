@@ -1153,7 +1153,7 @@ impl Parser {
     }
 
     /// [`Self::steps_text`] read back; a name this build does not know ends the place there.
-    fn steps_of(&self, text: &str) -> Vec<PlaceStep> {
+    pub(super) fn steps_of(&self, text: &str) -> Vec<PlaceStep> {
         let mut out = Vec::new();
         for t in text.split('|').filter(|t| !t.is_empty()) {
             let (head, name) = t.split_once('.').unwrap_or((t, ""));

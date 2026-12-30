@@ -1649,7 +1649,10 @@ impl Parser {
     ) -> u32 {
         let base = self.data.def(callee).name().to_string();
         let name = format!("{base}@wf{}{param}", if keep.is_some() { "k" } else { "" });
-        let known = self.data.def_nr(&name);
+        // A callee of a library keeps its forms beside it, in its own source.
+        let of = self.data.def(callee);
+        let key = crate::data::made_key(&name, of.made);
+        let known = self.data.source_nr(of.source, &key);
         if known != u32::MAX {
             return known;
         }
