@@ -2990,9 +2990,10 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
         rroot = place_root(e, x.code);
         return ex(el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }, ir::NdInt { n: el::def(e, rsd).known_type }]), el_types::with_deps(mt, if rroot >= 0 { [rroot] } else { [] }));
       }
-      // So is a struct-enum member, its record inline in the element (`OpGetField(…, pos, E)`).
+      // So is a struct-enum member, its record inline in the element (`OpGetField(…, pos, E)`); an
+      // `E?` one is the slot, which a value position reads through its tag (`enum_slot_read`).
       sed = match el_types::base(mt) { TyEnum { n: sen, is_ref: ser } => if ser { sen } else { -1 }, _ => -1 };
-      if td >= 0 && elem_read && index >= 0 && index < len(ee) && sed >= 0 && !(mt is TyOptional) {
+      if td >= 0 && elem_read && index >= 0 && index < len(ee) && sed >= 0 {
         // (A view of the vector's local, on both passes.)
         euw = unbox_cursor(e, vars, td, x.code);
         eroot = place_root(e, x.code);
@@ -4199,7 +4200,24 @@ fn peel_leaf_tuple_lhs(e: el::El, node: ir::Node) -> ir::Node {
     NdTuple { items } => if len(items) > 0 { peel_leaf_tuple_lhs(e, items[0]!) } else { u },
     NdBlock { block } => if block[0].name == "fn_ref_field_read" && len(block[0].operators) > 0 { peel_leaf_tuple_lhs(e, block[0].operators[0]!) } else { u },
     NdCall { def_nr: cd, args: ca } => if len(ca) == 1 && el::def(e, cd).name == "OpRefFromChildRec" { peel_leaf_tuple_lhs(e, ca[0]!) } else { u },
+    // (A member that may be absent is read behind its tag: the slot is what the test asks.)
+    NdIf { cond } => absent_member_slot(e, cond) ?? u,
     _ => u
+  }
+}
+
+// The slot whose tag `cond` asks, as `tuple_field_read_at` writes the read of an `E?` or tagged `S?`
+// member (`@FR-L-Null-Which`); null for any other test.
+fn absent_member_slot(e: el::El, cond: ir::Node) -> ir::Node? {
+  c = el_ir::unspan(cond);
+  match c {
+    NdCall { def_nr, args } => match el::def(e, def_nr).name {
+      "OpNot" | "OpEqInt" | "OpConvIntFromEnum" => absent_member_slot(e, args[0]!),
+      "OpGetEnum" => el_ir::unspan(args[0]!),
+      "OpGetInt4" => c,
+      _ => null
+    },
+    _ => null
   }
 }
 

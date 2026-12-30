@@ -1977,7 +1977,10 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     rec_fit = !is_ptr_mt && !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && member_record(e, mt) >= 0 && member_record(e, mt) == member_record(e, ht);
     // (`@FR-C-Var`: a variant literal's record lands in its enum's member.)
     var_of = match ht { TyReference { n: hvn } => if hvn >= 0 && el::def(e, hvn).def_type == el::DT_ENUM_VALUE { el::def(e, hvn).parent } else { -1 }, _ => -1 };
-    sen_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && el_convert::struct_enum(mt) && ((el_convert::struct_enum(ht) && el_types::struct_enum_def(mt) == el_types::struct_enum_def(ht)) || (var_of >= 0 && var_of == el_types::struct_enum_def(mt)));
+    // (`@FR-L-Null-Tag`: an `E?` member is absent where its slot's tag is zero, which the copy of an
+    // absent value writes.)
+    sen_null = (m is TyOptional) && el_convert::struct_enum(mt) && ((ht is TyNull) || (el_ir::unspan(items[m#index]!) is NdNull));
+    sen_fit = sen_null || ((m is TyOptional) || !(vts[m#index]! is TyOptional)) && el_convert::struct_enum(mt) && ((el_convert::struct_enum(ht) && el_types::struct_enum_def(mt) == el_types::struct_enum_def(ht)) || (var_of >= 0 && var_of == el_types::struct_enum_def(mt)));
     pen_fit = !el_convert::struct_enum(mt) && mt is TyEnum && ht is TyEnum && el_types::is_equal(e, mt, ht);
     vec_fit = ((m is TyOptional) || !(vts[m#index]! is TyOptional)) && mt is TyVector && match mt { TyVector { inner: mvin } => (ht is TyNull) || match ht { TyVector { inner: hvin } => el_types::is_unknown(hvin) || el_types::is_equal(e, mvin, hvin), _ => false }, _ => false };
     // (A keyed member takes a vector of its records too, filled in by key: loft#1675.)
@@ -2023,7 +2026,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     if ptr_fit || rec_fit || sen_fit {
       rkt_d = if ptr_fit { struct_ref(e, mt) } else if rec_fit { member_record(e, mt) } else { el_types::struct_enum_def(mt) };
       rkt = ir::NdInt { n: el::def(e, rkt_d).known_type };
-      src_rec = if ptr_fit && ht is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { item };
+      src_rec = if sen_null || (ptr_fit && ht is TyNull) { el::cl(e, "OpNullRefSentinel", []) } else { item };
       ops += [el::cl(e, "OpCopyRecord", [src_rec, el::cl(e, "OpGetField", [r, mpos, rkt]), rkt])];
     } else if key_fit {
       kkt = el_schema::keyed_type(e, el_types::without_deps(mt));

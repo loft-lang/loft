@@ -4,6 +4,7 @@
 // Expression elaboration, part: assignments to places (fields, elements, keyed slots), declarations
 // and record field defaults.
 // A compound write through a name that stands for a place is part of references `&T` (`@F21`).
+use el_place_write;
 use el_fn_sources;
 use el_ex_base::*;
 use ir;
@@ -619,7 +620,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         tplace_ve = ir::NdVar { n: f3_p };
       }
       vx = el_ex_tuple::as_other_tuple(e, vars, vx, el_ex_tuple::tuple_hint_type(e, ir::TyTuple { elems: velems })) ?? vx;
-      vw = el_ex_object::tuple_field_set(e, vars, velems, tplace_ve, 0, vx.code, vx.tp, "tuple_elem_set");
+      vw = el_place_write::tuple_place_write(e, vars, velems, tplace_ve, 0, vx.code, vx.tp, "tuple_elem_set");
       if vw == null && el_convert::refuse_field_apart(e, vx.tp, ir::TyTuple { elems: velems }, "", e.at) {
         return ex(ir::NdNull, ir::TyVoid);
       }

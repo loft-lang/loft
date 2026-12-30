@@ -479,6 +479,15 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
   code
 }
 
+// A tagged `S?` slot of type `wt` that may be read twice, as the value a tuple's member is: its
+// payload, or the absent record (`@FR-L-Null-Tag`).
+pub fn nullable_member_read(e: el::El, slot: ir::Node, wt: ir::TypeT) -> ir::Node {
+  syn = el_types::struct_enum_def(wt);
+  sd = el_ex_into::nullable_payload(e, syn);
+  some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
+  nullable_pick(e, slot, el_schema::field_position(e, some_kt, "payload"), el::def(e, sd).known_type, homed: el_schema::payload_has_home(e, sd))
+}
+
 // `nullable_pick`: the payload of slot `slot` where its discriminant says present, else the
 // reference null sentinel.
 pub fn nullable_pick(e: el::El, slot: ir::Node, payload_pos: integer, s_kt: integer, homed: boolean = false) -> ir::Node {
