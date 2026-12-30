@@ -1968,7 +1968,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
       if el_ex_slot::in_slot_form(e, vars, nsyn, items[m#index]!) || (is_nullable_wrapper(e, vts[m#index]!) && el_types::struct_enum_def(vts[m#index]!) == nsyn) {
         ops += [el::cl(e, "OpCopyRecord", [items[m#index]!, nslot, nkt])];
       } else {
-        ops += el_ex_slot::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!, fresh: true);
+        ops += el_ex_slot::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!);
       }
       continue;
     }

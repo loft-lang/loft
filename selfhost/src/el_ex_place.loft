@@ -618,6 +618,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         tsetup_ve = [el_ir::v_set(f3_p, peeled_vec_elem)];
         tplace_ve = ir::NdVar { n: f3_p };
       }
+      vx = el_ex_tuple::as_other_tuple(e, vars, vx, el_ex_tuple::tuple_hint_type(e, ir::TyTuple { elems: velems })) ?? vx;
       vw = el_ex_object::tuple_field_set(e, vars, velems, tplace_ve, 0, vx.code, vx.tp, "tuple_elem_set");
       if vw == null && el_convert::refuse_field_apart(e, vx.tp, ir::TyTuple { elems: velems }, "", e.at) {
         return ex(ir::NdNull, ir::TyVoid);

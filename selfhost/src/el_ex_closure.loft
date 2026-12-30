@@ -2907,7 +2907,8 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       if oc == null {
         return null;
       }
-      c = oc!.code;
+      // `@FR-H-Move`: the temporary ends here, so its member moves.
+      c = el_ex_tuple::named_move(oc!.code);
       ct = oc!.tp;
     }
     out += [c!];

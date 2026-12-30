@@ -674,6 +674,10 @@ pub fn drop_handoff_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
 // the release goes with the value instead of running at the function's end (@PLN163: a leased
 // capture copy returned from a lambda was released twice).
 pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> integer {
+  record = converted_tuple_record(b, args[0]!, f);
+  if record >= 0 {
+    return record;
+  }
   src = scope_scan::drop_bearing_source(s, args[0]!, f);
   dst = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
   to_buffer = dst >= 0 && (scope_fn::fn_label(f, dst).starts_with("__ref") || scope_fn::fn_label(f, dst) == "__retbuf" || scope_drops::is_promoted_ret_buffer(s, b, f, dst));
@@ -692,6 +696,30 @@ pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir
     return -1;
   }
   src
+}
+
+// port: fn converted_tuple_record
+// `@FR-H-Move` — the record of a stored tuple that is read into a temporary to become ANOTHER tuple
+// (`@FR-C-Tuple`): `(D, integer)` answered where `(D?, integer)` or `(D, float)` stands.  Every member
+// goes into the new tuple, so the record's one release goes with them, whatever the member copied here
+// is.  Only a record this frame holds for the compiler is moved from: one with a name of the author's,
+// or the caller's, keeps its release.  -1 for any other source.
+fn converted_tuple_record(b: ir::Bundle, src: ir::Node, f: ir::Function) -> integer {
+  if scope_fn::unspan(src) is not NdTupleGet { var, idx } {
+    return -1;
+  }
+  name = scope_fn::fn_label(f, var);
+  if !name.starts_with("__tret_") && !name.starts_with("__tconv_") {
+    return -1;
+  }
+  members = match scope_fn::base(scope_fn::tp(f, var)) { TyTuple { elems } => elems, _ => return -1 };
+  deps = own::depend_of(members[idx] ?? return -1);
+  if len(deps) != 1 {
+    return -1;
+  }
+  record = deps[0]!;
+  stored = match scope_fn::base(scope_fn::tp(f, record)) { TyReference { n } => b.data.definitions[n]!.name.starts_with("__tuple<"), _ => false };
+  if stored && !scope_fn::is_argument(f, record) && scope_fn::fn_label(f, record).starts_with("__ref_") { record } else { -1 }
 }
 
 // The copy frees its source (`0x8000`), or lands

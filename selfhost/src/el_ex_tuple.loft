@@ -1342,8 +1342,11 @@ pub fn unbox_tuple_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex
   }
   ves0 = match el_types::base(el_vars::tp(vars, v)) { TyTuple { elems: ve } => ve, _ => [] };
   ves = if len(ves0) > 0 { [for ve in ves0 { el_types::without_deps(ve) }] } else if x.tp is TyRefVar { [for ta in el::def(e, xtd).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }] } else { [] };
-  if len(ves) == 0 || el_types::tuple_def_of(e, ves) != xtd || (el_types::peel_link(x.tp) is TyOptional) || (el_vars::tp(vars, v) is TyOptional) {
+  if len(ves) == 0 || (el_types::peel_link(x.tp) is TyOptional) || (el_vars::tp(vars, v) is TyOptional) {
     return x;
+  }
+  if el_types::tuple_def_of(e, ves) != xtd {
+    return as_other_tuple(e, vars, x, el_vars::tp(vars, v)) ?? x;
   }
   // What a call, or a choice no arm of which names a place, answers is read where it lies.
   fresh = !e.first_pass && env_variable("LOFT_NO_TUPLE_CHOICE_COPY") == null && (x.tp is TyReference) && match el_ir::unspan(x.code) {
@@ -2219,17 +2222,22 @@ pub fn tuple_whole_bind_copy(e: el::El, vars: el_vars::Vars, src: integer, elems
       return null;
     }
     // `@FR-H-Move`: a member this bind copied is MOVED into the new tuple, its block named so.
-    match c!.code {
-      NdBlock { block } => {
-        bl = block[0]!;
-        bl.name = "tuple_member_move";
-        items += [ir::NdBlock { block: [bl] }];
-      },
-      _ => { items += [c!.code]; }
-    }
+    items += [named_move(c!.code)];
     tps += [c!.tp];
   }
   ex(ir::NdTuple { items: items }, ir::TyTuple { elems: tps })
+}
+
+// The copy `n` of a member whose tuple ends with it, its block named so (`@FR-H-Move`).
+pub fn named_move(n: ir::Node) -> ir::Node {
+  match n {
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.name = "tuple_member_move";
+      ir::NdBlock { block: [bl] }
+    },
+    _ => n
+  }
 }
 
 // port: snapshot_tuple_self_read (`@FR-O-Detach`)
@@ -3891,26 +3899,32 @@ pub fn unbox_for_declared(e: el::El, vars: el_vars::Vars, x: Ex, declared: ir::T
   ub!
 }
 
+// The stored tuple `x` as the other tuple `to` it goes into (`@FR-C-Tuple`, `stored_tuple_widens`):
+// read out at its own members, each converted.  Null for any other value.
+pub fn as_other_tuple(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex? {
+  want = match to { TyTuple { elems } => elems, _ => return null };
+  if !el_convert::stored_tuple_widens(e, x.tp, to) {
+    return null;
+  }
+  if e.first_pass {
+    return ex(x.code, el_types::without_deps(to));
+  }
+  held = unbox_for_declared(e, vars, x, to);
+  made = el_ex_closure::tuple_declared(e, vars, held, want) ?? return null;
+  ex(made, el_ex_closure::converted_tuple_type(made, held, want))
+}
+
 // port: fn unbox_stored_tuple_tail
 // loft#1742: a stored tuple (`__tuple<text,integer>`) answered where a tuple with a wider member is
-// declared (`__tuple<text,float>`) is read into a `_tret_N` tuple first, whose members the build
-// into the declared record converts (`@FR-C-Num`).  `x` as it is for any other pair.  Asked by both
+// declared (`__tuple<text,float>`, `@FR-C-Num`; `__tuple<text?,integer>`, `@FR-C-Tuple`) is read into
+// a `_tret_N` tuple first, whose members the build into the declared record converts.  `x` as it is for any other pair.  Asked by both
 // return sites, the tail of a body and a `return` statement.
 pub fn unbox_stored_tail(e: el::El, vars: el_vars::Vars, x: Ex, result: ir::TypeT) -> Ex {
   rtd = match result { TyReference { n } => n, _ => -1 };
-  if e.first_pass || rtd < 0 || !(x.tp is TyReference) || !el_convert::changes_representation(e, x.tp, result) {
+  if e.first_pass || rtd < 0 || !(x.tp is TyReference) || !el_convert::stored_tuple_widens(e, x.tp, result) {
     return x;
   }
-  declared = [for ra in el::def(e, rtd).attributes { ra.typedef[0] ?? ir::TyVoid }];
-  std = match x.tp { TyReference { n: sn } => sn, _ => -1 };
-  for sa in el::def(e, std).attributes {
-    sm = sa.typedef[0] ?? ir::TyVoid;
-    dm = declared[sa#index] ?? ir::TyVoid;
-    if !el_types::is_equal(e, el_types::without_deps(sm), el_types::without_deps(dm)) && !el_convert::member_changes(e, sm, dm) {
-      return x;
-    }
-  }
-  ub = unbox_for_declared(e, vars, x, ir::TyTuple { elems: declared });
+  ub = unbox_for_declared(e, vars, x, tuple_hint_type(e, result));
   if !(ub.tp is TyTuple) {
     return x;
   }
