@@ -16,6 +16,7 @@ use held;
 use scope_backings;
 use scope_fn;
 use scope_scan;
+use scope_capture_builds;
 use scope_variants;
 use scope_displaced_closure;
 
@@ -816,6 +817,19 @@ fn add_base(bases: vector<integer>, v: integer) {
   }
 }
 
+// An arm whose value is built in a buffer of the frame (`{ c = w[i]; c }`, the copy a view leaves its
+// block in) answers that buffer's store, which frees itself (loft#3208).  Says whether the arm
+// answers nothing else.
+fn add_self_freed(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir::Function, bases: vector<integer>) -> boolean {
+  buffers: vector<integer> = [];
+  scope_capture_builds::adopted_work_refs(b, a, f, s.ops.database, buffers);
+  buffers = [for w in buffers if !scope_fn::is_skip_free(f, w) { w }];
+  for w in buffers {
+    add_base(bases, w);
+  }
+  scope_capture_builds::answers_only(b, a, buffers)
+}
+
 // The one variable whose store a borrowed arm of this `ncc` block answers, where every other
 // arm yields a store the frame owns; null for none.  Every variable an arm's store
 // may be: a borrowed default and each further one (loft#2648), a projection subject's root
@@ -838,7 +852,7 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
         },
         _ => {}
       }
-      if arm_owned(s, b, a) {
+      if add_self_freed(s, b, a, f, bases) || arm_owned(s, b, a) {
         continue;
       }
       if !env_set("LOFT_NO_NCC_SUBJECT_ROOT") {
@@ -900,7 +914,7 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
       }
       continue;
     }
-    if !arm_owned(s, b, a) {
+    if !add_self_freed(s, b, a, f, bases) && !arm_owned(s, b, a) {
       roots: vector<integer> = [];
       if !own::view_root_slots(b, a, roots) || len(roots) != 1 {
         return null;

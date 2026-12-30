@@ -1264,6 +1264,13 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 where `ident` answers its argument, stopped the program with a store freed twice, and so did the method form
 `V { x: 1 }.me() ?? …`.  2026.12.0 was right (loft#3538).
 
+**A choice or a block in front of `??` is released once.**  `r = { c = w[i]; c } ?? V { … }` stopped the
+program with "a store was freed twice" (loft#3208).  So did a function that answers `(if c {
+ident(V { … }) } else { null }) ?? V { … }`, where `ident` hands its argument back; that one could
+answer the default for the value (loft#3542).  Below an earlier `return` the same answer left one
+record behind for each call (loft#3545), and so did `r = maybe(…) ?? ident(V { … })` for a name that
+already had a value (loft#3541).
+
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
 

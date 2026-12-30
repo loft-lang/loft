@@ -896,6 +896,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // subject temp and the temps holding its defaults are reset behind the bind.
   moved_joins = scope_inline_returns::moved_join_holders(b, value, f);
   if len(moved_joins) > 0 {
+    keep_copied_arguments_buffer(s, b, v, scanned, moved_joins, f);
     unmoved: vector<integer> = [];
     for vt in viewed {
       if !scope_fn::has(moved_joins, vt) {
@@ -3122,6 +3123,30 @@ fn keyed_store_type_of(b: ir::Bundle, t: ir::TypeT, unspanned: ir::Node) -> inte
     _ => {}
   }
   ir_fill_loop::keyed_type_row(b, t)
+}
+
+// `@FR-O-Buffer`: a default `ident(V { … })` that a moved join answers through its lift: the lift
+// copies what the call hands back, so `v` takes the COPY and the literal's buffer stays the owner of
+// its own record.  Paired with `v` ahead of the lift, it was released by nobody once `v` was
+// assigned more than once.
+fn keep_copied_arguments_buffer(s: scope_scan::Scopes, b: ir::Bundle, v: integer, n: ir::Node, lifts: vector<integer>, f: ir::Function) {
+  match n {
+    NdSet { var: t, inner } => {
+      callee = match scope_fn::unspan(inner) { NdCall { def_nr } => def_nr, _ => -1 };
+      if callee >= 0 && scope_fn::has(lifts, t) && scope_fn::fn_label(f, t).starts_with("__lift_") {
+        av = scope_backings::delivered_work_ref(b, inner, f);
+        // `FirstArm::holds_own_store` of a loft call: a join, an adopt or a copy.
+        owns = binds::loft_defined(b, callee) && (!b.data.definitions[callee]!.returned_ref || len(scope_fn::deps(f, t)) == 0);
+        if av >= 0 && owns && scope_scan::get(s.literal_buffer, av) == v {
+          scope_scan::put(s.literal_buffer, av, -1);
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    keep_copied_arguments_buffer(s, b, v, c, lifts, f);
+  }
 }
 
 // `@FR-O-Buffer`, `@FR-H-FreeTwice`: the store of temp `t` moves into `v`, and with it the

@@ -2098,6 +2098,7 @@ impl Scopes<'_> {
         // releases what `v` now owns.
         let moved_joins = moved_join_holders(value, function, data);
         viewed.retain(|t| !moved_joins.contains(t));
+        self.keep_copied_arguments_buffer(v, &scanned, &moved_joins, function, data);
         for t in moved_joins {
             self.moved_join_vars.insert(t);
             if !self.moved_temps.contains(&(ov, t)) {
@@ -3710,6 +3711,38 @@ impl Scopes<'_> {
         for w in self.paired_witness.values_mut() {
             if *w == t {
                 *w = v;
+            }
+        }
+    }
+
+    /// `@FR-O-Buffer` — a default `ident(V { … })` that a moved join answers through its lift: the
+    /// lift copies what the call hands back, so `v` takes the COPY and the literal's buffer stays
+    /// the owner of its own record.  Paired with `v` ahead of the lift, it was released by nobody
+    /// once `v` was assigned more than once.
+    fn keep_copied_arguments_buffer(
+        &mut self,
+        v: u16,
+        scanned: &Value,
+        lifts: &[u16],
+        function: &Function,
+        data: &Data,
+    ) {
+        let mut copied = Vec::new();
+        scanned.walk(&mut |n| {
+            if let Value::Set(t, call) = n
+                && lifts.contains(t)
+                && function.label(*t).starts_with("__lift_")
+                && matches!(call.unspan(), Value::Call(..))
+                && let Some(av) = delivered_work_ref(call, function, data)
+                && crate::bind_lowering::first_arm(data, self.d_nr, function, *t, call)
+                    .holds_own_store()
+            {
+                copied.push(av);
+            }
+        });
+        for av in copied {
+            if self.literal_buffer.get(&av) == Some(&v) {
+                self.literal_buffer.remove(&av);
             }
         }
     }

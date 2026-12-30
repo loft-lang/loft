@@ -13,7 +13,7 @@ use super::capture_adoption::{
 };
 use super::closure_keep::pass_confined_records;
 use super::insert_free::expr_ends_in_return;
-use crate::data::{Data, Type, Value, v_if};
+use crate::data::{Block, Data, Type, Value, v_if};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 pub(crate) use crate::variables::CaptureBuilds;
 use crate::variables::Function;
@@ -53,17 +53,38 @@ fn inline_literal_work_ref(rhs: &Value, function: &Function, data: &Data) -> Opt
     built_here.then_some(av)
 }
 
+/// The operator that answers the value of `ops`: the last, before the releases of what the block
+/// bound (`{ c = w[i]; d = c; d }` copies `d` out and releases it behind the copy).
+fn answered_op<'a>(ops: &'a [Value], data: &Data) -> Option<&'a Value> {
+    ops.iter().rev().find(|o| match o.unspan() {
+        Value::Line(_) => false,
+        Value::Call(d, _) => !data.op_sets().frees.contains(d),
+        _ => true,
+    })
+}
+
+/// Is every value `v` can answer the store of one of `buffers`, or absent?
+pub(super) fn answers_only(v: &Value, buffers: &[u16], data: &Data) -> bool {
+    match v.unspan() {
+        Value::Var(x) => buffers.contains(x),
+        Value::Null => true,
+        Value::Call(d, args) => args.is_empty() && data.def(*d).name() == "OpNullRefSentinel",
+        Value::If(_, t, f) => answers_only(t, buffers, data) && answers_only(f, buffers, data),
+        Value::Block(b) => {
+            answered_op(&b.operators, data).is_some_and(|last| answers_only(last, buffers, data))
+        }
+        Value::Insert(ops) => {
+            answered_op(ops, data).is_some_and(|last| answers_only(last, buffers, data))
+        }
+        _ => false,
+    }
+}
+
 /// Every construction work-ref a right-hand side DELIVERS to the binding it is assigned to:
 /// [`inline_literal_work_ref`] at the value's tail, reached through each `if` arm (a `match`
 /// lowers to `if`s) and each block's last operator.  `if c { S { … } } else { S { … } }`
 /// delivers one of two, and the binding adopts whichever arm ran.
 pub(super) fn adopted_work_refs(rhs: &Value, function: &Function, data: &Data, out: &mut Vec<u16>) {
-    let tail = |ops: &[Value]| {
-        ops.iter()
-            .rev()
-            .find(|o| !matches!(o.unspan(), Value::Line(_)))
-            .cloned()
-    };
     match rhs.unspan() {
         Value::If(_, t, f) => {
             adopted_work_refs(t, function, data, out);
@@ -72,13 +93,19 @@ pub(super) fn adopted_work_refs(rhs: &Value, function: &Function, data: &Data, o
         Value::Block(bl) => {
             if let Some(w) = inline_literal_work_ref(rhs, function, data) {
                 out.push(w);
-            } else if let Some(last) = tail(&bl.operators) {
-                adopted_work_refs(&last, function, data, out);
+            } else if let Some(last) = answered_op(&bl.operators, data) {
+                adopted_work_refs(last, function, data, out);
+                // The subject of a `??` or a `!` is read once into a temp the block then
+                // answers, and a temp that frees nothing hands on what it was bound to
+                // (loft#3208).
+                if let Some(subject) = handed_on_subject(bl, last, function) {
+                    adopted_work_refs(subject, function, data, out);
+                }
             }
         }
         Value::Insert(ops) => {
-            if let Some(last) = tail(ops) {
-                adopted_work_refs(&last, function, data, out);
+            if let Some(last) = answered_op(ops, data) {
+                adopted_work_refs(last, function, data, out);
             }
         }
         // `st = id(P { … })` — a callee that hands its parameter back whole delivers the
@@ -94,6 +121,27 @@ pub(super) fn adopted_work_refs(rhs: &Value, function: &Function, data: &Data, o
         }
         _ => {}
     }
+}
+
+/// The subject of the `??` or `!` block `bl`, where its answer `last` may be the temp that holds
+/// it and that temp releases nothing.
+fn handed_on_subject<'a>(bl: &'a Block, last: &Value, function: &Function) -> Option<&'a Value> {
+    fn answers(v: &Value, t: u16) -> bool {
+        match v.unspan() {
+            Value::Var(x) => *x == t,
+            Value::If(_, a, b) => answers(a, t) || answers(b, t),
+            _ => false,
+        }
+    }
+    if bl.name != "ncc" && bl.name != "ncr" {
+        return None;
+    }
+    bl.operators.iter().find_map(|o| match o.unspan() {
+        Value::Set(t, subject) if function.is_skip_free(*t) && answers(last, *t) => {
+            Some(&**subject)
+        }
+        _ => None,
+    })
 }
 
 /// `LOFT_NO_CALL_DELIVERED_PAIR=1` (STORE_RECORDS.md § The checks): a work-ref a call hands back
