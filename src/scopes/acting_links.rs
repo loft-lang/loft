@@ -360,33 +360,110 @@ fn group_writes<'v>(ops: &'v [Value], vars: &Function, data: &Data) -> Vec<Group
 /// (`Parser::hold_calling_place`).
 pub(super) const HELD: &str = "_called_";
 
-/// Only a link call with an effect of its own is held over what may move its record: the path of any
-/// other is written out again where the held name stands, and finds the record where it is then.
-/// Asked once every body is parsed, since a function further down may be the one called.
-pub(super) fn name_idle_paths_again(data: &mut Data) {
-    for d in 0..data.definitions() {
+/// The block that makes the record a group's element is given, in front of the search for the element
+/// (`Parser::value_first`).
+pub(crate) const VALUE_FIRST: &str = "value_first";
+
+/// Does the key that runs while the first of `ops` holds a record move a list otherwise than by adding
+/// to it?  The key runs up to the first use of the held name; a value made there is no key.
+fn key_moves_elements(
+    ops: &[Value],
+    held: u16,
+    vars: &Function,
+    data: &Data,
+    disturbed: &DisturbedParams,
+    targets: &super::args::FnTargets,
+    seen: &mut std::collections::HashMap<u32, bool>,
+) -> bool {
+    for op in &ops[1..] {
+        if !matches!(op.unspan(), Value::Block(b) if b.name == VALUE_FIRST)
+            && calls_that_shift(op, vars, data, disturbed, targets, seen)
+        {
+            return true;
+        }
+        if op.reads_var(held) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Does `v` call a function that moves a list otherwise than by adding to it?
+pub(super) fn calls_that_shift(
+    v: &Value,
+    vars: &Function,
+    data: &Data,
+    disturbed: &DisturbedParams,
+    targets: &super::args::FnTargets,
+    seen: &mut std::collections::HashMap<u32, bool>,
+) -> bool {
+    v.any_node(&mut |n| {
+        let (args, shifts) = match n {
+            Value::Call(d, args) if data.loft_defined(*d) => (args, true),
+            Value::CallRef(_, args) => (args, true),
+            _ => return false,
+        };
+        // Its arguments are nodes of their own; one that is handed no record moves nothing.
+        shifts
+            && args.iter().any(|a| {
+                !matches!(a.unspan(), Value::Var(x) if crate::data::is_scalar(vars.tp(*x)))
+                    && call_arg_at(a, data).is_some()
+            })
+            && super::args::list_move(n, None, data, Some(disturbed), targets, seen)
+                == super::args::ListMove::Other
+    })
+}
+
+/// A record is held over what may move it only behind a link call with an effect of its own, or where the
+/// key moves elements otherwise than by adding: the path of any other is written out again where the
+/// held name stands, and finds the record where it is then.  Asked once every body is parsed, since a
+/// function further down may be the one called.
+pub(super) fn name_idle_paths_again(data: &mut Data, database: &crate::database::Stores) {
+    let holds = |d: u32, data: &Data| {
+        let vars = &data.def(d).variables;
+        !vars.done && (0..vars.count()).any(|v| vars.name(v).starts_with(HELD))
+    };
+    let holding: Vec<u32> = (0..data.definitions())
+        .filter(|&d| holds(d, data))
+        .collect();
+    if holding.is_empty() {
+        return;
+    }
+    let disturbed = {
+        let _param_writes = crate::parser::param_writes_summary_lazy(data);
+        let _written_params = crate::use_analysis::written_params_summary_lazy(data);
+        super::disturbance::disturbed_params_map(data, Some(database))
+    };
+    let mut seen = std::collections::HashMap::default();
+    for d in holding {
         let def = data.def(d);
         let vars = &def.variables;
-        if vars.done || !(0..vars.count()).any(|v| vars.name(v).starts_with(HELD)) {
-            continue;
-        }
+        let targets = super::phase::collect_fnref_targets(&def.code, vars);
         let mut idle: HashMap<u16, Value> = HashMap::default();
         def.code.walk(&mut |n| {
-            if let Value::Set(v, path) = n
-                && vars.name(*v).starts_with(HELD)
-                && link_under(path, data).is_none_or(|(link, _)| {
-                    matches!(link.unspan(), Value::Call(l, _) if super::args::place_call_repeats(data, *l))
-                })
-            {
-                let path = match path.unspan() {
-                    Value::Call(op, args)
-                        if data.def(*op).name() == "OpGetField" && args.get(1) == Some(&Value::Int(0)) =>
-                    {
-                        args[0].clone()
-                    }
-                    _ => path.as_ref().clone(),
-                };
-                idle.insert(*v, path);
+            let ops = match n {
+                Value::Insert(ops) => ops,
+                Value::Block(b) | Value::Loop(b) => &b.operators,
+                _ => return,
+            };
+            for (k, op) in ops.iter().enumerate() {
+                if let Value::Set(v, path) = op.unspan()
+                    && vars.name(*v).starts_with(HELD)
+                    && link_under(path, data).is_none_or(|(link, _)| {
+                        matches!(link.unspan(), Value::Call(l, _) if super::args::place_call_repeats(data, *l))
+                    })
+                    && !key_moves_elements(&ops[k..], *v, vars, data, &disturbed, &targets, &mut seen)
+                {
+                    let path = match path.unspan() {
+                        Value::Call(op, args)
+                            if data.def(*op).name() == "OpGetField" && args.get(1) == Some(&Value::Int(0)) =>
+                        {
+                            args[0].clone()
+                        }
+                        _ => path.as_ref().clone(),
+                    };
+                    idle.insert(*v, path);
+                }
             }
         });
         if idle.is_empty() {

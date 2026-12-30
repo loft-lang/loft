@@ -337,9 +337,9 @@ impl Parser {
     /// `@FR-E-Place` — a write to `place`, a member of a linked group, names the record it lies in
     /// again for every other member.  Where the path to that record calls something (`pick(e, 0).es`,
     /// `e.ds[next(e)].es`), the record is held in a variable first, so the path runs once.  Where
-    /// something `beside` it, an index, a key or the value written, may move the record, only what a
-    /// `-> &T` call answers is held, under a name of its own: whether that call has an effect, and
-    /// whether the record does move, is judged when every body is known (`scopes::acting_links`).
+    /// something `beside` it, an index, a key or the value written, may move the record, it is held
+    /// under a name of its own: whether a `-> &T` call in the path has an effect, and whether the record
+    /// does move, is judged when every body is known (`scopes::acting_links`).
     pub(crate) fn hold_calling_place(
         &mut self,
         place: &mut Value,
@@ -349,21 +349,17 @@ impl Parser {
         if self.first_pass || !self.addressing_has_effects(place) {
             return None;
         }
-        let name = if !beside.iter().any(|v| self.may_move_a_record(v)) {
-            "held"
-        } else if place
-            .any_node(&mut |n| matches!(n, Value::Call(d, _) if self.data.def(*d).returned_ref))
-        {
+        let name = if beside.iter().any(|v| self.may_move_a_record(v)) {
             "called"
         } else {
-            return None;
+            "held"
         };
         self.hold_record_as(place, tp, u16::MAX, name)
     }
 
     /// Does `v` call something that is handed more than a scalar or a text, so that a record held over
     /// it may have moved?
-    fn may_move_a_record(&self, v: &Value) -> bool {
+    pub(crate) fn may_move_a_record(&self, v: &Value) -> bool {
         v.any_node(&mut |n| match n {
             Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => true,
             Value::Call(d, _) => {
@@ -384,6 +380,40 @@ impl Parser {
             }
             _ => false,
         })
+    }
+
+    /// `@FR-E-Place` — runs the record `val`, which may move the list it is written into, in front of the
+    /// write: `write` copies it out of the variable it stands in, and the element is found after it.
+    /// `None` for a value that moves nothing, or that is no record made here or by a call.
+    pub(crate) fn value_first(
+        &mut self,
+        val: &Value,
+        tp: &Type,
+        write: &mut Value,
+    ) -> Option<Value> {
+        if self.first_pass || !self.may_move_a_record(val) {
+            return None;
+        }
+        let (ops, made) = match val.unspan() {
+            Value::Block(b) if let Some((Value::Var(made), ops)) = b.operators.split_last() => {
+                (ops.to_vec(), Value::Var(*made))
+            }
+            Value::Call(..) => {
+                let (named, made) = self.name_maybe_absent_source(val, tp);
+                (vec![named?], made)
+            }
+            _ => return None,
+        };
+        write.map_nodes(&mut |n| {
+            if n.unspan() == val.unspan() {
+                *n = made.clone();
+            }
+        });
+        Some(crate::data::v_block(
+            ops,
+            Type::Void,
+            crate::scopes::VALUE_FIRST,
+        ))
     }
 
     /// What a write to an opened list owes the group (`owed`), made only where the list it found is

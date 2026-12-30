@@ -1403,9 +1403,11 @@ impl Parser {
         self.change_var_type(found, elem_tp);
         self.vars.mark_inline_ref(found);
         self.vars.set_skip_free(found);
+        let mut write = build(self, Value::Var(found), &to);
+        ops.extend(self.value_first(val, elem_tp, &mut write));
         ops.push(Value::Set(found, Box::new(to.clone())));
         ops.extend(self.group_sibling_unlinks(&holders, &Value::Var(found)));
-        ops.push(build(self, Value::Var(found), &to));
+        ops.push(write);
         if relink {
             ops.extend(self.group_relink(&holders, &Value::Var(found)));
         }

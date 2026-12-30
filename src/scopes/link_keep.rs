@@ -404,7 +404,62 @@ impl Facts<'_> {
         });
         self.names(code, vars, &mut out);
         self.read_beside_a_move(code, vars, &mut memo, &mut out);
+        self.beside_a_shift(code, vars, &targets, &mut out);
         out
+    }
+
+    /// The link calls whose record an operand of the same form moves otherwise than by adding to its list
+    /// (an insert, a removal, another order, an element written over): the record is copied where the call
+    /// stands, since the place it answered may be another element's by the time it is read or written.
+    fn beside_a_shift(
+        &self,
+        code: &Value,
+        vars: &Function,
+        targets: &HashMap<u16, u32>,
+        out: &mut Plan,
+    ) {
+        let (data, Some(disturbed)) = (self.data, self.disturbed.as_ref()) else {
+            return;
+        };
+        let mut seen = std::collections::HashMap::default();
+        let mut shifts = |v: &Value, holder: u16| {
+            self.moved_in(v, holder, vars)
+                && super::acting_links::calls_that_shift(
+                    v, vars, data, disturbed, targets, &mut seen,
+                )
+        };
+        let mut found: Vec<(*const Value, u16)> = Vec::new();
+        code.walk(&mut |n| match n {
+            Value::Call(d, args) => {
+                // The value of a record copy runs before its place.
+                let copies = data.def(*d).name() == "OpCopyRecord";
+                for (i, path) in args.iter().enumerate() {
+                    if let Some((link, holder)) = link_under(path, data)
+                        && args
+                            .iter()
+                            .enumerate()
+                            .any(|(j, a)| (j > i || copies && j != i) && shifts(a, holder))
+                    {
+                        found.push((std::ptr::from_ref(link), holder));
+                    }
+                }
+            }
+            Value::Insert(ops) => shifted_places(ops, vars, data, &mut shifts, &mut found),
+            Value::Block(b) | Value::Loop(b) => {
+                shifted_places(&b.operators, vars, data, &mut shifts, &mut found);
+            }
+            _ => {}
+        });
+        if found.is_empty() {
+            return;
+        }
+        out.links.extend(found.iter().copied());
+        statements_around(
+            code,
+            &found.iter().map(|f| f.0).collect(),
+            code,
+            &mut out.args,
+        );
     }
 
     /// The acting link calls an operator reads through before an operand of the same operator moves
@@ -507,6 +562,43 @@ impl Facts<'_> {
                 .any(|(j, a)| hands_one(a) && self.moves(*d, args, j, holder, vars, false)),
             _ => false,
         })
+    }
+}
+
+/// The link calls behind a place the lowering named in `ops`, where a call before the last use of that name
+/// `shifts` what the link's holder holds; for the element of a linked group, also the value made before it.
+fn shifted_places(
+    ops: &[Value],
+    vars: &Function,
+    data: &Data,
+    shifts: &mut dyn FnMut(&Value, u16) -> bool,
+    found: &mut Vec<(*const Value, u16)>,
+) {
+    let value = ops.iter().position(
+        |o| matches!(o.unspan(), Value::Block(b) if b.name == super::acting_links::VALUE_FIRST),
+    );
+    for (k, op) in ops.iter().enumerate() {
+        if value.is_some_and(|at| at < k) {
+            let value = &ops[value.unwrap_or(k)];
+            op.walk(&mut |n| {
+                if let Value::Call(_, args) = n
+                    && let Some(path) = args.first()
+                    && let Some((link, holder)) = link_under(path, data)
+                    && shifts(value, holder)
+                {
+                    found.push((std::ptr::from_ref(link), holder));
+                }
+            });
+        }
+        if let Value::Set(v, path) = op.unspan()
+            && vars.is_compiler_generated(*v)
+            && by_place(vars.tp(*v))
+            && let Some((link, holder)) = link_under(path, data)
+            && let Some(last) = ops[k + 1..].iter().rposition(|o| o.reads_var(*v))
+            && ops[k + 1..=k + 1 + last].iter().any(|o| shifts(o, holder))
+        {
+            found.push((std::ptr::from_ref(link), holder));
+        }
     }
 }
 
@@ -645,7 +737,7 @@ fn names_beside_copies(v: &Value, holder: u16) -> bool {
 }
 
 pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Stores) {
-    super::acting_links::name_idle_paths_again(data);
+    super::acting_links::name_idle_paths_again(data, database);
     if !crate::keys::link_in_place_enabled()
         || crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_KEEP"))
     {
@@ -676,6 +768,10 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
         };
         candidates
             .into_iter()
+            // A body with a refused write is not run.
+            .filter(|&d| {
+                super::acting_links::refusals(data, d, facts.disturbed.as_ref()).is_empty()
+            })
             .map(|d| (d, facts.plan(&data.def(d).code, &data.def(d).variables)))
             .filter(|(_, plan)| !plan.links.is_empty())
             .collect()
