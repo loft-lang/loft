@@ -1582,7 +1582,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       if p1vba >= 0 && !el_types::deps(p1vret).contains(p1vba) {
         e.b.data.definitions[e.context].returned = [el_types::with_deps(p1vret, el_types::deps(p1vret) + [p1vba])];
       }
-    } else if e.first_pass && result is TyOptional && struct_ref(e, el_types::base(result)) >= 0 && body_tail(code) is NdIf && !el_materialize::arm_hands_back(e, vars, body_tail(code)) {
+    } else if e.first_pass && result is TyOptional && struct_ref(e, el_types::base(result)) >= 0 && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: ovb } => ovb[0].name == "match" || ovb[0].name == "scalar_match", _ => false }) && !el_materialize::arm_hands_back(e, vars, body_tail(code)) {
       ov_leaves = el_materialize::opt_view_if_leaves(vars, body_tail(code));
       if len(ov_leaves) > 0 {
         for ovl in ov_leaves {
@@ -1830,8 +1830,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         built = el_materialize::materialize_whole_tail(e, vars, code, rb, result);
         if_copied = built != null;
       }
-      // (…and the `!` of a nullable local kept off the buffer, `g!`, behind its null test.)
-      if built == null && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: ncb } => ncb[0].name == "ncc" || unwraps_a_nullable_local(vars, ncb[0]), _ => false }) {
+      // (…and the `!` of a nullable local kept off the buffer, `g!`, behind its null test, or a
+      // `match` block over a call or expression subject.)
+      if built == null && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: ncb } => ncb[0].name == "ncc" || ncb[0].name == "match" || ncb[0].name == "scalar_match" || unwraps_a_nullable_local(vars, ncb[0]), _ => false }) {
         built = el_materialize::materialize_if_tail(e, vars, code, rb, result);
         if_copied = built != null;
       }
@@ -1889,7 +1890,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
       // (…and a join of a nullable local and a parameter, `if sub != null { sub } else { n }`: no
       // one borrow names both, so each arm is copied where it is present.)
-      if built == null && !was_null_tail && result is TyOptional && body_tail(code) is NdIf {
+      if built == null && !was_null_tail && result is TyOptional && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: mjb } => mjb[0].name == "match" || mjb[0].name == "scalar_match", _ => false }) {
         built = el_materialize::materialize_if_tail(e, vars, code, rb, result, mixed: true);
         if_copied = built != null;
       }
@@ -3072,10 +3073,14 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
     }
   }
   is_ncc_tail = false;
+  is_wrapped_tail = false;
   match tail {
-    NdBlock { block: mb } => if (mb[0].name == "scalar_match" || mb[0].name == "ncc") && len(mb[0].operators) > 0 {
+    NdBlock { block: mb } => if (mb[0].name == "scalar_match" || mb[0].name == "match" || mb[0].name == "ncc") && len(mb[0].operators) > 0 {
       if mb[0].name == "ncc" {
         is_ncc_tail = true;
+      }
+      if len(mb[0].operators) > 1 || mb[0].name == "match" || mb[0].name == "ncc" {
+        is_wrapped_tail = true;
       }
       tail = el_ir::unspan(el_ir::last(mb[0].operators));
     },
@@ -3203,7 +3208,7 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
     }
     bret = el::def(e, d).returned[0] ?? ir::TyVoid;
     owned = el_types::with_deps(el_types::without_deps(el_types::base(bret)), [rbv]);
-    arms = el_ex_copy::copy_arms(e, vars, if is_ncc_tail { raw_tail_node } else { tail }, rbv, td, owned);
+    arms = el_ex_copy::copy_arms(e, vars, if is_wrapped_tail { raw_tail_node } else { tail }, rbv, td, owned);
     if arms == null {
       return null;
     }
@@ -3315,7 +3320,7 @@ fn enum_arms(e: el::El, n: ir::Node, et: ir::TypeT) -> ir::Node {
       is_match_obj = b.name == "match_arm" && len(b.operators) > 0 && match el_ir::unspan(b.operators[-1]!) { NdBlock { block: mlb } => mlb[0].name == "Object", _ => false };
       keep = b.name == "Object" || b.name == "EnumUnitLit" || len(b.operators) == 0 || is_match_obj;
       retype = !keep && vd >= 0 && el::def(e, vd).def_type == el::DT_ENUM_VALUE;
-      recurse = !keep && (b.name == "scalar_match" || retype);
+      recurse = !keep && (b.name == "scalar_match" || b.name == "match" || retype);
       if !recurse {
         n
       } else {
