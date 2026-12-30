@@ -3626,8 +3626,9 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         }
         return [el::cl(e, "OpCopyRecord", [hcall, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])];
       }
-      if is_dflt && ft is TyVector {
-        hin = match ft { TyVector { inner } => inner, _ => ir::TyVoid };
+      // (A `vector<T>?` replaces its handle, which carries an absent answer over, `@FR-L-Null`.)
+      if is_dflt && el_types::base(ft) is TyVector {
+        hin = match el_types::base(ft) { TyVector { inner } => inner, _ => ir::TyVoid };
         hnm = el_types::elem_name(e, hin);
         hvt = if hnm == "" { -1 } else { el_ex_base::vector_store(e, hin, hnm) };
         hrow = el_ex_vector::append_row(e, hin);
@@ -3643,10 +3644,10 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
-        vcall = default_call(e, vars, hd, pre_c, el_types::without_deps(ft));
+        vcall = default_call(e, vars, hd, pre_c, el_types::without_deps(el_types::base(ft)));
         return [
           el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]),
-          el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: hvt }]), vcall, ir::NdInt { n: hrow }])
+          el::cl(e, if ft is TyOptional { "OpReplaceVector" } else { "OpAppendVector" }, [el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: hvt }]), vcall, ir::NdInt { n: hrow }])
         ];
       }
       if is_dflt && keyed_kind(ft) {

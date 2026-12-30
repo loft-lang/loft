@@ -1882,6 +1882,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           e.b.data.definitions[e.context].returned = [if result is TyOptional { ir::TyOptional { inner: held } } else { held }];
         }
       }
+      // (A struct enum's join of a VARIANT local and a parameter, `if c { v } else { t }`: the
+      // buffer cannot be renamed onto the variant's record and no one borrow names both, so each
+      // arm is copied, the local where it is present.)
+      if built == null && !was_null_tail && el_types::struct_enum_def(result) >= 0 && !(result is TyOptional) && el_ex_return::branch_value(body_tail(code)) && el_ex_return::first_arm_local(vars, body_tail(code)) >= 0 && el_ex_return::answers_a_param(e, vars, body_tail(code)) {
+        built = el_materialize::materialize_if_tail(e, vars, code, rb, result, mixed: true);
+        if_copied = built != null;
+      }
       // (A join no leg above answers, its arms viewing parameters alone.)
       if built == null && !was_null_tail {
         built = if join_copied(body_tail(code)) { code } else { merge_join_params(e, vars, code, []) };

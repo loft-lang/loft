@@ -518,7 +518,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     return apart_append(e, vars, p.code, built.code, inner, arow, replaces);
   }
   elm = -1;
-  elm_dep: vector<integer> = if rec >= 0 { [rec] } else { el_types::deps(p.tp) };
+  // (Under the statement's own `__place_N` it borrows what the place views: the place names nothing
+  // past its statement.)
+  elm_dep: vector<integer> = if rec < 0 { el_types::deps(p.tp) } else if vars.field_places.contains(rec) && len(el_types::deps(el_vars::tp(vars, rec))) > 0 { el_types::deps(el_vars::tp(vars, rec)) } else { [rec] };
   if len(items) > 0 {
     // (A record element's temp is typed by its record on both passes — `ref(S)["h"]` — a
     // scalar's by the placeholder.)
@@ -638,7 +640,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         }
       }
       if !e.first_pass {
-        el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, tsyn, "Some"), dep: [rec] });
+        el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, tsyn, "Some"), dep: elm_dep });
         ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
         ls += steps;
         ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
@@ -659,7 +661,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       if vvd < 0 {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      el_vars::set_var_type(vars, elm, ir::TyReference { n: vsen, dep: [rec] });
+      el_vars::set_var_type(vars, elm, ir::TyReference { n: vsen, dep: elm_dep });
       if e.first_pass {
         el_ex_literal::first_pass_fields(e, vars, vvd, vvfs);
         continue;
@@ -866,7 +868,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       for sb in subs {
         sxs += [el_ex_assign::expression(e, vars, sb)];
       }
-      el_vars::set_var_type(vars, elm, ir::TyVector { inner: in2, dep: [rec] });
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: in2, dep: elm_dep });
       if e.first_pass {
         if it#index == 0 {
           ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
@@ -890,7 +892,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     }
     // (An integer with no push operator — two bytes wide, unsigned four — is built as a record is.)
     if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && (struct_ref(e, el_types::adopted(e, in2)) >= 0 || (el_types::base(in2) is TyInteger && el_ex_literal::push_op(in2) == "")) && elm >= 0 {
-      el_vars::set_var_type(vars, elm, ir::TyVector { inner: el_types::adopted(e, in2), dep: [rec] });
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: el_types::adopted(e, in2), dep: elm_dep });
       nb2: vector<ir::Node> = [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if el_ex_place::vec_lit_len(e, it) > 0 {
         vb2 = el_ex_literal::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
@@ -1032,7 +1034,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       ls += [el_ex_literal::elem_write(e, inner, at, x.code)];
       ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
     } else if struct_ref(e, inner) >= 0 {
-      el_vars::set_var_type(vars, elm, ir::TyReference { n: struct_ref(e, inner), dep: [rec] });
+      el_vars::set_var_type(vars, elm, ir::TyReference { n: struct_ref(e, inner), dep: elm_dep });
       if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
         ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
         ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
@@ -1047,7 +1049,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       // A struct-enum element (a unit variant `Dot`, a local, a call, an element, or `null` in
       // `vector<Sh?>`) is copied into the fresh element at the ENUM's type (`inner_nr`).
       sen = el_types::struct_enum_def(el_types::base(inner));
-      el_vars::set_var_type(vars, elm, ir::TyReference { n: sen, dep: [rec] });
+      el_vars::set_var_type(vars, elm, ir::TyReference { n: sen, dep: elm_dep });
       if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
         ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
         if inner is TyOptional {
@@ -1068,7 +1070,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         el::refuse(e, "a record item appended that is not a literal");
         return ex(ir::NdNull, ir::TyVoid);
       }
-      el_vars::set_var_type(vars, elm, ir::TyVector { inner: inner_elem, dep: [rec] });
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: inner_elem, dep: elm_dep });
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
       ls += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
@@ -1185,7 +1187,23 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     ls
   };
   vars.keyed_stage_len = if kstage_len > 0 { len(snap_lead) + kstage_len } else { 0 };
+  if !e.first_pass && !replaces && len(items) > 0 && !into_keyed {
+    snap_lead += room_through_link(e, vars, rec, inner, len(items));
+  }
   ex(ir::NdInsert { items: snap_lead + final_ls }, ir::TyVoid)
+}
+
+// `Parser::build_vector_list`'s reservation, for a list written through a `&` link whose record `rec`
+// holds (`el_group::hold`): the link names the list, so room for the `n` items is made through it.
+// A field written by its own path has no name to reserve through.
+fn room_through_link(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::TypeT, n: integer) -> vector<ir::Node> {
+  for h in vars.links.held {
+    if h.held == rec {
+      size = if el_ex_substitute::linked_record(e, inner) { 4 } else { record_size(e, inner) };
+      return if size > 0 { [el::cl(e, "OpPreAllocVector", [ir::NdVar { n: h.link }, ir::NdInt { n: n }, ir::NdInt { n: size }])] } else { [] };
+    }
+  }
+  []
 }
 
 // A field write `OpSet<kind>(record, position, value)`, or a narrow one with a constant `min`

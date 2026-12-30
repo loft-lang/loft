@@ -574,8 +574,9 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   }
   if v >= 0 {
     // Each parameter an arm hands back beside the renamed local is `MergeAttr`: the result
-    // borrows it too.
-    if tail is NdIf {
+    // borrows it too.  (Not at an exit that reads an answer nobody has settled: every arm is
+    // copied into the buffer there, `@FR-O-Borrow-Final`.)
+    if tail is NdIf && !e.ret_site_unsettled {
       ps: vector<integer> = [];
       if el_ex_into::branch_params(vars, tail, ps) || len(ps) > 0 {
         d = e.context;

@@ -1666,12 +1666,21 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // (`RetPromotion::Bind`, `materialize_view_arms`).  The first pass only binds the buffer: its
   // arms are not all built yet.
   if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) >= 0 && first_arm_local(vars, x) >= 0 {
-    copied = if e.first_pass { if owned_arms(e, vars, x) { v.code } else { null } } else { enum_arms_into(e, vars, v.code, buf, result) };
+    lends = answers_a_param(e, vars, x);
+    copied = if e.first_pass { if lends || owned_arms(e, vars, x) { v.code } else { null } } else { enum_arms_into(e, vars, v.code, buf, result) };
+    // (Beside an arm that hands back a parameter: that arm is copied as it stands, and the
+    // result names the parameter too, `MergeAttr`.)
+    if copied == null && lends {
+      copied = el_ex_copy::copy_arms(e, vars, v.code, buf, heap_def(result), el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]));
+    }
     if copied != null {
       el_trace::retpromo(e, vars, first_arm_local(vars, x), "Bind");
       ea = attr_nr(el::def(e, d), "__retbuf");
       if ea >= 0 {
         borrow_attrs(e, [ea]);
+      }
+      if lends {
+        borrow_attrs(e, [for lp in el_ex_deliver::arm_params(x, []) if vars.vars[lp]!.argument && !hidden_param(e, vars, lp) { attr_nr(el::def(e, d), el_vars::name_of(vars, lp)) }]);
       }
       return ex(ir::NdReturn { inner: copied! }, ir::TyNever);
     }
@@ -1923,7 +1932,7 @@ fn enum_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, resu
 }
 
 // The first local of the body an arm of `n` answers by name, no compiler temporary; else -1.
-fn first_arm_local(vars: el_vars::Vars, n: ir::Node) -> integer {
+pub fn first_arm_local(vars: el_vars::Vars, n: ir::Node) -> integer {
   match n {
     NdSpan { inner } => first_arm_local(vars, inner),
     NdIf { cond: _, t, f } => {
@@ -1938,7 +1947,7 @@ fn first_arm_local(vars: el_vars::Vars, n: ir::Node) -> integer {
 
 // Does an arm of `n` answer a parameter the source names?  The branch then borrows it, and its
 // calls keep their own work refs (`MergeAttr`).
-fn answers_a_param(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+pub fn answers_a_param(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   for ap in el_ex_deliver::arm_params(n, []) {
     if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) {
       return true;
