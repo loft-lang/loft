@@ -39,21 +39,14 @@ impl Parser {
         place: &Type,
         to: &mut Value,
         at: &Position,
-    ) -> Option<Vec<Value>> {
-        let key = (self.context, at.line, at.pos);
-        if self.first_pass
-            || self.preset_rhs.is_some()
-            || !self.left_values.contains(&key)
-            || crate::env_once!(crate::keys::env_set("LOFT_NO_VALUE_BEFORE_PLACE"))
-        {
-            return None;
-        }
+    ) -> Option<(u16, Vec<Value>)> {
         if let Value::Var(v) = to.unspan()
             && !self.vars.is_defined(*v)
         {
             return None;
         }
-        let held = self.held_type(op, place)?;
+        let (name, bind, tp) = self.value_first(op, place, at)?;
+        self.preset_rhs = Some((Value::Var(name), tp));
         let mut lifted = to.clone();
         let mut steps = Vec::new();
         if let Some(sets) = self.lift_index_temps_where(&mut lifted, &|_, index| {
@@ -62,6 +55,26 @@ impl Parser {
             steps = sets;
             *to = lifted;
         }
+        steps.push(bind);
+        Some((name, steps))
+    }
+
+    /// The right side at `at`, read as the bind of a name of its own where it can leave the
+    /// statement: the name, the bind and the type it got.
+    pub(super) fn value_first(
+        &mut self,
+        op: &str,
+        place: &Type,
+        at: &Position,
+    ) -> Option<(u16, Value, Type)> {
+        let key = (self.context, at.line, at.pos);
+        if self.first_pass
+            || self.preset_rhs.is_some()
+            || !self.left_values.contains(&key)
+        {
+            return None;
+        }
+        let held = self.held_type(op, place)?;
         self.left_values.remove(&key);
         let name = self.create_unique("value", &held);
         self.vars.defined(name);
@@ -69,9 +82,7 @@ impl Parser {
         let own = Value::Var(name);
         self.parse_assign_op(&mut bind, "=", &held, &own, held.clone(), name, false);
         self.left_values.insert(key);
-        steps.push(bind);
-        self.preset_rhs = Some((own, self.vars.tp(name).clone()));
-        Some(steps)
+        Some((name, bind, self.vars.tp(name).clone()))
     }
 
     /// The type of the value `op` gives to a place of type `place`, where it may be built in it.

@@ -5612,6 +5612,7 @@ use a separate collection or add after the loop"
         let right_at = *self.lexer.peek_pos();
         let mut place = to.clone();
         let before = self.value_before_place(op, f_type, &mut place, &right_at);
+        let made_before = before.as_ref().map(|(name, steps)| (steps.len(), *name));
         let to = &place;
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
         if let Some((place, right_start)) = divided {
@@ -5622,8 +5623,8 @@ use a separate collection or add after the loop"
         if !self.first_pass && self.stack_kind_cell_base(to).is_some() {
             *code = self.maybe_prepend_cell_alloc(std::mem::replace(code, Value::Null), to);
         }
-        self.steps_before = before.as_ref().map_or(0, Vec::len);
-        if let Some(mut steps) = before {
+        self.steps_before = made_before;
+        if let Some((_, mut steps)) = before {
             steps.push(std::mem::replace(code, Value::Null));
             *code = Value::Insert(steps);
         }
@@ -13220,7 +13221,21 @@ use a separate collection or add after the loop"
                 None
             };
             let rhs_at = *self.lexer.peek_pos();
-            let mut rhs_tp = self.expression(&mut rhs);
+            // `@FR-E-Asgn` — a value the statement can leave is made ahead of the write.
+            let first = member_for_null
+                .clone()
+                .and_then(|m| self.value_first("=", &m, &rhs_at));
+            let mut value_bind = None;
+            let mut rhs_tp = if let Some((name, bind, tp)) = first {
+                value_bind = Some(bind);
+                rhs = Value::Var(name);
+                tp
+            } else {
+                self.open_assign(&Value::Null, "=");
+                let tp = self.expression(&mut rhs);
+                self.close_assign(&rhs, "=", &rhs_at);
+                tp
+            };
             if let Some(prev) = saved_expected {
                 self.expected = prev;
             }
@@ -13359,7 +13374,8 @@ use a separate collection or add after the loop"
             self.hold_unowned_members(&mut rhs, &rhs_tp, !lhs.chain.is_empty());
             self.member_names_its_list(&lhs, &rhs, &rhs_tp);
             let write = build_nested_tuple_assign(code, &lhs, rhs);
-            let mut ops: Vec<Value> = member_snapshot.into_iter().collect();
+            let mut ops: Vec<Value> = value_bind.into_iter().collect();
+            ops.extend(member_snapshot);
             ops.extend(fill);
             *code = if ops.is_empty() {
                 write

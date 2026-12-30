@@ -117,10 +117,7 @@ impl Parser {
         // the same statement: its steps are read at this level.
         let mut steps = Vec::new();
         // The steps that make the value first (`Parser::value_before_place`) are no store.
-        let before = match n {
-            Value::Insert(all) if ahead > 0 && ahead < all.len() => all.drain(..ahead).collect(),
-            _ => Vec::new(),
-        };
+        let before = ahead.map_or_else(Vec::new, |(count, name)| steps_ahead(n, count, name));
         flatten_inserts(std::mem::replace(n, Value::Null), &mut steps);
         let Some(shape) = self
             .local_list_shape(&mut steps)
@@ -500,6 +497,32 @@ impl Parser {
 }
 
 /// The steps of a statement, every nested `Insert` spliced in where it stands.
+/// Take the steps that make the value `name` first off the statement `n`: `count` steps in front of
+/// its store, with whatever a place evaluated once puts ahead of those.  None are taken where the
+/// statement is another one.
+fn steps_ahead(n: &mut Value, count: usize, name: u16) -> Vec<Value> {
+    let Value::Insert(all) = n else {
+        return Vec::new();
+    };
+    let Some(last) = all.len().checked_sub(1) else {
+        return Vec::new();
+    };
+    let mut binds = false;
+    if last == count {
+        all[count - 1].walk(&mut |v| binds |= matches!(v, Value::Set(x, _) if *x == name));
+    }
+    if binds {
+        return all.drain(..count).collect();
+    }
+    let inner = steps_ahead(&mut all[last], count, name);
+    if inner.is_empty() {
+        return inner;
+    }
+    let mut taken: Vec<Value> = all.drain(..last).collect();
+    taken.extend(inner);
+    taken
+}
+
 fn flatten_inserts(v: Value, out: &mut Vec<Value>) {
     match v {
         Value::Insert(list) => {
