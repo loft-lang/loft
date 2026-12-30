@@ -107,7 +107,8 @@ impl Parser {
 
     /// loft#1742 — a heap-carrying tuple returned straight from a CALL arrives in its stored
     /// spelling (`__tuple<text,integer>`), which the return's tuple rewrite does not take, so a
-    /// member widening into the declared `__tuple<text,float>` (`@FR-C-Num`) failed `convert`.
+    /// member widening into the declared `__tuple<text,float>` (`@FR-C-Num`) or
+    /// `__tuple<text?,integer>` (`@FR-C-Tuple`, loft#3524) failed `convert`.
     /// Bound to a stack-tuple local first — the shape the same function written
     /// `a: (text, integer) = mk(); a` has — the rewrite writes each member at the declared type,
     /// converting it.  Answers the tail's new type, or `None` when the tail is not that pair.
@@ -118,29 +119,13 @@ impl Parser {
         result: &Type,
         tail: &mut Value,
     ) -> Option<Type> {
-        let (Type::Reference(d, _), Type::Reference(r, _)) = (t, result) else {
-            return None;
-        };
         if self.first_pass
-            || d == r
-            || !self.data.def(*d).name().starts_with("__tuple<")
-            || !self.data.def(*r).name().starts_with("__tuple<")
-            || !self.changes_representation(t, result)
+            || !matches!(result, Type::Reference(_, _))
+            || !self.stored_tuple_widens(t, result)
         {
             return None;
         }
-        let (elems, declared) = (
-            self.declared_tuple_elements(t),
-            self.declared_tuple_elements(result),
-        );
-        if elems.len() != declared.len()
-            || !elems
-                .iter()
-                .zip(&declared)
-                .all(|(x, y)| x.is_equal(y) || self.member_changes_representation(x, y))
-        {
-            return None;
-        }
+        let elems = self.declared_tuple_elements(t);
         let unboxed = self.unbox_tuple_from_dbref(tail.clone(), &elems);
         let src = Type::Tuple(Self::unboxed_member_types(&unboxed, &elems));
         let tmp = self.create_unique("_tret", &src);

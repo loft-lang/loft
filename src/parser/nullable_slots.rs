@@ -135,6 +135,15 @@ impl Parser {
         let Some(struct_d) = self.nullable_payload_struct(syn) else {
             return Vec::new();
         };
+        // `@FR-H-Move` — a member of a tuple is a read with nothing to run twice, and it names the
+        // record the write takes over: named by a stash, a returned tuple's record kept its own
+        // release beside the slot's (loft#3524).
+        if !self.first_pass
+            && matches!(value.unspan(), Value::TupleGet(..))
+            && !self.data.on_size_cycle(struct_d)
+        {
+            return vec![self.nullable_slot_write_of(syn, slot_ref, &value, fresh)];
+        }
         // The stash is typed by the PAYLOAD struct, not by the source expression: a bare
         // `null` member has type `Type::Null`, which names no storage to stash into.
         let src_tp = Type::Reference(struct_d, crate::data::Deps::none());
@@ -276,8 +285,19 @@ impl Parser {
         src_var: u16,
         fresh: bool,
     ) -> Value {
+        self.nullable_slot_write_of(syn, slot_ref, &Value::Var(src_var), fresh)
+    }
+
+    /// The same from a source that is READ more than once: a variable or a tuple's member.
+    fn nullable_slot_write_of(
+        &mut self,
+        syn: u32,
+        slot_ref: &Value,
+        source: &Value,
+        fresh: bool,
+    ) -> Value {
         if let Some((mut steps, held)) = self.held_slot(syn, slot_ref) {
-            steps.push(self.nullable_slot_write_from(syn, &held, src_var, fresh));
+            steps.push(self.nullable_slot_write_of(syn, &held, source, fresh));
             return Value::Insert(steps);
         }
         let some_d = self.data.variant_of(syn, "Some");
@@ -298,7 +318,7 @@ impl Parser {
                 &[slot_ref.clone(), Value::Int(i32::from(kt))],
             ));
         }
-        let mut some = self.build_some_present(some_d, slot_ref.clone(), Value::Var(src_var));
+        let mut some = self.build_some_present(some_d, slot_ref.clone(), source.clone());
         if fresh {
             self.mark_copies_fresh(&mut some);
         }
@@ -311,7 +331,7 @@ impl Parser {
         } else {
             self.build_nullable_set_null(syn, slot_ref.clone())
         };
-        let is_null = self.cl("OpRefIsNull", &[Value::Var(src_var)]);
+        let is_null = self.cl("OpRefIsNull", &[source.clone()]);
         let not_null = self.cl("OpNot", &[is_null]);
         v_if(not_null, Value::Insert(present), absent)
     }

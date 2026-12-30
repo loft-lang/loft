@@ -1854,6 +1854,10 @@ impl Parser {
                         self.tuple_member_owned_copy(&mut member, &d.with_deps(&Deps::frame1(tmp)))
                     {
                         types[i] = owned;
+                        // `@FR-H-Move` — the temporary ends here, so its member moves.
+                        if let Value::Block(b) = member.unspan_mut() {
+                            b.name = "tuple_member_move";
+                        }
                     }
                     members.push(member);
                 }
@@ -1882,20 +1886,19 @@ impl Parser {
         // 12 bytes of DbRef where the reader expects the elements.  So the conversion is
         // a real one — `unbox_tuple_from_dbref` reads each element at its stored offset
         // and rebuilds the stack tuple, exactly as `v[i]` already does.
-        // …and a stored tuple whose member changes REPRESENTATION on the way (`@FR-C-Num`) is
-        // unboxed at its OWN members — the destination's would name another `__tuple` def
-        // with other offsets — and then converted member by member like a stack tuple.
-        if let (Type::Reference(d, _), Type::Tuple(_)) = (is_type, should)
-            && self.data.def(*d).name().starts_with("__tuple<")
-            && !self.unboxes_stored_tuple(is_type, should)
-            && self.changes_representation(is_type, should)
-        {
-            let src = Type::Tuple(self.stored_tuple_elements(is_type));
+        // …and a stored tuple that goes into another one (`@FR-C-Tuple`: a member takes a `?`, or
+        // changes representation, `@FR-C-Num`) is unboxed at its OWN members — the destination's
+        // would name another `__tuple` def with other offsets — and then converted member by
+        // member like a stack tuple.
+        if matches!(should, Type::Tuple(_)) && self.stored_tuple_widens(is_type, should) {
+            let elems = self.declared_tuple_elements(is_type);
             if !self.first_pass && !matches!(code.unspan(), Value::Null) {
-                let elems = self.stored_tuple_elements(is_type);
                 *code = self.unbox_tuple_from_dbref(code.clone(), &elems);
             }
-            return self.convert(code, &src, should);
+            // The members are reads of the record the unbox holds (`@FR-B-View`): typed as owners,
+            // each was released beside that record where an `if` chooses it.
+            let held = Type::Tuple(Self::unboxed_member_types(code, &elems));
+            return self.convert(code, &held, should);
         }
         if self.unboxes_stored_tuple(is_type, should) {
             // A `Value::Null` here is the shape-only probe the Tuple→Tuple arm above

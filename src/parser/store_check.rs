@@ -1208,6 +1208,39 @@ impl Parser {
             })
     }
 
+    /// `@FR-C-Tuple` — does the record of one tuple go into ANOTHER tuple member by member: each
+    /// member is the declared one, one a value may be absent from (`(L, integer)` where
+    /// `(L?, integer)` stands, loft#3524), or one that is converted?  The record is read into its
+    /// own members first, since the two records differ in layout ([`Self::unboxes_stored_tuple`]
+    /// is the case where they do not).
+    pub(crate) fn stored_tuple_widens(&self, from: &Type, to: &Type) -> bool {
+        let Some(own) = Self::record_tuple_def(&self.data, from) else {
+            return false;
+        };
+        let want = match to {
+            Type::Tuple(elems) => elems.clone(),
+            _ if Self::record_tuple_def(&self.data, to).is_some_and(|other| other != own) => {
+                self.declared_tuple_elements(to)
+            }
+            _ => return false,
+        };
+        !self.unboxes_stored_tuple(from, to)
+            && self.members_widen(&self.declared_tuple_elements(from), &want)
+    }
+
+    fn members_widen(&self, have: &[Type], want: &[Type]) -> bool {
+        have.len() == want.len()
+            && have.iter().zip(want).all(|(h, w)| {
+                h.is_equal(w)
+                    || matches!(w, Type::Optional(_)) && h.base().is_equal(w.base())
+                    || self.member_changes_representation(h, w)
+                    || match (self.tuple_hint_type(h), self.tuple_hint_type(w)) {
+                        (Some(Type::Tuple(h)), Some(Type::Tuple(w))) => self.members_widen(&h, &w),
+                        _ => false,
+                    }
+            })
+    }
+
     /// `@FR-L-Null-Tag` — the members of a stored tuple as they are DECLARED: one the record holds in
     /// a tagged slot is the `S?` it was written as, so a member read at this type is read through
     /// its tag.  Read at the slot's own type, an absent record answered a record of defaults.
