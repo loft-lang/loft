@@ -15,6 +15,10 @@ use ir;
 use scope_fn;
 use ir_pass_tree;
 use scope_move_elide;
+use scope_alias_partition;
+use scope_move_reach;
+use scope_move_seen;
+use loop_shape;
 
 // The op numbers the elisions match.  `op_push` holds the fused scalar appends (@PLN157 § V-m,
 // `OpPush<Kind>(container, val)`): a source's element build in one op, retargeted as
@@ -240,6 +244,11 @@ fn prescan(n: ir::Node, co: ConstructOps, con: vector<integer>, sc: Scan) {
   }
 }
 
+// The append that stores a source vector.
+fn append_store(co: ConstructOps) -> scope_move_reach::Store {
+  scope_move_reach::Store { mint: co.op_database, op: co.op_append, src_arg: 1 }
+}
+
 // `x` of `OpGetField(Var(x), …)`, -1 for none.
 fn get_field_base(e: ir::Node, co: ConstructOps) -> integer {
   match scope_fn::unspan(e) {
@@ -255,12 +264,14 @@ fn get_field_base(e: ir::Node, co: ConstructOps) -> integer {
 // times than the append it replaces (`@FR-O-NoDiverge`; a binding's ownership lives at the loop
 // depth its assignment was taken at, `@FR-O-Latest`), and never into a container bound after
 // the backing exists (`@FR-R-MoveLast`).
-pub fn construct_move_rewrite(code: ir::Node, con: vector<integer>, co: ConstructOps, mo: scope_move_elide::MoveOps, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>, moved_src: vector<integer>, moved_into: vector<integer>) -> ir::Node {
+pub fn construct_move_rewrite(b: ir::Bundle, f: ir::Function, code: ir::Node, con: vector<integer>, co: ConstructOps, mo: scope_move_elide::MoveOps, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>, moved_src: vector<integer>, moved_into: vector<integer>) -> ir::Node {
   sc = Scan { db_v: [], db_order: [], db_path: [], src: [], dest: [], dest_path: [], container: [], ambiguous: [], vdb_s: [], vdb_v: [], bind_v: [], bind_at: [], idx: 0, next_region: 0, path: [] };
   prescan(code, co, con, sc);
   dest = scope_move_elide::Dest { src: sc.src, slot: sc.dest };
   disturbed: vector<integer> = [];
   scope_move_elide::collect_move_disturbed(code, mo, co.op_append, 1, dest, disturbed);
+  names = scope_alias_partition::partition_but([code], f, b, co.op_append);
+  disturbed += scope_move_reach::not_built_in_place(b, [code], con, append_store(co), scope_move_seen::places(names, b, f, dest));
   ready: vector<integer> = [];
   vdbs: vector<integer> = [];
   for s in con {
@@ -402,10 +413,55 @@ fn field_is_cleared(n: ir::Node, field: ir::Node, co: ConstructOps) -> boolean {
 // ── B1.3c ──
 
 // Every block, then its children.
-pub fn construct_fresh_rewrite(code: ir::Node, con: vector<integer>, co: ConstructOps, f: ir::Function, written: vector<boolean>, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>) -> Rewritten {
+pub fn construct_fresh_rewrite(b: ir::Bundle, code: ir::Node, con: vector<integer>, co: ConstructOps, f: ir::Function, written: vector<boolean>, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>) -> Rewritten {
   r = Rewritten { code: code, why: "" };
-  r.code = fresh_walk(code, con, co, f, written, bad, escaping, skip, r);
+  kept = escaping + jumped_over(b, code, con, co, scope_fn::count(f));
+  r.code = fresh_walk(code, con, co, f, written, bad, kept, skip, r);
   r
+}
+
+// `@FR-R-MoveLast` — the sources a `break` or `continue` keeps from the literal that takes them,
+// where that literal's container is named outside the block it is built in: the container still
+// holds what an earlier pass put there.  One named inside only is dead at the jump, and at a
+// `return` every container this rewrite takes is, for it is minted in this function and no
+// statement ahead of the mint names it.
+fn jumped_over(b: ir::Bundle, code: ir::Node, con: vector<integer>, co: ConstructOps, count: integer) -> vector<integer> {
+  jumped = scope_move_reach::reach(b, [code], con, append_store(co), []).jumped;
+  out: vector<integer> = [];
+  if len(jumped) > 0 {
+    all: vector<integer> = [for _ in 0..count { 0 }];
+    scope_move_reach::count_names(code, all);
+    holders(code, jumped, co, all, out);
+  }
+  out
+}
+
+fn holders(n: ir::Node, jumped: vector<integer>, co: ConstructOps, all: vector<integer>, out: vector<integer>) {
+  match n {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for op in ops {
+        for src in jumped {
+          d = append_copy_of(op, src, co);
+          a = if d == null { -1 } else { get_field_base(d!, co) };
+          if a < 0 || scope_fn::has(out, src) {
+            continue;
+          }
+          here: vector<integer> = [for _ in 0..len(all) { 0 }];
+          for o in ops {
+            scope_move_reach::count_names(o, here);
+          }
+          if here[a] != all[a] {
+            out += [src];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    holders(c, jumped, co, all, out);
+  }
 }
 
 fn fresh_walk(n: ir::Node, con: vector<integer>, co: ConstructOps, f: ir::Function, written: vector<boolean>, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>, r: Rewritten) -> ir::Node {
@@ -528,8 +584,24 @@ fn try_fresh_one(ops: vector<ir::Node>, src: integer, co: ConstructOps, f: ir::F
   if touches_region(ops, 0, ps, [], a, f) {
     return null;
   }
-  out: vector<ir::Node> = [for i in ps..ci { ops[i]! }];
+  // The run stands behind every statement ahead of the build that can leave the block: a pass
+  // that ends there has built nothing (`@FR-E-Asgn`).
+  run_at = 0;
   for i in 0..len(ops) {
+    if fresh_drop(ops[i]!, src, vdb, co) || refs_var(ops[i]!, src) {
+      break;
+    }
+    if loop_shape::can_leave(ops[i]!) {
+      run_at = i + 1;
+    }
+  }
+  out: vector<ir::Node> = [];
+  for i in 0..len(ops) {
+    if i == run_at {
+      for k in ps..ci {
+        out += [ops[k]!];
+      }
+    }
     if i >= ps && i <= ci {
       continue;
     }
@@ -662,33 +734,46 @@ fn touches_region(ops: vector<ir::Node>, from: integer, to: integer, except: vec
 // ── B1.3d ──
 
 // Every block, then its children.
-pub fn construct_replace_rewrite(code: ir::Node, co: ConstructOps, f: ir::Function, skip: vector<integer>) -> Rewritten {
+pub fn construct_replace_rewrite(b: ir::Bundle, code: ir::Node, co: ConstructOps, f: ir::Function, skip: vector<integer>) -> Rewritten {
   r = Rewritten { code: code, why: "" };
-  replace_walk(r.code, co, f, skip, r);
+  if clears_any(code, co) {
+    names = scope_alias_partition::partition_but([code], f, b, co.op_append);
+    replace_walk(b, names, r.code, co, f, skip, r);
+  }
   r
 }
 
-fn replace_walk(n: ir::Node, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) {
+fn clears_any(n: ir::Node, co: ConstructOps) -> boolean {
+  match n { NdCall { def_nr: d } => if d == co.op_clear { return true; }, _ => {} }
+  for c in scope_fn::children(n) {
+    if clears_any(c, co) {
+      return true;
+    }
+  }
+  false
+}
+
+fn replace_walk(b: ir::Bundle, names: scope_alias_partition::Partition, n: ir::Node, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) {
   match n {
-    NdBlock { block } => replace_block(block[0]!, co, f, skip, r),
+    NdBlock { block } => replace_block(b, names, block[0]!, co, f, skip, r),
     _ => {}
   }
   match n {
-    NdSpan { inner: sub } => { replace_walk(sub, co, f, skip, r); },
-    NdCall { args: kids } => for kid in kids { replace_walk(kid, co, f, skip, r); },
-    NdCallRef { args: kids } => for kid in kids { replace_walk(kid, co, f, skip, r); },
-    NdInsert { items: kids } => for kid in kids { replace_walk(kid, co, f, skip, r); },
-    NdTuple { items: kids } => for kid in kids { replace_walk(kid, co, f, skip, r); },
-    NdParallel { arms: kids } => for kid in kids { replace_walk(kid, co, f, skip, r); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { replace_walk(kid, co, f, skip, r); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { replace_walk(kid, co, f, skip, r); },
-    NdSet { inner: sub } => { replace_walk(sub, co, f, skip, r); },
-    NdReturn { inner: sub } => { replace_walk(sub, co, f, skip, r); },
-    NdDrop { inner: sub } => { replace_walk(sub, co, f, skip, r); },
-    NdYield { inner: sub } => { replace_walk(sub, co, f, skip, r); },
-    NdTuplePut { inner: sub } => { replace_walk(sub, co, f, skip, r); },
-    NdIf { cond: when, t: yes, f: no } => { replace_walk(when, co, f, skip, r); replace_walk(yes, co, f, skip, r); replace_walk(no, co, f, skip, r); },
-    NdIter { create: made, next: walked, init: start } => { replace_walk(made, co, f, skip, r); replace_walk(walked, co, f, skip, r); replace_walk(start, co, f, skip, r); },
+    NdSpan { inner: sub } => { replace_walk(b, names, sub, co, f, skip, r); },
+    NdCall { args: kids } => for kid in kids { replace_walk(b, names, kid, co, f, skip, r); },
+    NdCallRef { args: kids } => for kid in kids { replace_walk(b, names, kid, co, f, skip, r); },
+    NdInsert { items: kids } => for kid in kids { replace_walk(b, names, kid, co, f, skip, r); },
+    NdTuple { items: kids } => for kid in kids { replace_walk(b, names, kid, co, f, skip, r); },
+    NdParallel { arms: kids } => for kid in kids { replace_walk(b, names, kid, co, f, skip, r); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { replace_walk(b, names, kid, co, f, skip, r); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { replace_walk(b, names, kid, co, f, skip, r); },
+    NdSet { inner: sub } => { replace_walk(b, names, sub, co, f, skip, r); },
+    NdReturn { inner: sub } => { replace_walk(b, names, sub, co, f, skip, r); },
+    NdDrop { inner: sub } => { replace_walk(b, names, sub, co, f, skip, r); },
+    NdYield { inner: sub } => { replace_walk(b, names, sub, co, f, skip, r); },
+    NdTuplePut { inner: sub } => { replace_walk(b, names, sub, co, f, skip, r); },
+    NdIf { cond: when, t: yes, f: no } => { replace_walk(b, names, when, co, f, skip, r); replace_walk(b, names, yes, co, f, skip, r); replace_walk(b, names, no, co, f, skip, r); },
+    NdIter { create: made, next: walked, init: start } => { replace_walk(b, names, made, co, f, skip, r); replace_walk(b, names, walked, co, f, skip, r); replace_walk(b, names, start, co, f, skip, r); },
     _ => {}
   }
 }
@@ -702,7 +787,7 @@ fn any_append(ops: vector<ir::Node>, co: ConstructOps) -> boolean {
   false
 }
 
-fn replace_block(bl: ir::Block, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) {
+fn replace_block(b: ir::Bundle, names: scope_alias_partition::Partition, bl: ir::Block, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) {
   if !any_append(bl.operators, co) {
     return;
   }
@@ -738,7 +823,7 @@ fn replace_block(bl: ir::Block, co: ConstructOps, f: ir::Function, skip: vector<
     if hit < 0 {
       break;
     }
-    t = try_replace_one(ops, hit, field, rhs, base, co, f, skip, r);
+    t = try_replace_one(b, names, ops, hit, field, rhs, base, co, f, skip, r);
     if t == null {
       failed += [hit];
     } else {
@@ -773,7 +858,7 @@ fn append_temp_src(op: ir::Node, rhs: integer, co: ConstructOps) -> integer {
 }
 
 // The new statement list, or null.
-fn try_replace_one(ops: vector<ir::Node>, c2: integer, field: ir::Node, rhs: integer, base: integer, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) -> vector<ir::Node>? {
+fn try_replace_one(b: ir::Bundle, names: scope_alias_partition::Partition, ops: vector<ir::Node>, c2: integer, field: ir::Node, rhs: integer, base: integer, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) -> vector<ir::Node>? {
   a = get_field_base(field, co);
   if a < 0 {
     return null;
@@ -819,6 +904,9 @@ fn try_replace_one(ops: vector<ir::Node>, c2: integer, field: ir::Node, rhs: int
       return null;
     }
   }
+  if len(scope_move_reach::not_built_in_place(b, ops, [base], append_store(co), [])) > 0 {
+    return null;
+  }
   // Nor is `base` read ahead of the copy: a read keeps naming a local nothing builds any more.
   if source_escapes(ops, base, co) {
     return null;
@@ -842,8 +930,12 @@ fn try_replace_one(ops: vector<ir::Node>, c2: integer, field: ir::Node, rhs: int
     }
   }
   chain = [rhs_set, c2 - 2, c2 - 1, c2];
-  if touches_region(ops, bs, c2, chain, a, f) {
-    return null;
+  // A closure that holds `a`, or whoever runs while a `yield` waits, reads it as well.
+  others = scope_move_seen::others(names, f, a, base);
+  for i in bs..c2 {
+    if !scope_fn::has(chain, i) && (touches_store(ops[i]!, a, []) || scope_move_seen::names_within(ops[i]!, others)) {
+      return null;
+    }
   }
   clear = ops[c2 - 1]!;
   out: vector<ir::Node> = [];

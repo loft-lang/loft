@@ -496,7 +496,6 @@ impl Parser {
     }
 }
 
-/// The steps of a statement, every nested `Insert` spliced in where it stands.
 /// Take the steps that make the value `name` first off the statement `n`: `count` steps in front of
 /// its store, with whatever a place evaluated once puts ahead of those.  None are taken where the
 /// statement is another one.
@@ -523,6 +522,7 @@ fn steps_ahead(n: &mut Value, count: usize, name: u16) -> Vec<Value> {
     taken
 }
 
+/// The steps of a statement, every nested `Insert` spliced in where it stands.
 fn flatten_inserts(v: Value, out: &mut Vec<Value>) {
     match v {
         Value::Insert(list) => {

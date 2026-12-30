@@ -1,0 +1,218 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-E-Asgn`, `@FR-E-Asgn-Compound` — a value that a `break`, `continue` or `return` can leave is
+// made before its place is touched.
+//
+// An assignment computes its value and writes it after.  A literal, a list and a text are built
+// straight into the place they go to, which shows no difference as long as the value is always
+// finished.  Where the right side can leave the statement, the part built so far would stay in the
+// place, so such a value gets a name of its own first: `v += [x, y ?? continue]` reads as
+// `t = [x, y ?? continue]; v += t`.  Asked once, for every way to build in place.
+// Part of assignment (`@F15`).
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_types;
+use el_vars;
+use el_length;
+use el_ex_assign;
+
+// The name an own value is held under: what tells its bind from the statement it came out of.
+const HELD = "value";
+
+// A statement whose value is made first: the steps that do, and the write that takes it by name.
+pub struct Ahead {
+  pub steps: vector<ir::Node>,
+  pub write: integer
+}
+
+// The assignment `n` with its value made first, where its right side can leave the statement; null
+// for every other node.  A name bound here for the first time holds nothing yet, and a number, a
+// `fn` or a file is written once it is there.
+pub fn value_first(e: el::El, vars: el_vars::Vars, n: integer) -> Ahead? {
+  if e.first_pass {
+    return null;
+  }
+  match e.p.nodes[n] {
+    SAssign { at, fixed, op, target, e: rhs } => {
+      if rhs == null || (op != "=" && op != "+=") || !leaves(e, rhs!, false, []) || makes_value(e, target) || !holds_a_value(e, vars, target) {
+        return null;
+      }
+      held = held_type(op, el_ex_assign::append_place(e, vars, target).tp);
+      if held is TyVoid {
+        return null;
+      }
+      past = el::past_node(e, rhs!) - 1;
+      steps: vector<ir::Node> = [];
+      place = lift_indices(e, vars, target, rhs!, steps);
+      v = el_vars::create_unique(vars, HELD, held);
+      el_vars::set_defined(vars, v);
+      e.p.nodes += [SName { at: past, name: el_vars::name_of(vars, v), member: "", made: true }];
+      name = len(e.p.nodes) - 1;
+      e.p.nodes += [SAssign { at: at, fixed: false, op: "=", target: name, e: rhs! }];
+      steps += [el_ex_assign::expression(e, vars, len(e.p.nodes) - 1).code];
+      e.p.nodes += [SAssign { at: at, fixed: fixed, op: op, target: place, e: name }];
+      Ahead { steps: steps, write: len(e.p.nodes) - 1 }
+    },
+    _ => null
+  }
+}
+
+// Is this the bind that makes such a value?
+fn makes_value(e: el::El, target: integer) -> boolean {
+  match e.p.nodes[target] {
+    SName { name, made } => made && name.starts_with("_{HELD}_"),
+    _ => false
+  }
+}
+
+// Does the place hold something already?  A local bound for the first time does not.
+fn holds_a_value(e: el::El, vars: el_vars::Vars, target: integer) -> boolean {
+  match e.p.nodes[target] {
+    SName { name, member, made } => {
+      v = if member == "" { el_vars::var(vars, name, el_vars::node_kind(made)) } else { -1 };
+      v < 0 || el_vars::was_defined(vars, v) || vars.vars[v].argument
+    },
+    _ => true
+  }
+}
+
+// The type of the value `op` gives to a place of type `place`, where it may be built in it; void
+// where it may not.
+fn held_type(op: text, place: ir::TypeT) -> ir::TypeT {
+  tp = match el_types::base(place) { TyRefVar { inner } => inner, _ => place };
+  whole = op == "=";
+  keyed = el_types::keyed_elem(el_types::base(tp));
+  match el_types::base(tp) {
+    TyText => ir::TyText { dep: [] },
+    TyVector => el_types::without_deps(if whole { tp } else { el_types::base(tp) }),
+    TyReference => if whole { el_types::without_deps(tp) } else { ir::TyVoid },
+    TyEnum { is_ref } => if whole && is_ref { el_types::without_deps(tp) } else { ir::TyVoid },
+    TyTuple => if whole { el_types::without_deps(tp) } else { ir::TyVoid },
+    _ => if keyed < 0 {
+      ir::TyVoid
+    } else if whole {
+      el_types::without_deps(tp)
+    } else {
+      ir::TyVector { inner: ir::TyReference { n: keyed, dep: [] }, dep: [] }
+    }
+  }
+}
+
+// Can the right side `n` leave its statement?  A jump of a loop inside it does not (`looped`, and
+// `own` the names of those loops), nor does a lambda's own `return`.
+fn leaves(e: el::El, n: integer, looped: boolean, own: vector<text>) -> boolean {
+  names = own;
+  inside = looped;
+  match e.p.nodes[n] {
+    SJump { kind, e: value } => if kind == "return" || (kind == "break" && value != null) || !looped { return true; },
+    SVarAttr { var, attr } => if (attr == "break" || attr == "continue") && !own.contains(var) { return true; },
+    SLambda => { return false; },
+    SFn => { return false; },
+    SFor { binds } => { inside = true; names += binds; },
+    SComprehension { binds } => { inside = true; names += binds; },
+    SWhile => { inside = true; },
+    _ => {}
+  }
+  for c in el_length::children_in(e.p, n) {
+    if leaves(e, c, inside, names) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-E-Left` — the place reads its indices before the value is made: each one the value may
+// change is read into a name of its own, in source order.  Answers the place that takes them.
+fn lift_indices(e: el::El, vars: el_vars::Vars, n: integer, rhs: integer, steps: vector<ir::Node>) -> integer {
+  match e.p.nodes[n] {
+    SMember { at, e: inner, name, args, call } => if !call && inner != null {
+      held = lift_indices(e, vars, inner!, rhs, steps);
+      if held != inner! {
+        e.p.nodes += [SMember { at: at, e: held, name: name, args: args, call: false }];
+        return len(e.p.nodes) - 1;
+      }
+    },
+    STupleGet { at, e: inner, index } => if inner != null {
+      held = lift_indices(e, vars, inner!, rhs, steps);
+      if held != inner! {
+        e.p.nodes += [STupleGet { at: at, e: held, index: index }];
+        return len(e.p.nodes) - 1;
+      }
+    },
+    SIndex { at, e: inner, keys, range, inclusive, hi, limit, spatial } => if inner != null && !range {
+      held = lift_indices(e, vars, inner!, rhs, steps);
+      own_keys: vector<integer> = [];
+      moved = held != inner!;
+      for k in keys {
+        if stays_put(e, vars, k, rhs) {
+          own_keys += [k];
+          continue;
+        }
+        x = el_ex_assign::expression(e, vars, k);
+        t = el_vars::create_unique(vars, "_index", el_types::without_deps(x.tp));
+        el_vars::set_defined(vars, t);
+        steps += [el_ir::v_set(t, x.code)];
+        e.p.nodes += [SName { at: el::past_node(e, k) - 1, name: el_vars::name_of(vars, t), member: "", made: true }];
+        own_keys += [len(e.p.nodes) - 1];
+        moved = true;
+      }
+      if moved {
+        e.p.nodes += [SIndex { at: at, e: held, keys: own_keys, range: range, inclusive: inclusive, hi: hi, limit: limit, spatial: spatial }];
+        return len(e.p.nodes) - 1;
+      }
+    },
+    _ => {}
+  }
+  n
+}
+
+// Does the index `k` read the same after the value is made as before it: a literal, or a local that
+// neither the value nor a closure writes?
+fn stays_put(e: el::El, vars: el_vars::Vars, k: integer, rhs: integer) -> boolean {
+  match e.p.nodes[k] {
+    SInt => true,
+    SText => true,
+    SChar => true,
+    SArg { e: x } => x != null && stays_put(e, vars, x!, rhs),
+    SParen { e: x } => x != null && stays_put(e, vars, x!, rhs),
+    SVarAttr { attr } => attr != "break" && attr != "continue" && attr != "remove",
+    SName { name, member } => {
+      v = if member == "" { el_vars::var(vars, name) } else { -1 };
+      v >= 0 && !vars.vars[v].captured && !(el_types::base(el_vars::tp(vars, v)) is TyRefVar) && !writes(e, rhs, name)
+    },
+    _ => false
+  }
+}
+
+// Is the local `name` written anywhere in `n`?
+fn writes(e: el::El, n: integer, name: text) -> boolean {
+  target = match e.p.nodes[n] { SAssign { target: t } => t, _ => -1 };
+  if target >= 0 && match e.p.nodes[target] { SName { name: tn } => tn == name, _ => false } {
+    return true;
+  }
+  handed = match e.p.nodes[n] { SArg { e: x } => x ?? -1, SDestructure => n, _ => -1 };
+  if handed >= 0 && names(e, handed, name) {
+    return true;
+  }
+  for c in el_length::children_in(e.p, n) {
+    if writes(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+fn names(e: el::El, n: integer, name: text) -> boolean {
+  if match e.p.nodes[n] { SName { name: found } => found == name, _ => false } {
+    return true;
+  }
+  for c in el_length::children_in(e.p, n) {
+    if names(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
