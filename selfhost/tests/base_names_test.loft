@@ -7,33 +7,31 @@
 //
 // CHANNEL: every definition of the library, looked up by its own name.
 // @falsified-at: 975ed5515 — with the names of the last hundred definitions left out, the first of them is named.
-// @ARGS: --lib lib/loft_ir/src --lib lib/loft_syntax/src --lib lib/loft_opt/src --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
+// @ARGS: --lib lib/loft_ir/src
 use load;
 use ir;
-use el;
-use syntax;
-use lex;
+use ir_base_names;
 
 fn test_every_name_of_the_library_is_found_again() {
   base = load::load(env_variable("LOFT_SELFHOST_IMAGE"))!;
-  upto = el::std_count(base);
-  e = el::new_el(syntax::prepare(lex::lex("")), "empty.loft", false);
-  el::load_base(e, base, upto, el::type_count(base));
-  e.source = el::STD_SOURCE;
+  upto = ir_base_names::std_count(base);
+  e = ir_base_names::empty_index();
+  ir_base_names::load_base(e, base, upto, ir_base_names::type_count(base));
+  e.source = ir_base_names::STD_SOURCE;
   assert(upto > 800, "the library is there: {upto}");
   // Of two with one name the first is the one a name means.
   first: hash<Seen[name]> = [];
   for i in 0..upto {
     d = base.data.definitions[i]!;
-    n = el::made_key(d.name, d.made);
+    n = ir_base_names::made_key(d.name, d.made);
     if first[n] == null { first += [Seen { name: n, nr: i }]; }
-    found = el::own_or_std(e, n);
+    found = ir_base_names::own_or_std(e, n);
     assert(found == first[n]!.nr, "`{n}` is definition {first[n]!.nr}, and {found} is found");
   }
   families = 0;
-  for p in el::OP_PREFIXES {
-    want = [for i in 0..upto if el::op_family_member(base.data.definitions[i]!.name, p) && el::is_operator(base.data.definitions[i]!) { i }];
-    assert(el::possible(e, p) == want, "the operators of `{p}`: {el::possible(e, p)}, not {want}");
+  for p in ir_base_names::OP_PREFIXES {
+    want = [for i in 0..upto if ir_base_names::op_family_member(base.data.definitions[i]!.name, p) && ir_base_names::is_operator(base.data.definitions[i]!) { i }];
+    assert(ir_base_names::possible(e, p) == want, "the operators of `{p}`: {ir_base_names::possible(e, p)}, not {want}");
     if len(want) > 0 { families += 1; }
   }
   assert(families > 15, "the families have members: {families}");
@@ -48,15 +46,15 @@ fn row(name: text, part: ir::DbParts) -> ir::DbType {
 // Types that are laid out as references are named anew, and are still asked for by the name they had; a type
 // that has that name itself comes first, wherever it stands.
 fn test_a_renamed_type_never_hides_one_of_that_name() {
-  e = el::new_el(syntax::prepare(lex::lex("")), "empty.loft", false);
-  e.b.types = [row("array<Node>", ir::PtArray { content: 0 }), row("ordered<Node[k]>", ir::PtOrdered { content: 0, keys: [] })];
-  assert(el::type_named(e.b, "vector<Node>") == 0, "the array answers to the vector it was");
-  assert(el::type_named(e.b, "sorted<Node[k]>") == 1, "and the ordered to the sorted");
-  assert(el::type_named(e.b, "vector<Leaf>") == -1, "nothing answers to a name nobody had");
-  e.b.types += [row("vector<Node>", ir::PtVector { content: 0 }), row("sorted<Node[k]>", ir::PtSorted { content: 0, keys: [] })];
-  assert(el::type_named(e.b, "vector<Node>") == 2, "the vector itself comes first");
-  assert(el::type_named(e.b, "sorted<Node[k]>") == 3, "and the sorted");
-  assert(el::type_named(e.b, "array<Node>") == 0, "and the array by its own name");
+  b = ir::empty_bundle();
+  b.types = [row("array<Node>", ir::PtArray { content: 0 }), row("ordered<Node[k]>", ir::PtOrdered { content: 0, keys: [] })];
+  assert(ir_base_names::type_named(b, "vector<Node>") == 0, "the array answers to the vector it was");
+  assert(ir_base_names::type_named(b, "sorted<Node[k]>") == 1, "and the ordered to the sorted");
+  assert(ir_base_names::type_named(b, "vector<Leaf>") == -1, "nothing answers to a name nobody had");
+  b.types += [row("vector<Node>", ir::PtVector { content: 0 }), row("sorted<Node[k]>", ir::PtSorted { content: 0, keys: [] })];
+  assert(ir_base_names::type_named(b, "vector<Node>") == 2, "the vector itself comes first");
+  assert(ir_base_names::type_named(b, "sorted<Node[k]>") == 3, "and the sorted");
+  assert(ir_base_names::type_named(b, "array<Node>") == 0, "and the array by its own name");
 }
 
 // The name of a method holds the length of its type's name: `t_4Node_x`.  It is read back in one way only while

@@ -24,6 +24,7 @@ use binds;
 use walk_view;
 use loop_shape;
 use ir_wrapper;
+use ir_base_names;
 use gen_facts;
 use ret_adopt;
 use lower;

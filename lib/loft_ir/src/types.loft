@@ -604,6 +604,16 @@ pub fn flat(rows: vector<Row>) -> vector<integer> {
   out
 }
 
+// One `Row` per active type in `ts`, in table order.
+pub fn rows_of(ts: vector<ir::DbType>) -> vector<Row> {
+  [for tp in 0..len(ts) if len(ts[tp]!.parts) > 0 { row(ts, tp) }]
+}
+
+// Flattened C runtime descriptor words for every active type in `ts`.
+pub fn flat_of(ts: vector<ir::DbType>) -> vector<integer> {
+  flat(rows_of(ts))
+}
+
 // The bytes a fresh record of `tp` holds before its literal runs: `Stores::set_default_value`'s
 // walk with `Absent::Prefill`, as the C generator captures it
 // into `loft_dflt{tp}` for `OpNewRecord`.  Most slots default to zero, so the walk writes only
