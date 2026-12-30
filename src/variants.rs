@@ -34,6 +34,7 @@
 //! site and why it was or was not moved.
 
 pub(crate) mod by_value;
+mod exit_owner;
 
 use crate::data::{Data, DefType, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
@@ -2636,14 +2637,16 @@ fn param_leaves_whole(
         // Reading which function a parameter names writes nothing: a closure's build does.
         // A closure the callee was given was made before the callee ran: it captured none of its
         // parameters.
-        let given = |v: u16| through_value && def.variables.is_argument(v);
+        // And one it made over a closure parameter cannot give that parameter another.
+        let given = |v: u16| through_value && (fn_ref || def.variables.is_argument(v));
         let writes_nothing = matches!(n, Value::CallRef(v, _) if uncaptured || given(*v))
             || (fn_ref && matches!(n, Value::FnRefDnr(_)));
         !writes_nothing && crate::use_analysis::writes_slot_here(n, p, data, false)
     }) {
         return Err("the callee writes the parameter's slot");
     }
-    if fn_ref && !captured_once(data, def, p) {
+    if fn_ref && !captured_once(data, def, p) && !(through_value && exit_owner::told(data, def, p))
+    {
         return Err("a closure of the callee holds the parameter, and not as its one owner");
     }
     // The moved body owns these: an exit may hand one on (`given_at_exits`).
@@ -2897,6 +2900,11 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
         let p = def.variables.var(def.attributes[i].var_name());
         let tp = def.variables.tp(p).clone();
         let own = def.variables.add_unique("mv", &tp, scope);
+        let at_exits = (is_fn_ref(&tp) && !captured_once(data, data.def(f), p)).then(|| {
+            // One exit per arm: each says which closure it leaves with.
+            exit_by_arm(&mut code);
+            exit_owner::plan(data, data.def(f), p)
+        });
         // The local is read wherever the parameter was, so it carries the parameter's count:
         // a fresh local's single use reads as a last use, and the bytecode writer's last-use
         // move (`gen_set_first_ref_var_copy`) would take its store at a bind that copies.
@@ -2907,19 +2915,30 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
         // A record is bound as itself (`OpRefAlias`, no copy); a fn-ref is a plain value whose
         // closure the local now owns.
         let bind = if is_fn_ref(&tp) {
-            let mut own_slot = |record: u32| {
+            let own_slot = |record: u32| {
                 let slot = format!("{}__own", def.variables.name(p));
                 let at = database.position(data.def(record).known_type(), &slot);
                 (at != u16::MAX).then_some(at)
             };
-            adopt_captured(
-                &mut code,
-                own,
-                &def.variables,
-                set_slot,
-                closure_of,
-                &mut own_slot,
-            );
+            if let Some(exits) = &at_exits {
+                exit_owner::take(&mut code, exits, (set_slot, closure_of), &|record| {
+                    let Type::Reference(r, _) = def.variables.tp(record).base() else {
+                        return None;
+                    };
+                    let closure = Value::Call(closure_of, vec![Value::Var(own)]);
+                    let at = Value::Int(i32::from(own_slot(*r)?));
+                    Some(Value::Call(set_slot, vec![Value::Var(record), at, closure]))
+                });
+            } else {
+                adopt_captured(
+                    &mut code,
+                    own,
+                    &def.variables,
+                    set_slot,
+                    closure_of,
+                    &mut |r| own_slot(r),
+                );
+            }
             Value::Var(p)
         } else {
             Value::Call(alias, vec![Value::Var(p)])
