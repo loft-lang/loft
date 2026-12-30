@@ -76,7 +76,10 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   yours are the long tests: `called_test`, `pages_run_test`, `env_switches_test`, `placement_test` and `images_test`
   took five minutes or more each, `op_names_test` and `publish_test` came past their limit or near it.
 - **New in that run**, both halves: `debug_reverse_test` and `profile_inproc_test` end with exit 1 (`selfhost/tests/`).
-  `said_lints_test` fails in `test_entry_signature` with the Rust loft too: that one is not yours.
+  `image_reads_test` interpreted, `test_a_page_fetched_ahead_is_not_fetched_again` ("store_load_keys"), right compiled;
+  `serve_test` compiled, `test_a_program_beside_the_session`, right interpreted.  Past their limit as well: `fill_test`,
+  `lazy_facts_test`, `types_test`, `bodies` and, interpreted only, `slot_matrix_test`.
+  `said_lints_test` and `small_programs_test` failed there with the Rust loft too: those are not yours.
 - **Past their time limit in the last full round**, in `selfhost/tests/`: nine tests are inside it on this machine since
   their module lists were cut; the next round says whether they are on GitHub (`store_records_test` had 240 of 300 s).
   A module list is cut by moving a shared rule to where both can read it, never by writing it twice:
