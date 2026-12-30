@@ -874,6 +874,10 @@ def _pkg_shim_sos(f, libs):
 
 
 def _with_preload_shims(vm_env, shims):
+    # `lil_vm` already carries `selfhost/crt` and opens its own `libcrt_shim_*` with `RTLD_LOCAL`;
+    # preloading another `libcrt_shim_*` via `LD_PRELOAD` interposes ELF PLT calls across two
+    # copies of `crt.c` (each with its own `loft_main_cx` and `loft_crt_types`).
+    shims = tuple(s for s in shims if not os.path.basename(s).startswith(("libcrt_shim_", "crt_shim_")))
     if not shims or os.name == "nt":
         return vm_env
     key = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"

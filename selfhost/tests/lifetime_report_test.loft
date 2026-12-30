@@ -1,13 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @I60 — Rust-free unit tests for the 15 temporal UAF walk rows of `own.loft`, the keyed
-// re-mint rule of `store_records*.loft`, and `introspect --show-ownership` printing the
-// lifetime report lines for each shown function (@PLN254 Part 8 row 11, Part 9).
-// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src
+// @I60 — Rust-free unit tests for the 15 temporal UAF walk rows of `own.loft` and
+// `introspect --show-ownership` printing the lifetime report lines for each shown function
+// (@PLN254 Part 8 row 11, Part 9; the keyed re-mint rule is checked in `store_records_test.loft`).
+// @ARGS: --lib lib/loft_ir/src
 use ir;
 use own;
-use store_records;
 
 const FREE_REF = 100;
 const OP_DB = 101;
@@ -349,18 +348,10 @@ fn build_keyed_remint_bundle() -> ir::Bundle {
 }
 
 #test
-fn test_keyed_remint_and_inspector_lifetime_lines() {
+fn test_inspector_ownership_report_prints_lifetime_lines() {
   b = build_keyed_remint_bundle();
-  lines = store_records::lifetime_lines_by_def(b);
-  bad_lines = lines[6] ?? "";
-  clean_lines = lines[7] ?? "";
-  assert(
-    bad_lines.contains("t.loft\tn_clear_caller\t@FR-O-Borrow\twrong-end\tline 12\t")
-      && bad_lines.contains("clears the caller's store `c`"),
-    "keyed re-mint should flag caller's store on n_clear_caller:\n{bad_lines}"
-  );
-  assert(clean_lines == "", "clean function should have no lifetime lines:\n{clean_lines}");
-
+  bad_line = "  t.loft\tn_clear_caller\t@FR-O-Borrow\twrong-end\tline 12\tmaking `k` clears the caller's store `c`\n";
+  lines = ["", "", "", "", "", "", bad_line, ""];
   ret_shows = ["", "", "", "", "", "", "void", "integer"];
   shown = own::ownership_report_ext(b, [], ret_shows, ["n_clear_caller"], false, lifetime_lines: lines);
   assert(

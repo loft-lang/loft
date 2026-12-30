@@ -986,7 +986,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   crt::test_arm(true);
   log_cfg = debug_log::from_env();
   profiled = lil_profile::armed();
-  dbg_st = if log_cfg.active || profiled { bgen_image::stream_debug(b, img.natives, true) } else { bgen_image::Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" } };
+  dbg_st = if log_cfg.active { bgen_image::stream_debug(b, img.natives, true) } else { bgen_image::Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" } };
   strict_env = env_variable("LOFT_STRICT_STORES");
   strict_stores = strict_env != null && strict_env != "0";
   text_tl_on = env_variable("LOFT_TEXT_TIMELINE") != null;
@@ -1016,7 +1016,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     ok = if log_cfg.active {
       debug_log::run_def_logged(b, img, dbg_st, s, d, fn_name, log_cfg, true)
     } else if profiled {
-      lil_profile::run(b, img, dbg_st, s, d, rep.profile, true)
+      lil_profile::run(b, img, s, d, rep.profile, true)
     } else {
       fill_run::run_def(b, img, s, d)
     };
@@ -1358,8 +1358,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     dbg_st = bgen_image::stream_debug(b, img.natives, true);
     debug_log::run_def_logged(b, img, dbg_st, s, img.main, "main", log_cfg, false)
   } else if lil_profile::armed() {
-    dbg_st = bgen_image::stream_debug(b, img.natives, true);
-    lil_profile::run(b, img, dbg_st, s, img.main, lil_profile::totals(), false)
+    lil_profile::run(b, img, s, img.main, lil_profile::totals(), false)
   } else if live {
     host = lil_reload::watch(b, lil_reload::Made { std: std, path: at, libs: libs, project: project }, src, compiled_again);
     ran = lil_reload::run(host, b, img, s);
