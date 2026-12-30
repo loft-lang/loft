@@ -89,7 +89,10 @@ pub fn report(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, end
     site: MID_RETURN,
     ret: ret,
     site_value: -1,
-    is_plain_fn: el::def(e, e.context).def_type == el::DT_FUNCTION && !el::def(e, e.context).name.contains("__lambda"),
+    // (`@FR-F-Ret` — the function a default became reserves its buffer between the passes, as a
+    // lambda does: a local that may not be renamed waits for it.)
+    is_plain_fn: el::def(e, e.context).def_type == el::DT_FUNCTION && !el::def(e, e.context).name.contains("__lambda")
+      && (!el::is_default_fn(e, e.context) || env_variable("LOFT_NO_DEFAULT_AWAITS_BUFFER") != null),
     names: start_names(e, vars),
     body: body,
     tail_syn: -1,
@@ -1097,7 +1100,7 @@ fn stmt_expr(e: el::El, n: integer) -> integer {
 
 // `var_bound_to_branch` over the syntax: `name = if …` / `name = match …` in a statement of the
 // body, of a loop's body or of a branch's arm.
-fn syn_bound_to_branch(e: el::El, n: integer, name: text) -> boolean {
+pub fn syn_bound_to_branch(e: el::El, n: integer, name: text) -> boolean {
   if n < 0 {
     return false;
   }
