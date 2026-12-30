@@ -2097,3 +2097,65 @@ soft-halt: divide by zero at p.loft:3:15
 --- loft 1 LOFT_ERRORS=compact LOFT_DEV_SOFT_HALT=1 --native p.loft
 null false
 soft-halt: divide by zero at p.loft:3
+=== a_site_is_limited_per_thread_and_the_counts_join
+--- file p.loft
+fn noisy(n: integer) -> integer {
+  log_warn("noisy {n}");
+  log_warn("beside {n}");
+  n
+}
+fn say(n: integer) { log_warn("both {n}"); }
+fn from_worker(n: integer) -> integer { say(n); n }
+fn main() {
+  v = [for i in 0..800 { i }];
+  t = 0;
+  for _k in 0..3 { for x in v par(r = noisy(x), 4) { t += r; } }
+  for x in v par(r = from_worker(x), 4) { t += r; }
+  say(1);
+  log_warn("quiet");
+  println("{t}");
+}
+--- file log.conf
+[log]
+file = log.txt
+level = info
+--- loft 0 --no-warnings --interpret p.loft
+1278400
+--- counts log.txt
+20   beside 
+20   both 
+20   noisy 
+1   quiet
+--- gone log.txt
+--- loft 0 --no-warnings --native p.loft
+1278400
+--- counts log.txt
+20   beside 
+20   both 
+20   noisy 
+1   quiet
+--- gone log.txt
+=== a_worker_starts_with_the_counts_of_its_starter
+--- file p.loft
+fn say(n: integer) -> integer { log_warn("used {n}"); n }
+fn main() {
+  t = 0;
+  for i in 0..3 { t += say(i); }
+  v = [for i in 0..100 { i }];
+  for x in v par(r = say(x), 2) { t += r; }
+  println("{t}");
+}
+--- file log.conf
+[log]
+file = log.txt
+level = info
+--- loft 0 --no-warnings --interpret p.loft
+4953
+--- counts log.txt
+7   used 
+--- gone log.txt
+--- loft 0 --no-warnings --native p.loft
+4953
+--- counts log.txt
+7   used 
+--- gone log.txt
