@@ -8,6 +8,7 @@
 use super::construct_elide::{
     ConstructOps, construct_fresh_rewrite, construct_move_rewrite, construct_replace_rewrite,
 };
+use super::move_reach::{Store, not_always_stored};
 use crate::data::{Data, DefType, Value};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
@@ -264,6 +265,15 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
             // `collect_move_disturbed`.
             let mut disturbed: HashSet<u16> = HashSet::default();
             collect_move_disturbed(&code, &mo, mo.op_copy_record, 0, &dest, &mut disturbed);
+            disturbed.extend(not_always_stored(
+                std::slice::from_ref(&code),
+                &rec_sources,
+                Store {
+                    mint: mo.op_database,
+                    op: mo.op_copy_record,
+                    src_arg: 0,
+                },
+            ));
             let ready: HashSet<u16> = dest
                 .keys()
                 .copied()

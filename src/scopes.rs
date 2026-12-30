@@ -149,6 +149,7 @@ mod nameless_parts;
 mod leak_check;
 mod leaving_exit;
 mod move_elide;
+mod move_reach;
 mod nested_ref_args;
 mod owner_handover;
 mod par_safety;

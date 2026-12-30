@@ -43,6 +43,18 @@ pub(crate) struct OpenAssign {
     to: Option<(Value, Path)>,
     side: Side,
     written: bool,
+    /// The loop the assignment stands in, and whether its right side can leave it
+    /// (`left_values`).
+    in_loop: u16,
+    left: bool,
+}
+
+impl OpenAssign {
+    /// `@FR-E-Asgn` — an exit in the right side ends the `ended` loops, or the whole function
+    /// (`None`): an assignment that stands in one of them is left.
+    pub(super) fn leave(&mut self, context: u32, ended: Option<&[u16]>) {
+        self.left |= self.context == context && ended.is_none_or(|l| l.contains(&self.in_loop));
+    }
 }
 
 /// The arguments of a compound assignment's right side that name its place or what holds it,
@@ -226,6 +238,8 @@ impl Parser {
                 Side::Compound
             },
             written: false,
+            in_loop: self.vars.current_loop,
+            left: false,
         });
     }
 
@@ -261,6 +275,9 @@ impl Parser {
         let Some(open) = self.open_assigns.pop() else {
             return;
         };
+        if open.left && self.first_pass {
+            self.left_values.insert((open.context, at.line, at.pos));
+        }
         let Some((_, (root, steps))) = open.to else {
             return;
         };

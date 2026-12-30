@@ -2785,9 +2785,21 @@ impl State {
             if matches!(stack.function.tp(v).base(), Type::Text(_))
                 && !stack.function.is_text_view(v)
             {
+                // `@FR-E-Asgn` — a value that a `break`, `continue` or `return` can leave is on
+                // the stack before the text it replaces is emptied.
+                let first = crate::ir_shape::can_leave(value);
+                if first {
+                    self.generate(value, stack, false);
+                }
                 let var_pos = stack.position - pos;
                 stack.add_op("OpClearText", self);
                 self.code_add(var_pos);
+                if first {
+                    let var_pos = stack.var_pos(v);
+                    stack.add_op("OpAppendText", self);
+                    self.code_add(var_pos);
+                    return;
+                }
             }
             let ReBind {
                 s1_substituted,
@@ -6455,12 +6467,19 @@ impl State {
                 }
                 // always clear RefVar(Text) before appending — prevents
                 // text accumulation across reassignments in text-returning functions.
+                // (`@FR-E-Asgn` — after a value that can leave the statement.)
+                let first = crate::ir_shape::can_leave(value);
+                if first {
+                    self.generate(value, stack, false);
+                }
                 {
                     let var_pos = stack.var_pos(var);
                     stack.add_op("OpClearStackText", self);
                     self.code_add(var_pos);
                 }
-                self.generate(value, stack, false);
+                if !first {
+                    self.generate(value, stack, false);
+                }
                 let var_pos = stack.var_pos(var);
                 stack.add_op("OpAppendStackText", self);
                 self.code_add(var_pos);

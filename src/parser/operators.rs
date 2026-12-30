@@ -5402,6 +5402,7 @@ impl Parser {
     /// A bare `?? return` in a function with a value answers the return type's null — the one
     /// spelling the statement `return;` refuses there, kept for it.
     fn build_null_coalesce_return(&mut self, code: &mut Value, ctp: &mut Type, lhs_type: &Type) {
+        self.value_left(None);
         let mut ret_stmt = Value::Null;
         let r_type = self.data.def(self.context).returned().clone();
         if self.control_value_follows() && r_type == Type::Void {

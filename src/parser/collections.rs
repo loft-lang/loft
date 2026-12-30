@@ -3500,6 +3500,7 @@ use #count instead"
         {
             // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps.
             self.lexer.has_token("break");
+            self.value_left(None);
             *code = self.cursor_break(name, cursor);
             *t = Type::Never;
         } else if self.lexer.has_token("break") {
@@ -3521,7 +3522,10 @@ use #count instead"
             // length, from a walk with no not-found answer) underflowed `Scopes::scan`'s
             // `loops.len() - lv - 1` into an internal compiler error.
             *code = match self.vars.loop_nr(VarName::written(name)) {
-                Some(lv) => Value::Break(lv),
+                Some(lv) => {
+                    self.value_left(Some(lv));
+                    Value::Break(lv)
+                }
                 None => self.not_a_loop_variable(name, "break"),
             };
             // A labelled jump leaves as the plain word does, so it is the same `Never` and fits
@@ -3533,7 +3537,10 @@ use #count instead"
                 diagnostic!(self.lexer, Level::Error, "Cannot continue outside a loop");
             }
             *code = match self.vars.loop_nr(VarName::written(name)) {
-                Some(lv) => Value::Continue(lv),
+                Some(lv) => {
+                    self.value_left(Some(lv));
+                    Value::Continue(lv)
+                }
                 None => self.not_a_loop_variable(name, "continue"),
             };
             *t = Type::Never;

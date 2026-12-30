@@ -1791,6 +1791,7 @@ impl Parser {
             if !self.in_loop {
                 diagnostic!(self.lexer, Level::Error, "Cannot continue outside a loop");
             }
+            self.value_left(Some(0));
             *val = Value::Continue(0);
             Type::Never
         } else if self.lexer.has_token("break") {
@@ -1825,8 +1826,10 @@ impl Parser {
                         ret_tp.source_name(&self.data)
                     );
                 }
+                self.value_left(None);
                 *val = Value::Return(Box::new(break_val));
             } else {
+                self.value_left(Some(0));
                 *val = Value::Break(0);
             }
             Type::Never
@@ -5606,6 +5609,10 @@ use a separate collection or add after the loop"
             let place = std::mem::take(&mut self.divided_place);
             ((!place.is_empty()).then_some(place), *self.lexer.peek_pos())
         });
+        let right_at = *self.lexer.peek_pos();
+        let mut place = to.clone();
+        let before = self.value_before_place(op, f_type, &mut place, &right_at);
+        let to = &place;
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
         if let Some((place, right_start)) = divided {
             self.refuse_defaulted_divisor(op, place, &right_start, true);
@@ -5614,6 +5621,10 @@ use a separate collection or add after the loop"
         // still comes into existence with its first bind.
         if !self.first_pass && self.stack_kind_cell_base(to).is_some() {
             *code = self.maybe_prepend_cell_alloc(std::mem::replace(code, Value::Null), to);
+        }
+        if let Some(mut steps) = before {
+            steps.push(std::mem::replace(code, Value::Null));
+            *code = Value::Insert(steps);
         }
         self.refuse_chained_assignment(op);
         tp
@@ -11048,7 +11059,7 @@ use a separate collection or add after the loop"
     }
 
     /// [`Self::lift_index_temps`] for the indices `lifts` picks.
-    fn lift_index_temps_where(
+    pub(super) fn lift_index_temps_where(
         &mut self,
         chain: &mut Value,
         lifts: &dyn Fn(&Self, &Value) -> bool,

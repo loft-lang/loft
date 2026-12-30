@@ -1951,6 +1951,20 @@ impl Function {
         }
     }
 
+    /// The loops a jump of `level` ends: the current one and the `level` around it.
+    pub(crate) fn loops_out(&self, level: u16) -> Vec<u16> {
+        let mut at = self.current_loop;
+        let mut out = Vec::new();
+        for _ in 0..=level {
+            let Some(l) = self.loops.get(at as usize) else {
+                break;
+            };
+            out.push(at);
+            at = l.inside;
+        }
+        out
+    }
+
     /// Record that `variable` serves as a loop's variable WITHOUT making a loop current — the
     /// compile-time `for f in x#fields` walk, which unrolls into one block per field and has no
     /// run-time loop for a `break` to leave.  Unrecorded, a later `for f` over anything was
