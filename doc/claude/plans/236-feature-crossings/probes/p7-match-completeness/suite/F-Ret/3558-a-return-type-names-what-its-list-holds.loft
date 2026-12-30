@@ -6,7 +6,12 @@
 // interface, a generic, a lambda and a function type, bare or inside another type.  A list whose
 // elements have no size was read past its end where the answer went into another list.
 //
-// @falsified-at: RECEIPT
+// @falsified-at: 0a1dcdde8 — interpret exit 1 -> 0, native exit 1 -> 0
+// CHANNEL: the expected refusals.
+// ARMED: no instrument.
+// WITNESS: on 0a1dcdde8 the return types are taken as they stand, and `numbers(1)` alone, measured in a
+//   program of its own, stops in `vector_append` over a record that is not there.
+// HOLDS: every declaration below is refused where it is written, on both backends.
 
 struct H { n: integer }
 
