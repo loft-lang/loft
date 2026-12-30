@@ -94,6 +94,26 @@ pub fn is_void_release(r: Run, op: ir::Node) -> boolean {
   own::is_release_statement(r.b, op) || own::is_release_guard(r.b, op)
 }
 
+// port: fn value_statement
+// The statement a list of them answers with: the last that is no release, for the scope pass puts a
+// scope's releases after its tail (`{ …; (a, b); OpFreeRef(__disp_1) }`).  -1 when there is none.
+fn value_statement(r: Run, ops: vector<ir::Node>) -> integer {
+  for i in rev(0..len(ops)) {
+    if !is_void_release(r, ops[i]!) {
+      return i;
+    }
+  }
+  -1
+}
+
+// port: fn tail_literal
+// The index of a value block's tail: the tuple literal the scope's releases follow, or its last
+// statement.  -1 for a block of no statements.
+fn tail_literal(r: Run, ops: vector<ir::Node>) -> integer {
+  at = value_statement(r, ops);
+  if at >= 0 && (binds::unspan_node(ops[at]!) is NdTuple) { at } else { len(ops) - 1 }
+}
+
 // The statement a value answers through its blocks: a block's last statement that is not a void
 // call or a release (`Run::block_value`).
 pub fn block_value(r: Run, val: ir::Node) -> ir::Node {
@@ -295,41 +315,39 @@ fn null_init_mints(arm: text, f: ir::Function, x: integer) -> boolean {
   false
 }
 
-fn branch_ends_in_tuples_rec(v: ir::Node, branched: boolean) -> integer {
+fn branch_ends_in_tuples_rec(r: Run, v: ir::Node, branched: boolean) -> integer {
   // Returns -1 for None, 0 for Some(false), 1 for Some(true).
   match binds::unspan_node(v) {
     NdIf { cond: _, t, f } => {
-      ta = branch_ends_in_tuples_rec(t, true);
+      ta = branch_ends_in_tuples_rec(r, t, true);
       if ta < 0 { return -1; }
-      tb = branch_ends_in_tuples_rec(f, true);
+      tb = branch_ends_in_tuples_rec(r, f, true);
       if tb < 0 { return -1; }
       if ta == 1 && tb == 1 { 1 } else { 0 }
     }
     NdBlock { block } => {
       ops = block[0]!.operators;
-      if len(ops) == 0 { return -1; }
-      branch_ends_in_tuples_rec(ops[len(ops) - 1]!, branched)
+      at = value_statement(r, ops);
+      if at < 0 { return -1; }
+      branch_ends_in_tuples_rec(r, ops[at]!, branched)
     }
     NdTuple { items: _ } => if branched { 1 } else { 0 },
     _ => -1,
   }
 }
 
-fn branch_ends_in_tuples(v: ir::Node) -> boolean {
-  branch_ends_in_tuples_rec(v, false) == 1
+fn branch_ends_in_tuples(r: Run, v: ir::Node) -> boolean {
+  branch_ends_in_tuples_rec(r, v, false) == 1
 }
 
-fn tail_is_tuple(v: ir::Node) -> boolean {
-  match binds::unspan_node(v) {
-    NdBlock { block } => {
-      ops = block[0]!.operators;
-      len(ops) > 0 && (binds::unspan_node(ops[len(ops) - 1]!) is NdTuple)
-    }
-    NdInsert { items: ops } => {
-      len(ops) > 0 && (binds::unspan_node(ops[len(ops) - 1]!) is NdTuple)
-    }
-    _ => false,
-  }
+fn tail_is_tuple(r: Run, v: ir::Node) -> boolean {
+  ops = match binds::unspan_node(v) {
+    NdBlock { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => return false,
+  };
+  at = value_statement(r, ops);
+  at >= 0 && (binds::unspan_node(ops[at]!) is NdTuple)
 }
 
 // Is local `t` a hold of the compiler's, read out of a tuple around it (`_tuphold_1 = s.0`)?
@@ -1552,6 +1570,8 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
   has_split = false;
   prefix_ops: vector<ir::Node> = [];
   prefix_nids: vector<integer> = [];
+  release_ops: vector<ir::Node> = [];
+  release_nids: vector<integer> = [];
   lit = val;
   lit_nid = val_nid;
   match val_u {
@@ -1560,20 +1580,26 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
       if len(ops) > 0 {
         op_nids = child_nids(r.sub_size, val_u_nid, len(ops));
         has_split = true;
-        prefix_ops = ops[0..len(ops) - 1];
-        prefix_nids = op_nids[0..len(ops) - 1];
-        lit = ops[len(ops) - 1]!;
-        lit_nid = op_nids[len(ops) - 1]!;
+        at = tail_literal(r, ops);
+        prefix_ops = ops[0..at];
+        prefix_nids = op_nids[0..at];
+        lit = ops[at]!;
+        lit_nid = op_nids[at]!;
+        release_ops = ops[at + 1..];
+        release_nids = op_nids[at + 1..];
       }
     }
     NdInsert { items: ops } => {
       if len(ops) > 0 {
         op_nids = child_nids(r.sub_size, val_u_nid, len(ops));
         has_split = true;
-        prefix_ops = ops[0..len(ops) - 1];
-        prefix_nids = op_nids[0..len(ops) - 1];
-        lit = ops[len(ops) - 1]!;
-        lit_nid = op_nids[len(ops) - 1]!;
+        at = tail_literal(r, ops);
+        prefix_ops = ops[0..at];
+        prefix_nids = op_nids[0..at];
+        lit = ops[at]!;
+        lit_nid = op_nids[at]!;
+        release_ops = ops[at + 1..];
+        release_nids = op_nids[at + 1..];
       }
     }
     _ => {}
@@ -1584,7 +1610,7 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
   if !(lit_u is NdTuple)
       && (binds::base(tp_x) is TyTuple)
       && member_key(x, 15) != null
-      && branch_ends_in_tuples(val) {
+      && branch_ends_in_tuples(r, val) {
     prev_has = r.has_tuple_target;
     prev_tgt = r.tuple_target;
     r.has_tuple_target = true;
@@ -1633,6 +1659,10 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
         }
         store_records_shapes::shapes_tuple_members(r, s, x, xs_nids);
         store_records_shapes::shapes_args_done(r, s, xs_nids);
+        if len(release_ops) > 0 {
+          released = seq_ops(r, release_ops, release_nids, s) ?? return null;
+          s = released.st;
+        }
         return StepOut { st: s, val: val_null() };
       }
     }
@@ -1716,12 +1746,13 @@ fn eval_member_block(r: Run, v: ir::Node, v_nid: integer, st: State) -> StepOut?
     NdInsert { items: ins } => ins,
     _ => return eval_expr(r, v, v_nid, st),
   };
-  if len(ops) == 0 {
+  at = value_statement(r, ops);
+  if at < 0 {
     return null;
   }
   op_nids = child_nids(r.sub_size, u_nid, len(ops));
   s = st;
-  for i in 0..len(ops) - 1 {
+  for i in 0..at {
     ev = eval_expr(r, ops[i]!, op_nids[i]!, s);
     if ev == null {
       return null;
@@ -1729,9 +1760,17 @@ fn eval_member_block(r: Run, v: ir::Node, v_nid: integer, st: State) -> StepOut?
     s = ev!.st;
   }
   r.member_tuple = true;
-  out = eval_expr(r, ops[len(ops) - 1]!, op_nids[len(ops) - 1]!, s);
+  out = eval_expr(r, ops[at]!, op_nids[at]!, s);
   r.member_tuple = false;
-  out
+  if out == null || at == len(ops) - 1 {
+    return out;
+  }
+  s = out!.st;
+  for k in at + 1..len(ops) {
+    rel = eval_expr(r, ops[k]!, op_nids[k]!, s) ?? return null;
+    s = rel.st;
+  }
+  StepOut { st: s, val: out!.val }
 }
 
 fn tuple_elems(r: Run, xs: vector<ir::Node>, xs_nids: vector<integer>, st: State) -> ValSeqOut? {
@@ -1762,7 +1801,7 @@ fn tuple_elems(r: Run, xs: vector<ir::Node>, xs_nids: vector<integer>, st: State
         vals += [Val { pts: wpts, corr: wcorr }];
       }
       _ => {
-        if tail_is_tuple(x) {
+        if tail_is_tuple(r, x) {
           prev_has = r.has_tuple_target;
           prev_tgt = r.tuple_target;
           r.has_tuple_target = false;
@@ -2916,7 +2955,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       // as a nested literal's are, not handed on.
       s = st_in;
       value = val_null();
-      if local && (binds::unspan_node(x) is NdTuple || tail_is_tuple(x)) {
+      if local && (binds::unspan_node(x) is NdTuple || tail_is_tuple(r, x)) {
         te = tuple_elems(r, [x], [nid + 1], st_in);
         if te == null {
           return null;

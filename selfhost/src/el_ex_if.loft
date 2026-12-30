@@ -584,7 +584,8 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // loft#1682 (`tuple_join_open`) & `@FR-C-Var` (`@FR-C-Tuple`): tuple arms with a `null` member
   // or sibling enum-variant members join member by member (`join_tuple_arms`), each tail converted.
   // Beside a call's record the join is a record, which the then arm is built into (loft#3480).
-  record_else = if open_tuple_arm(e, t.tp) { join_record_beside_open(e, vars, t.tp, f) } else { null };
+  // (An else arm with a member the then arm's record has no room for widens it the same way, loft#3486.)
+  record_else = if open_tuple_arm(e, t.tp) { join_record_beside_open(e, vars, t.tp, f) } else { join_wider_record(e, vars, t.tp, f) };
   if record_else != null {
     first = arm_into_record(e, vars, t, record_else!.tp);
     return ex(el_ir::v_if(c.code, first.code, record_else!.code), joined_record(e, record_else!.tp, first));
@@ -1620,11 +1621,68 @@ pub fn join_record_beside_open(e: el::El, vars: el_vars::Vars, open: ir::TypeT, 
     return arm;
   }
   joined = join_tuple_arms(e, open, members) ?? return null;
-  record = match joined { TyTuple { elems } => el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]), _ => return null };
+  record = match joined { TyTuple { elems } => joined_tuple_def(e, elems), _ => return null };
   if record < 0 || record == own_d {
     return arm;
   }
   arm_into_record(e, vars, arm, ir::TyReference { n: record, dep: [] })
+}
+
+// The record of a tuple with the members `elems`, made where no declaration has made it.
+fn joined_tuple_def(e: el::El, elems: vector<ir::TypeT>) -> integer {
+  el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], el::pos_at(e, e.at))
+}
+
+// port: fn members_beside_record
+// `@FR-T-Record`, `@FR-N-Join` (loft#3486) — the other order of `join_record_beside_open`: the arms so
+// far answer a tuple as its record (a call's), and the arm of type `tp`, a written tuple or another
+// tuple's record, holds a member that has no room there: a `null`, or a value that may be absent.
+// Answers the members the two join to, which is the one rule for both orders; null where the arm goes
+// whole into the record as it is, or the members do not join.
+fn members_beside_record(e: el::El, so_far: ir::TypeT, tp: ir::TypeT) -> vector<ir::TypeT>? {
+  own_d = el_ex_tuple::record_tuple_def(e, so_far);
+  if own_d < 0 {
+    return null;
+  }
+  other = el_ex_tuple::record_tuple_def(e, tp);
+  if other == own_d {
+    return null;
+  }
+  want = match el_ex_tuple::tuple_hint_type(e, so_far) { TyTuple { elems } => elems, _ => return null };
+  have = match el_ex_tuple::tuple_hint_type(e, tp) { TyTuple { elems } => elems, _ => return null };
+  if el_ex_tuple::members_go_whole(e, have, want) {
+    return null;
+  }
+  joined = join_tuple_arms(e, ir::TyTuple { elems: want }, ir::TyTuple { elems: have }) ?? return null;
+  match joined {
+    TyTuple { elems } => if el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]) == own_d { null } else { elems },
+    _ => null
+  }
+}
+
+// port: fn widens_record
+// Does an arm of type `tp` move the join of the arms so far to a wider tuple's record?  Such an arm keeps
+// its own type where it ends, and the site that owns the join converts every arm (`join_wider_record`).
+pub fn widens_record(e: el::El, so_far: ir::TypeT, tp: ir::TypeT) -> boolean {
+  members_beside_record(e, so_far, tp) != null
+}
+
+// port: fn join_wider_record
+// The record of `members_beside_record`, with this arm built into it; the arms before it follow.
+pub fn join_wider_record(e: el::El, vars: el_vars::Vars, so_far: ir::TypeT, arm: Ex) -> Ex? {
+  elems = members_beside_record(e, so_far, arm.tp) ?? return null;
+  record = joined_tuple_def(e, elems);
+  if record < 0 {
+    return null;
+  }
+  arm_into_record(e, vars, arm, ir::TyReference { n: record, dep: [] })
+}
+
+// Is an arm of type `tp` still to be built into the join's record `joined`: a tuple of its own, or
+// another tuple's record (`Parser::arm_takes_join`)?
+pub fn arm_takes_record(e: el::El, tp: ir::TypeT, joined: ir::TypeT) -> boolean {
+  own_d = el_ex_tuple::record_tuple_def(e, tp);
+  el_types::base(tp) is TyTuple || (own_d >= 0 && own_d != el_ex_tuple::record_tuple_def(e, joined))
 }
 
 fn convert_tuple_nulls(e: el::El, code: ir::Node, from: ir::TypeT, to: ir::TypeT) -> ir::Node {

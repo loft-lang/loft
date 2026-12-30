@@ -2093,7 +2093,9 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
           vars.lit_hint_node = fe!;
           vars.lit_hint = el_types::base(atp);
         }
-        x = el_ex_assign::expression(e, vars, if el_types::is_pointer(atp) && amp_op != null { amp_op! } else { fe! });
+        // (`@FR-T-Chk-Vec`: a list of the field's `T?` is built as one, its items all present or not.)
+        opened_lit = if match e.p.nodes[fe!] { SVecLit { items: fits } => len(fits) > 0, _ => false } { el_ex_generic::open_literal(e, vars, fe!, atp) } else { null };
+        x = opened_lit ?? el_ex_assign::expression(e, vars, if el_types::is_pointer(atp) && amp_op != null { amp_op! } else { fe! });
         vars.lit_hint_node = prev_hn;
         vars.lit_hint = prev_ht;
         if el_ex_literal::is_empty_literal(x.code) && el_types::base(atp) is TyVector {
@@ -2253,6 +2255,12 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   ft = el::def(e, cd).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
   read = field_get(e, cd, fnr, recv) ?? ir::NdNull;
   fb = el_types::base(ft);
+  if fb is TyTuple && len(val_tp) == 1 && !append {
+    written = el_ex_tuple::open_tuple_field_write(e, vars, read, fb, ex(val, val_tp[0]!));
+    if written != null {
+      return written!;
+    }
+  }
   if fb is TyVector {
     // `@FR-E-Asgn`: the field is emptied and refilled from the value, as the twin's write does.
     if len(val_tp) == 1 && (el_types::base(val_tp[0]!) is TyVector) {

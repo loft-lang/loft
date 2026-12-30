@@ -679,6 +679,47 @@ pub fn member_converts(from: ir::TypeT, to: ir::TypeT) -> boolean {
   }
 }
 
+// port: fn stored_tuple_widens
+// `@FR-C-Tuple` — does the record of one tuple go into ANOTHER tuple member by member: each member is
+// the declared one, one a value may be absent from (`(L, integer)` where `(L?, integer)` stands,
+// loft#3524), or one that is converted?  The record is read into its own members first, since the two
+// records differ in layout.
+pub fn stored_tuple_widens(e: el::El, from: ir::TypeT, to: ir::TypeT) -> boolean {
+  own = el_ex_tuple::record_tuple_def(e, from);
+  if own < 0 || el_ex_base::unboxes_stored_tuple(e, from, to) {
+    return false;
+  }
+  if !(el_types::base(to) is TyTuple) {
+    other = el_ex_tuple::record_tuple_def(e, to);
+    if other < 0 || other == own {
+      return false;
+    }
+  }
+  have = match el_ex_tuple::tuple_hint_type(e, from) { TyTuple { elems } => elems, _ => return false };
+  want = match el_ex_tuple::tuple_hint_type(e, to) { TyTuple { elems } => elems, _ => return false };
+  members_widen(e, have, want)
+}
+
+fn members_widen(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>) -> boolean {
+  if len(have) != len(want) {
+    return false;
+  }
+  for w in want {
+    h = have[w#index]!;
+    inner_h = match el_ex_tuple::tuple_hint_type(e, h) { TyTuple { elems } => elems, _ => [] };
+    inner_w = match el_ex_tuple::tuple_hint_type(e, w) { TyTuple { elems } => elems, _ => [] };
+    goes = if len(inner_h) > 0 && len(inner_w) > 0 {
+      members_widen(e, inner_h, inner_w)
+    } else {
+      el_types::is_equal(e, el_types::without_deps(h), el_types::without_deps(w)) || (w is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(h)), el_types::without_deps(el_types::base(w)))) || member_changes(e, h, w)
+    };
+    if !goes {
+      return false;
+    }
+  }
+  true
+}
+
 fn representation_members(e: el::El, t: ir::TypeT) -> vector<ir::TypeT>? {
   match el_types::base(t) {
     TyTuple { elems } => elems,
@@ -1149,15 +1190,25 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
   }
   // Any other tuple is asked by its member types: nothing here can choose what a member that does
   // not fit becomes.
-  if e.source != el::STD_SOURCE {
-    for slot in slots {
-      if !(slot is TyOptional) && narrowing_store(el_types::base(values[slot#index]!), slot) {
-        dst = int_alias_name(e, slot);
-        el::diag_past(e, diagnostics::DG_ERROR, "", e.at, "cannot implicitly narrow member {slot#index} ({int_alias_name(e, values[slot#index]!)}) to {dst} (may lose data) — build the tuple with a value that fits, or make the member `{dst}?` so a value that does not fit reads null");
-      }
+  _ = refuse_narrow_members(e, slots, values);
+  code
+}
+
+// The members of a tuple of `values` that may not fit the slots they are stored in, each refused
+// (`@FR-I-Narrow`); a slot written `τ?` takes any value.
+pub fn refuse_narrow_members(e: el::El, slots: vector<ir::TypeT>, values: vector<ir::TypeT>) -> vector<integer> {
+  unfit: vector<integer> = [];
+  if e.first_pass || e.source == el::STD_SOURCE || len(slots) != len(values) {
+    return unfit;
+  }
+  for slot in slots {
+    if !(slot is TyOptional) && narrowing_store(el_types::base(values[slot#index]!), slot) {
+      dst = int_alias_name(e, slot);
+      el::diag_past(e, diagnostics::DG_ERROR, "", e.at, "cannot implicitly narrow member {slot#index} ({int_alias_name(e, values[slot#index]!)}) to {dst} (may lose data) — build the tuple with a value that fits, or make the member `{dst}?` so a value that does not fit reads null");
+      unfit += [slot#index];
     }
   }
-  code
+  unfit
 }
 
 fn ends_in_halt_call(e: el::El, n: ir::Node) -> boolean {
@@ -2412,6 +2463,10 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         own_cs = [for ta in el::def(e, ubtd_cs).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }];
         ub_cs = el_ex_tuple::unbox_tuple_dbref(e, vars, code, ubtd_cs, own_cs);
         if ub_cs != null {
+          // (`@FR-I-Narrow` per member: one that may not fit is said once, here.)
+          if !quiet && len(refuse_narrow_members(e, want, own_cs)) > 0 {
+            return ub_cs!.code;
+          }
           return convert_store(e, vars, ub_cs!.code, ub_cs!.tp, should, quiet: quiet);
         }
       }
@@ -2449,8 +2504,9 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       }
       // `convert`'s tuple arm over a value that is no literal, one whose members change
       // representation on the way: held once and rebuilt from its members (`tuple_convert`).  A
-      // stored tuple (`__tuple<…>`) is read out at its OWN members first.
-      if !e.first_pass && !(src is TyOptional) && changes_representation(e, src, should) {
+      // stored tuple (`__tuple<…>`) is read out at its OWN members first, one whose member takes a
+      // `?` too.
+      if !e.first_pass && !(src is TyOptional) && (changes_representation(e, src, should) || stored_tuple_widens(e, src, should)) {
         held = el_ex_tuple::unbox_for_declared(e, vars, el_ex_base::ex(code, src), should);
         if held.tp is TyTuple {
           return el_ex_closure::tuple_declared(e, vars, held, want);

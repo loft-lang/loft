@@ -1142,6 +1142,10 @@ pub struct Parser {
     /// A library that `use`s it back binds the definitions already here
     /// (`source_loaded_from`), as a library of a `use` cycle does.
     main_file: Option<crate::lexer::FileName>,
+    /// The first lines of the text being parsed that the session itself wrote
+    /// (`ReplSession::parse_wrapped`): the values it holds, each a literal.  Such a literal may
+    /// name a private field, where one the reader writes may not (`check_visibility`).
+    pub(crate) own_lines: u32,
     /// loft#1687 — per package a declared scope could not satisfy from the cache: the
     /// constraint and the versions the cache holds, so "library not found" can say which
     /// declaration was unmet instead of implying nothing is there.
@@ -3208,6 +3212,7 @@ impl Parser {
             program_scope: None,
             program_entry: None,
             main_file: None,
+            own_lines: 0,
             cache_unmet: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
             registry_refused: std::collections::HashSet::new(),
@@ -5041,6 +5046,12 @@ pub(crate) fn find_written_vars_by(
                 && let Some(receiver) = block.operators.get(3)
             {
                 collect_write_roots(receiver, data, written);
+            }
+            // So does the write of a tuple of a type variable into an element (`TV_TUPLE_ELEM`).
+            if block.name == Parser::TV_TUPLE_ELEM
+                && let Some(place) = block.operators.first()
+            {
+                collect_write_roots(place, data, written);
             }
             for item in &block.operators {
                 find_written_vars_by(item, data, vars, written, callee_writes);

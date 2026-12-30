@@ -2313,7 +2313,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       TyTuple { elems: bws } => {
         btd = match b.tp { TyReference { n: btn } => btn, _ => -1 };
         bte = match el_types::base(declared) { TyTuple { elems: dws } => if el_types::tuple_def_of(e, [for dw in dws { el_types::without_deps(dw) }]) == btd { dws } else { bws }, _ => bws };
-        bub = if e.first_pass { null } else { el_ex_tuple::boxed_value_read(e, vars, b, btd, bte) };
+        // (`@FR-C-Tuple`: another tuple's record goes into the declared one member by member.)
+        other = el_ex_tuple::as_other_tuple(e, vars, b, el_types::base(declared));
+        bub = if e.first_pass || other != null { other } else { el_ex_tuple::boxed_value_read(e, vars, b, btd, bte) };
         b = if bub == null { ex(b.code, ir::TyTuple { elems: bte }) } else { bub! };
         from_record = true;
       },
@@ -2346,6 +2348,16 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       converted = true;
     } else if declared is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(declared)), in_t) {
       in_t = el_types::without_deps(declared);
+    } else if el_types::base(declared) is TyTuple && el_types::base(in_t) is TyTuple && !el_types::is_equal(e, el_types::without_deps(declared), in_t) {
+      // `@FR-C-Tuple`: a tuple whose member may be absent in the list the result declares is
+      // converted member by member, as a list literal's item is.
+      wide_ms = match el_ex_tuple::tuple_hint_type(e, declared) { TyTuple { elems: wms } => wms, _ => [] };
+      wide_code = el_ex_closure::tuple_declared(e, vars, ex(conv_body, b.tp), wide_ms);
+      if wide_code != null {
+        in_t = el_types::without_deps(declared);
+        conv_body = wide_code!;
+        converted = true;
+      }
     } else if declared is TyOptional && in_t is TyNull {
       // (A body that answers nothing but `null`: the element is the declared one, absent.)
       in_t = el_types::without_deps(declared);
@@ -2609,7 +2621,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       el::refuse(e, "a comprehension of this element type: {type_kind(in_t)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), el_ex_instance_rewrite::mark_copies_fresh(e, tfs_c!), el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
+    steps += [el_ir::v_set(comp, cbody_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), el_ex_instance_rewrite::mark_copies_fresh(e, tfs_c!), el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
   } else if made {
     ek = ir::NdInt { n: el_ex_base::made_row(e, r) };
     wr = if text_el {

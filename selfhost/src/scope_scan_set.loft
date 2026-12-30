@@ -1358,7 +1358,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   if len(roots) > 0 && named == 0 {
     if scope_fn::has(s.multi_assigned, ov) {
       note_lift_viewers(s, v, roots);
-    } else if len(scope_fn::deps(f, v)) == 0 {
+    } else if len(scope_fn::deps(f, v)) == 0 && scope_scan::get(s.views_to_materialise, v) < 0 {
+      // (A view the walk copies, its container being changed while it is still read, holds a
+      // record of its own: `@FR-B-Disturb`.)
       set_deps(f, v, roots);
     }
   }

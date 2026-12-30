@@ -697,8 +697,10 @@ impl Parser {
 
             if pattern_name == "_" {
                 // loft#1682 / loft#1793 — a result the wildcard can still widen: an open tuple
-                // member, or a numeric type a wider arm joins past.
+                // member, a numeric type a wider arm joins past, or a tuple's record a `null`
+                // member has no room in (loft#3486).
                 let before = (self.tuple_join_open(&result_type)
+                    || Self::record_tuple_def(&self.data, &result_type).is_some()
                     || matches!(result_type.base(), Type::Integer(_) | Type::Single))
                 .then(|| result_type.clone());
                 let (arm, is_exhaustive) = self.parse_match_wildcard_arm(&mut result_type);
@@ -1918,7 +1920,7 @@ impl Parser {
         }
         // @FR-I-Widen — an arm wider than its siblings widens the join, and the match site
         // converts the siblings (`join_open_arm`); `block_result` carves out the same case.
-        if Self::numeric_join(expected, &t).is_some() {
+        if Self::numeric_join(expected, &t).is_some() || self.widens_record(expected, &t) {
             return t;
         }
         // A struct-enum pattern binding yields a BORROW — `Ship { carrier } => carrier` is

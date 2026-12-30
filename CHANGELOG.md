@@ -1213,6 +1213,65 @@ and so did `(a, b) = f()` where `f` answers a list that may be absent (loft#3474
 **A hash, index or sorted list in a tuple takes what is written to it.**  `t.0 = [L { n: 7 }]` left it empty,
 or stopped the program, and records appended from a name or a `[for …]` were lost (loft#3504).
 
+**A record chosen by an `if` is there after `??`.**  `y = (if c { R { id: 1 } } else { null }) ?? R { id: 5 }`
+warned at `y.id` that `y` may be absent, which it cannot be (loft#3492).  So did `?? return`, `?? break` and
+`?? continue` (loft#3529).
+
+**An arm that writes `null` in its tuple goes beside a call in any order.**  `if c { pair() } else { (null, 5) }`
+was refused where `pair` answers a tuple with a record, a text or a list there; with the arms the other
+way round it was accepted.  The member may be absent now, whichever arm comes first (loft#3486).
+
+**A tuple a call answers goes where a member may be absent.**  With `fn mk() -> (Leaf, integer)`, a
+function declared `-> (Leaf?, integer)` could not answer `mk()`, and `t: (Leaf?, integer) = mk()` was
+refused too, while the written tuple `(Leaf { n: 1 }, 2)` was accepted in both places.  The call's
+tuple goes in as well now: answered, bound, passed, put in a list or written into a field.  Two
+things that went wrong beside it are cured: a record with an `operator drop` in a tuple whose number
+was widened (`t: (Res, float) = make()`) ran its hook twice, and a generic answering `(T?, T, integer)`
+from a call that answers `(T, T, integer)` gave wrong values (loft#3524).
+
+**A tuple written from its own members swaps them.**  `b.t = (b.t.1, b.t.0)` on `(1, 2)` gave `(2, 2)`:
+each member was stored before the next was read, in a field, a list element and a nested tuple, and also
+where a link, a call or a closure read the place.  The right side is evaluated whole first now
+(loft#3530).
+
+**An enum value in a stored tuple can be made absent.**  With `t: (Shape?, integer)` as a field,
+`b.t = (null, 7)` and `b.t.0 = null` left the shape that stood there, and so did any other value that was
+absent; in a loop, `(v[i], i)` with an absent element gave the shape of the round before.  The place holds
+`null` now (loft#3534).
+
+**A tuple written whole through a link goes to the place the link names.**  After `e = &v[0]`, or a link to a
+tuple field, `e = (9, 2)` wrote over the start of the list's memory: the values were wrong, or the program
+stopped (loft#3548).
+
+**A tuple with a list goes into a list element when compiled too.**  `v[0] = ([9], 2)` was refused by the
+compiled program alone, and a hash there left its memory behind when interpreted (loft#3535).
+
+**A generic writes a tuple through its `&` list.**  `fn put<T>(v: &vector<(T, integer)>, x: T) { v[0] = (x, 2); }`
+was refused with "Parameter 'v' has & but is never modified", and so was a tuple written to a field of a
+generic struct, `b.t = (x, 2)` (loft#3536).
+
+**A generic's list of tuples takes a member that may be absent.**  `fn mk<T>(x: T) -> vector<(T?, integer)> {
+[(x, 2)] }` was refused, while the same function written for one type was accepted (loft#3537).
+
+**A tuple with a record in it keeps its numbers where the widths differ.**  A function's `(u8, u16, L)` that
+went into an `(integer, integer, L)` gave wrong numbers, and 300 went into a `u8` as 44 without a word.  The
+first is right now, and the second is refused, as it was for a tuple of only numbers (loft#3556).
+
+**A list built from another list's tuples leaves them there.**  `w: vector<(integer, float)> = [for x in v { x }]`
+over a list of `(integer, integer)` gave the right numbers and then stopped with an error, and with a filter it
+crashed (loft#3557).
+
+**The prompt takes the names a file takes.**  `struct Other { z: integer }` was refused at the prompt because
+the standard library has an enum variant of that name, while a file accepts it.  Your own names go first now,
+as in a file (loft#3516).
+
+**A mistake at the prompt changes nothing.**  A declaration that was refused still left its marks: a method
+with a typo could not be written again, and a second `struct` of the same name gave the first one its fields.
+What was declared before stays as it was now, and you can correct the mistake (loft#3543).
+
+**The prompt answers a method of a library's record.**  `b.big()` printed nothing where `b` is a library's
+record with a private field.  It prints the answer now (loft#3544).
+
 **A slice that nothing reads is warned about.**  `e.v[0..1];` as a statement of its own stopped the compiler.
 It now runs, and gives the warning that other unused values give (loft#3477).
 

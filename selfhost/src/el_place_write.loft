@@ -1,0 +1,202 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F11 — Tuples: a tuple written whole into a place that holds one
+//
+// A tuple written whole into a field, an element or a cell that already holds one (`@FR-E-Asgn`,
+// loft#3530): `b.t = (b.t.1, b.t.0)`.
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_ex_base;
+use el_ex_object;
+use el_expressions;
+
+// port: fn tuple_place_write
+// The write of the tuple `val` into the place at `base` of the live record `r`.  The right side is
+// evaluated first, then stored: a member that reads the place would read what an earlier one has
+// just written, so such a value is built apart — in a tuple local where every member is a scalar,
+// else in a record of the place's own tuple type.
+pub fn tuple_place_write(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, r: ir::Node, base: integer, val: ir::Node, vt: ir::TypeT, name: text) -> ir::Node? {
+  if !members_may_read(e, vars, r, elems, val) {
+    return el_ex_object::tuple_field_set(e, vars, elems, r, base, val, vt, name);
+  }
+  scalars = true;
+  for m in elems {
+    if !el_ex_base::is_scalar(el_types::base(m)) {
+      scalars = false;
+    }
+  }
+  if scalars {
+    held = ir::TyTuple { elems: elems };
+    tmp = el_vars::work_ref(vars, held);
+    stored = el_ex_object::tuple_field_set(e, vars, elems, r, base, ir::NdVar { n: tmp }, held, name);
+    if stored == null || e.first_pass {
+      return stored;
+    }
+    return el_ir::v_block([el_ir::v_set(tmp, val), stored!], ir::TyVoid, name);
+  }
+  td = el_types::tuple_def_of(e, elems);
+  if td < 0 || el_types::is_open_instance(e, td) {
+    return el_ex_object::tuple_field_set(e, vars, elems, r, base, val, vt, name);
+  }
+  rec = ir::TyReference { n: td, dep: [] };
+  w = el_vars::work_ref(vars, rec);
+  if e.first_pass {
+    return ir::NdNull;
+  }
+  built = el_expressions::boxed_tail_into(e, vars, val, w, td) ?? return null;
+  copy = el_ex_object::tuple_field_set(e, vars, elems, r, base, ir::NdVar { n: w }, rec, name) ?? return null;
+  el_ir::v_block([built, copy], ir::TyVoid, name)
+}
+
+// port: fn members_may_read
+// May a member of the tuple literal `val` read the place it is written to, a tuple in the record
+// `r` names, after a member before it was stored?  The first leaf is stored with nothing written
+// yet, unless it is a list, whose own write clears the place first.  Asked of what a member could
+// reach: a call through a function value; a record, a list or a text view it did not make itself,
+// unless that is an owner other than `r`'s, itself no view.  Over-wide costs a temporary, never an
+// answer.  Any other value (a call's tuple, a variable) is held whole before the first store.
+fn members_may_read(e: el::El, vars: el_vars::Vars, r: ir::Node, elems: vector<ir::TypeT>, val: ir::Node) -> boolean {
+  if !(el_ir::unspan(val) is NdTuple) {
+    return false;
+  }
+  leaves: vector<ir::Node> = [];
+  lists: vector<boolean> = [];
+  tuple_leaves(val, ir::TyTuple { elems: elems }, leaves, lists);
+  root = written_root(r);
+  host_is_view = root < 0 || is_view(vars, root);
+  for leaf in leaves {
+    if leaf#index == 0 && !lists[0]! {
+      continue;
+    }
+    named: vector<integer> = [];
+    if names_places(leaf, named) {
+      return true;
+    }
+    for v in named {
+      if v < 0 || v >= len(vars.vars) || made_in(e, leaf, v) {
+        continue;
+      }
+      if v == root || (!el_ex_base::is_scalar(el_types::base(el_vars::tp(vars, v))) && (host_is_view || is_view(vars, v))) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// The leaves of a tuple literal in order, each with whether it goes to a list or a keyed member.
+fn tuple_leaves(v: ir::Node, tp: ir::TypeT, leaves: &vector<ir::Node>, lists: &vector<boolean>) {
+  match el_ir::unspan(v) {
+    NdTuple { items } => {
+      members = match el_types::base(tp) { TyTuple { elems } => elems, _ => [] };
+      for item in items {
+        tuple_leaves(item, members[item#index] ?? ir::TyVoid, leaves, lists);
+      }
+    },
+    _ => {
+      leaves += [el_ir::unspan(v)];
+      lists += [el_types::is_collection(tp)];
+    }
+  }
+}
+
+fn is_view(vars: el_vars::Vars, v: integer) -> boolean {
+  if v >= len(vars.vars) {
+    return true;
+  }
+  t = el_vars::tp(vars, v);
+  if vars.vars[v]!.argument || (el_types::base(t) is TyRefVar) || len(el_types::deps(t)) > 0 {
+    return true;
+  }
+  for d in vars.viewed[v] ?? [] {
+    if d != v && d != 65535 {
+      return true;
+    }
+  }
+  false
+}
+
+// port: fn written_root
+// The variable the place `n` is reached from: the first argument of each access.  -1 for none.
+fn written_root(n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdVar { n: x } => x,
+    NdCall { args } => if len(args) > 0 { written_root(args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// Does `v` start in `n`: a `Set` of it, or the mint of its store?
+fn made_in(e: el::El, n: ir::Node, v: integer) -> boolean {
+  el_ir::sets_var(n, v) || mints(e, n, v)
+}
+
+fn mints(e: el::El, n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if len(args) > 0 && el::def(e, def_nr).name == "OpDatabase" && match el_ir::unspan(args[0]!) { NdVar { n: x } => x == v, _ => false } {
+        return true;
+      }
+      mints_any(e, args, v)
+    },
+    NdSpan { inner } => mints(e, inner, v),
+    NdSet { inner } => mints(e, inner, v),
+    NdReturn { inner } => mints(e, inner, v),
+    NdDrop { inner } => mints(e, inner, v),
+    NdTuplePut { inner } => mints(e, inner, v),
+    NdIf { cond, t, f } => mints(e, cond, v) || mints(e, t, v) || mints(e, f, v),
+    NdIter { create, next, init } => mints(e, create, v) || mints(e, next, v) || mints(e, init, v),
+    NdCallRef { args } => mints_any(e, args, v),
+    NdInsert { items } => mints_any(e, items, v),
+    NdTuple { items } => mints_any(e, items, v),
+    NdBlock { block } => mints_any(e, block[0]!.operators, v),
+    NdLoop { block } => mints_any(e, block[0]!.operators, v),
+    _ => false
+  }
+}
+
+fn mints_any(e: el::El, items: vector<ir::Node>, v: integer) -> boolean {
+  for c in items {
+    if mints(e, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// The variables `n` reads, whole or by a tuple member, added to `out`; true where it calls through a
+// function value, which may read any place its closure captured.
+fn names_places(n: ir::Node, out: &vector<integer>) -> boolean {
+  match n {
+    NdVar { n: x } => { if !out.contains(x) { out += [x]; } false },
+    NdTupleGet { var } => { if !out.contains(var) { out += [var]; } false },
+    NdCallRef => true,
+    NdSpan { inner } => names_places(inner, out),
+    NdSet { inner } => names_places(inner, out),
+    NdReturn { inner } => names_places(inner, out),
+    NdDrop { inner } => names_places(inner, out),
+    NdYield { inner } => names_places(inner, out),
+    NdTuplePut { inner } => names_places(inner, out),
+    NdIf { cond, t, f } => names_places(cond, out) || names_places(t, out) || names_places(f, out),
+    NdIter { create, next, init } => names_places(create, out) || names_places(next, out) || names_places(init, out),
+    NdCall { args } => name_any(args, out),
+    NdInsert { items } => name_any(items, out),
+    NdTuple { items } => name_any(items, out),
+    NdParallel { arms } => name_any(arms, out),
+    NdBlock { block } => name_any(block[0]!.operators, out),
+    NdLoop { block } => name_any(block[0]!.operators, out),
+    _ => false
+  }
+}
+
+fn name_any(items: vector<ir::Node>, out: &vector<integer>) -> boolean {
+  for c in items {
+    if names_places(c, out) {
+      return true;
+    }
+  }
+  false
+}

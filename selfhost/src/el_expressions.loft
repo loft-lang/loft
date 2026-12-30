@@ -261,8 +261,10 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
         match el_types::base(el::def(e, scd).returned[0] ?? ir::TyVoid) {
           TyTuple { elems: cel } => {
             // (A nested generic call is still aimed at its template here, whose answer is written
-            // in type variables: the record's own members say what it is in this instance.)
-            elems = if el_types::any_names_type_var(e, cel) { [for ra in el::def(e, td).attributes { el_types::without_deps(ra.typedef[0] ?? ir::TyVoid) }] } else { cel };
+            // in type variables: the record's own members say what it is in this instance, as they are
+            // declared (`@FR-L-Null-Tag`), not as a tagged slot holds them.)
+            own_members = match el_ex_tuple::tuple_hint_type(e, ir::TyReference { n: td, dep: [] }) { TyTuple { elems: declared } => declared, _ => cel };
+            elems = if el_types::any_names_type_var(e, cel) { [for own_member in own_members { el_types::without_deps(own_member) }] } else { cel };
             tup_tp = ir::TyTuple { elems: elems };
             tmp = el_vars::work_ref(vars, tup_tp);
             el_vars::set_var_type(vars, tmp, tup_tp);

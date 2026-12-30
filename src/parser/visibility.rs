@@ -88,6 +88,9 @@ impl Parser {
         {
             return;
         }
+        if kind.starts_with("literal") && self.lexer.pos().line <= self.own_lines {
+            return;
+        }
         let attr = def.attributes.get(f_nr);
         // A METHOD is stored as a `Routine` member: its visibility is its function's `pub`.
         if attr.is_some_and(|a| {
@@ -416,6 +419,7 @@ impl Parser {
         let owner = self.data.def(owner_nr);
         if owner.source == self.data.source
             || owner.source == crate::data::STD_SOURCE
+            || self.lexer.pos().line <= self.own_lines
             || owner.position.file == self.lexer.pos().file
             || owner.pub_visible
             || !self.data.is_name_only(owner_nr)

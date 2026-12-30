@@ -512,6 +512,11 @@ impl Parser {
                         self.convert_arm_tail(&mut true_code, &from, &joined);
                         true_type = joined;
                     }
+                    if let Some(joined) =
+                        self.join_wider_record(&true_type, &mut false_code, &mut chain_type)
+                    {
+                        true_type = self.reconvert_arm(&mut true_code, &mut true_type, &joined);
+                    }
                     // loft#978 — the chain's TYPE deliberately stays out of `false_type`
                     // (above), but what it BORROWS is still a value this if-expression can
                     // deliver, so it has to reach the join below.  Without it an
@@ -632,6 +637,13 @@ impl Parser {
                     let from = true_type.clone();
                     self.convert_arm_tail(&mut true_code, &from, &joined);
                     true_type = joined;
+                }
+                // `@FR-T-Record` (loft#3486) — an else arm with a `null` in its tuple beside a call's
+                // record: the join is the record with room for both, and both arms are built into it.
+                if let Some(joined) =
+                    self.join_wider_record(&true_type, &mut false_code, &mut false_type)
+                {
+                    true_type = self.reconvert_arm(&mut true_code, &mut true_type, &joined);
                 }
             }
             if true_type == Type::Unknown(0)

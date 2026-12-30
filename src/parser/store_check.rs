@@ -1204,7 +1204,55 @@ impl Parser {
         // for the pair; the unboxer below then reads the member through its tag.
         attrs.len() == dst_elems.len()
             && attrs.iter().zip(dst_elems).all(|(a, d)| {
-                a.typedef.is_equal(d) || self.data.same_nullable_struct(&a.typedef, d).is_some()
+                a.typedef.is_equal(d) && !Self::other_width(&a.typedef, d)
+                    || self.data.same_nullable_struct(&a.typedef, d).is_some()
+            })
+    }
+
+    /// `@FR-L-Tuple` — do two equal members lie in slots of another width?  `is_equal` takes a `u8`
+    /// and an `integer` for one type; a record laid out with the one is not read with the other.
+    fn other_width(stored: &Type, wanted: &Type) -> bool {
+        match (stored.base(), wanted.base()) {
+            (Type::Tuple(s), Type::Tuple(w)) => {
+                s.iter().zip(w).any(|(s, w)| Self::other_width(s, w))
+            }
+            (s, w) => Self::is_narrowing_int(s, w) || Self::is_narrowing_int(w, s),
+        }
+    }
+
+    /// `@FR-C-Tuple` — does the record of one tuple go into ANOTHER tuple member by member: each
+    /// member is the declared one, one a value may be absent from (`(L, integer)` where
+    /// `(L?, integer)` stands, loft#3524), or one that is converted?  The record is read into its
+    /// own members first, since the two records differ in layout ([`Self::unboxes_stored_tuple`]
+    /// is the case where they do not).
+    pub(crate) fn stored_tuple_widens(&self, from: &Type, to: &Type) -> bool {
+        let Some(own) = Self::record_tuple_def(&self.data, from) else {
+            return false;
+        };
+        let want = match to.base() {
+            Type::Tuple(elems) => elems.clone(),
+            _ if Self::record_tuple_def(&self.data, to).is_some_and(|other| other != own) => {
+                self.declared_tuple_elements(to)
+            }
+            _ => return false,
+        };
+        !self.unboxes_stored_tuple(from, to)
+            && self.members_widen(&self.declared_tuple_elements(from), &want)
+    }
+
+    fn members_widen(&self, have: &[Type], want: &[Type]) -> bool {
+        have.len() == want.len()
+            && have.iter().zip(want).all(|(h, w)| {
+                h.is_equal(w)
+                    || matches!(w, Type::Optional(_)) && h.base().is_equal(w.base())
+                    || self.member_changes_representation(h, w)
+                    || self
+                        .tuple_hint_type(h)
+                        .zip(self.tuple_hint_type(w))
+                        .is_some_and(|(h, w)| match (h.base(), w.base()) {
+                            (Type::Tuple(h), Type::Tuple(w)) => self.members_widen(h, w),
+                            _ => false,
+                        })
             })
     }
 
