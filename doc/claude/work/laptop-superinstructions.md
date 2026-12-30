@@ -12,14 +12,19 @@ Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
 cures.
 
-**Before you offer issue #3575**: `v: vector<u8> = [for i in 0..10 { i }]` is right today and would be refused.  The
-owner refuses a form only after the ways to keep it are tried, and P7-Q16 in your list of questions decides it alone.
-So put in the offer:
+**Issue #3575: the comprehension stays (owner).**  `v: vector<u8> = [for i in 0..10 { i }]` is a right program and is
+not refused.  P7-Q16 is not decided as your list says: change it, the changelog and the rule text.
 
-- how many lines in the libraries, the games and the suite would be refused, each with file and line;
-- whether what loft has can prove that such a number fits: the bounds of a `for` over a constant range, and a step from
-  it (`i * 2`), as a constant `[200]` is taken for a `u8` today;
-- what the same rule says of `m += [i]` in a written loop, which is refused already.
+- **Give the loop's variable the range its bounds prove.**  `int_range` (`src/parser/store_check.rs`) already follows
+  `+ - * & % << >> if ??`; it stops at a local, whose range is its declared type.  A loop variable cannot be assigned, so
+  over constant bounds it lies between them: `0..10` is [0, 9].  Then `i`, `i * 2` and `100 + i` prove themselves.
+- **The same in a written loop**: `v += [i]` and `x: u8 = i` inside `for i in 0..10` are refused today, in 2026.12.0
+  too, and are taken with it.  One rule, (N-Arith), whose text gets the clause; both halves.  `rev(…)`, a step, an open
+  or an inclusive end, and a loop in a loop belong to the cells.
+- **What cannot be proven stays refused**, as `[n]` is: `n + i`, and `0..300` into a `u8`, which answers 0 for 256
+  today and says nothing.
+- **Bounds that are not constant** (`0..n`, `0..len(v)`): count the lines in the libraries, the games and the suite that
+  would be refused, with file and line, before you decide anything.  The owner sees that count first.
 
 The two halves that stand apart, the value that does not fit and the fallback that is used, are wanted at once: offer
 #3517, #3518 and #3519, and the fallback, without waiting for this.  Then #3171, which stands first.
