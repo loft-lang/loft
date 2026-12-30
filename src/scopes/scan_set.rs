@@ -1483,7 +1483,8 @@ impl Scopes<'_> {
             // bound to `v`, not to the source retbuf the cleanup guards) and leaks.
             if record_shaped
                 && !publishes_through_ref
-                && self.displaced_owned.contains(&ov)
+                && (self.displaced_owned.contains(&ov)
+                    || self.owned_in_block.contains(&v))
                 && !function.tp(v).depend().is_empty()
                 // @FR-O-Proxy asks free.  @FR-O-Override vetoes it at every site that frees
                 // on it, and stripping the deps IS such a site: `get_free_vars` reads the dep list, so

@@ -18,6 +18,7 @@ use el_ir;
 use fold;
 use el_vars;
 use el_rebind;
+use el_captured_slot;
 use el_types;
 use el_schema;
 use el_convert;
@@ -512,7 +513,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           p1_rec = el::def(e, p1_lam).closure_record;
         }
         if p1_rec >= 0 {
-          p1_own: vector<text> = [for rc in raw_caps { el_rebind::own_slot(e, p1_lam, rc) }];
+          p1_own: vector<text> = [for rc in raw_caps { el_captured_slot::own_slot(e, p1_lam, rc) }];
           raw_caps = [for rc in raw_caps if len([for ra in el::def(e, p1_rec).attributes if ra.name == p1_own[rc#index]! || starts_with(ra.name, "{p1_own[rc#index]!}__") || ends_with(ra.name, "__{p1_own[rc#index]!}") { 1 }]) > 0 { rc }];
         } else if p1_lam >= 0 && !el_ir::is_null(el::def(e, p1_lam).code[0] ?? ir::NdNull) {
           raw_caps = [];
@@ -723,6 +724,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       saved_rec = e.closure_rec;
       saved_var = e.closure_var;
       e.captures = caps;
+      // A call named before the lambda is no tail of its body (`late_lambda_returns`).
+      outer_forward = e.last_forward_call;
+      e.last_forward_call = "";
       // (A lambda written into a fn field beside another shares that field's UNION record,
       // `unite_field_closure_records`: its captures are read at the union's positions.)
       own_ld = el::made_nr(e, "n_{nm}");
@@ -789,10 +793,10 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           lrt = el::def(e, d).returned[0] ?? ir::TyVoid;
           if (lrt is TyVoid) || el_types::is_unknown(lrt) {
             e.late_lambda_returns += [el::LateLambdaRet { lambda: d, callee: e.last_forward_call, set_param0: false }];
-            e.last_forward_call = "";
           }
         }
       }
+      e.last_forward_call = outer_forward;
       if d < 0 {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -1143,7 +1147,7 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
     }
     // `@FR-B-Scope`: the slot bears the variable's own name, so two variables of one spelling are
     // two captures (loft#3017).
-    slot = el_rebind::own_slot(e, d, c.name);
+    slot = el_captured_slot::own_slot(e, d, c.name);
     held = el::attribute(slot, ft);
     held.value_const = c.constant;
     e.b.data.definitions[rd].attributes += [held];
@@ -1288,14 +1292,14 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   ordered_caps: vector<el::Capture> = [];
   for ra in el::def(e, rd).attributes {
     for rc in caps {
-      if capture_slot(e, d, rd, rc.name) == ra.name {
+      if el_captured_slot::capture_slot(e, d, rd, rc.name) == ra.name {
         ordered_caps += [rc];
       }
     }
   }
   for c in ordered_caps {
-    cslot = capture_slot(e, d, rd, c.name);
-    oslot = capture_slot(e, e.context, e.closure_rec, c.name);
+    cslot = el_captured_slot::capture_slot(e, d, rd, c.name);
+    oslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, c.name);
     cv = el_vars::program_var(vars, c.name);
     // A capture that is no local here was relayed through this lambda's own record — a nested
     // lambda reaching a grandparent's local — and is filled from that record (loft#1236).
@@ -1336,8 +1340,8 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   }
   ops += [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }])];
   for c in ordered_caps {
-    cslot = capture_slot(e, d, rd, c.name);
-    oslot = capture_slot(e, e.context, e.closure_rec, c.name);
+    cslot = el_captured_slot::capture_slot(e, d, rd, c.name);
+    oslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, c.name);
     a = attr_nr(el::def(e, rd), cslot);
     cv = el_vars::program_var(vars, c.name);
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
@@ -1526,7 +1530,7 @@ pub fn record_capture_literal(e: el::El, vars: el_vars::Vars, op: text, target: 
   if e.first_pass || op != "=" || name == "" || e.closure_var < 0 || e.closure_rec < 0 || !(e.p.nodes[rhs] is SStructLit) || len([for c in e.captures if c.name == name { 1 }]) == 0 {
     return null;
   }
-  cslot = capture_slot(e, e.context, e.closure_rec, name);
+  cslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, name);
   a = attr_nr(el::def(e, e.closure_rec), cslot);
   if a < 0 {
     return null;
@@ -1588,7 +1592,7 @@ pub fn heap_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: inte
   if !shared_enum && (!record_type(e, cap_tp) || cap_tp is TyOptional) {
     return null;
   }
-  cslot = capture_slot(e, e.context, e.closure_rec, name);
+  cslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, name);
   a = attr_nr(el::def(e, e.closure_rec), cslot);
   if a < 0 {
     return null;
@@ -1655,7 +1659,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
   if e.closure_var < 0 || e.closure_rec < 0 {
     return null;
   }
-  cslot = capture_slot(e, e.context, e.closure_rec, name);
+  cslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, name);
   a = attr_nr(el::def(e, e.closure_rec), cslot);
   if a < 0 || el_cell::cell_of(e, el::def(e, e.closure_rec).attributes[a]!.typedef[0] ?? ir::TyVoid) >= 0 {
     return null;
@@ -1872,24 +1876,6 @@ pub fn add_field_exit_slots(e: el::El) {
       e.b.data.definitions[rec].attributes += [na];
     }
   }
-}
-
-// The attribute name of closure record `rd` that holds
-// lambda `lambda`'s capture `spelled`: the variable's own name (`<name>__<lambda>` when aliased in the union closure record
-// every lambda written into one fn field shares, loft#1874).
-pub fn capture_slot(e: el::El, lambda: integer, rd: integer, spelled: text) -> text {
-  // (The slots of a union record are named after the lambda, and the frame, the program wrote.)
-  written = el::written_lambda(e, lambda);
-  name = el_rebind::own_slot(e, written, spelled);
-  if written >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "{name}__{written}") >= 0 {
-    return "{name}__{written}";
-  }
-  // `@FR-L-CapOwn` (loft#2886): a frame's own slot of a union record, `f<frame>__<name>`.
-  fr = if written >= 0 { el::lambda_frame(e, written) } else { -1 };
-  if fr >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "f{fr}__{name}") >= 0 {
-    return "f{fr}__{name}";
-  }
-  name
 }
 
 // `note_shared_vector`: closure record `rec`'s attribute `name` shares the captured vector
@@ -3132,7 +3118,7 @@ fn share_record_cell(e: el::El, lambdas: vector<integer>, name: text, cd: intege
   }
   for sl in lambdas {
     sr = el::def(e, sl).closure_record;
-    sa = if sr >= 0 && sr != el::NONE { attr_nr(el::def(e, sr), capture_slot(e, sl, sr, name)) } else { -1 };
+    sa = if sr >= 0 && sr != el::NONE { attr_nr(el::def(e, sr), el_captured_slot::capture_slot(e, sl, sr, name)) } else { -1 };
     if sa >= 0 && el_cell::cell_of(e, el::def(e, sr).attributes[sa]!.typedef[0] ?? ir::TyVoid) < 0 {
       e.b.data.definitions[sr].attributes[sa].typedef = [ir::TyReference { n: cd, dep: [el_types::MARKER] }];
     }

@@ -15,6 +15,8 @@ use scope_fn;
 use scope_scan;
 use scope_closure_keep;
 use scope_capture_takeover;
+use scope_closure_depth;
+use scope_displaced_closure;
 use ir_pass_tree;
 
 fn off() -> boolean {
@@ -72,7 +74,7 @@ fn leaving(b: ir::Bundle, n: ir::Node, pass: vector<ir::Node>, code: ir::Node, f
         r = build_record(b, args[p]!);
         if r >= 0 {
           borrowed = [for x in 0..scope_fn::count(f) if scope_fn::is_argument(f, x) || (len(around) > 0 && !sets_one(around[0]!, x)) { x }];
-          if scope_closure_keep::given_beside(b, args[p]!, f, code, borrowed).ok {
+          if scope_closure_keep::given_beside(b, args[p]!, f, code, borrowed, false).ok {
             out += [r];
           }
         }
@@ -123,6 +125,7 @@ fn statement(b: ir::Bundle, n: ir::Node, ahead: vector<ir::Node>, leaves: vector
   match n {
     NdSpan { inner } => ir_pass_tree::with_children(n, [statement(b, inner, ahead, leaves, f)]),
     NdSet { inner } => ir_pass_tree::with_children(n, [name_args(b, inner, ahead, leaves, f)]),
+    NdReturn { inner } => ir_pass_tree::with_children(n, [name_args(b, inner, ahead, leaves, f)]),
     _ => name_args(b, n, ahead, leaves, f)
   }
 }
@@ -179,10 +182,10 @@ pub fn moved(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<scope_sca
   if off() {
     return out;
   }
-  names: vector<integer> = [];
+  names = Handed { names: [], taken: [] };
   handed(b, code, false, f, names);
-  for x in names {
-    g = scope_closure_keep::builds_given(b, x, f, code);
+  for x in names.names {
+    g = scope_closure_keep::builds_given(b, x, f, code, names.taken[x#index] ?? false);
     if g.ok {
       out += g.records;
     }
@@ -190,21 +193,126 @@ pub fn moved(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<scope_sca
   out
 }
 
-// The locals of the frame such a call in a loop is handed.
-fn handed(b: ir::Bundle, n: ir::Node, looped: boolean, f: ir::Function, out: vector<integer>) {
-  if looped {
-    match n {
-      NdCall { def_nr, args } => for p in wrapped_params(b, def_nr) {
-        match scope_fn::unspan(args[p] ?? ir::NdNull) {
-          NdVar { n: x } => if !scope_fn::is_argument(f, x) { scope_scan::set_add(out, x); },
-          _ => {}
-        }
-      },
-      _ => {}
-    }
-  }
+// The locals of the frame such calls are handed, and whether the callee takes each over.
+struct Handed { names: vector<integer>, taken: vector<boolean> }
+
+// In a loop a call that holds the closure takes it; anywhere, one that owns its parameter.
+fn handed(b: ir::Bundle, n: ir::Node, looped: boolean, f: ir::Function, out: Handed) {
   inner = looped || n is NdLoop;
+  match n {
+    NdCall { def_nr, args } => {
+      for a in args {
+        if scope_displaced_closure::takes_closure(b, def_nr, a#index) {
+          note_handed(a, true, f, out);
+        }
+      }
+      if looped {
+        for p in wrapped_params(b, def_nr) {
+          note_handed(args[p] ?? ir::NdNull, false, f, out);
+        }
+      }
+    },
+    _ => {}
+  }
   for c in scope_fn::children(n) {
     handed(b, c, inner, f, out);
   }
+}
+
+fn note_handed(a: ir::Node, taken: boolean, f: ir::Function, out: Handed) {
+  match scope_fn::unspan(a) {
+    NdVar { n: x } => if !scope_fn::is_argument(f, x) && !scope_fn::has(out.names, x) {
+      out.names += [x];
+      out.taken += [taken];
+    },
+    _ => {}
+  }
+}
+
+// `@FR-L-CapOwn` — give a closure written inside a call a name in the statement before it, as the
+// text could have (`g = fn() { f() }; wrap(g)`), where only a name can hand it over: the call is
+// what the function answers (`fn plus(f) { wrap(fn() { f() }) }`), or a loop binds a closure that
+// holds it more than one deep.  Runs ahead of the choice of a moved variant.
+// `LOFT_NO_NAMED_BUILT_ARGUMENT=1` leaves it unnamed.
+pub fn name_built_arguments(b: ir::Bundle, d_nr: integer) {
+  def = b.data.definitions[d_nr]!;
+  if env_variable("LOFT_NO_NAMED_BUILT_ARGUMENT") != null || def.def_type != 1 || len(def.code) == 0 {
+    return;
+  }
+  leaves: vector<integer> = [];
+  match scope_fn::base(def.returned[0] ?? ir::TyVoid) {
+    TyFunction => answered_builds(b, def.code[0]!, true, leaves),
+    _ => {}
+  }
+  bound_builds(b, def.code[0]!, false, leaves);
+  if len(leaves) == 0 {
+    return;
+  }
+  named = lists(b, def.code[0]!, true, leaves, b.data.definitions[d_nr]!.variables);
+  b.data.definitions[d_nr].code = [named];
+}
+
+// The builds in the calls the exits of `n` answer; `at_exit`: `n` is the value of one.
+fn answered_builds(b: ir::Bundle, n: ir::Node, at_exit: boolean, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  kids = scope_fn::children(u);
+  match u {
+    NdReturn { inner } => { answered_builds(b, inner, true, out); return; },
+    NdIf { cond, t, f } => {
+      answered_builds(b, cond, false, out);
+      answered_builds(b, t, at_exit, out);
+      answered_builds(b, f, at_exit, out);
+      return;
+    },
+    NdBlock => {
+      for c in kids {
+        answered_builds(b, c, at_exit && c#index == len(kids) - 1, out);
+      }
+      return;
+    },
+    _ => {}
+  }
+  if at_exit {
+    call_builds(b, u, true, out);
+  }
+  for c in kids {
+    answered_builds(b, c, false, out);
+  }
+}
+
+fn bound_builds(b: ir::Bundle, n: ir::Node, looped: boolean, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  within = looped || u is NdLoop;
+  match u {
+    NdSet { inner } => if within { call_builds(b, inner, false, out); },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    bound_builds(b, c, within, out);
+  }
+}
+
+// The closures written in call `n`, or in a call in it, that it keeps: `one_deep` counts those the
+// answer holds directly too.
+fn call_builds(b: ir::Bundle, n: ir::Node, one_deep: boolean, out: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => {
+      over = wrapped_params(b, def_nr);
+      for a in args {
+        r = build_record(b, a);
+        if r < 0 {
+          call_builds(b, a, one_deep, out);
+        } else if (one_deep && scope_fn::has(over, a#index)) || scope_closure_depth::buried(b, def_nr, a#index) {
+          scope_scan::set_add(out, r);
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+// Can the closure local `x` holds leave this frame with the name: every closure it is given is a
+// call's, or built here in a record that can leave its local?
+pub fn leaves_with(b: ir::Bundle, f: ir::Function, code: ir::Node, x: integer) -> boolean {
+  scope_closure_keep::builds_given(b, x, f, code, true).ok
 }

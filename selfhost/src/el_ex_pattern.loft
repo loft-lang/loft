@@ -1704,7 +1704,8 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   r.aliases += [el_vars::VarName { name: bname, nr: el_vars::var(vars, bname) }];
                   el_vars::set_name(vars, bname, mv);
                 }
-                if !e.first_pass && !vars.mv_origins.contains(mv) {
+                // (A text's on both passes: `text_payload_mirror` makes the cell of its place on the first.)
+                if (!e.first_pass || (el_types::base(ft) is TyText)) && !vars.mv_origins.contains(mv) {
                   vars.mv_origins += [mv];
                   vars.mv_origin_reads += [field_get(e, vd, fa, subj) ?? ir::NdNull];
                   vars.mv_origin_defs += [vd];
@@ -1968,7 +1969,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
     // (Under a keyed expectation the block arm's literal is built as the collection, `arm_expect`.)
     bkn = vars.expect_node;
     bkt = vars.expect;
-    if keyed_kind(el_types::base(vars.arm_expect)) || el_types::base(vars.arm_expect) is TyFunction || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 {
+    if keyed_kind(el_types::base(vars.arm_expect)) || el_types::base(vars.arm_expect) is TyFunction || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 || is_nullable_wrapper(e, vars.arm_expect) {
       el_ex_if::arm_expect(e, vars, body, vars.arm_expect);
     }
     b = el_ex_assign::parse_block(e, vars, body, "match_arm", expected);

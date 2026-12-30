@@ -424,6 +424,9 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_CAPTURE_KEEP=1`** (`@FR-P-Cap-View`, before the scope pass, BOTH backends) writes no
   copy in front of a new value of a captured place: `match b { B { k } => { b.k = mk(50); k.n } }`
   reads the new value (`scopes::capture_keep`).
+- **`LOFT_NO_TEXT_CAPTURE_PLACE=1`** (`@FR-P-Cap-View`, before the scope pass, BOTH backends) drops
+  a write to a captured text on every path once one path gave its place a new value: `if c { e = B; }
+  t += "y"` reaches `e` on none (`scopes::capture_keep`).
 - **`LOFT_NO_CAPTURE_BOUND_WITHIN=1`** (`@FR-P-Cap-View`, before the scope pass, BOTH backends)
   counts a read of a capture its own statement binds first as a read of what the last turn of a
   loop ended: the copy is written in front of the bind and reads an unwritten slot.

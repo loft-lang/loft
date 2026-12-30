@@ -54,7 +54,6 @@ use el_ex_null;
 use el_ex_tuple;
 use el_ex_vector;
 use el_ex_substitute;
-use el_link_records;
 use el_ex_slot;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
@@ -655,7 +654,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       at = ir::NdVar { n: elm };
       // (A tuple LITERAL is written member by member, as a record literal's fields are.)
       ttd = el_types::tuple_def_of(e, [for te1 in tel { el_types::without_deps(te1) }]);
-      tparts = match el_ir::unspan(x.code) { NdTuple { items: tpi } => tpi, _ => [] };
+      tparts = el_ex_literal::written_members(e, if len(xs) == len(items) { items[x#index]! } else { -1 }, x);
       if ttd >= 0 && len(tparts) == len(tel) && !el_types::is_open_instance(e, ttd) {
         lwrites = el_ex_literal::tuple_literal_writes(e, vars, tel, ttd, at, tparts, x.tp);
         if lwrites == null {
@@ -2785,11 +2784,6 @@ pub fn keyed_field_site(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> Field
 // `Parser::holder_type` of an expression of the function being read
 // (`el_walk_places::holder_type`).
 pub fn holder_type(e: el::El, vars: el_vars::Vars, base: ir::Node) -> integer {
-  // A record a lambda captured, read from its slot.
-  held = el_link_records::captured_record(e, base);
-  if held != null {
-    return el_walk_places::record_type(e, held!);
-  }
   el_walk_places::holder_type(e, vars.vars, base)
 }
 

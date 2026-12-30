@@ -370,12 +370,12 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
     if mt is TyTuple {
       sub_e = match mt { TyTuple { elems: bse } => bse, _ => [] };
       sub_vt = if !((member_tps[m#index] ?? ir::TyVoid) is TyVoid) { member_tps[m#index]! } else { full };
-      tfs = el_ex_object::tuple_field_set(e, vars, sub_e, ir::NdVar { n: w }, field_position(e, td, def.attributes[m#index]!.name), raw_m, sub_vt, "boxed_nested_tuple");
+      tfs = el_ex_object::tuple_field_set(e, vars, sub_e, ir::NdVar { n: w }, field_position(e, td, def.attributes[m#index]!.name), raw_m, sub_vt, "tuple_field_set");
       if tfs == null {
         return null;
       }
       if !e.first_pass {
-        ops += match tfs! { NdBlock { block: tfb } => tfb[0].operators, _ => [tfs!] };
+        ops += [tfs!];
       }
       continue;
     }
@@ -860,12 +860,21 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (So is an `if` or a `match` whose every arm is such a call: the first arm's buffer is renamed
   // (`Rename`), the others keep their own (`SkipJoinArm`).)
   boxed_call_arms = btd >= 0 && btail_syn >= 0 && (e.p.nodes[btail_syn] is SIf || e.p.nodes[btail_syn] is SMatch) && arms_call_for(e, btail_syn, btd);
-  // (And so is a local that holds such a record, a `match` or an `if` over calls bound to it: the
-  // buffer is renamed onto the local, which the second pass meets as that hidden parameter.)
-  boxed_local_tail = btd >= 0 && match body_tail(code) {
-    NdVar { n: blv } => (!vars.vars[blv].argument || hidden_param(e, vars, blv)) && el_ex_tuple::record_tuple_def(e, el_vars::tp(vars, blv)) == btd,
+  // (And a local that holds such a record, `r = mk(4); r`: a record local's delivery, the buffer
+  // renamed onto it or its view copied.)
+  boxed_named_tail = btd >= 0 && btail_syn >= 0 && match e.p.nodes[btail_syn] {
+    SName { name: bln, member: blm } => {
+      blv = if blm == "" { el_vars::var(vars, bln) } else { -1 };
+      blv >= 0 && !vars.vars[blv].argument && match el_vars::tp(vars, blv) { TyReference { n: blr } => blr == btd, _ => false }
+    },
     _ => false
   };
+  // (And so is a local that holds such a record, a `match` or an `if` over calls bound to it: the
+  // buffer is renamed onto the local, which the second pass meets as that hidden parameter.)
+  boxed_local_tail = boxed_named_tail || (btd >= 0 && match body_tail(code) {
+    NdVar { n: blv } => (!vars.vars[blv].argument || hidden_param(e, vars, blv)) && el_ex_tuple::record_tuple_def(e, el_vars::tp(vars, blv)) == btd,
+    _ => false
+  });
   if boxed_call_tail || boxed_call_arms || boxed_local_tail {
     btd = -1;
   }
@@ -919,7 +928,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             code = ir::NdBlock { block: [bl] };
           } else {
             owned = ir::TyReference { n: btd, dep: [bw] };
-            nt = boxed_tail_into(e, vars, el_ir::last(bl.operators), bw, btd);
+            blast = el_ir::last(bl.operators);
+            nt = boxed_tail_into(e, vars, blast, bw, btd) ?? record_arm_copied(e, vars, blast, bw, btd);
             if nt == null {
               el::refuse(e, "a boxed tuple answered by something other than a tuple literal: {el_ex_copy::tail_kind(e, vars, code)}");
             } else {

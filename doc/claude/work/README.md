@@ -19,6 +19,11 @@ git fetch origin && git show origin/tuxedo-merger:doc/claude/work/<your branch>.
   their order.  Do not edit it: say what is done in your commits, and the row goes at the join.
 - **The base**: `git fetch origin && git merge origin/tuxedo-merger`.  Always a merge, never a rebase, and not
   `main`, which is behind.  Do it before each new row.
+- **Do not build what GitHub has built**: `scripts/lil_tools_fetch.py loft` and `scripts/lil_tools_fetch.py` download
+  loft and the check tools of the last pass; `--list` says what fits your checkout and why the rest does not.
+  A base that is newer than that pass, or holds your own edits, still gains: the tools start from the build of the
+  pass your branch holds, and only the files that differ are compiled.  loft itself is built whole after a change in `src/`
+  ([DEVELOPMENT.md § Ready executables](../DEVELOPMENT.md#ready-executables-also-in-a-cloud-container)).
 - **`src/data.rs` is split** into the files under `src/data/`.  On a conflict in `src/data.rs` take the
   incoming file, and put your own change in the file that now holds the function: search its name in
   `src/data/`.

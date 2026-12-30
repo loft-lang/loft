@@ -425,6 +425,7 @@ impl Run<'_> {
                 };
                 if let Value::Call(d, args) = bound {
                     self.closures_put(&mut st, *d, args, Some(*x));
+                    self.closures_deep(&mut st, *d, args, *x);
                 }
                 let carried_from: Vec<u16> = match bound {
                     Value::Var(src) => vec![*src],
@@ -688,6 +689,8 @@ impl Run<'_> {
                 if !self.fn_record.contains_key(g) {
                     self.use_var(&s, *g, "a closure call");
                 }
+                // …and one that keeps another closure behind its own (`closures_deep`) calls it.
+                self.use_points(&s, *g);
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
                     let held: Vec<SKey> = Self::stores_of(&Self::held_by_called(&s, *g, w));
@@ -2238,6 +2241,15 @@ impl Run<'_> {
             // whose other arm gave `x` a store of its own (`cur = match cur { C { a } =>
             // id(a[0]!), _ => Z }`).
             Self::read(s, x)
+        } else if in_place && stores > 0 && old.contains(&Pt::Null) && stores + 1 == old.len() {
+            // A path that gave `x` nothing yet (`if a { r = mk(5); }  if b { r = lent(g); }`)
+            // takes a store of its own, and the others the one `x` holds there.
+            let held = Self::read(s, x);
+            let mut cp = self.copied_into(s, node, true);
+            cp.pts
+                .extend(held.pts.into_iter().filter(|p| *p != Pt::Null));
+            cp.corr.extend(held.corr);
+            cp
         } else {
             // Outside the in-place case (a stash re-initialised in place, an exchange) the
             // code generator resets the slot before the copy's `OpDatabase` — before the

@@ -39,6 +39,8 @@ use scope_held_answer;
 use scope_wrapper_chains;
 use scope_capture_builds;
 use scope_closure_copy;
+use scope_closure_depth;
+use scope_wrapped_builds;
 
 const NONE = 65535;
 const MARK = 1000000;
@@ -79,15 +81,17 @@ struct Dec {
   callee: integer,
   mask: integer,
   let_go: vector<integer>,
-  copy: boolean
+  copy: boolean,
+  // How many statements further the slots are let go: they are read until there.
+  after: integer
 }
 
 fn no(why: text) -> Dec {
-  Dec { why: why, callee: -1, mask: 0, let_go: [], copy: false }
+  Dec { why: why, callee: -1, mask: 0, let_go: [], copy: false, after: 0 }
 }
 
 fn taken(callee: integer, mask: integer, let_go: vector<integer>, copy: boolean) -> Dec {
-  Dec { why: "", callee: callee, mask: mask, let_go: let_go, copy: copy }
+  Dec { why: "", callee: callee, mask: mask, let_go: let_go, copy: copy, after: 0 }
 }
 
 fn bit(i: integer) -> integer {
@@ -164,6 +168,8 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     settle_exits(b, caller);
     scope_wrapper_chains::call_by_name(b, caller);
     scope_wrapper_chains::name_inner_calls(b, caller);
+    scope_wrapped_builds::name_built_arguments(b, caller);
+    lend_kept_deep(b, ops, from, caller, queue);
     lend_copies(b, ops, from, caller, queue);
     hand_over_closures(b, ops, from, caller, built, queue);
     f = b.data.definitions[caller]!.variables;
@@ -183,6 +189,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     }
     targets: vector<integer> = [];
     let_go: vector<vector<integer>> = [];
+    after = [for dd in cx.out { dd.after }];
     for dd in cx.out {
       if dd.why != "" {
         targets += [-1];
@@ -203,7 +210,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
       targets += [v];
       let_go += [dd.let_go];
     }
-    rt = Retarget { k: 0, owners: [] };
+    rt = Retarget { k: 0, owners: [], after: after };
     code = retarget(b, body, targets, let_go, rt);
     // The local's dep on itself was the shared callee's borrowed answer; the moved one answers a
     // store the local owns, as the shared bind's join leaves it once placed.
@@ -248,7 +255,7 @@ fn given_at_exit(b: ir::Bundle, ops: own::Ops, x: Exits, f: ir::Function, call: 
   vars_read(call, read);
   may: vector<integer> = [];
   for v in read {
-    if !is_fn_ref(tp(f, v)) || scope_fn::is_argument(f, v) || len([for w in read if w == v { 1 }]) != 1 || fnref_shared(f, v) || !owns_store(f, v, true) {
+    if !is_fn_ref(tp(f, v)) || scope_fn::is_argument(f, v) || len([for w in read if w == v { 1 }]) != 1 || (fnref_shared(f, v) && !built_argument(b, f, x.caller, v)) || !owns_store(f, v, true) {
       continue;
     }
     if env_variable("LOFT_NO_WITNESS_MOVE_DECLINE") == null {
@@ -759,7 +766,7 @@ fn sites(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, n
           m
         } else {
           c = decide_copy(b, ops, from, cx.caller, cx.defs, f, v, val, false);
-          if c.why == "not a join" { m } else { c }
+          if c.why == "not a join" || is_fn_ref(tp(f, v)) { m } else { c }
         }
       };
       if report() {
@@ -837,8 +844,12 @@ fn answers_no_store(b: ir::Bundle, p: integer) -> boolean {
 
 struct Retarget {
   k: integer,
-  owners: vector<integer>
+  owners: vector<integer>,
+  after: vector<integer>
 }
+
+// Slots to let go after the statement `due` of a list.
+struct Later { due: integer, slots: vector<integer> }
 
 fn retarget_call(n: ir::Node, t: integer) -> ir::Node {
   match n {
@@ -895,16 +906,26 @@ fn retarget(b: ir::Bundle, node: ir::Node, targets: vector<integer>, let_go: vec
   };
   if list != null {
     out: vector<ir::Node> = [];
+    later: vector<Later> = [];
     for op in list! {
+      i = op#index;
       at = rt.k;
       nop = retarget(b, op, targets, let_go, rt);
       out += [nop];
       if scope_fn::is_set(nop) {
         g = let_go[at] ?? [];
         if (targets[at] ?? -1) >= 0 && len(g) > 0 {
-          sets: vector<ir::Node> = [for t in g { scope_fn::v_set(t, ir::NdNull) }];
-          out += [ir::NdBlock { block: [ir_pass_tree::block(scope_fn::LET_GO, sets, ir::TyVoid, NONE)] }];
+          later += [Later { due: i + (rt.after[at] ?? 0), slots: g }];
         }
+      }
+      sets: vector<ir::Node> = [];
+      for l in later {
+        if l.due == i {
+          sets += [for t in l.slots { scope_fn::v_set(t, ir::NdNull) }];
+        }
+      }
+      if len(sets) > 0 {
+        out += [ir::NdBlock { block: [ir_pass_tree::block(scope_fn::LET_GO, sets, ir::TyVoid, NONE)] }];
       }
     }
     return match n {
@@ -1095,6 +1116,12 @@ fn owns_store(f: ir::Function, v: integer, fn_ref: boolean) -> boolean {
     }
   }
   !scope_fn::is_skip_free(f, v) && !scope_fn::is_captured(f, v) && !binds::rebind_keeps_displaced(f, v)
+}
+
+// Is `v` the name of a closure the author wrote inside a call (`name_built_arguments`), whose record
+// can leave this frame with it?
+fn built_argument(b: ir::Bundle, f: ir::Function, caller: integer, v: integer) -> boolean {
+  scope_fn::is_compiler_generated(f, v) && scope_wrapped_builds::leaves_with(b, f, body_of(b, caller), v)
 }
 
 // Can a name other than `v` hold the closure `v` holds?  A
@@ -1343,6 +1370,9 @@ fn decide_bound(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Func
     NdCall { def_nr, args: a } => { g = def_nr; args = a; },
     _ => { return no("not a call"); }
   }
+  if is_fn_ref(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) {
+    return decide_bound_closure(b, ops, from, cx, f, u, g, args, set_k, []);
+  }
   if scope_fn::is_argument(f, u) || scope_fn::is_compiler_generated(f, u) {
     return no("not an author's local");
   }
@@ -1397,6 +1427,339 @@ fn decide_bound(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Func
     return no("the local is read after the call");
   }
   taken(g, bit(at.i), holders(b, f, marked, t), false)
+}
+
+// The answer holds no closure of a local more than one deep: the shared body serves.
+const NOT_DEEP = "no closure local handed that the answer holds deep";
+const READ_AFTER = "the closure is read after the call";
+
+// `@FR-L-CapOwn` — `u = nest(t)`, where the closure `nest` answers holds `t`'s two or more closures
+// deep (`fn nest(f) { wrap(wrap(f)) }`): no name of this frame reaches the one made over `t`'s
+// directly, so `t`'s end cannot ask who keeps it.  The callee takes it instead, and the answer
+// owns the whole chain.  `LOFT_NO_NESTED_CLOSURE_MOVE=1` leaves the shared body.  `open` are the
+// locals `takes_over_each` is asking about.
+fn decide_bound_closure(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, u: integer, g: integer, args: vector<ir::Node>, set_k: integer, open: vector<integer>) -> Dec {
+  if env_variable("LOFT_NO_NESTED_CLOSURE_MOVE") != null {
+    return no(NOT_DEEP);
+  }
+  code = body_of(b, cx.caller);
+  // `b = wrap(t); a = nest(b)`: where `b` moves on, `t`'s closure goes with it.
+  kept_deep = moves_on(b, code, u);
+  handed: vector<integer> = [];
+  for a in args {
+    x = var_of(a);
+    if x >= 0 && x != u && !scope_fn::is_argument(f, x) && is_fn_ref(tp(f, x)) && (kept_deep || scope_closure_depth::buried(b, g, a#index)) {
+      handed += [x];
+    }
+  }
+  if len(handed) == 0 {
+    return no(NOT_DEEP);
+  }
+  marked = mark_set(code, set_k, Counter { n: 0 });
+  at_params = 0;
+  after = 0;
+  for t in handed {
+    if !one_name(f, t) || (!scope_wrapped_builds::leaves_with(b, f, code, t) && !takes_over_each(b, ops, from, cx, f, t, open)) {
+      return no("the local is not the closure's one name");
+    }
+    if mixes_ownership(b, cx, f, t) {
+      return no(MIXED);
+    }
+    at = handed_at(b, cx.caller, f, g, t, args, true);
+    if at.why != "" {
+      return no(at.why);
+    }
+    at_params = at_params | bit(at.i);
+    r = read_after_move(b, f, marked, t);
+    if r < 0 {
+      return no("not a statement of its own");
+    }
+    if r > 0 {
+      // `a = nest(f); f()`: the answer owns the closure, and `f` calls it until its last read.
+      until = if scope_closure_depth::kept_by_each_exit(b, g, at.i, []) { called_until(marked, t, u) } else { -1 };
+      if until < 0 {
+        return no(READ_AFTER);
+      }
+      after = max(after, until);
+    }
+  }
+  mask = moved_closures(b, ops, from, cx.caller, f, ir::NdCall { def_nr: g, args: args }, handed, []);
+  if mask < 0 || (mask & at_params) != at_params {
+    return no("the moved body cannot take the closure");
+  }
+  d = taken(g, mask, handed, false);
+  d.after = after;
+  d
+}
+
+// Is `t` the one name of the closure it holds?  `f = fn() { … }`: the closure is in the record local
+// the build fills, which leaves with it.
+fn one_name(f: ir::Function, t: integer) -> boolean {
+  for d in depend(tp(f, t)) {
+    if d != t && (d & 32768) == 0 && !scope_fn::fn_label(f, d).starts_with("___clos_") {
+      return false;
+    }
+  }
+  if scope_fn::is_skip_free(f, t) || scope_fn::is_captured(f, t) || binds::rebind_keeps_displaced(f, t) {
+    return false;
+  }
+  for w in 0..scope_fn::count(f) {
+    if w != t && is_fn_ref(tp(f, w)) && contains(depend(tp(f, w)), t) {
+      return false;
+    }
+  }
+  true
+}
+
+// A `Set` of the body, by its number in pre-order.
+struct Bound { k: integer, var: integer, inner: ir::Node }
+
+fn all_sets(n: ir::Node, at: Counter, out: vector<Bound>) {
+  match n {
+    NdSet { var, inner } => {
+      out += [Bound { k: at.n, var: var, inner: inner }];
+      at.n += 1;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    all_sets(c, at, out);
+  }
+}
+
+// `b = wrap(f); a = nest(b)`: is every closure `t` is bound to a call's, one that takes over what it
+// is handed?  `open` are the locals being asked about: one met again is not known to.
+fn takes_over_each(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, t: integer, open: vector<integer>) -> boolean {
+  if contains(open, t) {
+    return false;
+  }
+  on_way = [for x in open { x }];
+  on_way += [t];
+  binds_t: vector<Bound> = [];
+  all_sets(body_of(b, cx.caller), Counter { n: 0 }, binds_t);
+  for s in binds_t {
+    if s.var != t || scope_fn::unspan(s.inner) is NdNull {
+      continue;
+    }
+    ok = match scope_fn::unspan(s.inner) {
+      NdCall { def_nr, args } => answers_fn(b, scope_fn::unspan(s.inner)) && (
+        !any_carries(b, args, f) || decide_bound_closure(b, ops, from, cx, f, t, def_nr, args, s.k, on_way).why == ""
+      ),
+      _ => false
+    };
+    if !ok {
+      return false;
+    }
+  }
+  true
+}
+
+fn any_carries(b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> boolean {
+  for a in args {
+    if scope_displaced_closure::value_may_carry(b, a, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is the closure local `u` handed to a call that keeps it deep, itself or by a name that a call
+// made over it?
+fn moves_on(b: ir::Bundle, code: ir::Node, u: integer) -> boolean {
+  sets: vector<Bound> = [];
+  all_sets(code, Counter { n: 0 }, sets);
+  names = [u];
+  at = 0;
+  #ends "each local is added to names once"
+  while at < len(names) {
+    x = names[at]!;
+    at += 1;
+    for s in sets {
+      match scope_fn::unspan(s.inner) {
+        NdCall { def_nr, args } => if is_fn_ref(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) {
+          i = -1;
+          for a in args {
+            if i < 0 && var_of(a) == x {
+              i = a#index;
+            }
+          }
+          if i >= 0 {
+            if scope_closure_depth::buried(b, def_nr, i) {
+              return true;
+            }
+            if !contains(names, s.var) {
+              names += [s.var];
+            }
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  false
+}
+
+// How many statements after the marked one (`u = nest(t)`), in its own list, the last read of `t`
+// is, where `u` keeps what `t` holds until there: nothing in between binds `u` or `t`, hands either
+// on or leaves the list, and no run of the list reads a `t` it did not bind.  -1 for none.
+fn called_until(marked: ir::Node, t: integer, u: integer) -> integer {
+  ops = list_of_marked(marked);
+  here = -1;
+  first = -1;
+  last = -1;
+  mentions = 0;
+  for op in ops {
+    if is_at(op) {
+      here = op#index;
+    }
+    k = names_count(op, t);
+    if k > 0 {
+      mentions += k;
+      last = op#index;
+      if first < 0 {
+        first = op#index;
+      }
+    }
+  }
+  if here < 0 || first < 0 || first >= here || mentions != names_count(marked, t) {
+    return -1;
+  }
+  binds_first = match scope_fn::unspan(ops[first]!) { NdSet { var, inner } => var == t && !scope_fn::reads_var(inner, t), _ => false };
+  if !binds_first {
+    return -1;
+  }
+  for j in here + 1..last + 1 {
+    if !stays(ops[j]!, t, u) {
+      return -1;
+    }
+  }
+  last - here
+}
+
+fn list_of_marked(n: ir::Node) -> vector<ir::Node> {
+  u = scope_fn::unspan(n);
+  kids = scope_fn::children(u);
+  is_list = match u { NdBlock => true, NdLoop => true, NdInsert => true, _ => false };
+  for c in kids {
+    if is_list && is_at(c) {
+      return kids;
+    }
+  }
+  for c in kids {
+    got = list_of_marked(c);
+    if len(got) > 0 {
+      return got;
+    }
+  }
+  []
+}
+
+fn names_count(n: ir::Node, t: integer) -> integer {
+  k = match n {
+    NdVar { n: v } => if v == t { 1 } else { 0 },
+    NdCallRef { var } => if var == t { 1 } else { 0 },
+    NdFnRef { var } => if var == t { 1 } else { 0 },
+    NdFnRefDnr { n: v } => if v == t { 1 } else { 0 },
+    NdSet { var } => if real_var(var) == t { 1 } else { 0 },
+    _ => 0
+  };
+  for c in scope_fn::children(n) {
+    k += names_count(c, t);
+  }
+  k
+}
+
+// Does `n` leave `t` and `u` with what they hold, and stay in its list?
+fn stays(n: ir::Node, t: integer, u: integer) -> boolean {
+  ok = match n {
+    NdVar { n: v } => v != t && v != u,
+    NdFnRef { var } => var != t && var != u,
+    NdFnRefDnr { n: v } => v != t && v != u,
+    NdSet { var } => var != t && var != u,
+    NdReturn => false,
+    NdBreak => false,
+    NdContinue => false,
+    NdYield => false,
+    _ => true
+  };
+  if !ok {
+    return false;
+  }
+  for c in scope_fn::children(n) {
+    if !stays(c, t, u) {
+      return false;
+    }
+  }
+  true
+}
+
+// `@FR-L-CapOwn` — `a = nest(f); f()`: the closure `nest` answers holds `f`'s deep, and `f` cannot let
+// its own go there (it is read again, has another name, or is handed twice).  The call is given
+// a copy of `f`'s (`scope_closure_copy`), which the answer owns, and `f` keeps its closure.
+fn lend_kept_deep(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, queue: vector<integer>) {
+  if scope_closure_copy::off() {
+    return;
+  }
+  f = b.data.definitions[caller]!.variables;
+  sets: vector<Bound> = [];
+  all_sets(body_of(b, caller), Counter { n: 0 }, sets);
+  cx = Cx { caller: caller, kept: [], out: [], setk: 0, defs: own::function_defs(b, caller, ops), mixed: [], mixed_read: false };
+  wanted: vector<integer> = [];
+  for s in sets {
+    c = scope_fn::unspan(s.inner);
+    if !answers_fn(b, c) {
+      continue;
+    }
+    match c {
+      NdCall { def_nr, args } => {
+        why = decide_bound_closure(b, ops, from, cx, f, s.var, def_nr, args, s.k, []).why;
+        if why != "" && why != NOT_DEEP {
+          wanted += [s.k];
+        }
+      },
+      _ => {}
+    }
+  }
+  if len(wanted) == 0 {
+    return;
+  }
+  k = len(b.data.definitions);
+  // Copies of its own: a copier added to the program moves the definitions.
+  held: vector<ir::Node> = [body_of(b, caller)];
+  own_f = scope_fn::copy_function(f);
+  code = copy_at(b, ops, from, caller, own_f, held[0]!, held[0]!, wanted, Counter { n: 0 });
+  b.data.definitions[caller].code = [code];
+  for d in k..len(b.data.definitions) {
+    queue += [d];
+  }
+}
+
+// `n` with the call each `Set` of `wanted` binds given copies, where the moved body can take them.
+fn copy_at(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, body: ir::Node, n: ir::Node, wanted: vector<integer>, at: Counter) -> ir::Node {
+  m = n;
+  match n {
+    NdSet { var, inner } => {
+      k = at.n;
+      at.n += 1;
+      if contains(wanted, k) {
+        match scope_fn::unspan(inner) {
+          NdCall { def_nr, args } => {
+            out = scope_closure_copy::copied_call(b, from, caller, f, body, def_nr, args);
+            if moved_closures(b, ops, from, caller, f, out, [], []) >= 0 {
+              m = ir::NdSet { var: var, inner: out };
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(m);
+  if len(kids) == 0 {
+    return m;
+  }
+  ir_pass_tree::with_children(m, [for c in kids { copy_at(b, ops, from, caller, f, body, c, wanted, at) }])
 }
 
 struct Counter {

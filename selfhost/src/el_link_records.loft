@@ -21,8 +21,8 @@ use el_convert;
 use el_ex_if;
 use el_ex_object;
 use el_group;
-use el_ex_closure;
 use el_walk_places;
+use el_captured_slot;
 
 // `LinkBind::same_struct`: do two binds name a list of one struct?  Its lists of one element type are
 // one group.
@@ -289,7 +289,7 @@ pub fn note_captured_write(e: el::El, vars: el_vars::Vars, place: ir::Node, at: 
   if e.first_pass {
     return;
   }
-  c = slot_capture(e, place);
+  c = el_captured_slot::slot_capture(e, place);
   if c != null && c!.link.held < 0 && len(c!.link.binds) > 0 {
     push_write(e, vars, c!.link.ctx, c!.link.nr, c!.name, at, c!.link.binds);
   }
@@ -405,17 +405,8 @@ pub fn record_capture(e: el::El, name: text) -> el::Capture? {
 
 // The read of the slot that holds it.
 pub fn slot_read(e: el::El, c: el::Capture) -> ir::Node {
-  at = field_position(e, e.closure_rec, el_ex_closure::capture_slot(e, e.context, e.closure_rec, c.name));
+  at = field_position(e, e.closure_rec, el_captured_slot::capture_slot(e, e.context, e.closure_rec, c.name));
   el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: at }])
-}
-
-// The type of the record held for the captured link `c`.
-pub fn record_type(e: el::El, c: el::Capture) -> ir::TypeT {
-  if el::def(e, c.link.def).def_type == el::DT_ENUM {
-    ir::TyEnum { n: c.link.def, is_ref: true, dep: [e.closure_var] }
-  } else {
-    ir::TyReference { n: c.link.def, dep: [e.closure_var] }
-  }
 }
 
 // `Parser::captured_link_place`: the list of the captured link `c`, whose slot reads as `slot`.
@@ -423,36 +414,11 @@ pub fn captured_place(e: el::El, c: el::Capture, slot: ir::Node) -> ir::Node {
   if c.link.held < 0 { slot } else { el_walk_places::replace_var_with_expr(c.link.read, c.link.held, slot) }
 }
 
-// The capture whose slot of this lambda's closure record `place` reads.
-fn slot_capture(e: el::El, place: ir::Node) -> el::Capture? {
-  if e.closure_var < 0 || e.closure_rec < 0 {
-    return null;
-  }
-  off = match el_ir::unspan(place) {
-    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetDbRef" && len(args) == 2 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var } {
-      match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 }
-    } else {
-      -1
-    },
-    _ => -1
-  };
-  if off < 0 {
-    return null;
-  }
-  for c in e.captures {
-    slot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, c.name);
-    if attr_nr(el::def(e, e.closure_rec), slot) >= 0 && field_position(e, e.closure_rec, slot) == off {
-      return c;
-    }
-  }
-  null
-}
-
 // `Parser::captured_record_type`: the type of the record a lambda reads by `place` from the slot of a
 // link it captured; null for any other place.
 pub fn captured_record(e: el::El, place: ir::Node) -> ir::TypeT? {
-  c = slot_capture(e, place);
-  if c == null || c!.link.held < 0 { null } else { record_type(e, c!) }
+  c = el_captured_slot::slot_capture(e, place);
+  if c == null || c!.link.held < 0 { null } else { el_captured_slot::link_record(e, c!) }
 }
 
 // Does a write to the absent keyed collection `v` first make it a store?  A link owns none

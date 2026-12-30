@@ -188,13 +188,21 @@ pub fn omitted_argument(e: el::El, vars: el_vars::Vars, callee: integer, nr: int
     wv_d = el_vars::caller_text_buf(vars);
     return ex(el_ir::v_block([el_ir::v_set(wv_d, ir::NdText { s: "" }), el::cl(e, "OpAppendText", [ir::NdVar { n: wv_d }, dv]), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv_d }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv_d] }, "default ref"), pt);
   }
-  // A nullable parameter with no default is left out as its type's null.
+  // A nullable parameter with no default, or `= null`, is left out as a bare null: the writers push it
+  // as the parameter's own.
   if el_ir::is_null(dv) && pt is TyOptional {
-    return ex(el_convert::null_of(e, el_types::base(pt)) ?? ir::NdNull, pt);
+    return ex(ir::NdNull, pt);
   }
   el_held_args::hold(e, vars, callee, dv, given, types, r);
   for r_nr in len(r.seen)..len(given) {
     r.seen += [given[r_nr]!];
+  }
+  // (A `null` handed over is read there as the null of its parameter's type: the default uses it as a
+  // value, where no parameter gives a bare null its type.)
+  for n_nr in 0..len(r.seen) {
+    if el_ir::is_null(r.seen[n_nr]!) {
+      r.seen[n_nr] = el_convert::null_value(e, el::def(e, callee).attributes[n_nr]!.typedef[0] ?? ir::TyVoid) ?? ir::NdNull;
+    }
   }
   // A hoisted default (`n___dflt_<fn>_<param>` / `t_…___dflt_…`) is called at each site
   // that leaves the parameter out, handed a buffer of the caller's as any call is.

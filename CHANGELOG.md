@@ -36,6 +36,16 @@ A whole number given to a `float` member is converted; it read `0` before (loft#
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
 and left the list without the record.  Write `by_id += [item]`, which files it in both (loft#3467).
 
+**A `reference<T>` that a function hands back is checked by every road.** `keep = made(d).h`, with `d` made in
+the loop and `keep` outside it, was refused only where `made` wrote its record literal straight in place.
+Through a call, a local, an `if`, an optional field or answer, a tuple or a function value it compiled, as did a
+copy of an enum value, `keep = h`, and `keep` read whatever record came after `d`. So did a function that put a
+record of its own in a tuple or an optional field and answered that. Both are refused now: *"the `doc` field
+inside `keep` would outlive the record it names"*. Make the record beside its holder, outside the loop, or give
+the field the record type itself, `doc: Doc`, which holds a copy. A call through a variable that may hold any
+function is judged by what such a function could keep; call the function by its name where that is too strict
+(loft#3491).
+
 **Every `match` needs an arm for every value, or a catch-all.**  An enum's always did; now a number, a
 character, a text, a boolean and a tuple do too.  Before, a value that no arm named made the match answer
 `null`, with only advice.  `match n { 1 => 10, 2 => 20 }` is refused: *"match on integer is not exhaustive —
@@ -1222,6 +1232,17 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
+
+**A name given a choice in a second loop holds what that pass chose.**  After `for _ in 0..2 { r = mk(1); }`, a loop
+with `r = if i % 2 == 0 { o } else { mk(4) }` read `null`, or the list of the pass before, in a compiled program.  A
+name bound in three blocks, a call's value first, left one record behind (loft#3445).
+
+**A tuple chosen between a call's and a written one is released once.**
+`r = if c { mk(4) } else { (L { n: 6 }, 5) }; r` freed a store twice (loft#3435).
+
+**A write to a captured text reaches the value where the branch before it left it alone.**
+`match e { A { t } => { if c { e = B; } t += "y"; }, … }` lost the `y` though `c` was false (loft#3132).
+
 **A function may answer a local bound to a part of a value it makes.**
 `ft = if c { [mk(5)][0]! } else { mk(6) }; ft` freed a store twice, and `t = [mk(5)]; t[0]!` as the answer read a
 list that was released (loft#3429).  `x = match n { 0 => mk(6), _ => pair(5).left }` freed one twice in any function.

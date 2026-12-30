@@ -2475,6 +2475,13 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> 
       types += [el_types::element_binding(e, b.types[ev#index] ?? ir::TyVoid)];
     }
   }
+  // (`@FR-L-Null-Tag`: a variable bound to `S?` has the form a list stores it in made here.)
+  for sb in b.types {
+    tagged = match sb { TyOptional { inner: si } => match si { TyReference { n: sn } => sn >= 0 && el::def(e, sn).def_type == el::DT_STRUCT && el_types::type_var(e, si) < 0, _ => false }, _ => false };
+    if tagged {
+      _ = el_types::element_binding(e, sb);
+    }
+  }
   el_ex_generic::Binding { vars: vars, types: types, ok: true }
 }
 

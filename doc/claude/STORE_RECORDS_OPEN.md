@@ -58,6 +58,11 @@ before you take a `MISS` of the sweep in hand, and take an item out when its cel
     frees a store twice; `own_sweep.py --cell` reads **MISS**, because the records do not see
     the copy the switch restores beside the buffer's identity-guarded free.  Owed: the record of
     that copy and of the buffer's free, and the three rows leaving `tests/catches_records.baseline`.
+    Six more cells move with the switch and read MISS for the same reason; each gets its
+    `@catches` line together with that record: `F-Ret/3077-a-vector-member-of-a-discharged-call-…`,
+    `H-FreeTwice/3077-a-collection-read-out-of-a-call-…`,
+    `H-FreeTwice/3077-a-member-read-out-of-a-discharged-call-…`, `L-CapOwn/3139-…`,
+    `L-CapOwn/3139c-…` and `L-CapOwn/a-closure-that-writes-a-part-of-a-value-without-a-name-…`.
   - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
     cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
     - `z0`, one value dropped twice, read only under the opt-in `LOFT_RECORDS_HOOK_TWICE=1`: a

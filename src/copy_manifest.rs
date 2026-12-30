@@ -702,9 +702,10 @@ pub fn clear_lease(data: &crate::data::Data) {
 /// that is where the copied value comes from.
 ///
 /// A [`Origin::ParserMaterialise`] record is written while the IR is BUILT, and the scope pass
-/// may rewrite its destination afterwards — a return's work variable merged into the return
-/// buffer.  A record whose destination is absent from the settled function body names no emitted
-/// copy and is skipped; the emitted copy is judged at its rewritten destination.
+/// may rewrite it afterwards: a return's work variable is merged into the return buffer, and a
+/// choice bound to a local hands each arm's own local over.  A record whose destination the
+/// settled function body never fills ([`still_filled`]) names no emitted copy and is skipped; a
+/// copy that moved is judged at its rewritten destination.
 #[must_use]
 pub fn lease_uncovered(data: &crate::data::Data) -> (usize, Vec<CopySite>) {
     let mut total = 0;
@@ -713,12 +714,7 @@ pub fn lease_uncovered(data: &crate::data::Data) -> (usize, Vec<CopySite>) {
         if !type_releases(data, site.type_nr) {
             continue;
         }
-        if site.origin == Origin::ParserMaterialise
-            && !data
-                .def(site.def_nr)
-                .code
-                .any_node(&mut |n| matches!(n, crate::data::Value::Var(v) if *v == site.var))
-        {
+        if site.origin == Origin::ParserMaterialise && !still_filled(data, site.def_nr, site.var) {
             continue;
         }
         total += 1;
@@ -736,6 +732,17 @@ pub fn lease_uncovered(data: &crate::data::Data) -> (usize, Vec<CopySite>) {
         }
     }
     (total, out)
+}
+
+/// Does the settled body of `def_nr` still give `var` a store or copy a record into it?  A
+/// variable that is only set to nothing, tested and released holds no copy.
+fn still_filled(data: &crate::data::Data, def_nr: u32, var: u16) -> bool {
+    use crate::data::Value;
+    data.def(def_nr).code.any_node(&mut |n| {
+        matches!(n, Value::Call(d, args)
+            if (data.def(*d).name() == "OpDatabase" || data.def(*d).name().starts_with("OpCopy"))
+                && args.iter().any(|a| matches!(a.unspan(), Value::Var(v) if *v == var)))
+    })
 }
 
 /// Does the known type `type_nr` have a release to run — a hook, or a cascade over members that

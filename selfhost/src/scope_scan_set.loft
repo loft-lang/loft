@@ -644,7 +644,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       // displaces: its deps are stripped so it owns it everywhere.  The `@FR-O-Override` veto
       // is read alone, not `proxy_says_owned`: the strip asks whether a dep list is left, which
       // is work to do, not an ownership answer (@PLN155 phase 1).
-      if record_shaped && !publishes_through_ref && scope_fn::has(s.displaced_owned, ov) && len(scope_fn::deps(f, v)) > 0 && !scope_fn::is_skip_free(f, v) {
+      displaces = scope_fn::has(s.displaced_owned, ov) || scope_fn::has(s.owned_in_block, v);
+      if record_shaped && !publishes_through_ref && displaces && len(scope_fn::deps(f, v)) > 0 && !scope_fn::is_skip_free(f, v) {
         for d in scope_fn::deps(f, v) {
           scope_fn::make_independent(f, v, d);
         }
@@ -2596,9 +2597,12 @@ fn release_in_last(ops: vector<ir::Node>, ov: integer, free: integer, sentinel: 
 }
 
 // port: constructs
-// Is `bl` the construction of a record: a struct literal, or a variant without fields (`Z`)?
+// Is `bl` the construction of a record: a struct literal, a tuple literal written into a record of
+// its own, or a variant without fields (`Z`)?
 fn constructs(bl: ir::Block) -> boolean {
-  bl.name == "Object" || (bl.name == "EnumUnitLit" && env_variable("LOFT_NO_UNIT_VARIANT_SINK") == null)
+  bl.name == "Object"
+    || (bl.name == "synthetic_tuple_return" && env_variable("LOFT_NO_TUPLE_LITERAL_SINK") == null)
+    || (bl.name == "EnumUnitLit" && env_variable("LOFT_NO_UNIT_VARIANT_SINK") == null)
 }
 
 // The statement form of `Set(v, <value branch>)`:

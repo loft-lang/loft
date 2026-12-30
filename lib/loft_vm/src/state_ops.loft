@@ -338,22 +338,25 @@ fn def_of(self: state::State, d: integer) -> integer {
 // `RuntimeError::render_call_chain`: the functions the program is in, the innermost first and five at
 // most; "" for one alone, whose place says it already.  A worker's calls end at the worker.
 pub fn call_chain(self: state::State) -> text {
+  all: vector<text> = [for rf in self.relayed_frames { rf }];
   n = 0;
   #ends "one frame less each time"
   while n < self.depth {
     n += 1;
-    if self.frame_at(self.depth - n).d_nr < -1 { break; }
+    fr_d = self.frame_at(self.depth - n).d_nr;
+    if fr_d < -1 { break; }
+    d = self.def_of(fr_d);
+    all += [if d < 0 { "" } else { self.names[d] ?? "" }];
   }
-  if n <= 1 {
+  if len(all) <= 1 {
     return "";
   }
   out = "";
-  for k in 0..min(n, 5) {
-    d = self.def_of(self.frame_at(self.depth - 1 - k).d_nr);
-    name = if d < 0 { "" } else { self.names[d] ?? "" };
+  for k in 0..min(len(all), 5) {
+    name = all[k] ?? "";
     out += if k == 0 { "  in fn {name}() ← called from\n" } else { "        fn {name}()\n" };
   }
-  if n > 5 { "{out}        … ({n - 5} more frames)\n" } else { out }
+  if len(all) > 5 { "{out}        … ({len(all) - 5} more frames)\n" } else { out }
 }
 
 // The file and the line the program is at.

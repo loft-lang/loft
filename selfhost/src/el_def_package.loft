@@ -317,6 +317,31 @@ fn source_loaded_from(e: el::El, f: text) -> integer {
   -1
 }
 
+fn check_library_placement(e: el::El, f: text) {
+  root = package_root(f);
+  if root == "" {
+    return;
+  }
+  prog = if e.entry != "" { e.entry } else { e.file };
+  if package_root(prog) == root {
+    return;
+  }
+  raw_p = toml_unquote(toml_raw("{root}/loft.toml", "[library]", 0, "placement")).trim();
+  if raw_p == "" || raw_p == "inproc" {
+    return;
+  }
+  if raw_p == "process" || raw_p == "remote" {
+    e.b.open_world = true;
+    return;
+  }
+  key = "bad-placement\t{root}";
+  if e.ambiguity_reported.contains(key) {
+    return;
+  }
+  e.ambiguity_reported += [key];
+  el::diag_error(e, -1, "`[library] placement` for `{root}`: unknown placement \"{raw_p}\" — expected \"inproc\", \"process\" or \"remote\"");
+}
+
 // The library `id` read from `f` and elaborated (this pass) under a new source, then this
 // file's state back.  A file already loaded under another name is that library: the name is
 // aliased onto it, never read a second time (loft#1080).  Its name is bound before its body is
@@ -338,6 +363,7 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
   if env_variable("LOFT_LIB_ORDER") != null {
     eprintln("[liborder] switch {e.file} -> {f.basename()} (from selfhost/src/el_def_package.loft)");
   }
+  check_library_placement(e, f);
   pk = package_key(f);
   eff_lbl = if forced_lbl != "" { forced_lbl } else if pk != "" { pk } else { id };
   if el_headers::try_place_library(e, id, alias, f, eff_lbl, load_library) {

@@ -1302,6 +1302,97 @@ fn asks_ended(this: ir::Node, ended: vector<integer>, f: ir::Function, is_null: 
   }
 }
 
+struct Hand { set_dbref: integer, database: integer, free: integer, alias: integer, sentinel: integer, live: integer }
+
+// Does a closure record built in `n` capture `c`?
+fn captured_in(n: ir::Node, c: integer, f: ir::Function, set_dbref: integer) -> boolean {
+  match n {
+    NdCall { def_nr, args } => if def_nr == set_dbref && len(args) > 2 {
+      r = ir_pass_tree::var_of(args[0]!) ?? -1;
+      if r >= 0 && scope_fn::fn_label(f, r).starts_with("___clos_") && (ir_pass_tree::var_of(args[2]!) ?? -1) == c {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if captured_in(ch, c, f, set_dbref) {
+      return true;
+    }
+  }
+  false
+}
+
+fn builds_a_closure(f: ir::Function) -> boolean {
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::fn_label(f, v).starts_with("___clos_") {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-E-Asgn`, `@FR-L-CapRebind` — `x = P { k: each(fn(..) { x.k + 1 }) }` builds the literal in a
+// work record.  Once `x` has the literal, the owner witness of `x` takes the store over and the
+// work record is empty again: one of them releases it, and a loop's next pass does not empty the
+// record the closure in the literal reads.
+// `LOFT_NO_READ_REBUILD_LET_GO=1` leaves the store with the work record.
+fn hand_over_rebuilt(b: ir::Bundle, n: ir::Node, f: ir::Function, h: Hand) -> ir::Node {
+  match n {
+    NdSet { var, inner: rhs } => {
+      own = scope_fn::owner_witness(f, var);
+      if own >= 0 && captured_in(rhs, var, f, h.set_dbref) {
+        handed = handed_over(b, var, own, rhs, f, h);
+        if handed != null {
+          return handed!;
+        }
+      }
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for k in kids { hand_over_rebuilt(b, k, f, h) }])
+}
+
+// `c = value` with the store of each literal in it handed to `own`; a choice is made first and
+// assigned in its arms.  Null where no arm is a literal built in a work record.
+fn handed_over(b: ir::Bundle, c: integer, own: integer, value: ir::Node, vars: ir::Function, h: Hand) -> ir::Node? {
+  match scope_fn::unspan(value) {
+    NdIf { cond, t, f } => {
+      y = handed_over(b, c, own, t, vars, h);
+      n = handed_over(b, c, own, f, vars, h);
+      if y == null && n == null {
+        return null;
+      }
+      return v_if(cond, y ?? ir::NdSet { var: c, inner: t }, n ?? ir::NdSet { var: c, inner: f });
+    },
+    _ => {}
+  }
+  w = built_backing(value, h.database, -1);
+  if w < 0 || w == c {
+    return null;
+  }
+  held = ir::NdVar { n: own };
+  items: vector<ir::Node> = [ir::NdSet { var: c, inner: value }];
+  hooks = match scope_fn::base(scope_fn::tp(vars, own)) {
+    TyReference { n } => type_hooks::drop_cascade_nr(b, n),
+    TyEnum { n, is_ref } => if is_ref { type_hooks::drop_cascade_nr(b, n) } else { type_hooks::NONE },
+    _ => type_hooks::NONE
+  };
+  if hooks != type_hooks::NONE {
+    items += [v_if(ir::NdCall { def_nr: h.live, args: [held] }, ir::NdCall { def_nr: hooks, args: [held] }, ir::NdNull)];
+  }
+  items += [
+    ir::NdCall { def_nr: h.free, args: [held] },
+    ir::NdSet { var: own, inner: ir::NdCall { def_nr: h.alias, args: [ir::NdVar { n: w }] } },
+    ir::NdSet { var: w, inner: ir::NdCall { def_nr: h.sentinel, args: [] } }
+  ];
+  ir::NdInsert { items: items }
+}
+
 pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_scan::Ops) {
   if env_variable("LOFT_NO_REBOUND_CAPTURES") != null {
     return;
@@ -1314,6 +1405,13 @@ pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<bo
     ended = scope_closure_keep::records_ended_by_call(b, d.variables, d.code[0]!);
     if len(ended) > 0 {
       b.data.definitions[i].code = [rebind_in_place_after_call(d.code[0]!, ended, d.variables, scope_fn::def_nr(b, "OpInitRefSentinel"), ops.ref_is_null)];
+    }
+    if env_variable("LOFT_NO_READ_REBUILD_LET_GO") == null && builds_a_closure(d.variables) {
+      h = Hand {
+        set_dbref: ops.set_dbref, database: ops.database, free: ops.free_ref,
+        alias: scope_fn::def_nr(b, "OpRefAlias"), sentinel: scope_fn::def_nr(b, "OpNullRefSentinel"), live: ops.conv_bool_from_ref
+      };
+      b.data.definitions[i].code = [hand_over_rebuilt(b, d.code[0]!, d.variables, h)];
     }
     facts = rebound_facts(b, d.code[0]!, d.variables, ops);
     if facts == null {

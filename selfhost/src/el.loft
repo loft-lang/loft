@@ -2685,6 +2685,10 @@ pub fn add_def(el: El, name: text, position: ir::Position, def_type: integer) ->
     name_kind(el, "a compiler family minted as written", name);
   }
   rec = len(el.b.data.definitions);
+  // `LOFT_TRACE_DEFS`: each definition as it is made, as the Rust front end lists them.
+  if env_variable("LOFT_TRACE_DEFS") != null {
+    eprintln("[def] {rec} {name}");
+  }
   mk = made_key(name, el.minting_made);
   k = key(el.source, mk);
   if el.names[k] == null {

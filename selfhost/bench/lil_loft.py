@@ -716,6 +716,39 @@ def main(argv=None):
 
     # Standard error is the program's: a harness that reads it must not find the tools' lines.
     scratch.QUIET = not sys.stderr.isatty()
+    if raw_args and raw_args[0] == "--lib-worker":
+        std_idx = raw_args.index("--default") if "--default" in raw_args else -1
+        stdlib_arg = raw_args[std_idx + 1] if 0 <= std_idx < len(raw_args) - 1 else ""
+        w_arg = raw_args[1] if len(raw_args) > 1 else ""
+        p_arg = raw_args[2] if len(raw_args) > 2 else ""
+        if not w_arg or not p_arg or not stdlib_arg or w_arg == "--default" or p_arg == "--default":
+            print("loft: --lib-worker is internal; usage: --lib-worker <wire> <pkg_dir> --default <stdlib_dir>", file=sys.stderr)
+            return 2
+        _, runner, _, std, env = _find_tools()
+        env = dict(env, PWD=os.getcwd())
+        env.setdefault("LOFT_WORKER_EXE", os.path.abspath(__file__))
+        return subprocess.run([runner, "--lib-worker", std, w_arg, p_arg], env=env).returncode
+    if raw_args and raw_args[0] == "--lib-server":
+        a_arg = raw_args[1] if len(raw_args) > 1 else ""
+        p_arg = raw_args[2] if len(raw_args) > 2 else ""
+        if not a_arg or not p_arg or a_arg == "--default" or p_arg == "--default":
+            print(
+                "loft: usage: --lib-server <host:port> <pkg_dir> [--default <stdlib_dir>]\n\n"
+                "Serves ONE library's `pub fn` surface to consumers that declare\n"
+                "`placement = \"remote\"`.  Point them at it with\n"
+                "LOFT_REMOTE_<NAME>=<host:port>.\n\n"
+                "The address is yours to choose and there is no default.  This is\n"
+                "not an authenticated or encrypted channel and it is not a sandbox:\n"
+                "it runs the library's functions for whoever connects, so bind it\n"
+                "where only what should reach it can — 127.0.0.1 for a local test,\n"
+                "a private network or a tunnel otherwise.",
+                file=sys.stderr,
+            )
+            return 2
+        _, runner, _, std, env = _find_tools()
+        env = dict(env, PWD=os.getcwd())
+        env.setdefault("LOFT_WORKER_EXE", os.path.abspath(__file__))
+        return subprocess.run([runner, "--lib-server", std, a_arg, p_arg], env=env).returncode
     args, _ = _strip_global_flags(raw_args)
     # Check CLI path arguments before building tools (`@PLN254` R18): stop at target program's user args.
     pre_paths = []
@@ -748,6 +781,7 @@ def main(argv=None):
             os.environ["LOFT_WIDTH"] = args[idx_w + 1]
     _, runner, cgen, std, env = _find_tools()
     env = dict(env, PWD=os.getcwd())
+    env.setdefault("LOFT_WORKER_EXE", os.path.abspath(__file__))
     timeout = int(os.environ.get("LOFT_TIMEOUT") or "300")
 
     if "--emit-image" in args or "--emit-run-image" in args or "--check" in args:
@@ -1127,6 +1161,8 @@ def main(argv=None):
     elif not lean:
         lflags.append("--open-world")
         run_env["LOFT_INLINE_OPEN_LAMBDAS"] = "1"
+    if env.get("LOFT_REQUIRE_PLACEMENT") in ("1", "true"):
+        lflags.append("--require-placement-native")
     tmp = scratch.run_dir("loft-lil-native-prog-")
     try:
         st_path = os.path.join(tmp, "prog.store")

@@ -1462,7 +1462,16 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SBin { at, op, l, r } => el_ex_binary::binary(e, vars, at, op, l, r),
     SUnary { op, e: ue } => el_ex_vector::unary(e, vars, op, ue),
     SIf { cond, then, other } => el_ex_if::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),
-    SStructLit { at: sla, name, member, via: slv, fields, base } => if ends_with(slv, ".") {
+    SStructLit { at: sla, name, member, via: slv, fields, base } => if n == vars.expect_node && is_nullable_wrapper(e, vars.expect) && el_ex_into::literal_of(e, n, el_ex_into::nullable_payload(e, el_types::struct_enum_def(vars.expect))) {
+      slot_syn = el_types::struct_enum_def(vars.expect);
+      vars.expect_node = -1;
+      some = el_ex_slot::nullable_some_literal(e, vars, slot_syn, n);
+      if some == null {
+        ex(ir::NdNull, ir::TyUnknown { n: 0 })
+      } else {
+        ex(some!, match some! { NdBlock { block: sob } => sob[0].result[0] ?? ir::TyVoid, _ => ir::TyEnum { n: slot_syn, is_ref: true, dep: [] } })
+      }
+    } else if ends_with(slv, ".") {
       el_ex_object::dot_variant_object(e, vars, sla, n, name, member, slv, fields, base)
     } else if slv != "" && el_ex_name::via_enum(e, name, slv, member) < 0 {
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
@@ -2129,7 +2138,17 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // that record — what a void call through it writes its by-value captures back from.)
   fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm, made: fsmade } => if fsm == "" { el_vars::var(vars, fsn, el_vars::node_kind(fsmade)) } else { -1 }, _ => -1 };
   if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
-    el_fn_sources::note_assign_closure(e, vars, op, fsv, rhs);
+    // (Where the bind split the name off an ended binding, the note is of the variable the statement
+    // began with: the new one is known to hold no one lambda, and asks the number it holds.)
+    if e.first_pass && fb_known >= 0 && fsv != fb_known {
+      if el_types::base(el_vars::tp(vars, fb_known)) is TyFunction {
+        el_fn_sources::note_assign_closure(e, vars, op, fb_known, rhs);
+      } else {
+        vars.closure_made = false;
+      }
+    } else {
+      el_fn_sources::note_assign_closure(e, vars, op, fsv, rhs);
+    }
     if op == "=" {
       r.code = el_given_closure::bind_closure(e, vars, fsv, r.code);
     }

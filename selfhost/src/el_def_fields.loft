@@ -276,7 +276,9 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
         if fi != null {
           // `@FR-F-Default-Field` — a default that reads a field declared further down is read once
           // every field is known, and with it that field's type (`Parser::read_late_defaults`).
-          if e.first_pass && reads_undeclared_field(e, d, fi!, fields) {
+          // (A lambda read in place has no record to take the type of a `$.field` from.)
+          if e.first_pass && (reads_undeclared_field(e, d, fi!, fields) || lambda_reads_dollar(e, fi!, false)) {
+            read_in_place_lambdas(e, fi!, []);
             late += [LateDefault { ld_name: fname, ld_tn: tn!, ld_type: t!, ld_init: fi! }];
             dv = ir::NdNull;
           } else {
@@ -734,7 +736,7 @@ fn field_init_node(e: el::El, mods: vector<integer>) -> integer? {
 // A default is replayed where it stands or lowered into a function of its own, and neither
 // changes what it answers (`@FR-F-Default`, `@FR-F-Default-Field`): what decides is whether it
 // builds a value no replay site can build in place.
-pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
+pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT, params: vector<text> = []) -> boolean {
   if reads_dollar(e, init) {
     return false;
   }
@@ -759,8 +761,9 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
     return true;
   }
   // (A `??` holds its subject in a temporary, which no construction site can replay: Rust
-  // hoists it — `e: u8 = (early(12) as u8?) ?? 0`.)
-  if has_coalesce(e, init) {
+  // hoists it — `e: u8 = (early(12) as u8?) ?? 0`.  One over a bare parameter tests the parameter
+  // itself: `s: integer = n ?? 4`.)
+  if has_coalesce(e, init, params) {
     return true;
   }
   // (`takes_checked_narrow`: a nullable narrow integer field — `u8?`, `i32?` — takes its default
@@ -779,7 +782,7 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
     _ => {}
   }
   if t is TyText {
-    return match e.p.nodes[init] {
+    return !coalesces_parameters(e, init, params) && match e.p.nodes[init] {
       SString { parts } => len([for p in parts if e.p.nodes[p] is SHole { 1 }]) > 0,
       SNull => false,
       _ => true
@@ -1164,18 +1167,34 @@ pub fn calls_parameter(e: el::El, n: integer, names: vector<text>) -> boolean {
 }
 
 // (A `?` or `!` after a value holds it in a temporary, as `??` holds its subject.)
-fn has_coalesce(e: el::El, n: integer) -> boolean {
+fn has_coalesce(e: el::El, n: integer, params: vector<text> = []) -> boolean {
   match e.p.nodes[n] {
-    SBin { op: cop } => { if cop == "??" { return true; } },
-    SPostfix { op: pop } => { if pop == "?" || pop == "!" { return true; } },
+    SBin { op: cop, l: cl } => { if cop == "??" && !tests_a_parameter(e, cl, params) { return true; } },
+    SPostfix { op: pop, e: pe } => { if pop == "!" || (pop == "?" && (pe == null || !tests_a_parameter(e, pe!, params))) { return true; } },
     _ => {}
   }
   for c in el_length::children(e, n) {
-    if has_coalesce(e, c) {
+    if has_coalesce(e, c, params) {
       return true;
     }
   }
   false
+}
+
+// Is `n` one of `params` by its bare name, or a `??` of such names: what a test of it reads needs no
+// temporary?
+fn tests_a_parameter(e: el::El, n: integer, params: vector<text>) -> boolean {
+  match e.p.nodes[n] {
+    SName { name, member } => member == "" && params.contains(name),
+    SBin { op, l, r } => op == "??" && tests_a_parameter(e, l, params) && tests_a_parameter(e, r, params),
+    _ => false
+  }
+}
+
+// Is the default at `init` a `??` or a `?` over parameters alone, which each call replays?
+pub fn coalesces_parameters(e: el::El, init: integer, params: vector<text>) -> boolean {
+  holds = match e.p.nodes[init] { SBin { op: bo } => bo == "??", SPostfix { op: po } => po == "?", _ => false };
+  holds && !has_coalesce(e, init, params) && !builds_value(e, init)
 }
 
 pub fn reads_dollar(e: el::El, n: integer) -> boolean {
@@ -1190,19 +1209,73 @@ pub fn reads_dollar(e: el::El, n: integer) -> boolean {
   false
 }
 
+// Does a lambda under `n` read the record a field's default is part of (`$`)?
+fn lambda_reads_dollar(e: el::El, n: integer, inside: boolean) -> boolean {
+  if inside && e.p.nodes[n] is SDollar {
+    return true;
+  }
+  below = inside || e.p.nodes[n] is SLambda;
+  for c in el_length::children(e, n) {
+    if lambda_reads_dollar(e, c, below) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Parser::note_default_lambdas`: a default that becomes a function is read in place first, and the
+// lambdas of that reading keep their numbers, though nothing calls them: they have no body.  Each
+// takes the next number of the declaration it stands in, and on the first pass a definition too,
+// with a record of the parameters among `earlier` that it reads.
+pub fn read_in_place_lambdas(e: el::El, n: integer, earlier: vector<el_definitions::Argument>) {
+  lat = match e.p.nodes[n] { SLambda { at: la } => la, _ => -1 };
+  k = -1;
+  root = "";
+  if lat >= 0 {
+    // (A variant is not the place its fields are read in.)
+    named = e.context >= 0 && el::def(e, e.context).def_type != el::DT_ENUM_VALUE;
+    root = if named { el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made) } else { "" };
+    k = el::lambda_take(e, root);
+    if e.first_pass {
+      ld = el::add_made_def(e, if root == "" { "n___lambda_{k}" } else { "n___lambda_{root}_{k}" }, el::pos_at(e, lat), el::DT_FUNCTION);
+      el::set_returned(e, ld, ir::TyVoid);
+    }
+  }
+  for c in el_length::children(e, n) {
+    read_in_place_lambdas(e, c, earlier);
+  }
+  if k >= 0 && e.first_pass {
+    held = [for a in earlier if names_any(e, n, [a.name]) { a }];
+    if len(held) > 0 {
+      rd = el::add_made_def(e, if root == "" { "__closure_{k}" } else { "__closure_{root}_{k}" }, el::pos_at(e, lat), el::DT_STRUCT);
+      el::set_returned(e, rd, ir::TyReference { n: rd, dep: [] });
+      for h in held {
+        e.b.data.definitions[rd].attributes += [el::attribute(h.name, el_types::without_deps(h.typedef))];
+      }
+    }
+  }
+}
+
+// Does the type written at `tn` name a list or a keyed collection?
+fn answers_list(e: el::El, tn: integer) -> boolean {
+  t = el_types::parse_type(e, tn);
+  t != null && (el_types::base(t!) is TyVector || el_ex_base::keyed_kind(el_types::base(t!)))
+}
+
 // `default_value_fn`: the default at syntax node `init` as the body of a function `name` that
 // answers the type at `tn` — a definition of its own, parsed as any function's body is (its tail
 // delivered through its hidden buffer).  Answers the call that stands for the default: every
 // temporary the default needs is numbered in that function's own variables, so none crosses into
 // the frame that replays it (`@FR-F-Default-Field`).
-pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<el_definitions::Argument> = [], call_args: vector<ir::Node> = []) -> ir::Node? {
+pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<el_definitions::Argument> = [], call_args: vector<ir::Node> = [], earlier: vector<el_definitions::Argument> = []) -> ir::Node? {
   // (An `if` or a `match` default stands at its keyword.)
   at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, SComprehension { at: ya } => ya, _ => leftmost_token(e, init) };
   // (The default is no statement of a block in Rust, so it carries no line marker: the
   // synthetic statement stands at token 0, which gives none.)
-  // (A block is the body as it stands.)
+  // (A block stands inside that body, its names in a scope of their own.  One that answers a list is
+  // the body itself: the delivery of a list from a block inside a made body is not carried.)
   body = init;
-  if !(e.p.nodes[init] is SBlock) {
+  if !(e.p.nodes[init] is SBlock) || !answers_list(e, tn) {
     e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
     stmt = len(e.p.nodes) - 1;
     e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
@@ -1217,6 +1290,7 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
   // Rust reads the default once in place before it hoists it, and the definitions that read
   // minted stay: a vector literal whose element no earlier site put in a vector makes
   // `vector<E>` and `main_vector<E>` at its `]`, BEFORE the function.
+  read_in_place_lambdas(e, init, earlier);
   if e.first_pass {
     match e.p.nodes[init] {
       SVecLit { at: lat } => {
@@ -1233,12 +1307,8 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
       _ => {}
     }
   }
-  // (No statement inside it opens a new line: the line counter stands past every line while
-  // the body is read.)
-  line = e.line;
-  e.line = el::PAST_EVERY_LINE;
+  // (The statements of a block inside it open the lines they stand on, as any statement does.)
   key = el_definitions::parse_function(e, at, name, [], tn, body, pre_args: pre_args, made: true);
-  e.line = line;
   e.context = ctx;
   e.type_vars = tvs;
   d = if key == "" { -1 } else { el::made_nr(e, key) };
@@ -1507,6 +1577,15 @@ fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::Ty
 // with no frame and converted to the parameter's type.  A default that builds a value, reads
 // another parameter or calls (Rust hoists those into a `__dflt` function) is refused by name.
 pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<el_definitions::Argument> = [], fn_nm: text = "__default") -> ir::Node? {
+  names = [for pa in arguments { pa.name }];
+  // The first pass builds no `??`, and what it answers here is what every call replays: such a
+  // default is read as the second pass reads it, at once.
+  if e.first_pass && coalesces_parameters(e, init, names) {
+    e.first_pass = false;
+    read = param_default(e, init, pt, arguments, fn_nm);
+    e.first_pass = true;
+    return read;
+  }
   vars = el_vars::new_vars(fn_nm, e.file);
   for ea in arguments {
     ev = el_vars::add_variable(vars, ea.name, ea.typedef, el_vars::kind_of(ea.name_made));
@@ -1542,7 +1621,8 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
   // `default_replayable_in_place`: arithmetic and calls over literals are replayed at each call
   // site as they stand — a plain scalar's expression that names no variable and builds nothing.
   replayed = (el_convert::plain_scalar(el_types::base(x.tp)) || el_types::base(x.tp) is TyTuple) && !(x.tp is TyOptional) && flat_expression(el_ir::unspan(x.code), base_vars);
-  if !(constant || replayed) || len(vars.vars) > base_vars {
+  tested = coalesces_parameters(e, init, names) && flat_expression(el_ir::unspan(x.code), base_vars);
+  if !(constant || replayed || tested) || len(vars.vars) > base_vars {
     el::refuse(e, "a parameter default other than a constant");
     return null;
   }

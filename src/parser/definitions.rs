@@ -5346,7 +5346,7 @@ impl Parser {
                     // one is read where no local can live: `{ q = 4; q }` lost `q`.
                     let stopped = self.lexer.diagnostics().mark() != said;
                     if mint && !matches!(typedef.base(), Type::RefVar(_)) {
-                        self.lexer.rewind_diagnostics(said);
+                        self.lexer.rewind_diagnostics_to_reread(said);
                         self.note_default_lambdas(&dpos, named_before);
                     }
                     // `@FR-F-Order` — the body sweep reads a signature the header sweep declared:
@@ -5390,6 +5390,7 @@ impl Parser {
                             });
                         self.lexer.revert(value_start);
                         t = self.default_value_fn(&dflt_fn, &params, &typedef, call_args);
+                        self.lexer.drop_repeated_diagnostics(said);
                     }
                     t
                 } else {
@@ -10037,10 +10038,11 @@ impl Parser {
             self.minted_default_nr(&dflt_fn, params) != u32::MAX
         };
         if mint {
-            self.lexer.rewind_diagnostics(said);
+            self.lexer.rewind_diagnostics_to_reread(said);
             self.note_default_lambdas(&start, named_before);
             self.lexer.revert(value_start);
             *value = self.hoist_stored_default(&dflt_fn, record, record_nr, takes_record, a_type);
+            self.lexer.drop_repeated_diagnostics(said);
             self.record_default_sources(d_nr, a_name);
         } else {
             // A tuple's member read off the record is read where the field is filled, and the
