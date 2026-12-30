@@ -124,6 +124,8 @@ vector.  Guards: `loft-suite/rules/operational/E-Left/`.
              Where an index or key behind it may move the list its answer lies in:
                  the form only reads there   ⟹   it reads the record as it was after the call
                  the form writes there       ⟹   refused
+             The value of `c[k] = v` with `c` keyed, and of a write to a list whose records another
+             collection shares, counts there as an index does.
   (E-Place-Held)  an element of a list in what a `-> &τ` call answers (`def(e, n).l[i]`), handed
              as argument `a` to a function that moves or replaces a list of the same holder:
                  the function only reads `a`   ⟹   `a` is the element as it was at the call
@@ -148,6 +150,14 @@ answered it. A write there, `pick(e, 0).h[grow(e, 1)] = null`, would go to that 
 refused; the key is taken first, `k = grow(e, 1);`. A key that only reads, or moves another list, leaves
 the record where it is, and the write lands. One that sorts or reverses the list moves no room: the write
 lands in the position it names, as it does through a link.
+
+A record filed under a key is searched for in its collection after the value is made, and an element of a
+list that shares its records with a hash is filed there too, so for these the value counts as well:
+`pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` is refused, and `v = grow(e, 9);` goes first.
+
+A name that a pattern captured, `c` in `if e.ds[0]!.s is Box { c } { c[0]!.l = grow(e, 9) }`, is no path
+that can be written again: it names the list where the pattern found it. `c[0]` is addressed before `grow`
+runs, and the write lands in the element, which keeps its place when the outer list moves.
 
 An element handed to a function is held while that function runs, and no address taken before it
 survives the list's move. `f(e, def(e, 0).list[1]!)`, with `f` growing the list, gives `f` a copy
