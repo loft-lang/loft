@@ -13621,7 +13621,7 @@ use a separate collection or add after the loop"
                     && !self.first_pass
                     && let Value::Block(b) = to.unspan()
                     && b.name == "tuple_tmp"
-                    && self.addressing_has_effects(&to)
+                    && self.reads_an_answer(&to)
                     && let [hold, member] = b.operators.as_slice()
                 {
                     f2_setup.push(hold.clone());
