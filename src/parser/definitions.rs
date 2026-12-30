@@ -10664,6 +10664,8 @@ impl Parser {
         );
         let outer_loop = self.in_loop;
         self.in_loop = false;
+        // The default was read once already, in place: this body says its own lines again.
+        let outer_line = std::mem::take(&mut self.line);
         self.context = if self.first_pass {
             self.data.add_made_fn(&mut self.lexer, fn_name, params)
         } else {
@@ -10673,6 +10675,7 @@ impl Parser {
             self.context = outer_context;
             self.vars = outer_vars;
             self.in_loop = outer_loop;
+            self.line = outer_line;
             return Value::Null;
         }
         let d_nr = self.context;
@@ -10754,6 +10757,7 @@ impl Parser {
         self.context = outer_context;
         self.vars = outer_vars;
         self.in_loop = outer_loop;
+        self.line = outer_line;
         self.data.def_used(d_nr);
         Value::Call(d_nr, call_args)
     }
