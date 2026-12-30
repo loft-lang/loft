@@ -234,7 +234,7 @@ impl Parser {
                 let gt = self.in_guard(|p| p.outside_cursor_mode(|p| p.expression(&mut guard)));
                 self.record_guard(&guard, at);
                 if !self.first_pass && gt != Type::Boolean {
-                    self.convert(&mut guard, &gt, &Type::Boolean);
+                    self.convert_condition_at(&mut guard, &gt, "a guard", Some(&at));
                 }
                 Some(guard)
             } else {

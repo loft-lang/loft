@@ -1587,7 +1587,7 @@ scope	unscoped	selfhost/front/cells/a-vector-parameter-rebound-from-a-vector-the
 scope	unscoped	selfhost/front/cells/a-vector-parameter-rebound-from-a-vector.loft
 scope	unscoped	selfhost/front/cells/an-append-through-a-link-to-a-hash.loft
 scope	unscoped	selfhost/front/cells/an-arm-answering-a-viewing-local-copies-it-into-the-buffer.loft
-scope	unscoped	selfhost/front/cells/an-assert-over-an-enum-converts-it.loft
+scope	unscoped	selfhost/front/cells/an-assert-over-a-file-result-asks-ok.loft
 scope	unscoped	selfhost/front/cells/an-element-inserted-into-a-vector.loft
 scope	unscoped	selfhost/front/cells/an-element-literal-built-apart-stages-its-place-reads.loft
 scope	unscoped	selfhost/front/cells/an-element-of-a-local-at-the-tail-is-bound.loft

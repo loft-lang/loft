@@ -233,7 +233,7 @@ impl Parser {
             // a heap handle raw here: the interpreter accepted `assert(v)` while `--native`
             // refused to compile it (`(DbRef) as u8`), which is one program and two drivers
             // disagreeing about whether it is a program at all.
-            self.convert_condition_at(&mut test, &types[0], Some(call_pos));
+            self.convert_condition_at(&mut test, &types[0], "`assert`", Some(call_pos));
             let message = if list.len() > 1 {
                 list[1].clone()
             } else {

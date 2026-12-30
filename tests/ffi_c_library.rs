@@ -46,7 +46,7 @@ fn main() {
   println("BAGS {ffi_c_library::bag_sum(b1, b2)} {ffi_c_library::bag_sum(b2, b1)} {b1.items} {b2.items}");
   p = ffi_c_library::pair(-77, 123456789);
   println("PAIR {p.a} {p.b}");
-  println("NARROW {ffi_c_library::narrow(21)} {ffi_c_library::narrow(-1)} {!ffi_c_library::narrow(-1)}");
+  println("NARROW {ffi_c_library::narrow(21)} {ffi_c_library::narrow(-1)} {ffi_c_library::narrow(-1) == null}");
   if write_bytes("mapped.bin", v) {
     m = file_map("mapped.bin") ?? [];
     t = 0;

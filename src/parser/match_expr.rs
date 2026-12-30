@@ -1951,7 +1951,7 @@ impl Parser {
         if let Some(w) = self.box_sibling_tuple(&t, expected, arm_code) {
             return expected.with_deps(&Deps::frame1(w));
         }
-        if !self.convert_admitting(arm_code, &t, expected) {
+        if !self.convert_joined(arm_code, &t, expected, "this arm", Some(&at)) {
             self.validate_convert("match_arm", &t, expected, &at);
             self.arm_convert_reported = true;
             return t;

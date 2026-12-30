@@ -381,26 +381,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // A template's first pass types an operator over its variable as the variable (`call_op`);
   // the second resolves it to the bound's stub.
   if !(e.first_pass && el_ex_substitute::generic_holder(e, c.tp) >= 0) {
-    if !e.first_pass {
-      // loft#1922: an untyped `[]` in a condition is judged as a vector of unknown element, shown as `vector`.
-      eff_tp = if untyped_empty(c) {
-        ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] }
-      // loft#1919: a vector slice in a condition is typed as its iterator; it is judged as the vector it becomes.
-      } else if !(c.tp is TyOptional) && (el_ir::unspan(c.code) is NdIter) {
-        match c.tp { TyIterator { step } => ir::TyVector { inner: step, dep: [] }, _ => c.tp }
-      } else {
-        c.tp
-      };
-      // `@FR-E-Truthy-1`: a non-null collection slot cannot read null and is always truthy.
-      if env_variable("LOFT_NO_CONSTANT_CONDITION") == null && !(eff_tp is TyOptional) && (eff_tp is TyVector || eff_tp is TyHash || eff_tp is TySorted || eff_tp is TyIndex) {
-        shown = match eff_tp {
-          TyVector { inner } => if el_types::is_unknown(inner) { "vector" } else { el_convert::source_type_name(e, eff_tp) },
-          _ => el_convert::source_type_name(e, eff_tp)
-        };
-        el::diag_warn(e, "constant-condition", el_ex_null::node_start(e, cond), "a non-null `{shown}` is always true in a `if` condition — a heap value is falsy only when absent, and this one cannot be");
-      }
-    }
-    cc = el_ex_pattern::condition(e, c, at: el_ex_null::node_start(e, cond));
+    cc = el_ex_pattern::condition(e, vars, c, "`if`", el_ex_null::node_start(e, cond));
     // A struct enum value is present by its own null test (`coalesce_not_null`'s enum arm).
     if cc == null && el_convert::struct_enum(el_types::base(el_types::peel_link(c.tp))) {
       absent = el_ex_null::enum_null_test(e, vars, c.code, el_types::base(el_types::peel_link(c.tp)));

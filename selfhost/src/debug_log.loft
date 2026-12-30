@@ -482,7 +482,7 @@ fn dump_const_attr(code: vector<u8>, code_held: integer, cur: &vector<integer>, 
       cur[0] = p + 4;
       if code_held != 0 {
         f32v = crt::peek_f32(code_held, p);
-        return if !f32v { "NaN" } else { "{f32v}" };
+        return if f32v == null { "NaN" } else { "{f32v}" };
       }
       return "0";
     }
@@ -490,7 +490,7 @@ fn dump_const_attr(code: vector<u8>, code_held: integer, cur: &vector<integer>, 
       cur[0] = p + 8;
       if code_held != 0 {
         f64v = crt::peek_f64(code_held, p);
-        return if !f64v { "NaN" } else { "{f64v}" };
+        return if f64v == null { "NaN" } else { "{f64v}" };
       }
       return "0";
     }

@@ -13,8 +13,8 @@ fn main() {
 
   // Null path
   c2 = struct_order::make_conn(-1);
-  assert(!c2, "null conn");
+  assert(c2 == null, "null conn");
 
   s2 = struct_order::make_session("x", -1);
-  assert(!s2, "null session");
+  assert(s2 == null, "null session");
 }

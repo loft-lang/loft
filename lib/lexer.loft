@@ -80,7 +80,7 @@ pub fn set_tokens(self: Lexer, tokens: vector<text>) {
   self.tokens = [];
   for t in tokens {
     f = t[0];
-    if !f { continue; }
+    if f == null { continue; }
     if self.tokens[f] { self.tokens[f].possible += [{ length: t.size(), token: t }]; } else {
       self.tokens += [{ start: f, possible: [{ length: t.size(), token: t }] }];
     }

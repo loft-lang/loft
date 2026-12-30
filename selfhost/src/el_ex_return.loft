@@ -55,6 +55,7 @@ use el_ex_text_return;
 use el_ex_deliver_exit;
 use el_given_closure;
 use el_ex_slot;
+use el_truth;
 
 // Is `t` a tuple of functions and scalars (`(fn() -> integer, integer)`)?  It is answered on the
 // stack, as a tuple of scalars is.
@@ -245,6 +246,12 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     if !el::def(e, e.context).returned_ref && el_types::base(v.tp) is TyTuple && el_types::base(result) is TyReference {
       v = ex(el_ex_tuple::store_returned_members(e, vars, v.code, v.tp, result), v.tp);
+    }
+    if !el::def(e, e.context).returned_ref {
+      flag = el_truth::answered_flag(e, vars, v.code, v.tp, result, el_ex_null::node_start(e, x!));
+      if flag != null {
+        return ex(ir::NdReturn { inner: flag! }, ir::TyNever);
+      }
     }
     if el_convert::refuse_empty_vector(e, x!, result) || !(el_types::base(v.tp) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, v.tp, result, "return", el_ex_null::node_start(e, x!)) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);

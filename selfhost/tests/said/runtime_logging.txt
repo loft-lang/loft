@@ -311,7 +311,7 @@ rescued
 === prod_vector_oob_with_bare_truthy_check_does_not_log
 fn main() {
   v = [10, 20, 30];
-  x = v[5];
+  x: integer? = v[5];
   if x { print("hit\n"); }
   else { print("rescued\n"); }
 }

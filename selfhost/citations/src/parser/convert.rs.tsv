@@ -7,7 +7,6 @@ registered	@C130	A condition that answers nothing has no truth in the port's `co
 registered	@C170	The integer-to-enum cast hands `OpCastEnumFromInt` its one operand in the port's cast elaboration.	selfhost/src/el_ex_cast.loft
 registered	@FR-B-Ref-Lvalue	A field, element or nullable slot handed to a `&` parameter is linked as a place in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@FR-B-View	A materialised slice leaf is typed as a view of the store it minted in the port's vector elaboration.	selfhost/src/el_ex_vector.loft
-registered	@FR-E-Truthy-1	An untyped `[]` condition is a present vector in the port's `condition`.	selfhost/src/el_ex_pattern.loft
 registered	@FR-F-ParamRef	An out-of-line field handed to a `&S` parameter gets a slot cell in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@FR-F-Render	A format hole's loop is told from a vector slice in the port's format elaboration.	selfhost/src/el_ex_format.loft
 registered	@FR-I-Cursor	`x as iterator<T>` is the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft

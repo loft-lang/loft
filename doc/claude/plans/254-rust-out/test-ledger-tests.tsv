@@ -401,13 +401,6 @@ const_effect_lint.rs	literals_arithmetic_and_pure_calls_stay_silent	language	—
 const_effect_lint.rs	an_impure_stdlib_call_in_a_constant_warns	wrapper	—	—	0	—	open
 const_from_sibling_module.rs	a_const_from_a_sibling_module_reaches_the_consumer	language	—	—	0	—	open
 const_from_sibling_module.rs	the_direct_import_spelling_keeps_working	language	—	—	0	—	open
-constant_condition_lint.rs	it_fires_on_a_non_optional_heap_condition	language	—	—	0	—	closed: selfhost/tests/said_lints_test.loft::test_constant_condition_lint (said/constant_condition_lint.txt)
-constant_condition_lint.rs	it_is_silent_on_a_scalar_whose_sentinel_is_in_band	language	—	—	0	—	closed: selfhost/tests/said_lints_test.loft::test_constant_condition_lint (said/constant_condition_lint.txt)
-constant_condition_lint.rs	a_text_holding_null_takes_the_else_branch_and_is_not_reported	language	—	—	0	—	closed: selfhost/tests/said_lints_test.loft::test_constant_condition_lint (said/constant_condition_lint.txt)
-constant_condition_lint.rs	it_is_silent_on_a_nullable_subject	language	—	—	0	—	closed: selfhost/tests/said_lints_test.loft::test_constant_condition_lint (said/constant_condition_lint.txt)
-constant_condition_lint.rs	it_is_silent_on_a_boolean_and_on_a_generic	language	—	—	0	—	open
-constant_condition_lint.rs	an_empty_program_is_quiet	language	—	—	0	—	closed: selfhost/tests/said_lints_test.loft::test_constant_condition_lint (said/constant_condition_lint.txt)
-constant_condition_lint.rs	the_opt_out_silences_it	language	—	—	0	—	closed: selfhost/tests/said_lints_test.loft::test_constant_condition_lint (said/constant_condition_lint.txt)
 constant_writes.rs	a_write_into_a_constant_is_refused_when_built_interpreted	language	—	—	0	—	open
 constant_writes.rs	a_write_into_a_constant_is_refused_when_built_native	language	—	—	0	—	open
 copy_advice_value_struct.rs	inline_value_copies_are_not_advised_interpret	language	—	—	0	—	closed: selfhost/tests/said_lints_test.loft::test_copy_advice_value_struct (said/copy_advice_value_struct.txt)
@@ -2504,7 +2497,7 @@ parse_errors.rs	a_non_numeric_element_refusal_names_no_precision_loss	language	�
 parse_errors.rs	single_refusals_name_the_f_suffix	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	a_bad_numeric_suffix_names_the_suffix_set	language	—	#256	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	gh256_bool_null_coalesce_supported	language	—	#253 #256	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
-parse_errors.rs	gh253_bang_on_not_null_warns	language	—	#253	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
+parse_errors.rs	gh253_bang_on_a_present_value_is_refused	language	—	#253	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	gh253_bang_on_nullable_is_quiet	language	—	#253	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	gh247_capturing_closure_in_vector_rejected_direct	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
 parse_errors.rs	gh247_capturing_closure_in_vector_rejected_call	language	—	—	0	—	closed: selfhost/tests/said_parse_test.loft (said/parse_errors.txt)
@@ -4462,7 +4455,7 @@ issues/inconsistencies.rs	inc9_text_index_returns_character	language	—	—	0	�
 issues/inconsistencies.rs	inc9_text_slice_returns_text	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_inconsistencies.txt)
 issues/inconsistencies.rs	inc9_text_slices_concatenate_with_plus	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_inconsistencies.txt)
 issues/inconsistencies.rs	inc9_character_plus_is_arithmetic_not_concat	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_inconsistencies.txt)
-issues/inconsistencies.rs	inc17_any_to_boolean_is_implicit	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_inconsistencies.txt)
+issues/inconsistencies.rs	inc17_a_value_with_a_question_mark_to_boolean_is_implicit	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_inconsistencies.txt)
 issues/inconsistencies.rs	inc17_integer_widens_to_float_in_arithmetic	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_inconsistencies.txt)
 issues/inconsistencies.rs	inc17_float_to_integer_requires_as	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_inconsistencies.txt)
 issues/inconsistencies.rs	inc17_text_to_integer_requires_as	language	—	—	0	—	closed: selfhost/tests/said_issues_more_test.loft (said/issues_inconsistencies.txt)
