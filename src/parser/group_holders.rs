@@ -336,21 +336,29 @@ impl Parser {
 
     /// `@FR-E-Place` — a write to `place`, a member of a linked group, names the record it lies in
     /// again for every other member.  Where the path to that record calls something (`pick(e, 0).es`,
-    /// `e.ds[next(e)].es`), the record is held in a variable first, so the path runs once.  Not where
-    /// something `beside` it, an index, a key or the value written, may move the record.
+    /// `e.ds[next(e)].es`), the record is held in a variable first, so the path runs once.  Where
+    /// something `beside` it, an index, a key or the value written, may move the record, only what a
+    /// `-> &T` call answers is held, under a name of its own: whether that call has an effect, and
+    /// whether the record does move, is judged when every body is known (`scopes::acting_links`).
     pub(crate) fn hold_calling_place(
         &mut self,
         place: &mut Value,
         tp: &Type,
         beside: &[Value],
     ) -> Option<Value> {
-        if self.first_pass
-            || !self.addressing_has_effects(place)
-            || beside.iter().any(|v| self.may_move_a_record(v))
-        {
+        if self.first_pass || !self.addressing_has_effects(place) {
             return None;
         }
-        self.hold_group_record(place, tp, u16::MAX)
+        let name = if !beside.iter().any(|v| self.may_move_a_record(v)) {
+            "held"
+        } else if place
+            .any_node(&mut |n| matches!(n, Value::Call(d, _) if self.data.def(*d).returned_ref))
+        {
+            "called"
+        } else {
+            return None;
+        };
+        self.hold_record_as(place, tp, u16::MAX, name)
     }
 
     /// Does `v` call something that is handed more than a scalar or a text, so that a record held over
@@ -442,6 +450,17 @@ impl Parser {
         tp: &Type,
         link: u16,
     ) -> Option<Value> {
+        self.hold_record_as(code, tp, link, "held")
+    }
+
+    /// [`Self::hold_group_record`], with the variable of a walk's source or a write named `name`.
+    fn hold_record_as(
+        &mut self,
+        code: &mut Value,
+        tp: &Type,
+        link: u16,
+        name: &str,
+    ) -> Option<Value> {
         let holders = self.group_holders(Self::checked_read(code).unwrap_or(code), None);
         if !self.in_group(&holders) {
             return None;
@@ -485,7 +504,7 @@ impl Parser {
             // Named after its link: it fills the slot of a closure that captures the link, and a
             // slot is matched to its local by name (`Function::holds_record_of`).
             let name = if link == u16::MAX {
-                "held".to_string()
+                name.to_string()
             } else {
                 format!("held_{}", self.vars.name(link))
             };

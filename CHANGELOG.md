@@ -37,6 +37,10 @@ A whole number given to a `float` member is converted; it read `0` before (loft#
 `pick(e, 0).l[grow(e, 0)] = 9` compiled, and the write was lost.  Take the key first: `k = grow(e, 1);`, then
 `pick(e, 0).h[k] = null`.  A read, `pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found, and a key that
 does not move the list is accepted as before.
+A record filed under a key and an element of a list that shares its records with a hash, an index or a sorted are
+refused for their value too: `pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` needs `v = grow(e, 9);` first.  Two forms
+worked where the list happened to stay in place, and are refused all the same: `insert` and `remove` with a key that
+takes another element out of the outer list, `pick(e, 0).l.remove(cut(e, 0))`, or adds one that still fits.
 
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted

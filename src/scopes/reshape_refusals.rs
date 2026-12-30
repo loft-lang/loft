@@ -1193,7 +1193,10 @@ pub(super) fn def_reshape_hazards(
         // The copy rule's two events are a PLAIN bind's: a `&` link written through is what it
         // asked for, so it is refused only for the disturbances that end its place.
         let copy_event = matches!(d.cause, ViewCause::Written | ViewCause::WrittenThrough);
-        if (!amp && !drops) || (amp && copy_event) {
+        // The record a write to a linked group holds is refused in the write's own words
+        // (`scopes::acting_links`).
+        let held_for_a_group = function.label(view).starts_with(super::acting_links::HELD);
+        if (!amp && !drops) || (amp && copy_event) || held_for_a_group {
             continue;
         }
         // The names the author wrote: a second binding of one name carries a `#N` suffix.

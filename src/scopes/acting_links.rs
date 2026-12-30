@@ -10,6 +10,10 @@
 //! gets a copy of the record the call answered (`super::link_keep`).  A write to a copy would be lost,
 //! so an operator that WRITES there is refused ([`refusals`]), as `(B-Ref-Reshape)` refuses it for a
 //! function handed such an element.
+//!
+//! A write to a list of a linked group owes every other member the element, so the parser holds the
+//! record the call answered over the key and the value ([`HELD`]).  Where one of them may move that
+//! record the write is refused too.
 
 use super::disturbance::{CAPTURE_SLOT_BIT, ContainerAt, DisturbedParams, ViewCause};
 use super::link_keep::{link_under, moves_the_room, moves_through_a_name};
@@ -199,7 +203,7 @@ struct Values {
 /// What moves a list.
 enum Mover {
     Called(String),
-    /// A step written in the key itself.
+    /// A step written in the key or value itself.
     Written,
 }
 
@@ -296,6 +300,142 @@ fn mover(
     found
 }
 
+/// A write to a list of a linked group in `ops`: the record it holds, found through an acting link call,
+/// the operands that run while it is held, each with whether it is the key, and its line.
+struct GroupWrite<'v> {
+    at: Beside<'v>,
+    operands: Vec<(&'v Value, bool)>,
+    line: Option<u32>,
+}
+
+fn group_writes<'v>(ops: &'v [Value], vars: &Function, data: &Data) -> Vec<GroupWrite<'v>> {
+    let mut out = Vec::new();
+    for (k, op) in ops.iter().enumerate() {
+        let Value::Set(held, path) = op.unspan() else {
+            continue;
+        };
+        if !vars.name(*held).starts_with(HELD) {
+            continue;
+        }
+        let Some((link, holder)) = link_under(path, data) else {
+            continue;
+        };
+        let names = |n: &Value, v: u16| n.any_node(&mut |u| matches!(u, Value::Var(x) if *x == v));
+        let held_over = ops[k + 1..]
+            .iter()
+            .rposition(|o| names(o, *held))
+            .map_or(&ops[ops.len()..], |last| &ops[k + 1..=k + 1 + last]);
+        // The element is found through the held record, by its index or its key.
+        let found = held_over.iter().find_map(|o| match o.unspan() {
+            Value::Set(_, path) if names(path, *held) => Some(path.as_ref()),
+            _ => None,
+        });
+        let operands = held_over.iter().map(|o| {
+            let is_key = match o.unspan() {
+                Value::Set(v, path) => {
+                    found.is_some_and(|f| std::ptr::eq(f, path.as_ref()) || names(f, *v))
+                }
+                _ => false,
+            };
+            (o, is_key)
+        });
+        out.push(GroupWrite {
+            at: Beside {
+                link,
+                holder,
+                later: &[],
+                path,
+            },
+            operands: operands.collect(),
+            line: ops[..k].iter().rev().find_map(|o| match o.unspan() {
+                Value::Line(n) => Some(*n),
+                _ => None,
+            }),
+        });
+    }
+    out
+}
+
+/// The local that holds the record of a group's list over a key or a value that may move it
+/// (`Parser::hold_calling_place`).
+pub(super) const HELD: &str = "_called_";
+
+/// Only a link call with an effect of its own is held over what may move its record: the path of any
+/// other is written out again where the held name stands, and finds the record where it is then.
+/// Asked once every body is parsed, since a function further down may be the one called.
+pub(super) fn name_idle_paths_again(data: &mut Data) {
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        let vars = &def.variables;
+        if vars.done || !(0..vars.count()).any(|v| vars.name(v).starts_with(HELD)) {
+            continue;
+        }
+        let mut idle: HashMap<u16, Value> = HashMap::default();
+        def.code.walk(&mut |n| {
+            if let Value::Set(v, path) = n
+                && vars.name(*v).starts_with(HELD)
+                && link_under(path, data).is_none_or(|(link, _)| {
+                    matches!(link.unspan(), Value::Call(l, _) if super::args::place_call_repeats(data, *l))
+                })
+            {
+                let path = match path.unspan() {
+                    Value::Call(op, args)
+                        if data.def(*op).name() == "OpGetField" && args.get(1) == Some(&Value::Int(0)) =>
+                    {
+                        args[0].clone()
+                    }
+                    _ => path.as_ref().clone(),
+                };
+                idle.insert(*v, path);
+            }
+        });
+        if idle.is_empty() {
+            continue;
+        }
+        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        code.map_nodes(&mut |n| {
+            if let Value::Set(v, _) = n
+                && idle.contains_key(v)
+            {
+                *n = Value::Insert(Vec::new());
+            } else if let Value::Var(v) = n
+                && let Some(path) = idle.get(v)
+            {
+                *n = path.clone();
+            }
+        });
+        data.definitions[d as usize].code = code;
+    }
+}
+
+fn refusal(
+    file: String,
+    line: u32,
+    at: &Beside,
+    by: Mover,
+    is_key: bool,
+    data: &Data,
+) -> ReshapeRefusal {
+    let called = match at.link.unspan() {
+        Value::Call(l, _) => data.def(*l).original_name(),
+        _ => String::new(),
+    };
+    let (what, short) = if is_key { ("key", 'k') } else { ("value", 'v') };
+    let (by, first) = match by {
+        Mover::Called(f) => (format!("`{f}`"), format!("`{short} = {f}(…);`")),
+        Mover::Written => (format!("its {what}"), format!("`{short} = …;`")),
+    };
+    ReshapeRefusal {
+        file,
+        line,
+        message: format!(
+            "cannot write to what `{called}` answers while {by} moves the list it lies in — `{called}` \
+             has an effect of its own, so it runs once, before {by}, and the write would be lost. \
+             Take the {what} first ({first}), then write"
+        ),
+    }
+}
+
 /// The writes of definition `d_nr` that would land in the room a list has left.
 pub(super) fn refusals(
     data: &Data,
@@ -332,43 +472,47 @@ pub(super) fn refusals(
         }
     };
     walk_lined(&def.code, def.position.line, &mut |n, line| {
-        // Only a key or an index: the value a write stores is no step of its path.
+        let ops: &[Value] = match n.unspan() {
+            Value::Block(b) | Value::Loop(b) => &b.operators,
+            Value::Insert(ops) => ops,
+            _ => &[],
+        };
+        for w in group_writes(ops, vars, data) {
+            let by = w.operands.iter().find_map(|&(v, is_key)| {
+                Some((is_key, mover(v, &w.at, disturbed, &values, vars, data)?))
+            });
+            if let Some((is_key, by)) = by {
+                let file = def.position.file.to_string();
+                let line = w.line.unwrap_or(line);
+                out.push(refusal(file, line, &w.at, by, is_key, data));
+            }
+        }
+        // Of the values a write stores only that of a keyed element (`c[k] = v`): it is filed by a
+        // search of the collection, in the room the list left.
         let Value::Call(op, _) = n else {
             return;
         };
         let name = data.def(*op).name();
         if !written.contains(&std::ptr::from_ref(n))
-            || !(names_a_place(data, *op) || matches!(name, "OpInsertVector" | "OpRemoveVector"))
+            || !(names_a_place(data, *op)
+                || matches!(name, "OpInsertVector" | "OpRemoveVector" | "OpSetKeyed"))
         {
             return;
         }
         let Some(at) = beside(n, data) else {
             return;
         };
-        let Value::Call(l, _) = at.link.unspan() else {
-            return;
-        };
-        let Some(by) = at
+        let Some((i, by)) = at
             .later
             .iter()
-            .find_map(|v| mover(v, &at, disturbed, &values, vars, data))
+            .enumerate()
+            .find_map(|(i, v)| Some((i, mover(v, &at, disturbed, &values, vars, data)?)))
         else {
             return;
         };
-        let link = data.def(*l).original_name();
-        let (by, first) = match by {
-            Mover::Called(f) => (format!("`{f}`"), format!("`k = {f}(…);`")),
-            Mover::Written => ("its key".to_string(), "`k = …;`".to_string()),
-        };
-        out.push(ReshapeRefusal {
-            file: def.position.file.to_string(),
-            line,
-            message: format!(
-                "cannot write to what `{link}` answers while {by} moves the list it lies in — \
-                 `{link}` has an effect of its own, so it runs once, before {by}, and the write \
-                 would be lost. Take the key first ({first}), then write"
-            ),
-        });
+        let is_key = name != "OpSetKeyed" || i > 0;
+        let file = def.position.file.to_string();
+        out.push(refusal(file, line, &at, by, is_key, data));
     });
     out.dedup_by(|a, b| a.line == b.line && a.message == b.message);
     out
