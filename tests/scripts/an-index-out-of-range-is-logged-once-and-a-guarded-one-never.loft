@@ -32,7 +32,7 @@ fn far(n: integer) -> integer { n + 4 }
 fn seen(e: Ty?) -> integer { if e == null { 1 } else { 2 } }
 fn same(n: integer?) -> integer? { n }
 fn first_of(v: vector<Ty>, i: integer) -> Ty { v[i] ?? return Vd }
-fn held_of(v: vector<Ty>, i: integer) -> Ty? { b = v[i]; if b == null { return null; } b }
+fn held_of(v: vector<Pt>, i: integer) -> Pt? { b = v[i]; if b == null { return null; } b }
 fn absent<T>(v: vector<T>, i: integer) -> boolean { x = v[i]; x == null }
 fn or_else<T>(v: vector<T>, i: integer, d: T) -> T { v[i] ?? d }
 
@@ -195,7 +195,7 @@ fn main() {
   chosen([Vd], [Pt { x: 1 }], i);
   parts([Ln { p: Pt { x: 1 }, t: Vd, o: null, q: null, c: [1], b: "x" }], i);
   nested([[1]], [(1, "a")], i);
-  println("{first_of([Vd], i)} {held_of([Vd], i)}");
+  println("{first_of([Vd], i)} {held_of([Pt { x: 1 }], i)}");
   println("{absent([Vd], i)} {absent([Pt { x: 1 }], i)} {absent([1], i)} {absent(["a"], i)}");
   println("{or_else([It { w: 1 }], i, Vd)} {or_else([Pt { x: 1 }], i, Pt { x: 2 })} {or_else([1], i, 2)}");
 }
