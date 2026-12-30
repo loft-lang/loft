@@ -599,9 +599,15 @@ pub(super) fn callee_appends_only(data: &Data, d: u32, seen: &mut HashMap<u32, b
     }
     // A cycle answers true while it is open: the bodies around it decide.
     seen.insert(d, true);
+    let vars = &data.def(d).variables;
     let mut calls: Vec<u32> = Vec::new();
     let mut unseen = false;
     code.walk(&mut |n| match n {
+        // The buffer a function builds its own answer in holds nothing of the caller's yet.
+        Value::Call(c, args)
+            if data.def(*c).name() == "OpClearVector"
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(v))
+                    if vars.is_argument(*v) && vars.is_compiler_generated(*v)) => {}
         Value::Call(c, _) => calls.push(*c),
         Value::CallRef(..) => unseen = true,
         _ => {}
