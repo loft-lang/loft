@@ -457,6 +457,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       }
     }
     in_ad = el_types::adopted(e, inner);
+    el_convert::refuse_narrow_item(e, vars, x.code, x.tp, in_ad);
     if !el_types::is_unknown(x.tp) && !el_types::is_equal(e, in_ad, x.tp) {
       if (el_convert::plain_scalar(in_ad) || el_types::base(in_ad) is TyText) && x.tp is TyNull {
         fnl = el_convert::null_of(e, el_types::base(in_ad));

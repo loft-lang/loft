@@ -1650,7 +1650,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         conv += [ex(ws!, in_t)];
         continue;
       }
-      if el_convert::narrowing_int(el_types::base(x.tp), in_t) && !el_convert::value_fits(e, vars, x.code, in_t) {
+      if !el_convert::discharge_guarded(x.code) && !el_convert::value_fits(e, vars, x.code, in_t) {
         ug = el_convert::into_u32_with_default(e, x.code, in_t);
         if ug != null {
           conv += [ex(ug!, in_t)];
