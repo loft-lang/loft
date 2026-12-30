@@ -3,7 +3,6 @@ loft-suite/attic/scripts/014-a-backtick-literal-holds-a-backtick.loft	8.51
 loft-suite/attic/scripts/017-a-vector-has-a-membership-test.loft	22.52
 loft-suite/attic/scripts/100-p274-tail-return-with-cleanup.loft	18.77
 loft-suite/attic/scripts/1000-value-struct-vector-builtins.loft	26.78
-loft-suite/attic/scripts/1003b-a-constant-condition-is-reported.loft	10.85
 loft-suite/attic/scripts/1005-tuple-text-parameter.loft	8.11
 loft-suite/attic/scripts/1006-reference-tuple-element-types.loft	10.32
 loft-suite/attic/scripts/101-enhancement-errors.loft	0.28
@@ -2301,7 +2300,7 @@ loft-suite/rules/operational/E-Record/field-init-shorthand-refuses-anonymous-or-
 loft-suite/rules/operational/E-Report/a-guarded-locked-write-runs-its-arm-and-reports-nothing.loft	10.57
 loft-suite/rules/operational/E-Seq/a-block-at-statement-start-before-an-operator.loft	2.88
 loft-suite/rules/operational/E-Seq/a-statement-value-is-dropped-and-a-block-answers-its-last.loft	3.69
-loft-suite/rules/operational/E-Truthy-1/1922-a-vector-slice-is-a-condition.loft	12.52
+loft-suite/rules/operational/E-Truthy-1/1922-a-vector-slice-is-no-condition-refused.loft	12.52
 loft-suite/rules/operational/E-Truthy/1919-a-vector-in-a-truthiness-position-is-true.loft	10.64
 loft-suite/rules/operational/E-Truthy/a-boolean-operator-answers-a-definite-boolean.loft	5.54
 loft-suite/rules/operational/E-Truthy/a-truth-test-runs-its-operand-once-when-the-answer-is-known.loft	4.68

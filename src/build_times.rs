@@ -7,12 +7,14 @@
 //! A per-file build (`LOFT_PER_FILE`) or a split one (`LOFT_C_UNITS`) runs its work in phases,
 //! each a set of processes started side by side, `LOFT_C_UNITS_JOBS` at a time: the library
 //! front ends of the files that changed (level by level, a level's files at once), the
-//! program's own front end in this process, the C compile of each unit not in the cache, and
-//! the link.  Per phase the report gives how many processes ran and how wide, the phase's
-//! wall clock, the sum of its processes' wall clocks (their ratio is what running them side by
-//! side gained), their processor time and the largest peak resident size, and names the
-//! slowest process.  A last line gives the whole build's wall clock and this process's own
-//! processor time and peak.
+//! program's own parts in this process (the parse, the facts its headers carry, the scope
+//! pass, the lints, the headers, the bytecode, the writing of the C), the C compile of each
+//! unit not in the cache, and the link.  A part of this process begins where the phase before
+//! it ended, so the lines together are the total.  Per phase the report gives how many processes ran and
+//! how wide, the phase's wall clock, the sum of its processes' wall clocks (their ratio is
+//! what running them side by side gained), their processor time and the largest peak resident
+//! size, and names the slowest process.  A last line gives the whole build's wall clock and
+//! this process's own processor time and peak.
 //!
 //! Each process's figures are the ones its reap reported (`platform::process::Ran`), the same
 //! that `times.tsv` keeps per file (`unit_times`): measuring costs no sampling.  Without the
@@ -42,8 +44,7 @@ struct Phase {
 
 struct Report {
     start: Instant,
-    /// Where the last phase ended: the program's front end is the time from here to the
-    /// compiles.
+    /// Where the last phase ended, which is where the next part of this process begins.
     mark: Instant,
     phases: Vec<Phase>,
 }
@@ -171,8 +172,8 @@ pub(crate) fn link(begin: Instant, ran: Option<&loft::platform::process::Ran>) {
     print();
 }
 
-/// The time since the last phase ended, as a phase of this process (the program's front
-/// end, between the library front ends and the compiles).
+/// The time since the last phase ended, as a phase of this process: the program's parse, scope
+/// pass and so on, each marked where it ends.
 pub(crate) fn since_mark(name: &'static str, note: &str) {
     if !asked() {
         return;
@@ -308,7 +309,7 @@ mod tests {
                     note: String::new(),
                 },
                 Phase {
-                    name: "program front end",
+                    name: "scope pass",
                     width: 1,
                     wall_ms: 500,
                     procs: Vec::new(),
@@ -323,7 +324,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("program front end    wall    0.50 s, this process"),
+            text.contains("scope pass           wall    0.50 s, this process"),
             "{text}"
         );
         assert!(

@@ -56,7 +56,6 @@ complexity_lint_ownership	0.4
 concurrent_warm_start	0.4
 const_effect_lint	0.8
 const_from_sibling_module	2.7
-constant_condition_lint	1.8
 copy_advice_value_struct	9.6
 copy_fresh_dest	0.2
 copy_in_place	118.0

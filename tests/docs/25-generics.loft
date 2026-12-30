@@ -68,7 +68,7 @@ fn test_vector_generics() {
   // the length before calling, or declare the result `T?` as `last_element`
   // does and let the caller discharge it.
   empty: vector<integer> = [];
-  assert(!first_element(empty), "`v[0]` on an empty vector is null despite the `T` return");
+  assert(first_element(empty) == null, "`v[0]` on an empty vector is null despite the `T` return");
 }
 // ## Bounded generics with interfaces
 // By default, you can only assign and return T — no arithmetic, and no

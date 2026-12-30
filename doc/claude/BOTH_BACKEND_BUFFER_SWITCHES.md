@@ -506,3 +506,15 @@ hooks, and one handed on by a plain function was released twice.  By default the
 as one through a function value is (`Data::answers_own_list`): its list is held in a `__ref_p2_N`,
 which runs the hooks and gives the store back.  Guard: the suite cell
 `rules/heap/H-Drop/3554-the-list-a-generic-answers-runs-its-hooks-once.loft`.
+
+**`LOFT_NO_FRAME_BUFFER_FOR_CALL=1`** (`@FR-H-FreeTwice`, `@FR-O-Buffer`, default-ON, parse time,
+BOTH backends) hands a returned call whose answer is copied the buffer this frame got from its own
+caller again, unless the copy fills that same buffer.  With it on the call gets a buffer of this
+frame, which costs one store per such call and is released here.  It is the first bisect step for "a
+store was freed twice" in a function that ends in a call.  The guard is
+`heap/H-FreeTwice/a-call-whose-answer-is-copied-keeps-out-of-the-callers-buffer`.
+
+**`LOFT_NO_COPIED_SUBJECT_KEPT=1`** (`@FR-H-Free`, default-ON, scope pass, BOTH backends) takes the
+subject of a returned `??` for handed on where the function copied it into its buffer, so nobody
+releases what the subject's call answered: the first bisect step for a leak in `return f(x) ?? y`.
+The guard is `heap/H-Free/a-coalesce-copied-into-the-answers-buffer-frees-what-its-call-answered`.

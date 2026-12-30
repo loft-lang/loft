@@ -82,10 +82,10 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[1..3]}"</span> == <span class="st">"[2,4]"</span>, <span class="st">"Sub-vector"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[3..]}"</span> == <span class="st">"[8,16]"</span>, <span class="st">"Open-ended sub-vector"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[..3]}"</span> == <span class="st">"[1,2,4]"</span>, <span class="st">"Open-start sub-vector"</span>);</code></pre>
-<p>Negative indices in <code>-len(v)..-1</code> count from the end (<code>pows[-1]</code> is 16, not null), while an index past either end (<code>i &gt;= len(v)</code> or <code>i &lt; -len(v)</code>) yields null instead of crashing. You can check for null with <code>!</code> (logical not) because null is falsy.</p>
+<p>Negative indices in <code>-len(v)..-1</code> count from the end (<code>pows[-1]</code> is 16, not null), while an index past either end (<code>i &gt;= len(v)</code> or <code>i &lt; -len(v)</code>) yields null instead of crashing. Compare with <code>null</code> to find it.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pows[-<span class="nm">1</span>] == <span class="nm">16</span>, <span class="st">"Negative index counts from the end"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pows[<span class="nm">10</span>], <span class="st">"Out-of-bounds access returns null"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pows[-<span class="nm">10</span>], <span class="st">"Past negative length returns null"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pows[<span class="nm">10</span>] == <span class="kw">null</span>, <span class="st">"Out-of-bounds access returns null"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pows[-<span class="nm">10</span>] == <span class="kw">null</span>, <span class="st">"Past negative length returns null"</span>);</code></pre>
 <h2 id="comprehensions">Comprehensions</h2>
 <p>A comprehension is a concise way to build a new vector from a formula. Syntax: <code>[for variable in range { expression }]</code> Add <code>if condition</code> to include only elements that satisfy the condition. This is much shorter than creating an empty vector and appending in a loop.</p>
 <pre><code>  evens =[<span class="kw">for</span> n <span class="kw">in</span> <span class="nm">1..10</span> <span class="kw">if</span> n % <span class="nm">2</span> == <span class="nm">0</span> {
@@ -268,10 +268,10 @@ fn main() {
   assert("{pows[..3]}" == "[1,2,4]", "Open-start sub-vector");
   // Negative indices in '-len(v)..-1' count from the end ('pows[-1]' is 16, not null),
   // while an index past either end ('i &gt;= len(v)' or 'i &lt; -len(v)') yields null instead
-  // of crashing. You can check for null with '!' (logical not) because null is falsy.
+  // of crashing. Compare with 'null' to find it.
   assert(pows[-1] == 16, "Negative index counts from the end");
-  assert(!pows[10], "Out-of-bounds access returns null");
-  assert(!pows[-10], "Past negative length returns null");
+  assert(pows[10] == null, "Out-of-bounds access returns null");
+  assert(pows[-10] == null, "Past negative length returns null");
   // ## Comprehensions
   // A comprehension is a concise way to build a new vector from a formula.
   // Syntax: '[for variable in range { expression }]'

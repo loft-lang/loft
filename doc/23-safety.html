@@ -80,7 +80,7 @@
   opt = <span class="en">OptTextHolder</span>.<span class="fn-call">parse</span>(`{{}}`);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!opt.s, <span class="st">"a missing `text?` field IS null — the declaration decides"</span>);
   empty = <span class="st">""</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(empty, <span class="st">"empty string is NOT null — this surprises most newcomers"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(empty != <span class="kw">null</span>, <span class="st">"empty string is NOT null — this surprises most newcomers"</span>);</code></pre>
 <p><code>boolean</code> is the exception, and the useful one: its null is a third byte state that no boolean expression can produce, so <code>false</code> is a value like any other and a <code>boolean?</code> tells all three apart.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!(<span class="kw">false</span> == <span class="kw">null</span>), <span class="st">"`false` is a value, not the boolean null"</span>);
   maybe = <span class="en">OptBoolHolder</span>.<span class="fn-call">parse</span>(`{{}}`);
@@ -98,7 +98,7 @@
 <h2 id="integer-overflow-yields-null">Integer overflow yields null</h2>
 <p>A calculation that overflows the integer range is uncomputable, so loft yields null and keeps running — it never wraps to a silently-wrong number (the way C, or a Rust release build, would) and it never crashes. One bad value degrades locally; the rest of the program still computes. huge = 9223372036854775807; huge + 1  →  null (not a wrapped negative) Unlike a divide by zero, an overflow writes no log entry and prints no warning at any setting: the null IS the report, and there is nothing to switch on to get a second one. So check the result for null, or keep intermediate values within range.</p>
 <pre><code>  huge = <span class="nm">9223372036854775807</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(! (huge + <span class="nm">1</span>), <span class="st">"overflow yields null, not a wrapped value"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((huge + <span class="nm">1</span>) == <span class="kw">null</span>, <span class="st">"overflow yields null, not a wrapped value"</span>);</code></pre>
 <h2 id="bitwise-operators-with-zero">Bitwise operators with zero</h2>
 <p>All bitwise operators (AND, OR, XOR, shift) work correctly with zero. Zero is the identity element for OR, XOR, and shift; zero for AND.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">0b1010</span>&amp;<span class="nm">0</span> == <span class="nm">0</span>, <span class="st">"AND with 0: zero"</span>);
@@ -109,7 +109,7 @@
 <h2 id="float-null-compares-uniformly-with-every-other-scalar">Float null compares uniformly with every other scalar</h2>
 <p>Floats store null as <code>NaN</code> internally, but null COMPARISON is uniform with every other scalar type: <code>null == null</code> is TRUE, null is not equal to any real value, and null orders as the low extreme. Detect a null float with <code>f == null</code> (or <code>!f</code> / <code>f ?? default</code>) — NOT the <code>f != f</code> trick from other languages, which never fires here because <code>null == null</code> is true. Both the defended and the undefended division yield null and the program continues; the undefended site also writes a warning to the log.</p>
 <pre><code>  bad = <span class="nm">0.0</span> / <span class="nm">0.0</span> ?? <span class="kw">null</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!bad, <span class="st">"a null float is falsy"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!bad, <span class="st">"a float that is not there asks as false"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(bad == <span class="kw">null</span>, <span class="st">"detect a null float with `== null`"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(bad == bad, <span class="st">"null == null is true (uniform null model)"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(! (bad != <span class="kw">null</span>), <span class="st">"a null float `!= null` is false"</span>);
@@ -323,7 +323,7 @@ fn main() {
   opt = OptTextHolder.parse(`{{}}`);
   assert(!opt.s, "a missing `text?` field IS null — the declaration decides");
   empty = "";
-  assert(empty, "empty string is NOT null — this surprises most newcomers");
+  assert(empty != null, "empty string is NOT null — this surprises most newcomers");
   // `boolean` is the exception, and the useful one: its null is a third byte
   // state that no boolean expression can produce, so `false` is a value like
   // any other and a `boolean?` tells all three apart.
@@ -356,7 +356,7 @@ fn main() {
   // switch on to get a second one. So check the result for null, or keep
   // intermediate values within range.
   huge = 9223372036854775807;
-  assert(! (huge + 1), "overflow yields null, not a wrapped value");
+  assert((huge + 1) == null, "overflow yields null, not a wrapped value");
 
   // ## Bitwise operators with zero
   // All bitwise operators (AND, OR, XOR, shift) work correctly with zero.
@@ -377,7 +377,7 @@ fn main() {
   // Both the defended and the undefended division yield null and the program
   // continues; the undefended site also writes a warning to the log.
   bad = 0.0 / 0.0 ?? null;
-  assert(!bad, "a null float is falsy");
+  assert(!bad, "a float that is not there asks as false");
   assert(bad == null, "detect a null float with `== null`");
   assert(bad == bad, "null == null is true (uniform null model)");
   assert(! (bad != null), "a null float `!= null` is false");

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN254 Part 8 rows 33 and 34 — each per-diagnostic opt-out switch (`LOFT_NO_API_ADVICE`,
-// `LOFT_NO_CONSTANT_CONDITION`, `LOFT_NO_DEAD_STORES`, `LOFT_NO_HINT_NOT_NULL`,
-// `LOFT_NO_LOST_TEMP_WRITE`, `LOFT_NO_NARROW_FALLBACK`, `LOFT_NO_VARIANT_FIELD`) silences its
+// `LOFT_NO_DEAD_STORES`, `LOFT_NO_HINT_NOT_NULL`, `LOFT_NO_LOST_TEMP_WRITE`,
+// `LOFT_NO_NARROW_FALLBACK`, `LOFT_NO_VARIANT_FIELD`) silences its
 // own diagnostic while leaving the others active (`DIAGNOSTICS.md`, `@FR-R-Escape`,
-// `@FR-E-Truthy-1`, `@FR-B-Copy`), `LOFT_LIB_ORDER` logs each switch between libraries, and
+// `@FR-B-Copy`), `LOFT_LIB_ORDER` logs each switch between libraries, and
 // `LOFT_REQUIRE_NATIVE` refuses an interpreted library or failed native build.
 // @ARGS: --lib lib/process/src
 
@@ -30,7 +30,7 @@ fn repo_root() -> text {
 fn clean_py(extra_py: text) -> text {
   py_plain = "import os, subprocess, sys; [os.environ.pop(k, None) for k in ("
     + "'LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', "
-    + "'LOFT_NO_WARNINGS', 'LOFT_DENY_WARNINGS', 'LOFT_NO_API_ADVICE', 'LOFT_NO_CONSTANT_CONDITION', "
+    + "'LOFT_NO_WARNINGS', 'LOFT_DENY_WARNINGS', 'LOFT_NO_API_ADVICE', "
     + "'LOFT_NO_DEAD_STORES', 'LOFT_NO_HINT_NOT_NULL', 'LOFT_NO_LOST_TEMP_WRITE', "
     + "'LOFT_NO_NARROW_FALLBACK', 'LOFT_NO_VARIANT_FIELD', 'LOFT_LIB_ORDER', "
     + "'LOFT_REQUIRE_NATIVE', 'LOFT_FORCE_NATIVE_BUILD_FAIL')]; ";
@@ -55,7 +55,7 @@ fn run_mode_with_lib(driver: text, extra_py: text, mode: text, lib_dir: text, sr
   RunRes { code: r.code, out: r.stdout, err: r.stderr }
 }
 
-const ALL_SEVEN_PROG =
+const ALL_SIX_PROG =
   "struct Item {{ x: integer not null }}\n"
   + "struct Bag {{ items: vector<Item>, title: text }}\n"
   + "struct Decoded {{ label: text, nums: vector<integer> }}\n"
@@ -66,17 +66,12 @@ const ALL_SEVEN_PROG =
   + "fn first_item(b: Bag) -> Item {{ b.items[0]! }}\n"
   + "fn bump_item(it: Item, d: integer) {{ it.x += d; }}\n"
   + "fn inspect_all(b: Bag, s: Shape) -> integer {{\n"
-  + "  xs = [1, 2];\n"
-  + "  acc = 0;\n"
-  + "  if xs {{ acc += 1; }}\n"
-  + "  #ends \"breaks on the first iteration\"\n"
-  + "  while xs {{ acc += 1; break; }}\n"
   + "  copied = b.items;\n"
   + "  copied += [Item {{ x: 9 }}];\n"
   + "  bump_item(first_item(b), 3);\n"
   + "  step: u8 = 250;\n"
   + "  step += 10;\n"
-  + "  acc + (step as integer) + (s.radius ?? 0)\n"
+  + "  (step as integer) + (s.radius ?? 0)\n"
   + "}}\n"
   + "fn main() {{\n"
   + "  b = Bag {{ items: [Item {{ x: 1 }}], title: \"ok\" }};\n"
@@ -85,10 +80,6 @@ const ALL_SEVEN_PROG =
 
 fn has_api_advice(s: text) -> boolean {
   s.contains("[api-copies-collection]") && s.contains("[api-redoes-per-field]")
-}
-
-fn has_constant_cond(s: text) -> boolean {
-  s.contains("[constant-condition]") && s.contains("in a `if` condition") && s.contains("in a `while` condition")
 }
 
 fn has_dead_store(s: text) -> boolean {
@@ -118,14 +109,13 @@ fn test_each_diagnostic_switch_silences_only_its_own_warning() {
   assert(exists(driver), "missing {driver}");
   tmp = "{temp_dir() ?? \"/tmp\"}/loft-row33-{now()}-{ticks()}";
   _ = mkdir_all(tmp);
-  src = "{tmp}/all_seven.loft";
-  _ = file(src).write(ALL_SEVEN_PROG);
+  src = "{tmp}/all_six.loft";
+  _ = file(src).write(ALL_SIX_PROG);
 
   base = run_check_one(driver, "", src);
   all0 = "{base.out}\n{base.err}";
   assert(base.code == 0, "baseline check failed ({base.code}): {all0}");
   assert(has_api_advice(all0), "baseline missing api advice: {all0}");
-  assert(has_constant_cond(all0), "baseline missing constant-condition: {all0}");
   assert(has_dead_store(all0), "baseline missing dead-store lost-write: {all0}");
   assert(has_hint_not_null(all0), "baseline missing not-null-deprecated: {all0}");
   assert(has_lost_temp_write(all0), "baseline missing temp-return lost-write: {all0}");
@@ -136,43 +126,37 @@ fn test_each_diagnostic_switch_silences_only_its_own_warning() {
   r1 = run_check_one(driver, "os.environ['LOFT_NO_API_ADVICE']='1'; ", src);
   s1 = "{r1.out}\n{r1.err}";
   assert(r1.code == 0 && !s1.contains("[api-copies-collection]") && !s1.contains("[api-redoes-per-field]"), "LOFT_NO_API_ADVICE: {s1}");
-  assert(has_constant_cond(s1) && has_dead_store(s1) && has_hint_not_null(s1) && has_lost_temp_write(s1) && has_narrow_fallback(s1) && has_variant_field(s1), "LOFT_NO_API_ADVICE collateral: {s1}");
+  assert(has_dead_store(s1) && has_hint_not_null(s1) && has_lost_temp_write(s1) && has_narrow_fallback(s1) && has_variant_field(s1), "LOFT_NO_API_ADVICE collateral: {s1}");
 
-  // 2. LOFT_NO_CONSTANT_CONDITION
-  r2 = run_check_one(driver, "os.environ['LOFT_NO_CONSTANT_CONDITION']='1'; ", src);
-  s2 = "{r2.out}\n{r2.err}";
-  assert(r2.code == 0 && !s2.contains("[constant-condition]"), "LOFT_NO_CONSTANT_CONDITION: {s2}");
-  assert(has_api_advice(s2) && has_dead_store(s2) && has_hint_not_null(s2) && has_lost_temp_write(s2) && has_narrow_fallback(s2) && has_variant_field(s2), "LOFT_NO_CONSTANT_CONDITION collateral: {s2}");
-
-  // 3. LOFT_NO_DEAD_STORES (silences dead-store copy mutation, keeps temp-return lost-write)
+  // 2. LOFT_NO_DEAD_STORES (silences dead-store copy mutation, keeps temp-return lost-write)
   r3 = run_check_one(driver, "os.environ['LOFT_NO_DEAD_STORES']='1'; ", src);
   s3 = "{r3.out}\n{r3.err}";
   assert(r3.code == 0 && !has_dead_store(s3), "LOFT_NO_DEAD_STORES: {s3}");
-  assert(has_api_advice(s3) && has_constant_cond(s3) && has_hint_not_null(s3) && has_lost_temp_write(s3) && has_narrow_fallback(s3) && has_variant_field(s3), "LOFT_NO_DEAD_STORES collateral: {s3}");
+  assert(has_api_advice(s3) && has_hint_not_null(s3) && has_lost_temp_write(s3) && has_narrow_fallback(s3) && has_variant_field(s3), "LOFT_NO_DEAD_STORES collateral: {s3}");
 
-  // 4. LOFT_NO_HINT_NOT_NULL
+  // 3. LOFT_NO_HINT_NOT_NULL
   r4 = run_check_one(driver, "os.environ['LOFT_NO_HINT_NOT_NULL']='1'; ", src);
   s4 = "{r4.out}\n{r4.err}";
   assert(r4.code == 0 && !has_hint_not_null(s4), "LOFT_NO_HINT_NOT_NULL: {s4}");
-  assert(has_api_advice(s4) && has_constant_cond(s4) && has_dead_store(s4) && has_lost_temp_write(s4) && has_narrow_fallback(s4) && has_variant_field(s4), "LOFT_NO_HINT_NOT_NULL collateral: {s4}");
+  assert(has_api_advice(s4) && has_dead_store(s4) && has_lost_temp_write(s4) && has_narrow_fallback(s4) && has_variant_field(s4), "LOFT_NO_HINT_NOT_NULL collateral: {s4}");
 
-  // 5. LOFT_NO_LOST_TEMP_WRITE (silences temp-return lost-write, keeps dead-store copy mutation)
+  // 4. LOFT_NO_LOST_TEMP_WRITE (silences temp-return lost-write, keeps dead-store copy mutation)
   r5 = run_check_one(driver, "os.environ['LOFT_NO_LOST_TEMP_WRITE']='1'; ", src);
   s5 = "{r5.out}\n{r5.err}";
   assert(r5.code == 0 && !has_lost_temp_write(s5), "LOFT_NO_LOST_TEMP_WRITE: {s5}");
-  assert(has_api_advice(s5) && has_constant_cond(s5) && has_dead_store(s5) && has_hint_not_null(s5) && has_narrow_fallback(s5) && has_variant_field(s5), "LOFT_NO_LOST_TEMP_WRITE collateral: {s5}");
+  assert(has_api_advice(s5) && has_dead_store(s5) && has_hint_not_null(s5) && has_narrow_fallback(s5) && has_variant_field(s5), "LOFT_NO_LOST_TEMP_WRITE collateral: {s5}");
 
-  // 6. LOFT_NO_NARROW_FALLBACK
+  // 5. LOFT_NO_NARROW_FALLBACK
   r6 = run_check_one(driver, "os.environ['LOFT_NO_NARROW_FALLBACK']='1'; ", src);
   s6 = "{r6.out}\n{r6.err}";
   assert(r6.code == 0 && !has_narrow_fallback(s6), "LOFT_NO_NARROW_FALLBACK: {s6}");
-  assert(has_api_advice(s6) && has_constant_cond(s6) && has_dead_store(s6) && has_hint_not_null(s6) && has_lost_temp_write(s6) && has_variant_field(s6), "LOFT_NO_NARROW_FALLBACK collateral: {s6}");
+  assert(has_api_advice(s6) && has_dead_store(s6) && has_hint_not_null(s6) && has_lost_temp_write(s6) && has_variant_field(s6), "LOFT_NO_NARROW_FALLBACK collateral: {s6}");
 
-  // 7. LOFT_NO_VARIANT_FIELD
+  // 6. LOFT_NO_VARIANT_FIELD
   r7 = run_check_one(driver, "os.environ['LOFT_NO_VARIANT_FIELD']='1'; ", src);
   s7 = "{r7.out}\n{r7.err}";
   assert(r7.code == 0 && !has_variant_field(s7), "LOFT_NO_VARIANT_FIELD: {s7}");
-  assert(has_api_advice(s7) && has_constant_cond(s7) && has_dead_store(s7) && has_hint_not_null(s7) && has_lost_temp_write(s7) && has_narrow_fallback(s7), "LOFT_NO_VARIANT_FIELD collateral: {s7}");
+  assert(has_api_advice(s7) && has_dead_store(s7) && has_hint_not_null(s7) && has_lost_temp_write(s7) && has_narrow_fallback(s7), "LOFT_NO_VARIANT_FIELD collateral: {s7}");
 }
 
 #test

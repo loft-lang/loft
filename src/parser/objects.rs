@@ -1454,6 +1454,9 @@ impl Parser {
             t = t.depending(self.closure_param);
             if matches!(t, Type::Optional(_)) && self.capture_proven(name, closure_d_nr, fnr, code)
             {
+                if !self.proven_capture(code) {
+                    self.capture_proofs.proven.push(code.clone());
+                }
                 t = proven_present(&t);
             }
         } else if name == "_" && self.at_binding_name() {

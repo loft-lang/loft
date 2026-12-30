@@ -63,6 +63,14 @@ before you take a `MISS` of the sweep in hand, and take an item out when its cel
     `H-FreeTwice/3077-a-collection-read-out-of-a-call-…`,
     `H-FreeTwice/3077-a-member-read-out-of-a-discharged-call-…`, `L-CapOwn/3139-…`,
     `L-CapOwn/3139c-…` and `L-CapOwn/a-closure-that-writes-a-part-of-a-value-without-a-name-…`.
+  - *A call handed the caller's buffer, its answer copied* — cell
+    `H-FreeTwice/a-call-whose-answer-is-copied-keeps-out-of-the-callers-buffer`, cure switch
+    `LOFT_NO_FRAME_BUFFER_FOR_CALL=1`.  The sweep reads **MISS** (double free).  Inside a circle of
+    calls the return class (`Ownership::return_ownership`) depends on which member was asked first:
+    the generators bind the answer as a join on an argument and adopt the caller's buffer, the
+    records ask alone, get a join on nothing and read a copy.  Owed: a class settled for the whole
+    circle, the record of a join that adopts the caller's buffer, and `@catches:` on the cell.
+    `refs/keep/tuxedo-loft2-circle-class-wip` holds both as an experiment that reads CAUGHT.
   - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
     cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
     - `z0`, one value dropped twice, read only under the opt-in `LOFT_RECORDS_HOOK_TWICE=1`: a

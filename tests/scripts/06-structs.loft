@@ -107,7 +107,7 @@ fn main() {
   ];
   assert("{map[0]}" == "{{height:0,terrain:1,water:1,direction:1}}", "vector of structs [0]");
   assert("{map[3]}" == "{{height:0,terrain:1,water:1,direction:1}}", "vector of structs [3]");
-  assert(!map[10], "out-of-bounds is null");
+  assert(map[10] == null, "out-of-bounds is null");
   // --- Field mutation ---
   pt = Point { r: 10, g: 20, b: 30 };
   pt.r = 99;
@@ -261,7 +261,7 @@ struct MData {
 }
 
 fn m_add(r: &MData = null, val: integer) {
-  if !r {
+  if r == null {
     r = MData { num: 0 };
   }
   r.num += val;

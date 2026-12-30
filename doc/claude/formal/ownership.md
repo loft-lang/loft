@@ -123,7 +123,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 the return names it as soon as every declaration is read, before pass 2 lowers
                 any caller, where a call whose answer reaches the return answers it (one too few,
                 and a caller frees a record it still holds; one too many, and it is refused for
-                handing the answer on beside its argument, `(B-Disturb)`).  A LIST answered in a hidden buffer names that buffer and NO
+                handing the answer on beside its argument, `(B-Disturb)`).  An answer
+                bound to a local the program names was copied there (`(B-Copy)`) and is no
+                borrow through that local, unless the local is a `&` link.  A LIST answered in a hidden buffer names that buffer and NO
                 parameter, between the passes and from the end of its body on: every exit
                 delivers there, and a caller told of a parameter copies the buffer into
                 itself.  Anything
