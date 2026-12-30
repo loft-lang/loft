@@ -2308,6 +2308,7 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   // A tail calling through a function value — a parameter's, or a capture's — answers the buffer
   // it hands its target, never this lambda's: it runs into `__fwd`, which fills the buffer
   // (`Delivery::ForwardCopy`, as a function's tail is in `vector_return`; `@FR-O-Opaque`).
+  // So does a generic's list, which no buffer names (loft#3554).
   fwd_tail = el_ir::unspan(bl.operators[-1]);
   fwd_ba = attr_nr(el::def(e, e.context), "__retbuf");
   fwd_tail = el_ex_base::written_tail(fwd_tail);
