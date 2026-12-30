@@ -1116,6 +1116,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       ob1 = match code { NdBlock { block } => block[0], _ => return code };
       otail = if len(ob1.operators) > 0 { el_ir::unspan(ob1.operators[-1]) } else { ir::NdNull };
       potail = el_ex_deliver_exit::peel_tail_blocks(otail);
+      chosen = el_ex_base::leaning_choice_root(vars, potail);
       match potail {
         // A NULLABLE vector local keeps its store (`Bind`): copied into the buffer where present.
         // (So does a dense local that views another local, `e = vv[0]; e`.)
@@ -1144,6 +1145,11 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
             e.b.data.definitions[d].returned = [el_types::with_deps(oret, el_types::deps(oret) + [ba])];
           }
           _ = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [el_ex_base::held_part_root(e, potail)] });
+        },
+        // (And a member of a choice of two parts of a local, `(h.m ?? h.k).w`.)
+        NdCall { def_nr: _ } if chosen >= 0 => {
+          el_ex_base::name_buffer_ahead(e);
+          _ = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [chosen] });
         },
         // (And a part of a part of a call's answer, `dense(i).d.v`: held in a copy on the second.)
         NdCall { def_nr: _ } if part_of_a_calls_part(e, potail) => {

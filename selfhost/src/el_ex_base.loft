@@ -1784,6 +1784,25 @@ pub fn checked_list_element(n: ir::Node) -> boolean {
   }
 }
 
+// The local a `??` between two of its parts leans on (`h.m ?? h.k`), read off the type of the choice,
+// which is all the first pass knows of it, where `n` reads a member of that choice; -1 for any
+// other value.
+pub fn leaning_choice_root(vars: el_vars::Vars, n: ir::Node) -> integer {
+  read = match el_ir::unspan(n) { NdCall { args } => if len(args) > 0 { args[0]! } else { ir::NdNull }, _ => ir::NdNull };
+  match el_ir::unspan(read) {
+    NdBlock { block } => {
+      if block[0]!.name != "ncc" { return -1; }
+      for d in el_types::deps(block[0]!.result[0] ?? ir::TyVoid) {
+        if d >= 0 && d < len(vars.vars) && !vars.vars[d]!.argument && !starts_with(el_vars::label(vars, d), "_") {
+          return d;
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
 // The first pass's `Bind` of a `return` in this function: the result names the buffer from here on.
 // (A function whose buffer is made between the passes owes the name until the second starts.)
 pub fn name_buffer_ahead(e: el::El) {
