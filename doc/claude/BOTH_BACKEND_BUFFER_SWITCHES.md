@@ -490,3 +490,11 @@ record of its own on each pass.  Guard: the suite cell
 **`LOFT_NO_GROUP_RESET_AFTER_FILING=1`** (`@FR-Col-Group`, parse time, BOTH backends) re-indexes a
 group after a list written in parts (`b.v = [x] + more`) without emptying its other members again: the
 record the first part filed is in the hash twice.
+
+**`LOFT_NO_CHOICE_RETURN_COPY=1`** (`@FR-O-Complete`, `@FR-H-Read`, default-ON, generic instantiation,
+BOTH backends) hands up a generic's list local as it stands where a choice made in a loop, or beside
+another bind, or a list built beside a copy (`o ?? [x, x]`), gave it its value.  The local may then lie
+in one of several stores: the others stay behind, or the one handed up is released first.  By default
+the return copies it into the instance's one `__ret_copy` (`Parser::locals_returned_from_another_store`).
+Guard: the suite cell
+`rules/ownership/O-Complete/3271-a-generic-that-answers-a-chosen-list-releases-the-others.loft`.

@@ -67,6 +67,7 @@ pub fn dispatch_arms(
         // A placeholder instance is not emitted, so it is no arm (@FR-G-Mono).
         if def.name().starts_with("Op")
             || def.is_store_text_instance()
+            || def.is_group_version()
             || data.is_placeholder_instance(d)
         {
             continue;

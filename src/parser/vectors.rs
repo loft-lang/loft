@@ -6479,6 +6479,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if is_keyed(var_tp) && Self::open_field_place(val).is_some() {
             *val = Value::Null;
         }
+        // Nor is a whole tuple the place of a list in the tuple written to it (`v[0] = ([9], 2)`).
+        if matches!(val.unspan(), Value::Tuple(_))
+            || matches!(val.unspan(), Value::Block(bl)
+                if bl.name == "tuple_unbox" || bl.name == Self::TV_TUPLE_READ)
+        {
+            *val = Value::Null;
+        }
         let mut assign_tp = var_tp.content();
         // @PLN25 E2 — a KEYED collection's `content()` yields `Reference(__nullable<S>)`
         // (Hash/Sorted/Index wrap the content def in a Reference), but literal-element
@@ -11838,9 +11845,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let fill = if matches!(tp, Type::Optional(_))
                 && let Some(is_null) = self.null_test(src, tp, false)
             {
+                // (In a loop the backing still names the record of an earlier round.)
+                let ended = self.cl("OpFreeRef", &[Value::Var(o)]);
+                let none = self.cl("OpNullRefSentinel", &[]);
                 crate::data::v_if(
                     is_null,
-                    Value::Null,
+                    crate::data::v_block(
+                        vec![ended, v_set(o, none)],
+                        Type::Void,
+                        "tuple_member_copy_none",
+                    ),
                     crate::data::v_block(vec![db, copy], Type::Void, "tuple_member_copy_fill"),
                 )
             } else {

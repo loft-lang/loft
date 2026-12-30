@@ -415,6 +415,11 @@ pub fn text_value_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Ty
 // together, the buffer the lambda answers in had another name on each pass, and the call it ends in was
 // handed one of its own, freed before the caller read it (loft#3180).
 fn link_carrier(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
+  // A link handed over as the member it names is held on the second pass alone.
+  if e.link_handed_over {
+    e.link_handed_over = false;
+    return el_vars::work_ref_p2(vars, t);
+  }
   // (A constant of the file is read outside every definition.)
   if e.context >= 0 && starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") { el_vars::work_ref_p2(vars, t) } else { el_vars::work_ref(vars, t) }
 }
@@ -644,7 +649,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // (And a nullable record place handed to a `&S?` parameter, `zap(t.left, …)`: the slot
     // matches, the work ref holds what the place holds.)
     opt_both = at is TyOptional && inner is TyOptional && base_same;
-    if (same || senum_opt_slot || opt_record || opt_both) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {
+    // (And a collection of such an element, `add(xs[nxt(k)].es)`.)
+    opt_list = at is TyOptional && base_same && !is_nullable_wrapper(e, at) && (el_types::base(at) is TyVector || keyed_kind(el_types::base(at)));
+    if (same || senum_opt_slot || opt_record || opt_both || opt_list) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {
       // (Typed as the place's read with its `?` peeled: `convert` peels a nullable source
       // before it reaches the link arm, so the work ref is `ref(S)["t"]`, never `…?`.)
       return place_carrier(e, vars, arg, at, reason);

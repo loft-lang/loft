@@ -1350,18 +1350,6 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       note_lift_viewers(s, v, [r2]);
     }
   }
-  // A part of what a choice or a `!` answers (`(if c { mk(1) } else { mk(2) }).xs`) lies in the
-  // record of the arm that ran, which that record's own name releases (loft#3509).
-  roots = if root < 0 && scope_fn::is_dbref(scope_fn::base(t)) { chosen_view_roots(b, set_value) } else { [] };
-  // (A name of the program, and the hold of a `??`, had their view from the parser.)
-  named = len([for r in roots if r == v || r >= scope_fn::count(f) || !(scope_fn::fn_label(f, r).starts_with("__lift_") || scope_fn::fn_label(f, r).starts_with("_ncr_")) { r }]);
-  if len(roots) > 0 && named == 0 {
-    if scope_fn::has(s.multi_assigned, ov) {
-      note_lift_viewers(s, v, roots);
-    } else if len(scope_fn::deps(f, v)) == 0 {
-      set_deps(f, v, roots);
-    }
-  }
   kept = kept_displaced_free(s, b, v, was_in_scope, set_value, f);
   if kept.some {
     displaced.some = true;
@@ -2404,43 +2392,6 @@ fn some_arm_views(b: ir::Bundle, value: ir::Node) -> boolean {
 fn lifted_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   r = projection_root_var(b, value);
   if r >= 0 { r } else { call_view_root(b, value) }
-}
-
-// The variables a projection of a choice reads from: the name each arm ends in.  A `!` over a call
-// is a choice of one (`mo(x)!.xs`).  Empty for any other value, and where an arm ends in a value
-// that has no name.
-fn chosen_view_roots(b: ir::Bundle, value: ir::Node) -> vector<integer> {
-  out: vector<integer> = [];
-  source = binds::projected_source(b, value, true);
-  if source == null || (source! is NdVar) || !ends_in_names(b, source!, out) {
-    return [];
-  }
-  out
-}
-
-// Does each path through `node` end in a variable?  They are added to `out`.
-fn ends_in_names(b: ir::Bundle, node: ir::Node, out: &vector<integer>) -> boolean {
-  match scope_fn::unspan(node) {
-    NdVar { n } => {
-      if !out.contains(n) {
-        out += [n];
-      }
-      true
-    },
-    NdIf { cond: _, t: yes, f: no } => ends_in_names(b, yes, out) && ends_in_names(b, no, out),
-    NdInsert { items } => len(items) > 0 && ends_in_names(b, items[len(items) - 1]!, out),
-    NdBlock { block } => ends_in_names_past_releases(b, block[0]!.operators, out),
-    _ => false
-  }
-}
-
-// The same of the last of `ops` that is no release.
-fn ends_in_names_past_releases(b: ir::Bundle, ops: vector<ir::Node>, out: &vector<integer>) -> boolean {
-  at = len(ops) - 1;
-  while at >= 0 && own::is_release_statement(b, ops[at]!) {
-    at -= 1;
-  }
-  at >= 0 && ends_in_names(b, ops[at]!, out)
 }
 
 // The argument a DECLARED view answers into.

@@ -7,6 +7,8 @@
 // (`find_fn`); and a call through a function reference.
 use el_binder_refusal;
 use el_ex_base::*;
+use el_link_records;
+use per_file;
 use ir;
 use syntax::*;
 use lex;
@@ -1423,6 +1425,9 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     // `&` parameter does: a local is linked, a link is forwarded as it is.  (A place's work ref
     // is never freed; Rust's trace names `try_fn_ref_call`, the caller of that `convert`.)
     if pt is TyRefVar {
+      if per_file::links_collection(pt) && (len(list) >= 32 || (fconsts >> len(list)) & 1 == 0) {
+        x.code = el_link_records::hand_over(e, vars, x.code);
+      }
       l = el_ex_link::link_argument(e, vars, x.code, x.tp, pt, reason: "try_fn_ref_call");
       if l == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });

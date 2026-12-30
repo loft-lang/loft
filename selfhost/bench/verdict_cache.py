@@ -61,9 +61,17 @@ _PROG_MEMO = {}
 _FILE_LOCKS = {}
 _STD_DIGEST = ""
 _TOOLS_BY = ""
+_CACHE_ROOT_OVERRIDE = None
 # `(kind, key)` of every stage record this process wrote: what `lil_check --cache-report` counts
 # as filled this run rather than carried from an earlier one.
 _WRITTEN = set()
+
+
+def set_cache_root(path):
+    """Redirect `cache_root()` to `path` for an isolated single-run stage cache (`None` restores default)."""
+    global _CACHE_ROOT_OVERRIDE
+    with _MEMO_LOCK:
+        _CACHE_ROOT_OVERRIDE = path
 
 
 def enabled():
@@ -165,6 +173,10 @@ def written_this_run(kind, key):
 def cache_root(root=ROOT):
     """The checkout's own, never the tools' shared cache: a record's key names the program by its
     path and leaves out the C compiler and the checking scripts, and only the newest epochs stay."""
+    with _MEMO_LOCK:
+        override = _CACHE_ROOT_OVERRIDE
+    if override:
+        return override
     return os.path.join(scratch.own_cache_base(root), f"verdict-cache-{CACHE_VERSION}")
 
 

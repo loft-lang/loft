@@ -3510,6 +3510,13 @@ pub(super) fn link_written_closure_records(
     }
     let mut out: Vec<u16> = Vec::new();
     let mut superseded: Vec<u16> = Vec::new();
+    // `@FR-L-CapOwn` — a function that releases what this parameter holds at each write to it hands
+    // every one of them out: the later write is where the earlier one ends, never the frame too.
+    let releases = |v: u16| {
+        let def = data.def(d_nr);
+        (0..def.attributes().len())
+            .any(|i| def.releases_param(i) && function.var(def.attributes()[i].var_name()) == v)
+    };
     let body = data.def(d_nr).code();
     body.walk(&mut |n| {
         if let Value::Set(v, value) = n.unspan()
@@ -3531,7 +3538,7 @@ pub(super) fn link_written_closure_records(
         let writes: Vec<(u16, &Value)> = ops
             .iter()
             .filter_map(|o| match o.unspan() {
-                Value::Set(v, value) if is_fn_link(*v) => Some((*v, &**value)),
+                Value::Set(v, value) if is_fn_link(*v) && !releases(*v) => Some((*v, &**value)),
                 _ => None,
             })
             .collect();

@@ -37,14 +37,12 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
 | 7 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
 | 8 | Part 8, row 19: a host program that loads a loft program | the tests of `src/host.rs` pass over the port |
-| 9 | Part 8, rows 27 and 28: the day in the version of a daily build, and the rows of a release | as the rows say |
 | 10 | Three programs the port got wrong when they were found; run each on the current base first and cure what is still wrong: a lambda that answers a copy of its record parameter (`fn(h: S) -> S { y = h; y }`) leaves a store; a generic that answers `vector<U>`, or a struct that holds one, with a variant given for `U`, is refused; `v.by_k[11] = E { … }` on a struct with two keyed members is taken where the Rust refuses it | a cell for each, right in both halves |
 | 11 | The emitted C once more, on a wider sample: 60 cells of the language suite picked by `emit_compare.py` over the chapters, sorted by cause as in the last row, each cause cured once.  The type numbers and `loft_tnames` belong to @PLN253 | the sample answers `same`, or a difference has its line in `C_DIFFERENCES.md` |
 | 12 | Three things the port accepts or refuses otherwise than the Rust: `&x[i].es` and `&x[0]!.es` are accepted; an append to a captured list whose items are no plain scalars is refused; a list written into a link to an optional hash (`b = &x.q.by_k; b = g`) is accepted | a cell for each, the same answer on both |
 | 13 | S4 of [README § The switch](README.md#the-switch--loft-in-loft-decides-the-rust-runs-beside-it): a test that names a `LOFT_*` switch on its `ARMED` line must fail with that switch on, through both halves of the port.  A list first: which switches work, which are named nowhere in the port; then the missing ones, each beside the cure it turns off | every such test fails with its switch on, or its line says why the port has nothing to turn off |
 | 14 | S6 there, the start: an empty program takes 8.7 times the Rust's processor time.  Measure it again on the base, name the three largest causes, cure them one by one | the same answers and the same C, with the time before and after in the commit text |
 | 15 | A local that is answered at two places after two `+=`, or as `T?` by `if c { t } else { null }`, is copied out by the port where the Rust builds it in the answer.  So a program whose record holds a reference into itself is refused by the port and taken by the Rust (seen with issue #3491) | both forms are built in the answer, with a cell right in both halves and the same C |
-| 16 | On Windows two tests of `selfhost/tests/source_files_test.loft` fail: `test_no_standard_library_is_told_and_no_crash` and `test_a_file_whose_name_is_no_text_is_told_so` | both pass on Linux and on Windows; the Windows run is a check of `integration-ready` |
 | 17 | `v += [R { n: f() }]` on a `&vector` parameter: the port builds the element in a list of its own and appends that, the Rust builds it in place | the emitted C of both is the same |
 | 18 | A generic record inside a generic record: in an instance the port keeps the rows of the template. `struct In<T> { xs: vector<T>, m: integer }  struct Out<T> { b: In<T>, bs: vector<In<T>>, v: T }`: in a generic, `"{o.b}"` prints `{}`, `o.bs[0]!` reads garbage, and a function that takes `o: Out<T>` can end with signal 11 | both programs answer as the Rust does, with `T` a number, a text and a record; a cell for each |
 
@@ -60,17 +58,32 @@ The corpus jobs on `integration-ready` name these; the next pull request is cut 
 the current base first, since some may be right by then, and take the groups in this order.  Offer each
 group by itself as soon as it passes: a small offer is joined the same evening.
 
-- **Past their time limit** in the corpus of the pull request, seven more programs: `selfhost/tests/types_test.loft`,
-  `type_names_test.loft`, `abstract_alias_test.loft`, `env_switches_test.loft`, `superseded_lib_test.loft`,
-  `placement_test.loft` and `store_records_test.loft`.  Look first whether they pull in the umbrella packages, as the
-  eight did.  The limit stays.
-- **`serve_test.loft`**: `test_a_program_beside_the_session` fails interpreted ("line 0, line 1 …"), compiled it passes.
-- **`F-Default-Held/3240-a-call-through-a-variable-fills-what-it-leaves-out`**: "unwritten" interpreted, compiled it
-  passes.  Say what the word means there: a verdict the check could not make, or a fault.
-- **`D-Enum/an-enums-default-is-one-and-the-same-everywhere`**: `test_a_literal_and_a_parse_fill_the_same` fails, a
-  record that is parsed gets another default than one that is written out.  Run it on the current base first.
-- **The corpus does not end.**  With four parts on GitHub, three stopped with 418, 736 and 331 programs not reached.
-  Measure where the time goes after the eight are quick; say what the slowest ten cost.
+- **A right program is refused: "a vector `return` before the body's end".**  First of all.  Both roads of loft in loft
+  refuse `F-Ret/3077-a-vector-member-of-a-discharged-call-reaches-a-nullable-result`,
+  `H-FreeTwice/a-discharged-call-is-answered-from-a-match-arm-and-by-its-member`, and in `selfhost/tests/` `places_test`
+  and `base_names_test`.  The Rust takes them all.
+- **`G-Mono`, a lambda in a generic**: `2947-a-lambda-in-a-generic-answers-what-its-twin-answers-whatever-it-captured`
+  answers "nullable 42", and `a-lambda-in-a-generic-answers-an-absent-list-as-absent` a list of 2233 where there is none.
+- **`B-Scope/a-read-in-its-own-binding-names-its-ways-out-refused`** ends with another text than the Rust.
+- **The corpus does not end**: your batches and the runner beside the stages are joined.  The next run on GitHub says
+  how many of the 4,290 programs it reaches; read it first, and take the slowest ten when it still stops at its time.
+- **Past their time limit**, in `selfhost/tests/`, both halves: `lower_test`, `run_test`, `type_names_test`,
+  `release_order_test`, `slot_check_test`, `store_records_test`, `load_test`, `narrow_test` and `source_name_test`.
+  Interpreted past the limit and compiled with a failing test: `abstract_alias_test`, `env_switches_test`,
+  `superseded_lib_test` and `placement_test`; read that failure first, it may be the limit inside the test.  Look
+  whether they pull in the umbrella packages, as the eight did.  The limit stays.
+- **`E-Place/a-read-beside-a-key-that-moves-its-list-has-the-record-as-it-was`**: `test_a_hash` fails, "bound null".
+- **`Col-Group/a-write-to-a-member-of-a-group-works-its-path-out-once`**: refused, "an assignment to a nullable
+  place: an element of TyReference given TyNull".  Compiled the same.
+
+- **`E-Place/a-write-beside-a-key-that-leaves-its-list-lands`**: the two tests of a member of a group write another value
+  than the Rust.  The half of `src/parser/group_holders.rs` for a linked group is registered as not ported
+  (`selfhost/citations/src/parser/group_holders.rs.tsv`): port it, and see whether the `Col-Group` cell above goes with it.
+  **The Rust is ready for it now**: a write finds its place before its value when the write goes deeper than the
+  element (issue #3550).  The node that keeps two forms of a group write carries that place, and
+  `acting_links::choose_group_writes` picks the form.  Port the two together; the cells of `E-Place` hold them.
+
+Not yours any more: `F-Default-Held/3240-…` ("unwritten"), which `cloud-no-rust` has cured on its branch.
 
 Not yours: `B-RefType-Return/3430-…` and `E-Place-Held/an-element-of-a-called-links-list-…`, whose cure is on its
 way, and `tests/scripts/2707-collection-place-return-assign-and-append.loft`, which the Rust gets wrong too.
@@ -363,7 +376,6 @@ Open, found by reading the rows that were to leave once more against R20:
 | Row | What the Rust has | State |
 |---|---|---|
 | 18 | `LOFT_LIVE_FLIP`: a function of a compiled program is handed to the interpreter while the program runs (`src/live_dispatch.rs`) | read |
-| 19 | A host program loads a loft program and calls a function of it by name, with typed arguments and answers (`loft::host`, `src/host.rs`).  In C, over the units a program is compiled to | read |
 | 24 | What the port answers on Windows and a Mac is asked by `selfhost/tests/{places,host_paths,bash,shim}_test.loft`, on every system as far as the rules are about texts.  Open: no job runs them on Windows or a Mac by itself, and no port has been built there yet | **begun** |
 | 25 | The checks of the repository that stand in `src/`: the corpus of the fuzzer (`selfhost/tests/every_source_test.loft` now), the reviewed list of operations that write, the times of the suites.  What only one system can run is counted by `selfhost/tests/windows_hazards_test.loft`; its three lists still lie in `src/` | read |
 | 26 | A unit without code never stands for one with code, in a build per file (@PLN253 has that build in hand) | read |

@@ -3052,6 +3052,13 @@ pub fn link_written_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir:
   [for r in out if !scope_fn::has(superseded, r) { r }]
 }
 
+// `@FR-L-CapOwn` — a function that releases what `&` parameter `v` holds at each write to it hands every
+// one of them out: the later write is where the earlier one ends, never the frame too.
+fn releases_writes(b: ir::Bundle, d_nr: integer, f: ir::Function, v: integer) -> boolean {
+  def = b.data.definitions[d_nr]!;
+  binds::released_params(def) != 0 && len([for a in def.attributes if binds::releases_param(def, a#index) && scope_fn::var_by_own_name(f, a.name) == v { 1 }]) > 0
+}
+
 fn link_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node, out: vector<integer>, superseded: vector<integer>) {
   u = scope_fn::unspan(n);
   ops: vector<ir::Node> = [];
@@ -3067,7 +3074,7 @@ fn link_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node,
   values: vector<ir::Node> = [];
   for o in ops {
     match scope_fn::unspan(o) {
-      NdSet { var: v, inner } => if is_fn_link(f, v) {
+      NdSet { var: v, inner } => if is_fn_link(f, v) && !releases_writes(b, s.d_nr, f, v) {
         dests += [v];
         values += [inner];
       },

@@ -735,8 +735,8 @@ impl Data {
     }
 
     /// Fill [`Data::copied_callees`] from the parsed bodies, in a per-file build.  Every body
-    /// that travels is read, copied by this program or not: what a file's unit offers is a
-    /// fact of the file alone.
+    /// that travels, as it is or as text, is read, copied by this program or not: what a file's unit
+    /// offers is a fact of the file alone.
     pub fn note_copied_callees(&mut self) {
         if !self.per_file {
             return;
@@ -744,7 +744,7 @@ impl Data {
         let mut named = HashSet::new();
         // A closure written in such a body is made again with the copy: its body counts too.
         let mut work: Vec<u32> = (0..self.definitions())
-            .filter(|&d| self.body_travels(d))
+            .filter(|&d| self.body_travels(d) || self.text_travels(d))
             .collect();
         let workers = self.def_number_args();
         while let Some(d) = work.pop() {

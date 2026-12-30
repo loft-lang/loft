@@ -55,6 +55,9 @@ A record filed under a key and an element of a list that shares its records with
 refused for their value too: `pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` needs `v = grow(e, 9);` first.  Two forms
 worked where the list happened to stay in place, and are refused all the same: `insert` and `remove` with a key that
 takes another element out of the outer list, `pick(e, 0).l.remove(cut(e, 0))`, or adds one that still fits.
+A value that inserts in front, removes, sorts or reverses leaves the write on the element its index named before it
+ran, where that element lies in a list of its own: `e.ds[0].c[0].l = f(e)`.  A field of the moved element itself,
+`e.ds[0].n = f(e)`, still lands in the element that stands there afterwards: take the value first, `v = f(e);`.
 
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
@@ -107,6 +110,13 @@ names too, so a program that has changed finds the same functions again (loft#32
 hash of the same records, `l += [r]` reached the hash of the wrong struct or of none.  Write inside the
 block that binds `l`, or give each list a link of its own.  Two lists of one struct, and reading through
 such a link, stay as they were (loft#3453).
+
+**A list that shares its records with a hash is not handed to a function held in a variable.**  With
+`struct S { es: vector<E>, by: hash<E[k]> }`, `f = add; f(s.es, 2)` added the record to the list and left the hash
+without it.  Which function `f` holds is not known at the call, so it is refused where the parameter is a `&` one:
+call the function by its name, which fills both now, or hand over the struct.  A function that writes
+`h[key] = record` is refused `s.by` for the same reason `s.by[key] = record` is, and a link that may name one of
+two lists is not handed on (loft#3466).
 
 **A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
 `12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
@@ -1238,6 +1248,11 @@ default that a generic struct computes had to stand above its use (loft#3510).
 number stopped the compiler, one that imports it with `*` was told the function is unknown, and one that calls a
 library's method of a variant did not link after a build with `LOFT_DENY_WARNINGS=1` (loft#3506, loft#3515, loft#3493).
 
+**A function that is handed a list writes the hash beside it too.**  `add(s.es, 2)`, where `es` shares its records with
+a hash, an index or a sorted list of the same struct, wrote the list alone, and `s.by[2]` read null.  Every member is
+kept now, whatever the function does: add, insert, remove, sort, replace the list, or hand it on.  It holds for a method,
+a generic function and a function of a library as well (loft#3466).
+
 **A write to a list that shares its records with a hash works its path out once.**  With `rs: vector<R>` and
 `h: hash<R[a]>` in one struct, `pick(e, 0).rs.clear()` and `pick(e, 0).h[2] = null` called `pick` twice, and it is
 called once now.  A call in the index, the key or the value that is itself handed a record or a list can still
@@ -1255,6 +1270,65 @@ and so did `(a, b) = f()` where `f` answers a list that may be absent (loft#3474
 
 **A hash, index or sorted list in a tuple takes what is written to it.**  `t.0 = [L { n: 7 }]` left it empty,
 or stopped the program, and records appended from a name or a `[for …]` were lost (loft#3504).
+
+**A record chosen by an `if` is there after `??`.**  `y = (if c { R { id: 1 } } else { null }) ?? R { id: 5 }`
+warned at `y.id` that `y` may be absent, which it cannot be (loft#3492).  So did `?? return`, `?? break` and
+`?? continue` (loft#3529).
+
+**An arm that writes `null` in its tuple goes beside a call in any order.**  `if c { pair() } else { (null, 5) }`
+was refused where `pair` answers a tuple with a record, a text or a list there; with the arms the other
+way round it was accepted.  The member may be absent now, whichever arm comes first (loft#3486).
+
+**A tuple a call answers goes where a member may be absent.**  With `fn mk() -> (Leaf, integer)`, a
+function declared `-> (Leaf?, integer)` could not answer `mk()`, and `t: (Leaf?, integer) = mk()` was
+refused too, while the written tuple `(Leaf { n: 1 }, 2)` was accepted in both places.  The call's
+tuple goes in as well now: answered, bound, passed, put in a list or written into a field.  Two
+things that went wrong beside it are cured: a record with an `operator drop` in a tuple whose number
+was widened (`t: (Res, float) = make()`) ran its hook twice, and a generic answering `(T?, T, integer)`
+from a call that answers `(T, T, integer)` gave wrong values (loft#3524).
+
+**A tuple written from its own members swaps them.**  `b.t = (b.t.1, b.t.0)` on `(1, 2)` gave `(2, 2)`:
+each member was stored before the next was read, in a field, a list element and a nested tuple, and also
+where a link, a call or a closure read the place.  The right side is evaluated whole first now
+(loft#3530).
+
+**An enum value in a stored tuple can be made absent.**  With `t: (Shape?, integer)` as a field,
+`b.t = (null, 7)` and `b.t.0 = null` left the shape that stood there, and so did any other value that was
+absent; in a loop, `(v[i], i)` with an absent element gave the shape of the round before.  The place holds
+`null` now (loft#3534).
+
+**A tuple written whole through a link goes to the place the link names.**  After `e = &v[0]`, or a link to a
+tuple field, `e = (9, 2)` wrote over the start of the list's memory: the values were wrong, or the program
+stopped (loft#3548).
+
+**A tuple with a list goes into a list element when compiled too.**  `v[0] = ([9], 2)` was refused by the
+compiled program alone, and a hash there left its memory behind when interpreted (loft#3535).
+
+**A generic writes a tuple through its `&` list.**  `fn put<T>(v: &vector<(T, integer)>, x: T) { v[0] = (x, 2); }`
+was refused with "Parameter 'v' has & but is never modified", and so was a tuple written to a field of a
+generic struct, `b.t = (x, 2)` (loft#3536).
+
+**A generic's list of tuples takes a member that may be absent.**  `fn mk<T>(x: T) -> vector<(T?, integer)> {
+[(x, 2)] }` was refused, while the same function written for one type was accepted (loft#3537).
+
+**A tuple with a record in it keeps its numbers where the widths differ.**  A function's `(u8, u16, L)` that
+went into an `(integer, integer, L)` gave wrong numbers, and 300 went into a `u8` as 44 without a word.  The
+first is right now, and the second is refused, as it was for a tuple of only numbers (loft#3556).
+
+**A list built from another list's tuples leaves them there.**  `w: vector<(integer, float)> = [for x in v { x }]`
+over a list of `(integer, integer)` gave the right numbers and then stopped with an error, and with a filter it
+crashed (loft#3557).
+
+**The prompt takes the names a file takes.**  `struct Other { z: integer }` was refused at the prompt because
+the standard library has an enum variant of that name, while a file accepts it.  Your own names go first now,
+as in a file (loft#3516).
+
+**A mistake at the prompt changes nothing.**  A declaration that was refused still left its marks: a method
+with a typo could not be written again, and a second `struct` of the same name gave the first one its fields.
+What was declared before stays as it was now, and you can correct the mistake (loft#3543).
+
+**The prompt answers a method of a library's record.**  `b.big()` printed nothing where `b` is a library's
+record with a private field.  It prints the answer now (loft#3544).
 
 **A slice that nothing reads is warned about.**  `e.v[0..1];` as a statement of its own stopped the compiler.
 It now runs, and gives the warning that other unused values give (loft#3477).

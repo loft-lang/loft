@@ -682,6 +682,342 @@ def _run_native_tests(runner, cgen, std, base_env, specs, cli_libs, cli_project,
     return 1 if files_failed > 0 else 0
 
 
+def _release_version():
+    vpath = os.path.join(ROOT, "selfhost", "src", "loft_version.loft")
+    try:
+        m = re.search(r'LOFT_VERSION\s*=\s*"([^"]+)"', open(vpath, encoding="utf-8").read())
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return "2026.12.0"
+
+
+def _effective_version():
+    ov = os.environ.get("LOFT_VERSION", "").strip()
+    if ov:
+        return ov
+    release = _release_version()
+    bi = os.path.join(ROOT, "BUILD-INFO")
+    if os.path.isfile(bi):
+        try:
+            for ln in open(bi, encoding="utf-8", errors="replace"):
+                if "=" in ln:
+                    k, v = ln.split("=", 1)
+                    if k.strip() == "version" and re.fullmatch(r"\d+\.\d+\.\d+", v.strip()):
+                        return v.strip()
+        except OSError:
+            pass
+    def _git(*gargs):
+        try:
+            p = subprocess.run(["git", "-C", ROOT, *gargs], capture_output=True, text=True,
+                               env={**os.environ, "TZ": "UTC"}, timeout=5)
+            return p.stdout.strip() if p.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    top = _git("rev-parse", "--show-toplevel")
+    try:
+        if not top or os.path.realpath(top) != os.path.realpath(ROOT):
+            return release
+    except OSError:
+        return release
+    tagged = _git("tag", "--points-at", "HEAD")
+    if any(t.strip() == f"v{release}" for t in tagged.splitlines()):
+        return release
+    day = _git("log", "-1", "--format=%cd", "--date=format-local:%Y%m%d")
+    if len(day) != 8 or not day.isdigit():
+        return release
+    base = _git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+    if not base:
+        tags = _git("tag", "-l", "v[0-9]*", "--sort=-v:refname").splitlines()
+        base = tags[0] if tags else ""
+    base = base[1:] if base.startswith("v") else (base or release)
+    parts = base.split(".")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        return f"{parts[0]}.{parts[1]}.{day}"
+    return release
+
+
+def _native_toolchain():
+    cc = os.environ.get("LOFT_CC") or os.environ.get("CC") or ""
+    if not cc:
+        for cand in ("cc", "clang", "gcc"):
+            if shutil.which(cand):
+                cc = cand
+                break
+    if not cc:
+        return "none (interpreting)"
+    flag = "/?" if os.path.splitext(os.path.basename(cc))[0].lower() == "cl" else "--version"
+    try:
+        p = subprocess.run([cc, flag], capture_output=True, text=True, errors="replace", timeout=5)
+        txt = p.stdout if p.stdout.strip() else p.stderr
+        for ln in txt.splitlines():
+            if ln.strip():
+                return ln.strip()
+    except (OSError, subprocess.SubprocessError):
+        return f"none ({cc} unavailable)"
+    return cc
+
+
+def _has_prebuilt_port_tools():
+    if os.environ.get("LOFT_LIL_RUNNER") and os.environ.get("LOFT_LIL_CGEN"):
+        return True
+    tdir = os.path.join(ROOT, "target", "selfhost-tools")
+    if not os.path.isdir(tdir):
+        return False
+    names = os.listdir(tdir)
+    return (
+        any(n.startswith("cgen-") and not n.endswith(".json") for n in names)
+        and any(n.startswith("lil_elab-") and not n.endswith(".json") for n in names)
+        and any(n.startswith("lil_middle-") and not n.endswith(".json") for n in names)
+        and any(n.startswith("lil_vm-") and not n.endswith(".json") for n in names)
+    )
+
+
+def _parse_toml_pkg_name(toml_path):
+    if not os.path.isfile(toml_path):
+        return ""
+    in_pkg = False
+    try:
+        for raw in open(toml_path, encoding="utf-8", errors="replace"):
+            ln = raw.split("#", 1)[0].strip()
+            if ln.startswith("["):
+                in_pkg = ln == "[package]"
+            elif in_pkg and "=" in ln:
+                k, v = ln.split("=", 1)
+                if k.strip() == "name":
+                    m = re.search(r'"([^"]+)"', v)
+                    if m:
+                        return m.group(1)
+    except OSError:
+        pass
+    return ""
+
+
+def _emit_host_c_cli(raw_args):
+    args, _ = _strip_global_flags(raw_args)
+    out_c = ""
+    lib_pkg_dir = ""
+    stdlib_override = ""
+    cli_libs = []
+    cli_project = ""
+    mono = False
+    targets = []
+    j = 0
+    while j < len(args):
+        tok = args[j]
+        if tok == "--emit-host-c" and j + 1 < len(args):
+            out_c = args[j + 1]
+            j += 2
+        elif tok == "--library-dir" and j + 1 < len(args):
+            lib_pkg_dir = args[j + 1]
+            j += 2
+        elif tok == "--default" and j + 1 < len(args):
+            stdlib_override = args[j + 1]
+            j += 2
+        elif tok == "--lib" and j + 1 < len(args):
+            cli_libs.append(args[j + 1])
+            j += 2
+        elif tok == "--project" and j + 1 < len(args):
+            cli_project = args[j + 1]
+            j += 2
+        elif tok == "--mono":
+            mono = True
+            j += 1
+        elif tok.startswith("-"):
+            j += 1
+        else:
+            targets.append(os.path.realpath(tok) if os.path.exists(tok) else tok)
+            j += 1
+
+    if not out_c or (not targets and not lib_pkg_dir):
+        print("loft: usage: --emit-host-c <out.c> [--library-dir <pkg_dir> | <file.loft>]", file=sys.stderr)
+        return 2
+
+    hc_loft = os.path.join(ROOT, "selfhost", "front", "host_cgen.loft")
+    hc_libs = [
+        "--lib", os.path.join(ROOT, "selfhost", "src"),
+        "--lib", os.path.join(ROOT, "lib", "loft_ir", "src"),
+        "--lib", os.path.join(ROOT, "lib", "loft_opt", "src"),
+        "--lib", os.path.join(ROOT, "lib", "loft_cgen", "src"),
+    ]
+    timeout = int(os.environ.get("LOFT_TIMEOUT") or "300")
+    fast_loft = os.environ.get("LOFT_HOST_FAST_LOFT", "")
+    use_port = not fast_loft or _has_prebuilt_port_tools()
+
+    tmp = scratch.run_dir("loft-lil-emit-host-c-")
+    try:
+        if use_port:
+            _, runner, cgen, std, env = _find_tools()
+            run_env = dict(env, PWD=os.getcwd(), LOFT_C_UNITS="0" if mono else "1")
+            if stdlib_override and os.path.isdir(stdlib_override):
+                std_ov = os.path.join(tmp, "ov_std.store")
+                ps = subprocess.run([runner, "--emit-std", std_ov, stdlib_override], env=run_env, timeout=timeout)
+                if ps.returncode != 0 or not os.path.isfile(std_ov):
+                    return ps.returncode or 1
+                std = std_ov
+
+            import hashlib
+            hc_key_src = hashlib.sha256()
+            for hf in (hc_loft, os.path.join(ROOT, "selfhost", "src", "lil_host_c.loft")):
+                with open(hf, "rb") as hfh:
+                    hc_key_src.update(hfh.read())
+            hc_cache_dir = os.path.join(scratch.own_cache_base(ROOT), "host-cgen")
+            os.makedirs(hc_cache_dir, mode=0o700, exist_ok=True)
+            hc_bin = os.path.join(hc_cache_dir, f"host_cgen-{hc_key_src.hexdigest()[:16]}" + (".exe" if os.name == "nt" else ""))
+            if not (os.path.isfile(hc_bin) and os.access(hc_bin, os.X_OK)):
+                hc_build_env = dict(run_env, LOFT_C_UNITS="0")
+                hc_st = os.path.join(tmp, "hc.store")
+                hc_c = os.path.join(tmp, "hc.c")
+                ph1 = subprocess.run([runner, "--emit-image", *hc_libs, hc_st, hc_loft, std], env=hc_build_env, timeout=timeout)
+                if ph1.returncode == 0 and os.path.isfile(hc_st):
+                    ph2 = subprocess.run([cgen, hc_st, hc_c, lil_check.RUNTIME_DIR], env=hc_build_env, timeout=timeout)
+                    if ph2.returncode == 0 and os.path.isfile(hc_c):
+                        rc_hc, built_hc, _, _ = scratch.compile_emitted_c(ROOT, hc_c, lil_check.RUNTIME_DIR, hc_build_env, timeout)
+                        if rc_hc == 0 and built_hc and os.path.isfile(built_hc):
+                            tmp_hc = f"{hc_bin}.{os.getpid()}.tmp"
+                            shutil.copy2(built_hc, tmp_hc)
+                            os.replace(tmp_hc, hc_bin)
+
+            def run_hc(*hc_args):
+                if os.path.isfile(hc_bin) and os.access(hc_bin, os.X_OK):
+                    return subprocess.run([hc_bin, *hc_args], env=run_env, capture_output=True, text=True, timeout=timeout)
+                return subprocess.run(
+                    [runner, "--pure", *hc_libs, std, hc_loft, *hc_args],
+                    env=run_env, capture_output=True, text=True, timeout=timeout,
+                )
+
+            lflags = [a for lb in cli_libs for a in ("--lib", lb)] + (["--project", cli_project] if cli_project else [])
+            if lib_pkg_dir:
+                abs_pkg = os.path.abspath(lib_pkg_dir)
+                if not os.path.isdir(abs_pkg):
+                    print(f"parse error: cannot read library at {lib_pkg_dir}: No such directory", file=sys.stderr)
+                    return 1
+                src_sub = os.path.join(abs_pkg, "src")
+                scan_dir = src_sub if os.path.isdir(src_sub) else abs_pkg
+                stems = sorted(
+                    nm[:-5] for nm in os.listdir(scan_dir)
+                    if nm.endswith(".loft") and not nm.startswith(".") and os.path.isfile(os.path.join(scan_dir, nm))
+                )
+                if not stems:
+                    print(f"parse error: no .loft files in {scan_dir}", file=sys.stderr)
+                    return 1
+                probe_loft = os.path.join(tmp, "__host_lib_probe__.loft")
+                with open(probe_loft, "w", encoding="utf-8") as fh:
+                    for st in stems:
+                        fh.write(f"use {st};\n")
+                    fh.write("fn main() {}\n")
+                pkg_libs = ["--lib", scan_dir]
+                if scan_dir != abs_pkg:
+                    pkg_libs.extend(["--lib", abs_pkg])
+                pkg_libs.extend(["--lib", os.path.dirname(abs_pkg)])
+                probe_st = os.path.join(tmp, "probe.store")
+                pe = subprocess.run([runner, "--emit-image", "--open-world", *pkg_libs, *lflags, probe_st, probe_loft, std], env=run_env, timeout=timeout)
+                if pe.returncode != 0 or not os.path.isfile(probe_st):
+                    return pe.returncode or 1
+                keep_loft = os.path.join(tmp, "__host_lib_keep__.loft")
+                pk = run_hc("--library-keep", probe_st, keep_loft, "-", "0", *stems)
+                if pk.returncode != 0:
+                    sys.stderr.write(pk.stderr)
+                    return pk.returncode or 1
+                st_path = os.path.join(tmp, "prog.store")
+                pe2 = subprocess.run([runner, "--emit-image", "--open-world", *pkg_libs, *lflags, st_path, keep_loft, std], env=run_env, timeout=timeout)
+                if pe2.returncode != 0 or not os.path.isfile(st_path):
+                    return pe2.returncode or 1
+                raw_c = os.path.join(tmp, "raw.c")
+                pc = subprocess.run([cgen, st_path, raw_c, lil_check.RUNTIME_DIR], env=run_env, timeout=timeout)
+                if pc.returncode != 0 or not os.path.isfile(raw_c):
+                    return pc.returncode or 1
+                mflags = (["--mono"] if mono else []) + ["--library"]
+                ph = run_hc(*mflags, st_path, raw_c, out_c)
+                if ph.returncode != 0:
+                    sys.stderr.write(ph.stderr)
+                return ph.returncode
+
+            st_path = os.path.join(tmp, "prog.store")
+            pe = subprocess.run([runner, "--emit-image", "--open-world", *lflags, st_path, targets[0], std], env=run_env, timeout=timeout)
+            if pe.returncode != 0 or not os.path.isfile(st_path):
+                return pe.returncode or 1
+            pl = run_hc("--list-fns", st_path)
+            if pl.returncode != 0:
+                sys.stderr.write(pl.stderr)
+                return pl.returncode or 1
+            fn_names = [ln.strip() for ln in pl.stdout.splitlines() if ln.strip()]
+            raw_c = os.path.join(tmp, "raw.c")
+            if fn_names:
+                fn_flags = ["--tests"]
+                for fn in fn_names:
+                    fn_flags.extend(["--fn", fn])
+                pc = subprocess.run([cgen, st_path, raw_c, lil_check.RUNTIME_DIR, *fn_flags], env=run_env, timeout=timeout)
+            else:
+                empty_loft = os.path.join(tmp, "empty.loft")
+                empty_st = os.path.join(tmp, "empty.store")
+                with open(empty_loft, "w", encoding="utf-8") as fh:
+                    fh.write("fn main() {}\n")
+                subprocess.run([runner, "--emit-image", "--open-world", empty_st, empty_loft, std], env=run_env, timeout=timeout)
+                pc = subprocess.run([cgen, empty_st, raw_c, lil_check.RUNTIME_DIR], env=run_env, timeout=timeout)
+            if pc.returncode != 0 or not os.path.isfile(raw_c):
+                return pc.returncode or 1
+            mflags = ["--mono"] if mono else []
+            ph = run_hc(*mflags, st_path, raw_c, out_c)
+            if ph.returncode != 0:
+                sys.stderr.write(ph.stderr)
+            return ph.returncode
+
+        # Fallback when `LOFT_HOST_FAST_LOFT` is set and prebuilt stage tools are absent.
+        run_env = dict(os.environ, LOFT_C_UNITS="0" if mono else "1")
+        std_flags = ["--path", os.path.dirname(stdlib_override)] if stdlib_override else []
+        lflags = [a for lb in cli_libs for a in ("--lib", lb)] + (["--project", cli_project] if cli_project else [])
+
+        def run_hc_fast(*hc_args):
+            return subprocess.run(
+                [fast_loft, "--interpret", *hc_libs, hc_loft, *hc_args],
+                env=run_env, capture_output=True, text=True, timeout=timeout,
+            )
+
+        if lib_pkg_dir:
+            abs_pkg = os.path.abspath(lib_pkg_dir)
+            src_sub = os.path.join(abs_pkg, "src")
+            scan_dir = src_sub if os.path.isdir(src_sub) else abs_pkg
+            stems = sorted(nm[:-5] for nm in os.listdir(scan_dir) if nm.endswith(".loft") and not nm.startswith("."))
+            probe_loft = os.path.join(tmp, "__host_lib_probe__.loft")
+            with open(probe_loft, "w", encoding="utf-8") as fh:
+                for st in stems:
+                    fh.write(f"use {st};\n")
+                fh.write("fn main() {}\n")
+            pkg_libs = ["--lib", scan_dir] + (["--lib", abs_pkg] if scan_dir != abs_pkg else []) + ["--lib", os.path.dirname(abs_pkg)]
+            probe_st = os.path.join(tmp, "probe.store")
+            pe = subprocess.run([fast_loft, *std_flags, "--emit-image", probe_st, *pkg_libs, *lflags, probe_loft], env=run_env, timeout=timeout)
+            if pe.returncode != 0:
+                return pe.returncode or 1
+            keep_loft = os.path.join(tmp, "__host_lib_keep__.loft")
+            if run_hc_fast("--library-keep", probe_st, keep_loft, "-", "0", *stems).returncode != 0:
+                return 1
+            st_path = os.path.join(tmp, "prog.store")
+            raw_c = os.path.join(tmp, "raw.c")
+            if subprocess.run([fast_loft, *std_flags, "--emit-image", st_path, *pkg_libs, *lflags, keep_loft], env=run_env, timeout=timeout).returncode != 0:
+                return 1
+            if subprocess.run([fast_loft, *std_flags, "--native-emit", raw_c, *pkg_libs, *lflags, keep_loft], env=run_env, timeout=timeout).returncode != 0:
+                return 1
+            mflags = (["--mono"] if mono else []) + ["--library"]
+            return run_hc_fast(*mflags, st_path, raw_c, out_c).returncode
+
+        probe_st = os.path.join(tmp, "probe.store")
+        pe = subprocess.run([fast_loft, *std_flags, "--emit-image", probe_st, *lflags, targets[0]], env=run_env, timeout=timeout)
+        if pe.returncode != 0:
+            return pe.returncode or 1
+        wrapped = os.path.join(tmp, "wrapped.loft")
+        if run_hc_fast("--source-keep", probe_st, targets[0], wrapped).returncode != 0:
+            return 1
+        raw_c = os.path.join(tmp, "raw.c")
+        if subprocess.run([fast_loft, *std_flags, "--native-emit", raw_c, *lflags, wrapped], env=run_env, timeout=timeout).returncode != 0:
+            return 1
+        mflags = ["--mono"] if mono else []
+        return run_hc_fast(*mflags, probe_st, raw_c, out_c).returncode
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _strip_global_flags(args):
     """Strip leading global CLI options (`--path <dir>`, `--errors[=...]`) before subcommand dispatch."""
     install_dir = ""
@@ -708,11 +1044,15 @@ def main(argv=None):
         raw_args = [a for a in raw_args if a != "--local-tools"]
         os.environ["LOFT_LIL_TOOLS"] = "local"
     if raw_args and raw_args[0] in ("--version", "-V"):
-        print("loft (self-hosted)")
+        print(f"loft {_effective_version()}")
+        print(f"native: {_native_toolchain()}")
         return 0
     if raw_args and raw_args[0] in ("--help", "-h"):
         print(__doc__.strip())
         return 0
+
+    if "--emit-host-c" in raw_args:
+        return _emit_host_c_cli(raw_args)
 
     # Standard error is the program's: a harness that reads it must not find the tools' lines.
     scratch.QUIET = not sys.stderr.isatty()
@@ -756,7 +1096,7 @@ def main(argv=None):
     saw_prog = False
     while idx_p < len(args):
         tp = args[idx_p]
-        if tp in ("--lib", "--project", "--out", "--emit-c", "--emit-c-bodies", "--emit-image", "--emit-run-image", "--slots-out", "--bytecode-out", "--types-out", "--log-conf") and idx_p + 1 < len(args):
+        if tp in ("--lib", "--project", "--out", "--emit-c", "--emit-host-c", "--library-dir", "--default", "--emit-c-bodies", "--emit-image", "--emit-run-image", "--slots-out", "--bytecode-out", "--types-out", "--log-conf") and idx_p + 1 < len(args):
             pre_paths.append(args[idx_p + 1])
             idx_p += 2
             continue

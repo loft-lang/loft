@@ -341,8 +341,17 @@ impl Run<'_> {
         // A free of a variable that names the caller's store — alone, or that or null.
         // The "or null" reading only for a plain free: a guarded one (`OpFreeRefIfDistinct`)
         // of a buffer that may be the caller's declines where its witness holds it.
+        // The closure behind a `&` parameter that this twin lets go of at each write
+        // (`Definition::released_params`) is its own to free there.
+        let def = self.data.def(self.d_nr);
+        let let_go = |p: &Pt| {
+            matches!(p, Pt::Param(x) if *x != v
+                && self.params.iter().position(|q| q == x).is_some_and(|i| def.releases_param(i)))
+        };
         let params: Vec<&Pt> = if how == "OpFreeRef" {
-            pts.iter().filter(|p| **p != Pt::Null).collect()
+            pts.iter()
+                .filter(|p| **p != Pt::Null && !let_go(p))
+                .collect()
         } else {
             pts.iter().collect()
         };
@@ -1234,7 +1243,7 @@ impl Run<'_> {
     fn value_answer(&mut self, pts: &Pts) {
         let def = self.data.def(self.d_nr);
         let reached = def.name.starts_with("__vb_")
-            || def.name.starts_with("n___lambda") && !def.name.contains('@');
+            || def.name.starts_with("n___lambda") && !def.is_copied_body();
         // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an
         // answer only where the compiler says it is the queue's (`@FR-O-Opaque`).
         let queue_only = def.name.starts_with("__vb___par_destructure_w_")
@@ -1750,6 +1759,38 @@ fn writes_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u3
     hit
 }
 
+fn is_link(vars: &crate::variables::Function, w: u16) -> bool {
+    matches!(vars.tp(w).base(), crate::data::Type::RefVar(_))
+}
+
+/// May `d` write a closure through its `&` parameter `i`, on some run?
+fn may_write_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u32>) -> bool {
+    let def = data.def(d);
+    let Ok(link) = u16::try_from(i) else {
+        return false;
+    };
+    if asked.contains(&d)
+        || !def.variables.is_argument(link)
+        || !matches!(def.variables.tp(link).base(), crate::data::Type::RefVar(inner)
+            if matches!(inner.base(), crate::data::Type::Function(..)))
+    {
+        return false;
+    }
+    asked.push(d);
+    let hit = def.code.any_node(&mut |n| match n {
+        Value::Set(x, _) => *x == link,
+        Value::Call(callee, args) if !data.def(*callee).name().starts_with("Op") => {
+            args.iter().enumerate().any(|(at, a)| {
+                matches!(a.unspan(), Value::Var(v) if *v == link)
+                    && may_write_closure(data, *callee, at, asked)
+            })
+        }
+        _ => false,
+    });
+    asked.pop();
+    hit
+}
+
 impl Run<'_> {
     /// `@FR-L-CapOwn` — a call that writes a closure through its `&` argument: nothing
     /// releases the one the caller's name held, which no other name of the frame has.
@@ -1763,7 +1804,7 @@ impl Run<'_> {
                 continue;
             };
             if self.data.def(*op).name() != "OpCreateStack"
-                || !writes_closure(self.data, d, i, &mut Vec::new())
+                || !may_write_closure(self.data, d, i, &mut Vec::new())
             {
                 continue;
             }
@@ -1771,7 +1812,9 @@ impl Run<'_> {
                 continue;
             };
             let held = Self::pts(s, *w);
-            for k in Self::stores_of(&held) {
+            // A twin that releases what the name held (`@rl<mask>`) leaves nothing behind.
+            let released = self.data.def(d).releases_param(i);
+            for k in Self::stores_of(&held).into_iter().filter(|_| !released) {
                 let elsewhere = s
                     .vars
                     .iter()
@@ -1791,6 +1834,10 @@ impl Run<'_> {
                 });
                 self.find("leak", k.site, detail);
             }
+            // A write on some runs leaves the name with the one closure or the other.
+            if !writes_closure(self.data, d, i, &mut Vec::new()) {
+                continue;
+            }
             // What it holds now, the callee made or was given: this frame does not know.
             Self::hand_on(
                 s,
@@ -1799,7 +1846,32 @@ impl Run<'_> {
                     corr: BTreeSet::new(),
                 },
             );
-            self.bind(s, *w, &Val::null());
+            // One it made itself, handed no closure to give, is a store of this frame's from here on.
+            let vars = &self.data.def(self.d_nr).variables;
+            let given = args
+                .iter()
+                .enumerate()
+                .any(|(j, a)| j != i && crate::scopes::value_may_carry_fnref(a, vars, self.data));
+            if given || released || is_link(vars, *w) {
+                self.bind(s, *w, &Val::null());
+                continue;
+            }
+            let site = self.site(a, super::Origin::Mint);
+            let k = Self::fresh(s, site);
+            if let Some(info) = s.stores.get_mut(&k) {
+                info.live.insert(*w);
+                if let Some(c) = info.cover.as_mut() {
+                    c.insert(*w);
+                }
+            }
+            self.bind(
+                s,
+                *w,
+                &Val {
+                    pts: [Pt::Store(k)].into(),
+                    corr: BTreeSet::new(),
+                },
+            );
         }
     }
 

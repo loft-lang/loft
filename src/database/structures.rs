@@ -1276,6 +1276,23 @@ impl Stores {
         }
     }
 
+    /// Does any record of this program stand in more than one collection of its holder?
+    #[must_use]
+    pub fn links_records(&self) -> bool {
+        self.types.iter().any(|t| t.linked)
+    }
+
+    /// The name of field `field` of record type `tp`.
+    #[must_use]
+    pub fn name_of_field(&self, tp: u16, field: u16) -> Option<&str> {
+        match &self.types.get(tp as usize)?.parts {
+            Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
+                fields.get(field as usize).map(|f| f.name.as_str())
+            }
+            _ => None,
+        }
+    }
+
     /// The FIELD INDEX of the field at byte offset `byte_off` in the struct or
     /// enum-value type `struct_tp`, or `None` when no field sits there.
     ///

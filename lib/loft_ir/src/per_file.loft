@@ -608,10 +608,48 @@ pub fn is_instance(def: ir::Definition) -> boolean {
   binds::split_key_kind(def.name) == binds::KEY_INSTANCE
 }
 
+// `Attribute::takes_member`: a `&` collection parameter the function may write its caller's
+// collection through.
+pub fn takes_member(a: ir::Attribute) -> boolean {
+  !a.value_const && links_collection(a.typedef[0] ?? ir::TyVoid)
+}
+
+pub fn links_collection(t: ir::TypeT) -> boolean {
+  match t {
+    TyRefVar { inner } => {
+      match unwrapped(inner) {
+        TyVector | TyHash | TySorted | TyIndex | TyRadix | TyTrie => true,
+        _ => false,
+      }
+    },
+    _ => false,
+  }
+}
+
+// `Data::text_travels`: may a caller in another file read `d`'s text again, as a version for a
+// member of a linked group?  Such a version is the caller's, and calls what `d` calls.
+pub fn text_travels(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d] ?? return false;
+  def.def_type == 1 && len([for a in def.attributes if takes_member(a) { 1 }]) > 0
+}
+
+// `Definition::is_group_version`: a version of a function for a member of a linked group
+// (`<key>@of…`).
+pub fn is_group_version(def: ir::Definition) -> boolean {
+  def.def_type == 1 && def.name.contains("@of") && !def.name.starts_with("n___lambda_")
+}
+
+// `Definition::is_copied_body`: a copy of another function's body, whose calls are those of the
+// function it was made from.  A group version is read from the text again, and no copy.
+pub fn is_copied_body(def: ir::Definition) -> boolean {
+  at = def.name.rfind("@") ?? return false;
+  !def.name[at + 1..].starts_with("of")
+}
+
 // `Definition::is_made_for_calls`: made for the calls that need it — a generic's instance, a
 // lambda of one, a function's store instance (`@st`) — so each unit that calls it holds a copy.
 pub fn is_made_for_calls(def: ir::Definition) -> boolean {
-  is_instance(def) || def.synthetic == "lambda_instance" || (def.name.starts_with("n_") && def.name.find("@st") != null)
+  is_instance(def) || is_group_version(def) || def.synthetic == "lambda_instance" || (def.name.starts_with("n_") && def.name.find("@st") != null)
 }
 
 // A function's copy a pass made (`n_two@st1`, `rewrite@cp4`, `n_keep@mv1`): its origin's header

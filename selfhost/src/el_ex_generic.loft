@@ -135,11 +135,19 @@ fn over_type_var(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
+// Is `t` a tuple with a member `T?` of a type variable (`vector<(T?, integer)>`)?
+fn absent_member_of_var(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyTuple { elems } => len([for m in elems if m is TyOptional && el_types::type_var(e, el_types::base(m)) >= 0 { 1 }]) > 0,
+    _ => false
+  }
+}
+
 // `Parser::open_literal_element`: the element a parameter `vector<T?>` of a template declares, at
 // any depth of vectors; `TyVoid` for a parameter over anything else.
 fn open_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match el_types::base(t) {
-    TyVector { inner } => if el_types::stores_nullable(e, inner) || !(open_element(e, inner) is TyVoid) { inner } else { ir::TyVoid },
+    TyVector { inner } => if el_types::stores_nullable(e, inner) || absent_member_of_var(e, inner) || !(open_element(e, inner) is TyVoid) { inner } else { ir::TyVoid },
     _ => ir::TyVoid
   }
 }
@@ -175,6 +183,26 @@ fn settled_element(e: el::El, vars: el_vars::Vars, node: integer, want: ir::Type
     }
   }
   if el_types::is_unknown(found) { found } else { el_types::element_binding(e, found) }
+}
+
+// `Parser::open_literal`: the literal `node` built for a place of type `t`, a template's `vector<T?>`
+// or `vector<(T?, integer)>` (a parameter, a field of the record it writes); null for any other type,
+// and where no item says what `T` is.
+pub fn open_literal(e: el::El, vars: el_vars::Vars, node: integer, t: ir::TypeT) -> Ex? {
+  open_e = open_element(e, t);
+  if open_e is TyVoid {
+    return null;
+  }
+  built_e = if over_foreign_type_var(e, t) { settled_element(e, vars, node, open_e) } else { open_e };
+  // (`@C119`: a tuple has no absence to store.  It is built present under the type the parameter
+  // asks, which `check_instance_shapes` refuses at the call.)
+  if built_e is TyOptional && el_types::base(built_e) is TyTuple {
+    return ex(el_ex_literal::vector_value(e, vars, node, elem: el_types::base(built_e)).x.code, ir::TyVector { inner: built_e, dep: [] });
+  }
+  if el_types::is_unknown(built_e) {
+    return null;
+  }
+  el_ex_literal::vector_value(e, vars, node, elem: built_e).x
 }
 
 // The type a literal's item reads as.  An item whose syntax does not name it is read on a copy of
@@ -270,17 +298,9 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
     // `@FR-T-Chk-Vec`, `@FR-G-Mono` — a literal handed to a template's `vector<T?>`.
     if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) && match e.p.nodes[node] { SVecLit { items } => len(items) > 0, _ => false } {
       open_pt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
-      open_e = open_element(e, open_pt);
-      if !(open_e is TyVoid) {
-        built_e = if over_foreign_type_var(e, open_pt) { settled_element(e, vars, node, open_e) } else { open_e };
-        // (`@C119`: a tuple has no absence to store.  It is built present under the type the parameter
-        // asks, which `check_instance_shapes` refuses at the call.)
-        if built_e is TyOptional && el_types::base(built_e) is TyTuple {
-          return ex(el_ex_literal::vector_value(e, vars, node, elem: el_types::base(built_e)).x.code, ir::TyVector { inner: built_e, dep: [] });
-        }
-        if !el_types::is_unknown(built_e) {
-          return el_ex_literal::vector_value(e, vars, node, elem: built_e).x;
-        }
+      built = open_literal(e, vars, node, open_pt);
+      if built != null {
+        return built!;
       }
     }
     // A `[…]` handed to a TEMPLATE's parameter over a type variable has no element type to be
@@ -803,7 +823,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         copied = el_ex_assign_link::peel_materialized(e, bl);
         return if len(copied) == 2 { instance_carried(e, copied[1]!, h, row, tv, flags: flags) } else { "" };
       }
-      if bl.name == "yield_copy" || bl.name == "tuple_member_copy" {
+      if bl.name == "yield_copy" || bl.name == "tuple_member_copy" || bl.name == "tuple_member_move" {
         ysrc = el_ex_tuple::tuple_member_copy_source(e, n);
         if ysrc != null {
           return instance_carried(e, ysrc!, h, row, tv, flags: flags);
@@ -821,7 +841,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
       lowered = bl.name == "tvnull" || bl.name == "tvnullvalue" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvelemread" || bl.name == "tvtupleelem" || bl.name == "tvtuplebox" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
-      if (!lowered && bl.name.starts_with("tv")) || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
+      if (!lowered && bl.name.starts_with("tv")) || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }
       // (A tuple over the variable — the body a `-> (T, integer)` builds, loft#1365 — is

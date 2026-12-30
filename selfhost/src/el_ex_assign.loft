@@ -1006,7 +1006,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     } else if !e.first_pass {
       num_widen = (el_types::base(result) is TyInteger && (el_types::base(t) is TyFloat || el_types::base(t) is TySingle)) || (el_types::base(result) is TySingle && el_types::base(t) is TyFloat);
       stmt_arm = vars.stmt_construct && (t is TyVoid || result is TyVoid);
-      tuple_join_ok = el_types::base(t) is TyTuple && el_types::base(result) is TyTuple && el_ex_if::join_tuple_arms(e, result, t) != null;
+      tuple_join_ok = (el_types::base(t) is TyTuple && el_types::base(result) is TyTuple && el_ex_if::join_tuple_arms(e, result, t) != null) || el_ex_if::widens_record(e, result, t);
       vec_empty_ok = el_types::base(result) is TyVector && el_ex_literal::syntax_tail_empty(e, n);
       nullable_slot_join = (is_nullable_wrapper(e, result) != is_nullable_wrapper(e, t)) && struct_ref(e, el_types::base(if is_nullable_wrapper(e, result) { t } else { result })) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(if is_nullable_wrapper(e, result) { result } else { t }));
       if !(t is TyNull || t is TyNever || el_types::is_unknown(t) || el_ex_if::ends_in_halt(e, l[-1]!) || el_ex_match::sibling_variants(e, t, result) || num_widen || (el_types::base(t) is TyRefVar) || (el_types::base(result) is TyRefVar) || stmt_arm || tuple_join_ok || vec_empty_ok || nullable_slot_join) {

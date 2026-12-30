@@ -317,11 +317,8 @@ What the 57 units and the 2 refusals hold, by blocker:
     the whole program's walk read it before this body (`read_later`)
     (`el_ex_pattern`, `el_ex_loop`: a local kept a dep, so its null init was hoisted ahead
     of a statement and its release moved).
-  Open, `el_ex_deliver`: the number test in `admit_result_ref` and the swap in
-  `move_after_arguments` (183 Phase A locals and 765 result refs declined on it in the whole
-  build of the elaborator).  The swap cannot simply be made always: it renumbers frame
-  numbers, and a return type's deps are attribute numbers that can equal them
-  (`@FR-R-WorkBuffer`'s return-deps clause).
+  `el_ex_deliver`: a local that becomes a buffer takes a new number past the arguments
+  (`past_arguments`), in every build, so no number test decides an admission.
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
   `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced

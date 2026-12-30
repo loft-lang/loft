@@ -987,6 +987,9 @@ pub struct Function {
     /// walk opens a bind whose deps name one of these as a view of it (`@FR-B-View-Base`).
     /// Carried like `text_payload_views`.
     pub const_views: std::collections::HashSet<u16>,
+    /// The names of write places whose address stands while the operands beside them move elements of
+    /// another list (`scopes::held_places`, `@FR-E-Place`): a copy would take the write.
+    pub standing_places: std::collections::HashSet<u16>,
     /// A payload binding onto a VECTOR member of a linked group whose writes the parser spells
     /// against the ORIGIN FIELD (`Parser::resolved_group_write`, `(Col-Group)`), with the
     /// collection type the binding's own spelling passes.  The field spelling does not name the
@@ -1353,6 +1356,7 @@ impl Function {
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
             const_views: std::collections::HashSet::new(),
+            standing_places: std::collections::HashSet::new(),
             group_write_views: HashMap::new(),
             tuple_backings: HashMap::new(),
             tuple_backings_seen: std::collections::HashSet::new(),
@@ -1664,6 +1668,7 @@ impl Function {
         self.materialised_views
             .clone_from(&other.materialised_views);
         self.const_views.clone_from(&other.const_views);
+        self.standing_places.clone_from(&other.standing_places);
         self.group_write_views.clone_from(&other.group_write_views);
         // CARRIED for the same reason, and read by the same pass.
         self.tuple_backings.clear();
@@ -1815,6 +1820,7 @@ impl Function {
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
             const_views: other.const_views.clone(),
+            standing_places: other.standing_places.clone(),
             group_write_views: other.group_write_views.clone(),
             tuple_backings: other.tuple_backings.clone(),
             tuple_backings_seen: std::collections::HashSet::new(),
