@@ -309,11 +309,20 @@ impl Parser {
 
     /// `@FR-Col-Group` — a write to `x.es!`, `x.es?` or `x.es ?? []` owes the group what a write to
     /// `x.es` owes it.  The check is made ahead of the write, in what this answers, and `place` is a
-    /// name for the list it found from then on, so the path runs once.  Empty where `place` is no
-    /// checked read of a member of a group.
-    pub(crate) fn open_checked(&mut self, place: &mut Value, tp: &Type) -> Vec<Value> {
+    /// name for the list it found from then on, so the path runs once.  A path with a call in it that
+    /// checks nothing is held at its record ([`Self::hold_calling_place`]; `beside` is its).  Empty for
+    /// any other.
+    pub(crate) fn open_checked(
+        &mut self,
+        place: &mut Value,
+        tp: &Type,
+        beside: &[Value],
+    ) -> Vec<Value> {
         let Some((origin, held)) = self.hold_checked(place, tp) else {
-            return Vec::new();
+            return self
+                .hold_calling_place(place, tp, beside)
+                .into_iter()
+                .collect();
         };
         let opened = self.create_unique("opened", tp);
         self.vars.set_type(opened, tp.clone());
@@ -323,6 +332,50 @@ impl Parser {
         self.vars.mv_field_origin.insert(opened, origin);
         let checked = std::mem::replace(place, Value::Var(opened));
         held.into_iter().chain([v_set(opened, checked)]).collect()
+    }
+
+    /// `@FR-E-Place` — a write to `place`, a member of a linked group, names the record it lies in
+    /// again for every other member.  Where the path to that record calls something (`pick(e, 0).es`,
+    /// `e.ds[next(e)].es`), the record is held in a variable first, so the path runs once.  Not where
+    /// something `beside` it, an index, a key or the value written, may move the record.
+    pub(crate) fn hold_calling_place(
+        &mut self,
+        place: &mut Value,
+        tp: &Type,
+        beside: &[Value],
+    ) -> Option<Value> {
+        if self.first_pass
+            || !self.addressing_has_effects(place)
+            || beside.iter().any(|v| self.may_move_a_record(v))
+        {
+            return None;
+        }
+        self.hold_group_record(place, tp, u16::MAX)
+    }
+
+    /// Does `v` call something that is handed more than a scalar or a text, so that a record held over
+    /// it may have moved?
+    fn may_move_a_record(&self, v: &Value) -> bool {
+        v.any_node(&mut |n| match n {
+            Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => true,
+            Value::Call(d, _) => {
+                let def = self.data.def(*d);
+                !def.name().starts_with("Op")
+                    && def.attributes().iter().any(|a| {
+                        !matches!(
+                            a.typedef.base(),
+                            Type::Integer(_)
+                                | Type::Boolean
+                                | Type::Float
+                                | Type::Single
+                                | Type::Character
+                                | Type::Text(_)
+                                | Type::Enum(_, false, _)
+                        )
+                    })
+            }
+            _ => false,
+        })
     }
 
     /// What a write to an opened list owes the group (`owed`), made only where the list it found is
@@ -356,7 +409,8 @@ impl Parser {
         if !super::walk_position::is_stdlib_sort_fn(&self.data, *d) || args.is_empty() {
             return;
         }
-        let mut ops = self.open_checked(&mut args[0], tp);
+        let (list, beside) = args.split_at_mut(1);
+        let mut ops = self.open_checked(&mut list[0], tp, beside);
         let holders = self.group_holders(&args[0], None);
         let resets = self.group_sibling_resets(&holders);
         if resets.is_empty() {
