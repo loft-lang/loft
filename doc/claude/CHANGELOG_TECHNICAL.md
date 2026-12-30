@@ -10,6 +10,12 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### An arm that hands on a generic's list releases its own list alone
+
+`materialize_vector_arms_collect` released the backing an arm's block type names, meant for a literal that lost its borrow
+list.  The arm of a generic call carries the type of the whole branch, so that was the other arm's backing, which this
+path never wrote (`@FR-H-Free`).  An arm whose own local was released releases nothing more.  No release carried it.
+
 ### A `??` answer is not copied out of a buffer already cleared (loft#3614)
 
 In a circle of calls, `f(h!.n) ?? Leaf { … }` at a tail or a `return` leaves the `??` temp in the return buffer.  The copy
