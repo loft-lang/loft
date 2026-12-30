@@ -9,6 +9,7 @@
 use ir;
 use type_hooks;
 use own;
+use binds;
 use scope_fn;
 use scope_scan;
 use scope_scan_set;
@@ -289,12 +290,28 @@ fn leaves(b: ir::Bundle, f: ir::Function, create_stack: integer, src: ir::Node) 
         } else {
           -1
         };
-        out += [if lv >= 0 { Leaf { kind: 2, v: lv } } else { Leaf { kind: 3, v: -1 } }];
+        out += [if lv >= 0 { Leaf { kind: 2, v: lv } } else if of_an_unnamed(b, l) { Leaf { kind: 4, v: -1 } } else { Leaf { kind: 3, v: -1 } }];
       },
       _ => { out += [Leaf { kind: 3, v: -1 }]; }
     }
   }
   out
+}
+
+// Is `n` a member of a value nothing names yet (`box(1).rs`, `Box { … }.rs`)?  Its statement releases that value, members
+// and all, so a copy of the member is a second one (`@FR-H-Copy-Refuse`).
+fn of_an_unnamed(b: ir::Bundle, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => {
+      if len(args) == 0 || !b.data.definitions[def_nr]!.name.starts_with("OpGet") { return false; }
+      match scope_fn::unspan(args[0]!) {
+        NdCall { def_nr: from } => binds::loft_defined(b, from) || of_an_unnamed(b, args[0]!),
+        NdBlock { block } => block[0]!.name == "Object",
+        _ => false
+      }
+    },
+    _ => false
+  }
 }
 
 fn assigned(fr: Frame, var: integer) -> vector<Leaf> {
@@ -420,6 +437,9 @@ fn written_leaf(b: ir::Bundle, fr: Frame, leaf: Leaf, placement: integer, follow
   if leaf.kind == 2 {
     return refuse(fr, "var", leaf.v);
   }
+  if leaf.kind == 4 {
+    return refuse(fr, "container", -1);
+  }
   var = leaf.v;
   if scope_fn::has(fr.buffers, var) {
     return LEASE_MOVE;
@@ -466,6 +486,7 @@ fn refuse_owner(fr: Frame, container: integer) -> integer {
 
 // The name the author wrote for the value the last refusal names, "" for one the compiler made.
 fn author_name(fr: Frame) -> text {
+  if fr.whose < 0 { return ""; }
   v = resolve_view(fr, fr.whose).root;
   if (scope_fn::is_compiler_generated(fr.f, v) && !scope_fn::is_argument(fr.f, v)) || scope_fn::fn_label(fr.f, v) == "__closure" {
     ""

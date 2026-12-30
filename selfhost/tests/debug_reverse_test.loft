@@ -126,7 +126,7 @@ fn lines_of(starts: const vector<u32>, lines: const vector<u32>, d: integer) -> 
 }
 
 fn open_mini(source: text, end_line: integer) -> MiniDbg {
-  d = "{temp_dir() ?? "."}/loft-rev-mini-{now()}-{ticks()}";
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-rev-mini-{now()}-{ticks()}";
   assert(mkdir_all(d).ok(), d);
   pfile = "{d}/prog.loft";
   ifile = "{d}/prog.store";

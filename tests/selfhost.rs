@@ -15,6 +15,8 @@ use loft::file_access as fa;
 use std::path::PathBuf;
 
 fn loft() -> PathBuf {
+    // Ensure Cargo builds `loft-dap` beside `loft` whenever `selfhost` tests run (`debug_wire_test.loft`).
+    let _ = env!("CARGO_BIN_EXE_loft-dap");
     PathBuf::from(env!("CARGO_BIN_EXE_loft"))
 }
 

@@ -3624,6 +3624,11 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
   code = if e.first_pass { body } else { text_dest(e, vars, body) };
   if !e.first_pass {
     code = el_refhome::rotate_loop_retbufs(e, vars, code);
+    // (An exit before the end may answer such a call too: `if n > most { return names(j); }`.)
+    buf = el_ex_return::vector_buffer(e, vars);
+    if buf >= 0 {
+      code = match code { NdBlock { block: fb } => ir::NdBlock { block: [el_ex_deliver_exit::fill_forwarder_binds(e, vars, fb[0]!, buf) ?? fb[0]!] }, _ => code };
+    }
   }
   match code {
     NdBlock { block } => {

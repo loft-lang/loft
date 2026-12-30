@@ -209,7 +209,7 @@ fn output_name(var_name: text) -> text {
   if n == "" || ["1", "true", "-"].contains(n) || is_abs_output(n) {
     n
   } else {
-    pwd = (env_variable("PWD") ?? ".").replace("\\", "/");
+    pwd = crt::real_path(".").replace("\\", "/");
     "{pwd}/{n}"
   }
 }
