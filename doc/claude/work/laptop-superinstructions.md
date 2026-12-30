@@ -18,6 +18,7 @@ Merge `tuxedo-merger` before you go on: it holds the merge of #3440, your #3385 
 | 10 | **#3477**: a slice of a list field as a statement of its own (`e.v[0..1];`) stops the compiler; warn of a value nobody uses, as for other such statements | as the issue says |
 | 11 | **#3492** and **#3513**, one set of false warnings beside the joined #3404: `?? R { … }` leaves the `?` on a record chosen by an `if`, and a store through a `&T?` parameter is judged by what a guard showed of a read | no warning on both programs, and the right ones still there; both halves |
 | 12 | **#3516**: the prompt refuses a struct named like an enum variant of the standard library, which a file accepts | the prompt answers as the file does, both halves |
+| 13 | **#3517**: one index out of range is logged twice when the vector's records are referred to elsewhere | it is logged once, both halves |
 
 ## Where new cells go
 

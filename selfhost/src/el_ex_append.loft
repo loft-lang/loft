@@ -125,6 +125,25 @@ fn vector_of_vectors(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+// Is the element `place`, picked by `index`, bound to a `__place_N` once before items are written
+// through it (`@FR-E-Asgn-Compound`): its index is no constant or variable, or a step before it runs
+// a call or a `!` (`def(e, next(c)).vv[0] += [1, 2]`, `e.ds[i]!.vv[0]! += [1]`)?
+fn finds_with_effect(e: el::El, place: ir::Node, index: ir::Node) -> boolean {
+  picked = el_ir::unspan(index);
+  !(picked is NdInt || picked is NdVar) || el_ex_place::addressing_has_effects(e, place)
+}
+
+// The `__place_N` an element of the vector `outer` is held in: typed as that vector, borrowing its
+// `root`; -1 where no variable owns the vector, whose holder then frees it and not this name.
+fn element_place(e: el::El, vars: el_vars::Vars, outer: ir::Node, root: integer) -> integer {
+  held = el_types::without_deps(el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(outer))));
+  place = el_vars::create_unique(vars, "_place", el_types::with_deps(held, if root >= 0 { [root] } else { [] }));
+  if root < 0 {
+    el_vars::set_skip_free(vars, place, "elem_place");
+  }
+  place
+}
+
 #long "inherited"
 pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces: boolean = false) -> Ex {
   vars.keyed_stage_len = 0;
@@ -176,10 +195,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         el_vars::set_var_type(vars, evelm_v, ir::TyVector { inner: in_el_v, dep: if evr_v >= 0 { [evr_v] } else { [] } });
         ops_v: vector<ir::Node> = [];
         recv_v = ev_place;
-        idx_v = el_ir::unspan(eva[2]!);
-        if !(idx_v is NdInt || idx_v is NdVar) {
-          evouter_v = el_types::without_deps(el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(eva[0]!))));
-          evp_v = el_vars::create_unique(vars, "_place", el_types::with_deps(evouter_v, if evr_v >= 0 { [evr_v] } else { [] }));
+        if finds_with_effect(e, ev_place, eva[2]!) {
+          evp_v = element_place(e, vars, eva[0]!, evr_v);
           ops_v += [el_ir::v_set(evp_v, ev_place)];
           recv_v = ir::NdVar { n: evp_v };
         }
@@ -232,11 +249,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         }
         ops: vector<ir::Node> = [];
         recv = ev_place;
-        idx = el_ir::unspan(eva[2]!);
-        if !(idx is NdInt || idx is NdVar) || ev_rep_n >= 0 {
-          evroot = place_root(e, el_ir::unspan(eva[0]!));
-          evouter = el_types::without_deps(el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(eva[0]!))));
-          evp = el_vars::create_unique(vars, "_place", el_types::with_deps(evouter, if evroot >= 0 { [evroot] } else { [] }));
+        if finds_with_effect(e, ev_place, eva[2]!) || ev_rep_n >= 0 {
+          evp = element_place(e, vars, eva[0]!, evr);
           ops += [el_ir::v_set(evp, ev_place)];
           recv = ir::NdVar { n: evp };
         }
@@ -269,11 +283,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         }
         opst: vector<ir::Node> = [];
         recvt = ev_place;
-        idxt = el_ir::unspan(eva[2]!);
-        if !(idxt is NdInt || idxt is NdVar) {
-          evroott = place_root(e, el_ir::unspan(eva[0]!));
-          evoutert = el_types::without_deps(el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(eva[0]!))));
-          evpt = el_vars::create_unique(vars, "_place", el_types::with_deps(evoutert, if evroott >= 0 { [evroott] } else { [] }));
+        if finds_with_effect(e, ev_place, eva[2]!) {
+          evpt = element_place(e, vars, eva[0]!, evrt);
           opst += [el_ir::v_set(evpt, ev_place)];
           recvt = ir::NdVar { n: evpt };
         }
@@ -318,10 +329,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         }
         ops2: vector<ir::Node> = [];
         recv2 = ev_place;
-        idx2 = el_ir::unspan(eva[2]!);
-        if !(idx2 is NdInt || idx2 is NdVar) {
-          evouter2 = el_types::without_deps(el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(eva[0]!))));
-          evp2 = el_vars::create_unique(vars, "_place", el_types::with_deps(evouter2, if evr2 >= 0 { [evr2] } else { [] }));
+        if finds_with_effect(e, ev_place, eva[2]!) {
+          evp2 = element_place(e, vars, eva[0]!, evr2);
           ops2 += [el_ir::v_set(evp2, ev_place)];
           recv2 = ir::NdVar { n: evp2 };
         }
