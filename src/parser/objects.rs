@@ -5656,7 +5656,7 @@ impl Parser {
                     .set_name(crate::variables::VarName::written(&src_id), for_var);
             }
             self.vars.defined(for_var);
-            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
+            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
             let if_step = self.loop_filter();
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
             // length (`@FR-I-For`), as the statement `for` and the comprehension end.

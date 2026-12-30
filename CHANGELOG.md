@@ -419,6 +419,19 @@ does so for `v = maybe(1)!`, `v = maybe(1) ?? return`, a member of a tuple, and 
 the spot: `len(make(1))`, `show(maybe(1)!)`, `make(1)[0]!.id`.  The hooks run when the call that reads
 the list has returned.  A program that released such elements itself releases them twice now (#3134).
 
+**A record literal reads the old value of the place it replaces.**  `q = Arm { t: q.f, f: q.t }` gave two
+empty fields, and nothing said so, where a field is typed `R?` or as an enum whose variants carry fields;
+an element (`v[0] = Arm { t: v[0]!.f, … }`) lost them alike (#3278).
+
+**A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
+every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
+held for a partial key, `rev(…)`, a comprehension and a loop in a format string.  A closure in such a loop
+that keeps an element of a call's answer is now refused where the answer has an `operator drop`, as it was
+for a loop over the whole collection: put the answer in a variable first (#3281).
+
+**A loop over a `sorted` or an `index` in what a `!` holds no longer ends the program.**
+`for c in maybe(1)!.a { … }` stopped with "a store was freed twice" (#3283).
+
 **A slice of a call's list runs the drop hooks of the whole list.**  `for x in made()[0..2] { … }` ran the hook
 of no element.  Each element's hook now runs once, those outside the slice too, where the loop ends, as it
 does for `v = made(); for x in v[0..2] { … }`.  A slice of what a function in a variable answers,
@@ -1229,10 +1242,6 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 change is not used.**  In a function that copies its parameter, `v = list; v.remove(0);` took the
 element out of the caller's list, and so did a call of a function that changes `v` through a `&`
 parameter, when nothing read its answer (#3602).
-
-**A record literal reads the old value of the place it replaces.**  `q = Arm { t: q.f, f: q.t }` gave two
-empty fields, and nothing said so, where a field is typed `R?` or as an enum whose variants carry fields;
-an element (`v[0] = Arm { t: v[0]!.f, … }`) lost them alike (#3278).
 
 **A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
 memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
