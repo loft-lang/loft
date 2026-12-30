@@ -211,9 +211,10 @@ a result: send the case.
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
-## Answers: claims 1, 2, 4, 5, 9 and 11
+## Answers: claims 1, 2, 4, 5, 9, 10 and 11
 
-**1 holds for 29 of the 32 facts, and 2 falls.  4 and 5 hold for the three facts tried.**  9 is counted.  Claim 1 was read from the source; no term
+**1 holds for 29 of the 32 facts, and 2 falls.  4 holds for the three facts tried, 5 as far as it was tried.**
+9 is counted, 10 half measured, 11 read.  Claim 1 was read from the source; no term
 was built.
 
 ### Claim 1: the facts as terms
@@ -266,8 +267,8 @@ can be counted twice, as two traces see them.  `sub_rule_pure` was asked only af
 `return_places`, met a function whose own walk had not ended.
 
 **The smallest change to the design** is one stage before P, for these answers, under the group rule of
-@PLN251: a function outside the asker's circle answers with its conclusion, one inside it with what its first
-reading (the body sweep) found, which the header holds as `@swept`.  The declaration alone is not enough (below).
+@PLN251: a function outside the asker's circle answers with its conclusion.  One inside it has no safe answer
+today: neither its declaration nor what its first reading found is enough (below).
 They stay closed answers in the header, and the list of asked answers rebuilds a file when one moves.  Within a
 circle nothing is taken from a conclusion, so nothing can support itself.  The price: an edit that moves
 such an answer parses the files that asked again, callees first, instead of once.  Between the stages the facts
@@ -282,14 +283,14 @@ where the callee's final return borrows a parameter the text names and the decla
 | the elaborator | 4835 | 6554 | 334 | 123 |
 
 So a stage that answers with the declaration would tell 123 calls of the elaborator that a list or record is
-theirs when it is a view of what they handed in.  The first reading is nearly right: of the 19062 functions it
+theirs when it is a view of what they handed in.  The first reading comes close and is not enough: of the 19062 functions it
 differs from the end in 80, of which 12 are in a circle.  In 11 the end borrows MORE, 4 of them in a circle
 (`convert_arm_tail`, `nested_first_pass`, `staged_arms`, `own_handed_binds`).
 
 **Those are wrong answers, in the whole build of today too.**  A function that answers its parameter by way of a
 member read later in its circle is taken to answer a fresh record; the caller copies it and frees it, and with it
 its own list.  Of 800 generated programs of 3 to 5 functions that call each other, 194 had such a late borrow and
-2 used a freed record, on both backends (`probes/late_borrow.loft`, twelve lines).  So the first reading is no
+2 used a freed record, on both backends (loft#3582, `probes/late_borrow.loft`, twelve lines).  So the first reading is no
 answer for a circle either.  What a return borrows has to be solved like the other facts: a function's own part
 says which parameter it answers itself, and which call it answers with which of its parameters handed on; the
 borrows are the smallest set that satisfies those of the whole circle.  Nothing in that has a "not".  When the
@@ -308,6 +309,10 @@ read.  It was compared exactly with the answer of the whole build.
 | hidden buffers | 37 suite programs with one (of 1176) | all 74 functions equal |
 | the same | the elaborator: 3526 functions with a buffer, 2265 of them only through what they call | all equal |
 
+- **How far claim 5 goes**: the order was shuffled for `disturbs` on suite programs and the small circle, and for
+  `appends_only` on paper.  Not for the hidden buffers, and there is no result yet for the elaborator.
+- **The rows need a function's file or number, not its name alone**: 4098 functions of the elaborator share a name
+  with another.  A row found by name joins two functions into one, and the solver then did not stop.
 - **The term of the hidden buffers** is, for each element type: a function's own number, plus the largest number
   among the callees outside its circle.  It is the largest and not the sum, as one frame lends the same buffer to
   each call in turn.  What a function shares with its own recursion is not handed on.  A function that can take no
@@ -326,6 +331,21 @@ alone and whole, for `vector_writes`, `forwards_foreign`, `return_places`, `rebi
 every unit was equal, and so were the answers of the interpreter and of both C builds.  One HEADER differs: at 8 calls
 `forwards_foreign` is "yes" alone and not answered in the whole build.  A third file built on that header had the
 same unit.  The chain did not reach the bound of `buffer_complete`: only its last function is asked.
+
+### Claim 10: how much memory the bodies are
+
+The elaborator in one build to C, 488 files.
+
+| | |
+|---|---|
+| peak of the whole build | 4.1 GB, in 967 seconds on a loaded machine |
+| all bodies, before the rewrites | 234 MB, 5.9 million nodes |
+| all variables | 104 MB, 466 thousand |
+| the largest single file, bodies and variables | 5 MB (`el_ex_deliver.loft`) |
+
+The bodies and variables are counted by the size of their records, so the lists inside them come on top.  They are
+at least 340 MB of the 1.1 GB the process held at that moment.  What the other 3 GB of the peak are is not looked at,
+and neither is the second half of the claim: a file's visits with its IR kept, packed and parsed again.
 
 ### Claim 11: who reads a body after its code is written
 
