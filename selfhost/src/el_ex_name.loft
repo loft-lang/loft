@@ -521,11 +521,16 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
   ft = el::def(e, vd).attributes[a]!.typedef[0];
   is_text = el_types::base(ft) is TyText;
   heap = match el_types::base(ft) { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { is_ref } => is_ref, _ => false };
-  keyed_cap = keyed_kind(el_types::base(ft)) && !(ft is TyOptional);
+  keyed_cap = keyed_kind(el_types::base(ft));
   if keyed_cap {
     ft = el_types::without_deps(ft);
   }
-  if !el_convert::plain_scalar(el_types::base(ft)) && !is_text && !heap && !keyed_cap {
+  if el_types::base(ft) is TyFunction && !e.first_pass && el_ex_object::fn_field_split(e, vd, el::def(e, vd).attributes[a]!.name) {
+    field_name = el::def(e, vd).attributes[a]!.name;
+    el::diag_error(e, -1, "the closure in field `{field_name}` cannot be bound by a pattern: a binding would outlive the record that holds it — match the field as `{field_name}: _` and call it as `.{field_name}(…)` on the matched value");
+    return null;
+  }
+  if !el_convert::plain_scalar(el_types::base(ft)) && !el_convert::plain_enum(el_types::base(ft)) && !is_text && !heap && !keyed_cap && !(el_types::base(ft) is TyTuple) && !(el_types::base(ft) is TyFunction) {
     refuse_known(e, ft, "an `is` capture of a field of this type: {type_kind(ft)}");
     return null;
   }
