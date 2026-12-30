@@ -124,6 +124,10 @@ cures against without them.  The first two answered right without the cures and 
 | `write` | `H-FreeTwice/a-call-whose-answer-is-copied-keeps-out-of-the-callers-buffer` | M2 and M3, on the buffer at the early `return null` | that nothing was built in the buffer on that path |
 | `write_dense` | the same | M2 and M3, on `g` at the end | that `g` never stands in the caller's buffer |
 
+`passdown` is one of a class: `scripts/return_drift.py --list` names 75 functions' returns that
+borrow in pass 1 and not in pass 2, many of them of the form `q = p; q`.  Those emit no test today.
+One cure is written for both: pass 1 reads a bind that copies as a copy.
+
 ## Decisions for the owner
 
 Only a question that changes what a program means goes to the owner; a choice between
