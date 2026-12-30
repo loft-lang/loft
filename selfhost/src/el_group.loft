@@ -773,7 +773,9 @@ pub fn given(e: el::El, tp: integer, off: integer, before: const vector<integer>
 
 // The re-index a struct literal owes (loft#1266): `bulk` are the byte offsets of its vector members filled in
 // bulk, `handed` those of every collection member it gives records to.  `group_filled_twice`.
-pub fn literal_fills(e: el::El, r: ir::Node, tp: integer, bulk: const vector<integer>, handed: const vector<integer>) -> vector<ir::Node> {
+// The other members forget the records `body`, the literal so far, has filed in them already
+// (`files_in_group`): the first elements of a list, before a part of it that comes in bulk.
+pub fn literal_fills(e: el::El, r: ir::Node, tp: integer, bulk: const vector<integer>, handed: const vector<integer>, body: const vector<ir::Node>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for off in bulk {
     f = field_at(e, tp, off);
@@ -783,9 +785,13 @@ pub fn literal_fills(e: el::El, r: ir::Node, tp: integer, bulk: const vector<int
     content = el_schema::struct_fields(e, tp)[f]!.content;
     place = el::cl(e, "OpGetField", [r, ir::NdInt { n: off }, ir::NdInt { n: content }]);
     ms = el_ex_object::keyed_group_members(e, tp, off);
-    given = len([for m in ms if handed.contains(m.off) { 1 }]);
+    made_in = Holder { tag: 0, value: ir::NdNull, place, base: r, tp, off };
+    twice = len([for m in ms if handed.contains(m.off) { 1 }]) > 1;
+    for op in body {
+      twice = twice || files_in_group(e, op, made_in);
+    }
     for m in ms {
-      if given > 1 && m.off != off {
+      if twice && m.off != off {
         out += [el::cl(e, "OpClearKeyed", [el_ex_object::keyed_field_at(place, m.off, m.content), ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }])];
       }
     }
