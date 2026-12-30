@@ -2607,6 +2607,22 @@ impl Parser {
                 return code;
             }
         }
+        // `@FR-E-Asgn` — a whole tuple is stored member by member at the field's place, as the
+        // twin's write is.
+        if op == "="
+            && let Type::Tuple(elems) = f_type.base()
+            && let Value::Tuple(reads) = to.unspan()
+            && let Some((host, first)) = reads
+                .first()
+                .and_then(crate::parser::expressions::leaf_tuple_lhs)
+        {
+            let elems = elems.clone();
+            let at = (first as u16).saturating_sub(self.first_leaf_offset(&elems));
+            let mut value = value;
+            self.convert(&mut value, &src_tp, &f_type);
+            let ops = self.tuple_place_write(&host, at, &elems, value);
+            return v_block(ops, Type::Void, "tuple_field_set_via_assign");
+        }
         // `+=` (deferred as `+`) on a keyed field files the records the template built apart into the field, as
         // the twin's literal files each into it: through `record_finish`, by the field's number
         // (`OpFillKeyed`).  The template's buffer is released by its scope.  `FILL_KEYED_SOURCE`

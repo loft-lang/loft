@@ -6448,6 +6448,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if is_keyed(var_tp) && Self::open_field_place(val).is_some() {
             *val = Value::Null;
         }
+        // Nor is a whole tuple the place of a list in the tuple written to it (`v[0] = ([9], 2)`).
+        if matches!(val.unspan(), Value::Tuple(_))
+            || matches!(val.unspan(), Value::Block(bl)
+                if bl.name == "tuple_unbox" || bl.name == Self::TV_TUPLE_READ)
+        {
+            *val = Value::Null;
+        }
         let mut assign_tp = var_tp.content();
         // @PLN25 E2 — a KEYED collection's `content()` yields `Reference(__nullable<S>)`
         // (Hash/Sorted/Index wrap the content def in a Reference), but literal-element

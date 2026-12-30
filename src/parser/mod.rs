@@ -5036,6 +5036,12 @@ pub(crate) fn find_written_vars_by(
             {
                 collect_write_roots(receiver, data, written);
             }
+            // So does the write of a tuple of a type variable into an element (`TV_TUPLE_ELEM`).
+            if block.name == Parser::TV_TUPLE_ELEM
+                && let Some(place) = block.operators.first()
+            {
+                collect_write_roots(place, data, written);
+            }
             for item in &block.operators {
                 find_written_vars_by(item, data, vars, written, callee_writes);
             }

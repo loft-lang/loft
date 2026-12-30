@@ -30,7 +30,7 @@ fn lhs_root_var(v: &Value) -> Option<u16> {
 /// `(host_ref, first_element_position)` where `first_element_position`
 /// equals `host_field_pos + element_offset[0]`.  For nested-tuple
 /// reads, recurses into the inner `Value::Tuple`.
-fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
+pub(crate) fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
     // Plan-07 phase 1: unspan() so wraps on `.` (step 1.12) don't
     // hide the field-read shape of the tuple-LHS.
     match v.unspan() {
@@ -5360,10 +5360,12 @@ use a separate collection or add after the loop"
         if self.amp_pending {
             return None;
         }
-        let Type::RefVar(inner) = self.vars.tp(p).base() else {
-            return None;
+        // A local linked to a stored tuple (`e = &v[0]`) is typed by the tuple's record itself.
+        let declared = match self.vars.tp(p).base() {
+            Type::RefVar(inner) => inner.base().clone(),
+            linked if self.vars.is_amp_link(p) => linked.clone(),
+            _ => return None,
         };
-        let declared = inner.base().clone();
         let (record, members) = match &declared {
             Type::Tuple(elems) => (None, elems.clone()),
             Type::Reference(d, _) if self.data.def(*d).name().starts_with("__tuple<") => {
