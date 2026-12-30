@@ -2828,6 +2828,22 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
               cnslot = el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, cbd, el::def(e, cbd).attributes[index]!.name) }, ir::NdInt { n: el::def(e, csyn).known_type }]);
               return ex(cnslot, el_types::without_deps(cmt));
             }
+            // A call's tuple chosen by an `if` or a `match` is that record, whichever arm answers it: its
+            // member is the record's field, as it is off the call (`@FR-T-Record`).
+            chosen = match el_ir::unspan(x.code) { NdIf => true, NdBlock => true, _ => false };
+            if chosen && (te == null || te! != vars.place_tuple.subject) {
+              if e.first_pass {
+                cm1 = el_types::without_deps(cmt);
+                return ex(ir::NdNull, if x_opt && !(cm1 is TyOptional) { ir::TyOptional { inner: cm1 } } else { cm1 });
+              }
+              note_tuple_read(e, vars, cbd, index, x.code);
+              cgot = field_get(e, cbd, index, x.code);
+              if cgot != null {
+                cgv = match el_types::base(cmt) { TyTuple { elems: cse } => untag_nested_tuple_read(e, vars, cgot!, cse, []), _ => cgot! };
+                cm2 = el_types::without_deps(cmt);
+                return ex(cgv, if x_opt && !(cm2 is TyOptional) { ir::TyOptional { inner: cm2 } } else { cm2 });
+              }
+            }
           }
         },
         _ => {}
