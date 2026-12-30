@@ -24,8 +24,10 @@ fn run(first: text, second: text = "--no-warnings", set: text = "LOFT_NO_COMPILE
   d = "{temp_dir() ?? "."}/loft-no-compiler-{now()}-{ticks()}";
   assert(mkdir_all("{d}/empty").ok(), d);
   _ = file("{d}/p.loft").write("fn main() {{ println(\"sum {{1 + 7}}\"); }}\n");
-  // (`env` is found before the search path it sets is.)
-  c: process::Command = "env -u LOFT_CC -u CC {process::args(["PATH={d}/empty", "LOFT_NO_CACHE=1", set])} {process::path(beside())} {process::flag(first)} {process::flag(second)} {process::path("{d}/p.loft")}";
+  // (`env` is found before the search path it sets is.)  Windows finds the `cl` of its Build Tools without a search
+  // path: there the compiler that is named is not there.
+  none = if (env_variable("OS") ?? "") == "Windows_NT" { "LOFT_CC={d}/empty/cc.exe" } else { "LOFT_NO_COMPILER_TEST=1" };
+  c: process::Command = "env -u LOFT_CC -u CC {process::args(["PATH={d}/empty", "LOFT_NO_CACHE=1", none, set])} {process::path(beside())} {process::flag(first)} {process::flag(second)} {process::path("{d}/p.loft")}";
   r = c.run(timeout: 120000);
   gone: process::Command = "rm -rf {process::path(d)}";
   _ = gone.run();

@@ -1,0 +1,2220 @@
+=== a_test_file_that_adds_a_keyed_collection_still_passes
+--- file lib/q.loft
+use r;
+
+pub fn sum(v: vector<r::Row>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e.n; }
+  s
+}
+
+pub fn opt(v: vector<r::Row?>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e?.n; }
+  s
+}
+--- file lib/r.loft
+pub struct Row { pub key: text, pub n: integer }
+--- file tests/t.loft
+use r;
+use q;
+
+
+
+fn test_sum() {
+  assert(q::sum([r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }]) == 708, "sum");
+}
+--- loft 0 test --native --lib lib tests/t.loft
+  ok    tests/t.loft  (1 fn: test_sum)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- file tests/t.loft
+use r;
+use q;
+
+struct Bag { rows: hash<r::Row[key]> }
+
+fn test_sum() {
+  assert(q::sum([r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }]) == 708, "sum");
+}
+--- loft 0 test --native --lib lib tests/t.loft
+  ok    tests/t.loft  (1 fn: test_sum)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+=== a_remote_library_with_no_address_refuses_and_says_which_variable
+--- file matrix/consumer.loft
+use svc::*;
+fn main() {
+    println("scalars {add(2, 3)} {e_i8(-128)} {e_u16(65535)} {e_single(0.5 as single)} {flag(true)}");
+    println("text {shout("héllo ✓")}");
+    p = P { x: 7, label: "abc" };
+    println("struct {sum_p(p)}");
+    q = make_p(4);
+    println("made {q.x} {q.label}");
+    v = make_v(5);
+    println("vector {total(v)} {len(v)} {v[4].label}");
+    empty: vector<P> = [];
+    println("empty {total(empty)} {len(empty)}");
+    absent: P? = null;
+    println("null {maybe(q)} {maybe(absent)}");
+    println("write {bump(p)} sees {p.x} {p.label}");
+    println("append {push(v)} sees {len(v)} {v[5].label}");
+    acc = 0;
+    for i in 0..50 { acc += total(v) + add(i, 1); }
+    println("loop {acc}");
+}
+--- file matrix/libs/svc/loft.toml
+[package]
+name = "svc"
+version = "0.1.0"
+
+[library]
+placement = "remote"
+--- file matrix/libs/svc/src/svc.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+pub fn e_i8(v: i8) -> i8 { v }
+pub fn e_u16(v: u16) -> u16 { v }
+pub fn e_single(v: single) -> single { v }
+pub fn flag(b: boolean) -> boolean { !b }
+pub fn shout(s: text) -> text { "<{s}>" }
+pub fn sum_p(p: P) -> integer { p.x + len(p.label) }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+pub fn total(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<P>) -> integer {
+    v += [P { x: 99, label: "new" }];
+    len(v)
+}
+pub fn maybe(p: P?) -> integer { if p == null { -1 } else { p.x } }
+--- file noaddr/consumer.loft
+use svc::*;
+fn main() { println("v = {add(2, 3)}"); }
+--- file noaddr/libs/svc/loft.toml
+[package]
+name = "svc"
+version = "0.1.0"
+
+[library]
+placement = "remote"
+--- file noaddr/libs/svc/src/svc.loft
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- loft 1 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/noaddr/libs <d>/noaddr/consumer.loft
+loft: library 'svc' declares placement = "remote" but no address is configured — set LOFT_REMOTE_SVC=host:port to say where it runs
+=== the_cells_hold_on_both_backends_in_every_switch_state_under_the_falsifiers
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/157-record-ptr.loft
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/157-record-ptr.loft
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_RECORD_PTR=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/157-record-ptr.loft
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_VECTOR_BASE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/157-record-ptr.loft
+ok
+=== the_copy_and_the_loop_answer_the_same_lines_on_both_backends
+--- loft 0 --interpret <loft>/tests/scripts/174-slice-copy.loft
+slice copy ok
+--- loft 0 LOFT_NO_SLICE_COPY=1 --interpret <loft>/tests/scripts/174-slice-copy.loft
+slice copy ok
+--- loft 0 --native <loft>/tests/scripts/174-slice-copy.loft
+slice copy ok
+--- loft 0 LOFT_NO_SLICE_COPY=1 --native <loft>/tests/scripts/174-slice-copy.loft
+slice copy ok
+--- loft 0 --interpret <loft>/tests/scripts/174-a-slice-is-a-vector-wherever-a-vector-is-expected.loft
+slice value ok
+--- loft 0 LOFT_NO_SLICE_COPY=1 --interpret <loft>/tests/scripts/174-a-slice-is-a-vector-wherever-a-vector-is-expected.loft
+slice value ok
+--- loft 0 --native <loft>/tests/scripts/174-a-slice-is-a-vector-wherever-a-vector-is-expected.loft
+slice value ok
+--- loft 0 LOFT_NO_SLICE_COPY=1 --native <loft>/tests/scripts/174-a-slice-is-a-vector-wherever-a-vector-is-expected.loft
+slice value ok
+=== a_program_defines_every_private_stdlib_name
+--- file private_names.loft
+fn __cursor_slice() -> integer { 0 }
+fn __cursor_steps() -> integer { 1 }
+fn __cursor_text() -> integer { 2 }
+fn __cursor_text_plain() -> integer { 3 }
+fn __cursor_text_slice() -> integer { 4 }
+fn __cursor_vector() -> integer { 5 }
+fn __cursor_vector_plain() -> integer { 6 }
+fn __cursor_vector_rev() -> integer { 7 }
+fn __cursor_vector_rev_plain() -> integer { 8 }
+fn __ledger() -> integer { 9 }
+fn __ledger_div() -> integer { 10 }
+fn __log_on() -> integer { 11 }
+fn __loop_check() -> integer { 12 }
+fn fs_result() -> integer { 13 }
+fn get_store_lock() -> integer { 14 }
+fn hash_sorted() -> integer { 15 }
+fn hash_unsorted() -> integer { 16 }
+fn keyed_entry_ints() -> integer { 17 }
+fn keyed_entry_text() -> integer { 18 }
+fn null_first_less() -> integer { 19 }
+fn os_cache_dir() -> integer { 20 }
+fn os_temp_dir() -> integer { 21 }
+fn parallel_buf_drop() -> integer { 22 }
+fn parallel_buf_drop_fn() -> integer { 23 }
+fn parallel_buf_drop_narrow() -> integer { 24 }
+fn parallel_buf_drop_ref() -> integer { 25 }
+fn parallel_buf_drop_text() -> integer { 26 }
+fn parallel_buf_get() -> integer { 27 }
+fn parallel_buf_get_float() -> integer { 28 }
+fn parallel_buf_get_fn() -> integer { 29 }
+fn parallel_buf_get_narrow() -> integer { 30 }
+fn parallel_buf_get_ref() -> integer { 31 }
+fn parallel_buf_get_single() -> integer { 32 }
+fn parallel_buf_get_text() -> integer { 33 }
+fn parallel_discard() -> integer { 34 }
+fn parallel_fold() -> integer { 35 }
+fn parallel_for() -> integer { 36 }
+fn parallel_queue() -> integer { 37 }
+fn parallel_queue_fn() -> integer { 38 }
+fn parallel_queue_narrow() -> integer { 39 }
+fn parallel_queue_ref() -> integer { 40 }
+fn parallel_queue_text() -> integer { 41 }
+fn parse_errors_of() -> integer { 42 }
+fn protect_store_frees() -> integer { 43 }
+fn radix_sorted() -> integer { 44 }
+fn reflect_field() -> integer { 45 }
+fn reflect_field_path() -> integer { 46 }
+fn spatial_range() -> integer { 47 }
+fn store_parse_ahead() -> integer { 48 }
+fn store_parse_ahead_json() -> integer { 49 }
+fn store_upgrade_owed_finish() -> integer { 50 }
+fn store_upgrade_owed_from() -> integer { 51 }
+fn store_upgrade_owed_next() -> integer { 52 }
+fn store_upgrade_owed_old() -> integer { 53 }
+fn store_upgrade_owed_record() -> integer { 54 }
+fn store_upgrade_routine() -> integer { 55 }
+fn struct_from_jsonvalue() -> integer { 56 }
+fn struct_to_json() -> integer { 57 }
+fn struct_to_json_pretty() -> integer { 58 }
+fn trie_prefix() -> integer { 59 }
+fn unprotect_store_frees() -> integer { 60 }
+fn vector_sum_int() -> integer { 61 }
+fn write_text_raw() -> integer { 62 }
+fn main() {
+  t = 0;
+  t += __cursor_slice();
+  t += __cursor_steps();
+  t += __cursor_text();
+  t += __cursor_text_plain();
+  t += __cursor_text_slice();
+  t += __cursor_vector();
+  t += __cursor_vector_plain();
+  t += __cursor_vector_rev();
+  t += __cursor_vector_rev_plain();
+  t += __ledger();
+  t += __ledger_div();
+  t += __log_on();
+  t += __loop_check();
+  t += fs_result();
+  t += get_store_lock();
+  t += hash_sorted();
+  t += hash_unsorted();
+  t += keyed_entry_ints();
+  t += keyed_entry_text();
+  t += null_first_less();
+  t += os_cache_dir();
+  t += os_temp_dir();
+  t += parallel_buf_drop();
+  t += parallel_buf_drop_fn();
+  t += parallel_buf_drop_narrow();
+  t += parallel_buf_drop_ref();
+  t += parallel_buf_drop_text();
+  t += parallel_buf_get();
+  t += parallel_buf_get_float();
+  t += parallel_buf_get_fn();
+  t += parallel_buf_get_narrow();
+  t += parallel_buf_get_ref();
+  t += parallel_buf_get_single();
+  t += parallel_buf_get_text();
+  t += parallel_discard();
+  t += parallel_fold();
+  t += parallel_for();
+  t += parallel_queue();
+  t += parallel_queue_fn();
+  t += parallel_queue_narrow();
+  t += parallel_queue_ref();
+  t += parallel_queue_text();
+  t += parse_errors_of();
+  t += protect_store_frees();
+  t += radix_sorted();
+  t += reflect_field();
+  t += reflect_field_path();
+  t += spatial_range();
+  t += store_parse_ahead();
+  t += store_parse_ahead_json();
+  t += store_upgrade_owed_finish();
+  t += store_upgrade_owed_from();
+  t += store_upgrade_owed_next();
+  t += store_upgrade_owed_old();
+  t += store_upgrade_owed_record();
+  t += store_upgrade_routine();
+  t += struct_from_jsonvalue();
+  t += struct_to_json();
+  t += struct_to_json_pretty();
+  t += trie_prefix();
+  t += unprotect_store_frees();
+  t += vector_sum_int();
+  t += write_text_raw();
+  println("{t}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/private_names.loft
+1953
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/private_names.loft
+1953
+=== rebind_keeps_the_buffers_store_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft
+1522 rebind releases the buffer it adopted OK
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:67:33
+   |
+67 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:78:33
+   |
+78 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:79:18
+   |
+79 |     y = mk1522();
+   |                  ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:88:72
+   |
+88 |     y: S1522? = if i >= 0 { S1522 { n: 37 } } else { S1522 { n: 48 } };
+   |                                                                        ^
+
+warning[dead-assignment]: Dead assignment — 'd' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:97:25
+   |
+97 |     d = S1522 { n: 37 };
+   |                         ^
+
+warning[dead-assignment]: Dead assignment — 'w' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:123:33
+    |
+123 |     w: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'p' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:135:33
+    |
+135 |     p: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'v' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:146:36
+    |
+146 |     v: vector<integer>? = [11, 22];
+    |                                    ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:16
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:66
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                                                                  ^
+
+warning[dead-assignment]: Dead assignment — 'yu' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:155:32
+    |
+155 |   yu: S1522? = S1522 { n: 37 };
+    |                                ^
+
+note: 9 diagnostics above suggest what to write instead — re-run with `--explain`
+=== rebind_keeps_the_buffers_store_native
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft
+1522 rebind releases the buffer it adopted OK
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:67:33
+   |
+67 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:78:33
+   |
+78 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:79:18
+   |
+79 |     y = mk1522();
+   |                  ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:88:72
+   |
+88 |     y: S1522? = if i >= 0 { S1522 { n: 37 } } else { S1522 { n: 48 } };
+   |                                                                        ^
+
+warning[dead-assignment]: Dead assignment — 'd' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:97:25
+   |
+97 |     d = S1522 { n: 37 };
+   |                         ^
+
+warning[dead-assignment]: Dead assignment — 'w' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:123:33
+    |
+123 |     w: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'p' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:135:33
+    |
+135 |     p: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'v' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:146:36
+    |
+146 |     v: vector<integer>? = [11, 22];
+    |                                    ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:16
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:66
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                                                                  ^
+
+warning[dead-assignment]: Dead assignment — 'yu' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:155:32
+    |
+155 |   yu: S1522? = S1522 { n: 37 };
+    |                                ^
+
+note: 9 diagnostics above suggest what to write instead — re-run with `--explain`
+=== rebind_keeps_the_buffers_store_strict_interpret
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft
+1522 rebind releases the buffer it adopted OK
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:67:33
+   |
+67 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:78:33
+   |
+78 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:79:18
+   |
+79 |     y = mk1522();
+   |                  ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:88:72
+   |
+88 |     y: S1522? = if i >= 0 { S1522 { n: 37 } } else { S1522 { n: 48 } };
+   |                                                                        ^
+
+warning[dead-assignment]: Dead assignment — 'd' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:97:25
+   |
+97 |     d = S1522 { n: 37 };
+   |                         ^
+
+warning[dead-assignment]: Dead assignment — 'w' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:123:33
+    |
+123 |     w: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'p' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:135:33
+    |
+135 |     p: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'v' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:146:36
+    |
+146 |     v: vector<integer>? = [11, 22];
+    |                                    ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:16
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:66
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                                                                  ^
+
+warning[dead-assignment]: Dead assignment — 'yu' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:155:32
+    |
+155 |   yu: S1522? = S1522 { n: 37 };
+    |                                ^
+
+note: 9 diagnostics above suggest what to write instead — re-run with `--explain`
+=== rebind_keeps_the_buffers_store_strict_native
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft
+1522 rebind releases the buffer it adopted OK
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:67:33
+   |
+67 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:78:33
+   |
+78 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:79:18
+   |
+79 |     y = mk1522();
+   |                  ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:88:72
+   |
+88 |     y: S1522? = if i >= 0 { S1522 { n: 37 } } else { S1522 { n: 48 } };
+   |                                                                        ^
+
+warning[dead-assignment]: Dead assignment — 'd' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:97:25
+   |
+97 |     d = S1522 { n: 37 };
+   |                         ^
+
+warning[dead-assignment]: Dead assignment — 'w' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:123:33
+    |
+123 |     w: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'p' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:135:33
+    |
+135 |     p: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'v' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:146:36
+    |
+146 |     v: vector<integer>? = [11, 22];
+    |                                    ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:16
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:66
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                                                                  ^
+
+warning[dead-assignment]: Dead assignment — 'yu' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:155:32
+    |
+155 |   yu: S1522? = S1522 { n: 37 };
+    |                                ^
+
+note: 9 diagnostics above suggest what to write instead — re-run with `--explain`
+=== an_ordinary_test_run_is_not_disturbed_by_the_ceiling
+--- file memlimit_modest.loft
+
+struct Cell { const q: integer, m: integer }
+fn test_modest() {
+  v: vector<Cell> = [];
+  for i in 0..200000 { v += [Cell { q: i, m: 1 }] }
+  assert(len(v) == 200000, "modest allocation is fine");
+}
+--- loft 0 --interpret --tests <d>/memlimit_modest.loft
+  ok    memlimit_modest.loft  (1 fn: test_modest)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_tuple_leaves_the_free_that_asks_what_the_return_hands_up
+--- file tuple_free.loft
+
+struct Root { a: integer, b: integer }
+struct Leaf { kind: integer, elem: integer, root: Root }
+struct C { ok: boolean, root: Root }
+struct Named { name: text, b: integer }
+struct Flat { kind: integer, b: integer }
+
+fn no_root() -> Root { Root { a: 0, b: 1 } }
+fn no_leaf() -> Leaf { Leaf { kind: -1, elem: -1, root: no_root() } }
+
+fn made_of_a_call(n: integer) -> Leaf {
+  if n == 9 { return no_leaf(); }
+  c = C { ok: true, root: no_root() };
+  c.root.b += n;
+  if n == 3 { return Leaf { kind: 1, elem: 4, root: c.root }; }
+  Leaf { kind: 2, elem: 5, root: c.root }
+}
+
+fn ident(v: Named) -> Named { v }
+fn no_flat() -> Flat { Flat { kind: -1, b: -1 } }
+
+fn answers_a_tuple(n: integer) -> Flat {
+  if n == 9 { return no_flat(); }
+  k = ident(Named { name: "a{n}", b: n }).b;
+  if n == 3 { return Flat { kind: ident(Named { name: "b{n}", b: n + k }).b, b: 4 }; }
+  Flat { kind: k, b: len(ident(Named { name: "cc{n}", b: n }).name) }
+}
+
+fn total(r: Root) -> integer { r.a * 10 + r.b }
+
+fn handed_on(n: integer) -> Leaf {
+  if n == 9 { return no_leaf(); }
+  k = total(no_root()) + n;
+  if n == 3 { return Leaf { kind: total(no_root()), elem: k, root: Root { a: k, b: 2 } }; }
+  Leaf { kind: k, elem: 5, root: no_root() }
+}
+
+fn test_a_part_made_of_a_call() {
+  a = made_of_a_call(2); b = made_of_a_call(3); c = made_of_a_call(9);
+  assert("{a.kind} {a.elem} {a.root.a} {a.root.b}" == "2 5 0 3", "the tail");
+  assert("{b.kind} {b.elem} {b.root.a} {b.root.b}" == "1 4 0 4", "the early return");
+  assert("{c.kind} {c.elem} {c.root.a} {c.root.b}" == "-1 -1 0 1", "the call returned");
+}
+
+fn test_the_answer_is_the_tuple() {
+  a = answers_a_tuple(2); b = answers_a_tuple(3); c = answers_a_tuple(9);
+  assert("{a.kind} {a.b} {b.kind} {b.b} {c.kind} {c.b}" == "2 3 6 4 -1 -1", "{a} {b} {c}");
+}
+
+fn test_a_call_handed_on() {
+  a = handed_on(2); b = handed_on(3); c = handed_on(9);
+  assert("{a.kind} {a.elem} {a.root.b}" == "3 5 1", "{a}");
+  assert("{b.kind} {b.elem} {b.root.a} {b.root.b}" == "1 4 4 2", "{b}");
+  assert("{c.kind}" == "-1", "{c}");
+}
+
+fn main() { test_a_part_made_of_a_call(); test_the_answer_is_the_tuple(); test_a_call_handed_on(); println("right"); }
+--- loft 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 --interpret <d>/tuple_free.loft
+right
+--- loft 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 --native <d>/tuple_free.loft
+right
+--- loft 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 --native --lean <d>/tuple_free.loft
+right
+--- loft 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 --native --ship <d>/tuple_free.loft
+right
+=== a_write_into_an_exposed_value_is_refused_interpreted
+--- file field_interpret/x_field.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.n = 5;
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 1 @field_interpret --interpret <d>/field_interpret/x_field.loft
+RAN
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> field_interpret/x_field.loft:6
+  |
+6 |   d.n = 5;
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)
+--- file push_interpret/x_push.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v += [3];
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 1 @push_interpret --interpret <d>/push_interpret/x_push.loft
+RAN
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> push_interpret/x_push.loft:6
+  |
+6 |   d.v += [3];
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)
+--- file insert_interpret/x_insert.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v.insert(0, 9);
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 1 @insert_interpret --interpret <d>/insert_interpret/x_insert.loft
+RAN
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> insert_interpret/x_insert.loft:6:7
+  |
+6 |   d.v.insert(0, 9);
+  |       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)
+--- file clear_interpret/x_clear.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v.clear();
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 1 @clear_interpret --interpret <d>/clear_interpret/x_clear.loft
+RAN
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> clear_interpret/x_clear.loft:6:7
+  |
+6 |   d.v.clear();
+  |       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)
+--- file text_interpret/x_text.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.t += "cd";
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 1 @text_interpret --interpret <d>/text_interpret/x_text.loft
+RAN
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> text_interpret/x_text.loft:6
+  |
+6 |   d.t += "cd";
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)
+=== a_write_into_an_exposed_value_is_warned_when_built
+--- file warned_interpret/warned.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn touch(x: D) { x.n = 3; }
+fn look(x: const D) -> integer { x.n }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  d.n = 5;
+  d.v += [3];
+  d.v.insert(0, 9);
+  d.v.clear();
+  d.t += "cd";
+  touch(d);
+  k = look(d);
+  release(7, d);
+  println("{d.n} {k}");
+}
+--- loft 1 @warned_interpret --interpret <d>/warned_interpret/warned.loft
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 6) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> warned_interpret/warned.loft:7
+  |
+7 |   d.n = 5;
+  |   ^
+
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 6) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> warned_interpret/warned.loft:8
+  |
+8 |   d.v += [3];
+  |   ^
+
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 6) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> warned_interpret/warned.loft:9:7
+  |
+9 |   d.v.insert(0, 9);
+  |       ^
+
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 6) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> warned_interpret/warned.loft:10:7
+   |
+10 |   d.v.clear();
+   |       ^
+
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 6) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> warned_interpret/warned.loft:11
+   |
+11 |   d.t += "cd";
+   |   ^
+
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 6) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> warned_interpret/warned.loft:12:10
+   |
+12 |   touch(d);
+   |          ^
+
+note: 6 diagnostics above suggest what to write instead — re-run with `--explain`
+error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)
+--- file silent_interpret/silent.loft
+struct D { n: integer, v: vector<integer> }
+fn look(x: const D) -> integer { x.n }
+fn fresh(x: const D) -> D { D { n: x.n + 1, v: [] } }
+fn main() {
+  d = D { n: 1, v: [1] };
+  d.n = 2;
+  expose(1, d);
+  k = look(d);
+  w = d;
+  w.n = 9;
+  release(1, d);
+  d.n = 3;
+  e = D { n: 1, v: [] };
+  expose(2, e);
+  e = fresh(e);
+  e.n = 7;
+  println("{d.n} {k} {w.n} {e.n}");
+}
+--- loft 0 @silent_interpret --interpret <d>/silent_interpret/silent.loft
+3 2 9 7
+=== the_pairing_is_load_bearing
+--- loft 1 LOFT_NO_BUFFER_VETO=1 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft
+1522 rebind releases the buffer it adopted OK
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:67:33
+   |
+67 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:78:33
+   |
+78 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:79:18
+   |
+79 |     y = mk1522();
+   |                  ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:88:72
+   |
+88 |     y: S1522? = if i >= 0 { S1522 { n: 37 } } else { S1522 { n: 48 } };
+   |                                                                        ^
+
+warning[dead-assignment]: Dead assignment — 'd' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:97:25
+   |
+97 |     d = S1522 { n: 37 };
+   |                         ^
+
+warning[dead-assignment]: Dead assignment — 'w' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:123:33
+    |
+123 |     w: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'p' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:135:33
+    |
+135 |     p: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'v' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:146:36
+    |
+146 |     v: vector<integer>? = [11, 22];
+    |                                    ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:16
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:66
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                                                                  ^
+
+warning[dead-assignment]: Dead assignment — 'yu' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:155:32
+    |
+155 |   yu: S1522? = S1522 { n: 37 };
+    |                                ^
+
+note: 9 diagnostics above suggest what to write instead — re-run with `--explain`
+error: a store was freed twice: store #%% freed `main` 1522-a-rebind-releases-the-buffer-it-adopted.loft line 136 (pc=%%), freed again `main` 1522-a-rebind-releases-the-buffer-it-adopted.loft line 160 (pc=%%) by `__ref_p2_5`; LOFT_REFREE_FAILS=1 names the line and variable of each free (a defect in the loft compiler; please report it)
+--- loft 1 LOFT_NO_BUFFER_VETO=1 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft
+1522 rebind releases the buffer it adopted OK
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:67:33
+   |
+67 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:78:33
+   |
+78 |     y: S1522? = S1522 { n: 37 };
+   |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:79:18
+   |
+79 |     y = mk1522();
+   |                  ^
+
+warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:88:72
+   |
+88 |     y: S1522? = if i >= 0 { S1522 { n: 37 } } else { S1522 { n: 48 } };
+   |                                                                        ^
+
+warning[dead-assignment]: Dead assignment — 'd' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:97:25
+   |
+97 |     d = S1522 { n: 37 };
+   |                         ^
+
+warning[dead-assignment]: Dead assignment — 'w' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:123:33
+    |
+123 |     w: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'p' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:135:33
+    |
+135 |     p: S1522? = S1522 { n: 37 };
+    |                                 ^
+
+warning[dead-assignment]: Dead assignment — 'v' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:146:36
+    |
+146 |     v: vector<integer>? = [11, 22];
+    |                                    ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:16
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `v` is declared `vector<integer>?` on line 146: declare it `vector<integer>` when it always holds one, or test `v` here (`if v == null { … }` makes it `vector<integer>` after)
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:149:66
+    |
+149 |     assert(len(v) == 2, "vector control, iteration {i}: len={len(v)}");
+    |                                                                  ^
+
+warning[dead-assignment]: Dead assignment — 'yu' is overwritten before being read
+  --> tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft:155:32
+    |
+155 |   yu: S1522? = S1522 { n: 37 };
+    |                                ^
+
+note: 9 diagnostics above suggest what to write instead — re-run with `--explain`
+error: a store was freed twice: store #19; LOFT_REFREE_FAILS=1 names the line of each free (a defect in the loft compiler; please report it)
+=== a_save_answers_true_for_what_a_load_takes
+--- file save.loft
+
+struct R { k: integer, w: text }
+struct G { all: vector<R>, by: hash<R[k]>, pick: reference<R>? }
+fn main() {
+  g = G { };
+  for i in 0..6 { g.all += [R { k: i, w: "w{i}" }]; }
+  g.pick = g.by[2];
+  println("saved {store_persist_copy(g, "a.store")}");
+  g.by[2] = null;
+  println("saved {store_verify(g)} {store_persist_copy(g, "a.store")}");
+  h = G { };
+  println("loaded {store_load(h, "a.store")} {len(h.all)} {h.pick == null} {store_verify(h)}");
+}
+--- loft 0 --interpret --no-warnings save.loft
+saved true
+saved true true
+loaded true 5 true true
+--- holds a.store.dschema
+LOFT-DSCHEMA v3
+hash=9343287129016125836
+root=G
+slot=3
+--
+@endian	little
+G	size=20	struct{all@0:array<R>, by@4:hash<R[k]>, pick@8:dbref}
+R	size=16	struct{k@0:integer, w@8:text}
+array<R>	size=4	array<R>(elem_size=16)
+dbref	size=12	dbref12
+hash<R[k]>	size=4	hash<R>(keys=[0],elem_size=16,placement=5)
+integer	size=8	base
+text	size=4	base
+--facts--
+G.all	group=1
+G.by	group=65535,0
+G.pick	nullable
+G.pick	target=R
+R	linked
+--- loft 0 --native --no-warnings save.loft
+saved true
+saved true true
+loaded true 5 true true
+--- holds a.store.dschema
+LOFT-DSCHEMA v3
+hash=9343287129016125836
+root=G
+slot=1
+--
+@endian	little
+G	size=20	struct{all@0:array<R>, by@4:hash<R[k]>, pick@8:dbref}
+R	size=16	struct{k@0:integer, w@8:text}
+array<R>	size=4	array<R>(elem_size=16)
+dbref	size=12	dbref12
+hash<R[k]>	size=4	hash<R>(keys=[0],elem_size=16,placement=5)
+integer	size=8	base
+text	size=4	base
+--facts--
+G.all	group=1
+G.by	group=65535,0
+G.pick	nullable
+G.pick	target=R
+R	linked
+--- file save.loft
+
+struct P { x: integer, y: integer }
+struct R { p: P, n: integer }
+struct G { all: vector<R>, whole: reference<R>?, at: reference<P>? }
+fn main() {
+  g = G { };
+  for i in 0..3 { g.all += [R { p: P { x: i, y: 2 * i }, n: i }]; }
+  g.whole = g.all[1];
+  println("saved {store_persist_copy(g, "a.store")}");
+  g.at = g.all[2].p;
+  println("saved {store_persist_copy(g, "a.store")}");
+  h = G { };
+  println("loaded {store_load(h, "a.store")} {len(h.all)} {h.whole?.p.y ?? -1}");
+}
+--- loft 0 --interpret --no-warnings save.loft
+saved true
+saved false
+loaded true 3 2
+[cr-check] store upgrade: stored reference names byte 8 of record 26, where no value of its type is kept
+--- holds a.store.dschema
+LOFT-DSCHEMA v3
+hash=784134371597659949
+root=G
+slot=3
+--
+@endian	little
+G	size=28	struct{all@0:array<R>, whole@4:dbref, at@16:dbref}
+P	size=16	struct{x@0:integer, y@8:integer}
+R	size=24	struct{p@0:P, n@16:integer}
+array<R>	size=4	array<R>(elem_size=24)
+dbref	size=12	dbref12
+integer	size=8	base
+--facts--
+G.at	nullable
+G.at	target=P
+G.whole	nullable
+G.whole	target=R
+P	linked
+R	linked
+--- loft 0 --native --no-warnings save.loft
+saved true
+saved false
+loaded true 3 2
+[cr-check] store_verify: stored reference names byte 8 of record 26, where no value of its type is kept
+--- holds a.store.dschema
+LOFT-DSCHEMA v3
+hash=784134371597659949
+root=G
+slot=1
+--
+@endian	little
+G	size=28	struct{all@0:array<R>, whole@4:dbref, at@16:dbref}
+P	size=16	struct{x@0:integer, y@8:integer}
+R	size=24	struct{p@0:P, n@16:integer}
+array<R>	size=4	array<R>(elem_size=24)
+dbref	size=12	dbref12
+integer	size=8	base
+--facts--
+G.at	nullable
+G.at	target=P
+G.whole	nullable
+G.whole	target=R
+P	linked
+R	linked
+=== the_default_ceiling_reaches_a_compiled_test
+--- file native-c.loft
+
+fn test_runaway() {
+  v: vector<integer> = [];
+  for i in 0..300000000 { v += [i]; }
+  assert(len(v) > 0, "never reached");
+}
+--- loft 1 --tests --native-c <d>/native-c.loft
+  FAIL  native-c.loft::test_runaway  —  native run failed (exit 101)
+  FAIL  native-c.loft  (1 failed, 0 passed)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+loft: store memory limit reached — 800 B in use, limit 2.0 GiB
+
+  the growth that crossed it
+    a store of type `main_vector<integer>` (kt=%%) growing 800 B → 2.2 GiB
+
+  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
+--- file native.loft
+
+fn test_runaway() {
+  v: vector<integer> = [];
+  for i in 0..300000000 { v += [i]; }
+  assert(len(v) > 0, "never reached");
+}
+--- loft 1 --tests --native <d>/native.loft
+  FAIL  native.loft::test_runaway  —  native run failed (exit 101)
+  FAIL  native.loft  (1 failed, 0 passed)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+loft: store memory limit reached — 800 B in use, limit 2.0 GiB
+
+  the growth that crossed it
+    a store of type `main_vector<integer>` (kt=%%) growing 800 B → 2.2 GiB
+
+  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
+=== the_diagnostic_opt_out_does_not_change_the_answer
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_VARIANT_FIELD=1 --interpret <loft>/tests/scripts/980-variant-field-answers-its-own-variant.loft
+980 variant field OK
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `h` is declared `I980Holder?` on line 177, and so is its field: declare it `I980Holder` when it always holds one, or test `h` here (`if h == null { … }` makes it `I980Holder` after)
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:181:16
+    |
+181 |   assert(len(h.hv) == 0, "and a collection append is refused, not fatal: {len(h.hv)}");
+    |                ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `h` is declared `I980Holder?` on line 177, and so is its field: declare it `I980Holder` when it always holds one, or test `h` here (`if h == null { … }` makes it `I980Holder` after)
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:181:81
+    |
+181 |   assert(len(h.hv) == 0, "and a collection append is refused, not fatal: {len(h.hv)}");
+    |                                                                                 ^
+
+warning[never-read]: Variable n is never read
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:139:8
+    |
+139 |     n = i980_anon().n ?? -1;
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== variant_field_cells_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/980-variant-field-answers-its-own-variant.loft
+980 variant field OK
+warning[variant-field-unchecked]: only `Anon` of `I980Node`'s 2 variants declare `k`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Anon { k } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:76:16
+   |
+76 |   assert(a.k == 7, "the value's own field still reads: {a.k}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Anon` of `I980Node`'s 2 variants declare `k`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Anon { k } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:76:61
+   |
+76 |   assert(a.k == 7, "the value's own field still reads: {a.k}");
+   |                                                             ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:77:16
+   |
+77 |   assert("{a.n}" == "null", "a field only `Named` declares reads null on an `Anon`: {a.n}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:77:90
+   |
+77 |   assert("{a.n}" == "null", "a field only `Named` declares reads null on an `Anon`: {a.n}");
+   |                                                                                          ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:78:20
+   |
+78 |   assert("{a.label}" == "null", "and so does its text field: {a.label}");
+   |                    ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:78:71
+   |
+78 |   assert("{a.label}" == "null", "and so does its text field: {a.label}");
+   |                                                                       ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:82:12
+   |
+82 |   a.label = "written";
+   |            ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:83:8
+   |
+83 |   a.n = 42;
+   |        ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:84:20
+   |
+84 |   assert("{a.label}" == "null", "a write to a field the variant lacks is ignored: {a.label}");
+   |                    ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:84:92
+   |
+84 |   assert("{a.label}" == "null", "a write to a field the variant lacks is ignored: {a.label}");
+   |                                                                                            ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:85:16
+   |
+85 |   assert("{a.n}" == "null", "including a scalar one: {a.n}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:85:59
+   |
+85 |   assert("{a.n}" == "null", "including a scalar one: {a.n}");
+   |                                                           ^
+
+warning[variant-field-unchecked]: only `Anon` of `I980Node`'s 2 variants declare `k`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Anon { k } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:86:16
+   |
+86 |   assert(a.k == 7, "and it did not land on the field that shares the offset: {a.k}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Anon` of `I980Node`'s 2 variants declare `k`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Anon { k } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:86:83
+   |
+86 |   assert(a.k == 7, "and it did not land on the field that shares the offset: {a.k}");
+   |                                                                                   ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:94:20
+   |
+94 |   assert(b.label == "hi", "the declaring variant reads: {b.label}");
+   |                    ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:94:66
+   |
+94 |   assert(b.label == "hi", "the declaring variant reads: {b.label}");
+   |                                                                  ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:95:16
+   |
+95 |   assert(b.n == 3, "both its fields: {b.n}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:95:43
+   |
+95 |   assert(b.n == 3, "both its fields: {b.n}");
+   |                                           ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:96:12
+   |
+96 |   b.label = "set";
+   |            ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:97:8
+   |
+97 |   b.n = 9;
+   |        ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:98:20
+   |
+98 |   assert(b.label == "set", "and writes land: {b.label}");
+   |                    ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:98:55
+   |
+98 |   assert(b.label == "set", "and writes land: {b.label}");
+   |                                                       ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:99:16
+   |
+99 |   assert(b.n == 9, "both of them: {b.n}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:99:40
+   |
+99 |   assert(b.n == 9, "both of them: {b.n}");
+   |                                        ^
+
+warning[variant-field-unchecked]: only `X` of `I980Diff`'s 2 variants declare `v`, and this access does not check which variant `x` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if x is X { v } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:108:16
+    |
+108 |   assert(x.v == 5, "the declaring variant's integer: {x.v}");
+    |                ^
+
+warning[variant-field-unchecked]: only `X` of `I980Diff`'s 2 variants declare `v`, and this access does not check which variant `x` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if x is X { v } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:108:59
+    |
+108 |   assert(x.v == 5, "the declaring variant's integer: {x.v}");
+    |                                                           ^
+
+warning[variant-field-unchecked]: only `X` of `I980Diff`'s 2 variants declare `v`, and this access does not check which variant `y` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if y is X { v } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:109:16
+    |
+109 |   assert("{y.v}" == "null", "the same name at another TYPE reads null, not garbage: {y.v}");
+    |                ^
+
+warning[variant-field-unchecked]: only `X` of `I980Diff`'s 2 variants declare `v`, and this access does not check which variant `y` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if y is X { v } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:109:90
+    |
+109 |   assert("{y.v}" == "null", "the same name at another TYPE reads null, not garbage: {y.v}");
+    |                                                                                          ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `the value` holds — and it is not a place, so the tag cannot be read without evaluating it twice — on any other variant this reads THAT variant's bytes at `n`'s offset, and a write lands there leaving the tag alone. Bind it to a local first. Reach it per-variant: `if the value is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:139:25
+    |
+139 |     n = i980_anon().n ?? -1;
+    |                         ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:149:13
+    |
+149 |   f.items += [1];
+    |             ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:150:13
+    |
+150 |   f.items += [2];
+    |             ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `s`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { s } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:151:14
+    |
+151 |   assert(f.s.sv == 3, "a chain through a declared field: {f.s.sv}");
+    |              ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `s`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { s } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:151:63
+    |
+151 |   assert(f.s.sv == 3, "a chain through a declared field: {f.s.sv}");
+    |                                                               ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `s`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { s } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:152:16
+    |
+152 |   assert("{g.s.sv}" == "null", "and through one the variant lacks: {g.s.sv}");
+    |                ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `s`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { s } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:152:73
+    |
+152 |   assert("{g.s.sv}" == "null", "and through one the variant lacks: {g.s.sv}");
+    |                                                                         ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:153:18
+    |
+153 |   assert(f.items[0] == 1, "an index into a declared collection: {f.items[0]}");
+    |                  ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:153:74
+    |
+153 |   assert(f.items[0] == 1, "an index into a declared collection: {f.items[0]}");
+    |                                                                          ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:154:22
+    |
+154 |   assert(len(f.items) == 2, "its length: {len(f.items)}");
+    |                      ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:154:55
+    |
+154 |   assert(len(f.items) == 2, "its length: {len(f.items)}");
+    |                                                       ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:155:22
+    |
+155 |   assert(len(g.items) == 0, "a collection the variant lacks reads EMPTY: {len(g.items)}");
+    |                      ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:155:87
+    |
+155 |   assert(len(g.items) == 0, "a collection the variant lacks reads EMPTY: {len(g.items)}");
+    |                                                                                       ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:156:12
+    |
+156 |   f.name += "d";
+    |            ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:157:19
+    |
+157 |   assert(f.name == "abcd", "a compound assignment lands: {f.name}");
+    |                   ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:157:66
+    |
+157 |   assert(f.name == "abcd", "a compound assignment lands: {f.name}");
+    |                                                                  ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:158:12
+    |
+158 |   g.name += "zz";
+    |            ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:159:19
+    |
+159 |   assert("{g.name}" == "null", "and is ignored where the variant lacks it: {g.name}");
+    |                   ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:159:84
+    |
+159 |   assert("{g.name}" == "null", "and is ignored where the variant lacks it: {g.name}");
+    |                                                                                    ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:160:17
+    |
+160 |   assert(f.name.len() == 4, "a method on the field: {f.name.len()}");
+    |                 ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:160:61
+    |
+160 |   assert(f.name.len() == 4, "a method on the field: {f.name.len()}");
+    |                                                             ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:161:28
+    |
+161 |   assert(i980_takes(f.name) == 4, "and passing it as an argument: {i980_takes(f.name)}");
+    |                            ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:161:86
+    |
+161 |   assert(i980_takes(f.name) == 4, "and passing it as an argument: {i980_takes(f.name)}");
+    |                                                                                      ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:167:13
+    |
+167 |   g.items += [7];
+    |             ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:168:22
+    |
+168 |   assert(len(g.items) == 0, "the append is refused, not fatal: {len(g.items)}");
+    |                      ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:168:77
+    |
+168 |   assert(len(g.items) == 0, "the append is refused, not fatal: {len(g.items)}");
+    |                                                                             ^
+
+warning[variant-field-unchecked]: only `Bare` of `I980Rich`'s 2 variants declare `b`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Bare { b } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:169:16
+    |
+169 |   assert(g.b == 9, "and it did not land on the variant's own field: {g.b}");
+    |                ^
+
+warning[variant-field-unchecked]: only `Bare` of `I980Rich`'s 2 variants declare `b`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Bare { b } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:169:74
+    |
+169 |   assert(g.b == 9, "and it did not land on the variant's own field: {g.b}");
+    |                                                                          ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `h` is declared `I980Holder?` on line 177, and so is its field: declare it `I980Holder` when it always holds one, or test `h` here (`if h == null { … }` makes it `I980Holder` after)
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:181:16
+    |
+181 |   assert(len(h.hv) == 0, "and a collection append is refused, not fatal: {len(h.hv)}");
+    |                ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `h` is declared `I980Holder?` on line 177, and so is its field: declare it `I980Holder` when it always holds one, or test `h` here (`if h == null { … }` makes it `I980Holder` after)
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:181:81
+    |
+181 |   assert(len(h.hv) == 0, "and a collection append is refused, not fatal: {len(h.hv)}");
+    |                                                                                 ^
+
+warning[never-read]: Variable n is never read
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:139:8
+    |
+139 |     n = i980_anon().n ?? -1;
+    |        ^
+
+note: 57 diagnostics above suggest what to write instead — re-run with `--explain`
+=== variant_field_cells_native
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/980-variant-field-answers-its-own-variant.loft
+980 variant field OK
+warning[variant-field-unchecked]: only `Anon` of `I980Node`'s 2 variants declare `k`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Anon { k } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:76:16
+   |
+76 |   assert(a.k == 7, "the value's own field still reads: {a.k}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Anon` of `I980Node`'s 2 variants declare `k`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Anon { k } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:76:61
+   |
+76 |   assert(a.k == 7, "the value's own field still reads: {a.k}");
+   |                                                             ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:77:16
+   |
+77 |   assert("{a.n}" == "null", "a field only `Named` declares reads null on an `Anon`: {a.n}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:77:90
+   |
+77 |   assert("{a.n}" == "null", "a field only `Named` declares reads null on an `Anon`: {a.n}");
+   |                                                                                          ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:78:20
+   |
+78 |   assert("{a.label}" == "null", "and so does its text field: {a.label}");
+   |                    ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:78:71
+   |
+78 |   assert("{a.label}" == "null", "and so does its text field: {a.label}");
+   |                                                                       ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:82:12
+   |
+82 |   a.label = "written";
+   |            ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:83:8
+   |
+83 |   a.n = 42;
+   |        ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:84:20
+   |
+84 |   assert("{a.label}" == "null", "a write to a field the variant lacks is ignored: {a.label}");
+   |                    ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:84:92
+   |
+84 |   assert("{a.label}" == "null", "a write to a field the variant lacks is ignored: {a.label}");
+   |                                                                                            ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:85:16
+   |
+85 |   assert("{a.n}" == "null", "including a scalar one: {a.n}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:85:59
+   |
+85 |   assert("{a.n}" == "null", "including a scalar one: {a.n}");
+   |                                                           ^
+
+warning[variant-field-unchecked]: only `Anon` of `I980Node`'s 2 variants declare `k`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Anon { k } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:86:16
+   |
+86 |   assert(a.k == 7, "and it did not land on the field that shares the offset: {a.k}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Anon` of `I980Node`'s 2 variants declare `k`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Anon { k } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:86:83
+   |
+86 |   assert(a.k == 7, "and it did not land on the field that shares the offset: {a.k}");
+   |                                                                                   ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:94:20
+   |
+94 |   assert(b.label == "hi", "the declaring variant reads: {b.label}");
+   |                    ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:94:66
+   |
+94 |   assert(b.label == "hi", "the declaring variant reads: {b.label}");
+   |                                                                  ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:95:16
+   |
+95 |   assert(b.n == 3, "both its fields: {b.n}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:95:43
+   |
+95 |   assert(b.n == 3, "both its fields: {b.n}");
+   |                                           ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:96:12
+   |
+96 |   b.label = "set";
+   |            ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:97:8
+   |
+97 |   b.n = 9;
+   |        ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:98:20
+   |
+98 |   assert(b.label == "set", "and writes land: {b.label}");
+   |                    ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `label`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { label } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:98:55
+   |
+98 |   assert(b.label == "set", "and writes land: {b.label}");
+   |                                                       ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:99:16
+   |
+99 |   assert(b.n == 9, "both of them: {b.n}");
+   |                ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `b` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if b is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:99:40
+   |
+99 |   assert(b.n == 9, "both of them: {b.n}");
+   |                                        ^
+
+warning[variant-field-unchecked]: only `X` of `I980Diff`'s 2 variants declare `v`, and this access does not check which variant `x` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if x is X { v } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:108:16
+    |
+108 |   assert(x.v == 5, "the declaring variant's integer: {x.v}");
+    |                ^
+
+warning[variant-field-unchecked]: only `X` of `I980Diff`'s 2 variants declare `v`, and this access does not check which variant `x` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if x is X { v } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:108:59
+    |
+108 |   assert(x.v == 5, "the declaring variant's integer: {x.v}");
+    |                                                           ^
+
+warning[variant-field-unchecked]: only `X` of `I980Diff`'s 2 variants declare `v`, and this access does not check which variant `y` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if y is X { v } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:109:16
+    |
+109 |   assert("{y.v}" == "null", "the same name at another TYPE reads null, not garbage: {y.v}");
+    |                ^
+
+warning[variant-field-unchecked]: only `X` of `I980Diff`'s 2 variants declare `v`, and this access does not check which variant `y` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if y is X { v } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:109:90
+    |
+109 |   assert("{y.v}" == "null", "the same name at another TYPE reads null, not garbage: {y.v}");
+    |                                                                                          ^
+
+warning[variant-field-unchecked]: only `Named` of `I980Node`'s 2 variants declare `n`, and this access does not check which variant `the value` holds — and it is not a place, so the tag cannot be read without evaluating it twice — on any other variant this reads THAT variant's bytes at `n`'s offset, and a write lands there leaving the tag alone. Bind it to a local first. Reach it per-variant: `if the value is Named { n } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:139:25
+    |
+139 |     n = i980_anon().n ?? -1;
+    |                         ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:149:13
+    |
+149 |   f.items += [1];
+    |             ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:150:13
+    |
+150 |   f.items += [2];
+    |             ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `s`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { s } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:151:14
+    |
+151 |   assert(f.s.sv == 3, "a chain through a declared field: {f.s.sv}");
+    |              ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `s`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { s } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:151:63
+    |
+151 |   assert(f.s.sv == 3, "a chain through a declared field: {f.s.sv}");
+    |                                                               ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `s`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { s } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:152:16
+    |
+152 |   assert("{g.s.sv}" == "null", "and through one the variant lacks: {g.s.sv}");
+    |                ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `s`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { s } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:152:73
+    |
+152 |   assert("{g.s.sv}" == "null", "and through one the variant lacks: {g.s.sv}");
+    |                                                                         ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:153:18
+    |
+153 |   assert(f.items[0] == 1, "an index into a declared collection: {f.items[0]}");
+    |                  ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:153:74
+    |
+153 |   assert(f.items[0] == 1, "an index into a declared collection: {f.items[0]}");
+    |                                                                          ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:154:22
+    |
+154 |   assert(len(f.items) == 2, "its length: {len(f.items)}");
+    |                      ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:154:55
+    |
+154 |   assert(len(f.items) == 2, "its length: {len(f.items)}");
+    |                                                       ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:155:22
+    |
+155 |   assert(len(g.items) == 0, "a collection the variant lacks reads EMPTY: {len(g.items)}");
+    |                      ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:155:87
+    |
+155 |   assert(len(g.items) == 0, "a collection the variant lacks reads EMPTY: {len(g.items)}");
+    |                                                                                       ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:156:12
+    |
+156 |   f.name += "d";
+    |            ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:157:19
+    |
+157 |   assert(f.name == "abcd", "a compound assignment lands: {f.name}");
+    |                   ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:157:66
+    |
+157 |   assert(f.name == "abcd", "a compound assignment lands: {f.name}");
+    |                                                                  ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:158:12
+    |
+158 |   g.name += "zz";
+    |            ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:159:19
+    |
+159 |   assert("{g.name}" == "null", "and is ignored where the variant lacks it: {g.name}");
+    |                   ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:159:84
+    |
+159 |   assert("{g.name}" == "null", "and is ignored where the variant lacks it: {g.name}");
+    |                                                                                    ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:160:17
+    |
+160 |   assert(f.name.len() == 4, "a method on the field: {f.name.len()}");
+    |                 ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:160:61
+    |
+160 |   assert(f.name.len() == 4, "a method on the field: {f.name.len()}");
+    |                                                             ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:161:28
+    |
+161 |   assert(i980_takes(f.name) == 4, "and passing it as an argument: {i980_takes(f.name)}");
+    |                            ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `name`, and this access does not check which variant `f` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if f is Full { name } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:161:86
+    |
+161 |   assert(i980_takes(f.name) == 4, "and passing it as an argument: {i980_takes(f.name)}");
+    |                                                                                      ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:167:13
+    |
+167 |   g.items += [7];
+    |             ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:168:22
+    |
+168 |   assert(len(g.items) == 0, "the append is refused, not fatal: {len(g.items)}");
+    |                      ^
+
+warning[variant-field-unchecked]: only `Full` of `I980Rich`'s 2 variants declare `items`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Full { items } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:168:77
+    |
+168 |   assert(len(g.items) == 0, "the append is refused, not fatal: {len(g.items)}");
+    |                                                                             ^
+
+warning[variant-field-unchecked]: only `Bare` of `I980Rich`'s 2 variants declare `b`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Bare { b } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:169:16
+    |
+169 |   assert(g.b == 9, "and it did not land on the variant's own field: {g.b}");
+    |                ^
+
+warning[variant-field-unchecked]: only `Bare` of `I980Rich`'s 2 variants declare `b`, and this access does not check which variant `g` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if g is Bare { b } { … }`, or `match`
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:169:74
+    |
+169 |   assert(g.b == 9, "and it did not land on the variant's own field: {g.b}");
+    |                                                                          ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `h` is declared `I980Holder?` on line 177, and so is its field: declare it `I980Holder` when it always holds one, or test `h` here (`if h == null { … }` makes it `I980Holder` after)
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:181:16
+    |
+181 |   assert(len(h.hv) == 0, "and a collection append is refused, not fatal: {len(h.hv)}");
+    |                ^
+
+warning: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector` — it becomes null there; `h` is declared `I980Holder?` on line 177, and so is its field: declare it `I980Holder` when it always holds one, or test `h` here (`if h == null { … }` makes it `I980Holder` after)
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:181:81
+    |
+181 |   assert(len(h.hv) == 0, "and a collection append is refused, not fatal: {len(h.hv)}");
+    |                                                                                 ^
+
+warning[never-read]: Variable n is never read
+  --> tests/scripts/980-variant-field-answers-its-own-variant.loft:139:8
+    |
+139 |     n = i980_anon().n ?? -1;
+    |        ^
+
+note: 57 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_shared_library_parse_answers_what_a_private_one_did
+--- file loft.toml
+[package]
+name = "base925"
+version = "0.1.0"
+
+[library]
+entry = "src/base925.loft"
+--- file src/alpha.loft
+pub struct Point { x: integer, y: integer }
+pub fn alpha_add(a: integer, b: integer) -> integer { a + b }
+pub fn alpha_unread(a: integer, idx: integer) -> integer { a + 1 }
+--- file src/base925.loft
+use alpha;
+use beta;
+--- file src/beta.loft
+pub fn beta_mul(a: integer, b: integer) -> integer { a * b }
+--- file tests/t1_a.loft
+use alpha;
+fn test_add() { assert(alpha_add(2, 3) == 5, "add"); }
+--- file tests/t2_b.loft
+use beta;
+fn test_mul() { assert(beta_mul(2, 3) == 6, "mul"); }
+--- file tests/t3_c.loft
+use base925;
+fn test_both() { assert(alpha_add(1, beta_mul(2, 2)) == 5, "both"); }
+--- file tests/t4_a.loft
+// @EXPECT_WARNING: Parameter idx is never read
+use alpha;
+fn test_warned() { assert(alpha_unread(1, 9) == 2, "unread"); }
+--- file tests/t5_b.loft
+// @EXPECT_ERROR: Unknown function alpha_add
+use beta;
+fn test_cross() { x = alpha_add(1, 1); assert(x == 2, "must not resolve"); }
+--- file tests/t6_c.loft
+// @EXPECT_FAIL: on purpose
+use base925;
+fn test_fails() { assert(alpha_add(1, 1) == 3, "on purpose"); }
+--- file tests/t7_a.loft
+use alpha;
+fn test_runs() { assert(alpha_add(4, 4) == 8, "runs"); }
+// @IGNORE
+fn test_skipped() { assert(false, "never runs"); }
+--- file tests/t8_c.loft
+// a comment above the use region
+
+use base925;
+
+fn test_spaced() { assert(beta_mul(3, 3) == 9, "spaced"); }
+--- file tests/t9_a.loft
+// @EXPECT_ERROR: Unknown function beta_mul
+use alpha;
+fn test_cross_back() { x = beta_mul(2, 2); assert(x == 4, "must not resolve"); }
+--- file tests/ta_d.loft
+#cwd
+
+use alpha;
+
+fn test_cwd_one() { assert(alpha_add(5, 5) == 10, "cwd1"); }
+--- file tests/tb_d.loft
+#cwd
+
+use alpha;
+
+fn test_cwd_two() { assert(alpha_add(6, 6) == 12, "cwd2"); }
+--- loft 3 test tests
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t1_a.loft:2:24
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t1_a.loft  (parse errors)
+  Error: Unknown function beta_mul — it is in `beta`, and a bare `use beta;` brings in only the `beta::` qualifier: write `beta::beta_mul`, or import the name with `use beta::(beta_mul);` at tests/t2_b.loft:2:24
+  FAIL  tests/t2_b.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t3_c.loft:2:38
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t3_c.loft  (parse errors)
+  Error: Unknown function alpha_unread — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_unread`, or import the name with `use alpha::(alpha_unread);` at tests/t4_a.loft:3:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t4_a.loft  (parse errors)
+  ok    tests/t5_b.loft  (0 expected errors: )
+  Error: Unknown function alpha_add — `base925` uses it from `alpha` but does not pass it on, because a plain `use` binds for its own file only: write `alpha::alpha_add`, or have `base925` pass it on with `pub use alpha::(alpha_add);` at tests/t6_c.loft:3:26
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t6_c.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t7_a.loft:2:25
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t7_a.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t8_c.loft:5:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t8_c.loft  (parse errors)
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  ok    tests/t9_a.loft  (0 expected errors: )
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/ta_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/ta_d.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/tb_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/tb_d.loft  (parse errors)
+
+test result: FAILED. 9 failed; 0 passed; 9 total; 11 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 3 LOFT_NO_TEST_BASE=1 test tests
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t1_a.loft:2:24
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t1_a.loft  (parse errors)
+  Error: Unknown function beta_mul — it is in `beta`, and a bare `use beta;` brings in only the `beta::` qualifier: write `beta::beta_mul`, or import the name with `use beta::(beta_mul);` at tests/t2_b.loft:2:24
+  FAIL  tests/t2_b.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t3_c.loft:2:38
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t3_c.loft  (parse errors)
+  Error: Unknown function alpha_unread — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_unread`, or import the name with `use alpha::(alpha_unread);` at tests/t4_a.loft:3:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t4_a.loft  (parse errors)
+  ok    tests/t5_b.loft  (0 expected errors: )
+  Error: Unknown function alpha_add — `base925` uses it from `alpha` but does not pass it on, because a plain `use` binds for its own file only: write `alpha::alpha_add`, or have `base925` pass it on with `pub use alpha::(alpha_add);` at tests/t6_c.loft:3:26
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t6_c.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t7_a.loft:2:25
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t7_a.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t8_c.loft:5:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t8_c.loft  (parse errors)
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  ok    tests/t9_a.loft  (0 expected errors: )
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/ta_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/ta_d.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/tb_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/tb_d.loft  (parse errors)
+
+test result: FAILED. 9 failed; 0 passed; 9 total; 11 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== deny_warnings_still_sees_the_librarys_own_warning
+--- file loft.toml
+[package]
+name = "base925"
+version = "0.1.0"
+
+[library]
+entry = "src/base925.loft"
+--- file src/alpha.loft
+pub struct Point { x: integer, y: integer }
+pub fn alpha_add(a: integer, b: integer) -> integer { a + b }
+pub fn alpha_unread(a: integer, idx: integer) -> integer { a + 1 }
+--- file src/base925.loft
+use alpha;
+use beta;
+--- file src/beta.loft
+pub fn beta_mul(a: integer, b: integer) -> integer { a * b }
+--- file tests/t1_a.loft
+use alpha;
+fn test_add() { assert(alpha_add(2, 3) == 5, "add"); }
+--- file tests/t2_b.loft
+use beta;
+fn test_mul() { assert(beta_mul(2, 3) == 6, "mul"); }
+--- file tests/t3_c.loft
+use base925;
+fn test_both() { assert(alpha_add(1, beta_mul(2, 2)) == 5, "both"); }
+--- file tests/t4_a.loft
+// @EXPECT_WARNING: Parameter idx is never read
+use alpha;
+fn test_warned() { assert(alpha_unread(1, 9) == 2, "unread"); }
+--- file tests/t5_b.loft
+// @EXPECT_ERROR: Unknown function alpha_add
+use beta;
+fn test_cross() { x = alpha_add(1, 1); assert(x == 2, "must not resolve"); }
+--- file tests/t6_c.loft
+// @EXPECT_FAIL: on purpose
+use base925;
+fn test_fails() { assert(alpha_add(1, 1) == 3, "on purpose"); }
+--- file tests/t7_a.loft
+use alpha;
+fn test_runs() { assert(alpha_add(4, 4) == 8, "runs"); }
+// @IGNORE
+fn test_skipped() { assert(false, "never runs"); }
+--- file tests/t8_c.loft
+// a comment above the use region
+
+use base925;
+
+fn test_spaced() { assert(beta_mul(3, 3) == 9, "spaced"); }
+--- file tests/t9_a.loft
+// @EXPECT_ERROR: Unknown function beta_mul
+use alpha;
+fn test_cross_back() { x = beta_mul(2, 2); assert(x == 4, "must not resolve"); }
+--- file tests/ta_d.loft
+#cwd
+
+use alpha;
+
+fn test_cwd_one() { assert(alpha_add(5, 5) == 10, "cwd1"); }
+--- file tests/tb_d.loft
+#cwd
+
+use alpha;
+
+fn test_cwd_two() { assert(alpha_add(6, 6) == 12, "cwd2"); }
+--- loft 3 LOFT_DENY_WARNINGS=1 test tests
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t1_a.loft:2:24
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t1_a.loft  (parse errors)
+  Error: Unknown function beta_mul — it is in `beta`, and a bare `use beta;` brings in only the `beta::` qualifier: write `beta::beta_mul`, or import the name with `use beta::(beta_mul);` at tests/t2_b.loft:2:24
+  FAIL  tests/t2_b.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t3_c.loft:2:38
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t3_c.loft  (parse errors)
+  Error: Unknown function alpha_unread — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_unread`, or import the name with `use alpha::(alpha_unread);` at tests/t4_a.loft:3:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t4_a.loft  (parse errors)
+  ok    tests/t5_b.loft  (0 expected errors: )
+  Error: Unknown function alpha_add — `base925` uses it from `alpha` but does not pass it on, because a plain `use` binds for its own file only: write `alpha::alpha_add`, or have `base925` pass it on with `pub use alpha::(alpha_add);` at tests/t6_c.loft:3:26
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t6_c.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t7_a.loft:2:25
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t7_a.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t8_c.loft:5:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t8_c.loft  (parse errors)
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t9_a.loft  (--deny-warnings: 1 unexpected warning(s))
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/ta_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/ta_d.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/tb_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/tb_d.loft  (parse errors)
+
+test result: FAILED. 10 failed; 0 passed; 10 total; 11 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 3 LOFT_DENY_WARNINGS=1 LOFT_NO_TEST_BASE=1 test tests
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t1_a.loft:2:24
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t1_a.loft  (parse errors)
+  Error: Unknown function beta_mul — it is in `beta`, and a bare `use beta;` brings in only the `beta::` qualifier: write `beta::beta_mul`, or import the name with `use beta::(beta_mul);` at tests/t2_b.loft:2:24
+  FAIL  tests/t2_b.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t3_c.loft:2:38
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t3_c.loft  (parse errors)
+  Error: Unknown function alpha_unread — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_unread`, or import the name with `use alpha::(alpha_unread);` at tests/t4_a.loft:3:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t4_a.loft  (parse errors)
+  ok    tests/t5_b.loft  (0 expected errors: )
+  Error: Unknown function alpha_add — `base925` uses it from `alpha` but does not pass it on, because a plain `use` binds for its own file only: write `alpha::alpha_add`, or have `base925` pass it on with `pub use alpha::(alpha_add);` at tests/t6_c.loft:3:26
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t6_c.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t7_a.loft:2:25
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t7_a.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t8_c.loft:5:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t8_c.loft  (parse errors)
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t9_a.loft  (--deny-warnings: 1 unexpected warning(s))
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/ta_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/ta_d.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/tb_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/tb_d.loft  (parse errors)
+
+test result: FAILED. 10 failed; 0 passed; 10 total; 11 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== the_shared_base_is_built_for_every_group
+--- file loft.toml
+[package]
+name = "base925"
+version = "0.1.0"
+
+[library]
+entry = "src/base925.loft"
+--- file src/alpha.loft
+pub struct Point { x: integer, y: integer }
+pub fn alpha_add(a: integer, b: integer) -> integer { a + b }
+pub fn alpha_unread(a: integer, idx: integer) -> integer { a + 1 }
+--- file src/base925.loft
+use alpha;
+use beta;
+--- file src/beta.loft
+pub fn beta_mul(a: integer, b: integer) -> integer { a * b }
+--- file tests/t1_a.loft
+use alpha;
+fn test_add() { assert(alpha_add(2, 3) == 5, "add"); }
+--- file tests/t2_b.loft
+use beta;
+fn test_mul() { assert(beta_mul(2, 3) == 6, "mul"); }
+--- file tests/t3_c.loft
+use base925;
+fn test_both() { assert(alpha_add(1, beta_mul(2, 2)) == 5, "both"); }
+--- file tests/t4_a.loft
+// @EXPECT_WARNING: Parameter idx is never read
+use alpha;
+fn test_warned() { assert(alpha_unread(1, 9) == 2, "unread"); }
+--- file tests/t5_b.loft
+// @EXPECT_ERROR: Unknown function alpha_add
+use beta;
+fn test_cross() { x = alpha_add(1, 1); assert(x == 2, "must not resolve"); }
+--- file tests/t6_c.loft
+// @EXPECT_FAIL: on purpose
+use base925;
+fn test_fails() { assert(alpha_add(1, 1) == 3, "on purpose"); }
+--- file tests/t7_a.loft
+use alpha;
+fn test_runs() { assert(alpha_add(4, 4) == 8, "runs"); }
+// @IGNORE
+fn test_skipped() { assert(false, "never runs"); }
+--- file tests/t8_c.loft
+// a comment above the use region
+
+use base925;
+
+fn test_spaced() { assert(beta_mul(3, 3) == 9, "spaced"); }
+--- file tests/t9_a.loft
+// @EXPECT_ERROR: Unknown function beta_mul
+use alpha;
+fn test_cross_back() { x = beta_mul(2, 2); assert(x == 4, "must not resolve"); }
+--- file tests/ta_d.loft
+#cwd
+
+use alpha;
+
+fn test_cwd_one() { assert(alpha_add(5, 5) == 10, "cwd1"); }
+--- file tests/tb_d.loft
+#cwd
+
+use alpha;
+
+fn test_cwd_two() { assert(alpha_add(6, 6) == 12, "cwd2"); }
+--- loft 3 LOFT_TEST_BASE_REPORT=1 test tests
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t1_a.loft:2:24
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t1_a.loft  (parse errors)
+  Error: Unknown function beta_mul — it is in `beta`, and a bare `use beta;` brings in only the `beta::` qualifier: write `beta::beta_mul`, or import the name with `use beta::(beta_mul);` at tests/t2_b.loft:2:24
+  FAIL  tests/t2_b.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t3_c.loft:2:38
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t3_c.loft  (parse errors)
+  Error: Unknown function alpha_unread — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_unread`, or import the name with `use alpha::(alpha_unread);` at tests/t4_a.loft:3:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t4_a.loft  (parse errors)
+  ok    tests/t5_b.loft  (0 expected errors: )
+  Error: Unknown function alpha_add — `base925` uses it from `alpha` but does not pass it on, because a plain `use` binds for its own file only: write `alpha::alpha_add`, or have `base925` pass it on with `pub use alpha::(alpha_add);` at tests/t6_c.loft:3:26
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t6_c.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t7_a.loft:2:25
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t7_a.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t8_c.loft:5:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t8_c.loft  (parse errors)
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  ok    tests/t9_a.loft  (0 expected errors: )
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/ta_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/ta_d.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/tb_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/tb_d.loft  (parse errors)
+
+test result: FAILED. 9 failed; 0 passed; 9 total; 11 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+loft: test base shared — use alpha;
+loft: test base shared — use beta;
+loft: test base shared — use base925;
+loft: test base shared — #cwd use alpha;

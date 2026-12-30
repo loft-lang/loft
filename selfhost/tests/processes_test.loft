@@ -78,12 +78,19 @@ fn holds(backend: text, name: text, host: text) {
 fn test_no_stream_is_left_without_a_reader() { for b in ["--interpret", "--native"] { holds(b, "tests/run.loft", ""); } }
 fn test_lines_come_as_they_are_written() { for b in ["--interpret", "--native"] { holds(b, "tests/lines.loft", ""); } }
 fn test_a_started_program_and_its_tree() { for b in ["--interpret", "--native"] { holds(b, "tests/start.loft", ""); } }
-fn test_a_stop_takes_the_tree() { for b in ["--interpret", "--native"] { holds(b, "tests-unix/tree.loft", ""); } }
-fn test_programs_that_were_forgotten() { for b in ["--interpret", "--native"] { holds(b, "tests-unix/many.loft", ""); } }
+
+// The files of `tests-unix` ask the system by a process id, which the shell on Windows keeps for itself: there
+// `test_a_stopped_program_takes_what_it_started` and `tests/windows_rules.rs` ask the same.
+fn on_windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
+
+fn unix_holds(backend: text, name: text, host: text) { if !on_windows() { holds(backend, "tests-unix/{name}", host); } }
+
+fn test_a_stop_takes_the_tree() { for b in ["--interpret", "--native"] { unix_holds(b, "tree.loft", ""); } }
+fn test_programs_that_were_forgotten() { for b in ["--interpret", "--native"] { unix_holds(b, "many.loft", ""); } }
 
 fn test_the_rules_of_a_windows_host() {
   for b in ["--interpret", "--native"] { holds(b, "tests/start.loft", "windows"); }
-  holds("--interpret", "tests-unix/tree.loft", "windows");
+  unix_holds("--interpret", "tree.loft", "windows");
 }
 
 // Killed from outside, with no time to say a word to what it started.
@@ -94,16 +101,18 @@ fn test_a_killed_program_takes_what_it_started() {
   }
 }
 
-// Stopped by the program that started it: the tree is three deep.
+// Stopped by the program that started it: the tree is three deep.  (No shell stands between them: that of Windows
+// takes what it starts out of the group a stop ends.)
 fn test_a_stopped_program_takes_what_it_started() {
   for how in ["--interpret", "--native"] {
-    got = of_script("echo \"exec '$L' --no-warnings {how} --lib '$R/lib' starts.loft\" > inner; \"$L\" --no-warnings --interpret --lib \"$R/lib\" stops.loft sh inner; until_it_beats; beats");
+    got = of_script("\"$L\" --no-warnings --interpret --lib \"$R/lib\" stops.loft -- \"$L\" --no-warnings {how} --lib \"$R/lib\" starts.loft; until_it_beats; beats");
     assert(got == "gone\n", "{how}: {got}");
   }
 }
 
-// The C compiler that a build started: here one that writes numbers.
+// The C compiler that a build started: here one that writes numbers.  (It is a script, which Windows starts none of.)
 fn test_a_killed_build_takes_its_compiler() {
+  if on_windows() { return; }
   got = of_script("chmod +x slow; LOFT_NO_CACHE=1 LOFT_CC=\"$PWD/slow\" \"$L\" --native one.loft > out 2>&1 & p=$!; until_it_beats; kill -9 $p; beats; cat out");
   assert(got.starts_with("gone\n"), got);
 }

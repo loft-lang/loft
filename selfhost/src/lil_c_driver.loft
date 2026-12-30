@@ -656,13 +656,15 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   if !run_res.ok || !exists(tmp_exe) {
     _ = delete(tmp_exe);
     code = if run_res.timed_out { 124 } else { 1 };
-    clash = c_refusal::binding_clash(refused_unit, run_res.stderr);
+    // (`cl` and its linker say what is wrong on standard output, the others on standard error.)
+    told = "{run_res.stdout}{run_res.stderr}";
+    clash = c_refusal::binding_clash(refused_unit, told);
     said = if clash != "" {
       clash
     } else if run_res.timed_out {
       run_res.stderr
     } else {
-      "loft: `{cc}` rejected the C this program was written as — a defect of the C backend (its source is {c_path}).\n{run_res.stderr.trim_end()}\n"
+      "loft: `{cc}` rejected the C this program was written as — a defect of the C backend (its source is {c_path}).\n{told.trim_end()}\n"
     };
     return BuiltBinary { ok: false, exe_path: "", stderr: said, exit_code: code };
   }

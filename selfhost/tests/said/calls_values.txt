@@ -1060,6 +1060,22 @@ fn main() {
   log_warn("after");
   println("{t}");
 }
+--- file count.loft
+// (A thread may write to the old file while another reads the new settings.)
+fn main() {
+  old = file("old.txt").lines();
+  new = file("new.txt").lines();
+  recs: sorted<Rec[n]> = [];
+  for l in old { count(l, recs); }
+  for l in new { count(l, recs); }
+  println("first {last_word(old[0]!)}, last {last_word(new[len(new) - 1]!)}, {len(recs)} records in {len(old) + len(new)} lines");
+}
+struct Rec { n: integer }
+fn count(l: text, recs: &sorted<Rec[n]>) {
+  at = l.find("rec ");
+  if at != null { recs += [Rec { n: l[at + 4..] as integer? ?? -1 }]; }
+}
+fn last_word(l: text) -> text { words = l.trim().split(' '); words[len(words) - 1] ?? "" }
 --- loft 0 --interpret --no-warnings <d>/p.loft
 7998000
 --- holds log.conf
@@ -1068,8 +1084,8 @@ file = new.txt
 level = info
 [rate_limit]
 per_site = 0
---- holds old.txt
-%% WARN   p.loft:3  before
+--- loft 0 --interpret --no-warnings count.loft
+first before, last after, 4000 records in 4002 lines
 --- file log.conf
 [log]
 file = old.txt
@@ -1086,8 +1102,8 @@ file = new.txt
 level = info
 [rate_limit]
 per_site = 0
---- holds old.txt
-%% WARN   p.loft:3  before
+--- loft 0 --interpret --no-warnings count.loft
+first before, last after, 4000 records in 4002 lines
 === a_lowered_level_is_seen_by_calls_below_the_old_one
 --- file log.conf
 [log]

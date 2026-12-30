@@ -38,6 +38,8 @@ fn empty_repository() -> text {
   d = "{temp_dir() ?? "."}/loft-git-{now()}-{ticks()}";
   _ = mkdir_all(d);
   _ = git(d, ["init", "-q", "-b", "main"]);
+  // (Git for Windows is set up to write each line end as its own.)
+  _ = git(d, ["config", "core.autocrlf", "false"]);
   d
 }
 
@@ -147,13 +149,14 @@ fn test_an_empty_repository_answers_nothing() {
 // A folder that is no repository was never asked anything: the run stops there, and names the folder.
 fn test_outside_a_repository_is_a_fault() {
   if !has_git() { return; }
-  d = "{temp_dir() ?? "."}/loft-git-none-{now()}-{ticks()}";
+  name = "loft-git-none-{now()}-{ticks()}";
+  d = "{temp_dir() ?? "."}/{name}";
   _ = mkdir_all(d);
   p = "{d}-ask.loft";
   _ = file(p).write("#cwd\nuse git::*;\n{ASKED}");
   for road in ["--interpret", "--native"] {
     r = loft_in(d, ["--no-warnings", road, "--lib", "{root()}/lib", p]);
-    assert(!r.ok && r.stderr.contains("not a git repository") && r.stderr.contains(d), "{road}: {r.code} {r.stderr}");
+    assert(!r.ok && r.stderr.contains("not a git repository") && r.stderr.contains(name), "{road}: {r.code} {r.stderr}");
     assert(!r.stdout.contains("["), "{road}: {r.stdout}");
   }
   _ = delete(p);
