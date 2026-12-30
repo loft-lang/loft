@@ -131,7 +131,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (LOFT_LITERALS.md § Closures: a NESTED tuple literal takes its member's declared
     // type as its own expected type, so a `|x|` inside it reads its parameter types too — only on
     // the way to a `fn(…)`: member types are not threaded in general.)
-    if n#index < len(want_elems) && e.p.nodes[n] is STupleLit && seeds_a_fn(el_types::base(want_elems[n#index]!)) {
+    if n#index < len(want_elems) && e.p.nodes[n] is STupleLit && (seeds_a_fn(el_types::base(want_elems[n#index]!)) || has_nullable_wrapper(e, el_types::base(want_elems[n#index]!))) {
       vars.expect_node = n;
       vars.expect = want_elems[n#index]!;
     }
@@ -3938,21 +3938,59 @@ fn untag_nested_tuple_read(e: el::El, vars: el_vars::Vars, node: ir::Node, elems
   }
 }
 
+fn has_nullable_wrapper(e: el::El, tp: ir::TypeT) -> boolean {
+  if is_nullable_wrapper(e, tp) {
+    return true;
+  }
+  match el_types::base(tp) {
+    TyTuple { elems } => len([for m in elems if has_nullable_wrapper(e, m) { 1 }]) > 0,
+    _ => false
+  }
+}
+
+pub fn untag_nullable_member(e: el::El, tp: ir::TypeT, keep_deps: boolean = false) -> ir::TypeT {
+  if is_nullable_wrapper(e, tp) {
+    pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(tp));
+    return ir::TyOptional { inner: ir::TyReference { n: pay, dep: if keep_deps { el_types::deps(tp) } else { [] } } };
+  }
+  match el_types::base(tp) {
+    TyTuple { elems } => {
+      inner = ir::TyTuple { elems: [for m in elems { untag_nullable_member(e, m, keep_deps) }] };
+      return if tp is TyOptional { ir::TyOptional { inner: inner } } else { inner };
+    },
+    _ => {}
+  }
+  if keep_deps { tp } else { el_types::without_deps(tp) }
+}
+
+fn literal_hint_member(e: el::El, m: ir::TypeT) -> ir::TypeT {
+  match el_types::base(m) {
+    TyTuple { elems } => {
+      sub_td = el_types::tuple_def_of(e, [for x in elems { el_types::without_deps(x) }]);
+      if sub_td >= 0 {
+        return tuple_literal_hint(e, ir::TyReference { n: sub_td, dep: [] });
+      }
+      ir::TyTuple { elems: [for x in elems { literal_hint_member(e, x) }] }
+    },
+    _ => m
+  }
+}
+
 // The expected type a declared result or parameter `tp` gives a tuple literal: the members as the
 // record stores them, so a literal of `S` in a `S?` member is built as its tagged slot, as it is
 // for a declared local.  Void for a type that is no tuple.
 pub fn tuple_literal_hint(e: el::El, tp: ir::TypeT) -> ir::TypeT {
   members = match tuple_hint_type(e, tp) { TyTuple { elems } => elems, _ => return ir::TyVoid };
   match el_types::base(el_types::peel_link(tp)) {
-    TyReference { n } => ir::TyTuple { elems: [for m in members { at = el::def(e, n).attributes[m#index]!.typedef[0] ?? ir::TyVoid; if is_nullable_wrapper(e, at) { at } else { m } }] },
-    _ => ir::TyTuple { elems: members }
+    TyReference { n } => ir::TyTuple { elems: [for m in members { at = el::def(e, n).attributes[m#index]!.typedef[0] ?? ir::TyVoid; if is_nullable_wrapper(e, at) { at } else { literal_hint_member(e, m) } }] },
+    _ => ir::TyTuple { elems: [for m in members { literal_hint_member(e, m) }] }
   }
 }
 
 pub fn tuple_hint_type(e: el::El, tp: ir::TypeT) -> ir::TypeT {
   b = el_types::base(el_types::peel_link(tp));
   if b is TyTuple {
-    return el_types::without_deps(b);
+    return untag_nullable_member(e, b);
   }
   match b {
     TyReference { n } => if n >= 0 && starts_with(el::def(e, n).name, "__tuple<") {
@@ -3963,9 +4001,9 @@ pub fn tuple_hint_type(e: el::El, tp: ir::TypeT) -> ir::TypeT {
           pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(atp));
           ms += [ir::TyOptional { inner: ir::TyReference { n: pay, dep: [] } }];
         } else if a.nullable && !(atp is TyOptional) {
-          ms += [ir::TyOptional { inner: atp }];
+          ms += [ir::TyOptional { inner: untag_nullable_member(e, atp) }];
         } else {
-          ms += [atp];
+          ms += [untag_nullable_member(e, atp)];
         }
       }
       return ir::TyTuple { elems: ms };

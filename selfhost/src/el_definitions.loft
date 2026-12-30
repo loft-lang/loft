@@ -1589,6 +1589,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   } else {
     for upa in arguments {
+      if upa#index < len(el::def(e, e.context).attributes) && !(upa.dflt is NdNull) {
+        e.b.data.definitions[e.context].attributes[upa#index].value = [upa.dflt];
+      }
       if upa#index < len(el::def(e, e.context).attributes) && el_types::any_unresolved([e.b.data.definitions[e.context]!.attributes[upa#index]!.typedef[0] ?? ir::TyVoid]) && !el_types::any_unresolved([upa.typedef]) {
         e.b.data.definitions[e.context].attributes[upa#index].typedef = [upa.typedef];
       } else if upa#index < len(short_names) && upa#index < len(el::def(e, e.context).attributes) && !el_types::is_unknown(upa.typedef) {
