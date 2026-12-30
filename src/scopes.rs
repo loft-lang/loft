@@ -115,6 +115,7 @@ pub(crate) use outlived_closures::held_by;
 pub(crate) use wrapped_builds::{leaves_with, name_built_arguments};
 pub(crate) use wrapper_chains::{call_by_name, name_inner_calls};
 pub(crate) use written_answers::bind_written;
+pub(crate) use written_releases::release_written;
 mod disturbance;
 mod drops;
 mod fn_param_targets;
@@ -182,6 +183,7 @@ mod witness;
 mod wrapped_builds;
 pub(crate) mod wrapper_chains;
 mod written_answers;
+mod written_releases;
 pub(crate) use witness::{binds_a_moved_join, projection_roots, witnessed_mix_locals};
 
 pub(crate) use backings::tuple_projection_of;

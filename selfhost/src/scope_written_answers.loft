@@ -16,10 +16,12 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use own;
 use scope_fn;
 use ir_pass_tree;
 use scope_variants;
 use scope_closure_copy;
+use scope_loop_names;
 
 // The one write of the parameter gives it a closure built there (`v` its record local), the closure of
 // a parameter (`v` its variable, `arg` the place of its argument in a call of the twin), or what a
@@ -27,6 +29,8 @@ use scope_closure_copy;
 const BUILD = 1;
 const PARAM = 2;
 const CALL = 3;
+// The closure a call made: whoever binds the answer owns it.
+const MADE = 4;
 
 struct Given { kind: integer, v: integer, arg: integer }
 
@@ -98,7 +102,9 @@ fn bind_in(b: ir::Bundle, from: integer, caller: integer, calls: vector<integer>
   }
   st = Changed { any: false };
   stack = scope_fn::def_nr(b, "OpCreateStack");
-  code = statements(b.data.definitions[caller]!.code[0]!, b.data.definitions[caller]!.variables, stack, twins, st);
+  apart: vector<integer> = [];
+  named = names_apart(b.data.definitions[caller]!.code[0]!, b.data.definitions[caller]!.variables, stack, twins, apart);
+  code = statements(named, b.data.definitions[caller]!.variables, stack, twins, apart, st);
   if st.any {
     b.data.definitions[caller].code = [code];
     retype(b, caller, twins);
@@ -179,6 +185,16 @@ fn values_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
   }
 }
 
+// Does a function of this return type hand out a closure whose record it, or a callee, made?
+fn makes_a_closure(returned: ir::TypeT) -> boolean {
+  for d in own::depend_of(returned) {
+    if (d & 32768) != 0 {
+      return true;
+    }
+  }
+  false
+}
+
 // What the value `rhs` gives; kind 0 where the text leaves it open.  `at` is the attribute of the `&`
 // parameter, which the twin does without.
 fn given(b: ir::Bundle, def: ir::Definition, at: integer, rhs: ir::Node) -> Given {
@@ -224,7 +240,7 @@ fn given(b: ir::Bundle, def: ir::Definition, at: integer, rhs: ir::Node) -> Give
       // A call may answer a closure it was given: that one has another owner.
       gives = scope_closure_copy::gives(b, def_nr, []);
       if len(gives.params) == 0 {
-        return Given { kind: CALL };
+        return Given { kind: if makes_a_closure(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) { MADE } else { CALL } };
       }
       if len(gives.params) > 1 || gives.own {
         return none;
@@ -260,8 +276,8 @@ fn answering_twin(b: ir::Bundle, g: integer, w: Writer) -> integer {
   inner = match def.attributes[w.at]!.typedef[0]! { TyRefVar { inner: i } => i, _ => { return -1; } };
   t = scope_variants::add_twin(b, g, name, "a closure written to a `&` parameter is answered (loft#3403)");
   // What a caller reads of a closure record of the frame: its variable, with the sixteenth bit set.
-  returned = if w.given.kind == BUILD { ir_pass_tree::with_deps(inner, [32768 + w.given.v]) } else { ir_pass_tree::without_deps(inner) };
-  held = if w.given.kind == CALL { ir_pass_tree::without_deps(inner) } else { ir_pass_tree::with_deps(inner, [w.given.v]) };
+  returned = if w.given.kind == BUILD { ir_pass_tree::with_deps(inner, [32768 + w.given.v]) } else if w.given.kind == MADE { ir_pass_tree::with_deps(inner, [65534]) } else { ir_pass_tree::without_deps(inner) };
+  held = if w.given.kind == MADE { returned } else if w.given.kind == CALL { ir_pass_tree::without_deps(inner) } else { ir_pass_tree::with_deps(inner, [w.given.v]) };
   code = b.data.definitions[t]!.code[0]!;
   ops = scope_fn::children(code);
   value = scope_fn::children(scope_fn::unspan(ops[w.stmt]!))[0]!;
@@ -288,17 +304,111 @@ fn answering_twin(b: ir::Bundle, g: integer, w: Writer) -> integer {
   t
 }
 
+// What a call writes to a local that a closure captures, `wt(g); h = fn() { g() }`, gets a name of its
+// own from the call on: the local keeps the closure it was given first, and lets go of it where it
+// ends.  The list that gives the local its first closure holds every mention of it.  The new names go
+// to `made`.  `LOFT_NO_WRITTEN_NAME=1` keeps the one name.
+fn names_apart(code: ir::Node, f: ir::Function, stack: integer, twins: vector<Writer>, made: vector<integer>) -> ir::Node {
+  if env_variable("LOFT_NO_WRITTEN_NAME") != null {
+    return code;
+  }
+  written: vector<integer> = [];
+  note_written(code, f, stack, twins, written);
+  out = code;
+  for v in written {
+    now = v;
+    #ends "each new name stands behind one more call of the body"
+    while now >= 0 {
+      st = Apart { of: now, all: named_in(out, now), next: -1 };
+      out = name_apart(out, f, stack, twins, st);
+      now = st.next;
+      if now >= 0 {
+        made += [now];
+      }
+    }
+  }
+  out
+}
+
+// The local a pass of `name_apart` names again, how often the body mentions it, and the new name.
+struct Apart { of: integer, all: integer, next: integer }
+
+fn note_written(n: ir::Node, f: ir::Function, stack: integer, twins: vector<Writer>, out: vector<integer>) {
+  v = written_local(n, stack, twins);
+  if v >= 0 && scope_fn::is_captured(f, v) && !scope_fn::is_argument(f, v) && is_closure(scope_fn::tp(f, v)) && !out.contains(v) {
+    out += [v];
+  }
+  for c in scope_fn::children(n) {
+    note_written(c, f, stack, twins, out);
+  }
+}
+
+// How many nodes of `n` name `v`.
+fn named_in(n: ir::Node, v: integer) -> integer {
+  count = if scope_loop_names::mentioned(n) == v { 1 } else { 0 };
+  for c in scope_fn::children(n) {
+    count += named_in(c, v);
+  }
+  count
+}
+
+// The local a statement `n` hands to a function that writes a closure to it, -1 for none.
+fn written_local(n: ir::Node, stack: integer, twins: vector<Writer>) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => for w in twins {
+      if w.of == def_nr && w.at < len(args) {
+        return match scope_fn::unspan(args[w.at]!) {
+          NdCall { def_nr: op, args: of } if op == stack && len(of) > 0 => match scope_fn::unspan(of[0]!) { NdVar { n: x } => x, _ => -1 },
+          _ => -1
+        };
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// `n`, in which another local stands in the place of `st.of` from the first such call on, in the list
+// that holds all its mentions.
+fn name_apart(n: ir::Node, f: ir::Function, stack: integer, twins: vector<Writer>, st: Apart) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 || st.next >= 0 {
+    return n;
+  }
+  list = match n { NdBlock => true, NdLoop => true, NdInsert => true, _ => false };
+  if list && named_in(n, st.of) == st.all {
+    first = -1;
+    at = -1;
+    for o in kids {
+      if first < 0 && named_in(o, st.of) > 0 {
+        first = o#index;
+      }
+      if first >= 0 && at < 0 && o#index > first && written_local(o, stack, twins) == st.of {
+        at = o#index;
+      }
+    }
+    // A name made here begins with the call that gives it its closure.
+    given = first >= 0 && match scope_fn::unspan(kids[first]!) { NdSet { var, inner } => var == st.of && named_in(inner, st.of) == 0, _ => written_local(kids[first]!, stack, twins) == st.of };
+    if at >= 0 && given {
+      st.next = scope_fn::copy_variable(f, st.of);
+      f.variables[st.next].captured = true;
+      return ir_pass_tree::with_children(n, [for o in kids { if o#index < at { o } else { scope_loop_names::rename_all(o, st.of, st.next) } }]);
+    }
+  }
+  ir_pass_tree::with_children(n, [for c in kids { name_apart(c, f, stack, twins, st) }])
+}
+
 // Rewrite the calls of `n`, each a statement: a function that answers nothing is no value.
-fn statements(n: ir::Node, f: ir::Function, stack: integer, twins: vector<Writer>, st: Changed) -> ir::Node {
+fn statements(n: ir::Node, f: ir::Function, stack: integer, twins: vector<Writer>, apart: vector<integer>, st: Changed) -> ir::Node {
   kids = scope_fn::children(n);
   if len(kids) == 0 {
     return n;
   }
-  out = ir_pass_tree::with_children(n, [for c in kids { statements(c, f, stack, twins, st) }]);
+  out = ir_pass_tree::with_children(n, [for c in kids { statements(c, f, stack, twins, apart, st) }]);
   match out {
     NdCall { def_nr, args } => for w in twins {
       if w.of == def_nr && w.at < len(args) {
-        to = place(args[w.at]!, f, stack);
+        to = place(args[w.at]!, f, stack, apart);
         rest = [for a in args if a#index != w.at { a }];
         if to >= 0 && len([for a in rest if scope_fn::names_var(a, to) { 1 }]) == 0 {
           st.any = true;
@@ -312,13 +422,13 @@ fn statements(n: ir::Node, f: ir::Function, stack: integer, twins: vector<Writer
 }
 
 // The fn local, or the caller's own `&` parameter, that `arg` lends; -1 for any other place.
-fn place(arg: ir::Node, f: ir::Function, stack: integer) -> integer {
+fn place(arg: ir::Node, f: ir::Function, stack: integer, apart: vector<integer>) -> integer {
   v = match scope_fn::unspan(arg) {
     NdCall { def_nr, args } if def_nr == stack && len(args) > 0 => match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 },
     NdVar { n: x } => if links_a_closure(scope_fn::tp(f, x)) && scope_fn::is_argument(f, x) { x } else { -1 },
     _ => -1
   };
-  if v < 0 || scope_fn::is_captured(f, v) {
+  if v < 0 || (scope_fn::is_captured(f, v) && !apart.contains(v)) {
     return -1;
   }
   t = scope_fn::tp(f, v);
@@ -357,7 +467,7 @@ fn retype(b: ir::Bundle, caller: integer, twins: vector<Writer>) {
           continue;
         }
         f = if w.given.kind == PARAM { match scope_fn::unspan(args[w.given.arg] ?? ir::NdNull) { NdVar { n: x } => x, _ => -1 } } else { -1 };
-        now = if w.given.kind == BUILD {
+        now = if w.given.kind == BUILD || w.given.kind == MADE {
           ir_pass_tree::with_deps(t, [65534])
         } else if f >= 0 {
           ir_pass_tree::with_deps(t, [f])

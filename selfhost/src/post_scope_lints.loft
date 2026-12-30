@@ -29,6 +29,7 @@ use scope_kept_closure;
 use scope_lease_calls;
 use scope_outlived_closures;
 use scope_written_answers;
+use scope_written_releases;
 use scope_loop_captures;
 use scope_capture_home;
 use scope_reshape_refusals;
@@ -2600,6 +2601,8 @@ fn advise_copied_views(e: el::El, b: ir::Bundle, std_end: integer) {
 // read whose closure each name holds.  `b` keeps the binds; the lints read a snapshot of it.
 pub fn bind_and_lint(e: el::El, b: ir::Bundle, tree: integer, std_end: integer) {
   scope_written_answers::bind_written(b, std_end);
+  // One a call may replace is released where the callee writes.
+  scope_written_releases::release_written(b, std_end);
   run_post_scope_lints(e, front_bundle::lint_snapshot(b), tree);
 }
 
