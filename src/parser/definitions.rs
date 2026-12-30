@@ -6460,14 +6460,16 @@ impl Parser {
     /// transitively carries a capturing closure, whether the collection type was written in syntax
     /// (`sub_type`) or inferred from a literal, comprehension, `map`, or generic substitution.
     pub(crate) fn refuse_closure_carrying_collection(&mut self, elem_or_coll: &Type) {
-        if !self.first_pass && self.type_carries_closure(elem_or_coll) {
+        if !self.first_pass
+            && let Some((holder, field)) = self.closure_field_in(elem_or_coll)
+        {
+            let holder = Type::Reference(holder, crate::data::Deps::none()).source_name(&self.data);
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "collection of a struct type that holds a capturing closure is not \
-                 supported — element copies would dangle into the constructing \
-                 function's frame; keep closure holders in local variables and pass \
-                 them down as arguments"
+                "a collection cannot hold `{holder}`: its field `{field}` stores a closure with \
+                 captures — keep the value in a local variable and pass it as an argument, or \
+                 store a function without captures and put the captured value in a field beside it"
             );
         }
     }

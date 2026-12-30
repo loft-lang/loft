@@ -27,6 +27,15 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A list of an enum that keeps a closure with captures is refused.**  With `enum V { A { n: integer, h: fn(integer) ->
+integer }, B }`, `l = [A { n: 1, h: |x| { x + k } }]` compiled.  Such a list was right where the closure captured one
+number.  With a captured text or list, with two such closures, or with an element taken from a variable it gave wrong
+answers or stopped the program.  All of it is refused now, for a list, a hash, a `sorted` and an `index`, also of a struct
+that holds the enum, as it was for a struct with such a closure: *"a collection cannot hold `A`: its field `h` stores a
+closure with captures"*.  Keep the value in a variable and pass it on, or put the captured value in a field and give it
+to the function: `A { n: k, h: |x, n| { x + n } }` with `h: fn(integer, integer) -> integer`.  A function without
+captures is accepted as before, as long as no closure with captures is stored in that field (loft#3523).
+
 **A value written to a member of a tuple must have the member's type.**  `t = (1, 2); t.0 = 2.5` was
 accepted and stored the bits of the fraction, and `t.0 = ["x"]` put texts in a list of numbers.  Both are
 refused now, as they are for a field: *"expected integer, got float on assignment"*.  Convert the value first.
@@ -1189,6 +1198,21 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A closure in a field of an enum keeps what it captured.**  It answered a wrong value where the field stood before a
+number, where another variant had a function in the same place, and after the value was copied.  Two functions that
+stored a closure over the same name in one field released its list twice (loft#3522, loft#3523, loft#3527).
+
+**A list handed on by a generic function, or by a method that variants define, is released once.**  `fn f<T>(v: T) ->
+vector<T> { g(v) }` and a variant's method used in place stopped the program or read released memory
+(loft#3511, loft#3431).
+
+**A generic function may answer a list of a type declared below it.**  Called in a format string it was not run, and a
+default that a generic struct computes had to stand above its use (loft#3510).
+
+**A program builds a second time as it did the first.**  A changed program that calls a generic library function over a
+number stopped the compiler, one that imports it with `*` was told the function is unknown, and one that calls a
+library's method of a variant did not link after a build with `LOFT_DENY_WARNINGS=1` (loft#3506, loft#3515, loft#3493).
 
 **A write to a list that shares its records with a hash works its path out once.**  With `rs: vector<R>` and
 `h: hash<R[a]>` in one struct, `pick(e, 0).rs.clear()` and `pick(e, 0).h[2] = null` called `pick` twice, and it is

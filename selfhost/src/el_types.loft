@@ -300,63 +300,76 @@ pub fn mixed_int_concat_how(a: ir::TypeT, b: ir::TypeT) -> text {
   }
 }
 
-fn def_carries_closure_in(e: el::El, d: integer, seen: &vector<integer>) -> boolean {
+// The field a capturing closure is stored in: the struct or variant that declares it, and its name.
+pub struct ClosureField { holder: integer, field: text }
+
+fn def_closure_field(e: el::El, d: integer, seen: &vector<integer>) -> ClosureField? {
   if d < 0 || d >= len(e.b.data.definitions) || seen.contains(d) {
-    return false;
+    return null;
   }
   seen += [d];
   for a in el::def(e, d).attributes {
-    if a.name.ends_with("__closure") || a.name.ends_with("__closure_rec") {
-      return true;
+    for end in ["__closure_rec", "__closure"] {
+      if a.name.ends_with(end) {
+        return ClosureField { holder: d, field: a.name[..a.name.size() - end.size()] };
+      }
     }
     ld = a.assigned_lambda_d_nr;
     if ld != el::NONE && ld >= 0 && ld < len(e.b.data.definitions) && el::def(e, ld).closure_record >= 0 && el::def(e, ld).closure_record != el::NONE {
-      return true;
+      return ClosureField { holder: d, field: a.name };
     }
-    if type_carries_closure_in(e, a.typedef[0] ?? ir::TyVoid, seen) {
-      return true;
+    inner = type_closure_field(e, a.typedef[0] ?? ir::TyVoid, seen);
+    if inner != null {
+      return inner;
     }
   }
-  false
+  null
 }
 
-fn type_carries_closure_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> boolean {
+fn type_closure_field(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> ClosureField? {
   match base(tp) {
-    TyReference { n, dep } => if dep.contains(MARKER) { false } else { def_carries_closure_in(e, n, seen) },
-    TyVector { inner } => type_carries_closure_in(e, inner, seen),
-    TyHash { n } | TySorted { n } | TyIndex { n } | TyRadix { n } | TyTrie { n } => def_carries_closure_in(e, n, seen),
+    TyReference { n, dep } => if dep.contains(MARKER) { null } else { def_closure_field(e, n, seen) },
+    TyVector { inner } => type_closure_field(e, inner, seen),
+    TyHash { n } | TySorted { n } | TyIndex { n } | TyRadix { n } | TyTrie { n } => def_closure_field(e, n, seen),
     TyTuple { elems } => {
       for m in elems {
-        if type_carries_closure_in(e, m, seen) {
-          return true;
+        inm = type_closure_field(e, m, seen);
+        if inm != null {
+          return inm;
         }
       }
-      false
+      null
     },
     // (A value of an enum may be any of its variants, loft#3523.)
     TyEnum { n, is_ref } => {
       if is_ref {
         for v in el::def(e, n).attributes {
-          if def_carries_closure_in(e, el::variant_of(e, n, v.name), seen) {
-            return true;
+          inv = def_closure_field(e, el::variant_of(e, n, v.name), seen);
+          if inv != null {
+            return inv;
           }
         }
       }
-      false
+      null
     },
-    _ => false
+    _ => null
   }
 }
 
 pub fn type_carries_closure(e: el::El, tp: ir::TypeT) -> boolean {
   seen: vector<integer> = [];
-  type_carries_closure_in(e, tp, seen)
+  type_closure_field(e, tp, seen) != null
 }
 
 // @C116, `@FR-L-Escape`: a collection whose element holds a capturing closure, at any depth, is refused.
 pub fn refuse_closure_carrying_collection(e: el::El, elem_tp: ir::TypeT, at: integer) {
-  if !e.first_pass && type_carries_closure(e, elem_tp) {
-    el::diag_error(e, at, "collection of a struct type that holds a capturing closure is not supported — element copies would dangle into the constructing function's frame; keep closure holders in local variables and pass them down as arguments");
+  if e.first_pass {
+    return;
+  }
+  seen: vector<integer> = [];
+  held = type_closure_field(e, elem_tp, seen);
+  if held != null {
+    el::diag_error(e, at, "a collection cannot hold `{ir::source_name_of_key(el::def(e, held!.holder).name)}`: its field `{held!.field}` stores a closure with captures — keep the value in a local variable and pass it as an argument, or store a function without captures and put the captured value in a field beside it");
   }
 }
 
