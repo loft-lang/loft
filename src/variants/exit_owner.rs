@@ -26,6 +26,8 @@ pub(super) struct Exits {
     built: HashSet<u16>,
     /// The record of each closure a local holds up to an exit that answers the local.
     named: HashMap<u16, u16>,
+    /// An exit leaves with the parameter, or with what a call it is handed to answers.
+    itself: bool,
 }
 
 struct Walk<'a> {
@@ -74,6 +76,7 @@ impl Walk<'_> {
             _ => {}
         });
         let itself = self.in_exit > 0 || named.contains(&self.p);
+        self.out.itself |= named.contains(&self.p);
         self.left.push((named, itself));
         self.in_exit = outer;
         self.read = read;
@@ -185,6 +188,13 @@ fn by_arm(code: &Value) -> Value {
 /// Can each exit of `def` say which closure over its parameter `p` it leaves with?
 pub(super) fn told(data: &Data, def: &Definition, p: u16) -> bool {
     exits(data, def, &by_arm(&def.code), p).is_some()
+}
+
+/// Is ownership of `p` given at the exits of `def`, though one closure alone is built over it?
+/// Where another exit leaves with `p` itself, `if c { wrap(f) } else { a }`, the record of `a`
+/// may not own it from its build on: released on the way out, it would take `f` along.
+pub(super) fn beside_itself(data: &Data, def: &Definition, p: u16) -> bool {
+    exits(data, def, &by_arm(&def.code), p).is_some_and(|e| e.itself && !e.named.is_empty())
 }
 
 /// [`Exits`] of parameter `p`, for [`take`].

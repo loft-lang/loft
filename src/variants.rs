@@ -2900,7 +2900,10 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
         let p = def.variables.var(def.attributes[i].var_name());
         let tp = def.variables.tp(p).clone();
         let own = def.variables.add_unique("mv", &tp, scope);
-        let at_exits = (is_fn_ref(&tp) && !captured_once(data, data.def(f), p)).then(|| {
+        let at_exits = (is_fn_ref(&tp)
+            && (!captured_once(data, data.def(f), p)
+                || exit_owner::beside_itself(data, data.def(f), p)))
+        .then(|| {
             // One exit per arm: each says which closure it leaves with.
             exit_by_arm(&mut code);
             exit_owner::plan(data, data.def(f), p)
