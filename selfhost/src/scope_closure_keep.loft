@@ -12,6 +12,7 @@
 // lifetime tracker (`@I60`).
 
 use ir;
+use own;
 use scope_fn;
 use scope_tuple_fn_mirror;
 use scope_backings;
@@ -104,7 +105,7 @@ pub fn make_cwalk(b: ir::Bundle, f: ir::Function) -> CWalk {
   lf: vector<boolean> = [];
   argument_confined = env_variable("LOFT_NO_ARGUMENT_CLOSURE_CONFINED") == null;
   for d in b.data.definitions {
-    lf += [argument_confined && binds::is_loft_defined(d)];
+    lf += [argument_confined && binds::loft_defined(b, d#index)];
   }
   CWalk {
     release_ops: release, fn_closure: scope_fn::def_nr(b, "OpFnRefClosure"), keep_temps: keep,
@@ -594,7 +595,7 @@ fn captured_local(b: ir::Bundle, w: CWalk, f: ir::Function, record: integer, a: 
       return p % 65536;
     }
   }
-  scope_fn::var(f, nm)
+  scope_fn::var_by_own_name(f, nm)
 }
 
 // loft#3079, `@FR-L-CapOwn` — is a `called_argument` dead before any capture of it takes another
@@ -642,6 +643,35 @@ pub fn records_ended_by_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
     record = called_argument(b, w, f, ab.flow);
     if record >= 0 && ends_with_call(b, w, f, ab, record) {
       scope_scan::set_add(out, record);
+    }
+  }
+  out
+}
+
+// `record * 65536 + local` for each enum with fields that a closure record of `records_ended_by_call`
+// captures: the record is gone with the call and has no owner slot for such a local, so the frame
+// keeps the store.  `LOFT_NO_ENUM_LENT_TO_CALL=1` lets the build take it from the local's witness.
+pub fn captures_lent_to_a_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  if env_variable("LOFT_NO_ENUM_LENT_TO_CALL") != null {
+    return out;
+  }
+  ended = records_ended_by_call(b, f, code);
+  if len(ended) == 0 {
+    return out;
+  }
+  w = make_cwalk(b, f);
+  cwalk(b, w, code, -1);
+  for p in w.taken {
+    record = scope_capture_builds_record(f, p / 65536);
+    // A local first given a literal has the variant itself (a definition of type 4) as its type.
+    of_an_enum = match scope_fn::base(scope_fn::tp(f, p % 65536)) {
+      TyEnum { is_ref } => is_ref,
+      TyReference { n } => b.data.definitions[n]!.def_type == 4,
+      _ => false
+    };
+    if of_an_enum && scope_fn::has(ended, record) {
+      scope_scan::set_add(out, record * 65536 + p % 65536);
     }
   }
   out
@@ -809,6 +839,10 @@ fn returns_or_calls(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> b
   if callee < 0 || arg < 0 || arg > 65535 {
     return false;
   }
+  told = own::placed_fact(b, callee, CLOSURE_PARAMS);
+  if told != null {
+    return (placed_bits(told!, arg) & RETURNS_OR_CALLS) != 0;
+  }
   def = b.data.definitions[callee]!;
   if !scope_fn::is_argument(def.variables, arg) || !(scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction) {
     return false;
@@ -832,6 +866,10 @@ fn only_called_in(b: ir::Bundle, w: CWalk, callee: integer, arg: integer, asked:
   if arg > 65535 {
     return false;
   }
+  told = own::placed_fact(b, callee, CLOSURE_PARAMS);
+  if told != null {
+    return (placed_bits(told!, arg) & ONLY_CALLED) != 0;
+  }
   def = b.data.definitions[callee]!;
   if !scope_fn::is_argument(def.variables, arg) {
     return false;
@@ -842,12 +880,61 @@ fn only_called_in(b: ir::Bundle, w: CWalk, callee: integer, arg: integer, asked:
   !escapes_in(b, w, def.code[0]!, arg, asked, false, false)
 }
 
+// Bits of `closure_param_facts`: the body only calls the parameter (`only_called_in`), and the body
+// hands it back or only calls it (`returns_or_calls`).
+const ONLY_CALLED = 1;
+const RETURNS_OR_CALLS = 2;
+
+// What the bundle calls the bits of a function placed from its header: `<parameter>:<bits>` for
+// each parameter that has any.
+pub const CLOSURE_PARAMS = "closure_params";
+
+// The bits `told` gives for parameter `p`: a parameter it does not name escapes, the reading that
+// keeps every run-time test.
+fn placed_bits(told: text, p: integer) -> integer {
+  for w in told.split(' ') {
+    if w.starts_with("{p}:") {
+      return (w["{p}:".size()..] as integer?) ?? 0;
+    }
+  }
+  0
+}
+
+pub struct ClosureParam {
+  pub p: integer,
+  pub bits: integer
+}
+
+// @PLN249 — what function `d`'s body does with each parameter that can carry a closure: the facts a
+// caller's confinement reads of a callee's body, written into its file's header so a caller placed
+// against it reads the same.  A parameter with neither bit is left out.
+pub fn closure_param_facts(b: ir::Bundle, d: integer) -> vector<ClosureParam> {
+  out: vector<ClosureParam> = [];
+  f = b.data.definitions[d]!.variables;
+  carriers = [for v in 0..scope_fn::count(f) if scope_fn::is_argument(f, v) && scope_displaced_closure::may_carry(b, scope_fn::tp(f, v), []) { v }];
+  if len(carriers) == 0 {
+    return out;
+  }
+  w = make_cwalk(b, f);
+  for p in carriers {
+    asked: vector<integer> = [];
+    bits = if only_called_in(b, w, d, p, asked) { ONLY_CALLED } else { 0 };
+    if returns_or_calls(b, w, d, p) {
+      bits += RETURNS_OR_CALLS;
+    }
+    if bits != 0 {
+      out += [ClosureParam { p: p, bits: bits }];
+    }
+  }
+  out
+}
+
 // `@FR-L-CapOwn` — does `callee` only call its closure parameter `arg`, and does that call answer
 // nothing that can carry a closure?  Then what `callee` answers is not the closure it was lent, nor
 // one that closure captured.  A callee with no body here is not vouched for.
 pub fn only_calls_argument(b: ir::Bundle, callee: integer, arg: integer) -> boolean {
   d = b.data.definitions[callee]!;
-  if arg >= len(d.attributes) || (d.code[0] ?? ir::NdNull) is NdNull {
+  if arg >= len(d.attributes) || ((d.code[0] ?? ir::NdNull) is NdNull && own::placed_fact(b, callee, CLOSURE_PARAMS) == null) {
     return false;
   }
   scalar = match scope_fn::base(d.attributes[arg]!.typedef[0] ?? ir::TyVoid) {
@@ -905,7 +992,10 @@ pub struct ClosureKeep {
   pub loop_built: vector<integer>,
   // The records each holder can name, read off its binds (`records_held`); a holder left out may
   // name any.
-  pub held: vector<scope_scan::VarList>
+  pub held: vector<scope_scan::VarList>,
+  // The records released on one route only (`one_holder_records`), read off the body before the
+  // scope pass changes it.
+  pub one_holders: vector<integer>
 }
 
 // Does record local `r` hold nothing after each of its builds, the closure having moved to the name
@@ -918,7 +1008,7 @@ pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
     gated: false, one_name: false, moved_backings: [], given: [], records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
     capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [],
-    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], held: []
+    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], held: [], one_holders: []
   }
 }
 
@@ -977,6 +1067,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
   if env_variable("LOFT_NO_CLOSURE_KEEP") != null {
     return out;
   }
+  out.one_holders = one_holder_records(b, f, code);
   out.given = scope_called_closures::given_builds(b, f, code);
   // What the record captured stays with the frame, so no backing goes along.
   for r in scope_mixed_names::frame_builds(b, f, code) {
@@ -1118,6 +1209,7 @@ fn holders_given(k: ClosureKeep, b: ir::Bundle, f: ir::Function, n: ir::Node, da
 fn only_given(k: ClosureKeep) -> ClosureKeep {
   out = no_closure_keep();
   out.given = k.given;
+  out.one_holders = k.one_holders;
   out
 }
 
@@ -1125,7 +1217,7 @@ fn only_given(k: ClosureKeep) -> ClosureKeep {
 // null holds none, and a call's answer is a value of its own (`@FR-F-Ret`) unless the callee is
 // handed something that holds a closure.  Any other right-hand side may be the displaced closure (a
 // build that fills its record again, a field read, a callee handed `v`) and answers no.
-fn rhs_is_another_closure(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function) -> boolean {
+pub fn rhs_is_another_closure(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function) -> boolean {
   if env_variable("LOFT_NO_FRESH_FNREF_REBIND") != null {
     return false;
   }
@@ -1307,6 +1399,7 @@ fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Nod
   if w.minted != len(w.records) {
     return false;
   }
+  borrowed = if borrowed_params { parameters(f) } else { [] };
   moved: vector<scope_scan::VarList> = [];
   captured: vector<integer> = [];
   at = 0;
@@ -1316,7 +1409,7 @@ fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Nod
       return false;
     }
     end = w.ends[i]!;
-    m = build_moves(b, r, [for j in at..end { w.ops[j]! }], f, code, borrowed_params);
+    m = build_moves(b, r, [for j in at..end { w.ops[j]! }], f, code, borrowed, false);
     if !m.ok {
       return false;
     }
@@ -1337,9 +1430,9 @@ fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Nod
 struct Moves { ok: boolean, names: vector<integer>, backings: vector<integer> }
 
 // The literals the build `ops` of record `r` captures, each with its backing, where every capture
-// is one nothing reads after the build; not `ok` where one is not.  With `borrowed_params` a
-// captured parameter is passed over: its store is the caller's, and the record borrows it.
-fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function, code: ir::Node, borrowed_params: boolean) -> Moves {
+// is one nothing reads after the build; not `ok` where one is not.  A capture in `borrowed` is passed
+// over: another owns its store, and the record borrows it.
+fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function, code: ir::Node, borrowed: vector<integer>, closures: boolean) -> Moves {
   database = scope_fn::def_nr(b, "OpDatabase");
   set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
   get_field = scope_fn::def_nr(b, "OpGetField");
@@ -1349,9 +1442,27 @@ fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function
       NdCall { def_nr, args } => if def_nr == set_dbref {
         x = if len(args) > 2 { var_of(args[2]!) } else { -1 };
         if x < 0 {
-          return out;
+          c = if closures && len(args) > 2 { closure_read(b, args[2]!) } else { -1 };
+          if c < 0 {
+            return out;
+          }
+          if scope_fn::has(borrowed, c) || scope_fn::has(out.names, c) {
+            continue;
+          }
+          names = [c];
+          names += [for v in 0..scope_fn::count(f) if v != c && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && scope_fn::has(scope_fn::deps(f, v), c) { v }];
+          if !dead_after_each(code, names, Taker { from: -1, record: r, database: database, reader: -1, callee: false, marked: false }) {
+            return out;
+          }
+          // The record owns a local's closure from the build on.  A moved parameter's it owns by
+          // its slot (`scope_variants::adopt_captured`), and that name lets go.
+          if taken_twice(b, ops, c) {
+            out.names += [c];
+            out.backings += [c];
+          }
+          continue;
         }
-        if borrowed_params && scope_fn::is_argument(f, x) {
+        if scope_fn::has(borrowed, x) {
           continue;
         }
         bk = own_literal_backing(x, f, get_field, database, code);
@@ -1368,6 +1479,27 @@ fn build_moves(b: ir::Bundle, r: integer, ops: vector<ir::Node>, f: ir::Function
   out
 }
 
+// The local whose closure `n` reads (`OpFnRefClosure(x)`), -1 for any other node.
+fn closure_read(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => if len(args) > 0 && def_nr == scope_fn::def_nr(b, "OpFnRefClosure") { var_of(args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// Does the build of `ops` write the closure `x` holds to its capture and to its owner slot both
+// (`scope_variants::adopt_captured`)?
+fn taken_twice(b: ir::Bundle, ops: vector<ir::Node>, x: integer) -> boolean {
+  times = 0;
+  for op in ops {
+    match scope_fn::unspan(op) {
+      NdCall { args } => if len(args) == 3 && closure_read(b, args[2]!) == x { times += 1; },
+      _ => {}
+    }
+  }
+  times > 1
+}
+
 // What a generator's frame can take: whether it can, and the records, each with its backings.
 pub struct Given { ok: boolean, records: vector<scope_scan::VarList> }
 
@@ -1376,6 +1508,16 @@ pub struct Given { ok: boolean, records: vector<scope_scan::VarList> }
 // its local: the record has one build, and nothing reads a capture after it.  No for any other
 // value: a field, an element or another name keeps the closure.
 pub fn given_by(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::Node) -> Given {
+  given_beside(b, value, f, code, parameters(f), false)
+}
+
+fn parameters(f: ir::Function) -> vector<integer> {
+  [for v in 0..scope_fn::count(f) if scope_fn::is_argument(f, v) { v }]
+}
+
+// `given_by`, for a record that leaves the captures in `borrowed` where they are.  `closures`: a
+// closure it captured from a name nothing reads after goes with it.
+pub fn given_beside(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::Node, borrowed: vector<integer>, closures: boolean) -> Given {
   out = Given { ok: false, records: [] };
   match scope_fn::unspan(value) {
     NdBlock { block } => {
@@ -1388,7 +1530,7 @@ pub fn given_by(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::Node)
       if len(made) == 0 || times_minted(code, made[0]!, database) != 1 {
         return out;
       }
-      m = build_moves(b, made[0]!, ops, f, code, true);
+      m = build_moves(b, made[0]!, ops, f, code, borrowed, closures);
       if !m.ok || repeats(m.names) {
         return out;
       }
@@ -1402,12 +1544,12 @@ pub fn given_by(b: ir::Bundle, value: ir::Node, f: ir::Function, code: ir::Node)
 }
 
 // `given_by` for every value fn local `v` takes.
-pub fn builds_given(b: ir::Bundle, v: integer, f: ir::Function, code: ir::Node) -> Given {
+pub fn builds_given(b: ir::Bundle, v: integer, f: ir::Function, code: ir::Node, closures: boolean) -> Given {
   values: vector<ir::Node> = [];
   values_of(code, v, values);
   out = Given { ok: true, records: [] };
   for value in values {
-    g = given_by(b, value, f, code);
+    g = given_beside(b, value, f, code, parameters(f), closures);
     if !g.ok {
       return g;
     }
@@ -2110,7 +2252,7 @@ fn held_records(s: scope_scan::Scopes) -> vector<integer> {
 // name: the record local lets go of the record, which is `f`'s from here on, and the backing of a
 // literal the record captured lets go of its store, which is the record's.  The next run of the
 // build mints both anew.
-pub fn closure_keep_moved_build(s: scope_scan::Scopes, stmt: ir::Node) -> vector<ir::Node> {
+pub fn closure_keep_moved_build(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Function) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   if !s.closure_keep.one_name && len(s.closure_keep.given) == 0 {
     return out;
@@ -2123,7 +2265,8 @@ pub fn closure_keep_moved_build(s: scope_scan::Scopes, stmt: ir::Node) -> vector
     gone = [r];
     gone += scope_scan::list_of(if given { s.closure_keep.given } else { s.closure_keep.moved_backings }, r);
     for v in gone {
-      out += [scope_fn::v_set(scope_scan::mapped(s, v), ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+      nothing = if scope_fn::base(scope_fn::tp(f, v)) is TyFunction { ir::NdNull } else { ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] } };
+      out += [scope_fn::v_set(scope_scan::mapped(s, v), nothing)];
     }
   }
   out
@@ -2599,6 +2742,12 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
     }
     ending += [scope_drops::free_ref(s, t)];
     ending += [scope_fn::v_set(t, ir::NdNull)];
+    // It holds nothing from here, so its views name nothing either: one left on a record this pass
+    // released, or that another name releases later, would be read as a live taker by the next
+    // hand-over (`closure_keep_handover`).
+    for key in s.closure_keep.kept_k {
+      if key / 65536 == t { ending += [scope_fn::v_set(s.closure_keep.kept_h[key#index]!, ir::NdNull)]; }
+    }
     releases += [PassRelease { at: declared_at(s, t), ops: ending }];
   }
   for at in rev(0..len(s.var_order) + 1) {

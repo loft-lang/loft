@@ -20,6 +20,7 @@ use cgen::(Cx);
 use cgen_w::*;
 use cgen_types;
 use cgen_names;
+use opt_native_refusal;
 use cgen_page;
 
 // What a refusal starts with that is no gap of this writer: the program asks for what the target has
@@ -44,8 +45,13 @@ fn lines(t: text) -> vector<text> {
 
 // `Data::c_owner_pkg`: the package directory that declares the C library of `file`, "" for
 // none (the longest that holds it).
-pub fn owner_pkg(b: ir::Bundle, file: text) -> text {
+pub fn owner_pkg(b: ir::Bundle, named: text) -> text {
   best = "";
+  if len(b.c_libraries) == 0 {
+    return best;
+  }
+  // A library found by a relative `--lib` names its files from the working directory.
+  file = opt_names::absolute(named);
   for c in b.c_libraries {
     if c.pkg_dir != "" && file.starts_with(c.pkg_dir) && c.pkg_dir.size() >= best.size() {
       best = c.pkg_dir;
@@ -104,6 +110,30 @@ pub fn bind_twins(b: ir::Bundle) {
     if def.c_sig != "" && len(def.code) > 0 && def.code[0]! != NdNull {
       b.data.definitions[def#index].code = [ir::NdNull];
     }
+  }
+}
+
+// The loft body of a `#c_twin`, which `bind_twins` takes out.
+pub struct TwinBody {
+  d: integer,
+  code: vector<ir::Node>
+}
+
+pub fn twin_bodies(b: ir::Bundle) -> vector<TwinBody> {
+  out: vector<TwinBody> = [];
+  for def in b.data.definitions {
+    if def.c_sig != "" && len(def.code) > 0 && def.code[0]! != NdNull {
+      out += [TwinBody { d: def#index, code: [for n in def.code { n }] }];
+    }
+  }
+  out
+}
+
+// Gives the twins their bodies again: a program the backend refused is interpreted from the same
+// definitions, and the interpreter runs the body.
+pub fn put_back(b: ir::Bundle, bodies: const vector<TwinBody>) {
+  for t in bodies {
+    b.data.definitions[t.d].code = [for n in t.code { n }];
   }
 }
 
@@ -394,78 +424,11 @@ pub fn tables(b: ir::Bundle, st: per_file::PlacedState, roots: vector<integer>) 
   out
 }
 
-// `in_binary_native`: loft's own `[native] in_binary = true` functions.
-pub fn in_binary(native: text) -> text {
-  match native {
-    "n_process_run" => "loft_process_run",
-    "n_pack_reset" => "loft_pack_reset",
-    "n_pack_u8" => "loft_pack_u8",
-    "n_pack_u16_le" => "loft_pack_u16_le",
-    "n_pack_u32_le" => "loft_pack_u32_le",
-    "n_pack_take" => "loft_pack_take",
-    "n_byte_at" => "loft_web_byte_at",
-    "n_git_query" => "loft_git_query",
-    "n_swap_world" => "loft_swap_world_untyped",
-    "n_swap_start" => "loft_swap_start",
-    "n_rebuild_start" => "loft_rebuild_start",
-    "n_rebuild_status" => "loft_rebuild_status",
-    "n_kernel_rebuild_artifact" => "loft_kernel_rebuild_artifact",
-    "n_kernel_listen" => "loft_kernel_listen",
-    "n_kernel_pump" => "loft_kernel_pump",
-    "n_kernel_next_event" => "loft_kernel_next_event",
-    "n_kernel_event_cid" => "loft_kernel_event_cid",
-    "n_kernel_event_kind" => "loft_kernel_event_kind",
-    "n_kernel_event_payload" => "loft_kernel_event_payload",
-    "n_kernel_event_status" => "loft_kernel_event_status",
-    "n_kernel_tick_due" => "loft_kernel_tick_due",
-    "n_kernel_send" => "loft_kernel_send",
-    "n_kernel_broadcast" => "loft_kernel_broadcast",
-    "n_kernel_http_fetch" => "loft_kernel_http_fetch",
-    "n_live_flip" => "loft_live_flip",
-    "n_kernel_swap_step" => "loft_kernel_swap_step",
-    "n_swap_retired" => "loft_swap_retired",
-    "n_kernel_idle" => "loft_kernel_idle",
-    "n_kernel_clients" => "loft_kernel_clients",
-    "n_kernel_post" => "loft_kernel_post",
-    "n_kernel_alive" => "loft_kernel_alive",
-    "n_kernel_stop" => "loft_kernel_stop",
-    "n_kernel_frame" => "loft_kernel_frame",
-    "n_kernel_udp_bound" => "loft_kernel_udp_bound",
-    "n_kernel_sync_class" => "loft_kernel_sync_class",
-    "n_kernel_sync_class_keyed" => "loft_kernel_sync_class_keyed",
-    "n_kernel_keyframe" => "loft_kernel_keyframe",
-    "n_kernel_sync_next" => "loft_kernel_sync_next",
-    "n_kernel_sync_cid" => "loft_kernel_sync_cid",
-    "n_kernel_sync_seq" => "loft_kernel_sync_seq",
-    "n_kernel_sync_payload" => "loft_kernel_sync_payload",
-    "n_kernel_connect" => "loft_kernel_connect",
-    "n_kernel_client_pump" => "loft_kernel_client_pump",
-    "n_kernel_client_alive" => "loft_kernel_client_alive",
-    "n_kernel_client_next_event" => "loft_kernel_client_next_event",
-    "n_kernel_client_event_kind" => "loft_kernel_client_event_kind",
-    "n_kernel_client_event_cid" => "loft_kernel_client_event_cid",
-    "n_kernel_client_event_payload" => "loft_kernel_client_event_payload",
-    "n_kernel_client_event_status" => "loft_kernel_client_event_status",
-    "n_kernel_client_tick_due" => "loft_kernel_client_tick_due",
-    "n_kernel_client_idle" => "loft_kernel_client_idle",
-    "n_kernel_client_send" => "loft_kernel_client_send",
-    "n_kernel_client_sync_next" => "loft_kernel_client_sync_next",
-    "n_kernel_client_sync_seq" => "loft_kernel_client_sync_seq",
-    "n_kernel_client_sync_payload" => "loft_kernel_client_sync_payload",
-    "n_kernel_client_udp_bound" => "loft_kernel_client_udp_bound",
-    "n_kernel_client_frame" => "loft_kernel_client_frame",
-    "n_kernel_client_stop" => "loft_kernel_client_stop",
-    "n_kernel_default_host" => "loft_kernel_default_host",
-    "n_kernel_local" => "loft_kernel_local",
-    _ => ""
-  }
-}
-
 // Is `d` a native the unit forwards: to its runtime, loft's binary has it too (`forwarded_native`), or to a
 // component loft ships (`library_native`)?
 pub fn is_forwarded(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  (len(def.code) == 0 || def.code[0]! == NdNull) && def.native != "" && (in_binary(def.native) != "" || cgen_page::serves(b, d) || component_rows::row_of(b, d) >= 0)
+  (len(def.code) == 0 || def.code[0]! == NdNull) && def.native != "" && (opt_native_refusal::in_binary(def.native) != "" || cgen_page::serves(b, d) || component_rows::row_of(b, d) >= 0)
 }
 
 // `forwarded_native`: a one-line forward to the runtime, `static inline`.
@@ -478,7 +441,7 @@ pub fn forwarded(x: Cx, d: integer) -> Written {
   if ret == "" || held(ret) == "" {
     return Written { text: "", refused: "a native whose result has no C shape" };
   }
-  if in_binary(def.native) == "" {
+  if opt_native_refusal::in_binary(def.native) == "" {
     return component_native(x, d, ret);
   }
   params: vector<text> = [];
@@ -502,7 +465,7 @@ pub fn forwarded(x: Cx, d: integer) -> Written {
     params += [if link { "{held(c)} *a{i}" } else { "{passed(c)} a{i}" }];
     args += ["a{i}"];
   }
-  call = "{in_binary(def.native)}({cx_args(args)})";
+  call = "{opt_native_refusal::in_binary(def.native)}({cx_args(args)})";
   body = if ret == "void" { "    {call};\n" } else { "    return {call};\n" };
   Written { text: body, refused: "", name: cgen_names::c_name(x.b, x.dups, d), ret: held(ret), list: cx_params(params), storage: "static inline" }
 }

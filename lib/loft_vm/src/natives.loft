@@ -373,28 +373,32 @@ fn ensure_table(ts: vector<ir::DbType>, tl: vector<boolean>) {
 
 // The run's sidecars, each its index in the C runtime's table: every persisted root's, told once with
 // what a load of another layout converts it by (`@FR-L-Sound`) and the rows that conversion writes.
-pub fn ensure_sidecars(img: ir::RunImage, ix: vector<integer>, told: vector<boolean>) {
-  if len(ix) > 0 || len(img.sidecars) == 0 {
+pub fn ensure_sidecars_of(types: vector<ir::DbType>, sidecars: vector<ir::RunSidecar>, upgrades: vector<ir::ImageUpgrade>, oldest: text, bridge: text, version: text, ix: vector<integer>, told: vector<boolean>) {
+  if len(ix) > 0 || len(sidecars) == 0 {
     return;
   }
-  for t in img.types {
+  for t in types {
     crt::type_name(t#index, t.name);
   }
-  for sc in img.sidecars {
-    at = crt::sidecar_add(sc.tp, sc.hash, sc.walks, sc.before, sc.after, sc.dump, img.oldest, img.bridge);
+  for sc in sidecars {
+    at = crt::sidecar_add(sc.tp, sc.hash, sc.walks, sc.before, sc.after, sc.dump, oldest, bridge);
     ix += [at];
-    for u in img.upgrades {
+    for u in upgrades {
       if u.tp != sc.tp {
         continue;
       }
-      crt::sidecar_upgrade(at, u.desc, img.version);
+      crt::sidecar_upgrade(at, u.desc, version);
       for n in u.names {
         id = u.ids[n#index] ?? continue;
         crt::sidecar_upgrade_name(at, n, id);
-        ptypes::prepare(img.types, id, told);
+        ptypes::prepare(types, id, told);
       }
     }
   }
+}
+
+pub fn ensure_sidecars(img: ir::RunImage, ix: vector<integer>, told: vector<boolean>) {
+  ensure_sidecars_of(img.types, img.sidecars, img.upgrades, img.oldest, img.bridge, img.version, ix, told);
 }
 
 // The `n` key parts on the stack under `top` — the first key on top, as `State::stack_keys`

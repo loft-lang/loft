@@ -1110,7 +1110,7 @@ impl Stores {
         // atomic block reflects the bytes the Store will hold.  Stack
         // widths stay on the LinkedFieldGroup for codegen / stack-side
         // tuple-element access.
-        let groups_descriptor: Vec<(Vec<u16>, u16, u8, Vec<u16>)> = self.types[t_nr]
+        let mut groups_descriptor: Vec<(Vec<u16>, u16, u8, Vec<u16>)> = self.types[t_nr]
             .field_groups
             .iter()
             .map(|g| {
@@ -1143,6 +1143,7 @@ impl Stores {
                 )
             })
             .collect();
+        groups_descriptor.extend(self.closure_pairs(t_nr, &sizes));
 
         if let Parts::Struct(fields) | Parts::EnumValue(_, fields) = &mut self.types[t_nr].parts {
             let mut size = 0;
@@ -1180,6 +1181,44 @@ impl Stores {
                 self.types[t_nr].field_groups.len(),
             );
         }
+    }
+
+    /// `@FR-L-Struct`, `@FR-L-Escape` — a function field and the closure's record beside it
+    /// (`<field>__closure_rec`) are read and written as one value: the record's number four bytes
+    /// after the function's.  Placed apart they could part: in a variant the function's number
+    /// fits the gap behind the tag and an `integer` came between, so the closure's record was
+    /// written over the integer (loft#3522).  One block per pair, in the form
+    /// `calc::calculate_positions_with_groups` places.  Not where a group places the field already:
+    /// a stored tuple, which is refused a closure that captures (`@FR-L-Escape`).
+    fn closure_pairs(
+        &self,
+        t_nr: usize,
+        sizes: &[(u16, u8)],
+    ) -> Vec<(Vec<u16>, u16, u8, Vec<u16>)> {
+        let (Parts::Struct(fields) | Parts::EnumValue(_, fields)) = &self.types[t_nr].parts else {
+            return Vec::new();
+        };
+        fields
+            .iter()
+            .enumerate()
+            .filter(|(rec, f)| {
+                f.name.ends_with("__closure_rec")
+                    && !self.types[t_nr].field_groups.iter().any(|g| {
+                        g.field_indices
+                            .iter()
+                            .any(|&i| usize::from(i) + 1 == *rec || usize::from(i) == *rec)
+                    })
+            })
+            .map(|(rec, _)| {
+                let (number, record) = (sizes[rec - 1], sizes[rec]);
+                (
+                    vec![rec as u16 - 1, rec as u16],
+                    number.0 + record.0,
+                    number.1.max(record.1),
+                    vec![0, number.0],
+                )
+            })
+            .collect()
     }
 
     /// The type whose fields carry a keyed collection's key fields.
@@ -1958,20 +1997,34 @@ impl Stores {
         }
     }
 
-    pub fn vector(&mut self, content: u16) -> u16 {
+    /// The name a vector of `content` is registered under.
+    fn vector_name(&self, content: u16) -> String {
         // The content's CONSTRUCTOR spelling: `finish` renames a linked element's `vector<T>`
         // to `array<T>` (`promoted_lookup_key`), and a nested vector named after the renamed
         // content (`vector<array<T>>`) missed the `vector<vector<T>>` registered before it —
         // a second type for one collection, minted after `finish`, which the runtime table
         // did not carry: `vv[0] += [x]` on a `vector<vector<T>>` of a linked `T` indexed past
         // it and panicked, on both backends.
-        let name = if content == u16::MAX {
+        if content == u16::MAX {
             "vector".to_string()
         } else {
             let t = &self.types[content as usize];
             let inner = Self::promoted_lookup_key(t).unwrap_or_else(|| t.name.clone());
             format!("vector<{inner}>")
-        };
+        }
+    }
+
+    /// The registered type of a vector of `content`, or `u16::MAX` for one never registered.
+    #[must_use]
+    pub fn vector_row(&self, content: u16) -> u16 {
+        if content == u16::MAX {
+            return u16::MAX;
+        }
+        self.name(&self.vector_name(content))
+    }
+
+    pub fn vector(&mut self, content: u16) -> u16 {
+        let name = self.vector_name(content);
         mint_trace(
             "vector",
             &name,

@@ -63,6 +63,8 @@ pub struct Kept {
   feed: JsonValue,
   have_feed: boolean,
   feed_there: boolean,
+  notice_checked: boolean = false,
+  notice_packages: JsonValue,
   known: vector<Known>,
   said: vector<text>
 }
@@ -83,6 +85,8 @@ pub fn nothing_kept() -> Kept {
     feed: json_null(),
     have_feed: false,
     feed_there: false,
+    notice_checked: false,
+    notice_packages: json_null(),
     known: [],
     said: []
   }

@@ -6,21 +6,35 @@
 
 use ir;
 use per_file;
+use written_params;
 use call_groups;
+use el_buffer_exits;
+use el_closure_flow;
+use el_refhome;
 use binds;
+use opt_native_refusal;
 use opt_non_sentinel;
+use opt_tuple_reads;
+use opt_vr_disturb;
 use ir_elem_pairs;
 use ir_loop_records;
 use scope_args;
+use scope_capture_takeover;
+use scope_host_store;
 use scope_link_reaim;
+use scope_nested_refs;
 use scope_par_safety;
+use scope_par_writes;
 use scope_place_result;
+use scope_rebind_place;
+use scope_view_walk;
 
 pub const FACT_SUB_RULE_PURE = "sub_rule_pure";
 pub const FACT_APPENDS_ONLY = "appends_only";
 pub const FACT_FORWARDS_FOREIGN = "forwards_foreign";
 pub const FACT_SWAPS = "swaps";
 pub const FACT_WHOLE_REF = "whole_ref";
+// `@FR-R-CompleteWrite`: every field of the return buffer is written before it is answered.
 pub const FACT_BUFFER_COMPLETE = "buffer_complete";
 pub const FACT_DISTURBS = "disturbs";
 pub const FACT_RETURN_PLACES = "return_places";
@@ -28,6 +42,10 @@ pub const FACT_COMPOUND = "compound";
 pub const FACT_DEAD_AT = "dead_at";
 pub const FACT_STORED_PAIRS = "stored_pairs";
 pub const FACT_PAR_WRITE = "par_write";
+// `@FR-R-Rebind`: where a call may fill the caller's own record through the return buffer.
+pub const FACT_REBIND_SAFE = "rebind_safe";
+// The class of a function's answer off its body as parsed (`own::pin_return_classes`), `<kind>:<base>`.
+pub const FACT_RETURN_CLASS = "return_class";
 pub const FACT_REMOVES = "removes";
 // The parameters a function hands to a call through a function value, itself or through a callee
 // (`scope_call_writes::hand_ons`): which function runs is no fact of its body, so the caller counts
@@ -50,8 +68,11 @@ pub const FACT_FILLS_BUFFER = "fills_buffer";
 pub const FACT_C_REFUSES = "c_refuses";
 pub const FACT_TUPLE_READS = "tuple_reads";
 
+// The suffix of a fact's answer for the body as parsed, carried beside the final body's where the two
+// differ (`own::placed_fact`): `=<answer>`, or `-` for the absent one.
 pub const PARSED_SUFFIX = "@p";
 
+// In the order a header writes them (`placed_facts::FACTS`).
 pub const ALL_FACT_NAMES = [
   "sub_rule_pure",
   "appends_only",
@@ -63,24 +84,26 @@ pub const ALL_FACT_NAMES = [
   "compound",
   "dead_at",
   "stored_pairs",
-  "par_write",
-  "removes",
   "reassigns_ref",
   "frame_records",
   "buffer_complete",
+  "return_class",
+  "rebind_safe",
   "late_text",
   "writes_buffer",
-  "keeps_closure",
-  "hands_on",
-  "returns_non_sentinel",
+  "keeps_offered",
   "host_answers",
   "vector_writes",
-  "keeps_offered",
   "walk_effects",
   "buffer_exits",
   "fills_buffer",
-  "c_refuses",
+  "returns_non_sentinel",
   "tuple_reads",
+  "keeps_closure",
+  "hands_on",
+  "removes",
+  "par_write",
+  "c_refuses",
 ];
 
 pub struct FactPair {
@@ -170,11 +193,12 @@ pub fn compute_c_refuses(b: ir::Bundle, st: per_file::PlacedState) -> vector<tex
   answers: vector<text> = [for _ in 0..n { "" }];
   any = false;
   for d in b.data.definitions {
-    if d.source == 0 || d.c_sig != "" {
+    if ir::is_stdlib_source(d.position.file) || d.c_sig != "" {
       continue;
     }
-    if d.rust != "" && (len(d.code) == 0 || (d.code[0]! is NdNull)) && d.native == "" {
-      answers[d#index] = "{binds::original_name(d)}: unimplemented native function";
+    why = opt_native_refusal::native_refusal(b, d#index);
+    if why != "" {
+      answers[d#index] = "{binds::original_name(d)}: {why}";
       any = true;
     } else {
       pf = placed_fact(st, d#index, FACT_C_REFUSES);
@@ -224,46 +248,58 @@ pub fn compute_c_refuses(b: ir::Bundle, st: per_file::PlacedState) -> vector<tex
   answers
 }
 
-fn written_arg_positions(def: ir::Definition) -> vector<integer> {
-  out: vector<integer> = [];
-  if len(def.code) == 0 || (def.code[0]! is NdNull) {
-    return out;
-  }
-  body = def.code[0]!;
-  arg_vars: vector<integer> = [];
-  for v in def.variables.variables {
-    if v.argument {
-      arg_vars += [v#index];
-    }
-  }
-  for p in 0..len(arg_vars) {
-    av = arg_vars[p]!;
-    hit = [false];
-    opt_non_sentinel::walk(body, fn(n: ir::Node) {
-      match n {
-        NdSet { var, inner: _ } => { if var == av { hit[0] = true; } },
-        NdTuplePut { var, idx: _, inner: _ } => { if var == av { hit[0] = true; } },
-        _ => {},
-      }
-    });
-    if hit[0]! {
-      out += [p];
-    }
-  }
-  out
+// The `@writes` line of function `d`: the parameters it writes through, its callees' writes
+// included, in order (`headers::written_params`, `@FR-R-ValueRecord`'s pointer-passing fact).
+pub fn writes_of_fn(b: ir::Bundle, d: integer, memo: &vector<written_params::WrittenParamsMemo>) -> vector<integer> {
+  ps = [for p in written_params::callee_written_params(b, d, memo, []) { p }];
+  ps.sort();
+  ps
 }
 
-// Compute `@writes` parameter indices for function `d` (`@FR-R-ValueRecord` pointer-passing fact).
-pub fn writes_of_fn(b: ir::Bundle, d: integer) -> vector<integer> {
-  if d < 0 || d >= len(b.data.definitions) {
-    return [];
+// The answers one header write computes for every function at once (`Compute::All`), by definition
+// number, "" for none.
+pub struct ProgramFacts {
+  pub c_refuses: vector<text>,
+  pub swaps: vector<text>,
+  pub whole_ref: vector<text>,
+  pub disturbs: vector<text>,
+  pub removes: vector<text>,
+  pub par_write: vector<text>,
+  pub tuple_reads: vector<text>,
+  pub walk_effects: vector<text>,
+  pub compound: vector<text>,
+  pub stored_pairs: vector<text>,
+  // The walk that judges a parameter dead at a disturbance, and what it keeps per callee.
+  pub walker: scope_view_walk::VWCache,
+}
+
+pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
+  ProgramFacts {
+    c_refuses: compute_c_refuses(b, st),
+    swaps: scope_nested_refs::swap_facts(b),
+    whole_ref: scope_nested_refs::whole_ref_facts(b),
+    disturbs: opt_vr_disturb::disturbs_facts(b),
+    removes: opt_vr_disturb::removes_facts(b),
+    par_write: scope_par_writes::par_write_facts(b),
+    tuple_reads: opt_tuple_reads::tuple_read_facts(b),
+    walk_effects: st.walk_effects,
+    compound: st.compound,
+    stored_pairs: el_refhome::pair_facts(b),
+    walker: scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b)),
   }
-  written_arg_positions(b.data.definitions[d]!)
+}
+
+// Adds `name` with the answer `answers` holds for function `d`, if it holds one.
+fn add_answer(out: vector<FactPair>, name: text, answers: vector<text>, d: integer) {
+  a = answers[d] ?? "";
+  if a != "" {
+    out += [FactPair { name: name, answer: a }];
+  }
 }
 
 // Compute the carried `@fact` pairs of loft function `d` for header emission; `hands_on` its
 // `FACT_HANDS_ON` parameters.
-pub fn facts_of_fn(b: ir::Bundle, c_refuses: vector<text>, proof: opt_non_sentinel::Proof, hands_on: vector<integer>, d: integer) -> vector<FactPair> {
+pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel::Proof, hands_on: vector<integer>, d: integer) -> vector<FactPair> {
   out: vector<FactPair> = [];
   if d < 0 || d >= len(b.data.definitions) {
     return out;
@@ -279,10 +315,42 @@ pub fn facts_of_fn(b: ir::Bundle, c_refuses: vector<text>, proof: opt_non_sentin
   if scope_link_reaim::callee_appends_only(b, d, seen) {
     out += [FactPair { name: FACT_APPENDS_ONLY, answer: "" }];
   }
+  if el_buffer_exits::callee_forwards_foreign_store(b, d) {
+    out += [FactPair { name: FACT_FORWARDS_FOREIGN, answer: "" }];
+  }
+  add_answer(out, FACT_SWAPS, program.swaps, d);
+  add_answer(out, FACT_WHOLE_REF, program.whole_ref, d);
+  add_answer(out, FACT_DISTURBS, program.disturbs, d);
+  rp = opt_vr_disturb::return_places_fact(b, d);
+  if rp != null {
+    out += [FactPair { name: FACT_RETURN_PLACES, answer: rp! }];
+  }
+  add_answer(out, FACT_COMPOUND, program.compound, d);
+  dead = scope_view_walk::dead_at_fact(program.walker, b, d, program.removes[d] ?? "");
+  if dead != "" {
+    out += [FactPair { name: FACT_DEAD_AT, answer: dead }];
+  }
+  add_answer(out, FACT_STORED_PAIRS, program.stored_pairs, d);
+  reassigned = scope_view_walk::reassigns_ref_fact(program.walker, b, d);
+  if reassigned != "" {
+    out += [FactPair { name: FACT_REASSIGNS_REF, answer: reassigned }];
+  }
+  frames = [for f in scope_capture_takeover::frame_records(b, d) { "#{f}" }].join(" ");
+  if frames != "" {
+    out += [FactPair { name: FACT_FRAME_RECORDS, answer: frames }];
+  }
   buf = binds::hidden_return_buffer_attr(def);
+  if buf != null && ir_loop_records::buffer_complete(b, d, 0) {
+    out += [FactPair { name: FACT_BUFFER_COMPLETE, answer: "1" }];
+  }
+  parsed = b.parsed_classes[d] ?? 0;
+  if parsed > 0 {
+    out += [FactPair { name: FACT_RETURN_CLASS, answer: "{(parsed - 1) % 4}:{(parsed - 1) / 4}" }];
+  }
   if buf != null {
-    if ir_loop_records::buffer_complete(b, d, 0) {
-      out += [FactPair { name: FACT_BUFFER_COMPLETE, answer: "1" }];
+    rebinds = scope_rebind_place::rebind_safe_fact(b, d);
+    if rebinds != "" {
+      out += [FactPair { name: FACT_REBIND_SAFE, answer: rebinds }];
     }
     if scope_place_result::writes_buffer_at_every_exit(b, d, buf!) {
       out += [FactPair { name: FACT_WRITES_BUFFER, answer: "{buf!}" }];
@@ -290,10 +358,19 @@ pub fn facts_of_fn(b: ir::Bundle, c_refuses: vector<text>, proof: opt_non_sentin
     if scope_place_result::callee_keeps_an_offered_record(b, d, buf!) {
       out += [FactPair { name: FACT_KEEPS_OFFERED, answer: "{buf!}" }];
     }
+    answered = scope_host_store::host_answers_fact(b, d);
+    if answered != "" {
+      out += [FactPair { name: FACT_HOST_ANSWERS, answer: answered }];
+    }
   }
   vw = scope_args::vector_writes_fact(b, d);
   if vw != "" {
     out += [FactPair { name: FACT_VECTOR_WRITES, answer: vw }];
+  }
+  add_answer(out, FACT_WALK_EFFECTS, program.walk_effects, d);
+  exits = el_buffer_exits::callee_buffer_exits(b, null, d, []);
+  if exits != null {
+    out += [FactPair { name: FACT_BUFFER_EXITS, answer: if exits! { "exits" } else { "fills" } }];
   }
   if buf != null && ir_elem_pairs::fills_its_buffer(b, d, []) {
     out += [FactPair { name: FACT_FILLS_BUFFER, answer: "" }];
@@ -301,12 +378,43 @@ pub fn facts_of_fn(b: ir::Bundle, c_refuses: vector<text>, proof: opt_non_sentin
   if opt_non_sentinel::callee_returns_non_sentinel(b, proof, d) {
     out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "" }];
   }
+  add_answer(out, FACT_TUPLE_READS, program.tuple_reads, d);
+  kept = el_closure_flow::closure_keeps_fact(b, d);
+  if kept != "" {
+    out += [FactPair { name: FACT_KEEPS_CLOSURE, answer: kept }];
+  }
   if len(hands_on) > 0 {
     out += [FactPair { name: FACT_HANDS_ON, answer: [for p in hands_on { "{p}" }].join(" ") }];
   }
-  cr = c_refuses[d] ?? "";
-  if cr != "" {
-    out += [FactPair { name: FACT_C_REFUSES, answer: cr }];
+  add_answer(out, FACT_REMOVES, program.removes, d);
+  add_answer(out, FACT_PAR_WRITE, program.par_write, d);
+  add_answer(out, FACT_C_REFUSES, program.c_refuses, d);
+  out
+}
+
+fn answer_named(facts: vector<FactPair>, name: text) -> text? {
+  for f in facts {
+    if f.name == name {
+      return f.answer;
+    }
+  }
+  null
+}
+
+// `placed_facts::facts_of`: the facts `last` of a function's final body, each with the answer `parsed`
+// holds of its body as parsed before it where that is another.
+pub fn with_parsed(last: vector<FactPair>, parsed: vector<FactPair>) -> vector<FactPair> {
+  out: vector<FactPair> = [];
+  for name in ALL_FACT_NAMES {
+    was = answer_named(parsed, name);
+    now = answer_named(last, name);
+    // The return class is the body's as parsed, and has no other answer.
+    if was != now && name != FACT_RETURN_CLASS {
+      out += [FactPair { name: "{name}{PARSED_SUFFIX}", answer: if was == null { "-" } else { "={was!}" } }];
+    }
+    if now != null {
+      out += [FactPair { name: name, answer: now! }];
+    }
   }
   out
 }

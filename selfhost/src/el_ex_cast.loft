@@ -385,7 +385,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
       } else if el_convert::plain_scalar(inner) && src is TyText {
         c = el_convert::cast(e, x.code, src, inner);
         if c != null {
-          return ex(if e.first_pass { ir::NdNull } else { c! }, to);
+          return if e.first_pass { first_pass_narrowing(x, to) } else { ex(c!, to) };
         }
       } else if el_convert::plain_scalar(inner) && !checked_narrowing(src, inner) {
         // (A bare integer variable cast to an integer it does not narrow is the variable on
@@ -457,7 +457,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   if coalesced && xb is TyText && el_convert::plain_scalar(to) {
     c = el_convert::cast(e, x.code, xb, to);
     if c != null {
-      return ex(if e.first_pass { ir::NdNull } else { c! }, to);
+      return if e.first_pass { first_pass_narrowing(x, to) } else { ex(c!, to) };
     }
   }
   if !coalesced && !(to is TyOptional) && xb is TyText && !(x.tp is TyOptional) && (to is TyInteger || to is TyFloat || to is TySingle) {
@@ -687,7 +687,8 @@ pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
 
 // A narrowing integer cast on pass 1: its subject as it is, typed as the target — a variable
 // stays the variable, so a `??` over the cast holds nothing on pass 1 (`a as u8 ?? 9`) and
-// numbers its `__ncc_N` after the second pass's `__dn4_N`, as Rust's does.
+// numbers its `__ncc_N` after the second pass's `__dn4_N`, as Rust's does.  A cast by an
+// `OpCast` (`s as integer`, a text's parse) leaves its subject alike.
 fn first_pass_narrowing(x: Ex, to: ir::TypeT) -> Ex {
   ex(if x.code is NdVar { x.code } else { ir::NdNull }, to)
 }
@@ -746,7 +747,9 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
     return ex(ir::NdNull, to);
   }
   if e.first_pass {
-    return if el_convert::narrowing_int(x.tp, to) { first_pass_narrowing(x, to) } else { ex(ir::NdNull, to) };
+    // (`OpConv…` is applied on this pass too: what it converts is no bare variable.)
+    kept = x.code is NdVar && (el_convert::narrowing_int(x.tp, to) || (el_convert::cast(e, x.code, x.tp, to) != null && el_convert::convert(e, vars, x.code, x.tp, to, true) == null));
+    return if kept { first_pass_narrowing(x, to) } else { ex(ir::NdNull, to) };
   }
   if el_convert::narrowing_int(x.tp, to) && !el_convert::value_fits(e, vars, x.code, to) {
     // `@FR-I-Narrow-U32`: `as u32` is the same guarded narrowing as the implicit one — 0 where

@@ -366,6 +366,17 @@ pub(crate) struct RangeCursorSpec {
     pub(crate) whole_enum: Option<(String, Type, bool)>,
 }
 
+/// `Parser::rebuild_watch`: the variables whose old value a member of a literal must not read once
+/// the literal is written over it.
+#[derive(Default)]
+pub(crate) struct RebuildWatch {
+    /// The function these are variables of: a lambda in the member numbers its own from 0 again.
+    pub(crate) context: u32,
+    pub(crate) vars: Vec<u16>,
+    /// Only a lambda that captures one counts: the member itself is read before the write.
+    pub(crate) captures_only: bool,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Parser {
     pub todo_files: Vec<(String, u16)>,
@@ -504,7 +515,7 @@ pub struct Parser {
     /// the old value through a view of the same place).  `var_usages` sets
     /// [`Self::rebuild_watch_hit`] when the author names one, and the literal is then built
     /// apart and bound instead.  Armed by `Parser::arm_rebuild_watch`.
-    pub(crate) rebuild_watch: Vec<u16>,
+    pub(crate) rebuild_watch: RebuildWatch,
     pub(crate) rebuild_watch_hit: bool,
     /// True while parsing the LHS of a tuple destructuring — `(a, b) = expr`.
     /// The names there are BINDINGS, exactly like the `x` in `x = expr`, so a
@@ -551,6 +562,12 @@ pub struct Parser {
     /// A sandboxed script may mutate host data only via allow-listed `*.write`
     /// ops, never a raw field/element assignment.  Keyed by def_nr (idempotent).
     pub(crate) sandbox_raw_writes: HashMap<u32, crate::lexer::Position>,
+    /// `@FR-Cap-Write` — the first call in a sandboxed def of a library function that writes the
+    /// host's list it is called on (`v.sort()`): the function's name and where.
+    pub(crate) sandbox_list_writes: HashMap<u32, (String, crate::lexer::Position)>,
+    /// `@FR-Cap-Own` — in a sandboxed def, each local bound with `&` and the variable the place
+    /// lies in, `(def, link, root)`: a write of the link is a write there (`Parser::note_link`).
+    pub(crate) sandbox_links: HashSet<(u32, u16, u16)>,
     /// @PLN86 L4 — the functions a sandboxed def references as a fn-ref VALUE
     /// (`apply(read_file)`, `let h = read_file`, `[read_file]`, a returned
     /// fn-ref), mapped `def_nr -> {referenced fn def_nrs}`.  Recorded at the
@@ -1334,7 +1351,7 @@ pub struct Parser {
     /// could not lower: pass 1 never renames one onto the return buffer, since the rename is
     /// pass 1's to make and pass 2's body may bind the local apart from it (loft#2912).
     pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
-    /// How many `=` pass 1 read into each local (function, variable) (`name_rebound_record`).
+    /// How many `=` and `+=` pass 1 read into each local (function, variable) (`name_rebound_record`).
     pub(crate) collection_binds: crate::fxhash::FxHashMap<(u32, u16), u32>,
     /// The bind of a call's record to a work-ref that the assignment being lowered reads a
     /// member of; it goes in front of that assignment (`name_rebound_record`).
@@ -1446,6 +1463,8 @@ pub struct Parser {
     /// closure (`717-closure-struct-return.loft`).  Only a return nothing declared can have
     /// missed the earlier slot.
     adopted_ret_defs: std::collections::HashSet<u32>,
+    /// What the functions that calls are given answer ([`variant_answers`]).
+    variant_answers: variant_answers::VariantAnswers,
     /// Tuple LOCALS that are the source of a `&` link — bound by `b = &a` / `c: &(…) = a`, or
     /// passed to a `&(…)` parameter — and carry a heap element, keyed `(function, name)`.
     /// Such a local is built as a `__tuple<…>` RECORD so the link can name it (tuples.md
@@ -1803,6 +1822,8 @@ pub struct Parser {
     forward_constants: HashSet<(u16, u32, u32)>,
     /// The constant just read was one of those (`Parser::note_swept_item` takes it).
     untyped_constant: bool,
+    /// Pass 1 read a constant that has no type yet, as the operand being parsed.
+    read_untyped_constant: bool,
     /// @PLN251 O2 — the body sweep's walk in mention order (`walk_order.rs`).
     walk: walk_order::Walk,
     /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
@@ -1844,6 +1865,12 @@ pub struct Parser {
     /// replayed from pass 1's tree, so one reading a field is lowered into a function of its
     /// own, whose body pass 2 reads (`@FR-F-Default`).  A COUNTER, as its siblings are.
     unplaced_fields: u32,
+    /// The calls pass 1 types and leaves empty: of a generic function, which has no instance before
+    /// pass 2, and of `map`, `any` and the other loops written as a call.  `sum(v) + 3` holds nothing
+    /// where the sum will stand.  A default replayed from that tree would add to null, so one with
+    /// such a call is lowered into a function (`@FR-F-Default`, `@FR-F-Default-Field`).  Counted on
+    /// both passes; a COUNTER, as its siblings are.
+    open_calls: u32,
     /// `@FR-F-Default-Fit` — functions pass 1 read under a type with fewer parameters.  Pass 2
     /// names another function there, which a default replayed from pass 1's tree would miss.
     fitted_names: u32,
@@ -1885,6 +1912,18 @@ pub struct Parser {
     /// How many ordinals [`Parser::next_lambda_name`] has handed out: a literal read again
     /// gives back those its first read took ([`Parser::reread_literal`]).
     pub(crate) lambdas_named: u32,
+    /// How many lambdas pass 1 read in place in a default it then gave a function of its own, by
+    /// where the default starts (`Parser::minted_default_again`).
+    pub(crate) default_lambdas: HashMap<(u16, u32, u32), u32>,
+    /// The defaults of the struct or variant being read that wait for a field declared further
+    /// down (`@FR-F-Default-Field`).
+    pub(crate) late_defaults: Vec<definitions::LateDefault>,
+    /// Those of every declaration, by where each starts: where it ends, and how many lambda
+    /// ordinals pass 1 took finding it out.
+    pub(crate) late_default_ends: HashMap<(u16, u32, u32), ((u32, u32), u32)>,
+    pub(crate) reading_late_defaults: bool,
+    /// The default being read reads, through `$`, a field not declared yet.
+    pub(crate) default_reads_later: bool,
     /// `(function, line, column)` of each struct literal pass 1 read twice.
     pub(crate) reread_literals: HashSet<(u32, u32, u32)>,
     /// The single **expected type** — the `⇐` checking mode (`@FR-T-Chk`) pushed into
@@ -1990,6 +2029,23 @@ pub struct Parser {
     /// Accumulates captured variable names and types during lambda body parsing.
     /// Reset at the start of each lambda; read after parsing to synthesize the closure record.
     pub(crate) captured_names: Vec<(String, Type)>,
+    /// `@FR-B-Scope` — the `(function, variable)` pairs a closure captured, noted on pass 1.
+    pub(crate) captured_vars: HashSet<(u32, u16)>,
+    /// `(lambda, spelling)` — the name of its own the captured variable has, where its spelling
+    /// named another variable before it (`q#300091`).
+    pub(crate) captured_own: std::collections::HashMap<(u32, String), String>,
+    /// `(function, line, column, spelling)` of a statement — the variable pass 1 gave its bind,
+    /// where the spelling had named another ([`Self::rebind_after_block`]).
+    pub(crate) split_at: std::collections::HashMap<(u32, u32, u32, String), u16>,
+    /// Where the assignment being parsed starts.
+    pub(crate) assign_at: (u32, u32),
+    /// Pass 1: `(function, variable)` → the statement that bound its name again after its block
+    /// ended, where nothing asked for a variable apart ([`Self::split_rebound_names`]).
+    pub(crate) rebound_at: std::collections::HashMap<(u32, u16), (u32, u32)>,
+    /// The same of every name the lambda being parsed may capture, by spelling, and what the
+    /// lambdas around it had ([`Self::capture_const_saved`]'s order).
+    pub(crate) capture_own: std::collections::HashMap<String, String>,
+    pub(crate) capture_own_saved: Vec<std::collections::HashMap<String, String>>,
     /// The vector locals whose value-branch bind was written out per arm
     /// (`sink_vec_bind_into_arms`), by defining function and name.  The return-promotion
     /// ladder reads "bound to a branch" off the body's `Set(v, If)`, a shape the rewrite
@@ -2054,12 +2110,17 @@ pub struct Parser {
     /// A forward reference to a generic struct just had its `<…>` read and set aside
     /// (`skip_forward_type_args`); read by the `reference<…>` arm.
     pub(crate) forward_template_args: bool,
-    /// A return type's forward generic struct and its arguments, parked until the function's
-    /// definition is known (`note_forward_return`).
-    pub(crate) pending_forward_return: Option<(u32, Vec<Type>)>,
+    /// A return type or a field's type is being read, at any depth of it.
+    pub(crate) keeps_forward_args: bool,
+    /// The forward generic structs a return type names and their arguments, parked until the
+    /// function's definition is known (`note_forward_return`).
+    pub(crate) pending_forward_return: Vec<(u32, Vec<Type>)>,
     /// `(function, stub, arguments)` of every forward generic return, resolved between the
     /// passes (`resolve_forward_generic_returns`).
     pub(crate) forward_generic_returns: Vec<(u32, u32, Vec<Type>)>,
+    /// `(type, field, stub, arguments)` of every field whose type names a generic struct
+    /// declared below, resolved with the returns.
+    pub(crate) forward_generic_fields: Vec<(u32, String, u32, Vec<Type>)>,
     /// How many generic literals are reading their values to learn their instance
     /// (`literal_instance`) — a read that must define nothing, so a lambda met there is not
     /// parsed as one (`lambda_signature`, `skip_short_lambda`).
@@ -2182,6 +2243,9 @@ pub struct Parser {
     /// their numbers.  Anywhere else a plain enum is no integer (`Parser::convert`).
     pub(crate) enum_number_asked: bool,
     pub(crate) init_dollar_field_reads: u32,
+    /// `@FR-F-Default-Field` — how the last `$` below a lambda in that default reads the record:
+    /// there it is a capture, where anywhere else it is `Var(0)`.
+    pub(crate) init_captured_record: Option<Value>,
     /// @PLN196 — while a field default that reads `$` and builds a value is re-parsed into a
     /// function of its own, the struct whose record `$` is there: inside that function `$`
     /// is its first parameter, `self`.
@@ -2277,6 +2341,23 @@ pub struct Parser {
     pub(crate) slot_links: SlotLinks,
     /// Pass 2: a field link's slot local and the field's known type, per function and link.
     pub(crate) slot_vars: HashMap<(u32, u16), (u16, i32)>,
+    /// The record each `&` link to a member of a linked group reads its field from
+    /// ([`Parser::hold_group_record`]), by function and link.
+    pub(crate) held_records: HashMap<(u32, u16), u16>,
+    /// The binds of the `&` links to collections that reach what is parsed now.
+    pub(crate) link_binds: link_records::LinkBinds,
+    /// What the block parsed last left of them; `None` where it leaves the function.
+    pub(crate) links_left: Option<link_records::LinkBinds>,
+    /// The writes through such a link, noted where its group is asked for.
+    pub(crate) link_writes: std::cell::RefCell<Vec<link_records::LinkWrite>>,
+    /// The links pass 1 saw bound again, to a list of another struct, in a loop they were not bound
+    /// in first: a bind further down may be the last one.
+    pub(crate) links_moved_in_loop: HashSet<(u32, String)>,
+    /// The struct whose list pass 1 saw each link bound to first; `u32::MAX` where it cannot say.
+    pub(crate) link_structs: HashMap<(u32, String), u32>,
+    /// The links the lambda being read captured, by name.
+    pub(crate) capture_links: HashMap<String, link_records::CapturedLink>,
+    pub(crate) capture_links_saved: Vec<HashMap<String, link_records::CapturedLink>>,
     /// `@FR-O-Detach` for a tuple — the snapshot an assignment's value must read instead of
     /// the tuple it writes (`Parser::snapshot_tuple_self_read`), run as a statement of its own
     /// ahead of the assignment by `parse_assign_op` (loft#2261).
@@ -2624,6 +2705,7 @@ pub(crate) fn callee_writes_param(fn_nr: u32, data: &Data, slot: usize) -> bool 
         .copied()
         .unwrap_or(true)
 }
+mod absent_list;
 mod advice;
 mod arm_join;
 mod bounds;
@@ -2652,6 +2734,7 @@ mod generic_writes;
 mod generics;
 mod given_answers;
 mod given_closure;
+mod group_holders;
 mod head_cells;
 mod header_sweep;
 mod held_defaults;
@@ -2659,6 +2742,7 @@ mod hints;
 mod if_expr;
 mod imports;
 pub(crate) mod length_locals;
+mod link_records;
 mod link_write;
 mod list_unlink;
 mod match_arms;
@@ -2696,6 +2780,7 @@ mod suggest;
 mod text_return;
 mod tuple_return;
 mod type_intrinsics;
+mod variant_answers;
 mod variant_types;
 mod vector_return;
 pub(super) mod vectors;
@@ -2824,6 +2909,7 @@ impl Parser {
             swept_items: HashMap::new(),
             forward_constants: HashSet::new(),
             untyped_constant: false,
+            read_untyped_constant: false,
             walk: walk_order::Walk::default(),
             mentions: std::collections::BTreeMap::new(),
             #[cfg(test)]
@@ -2831,6 +2917,7 @@ impl Parser {
             unresolved_names: 0,
             unresolved_types: 0,
             unplaced_fields: 0,
+            open_calls: 0,
             fitted_names: 0,
             default_reads: None,
             data,
@@ -2847,7 +2934,7 @@ impl Parser {
             inplace_hint_declined: false,
             inplace_place_declined: false,
             fresh_enum_field: false,
-            rebuild_watch: Vec::new(),
+            rebuild_watch: RebuildWatch::default(),
             rebuild_watch_hit: false,
             in_tuple_lhs: false,
             preset_rhs: None,
@@ -2859,6 +2946,8 @@ impl Parser {
             def_sandbox: HashMap::new(),
             sandbox_unbounded_loops: HashMap::new(),
             sandbox_raw_writes: HashMap::new(),
+            sandbox_list_writes: HashMap::new(),
+            sandbox_links: HashSet::new(),
             sandbox_fn_refs: HashMap::new(),
             declared_capabilities: HashSet::new(),
             member_access: HashMap::new(),
@@ -3010,6 +3099,7 @@ impl Parser {
             written_call: false,
             infer_ret_defs: std::collections::HashSet::new(),
             adopted_ret_defs: std::collections::HashSet::new(),
+            variant_answers: variant_answers::VariantAnswers::default(),
             ref_linked_tuple_locals: std::collections::HashSet::new(),
             pending_arg_pres: Vec::new(),
             pending_arg_posts: Vec::new(),
@@ -3156,6 +3246,11 @@ impl Parser {
             fn_ref_read_attr: None,
             lambda_counters: HashMap::new(),
             lambdas_named: 0,
+            default_lambdas: HashMap::new(),
+            late_defaults: Vec::new(),
+            late_default_ends: HashMap::new(),
+            reading_late_defaults: false,
+            default_reads_later: false,
             reread_literals: HashSet::new(),
             expected: Type::Unknown(0),
             reported_dynamic_refusal: false,
@@ -3182,6 +3277,13 @@ impl Parser {
             linked_captures: std::collections::HashSet::new(),
             vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
+            captured_vars: HashSet::new(),
+            captured_own: std::collections::HashMap::new(),
+            split_at: std::collections::HashMap::new(),
+            assign_at: (0, 0),
+            rebound_at: std::collections::HashMap::new(),
+            capture_own: std::collections::HashMap::new(),
+            capture_own_saved: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             capture_alias: std::collections::HashMap::new(),
             own_closure_record: std::collections::HashMap::new(),
@@ -3196,8 +3298,10 @@ impl Parser {
             boxed_fn_vars: Vec::new(),
             cyclic_instances: std::collections::HashSet::new(),
             forward_template_args: false,
-            pending_forward_return: None,
+            keeps_forward_args: false,
+            pending_forward_return: Vec::new(),
             forward_generic_returns: Vec::new(),
+            forward_generic_fields: Vec::new(),
             discovering: 0,
             discovery_skipped_lambda: false,
             refused_shapes: std::collections::HashSet::new(),
@@ -3229,6 +3333,7 @@ impl Parser {
             init_dollar_uses: 0,
             enum_number_asked: false,
             init_dollar_field_reads: 0,
+            init_captured_record: None,
             dollar_record: None,
             upgrade_fills: false,
             in_par_body: false,
@@ -3256,6 +3361,14 @@ impl Parser {
             slot_bound_depth: HashMap::new(),
             slot_links: SlotLinks::default(),
             slot_vars: HashMap::new(),
+            held_records: HashMap::new(),
+            link_binds: HashMap::new(),
+            links_left: None,
+            link_writes: std::cell::RefCell::new(Vec::new()),
+            links_moved_in_loop: HashSet::new(),
+            link_structs: HashMap::new(),
+            capture_links: HashMap::new(),
+            capture_links_saved: Vec::new(),
             tuple_self_snapshot: None,
             ncc_default_end: None,
             last_place_discharge: false,
@@ -3325,6 +3438,10 @@ impl Parser {
         *code = Value::Call(op_d_nr, args);
         Some(crate::data::I64.clone())
     }
+
+    /// The parameter a field default's function takes its record in, `$` in the default.  Not
+    /// `self`: that would make it a method, and a variant's method is dispatched on the enum.
+    pub(crate) const RECORD_PARAM: &'static str = "__record";
 
     /// The `Block` name [`build_default`](Parser::build_default) stamps on an `x?`
     /// default it could not decide — the operand's type is a type VARIABLE, so the
@@ -4429,6 +4546,8 @@ impl Parser {
                     said = self.lexer.diagnostics().level() >= Level::Error;
                     break;
                 }
+                // (A generic type the walk put before a body: `walk_nodes`.)
+                self.walk_back();
                 continue;
             }
             let item_at = *self.lexer.peek_pos();

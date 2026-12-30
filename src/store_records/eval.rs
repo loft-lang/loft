@@ -266,8 +266,8 @@ impl Run<'_> {
                 // store whose hooks the closure runs, "owner release"): the free is last, and may
                 // stand with the reset of its name behind it ("release and reset").
                 if b.name == "capture takeover"
-                    && let Some(Value::If(_, _, free)) = b.operators.last().map(Value::unspan)
-                    && let free = match free.unspan() {
+                    && let Some(Value::If(_, _, release)) = b.operators.last().map(Value::unspan)
+                    && let free = match release.unspan() {
                         Value::Block(r) if r.name == "owner release" => {
                             r.operators.last().map_or(&Value::Null, Value::unspan)
                         }
@@ -282,6 +282,9 @@ impl Run<'_> {
                     && let Value::Call(_, a) = free.unspan()
                     && let Some(Value::Var(o)) = a.first().map(Value::unspan)
                 {
+                    if self.takers_gone(&s, *o, &b.operators) {
+                        return self.eval(release, s);
+                    }
                     let v = Self::read(&s, *o);
                     Self::hand_on_var(&mut s, Some(*o), &v);
                 }
@@ -420,6 +423,10 @@ impl Run<'_> {
                 } else {
                     val.unspan()
                 };
+                if let Value::Call(d, args) = bound {
+                    self.closures_put(&mut st, *d, args, Some(*x));
+                    self.closures_deep(&mut st, *d, args, *x);
+                }
                 let carried_from: Vec<u16> = match bound {
                     Value::Var(src) => vec![*src],
                     // An answer that is the argument's store on some paths — the buffer a
@@ -523,6 +530,17 @@ impl Run<'_> {
                     && !crate::capture_takeover::captured_params(self.data, *d).is_empty()
                 {
                     let named = Self::stores_of(&Self::pts(&st, *x));
+                    self.fn_borrowed.entry(*x).or_default().extend(named);
+                }
+                // …and so does a name bound to that fn-ref (what a rebind displaces is kept in one).
+                if let Value::Var(y) = val.unspan()
+                    && self.fn_borrowed.contains_key(y)
+                    && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_OLDER_BORROW").is_some())
+                {
+                    let named: Vec<SKey> = Self::stores_of(&Self::pts(&st, *x))
+                        .into_iter()
+                        .filter(|k| self.fn_borrows(*y, *k))
+                        .collect();
                     self.fn_borrowed.entry(*x).or_default().extend(named);
                 }
                 self.shapes_bind(&mut st, v, *x, val, &mints_before, alone_before);
@@ -654,6 +672,8 @@ impl Run<'_> {
             Value::Call(d, args) => {
                 self.shapes_pre_free(&st, *d, args);
                 let (mut s, val) = self.call(v, *d, args, st)?;
+                self.closures_written(&mut s, *d, args);
+                self.closures_put(&mut s, *d, args, None);
                 self.shapes_call(&mut s, v, *d, args);
                 // A release after a block's value leaves the value as it was (its last statement that is not a free).
                 if !self.is_void_release(v) {
@@ -669,6 +689,8 @@ impl Run<'_> {
                 if !self.fn_record.contains_key(g) {
                     self.use_var(&s, *g, "a closure call");
                 }
+                // …and one that keeps another closure behind its own (`closures_deep`) calls it.
+                self.use_points(&s, *g);
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
                     let held: Vec<SKey> = Self::stores_of(&Self::held_by_called(&s, *g, w));
@@ -1328,6 +1350,20 @@ impl Run<'_> {
         Some((s, Val::null()))
     }
 
+    /// A tuple's null init is its members': a later pass of a loop finds none of what the pass
+    /// before left in them.
+    fn empty_members(&mut self, st: &mut State, arm: crate::bind_lowering::FirstArm, x: u16) {
+        if !matches!(arm, crate::bind_lowering::FirstArm::TupleNull) {
+            return;
+        }
+        let held: Vec<u16> = super::member_keys(x)
+            .filter(|k| st.vars.contains_key(k))
+            .collect();
+        for k in held {
+            self.bind(st, k, &Val::null());
+        }
+    }
+
     /// [`Self::assign`] once a tuple local's members are settled.
     fn assign_bound(
         &mut self,
@@ -1450,6 +1486,7 @@ impl Run<'_> {
                 FirstArm::CallAdopt | FirstArm::Plain => value,
             };
             self.bind(&mut s, x, &bound);
+            self.empty_members(&mut s, arm, x);
             return Some((s, Val::null()));
         }
         self.reassign(node, x, val, st)
@@ -2193,11 +2230,26 @@ impl Run<'_> {
         // An exchange (`ReBind::exchange`, STORE_MODEL D43) keeps `x`'s store too: the
         // answer moves into it and the old tree leaves with the released slot.
         let in_place = (rb.free == DisplacedFree::Stash && !rb.copies_into_fresh()) || rb.exchange;
-        if in_place && Self::stores_of(old).len() == 1 && old.len() == 1 {
+        let stores = Self::stores_of(old).len();
+        if in_place && stores == 1 && old.len() == 1 {
             Val {
                 pts: old.clone(),
                 corr: Self::stores_of(old).into_iter().collect(),
             }
+        } else if in_place && stores > 1 && stores == old.len() {
+            // Whichever store `x` holds on this path takes the value, and none is left: a loop
+            // whose other arm gave `x` a store of its own (`cur = match cur { C { a } =>
+            // id(a[0]!), _ => Z }`).
+            Self::read(s, x)
+        } else if in_place && stores > 0 && old.contains(&Pt::Null) && stores + 1 == old.len() {
+            // A path that gave `x` nothing yet (`if a { r = mk(5); }  if b { r = lent(g); }`)
+            // takes a store of its own, and the others the one `x` holds there.
+            let held = Self::read(s, x);
+            let mut cp = self.copied_into(s, node, true);
+            cp.pts
+                .extend(held.pts.into_iter().filter(|p| *p != Pt::Null));
+            cp.corr.extend(held.corr);
+            cp
         } else {
             // Outside the in-place case (a stash re-initialised in place, an exchange) the
             // code generator resets the slot before the copy's `OpDatabase` — before the
@@ -2397,8 +2449,9 @@ impl Run<'_> {
             Value::Set(..) | Value::Insert(_) | Value::Line(_) => true,
             Value::Call(..) => self.is_void_call(op) || self.is_void_release(op),
             Value::If(_, t, e) => {
-                self.statement_like(t)
-                    && (self.statement_like(e) || matches!(e.unspan(), Value::Null))
+                self.is_void_release(op)
+                    || (self.statement_like(t)
+                        && (self.statement_like(e) || matches!(e.unspan(), Value::Null)))
             }
             _ => false,
         }
@@ -2529,6 +2582,7 @@ impl Run<'_> {
     /// reading the C and rustc writers share): the value waits past it.
     pub(super) fn is_void_release(&self, op: &Value) -> bool {
         crate::op_sets::is_release_statement(self.data, op)
+            || crate::op_sets::is_release_guard(self.data, op)
     }
 
     /// A call that answers nothing.  A step and a look declare no result, as the item's type is

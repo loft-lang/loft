@@ -32,6 +32,8 @@ pub struct TypeNames<'a> {
     /// Each source's name in a key, where it is not the program's label for it
     /// ([`TypeNames::with_labels`]).
     labels: Option<HashMap<u16, String>>,
+    /// The type variable of each placeholder row, for a header's keys.
+    type_vars: HashMap<u16, u32>,
 }
 
 impl<'a> TypeNames<'a> {
@@ -79,6 +81,7 @@ impl<'a> TypeNames<'a> {
             stores,
             declared,
             labels: None,
+            type_vars: HashMap::new(),
         }
     }
 
@@ -87,8 +90,16 @@ impl<'a> TypeNames<'a> {
     /// (`headers::FileKeys`).
     #[must_use]
     pub fn with_labels(data: &'a Data, stores: &'a Stores, labels: HashMap<u16, String>) -> Self {
+        let mut type_vars: HashMap<u16, u32> = HashMap::new();
+        for d in 0..data.definitions() {
+            let tp = data.def(d).known_type();
+            if tp != u16::MAX && data.is_type_var_placeholder(d) {
+                type_vars.entry(tp).or_insert(d);
+            }
+        }
         TypeNames {
             labels: Some(labels),
+            type_vars,
             ..TypeNames::new(data, stores)
         }
     }
@@ -99,6 +110,12 @@ impl<'a> TypeNames<'a> {
             .as_ref()
             .and_then(|l| l.get(&source).cloned())
             .unwrap_or_else(|| self.data.source_label(source))
+    }
+
+    /// The type variable whose row `tp` is, where the keys name files for a header
+    /// ([`TypeNames::with_labels`]).
+    fn type_var_of(&self, tp: u16) -> Option<u32> {
+        self.type_vars.get(&tp).copied()
     }
 
     /// Is type `tp` named by the definition that declares it (a struct, an enum, a variant),
@@ -180,8 +197,16 @@ impl<'a> TypeNames<'a> {
             Parts::Radix(c, k) => sub(out, path, "radix", *c, &format!("{k:?}")),
             Parts::Trie(c, k) => sub(out, path, "trie", *c, &format!("[{k}]")),
             // A type variable's placeholder is numbered by the generics parsed before it
-            // (`__typevar_T#4`); every placeholder is the same empty record.
-            Parts::Struct(_) if row.name.starts_with("__typevar_") => out.push_str("typevar"),
+            // (`__typevar_T#4`); every placeholder is the same empty record.  A header names the
+            // variable itself: an instance replaces the row of the variable it binds
+            // (`Parser::rewrite_generic_vector_writes`), and no other one.
+            Parts::Struct(_) if row.name.starts_with("__typevar_") => {
+                out.push_str("typevar");
+                if let Some(d) = self.type_var_of(tp) {
+                    let def = self.data.def(d);
+                    let _ = write!(out, ":{}::{}", self.label(def.source), def.name());
+                }
+            }
             Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
                 // The stem names the kind (`main_vector`, `__tuple`, a type variable); the
                 // element names inside its `<…>` are the program's spelling, so the fields

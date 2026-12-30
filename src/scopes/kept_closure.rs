@@ -130,6 +130,20 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// The assignments, in the order of the text.
+    pub(super) fn sets(&self) -> &[(u16, &'a Value, At)] {
+        &self.sets
+    }
+
+    /// Where `x` begins: its first assignment, and for a local of the compiler's own the first that
+    /// gives it a value.
+    pub(super) fn first_bind(&self, x: u16, vars: &Function) -> Option<&At> {
+        let first = |(t, rhs, _): &&(u16, &Value, At)| {
+            *t == x && !(made_here(vars, x) && matches!(rhs.unspan(), Value::Null))
+        };
+        self.sets.iter().find(first).map(|s| &s.2)
+    }
+
     /// The locals that may hold the closure whose record is `record`.
     fn holders(&self, record: u16, vars: &Function) -> HashSet<u16> {
         let mut held = HashSet::default();
@@ -379,6 +393,79 @@ fn builds_a_closure(vars: &Function) -> bool {
     (0..vars.count()).any(|v| super::capture_builds::is_record_local(vars, v))
 }
 
+/// `@C211`, `@C218`, `@FR-L-CapOwn` (loft#3401) — the refusals of definition `d_nr` for a closure a
+/// call makes over one a call made, kept from outside the loop: an inner loop makes the first one,
+/// or a block gives its name another ([`super::wrapper_chains`]).
+pub(super) fn chain_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
+    let def = data.def(d_nr);
+    let mut any = false;
+    if crate::env_once!(std::env::var_os("LOFT_NO_KEPT_CLOSURE_REFUSAL").is_some())
+        || !matches!(def.def_type, DefType::Function)
+        || matches!(def.code, Value::Null)
+    {
+        return Vec::new();
+    }
+    let vars = &def.variables;
+    def.code.walk(&mut |n| {
+        if let Value::Set(t, rhs) = n {
+            any |= matches!(vars.tp(*t).base(), Type::Function(..))
+                && matches!(rhs.unspan(), Value::Call(..));
+        }
+    });
+    if !any {
+        return Vec::new();
+    }
+    let mut body = Body::default();
+    let start = At {
+        loops: Vec::new(),
+        line: def.position.line,
+        in_arm: false,
+    };
+    body.walk(&def.code, &start, data);
+    let spelled = |v: u16| {
+        let name = vars.name(v);
+        name.split('#').next().unwrap_or(name).to_string()
+    };
+    let refusal = |line: u32, message: String| ReshapeRefusal {
+        file: def.position.file.to_string(),
+        line,
+        message,
+    };
+    let mut out = Vec::new();
+    for c in super::wrapper_chains::crossed(&body, vars, data) {
+        let (keeper, value) = (spelled(c.keeper), spelled(c.value));
+        let made = c.name.filter(|n| !made_here(vars, *n)).map_or_else(
+            || "another one".to_string(),
+            |n| format!("the closure in `{}`", spelled(n)),
+        );
+        out.push(refusal(
+            c.line,
+            format!(
+                "`{keeper}` is from outside the loop that gives `{value}`, so it cannot keep a \
+                 closure made over {made}: the inner loop makes that one over `{value}` again on \
+                 each pass — make it once, beside `{value}` and ahead of the inner loop"
+            ),
+        ));
+    }
+    if !out.is_empty()
+        || crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_CLOSURE_REFUSAL").is_some())
+    {
+        return out;
+    }
+    for r in super::wrapper_chains::rebound(&def.code, &body, vars, data) {
+        let (keeper, name) = (spelled(r.keeper), spelled(r.name));
+        out.push(refusal(
+            r.line,
+            format!(
+                "`{name}` cannot be given another closure here: `{keeper}`, from outside the loop, \
+                 keeps one made over the closure it holds. Give the new closure a name of its own \
+                 (`{name}2 = …`)"
+            ),
+        ));
+    }
+    out
+}
+
 /// The refusals of definition `d_nr`.
 pub(super) fn kept_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     let mut out: Vec<ReshapeRefusal> = Vec::new();
@@ -450,6 +537,23 @@ pub(super) fn kept_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusa
     out
 }
 
+/// Are `a` and `b` one name to the reader of a chain of closures?  A closure bound in another block
+/// has a variable of its own (`@FR-B-Scope`), and `@FR-L-CapOnce` asks for a name of its own too, but
+/// not of two closures that each hold a record of their own: which one a name stands for is plain.
+fn one_name(vars: &Function, a: u16, b: u16) -> bool {
+    let (of_a, of_b) = (vars.tp(a).base(), vars.tp(b).base());
+    a == b
+        || matches!(of_a, Type::Function(..))
+            && of_a.is_equal(of_b)
+            && vars.written_name(a) == vars.written_name(b)
+            && !apart(&of_a.depend(), &of_b.depend())
+}
+
+/// Do both name a base, and none in common?
+fn apart(a: &[u16], b: &[u16]) -> bool {
+    !a.is_empty() && !b.is_empty() && !a.iter().any(|d| b.contains(d))
+}
+
 /// Is `v` a local of the compiler's own?  No program writes a name with a space in it (`arm closure
 /// n___lambda_f_0`, which holds the closure an arm made).
 fn made_here(vars: &Function, v: u16) -> bool {
@@ -471,12 +575,15 @@ enum Origin {
 }
 
 impl Body<'_> {
-    /// The assignments that give `x` a value, in the order of the text, each with its place in it.
-    fn binds(&self, x: u16) -> impl Iterator<Item = (usize, &Value, &At)> {
+    /// The assignments that give the name `x` a value, in the order of the text, each with its place
+    /// in it.
+    fn binds(&self, x: u16, vars: &Function) -> impl Iterator<Item = (usize, &Value, &At)> {
         self.sets
             .iter()
             .enumerate()
-            .filter(move |(_, (t, rhs, _))| *t == x && !matches!(rhs.unspan(), Value::Null))
+            .filter(move |(_, (t, rhs, _))| {
+                one_name(vars, *t, x) && !matches!(rhs.unspan(), Value::Null)
+            })
             .map(|(i, (_, rhs, at))| (i, *rhs, at))
     }
 
@@ -485,7 +592,7 @@ impl Body<'_> {
     /// answered, or the caller's or one of its own.  A closure without captures belongs to nobody.
     fn unowned(&self, x: u16, vars: &Function) -> Option<(u32, Origin)> {
         let (mut made, mut answered) = (false, false);
-        for (_, rhs, at) in self.binds(x) {
+        for (_, rhs, at) in self.binds(x, vars) {
             let mut seen = HashSet::default();
             let mut leaves = vec![rhs];
             while let Some(leaf) = leaves.pop() {
@@ -498,7 +605,7 @@ impl Body<'_> {
                     // The compiler's own local for an arm's closure is no name of the program's.
                     Value::Var(y) if made_here(vars, *y) => {
                         if seen.insert(*y) {
-                            leaves.extend(self.binds(*y).map(|(_, rhs, _)| rhs));
+                            leaves.extend(self.binds(*y, vars).map(|(_, rhs, _)| rhs));
                         }
                         continue;
                     }
@@ -561,7 +668,7 @@ impl Body<'_> {
             held.iter()
                 .filter(|t| **t != x && !made_here(vars, **t))
                 .filter_map(|t| {
-                    let binds: Vec<_> = self.binds(*t).collect();
+                    let binds: Vec<_> = self.binds(*t, vars).collect();
                     let mixed = binds.len() > 1 && binds.iter().any(|(_, _, at)| at.in_arm);
                     binds
                         .iter()
@@ -583,7 +690,7 @@ impl Body<'_> {
         if !seen.insert(x) {
             return false;
         }
-        let mut leaves: Vec<&Value> = self.binds(x).map(|(_, rhs, _)| rhs).collect();
+        let mut leaves: Vec<&Value> = self.binds(x, vars).map(|(_, rhs, _)| rhs).collect();
         while let Some(leaf) = leaves.pop() {
             match leaf.unspan() {
                 Value::If(_, then, other) => leaves.extend([&**other, &**then]),
@@ -604,8 +711,8 @@ impl Body<'_> {
     /// The first assignment that gives `c.x` another closure once `c` captured it: one the text
     /// writes after the capture, or one a loop comes back to while the name lives on around it.
     fn rebound_after(&self, c: &Capture, vars: &Function) -> Option<&At> {
-        let first = self.binds(c.x).next().map(|(_, _, at)| at);
-        self.binds(c.x)
+        let first = self.binds(c.x, vars).next().map(|(_, _, at)| at);
+        self.binds(c.x, vars)
             .find(|(i, _, at)| {
                 *i >= c.after
                     || at
@@ -667,7 +774,7 @@ fn second_closures(
         {
             continue;
         }
-        let mut binds = body.binds(*g);
+        let mut binds = body.binds(*g, vars);
         let before = if vars.is_argument(*g) {
             None
         } else {

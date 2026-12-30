@@ -1360,18 +1360,54 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The release `loft` the C backend sweep's shards run, built once for the six of them.
+  sweep-loft:
+    # @windows-exempt: the binary of the Linux sweep below
+    name: C backend sweep (loft)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install mold
+        run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold
+      # Read-only, from the `test` job's cache: the path list must stay IDENTICAL to that job's.
+      - name: Restore cargo registry and build (the test job's, read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build the release loft binary
+        run: cargo build --release --bin loft
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sweep-loft
+          path: target/release/loft
+          retention-days: 1
+
   # @PLN203 C8 — the C backend against the interpreter over the whole corpus, in its three
   # macro modes (`-DLOFT_STRICT -pedantic -Werror`, the default, `-DLOFT_VERIFY`): a program
   # that differs, or whose C does not compile, fails its shard (`scripts/c_sweep.py`, exit 1).
   # Six shards, dealt by each program's measured time (`scripts/c_sweep_costs.tsv`,
-  # refreshed with `c_sweep.py --write-costs`), so a sweep where every C result misses the cache
-  # (a runtime change alters every unit) still ends well inside the job's limit; an ordinary
-  # commit reuses most results (`LOFT_CSWEEP_CACHE`) and ends in minutes.  ADVISORY until the owner
+  # refreshed with `c_sweep.py --write-costs`).  A sweep where every C result misses the cache is
+  # ordinary: a runtime change alters every unit, and the store drops the caches when it is full.  So
+  # that one has to end well inside the job's limit; one that reuses most results
+  # (`LOFT_CSWEEP_CACHE`) ends in minutes.  ADVISORY until the owner
   # makes it required; the poison and sanitizer sweeps (`--poison`, `--asan`) are nightly.
   c-sweep:
     # @windows-exempt: the Linux leg of C8; MinGW and MSVC sweeps are C8's Windows half
     name: C backend sweep (${{ matrix.shard }}/6)
-    needs: changes
+    needs: [changes, sweep-loft]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -1405,8 +1441,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
             ${{ runner.os }}-cargo-
-      - name: Build the release loft binary
-        run: cargo build --release --bin loft
+      - name: The release loft binary (`sweep-loft`)
+        uses: actions/download-artifact@v4
+        with:
+          name: sweep-loft
+          path: target/release
+      # An artifact does not keep the executable bit.
+      - run: chmod +x target/release/loft
       # Each program's C result, reused while its unit, links, compiler and flags are unchanged
       # (`LOFT_CSWEEP_CACHE`, scripts/c_sweep.py): the interpreter, the oracle, always runs.
       - name: Restore this shard's C results

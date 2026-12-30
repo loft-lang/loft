@@ -188,7 +188,8 @@ printf '%s\n' \
    embedded into the `loft` binary at compile time (`include_str!`), and native test binaries
    spawn `target/release/loft`. After changing `src/` or `src/c/`, rebuild `cargo build --release --bin loft`
    before trusting spawned `--native` runs; a stale binary emits yesterday's C runtime and looks
-   like a wave of native regressions.
+   like a wave of native regressions.  Without an edit of your own there, `scripts/lil_tools_fetch.py loft`
+   downloads that binary instead.
 4. **Parallel native test contention.** Native tests compile and link many C units concurrently
    under `find_problems` (`tmpfs` / port / cache contention). Confirm any surprise native failure
    **serially** (`cargo test --release --test <bin> <name> -- --test-threads=1`) before trusting it.

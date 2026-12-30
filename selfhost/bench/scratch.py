@@ -574,7 +574,7 @@ def tools():
         out[name] = {
             "source": os.path.relpath(src, root).replace(os.sep, "/"), "tier": tier,
             "tier_switch": "LOFT_LIL_STAGE_TOOL_BUILD" if stage else f"LOFT_{name.upper()}_TOOL_BUILD",
-            "artifact": "lil-bin-runner" if stage else f"lil-bin-{name}",
+            "artifact": f"lil-bin-{name}",
             "in_artifact": f"stages/{name}" if stage else "."}
     _TOOLS[root] = out
     return out
@@ -583,7 +583,7 @@ def tools():
 def workflow_builds():
     """What the loft-in-loft workflow builds, each on a machine of its own: the parts of the
     loft-written compiler, whose programs lie in `selfhost/`; no check runs the other tools."""
-    return ["runner", *(n for n, t in tools().items() if n not in STAGES and t["source"].startswith("selfhost/"))]
+    return [n for n, t in tools().items() if t["source"].startswith("selfhost/")]
 
 
 def build_tool(root, loft, name, env, *, out=None, timeout=3600):
@@ -1809,8 +1809,8 @@ def ensure_tls_archive_for_source(src_path, runtime_dir, env):
 
 
 if __name__ == "__main__":
-    # For the shell and the workflows: `loft-in-loft.yml` builds the stages on one machine
-    # (`workflow-builds`), `tools-build.yml` each tool on its own (`tools`).
+    # For the shell and the workflows: `loft-in-loft.yml` builds the parts of the
+    # compiler (`workflow-builds`), `tools-build.yml` every tool (`tools`).
     if sys.argv[1:2] == ["entry"] and len(sys.argv) == 3 and sys.argv[2] in tools():
         print(tools()[sys.argv[2]]["source"])
     elif sys.argv[1:] == ["libs"]:

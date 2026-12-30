@@ -2,36 +2,38 @@
 
 How to work, offer and claim: [README.md](README.md).
 
+**Stop at the next commit and do this first: the next pull request waits for your cures.**  Fourteen issues are
+cured on your branch and nowhere else: #3438, #3447 to #3450, #3452, #3454, #3455, #3458, #3460, #3461, #3463, #3478
+and #3483.  No new ledger rows, no new programs before this is offered:
+
+1. `git merge origin/tuxedo-merger`.  Some 40 files meet others' work, most in `selfhost/` and the ledgers; the
+   ledgers are regenerated, not solved by hand.
+2. Run the cells of those issues.  One that does not hold after the merge stays out; name it.
+3. Push, with `Ready-to-merge:` and the numbers in the commit text, and one line on what you did not check.
+
+A branch without that line is not merged, however much stands on it.
+
 The owner's rule behind this list: loft in loft is the whole of the Rust version, or better.  It drops nothing
 by itself.  A feature goes only when it is unstable in the Rust version too, and then it leaves the Rust first.
 
-Your offers up to #3396 are merged, and the cells you wrote under `cells/rules/` stand in the
+Your offers up to the said cases on the interpreter are merged, the Windows and macOS cures with them, and the cells you wrote under `cells/rules/` stand in the
 language suite now; merge `tuxedo-merger` before you go on.  What you finish next needs a `Ready-to-merge:` line of its own.
 
 | Order | Work | Done when |
 |---|---|---|
-| first of all | **The Windows and macOS reds of `main` in loft in loft** (the jobs `Test (windows-latest) [heavy]` and `Test (macos-latest) [heavy]` of its CI run for #3384): the next PR waits for them, and for little else.  Your branch holds the cures: **offer them now**, with a `Ready-to-merge:` line on a commit that has `tuxedo-merger` merged, and with what is finished beside them; what is not finished comes in the offer after it.  Below | they pass there: run only them with `windows-probe.yml` and `macos-probe.yml` |
-| first | **The next offer**: what a killed run left and the limits of the caches, the write into an exposed value, and the tests of the last offer run on a port that holds its cures | it is offered with a `Ready-to-merge:` line |
-| second | **`said_test.loft` in parts**: it takes more than 200 seconds on the Rust loft, so it passes the time limit of the port check (the compiled half is right, the Rust run beside it is stopped) and of `tests/selfhost.rs` | each part ends within 60 seconds on a GitHub runner, loses no case, and has its own line in `tests/selfhost.rs` instead of the one in `PORT_CHECK_FILES` |
+| first | **The rest you named yourself**: the cure of `v: vector<text> not null` on the built port, and the 2 of 431 cases in which `said_parse` differs | offered with a `Ready-to-merge:` line |
+| now | **Offer what is cured**: the cures of #3438, #3447 to #3450, #3452, #3454 and #3455, each that stands in both halves with its cell, as one cut with a `Ready-to-merge:` line.  Name in it what is not checked; one that is not finished stays out | the line is on your branch |
+| with #3360 and #3539 | **#3540**: a list of a native that a function hands on is never released where a field, a tuple or an `if` takes it.  One set with the two you hold; claim it | the program of the issue leaves nothing behind, on both backends and in both halves |
+| after it | **#3456**, the name of a type written as a value is taken for `null`: claim it, and look at it with #3454 as one set (a value where a type stands, and the reverse) | cured in both halves with a refusal cell |
+| with #3460 | **#3462**: a named argument takes no part in the choice of an overload.  One set with #3460, the choice of an overload; claim it first | both forms answer alike in both halves, with a cell |
+| after those | **#3476**: `loft --html` with `engine_host` says the toolchain is incomplete.  The message first: it names what a page has not; then `run_local` and `run_client` in a page, as the library says of itself | the program of the issue, as a page |
 | 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
 | 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
-
-## The Windows and macOS reds
-
-- `debug_test`: every test starts `D:\a\loft\loft\release\loft`; the `target` before `release` is lost where the
-  test works out the path of the loft beside it.  You may change this test, though the debugger is the porter's.
-- `governing_lock_test::test_a_lock_that_changes_is_followed`: "a newer one has come: wanted 0.10.0, not release 0.9.0".
-- `sandbox_check_test::test_the_nearest_package_judges_a_program`: the package `own` reads as one without a
-  `[sandbox]` policy.
-- `source_name_test::test_a_file_has_one_name_by_whatever_path`: `lib/p/src/p.loft` keeps its whole path; the
-  folder is a short name there (`RUNNER~1`), so the two spellings of one folder differ.
-- macOS, `android_test`, eight tests: "NDK linker not found at .../prebuilt/darwin-...": the NDK that the test makes up
-  has only the folder of a Linux host.
-- macOS: `debug_channel_test`, `kept_file_test`, `governing_lock_test` and `esp_test`: read their lines in the job.
 
 Cells that you cannot push to `loft-suite`: `doc/claude/plans/254-rust-out/cells/rules/<chapter>/<Rule>/`.
 
 `tests/selfhost.rs` lists every file of `selfhost/tests/` now; a file you add needs its line there, or its place in
 `PORT_CHECK_FILES`.
 
-Leave alone: the other lines of the lists in `tests/selfhost.rs`, the debugger and the profiler (`tuxedo-porter`).
+Leave alone: the other lines of the lists in `tests/selfhost.rs`, the debugger and the profiler (`tuxedo-porter`), and rows 18, 19, 27,
+28 and 30 to 34 of Part 8, which `tuxedo-porter` has now.

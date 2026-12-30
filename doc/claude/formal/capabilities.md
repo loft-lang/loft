@@ -86,7 +86,9 @@ gated.
 script does to data **it owns** is free (`Cap-Own`) — only reaching into the *host* is
 checked.  A call of a gated function is reaching into the host whatever its arguments are: the
 gate guards what the function DOES (`read_file("notes.txt")` reads a file though its argument
-is a literal the script owns), so such a call is judged by `Cap-Call`, never by `Cap-Own`. An ungated STDLIB function is safe — it computes only on its arguments — so any
+is a literal the script owns), so such a call is judged by `Cap-Call`, never by `Cap-Own`. An ungated STDLIB function is safe — it
+reaches nothing beside its arguments, and where it writes one (`v.sort()`) that write is judged as the
+script's own (`Cap-Write`, § Whose data a write reaches) — so any
 profile may call it (`Cap-Safe`): every stdlib function that reaches the host carries a gate
 (`fs#…`, `env#read`, `time#read`, `io#append` for the output stream, `process#update` for
 `exit`, `thread#update` for `par` and `parallel { … }`, `host#read` / `host#append`), and
@@ -106,6 +108,25 @@ free unless the host marked it private (`Cap-Read`); **updating or appending** t
 the field's grant, and *append* is only meaningful on a collection (`Cap-Write`). Anything
 with no admitting rule is rejected **at load** — deny-by-default for the write side,
 allow-by-default for reads and for argument-passing.
+
+### Whose data a write reaches
+
+A write is judged by the place it reaches, not by the name it is written with (`Cap-Own`,
+`Cap-Write`).  A parameter is the host's, and so is a local that views a part of one: an element or
+a field bound to a name, a loop's variable, a link.  A write through a link is a write to what the
+link names, whatever its type (a number, a text, a tuple, a record, a collection), whichever way it
+is spelled (`=`, `+=`, an element, a member of an unpacked tuple), and wherever in a loop the link
+was made.  `x#remove` in a loop writes the collection the loop walks; no right names a removal, so a
+script removes from its own data alone.  A copy of a parameter (`c = v`), a by-value tuple and what
+a function builds for its answer are the script's own.
+
+`sort`, `sort_by`, `reverse`, `insert`, `remove` and `clear` write the list they are called on.  Where
+the script may write `v += [9]` it may call them, and on a list it was given it may not, except under the `update`
+right of the field that holds the list: they change what is there, so an `append` right does not open
+them.  A copy is the script's own: `c = v; c.sort();`.
+
+A right belongs to a field, and a link does not say which field it names: a granted field is written
+as `m.hp = 1`, and a write through a link to it is refused.
 
 ### Construction is unrestricted (the closed decision)
 

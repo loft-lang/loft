@@ -16,6 +16,7 @@
 use crate::data::{Data, DefType, Value, v_if, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
+use std::collections::BTreeMap;
 
 /// One capture of a rebound local: the record local that holds it and the slot's offset.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,10 +28,10 @@ pub(super) struct Slot {
 /// The facts one function's rebound captures need.
 struct Rebound {
     /// Per captured local: the capture slots that can hold its store.
-    slots: HashMap<u16, Vec<Slot>>,
+    slots: BTreeMap<u16, Vec<Slot>>,
     /// Per captured local: the frame's backing locals — the variables whose `OpDatabase` mints
     /// the store the local names.
-    backings: HashMap<u16, Vec<u16>>,
+    backings: BTreeMap<u16, Vec<u16>>,
     /// A record capture's OWNER slot (`<capture>__own`, filled from the local's owner witness
     /// `__own_<capture>`): per `(record local, captured local)`, its offset.
     owners: HashMap<(u16, u16), i32>,
@@ -51,8 +52,8 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
         return None;
     }
     let database = data.def_nr("OpDatabase");
-    let mut slots: HashMap<u16, Vec<Slot>> = HashMap::default();
-    let mut backings: HashMap<u16, Vec<u16>> = HashMap::default();
+    let mut slots: BTreeMap<u16, Vec<Slot>> = BTreeMap::new();
+    let mut backings: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
     let mut owners: HashMap<(u16, u16), i32> = HashMap::default();
     let mut unbacked: HashSet<u16> = HashSet::default();
     code.any_node(&mut |n| {
@@ -87,9 +88,24 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
             }
             // `c = OpGetField(__vdb_N, 0, …)`: a collection local backed by a literal buffer;
             // `c = { OpDatabase(__ref_N, …); …; __ref_N }`: a record built in a work-ref.
+            // A `&` link to a member of a group reads its list from a record held for it, whose own
+            // bind names what the link is in.
+            Value::Set(h, rhs) if vars.holds_record_of(*h).is_some() && !rebound.contains(h) => {
+                let link = vars.holds_record_of(*h);
+                if let Some(c) = rebound.iter().find(|c| link == Some(vars.name(**c)))
+                    && let Some(b) = built_backing(rhs, database, data.def_nr("OpGetField"))
+                {
+                    let e = backings.entry(*c).or_default();
+                    if !e.contains(&b) {
+                        e.push(b);
+                    }
+                }
+            }
             Value::Set(c, rhs) if rebound.contains(c) => {
                 let (backing, backed) = assigned_backing(code, rhs, *c, vars, data);
-                if let Some(b) = backing {
+                if let Some(b) = backing
+                    && vars.holds_record_of(b).is_none()
+                {
                     let e = backings.entry(*c).or_default();
                     if !e.contains(&b) {
                         e.push(b);
@@ -135,7 +151,7 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
 
 /// Leaves in `slots` the records a let-go point must ask, and answers the confined ones among them.
 fn keep_owning_slots(
-    slots: &mut HashMap<u16, Vec<Slot>>,
+    slots: &mut BTreeMap<u16, Vec<Slot>>,
     code: &Value,
     vars: &Function,
     data: &Data,
@@ -356,7 +372,7 @@ fn detach_backings_at_loop_exit(
     vars: &Function,
     data: &Data,
 ) {
-    let mut held: Vec<(u16, Slot, u16)> = Vec::new();
+    let mut held: Vec<Held> = Vec::new();
     for (c, ss) in &facts.slots {
         for s in ss {
             if leaving.contains(&s.record)
@@ -375,8 +391,13 @@ fn detach_backings_at_loop_exit(
     if held.is_empty() {
         return;
     }
+    let hosts = if crate::env_once!(crate::keys::env_set("LOFT_NO_INNER_LOOP_LET_GO")) {
+        HashMap::default()
+    } else {
+        host_scopes(code, &held, vars, data)
+    };
     let set_dbref = data.def_nr("OpSetDbRef");
-    after_outer_loops(code, &mut |lp| {
+    after_loops(code, &held, &mut |lp, held| {
         // Only after a loop that builds the record: its slot is written inside.
         let builds = |s: Slot| {
             lp.any_node(&mut |n| {
@@ -385,25 +406,82 @@ fn detach_backings_at_loop_exit(
                     && matches!(a.get(1).map(Value::unspan), Some(Value::Int(o)) if *o == s.off))
             })
         };
-        let built: Vec<(u16, Slot, u16)> = held
+        let built: Vec<Held> = held
             .iter()
             .filter(|&&(_, s, _)| builds(s))
             .copied()
             .collect();
+        // A struct that a pass of this loop declares is gone after it: its record lets go inside.
+        let within = scopes_of_blocks(lp);
+        let (inner, built): (Vec<Held>, Vec<Held>) = built.into_iter().partition(|(_, s, _)| {
+            hosts
+                .get(&s.record)
+                .is_some_and(|scope| within.contains(scope))
+        });
         if !crate::env_once!(crate::keys::env_set("LOFT_NO_RETURN_IN_LOOP_LET_GO")) {
             let_go_at_returns(lp, &built, facts, data);
         }
-        built
+        let after = built
             .iter()
             .map(|&(b, s, c)| detach_if_held(b, s, c, facts, data))
-            .collect()
+            .collect();
+        (after, inner)
     });
+    forget_records_of_a_new_host(code, &hosts, data);
+}
+
+/// A backing local, the capture slot that can hold its store, and the captured local.
+type Held = (u16, Slot, u16);
+
+/// The scope of the struct each record of `held` is built into (`W = OpChildRec(<place in h>, …)`),
+/// where a loop's pass declares that struct.
+fn host_scopes(code: &Value, held: &[Held], vars: &Function, data: &Data) -> HashMap<u16, u16> {
+    let child_rec = data.def_nr("OpChildRec");
+    let mut in_loops: HashSet<u16> = HashSet::default();
+    let mut out: HashMap<u16, u16> = HashMap::default();
+    code.walk(&mut |n| match n.unspan() {
+        lp @ Value::Loop(_) => in_loops.extend(scopes_of_blocks(lp)),
+        Value::Set(w, rhs) if held.iter().any(|(_, s, _)| s.record == *w) => {
+            if let Value::Call(d, args) = rhs.unspan()
+                && *d == child_rec
+                && let Some(h) = args
+                    .first()
+                    .and_then(|a| crate::use_analysis::place_root(a, data))
+            {
+                out.insert(*w, vars.scope(h));
+            }
+        }
+        _ => {}
+    });
+    out.retain(|_, scope| in_loops.contains(scope));
+    out
+}
+
+/// Where a pass declares the struct afresh it holds no closure yet: the record local names the one
+/// the last pass released with its struct, and a let-go point would ask that record.
+fn forget_records_of_a_new_host(code: &mut Value, hosts: &HashMap<u16, u16>, data: &Data) {
+    if hosts.is_empty() {
+        return;
+    }
+    if let Value::Block(bl) | Value::Loop(bl) = code.unspan_mut() {
+        let mut fresh: Vec<u16> = hosts
+            .iter()
+            .filter(|(_, scope)| **scope == bl.scope)
+            .map(|(w, _)| *w)
+            .collect();
+        fresh.sort_unstable();
+        for w in fresh {
+            let none = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
+            bl.operators.insert(0, v_set(w, none));
+        }
+    }
+    code.for_each_child_mut(&mut |ch| forget_records_of_a_new_host(ch, hosts, data));
 }
 
 /// A `return` inside the loop is the frame's end on that path: the releases it makes there find
 /// each backing a staying record holds let go of, as they do after the loop.
 /// `LOFT_NO_RETURN_IN_LOOP_LET_GO=1` leaves them as the scope pass placed them.
-fn let_go_at_returns(n: &mut Value, held: &[(u16, Slot, u16)], facts: &Rebound, data: &Data) {
+fn let_go_at_returns(n: &mut Value, held: &[Held], facts: &Rebound, data: &Data) {
     n.for_each_child_mut(&mut |ch| let_go_at_returns(ch, held, facts, data));
     let ops = match n.unspan_mut() {
         Value::Block(bl) => &mut bl.operators,
@@ -482,23 +560,47 @@ pub(super) fn detach_staying_record_backings(data: &mut Data, fresh: &[u32]) {
     }
 }
 
-/// Insert, after every `Loop` statement no other `Loop` encloses, the statements `pick` answers;
-/// `pick` may rewrite the loop.
-fn after_outer_loops(code: &mut Value, pick: &mut dyn FnMut(&mut Value) -> Vec<Value>) {
+/// Insert, after every `Loop` statement no other `Loop` encloses, the statements `pick` answers for
+/// `held`; `pick` may rewrite the loop.  What it answers beside them is asked again of the loops in
+/// that one.
+fn after_loops(
+    code: &mut Value,
+    held: &[Held],
+    pick: &mut dyn FnMut(&mut Value, &[Held]) -> (Vec<Value>, Vec<Held>),
+) {
     if matches!(code.unspan(), Value::Loop(_)) {
         return;
     }
     if let Value::Block(bl) = code.unspan_mut() {
-        let mut out = Vec::with_capacity(bl.operators.len());
-        for mut op in std::mem::take(&mut bl.operators) {
-            let is_loop = matches!(op.unspan(), Value::Loop(_));
-            let extra = if is_loop { pick(&mut op) } else { Vec::new() };
-            out.push(op);
-            out.extend(extra);
-        }
-        bl.operators = out;
+        after_loops_of(&mut bl.operators, held, pick);
     }
-    code.for_each_child_mut(&mut |ch| after_outer_loops(ch, pick));
+    code.for_each_child_mut(&mut |ch| after_loops(ch, held, pick));
+}
+
+fn after_loops_of(
+    ops: &mut Vec<Value>,
+    held: &[Held],
+    pick: &mut dyn FnMut(&mut Value, &[Held]) -> (Vec<Value>, Vec<Held>),
+) {
+    let mut out = Vec::with_capacity(ops.len());
+    for mut op in std::mem::take(ops) {
+        let mut extra = Vec::new();
+        if matches!(op.unspan(), Value::Loop(_)) {
+            let (after, inner) = pick(&mut op, held);
+            extra = after;
+            if !inner.is_empty()
+                && let Value::Loop(bl) = op.unspan_mut()
+            {
+                after_loops_of(&mut bl.operators, &inner, pick);
+                for o in &mut bl.operators {
+                    after_loops(o, &inner, pick);
+                }
+            }
+        }
+        out.push(op);
+        out.extend(extra);
+    }
+    *ops = out;
 }
 
 /// The capture slots a BUILD statement writes: a fn-ref local's build
@@ -950,6 +1052,66 @@ fn wrap_outside_loops(code: &mut Value, wrap: &mut dyn FnMut(&Value) -> Option<V
     code.for_each_child_mut(&mut |ch| wrap_outside_loops(ch, wrap));
 }
 
+/// Does a closure record built in `code` capture `c`?
+fn captured_in(code: &Value, c: u16, vars: &Function, data: &Data) -> bool {
+    let set_dbref = data.def_nr("OpSetDbRef");
+    code.any_node(&mut |n| {
+        matches!(n, Value::Call(d, args) if *d == set_dbref
+            && matches!(args.first().map(Value::unspan), Some(Value::Var(r))
+                if vars.label(*r).starts_with("___clos_"))
+            && matches!(args.get(2).map(Value::unspan), Some(Value::Var(x)) if *x == c))
+    })
+}
+
+/// `@FR-E-Asgn`, `@FR-L-CapRebind` — `x = P { k: each(fn(..) { x.k + 1 }) }` builds the literal in a
+/// work record.  Once `x` has the literal, the owner witness of `x` takes the store over and the
+/// work record is empty again: one of them releases it, and a loop's next pass does not empty the
+/// record the closure in the literal reads.
+/// `LOFT_NO_READ_REBUILD_LET_GO=1` leaves the store with the work record.
+fn hand_over_rebuilt(code: &mut Value, vars: &Function, data: &Data) {
+    if let Value::Set(c, rhs) = code.unspan()
+        && let Some(own) = vars.owner_witness(*c)
+        && captured_in(rhs, *c, vars, data)
+        && let Some(handed) = handed_over(*c, own, rhs, vars, data)
+    {
+        *code = handed;
+        return;
+    }
+    code.for_each_child_mut(&mut |ch| hand_over_rebuilt(ch, vars, data));
+}
+
+/// `c = value` with the store of each literal in it handed to `own`; a choice is made first and
+/// assigned in its arms.  `None` where no arm is a literal built in a work record.
+fn handed_over(c: u16, own: u16, value: &Value, vars: &Function, data: &Data) -> Option<Value> {
+    if let Value::If(cond, yes, no) = value.unspan() {
+        let (y, n) = (
+            handed_over(c, own, yes, vars, data),
+            handed_over(c, own, no, vars, data),
+        );
+        if y.is_none() && n.is_none() {
+            return None;
+        }
+        return Some(v_if(
+            (**cond).clone(),
+            y.unwrap_or_else(|| v_set(c, (**yes).clone())),
+            n.unwrap_or_else(|| v_set(c, (**no).clone())),
+        ));
+    }
+    let w = built_backing(value.unspan(), data.def_nr("OpDatabase"), u32::MAX)?;
+    if w == c {
+        return None;
+    }
+    let call = |op: &str, args: Vec<Value>| Value::Call(data.def_nr(op), args);
+    let mut ops = vec![v_set(c, value.clone())];
+    ops.extend(super::drops::drop_hook(vars, own, data));
+    ops.extend([
+        call("OpFreeRef", vec![Value::Var(own)]),
+        v_set(own, call("OpRefAlias", vec![Value::Var(w)])),
+        v_set(w, call("OpNullRefSentinel", Vec::new())),
+    ]);
+    Some(Value::Insert(ops))
+}
+
 /// loft#3079 — the store a keyed rebind mints where a closure record still shares the local's
 /// (`Parser::keyed_rebind_mint`) asks each record built over the local in turn.  One that ended
 /// with the call it was an argument of shares nothing: its question goes, and with no other left
@@ -1010,6 +1172,14 @@ pub(super) fn release_rebound_captures(data: &mut Data, fresh: &[u32]) {
         if !ended.is_empty() {
             let mut code = data.def(d_nr).code.clone();
             rebind_in_place_after_call(&mut code, &ended, data.def(d_nr).variables(), data);
+            data.definitions[d_nr as usize].code = code;
+        }
+        let vars = data.def(d_nr).variables();
+        if (0..vars.count()).any(|v| vars.label(v).starts_with("___clos_"))
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_READ_REBUILD_LET_GO"))
+        {
+            let mut code = data.def(d_nr).code.clone();
+            hand_over_rebuilt(&mut code, data.def(d_nr).variables(), data);
             data.definitions[d_nr as usize].code = code;
         }
         let Some(facts) = rebound_facts(data.def(d_nr).code(), data.def(d_nr).variables(), data)

@@ -873,7 +873,7 @@ deliberate break: the published libraries and games held no such write; eight si
 test programs were rewritten.
 **Holds at:** `@C192` — `Parser::refuse_list_unlink` and `Parser::remove_through_link`
 (`src/parser/list_unlink.rs`), the hook in `Parser::iter_op` (`src/parser/collections.rs`),
-`Data::list_link_field` (`src/data.rs`); `(I-Remove)` in [formal/iteration.md](formal/iteration.md)
+`Data::list_link_field` (`src/data/fields.rs`); `(I-Remove)` in [formal/iteration.md](formal/iteration.md)
 and `(B-OutOfLine)` in [formal/binding.md](formal/binding.md); guards: the `loft-suite` cells
 `iteration/I-Remove/a-remove-on-a-list-link-unlinks-the-node-it-names` and
 `binding/B-OutOfLine/a-whole-write-of-a-list-link-from-its-own-path-is-refused`; the @PLN236

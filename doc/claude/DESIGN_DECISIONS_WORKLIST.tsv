@@ -51,10 +51,10 @@ C91	code	src/database/equality.rs; src/parser/operators.rs	ok	-
 C92	code	src/parser/expressions.rs::a compound assign evaluates its place ONCE	ok	-	
 C93	code	src/parser/collections.rs::captured state is READ-ONLY; src/scopes/par_writes.rs	ok	-	
 C94	code	src/ops.rs::fn op_div_long; src/ops.rs::fn op_rem_long; default/01_code.loft::fn floor_mod	ok	cite	its default/ site is cited with the next compiled-stdlib regeneration (any default/*.loft byte re-derives it)
-C95	code	src/data.rs::let shadowed_method	ok	-	shares its refusal with C123 inside `Data::add_fn`
+C95	code	src/data/functions.rs::let shadowed_method	ok	-	shares its refusal with C123 inside `Data::add_fn`
 C96	code	src/main.rs::fn run_maintain_registry_command	ok	-	tests/registry_sign_scope.rs: the key-present and key-absent routing cells
-C97	code	src/data.rs::defines its public symbols MODULE-SCOPED	ok	-	
-C98	code	src/data.rs; src/parser/mod.rs	ok	-	
+C97	code	src/data/functions.rs::defines its public symbols MODULE-SCOPED	ok	-	
+C98	code	src/data.rs; src/data/imports.rs; src/data/instances.rs; src/data/interfaces.rs; src/data/operators.rs; src/parser/mod.rs	ok	-	
 C99	code	src/parser/fields.rs::fn parse_key	ok	-	
 C100	code	default/01_code.loft::pub fn print(v1: text)	ok	cite	the text-only signature is the decision; its default/ site is cited with the next compiled-stdlib regeneration (any default/*.loft byte re-derives it)
 C101	code	src/libscan.rs::RESERVED_PACKAGE_NAMES; src/main.rs::is_reserved_package_name(name)	ok	-	
@@ -79,16 +79,16 @@ C119	code	src/parser/definitions.rs::?` is not allowed — a tuple is its member
 C120	code	src/opt/non_sentinel.rs::NOT closed, deliberately	ok	-	tests/release_pass_probe.rs names it only in a doc comment; 1534-by-ref-arg-escapes-the-proof.loft exercises it
 C121	code	src/use_analysis.rs::fn raise_copy_refusals; src/lease.rs::fn written_verdict	ok	-	entry worded as (H-Copy-Refuse) / (H-Spent) state it: an owned value moves, a copy of what the function does not own is refused
 C122	code	src/opt/value_records/mod.rs::(R-Escape)	ok	-	
-C123	code	src/data.rs::let shadowed_free; src/parser/definitions.rs::both-receiver-deprecated	ok	-	shares its refusal with C95
+C123	code	src/data/functions.rs::let shadowed_free; src/parser/definitions.rs::both-receiver-deprecated	ok	-	shares its refusal with C95
 C124	code	src/parser/hints.rs	ok	-	
-C125	code	src/data.rs::every heap value is one `DbRef` on the stack; src/rust_spelling.rs::every heap value is one `DbRef` in native code	ok	-	
+C125	code	src/data/layout.rs::every heap value is one `DbRef` on the stack; src/rust_spelling.rs::every heap value is one `DbRef` in native code	ok	-	
 C126	code	src/parser/definitions.rs::appears in no parameter	ok	-	
 C127	code	src/parser/fit.rs; src/parser/expressions.rs	ok	-	
 C128	code	src/parser/vectors.rs::fn yield_owned_closure	ok	-	
 C129	code	src/c/body.rs::fn probe_operator	ok	-	no refusal site: there is no syntax to opt in
 C130	code	src/parser/store_else.rs	ok	-	
 C131	code	src/parser/objects.rs; src/parser/operators.rs	ok	-	
-C132	code	src/data.rs	ok	-	
+C132	code	src/data/operators.rs	ok	-	
 C133	code	src/cache.rs	ok	-	
 C134	code	src/parser/definitions.rs	ok	-	
 C135	code	src/parser/definitions.rs	ok	-	
@@ -115,7 +115,7 @@ C155	code	src/tail_frame.rs::pub(crate) fn admit_frame	ok	-	the parser refuses a
 C156	code	src/ops/number_text.rs::with an exact TIE broken to the even last digit	ok	-	the C runtime keeps it too (src/c/loft_rt.h loft_push_shortest, loft_push_fixed, loft_float_of_text; headers are not indexed), guarded by tests/c_emit.rs
 C157	code	src/parser/objects.rs::fn sole_visible_variant_enum	ok	-	the first pass leaves a name two enums own untyped so its siblings settle the if/match (match_result_unsettled); guarded by tests/reference/enum-variants.loft and enum-variants-refused.loft
 C158	code	src/c_shim.rs::cmd.push_arg("-O2").push_arg("-fPIC").push_arg("-shared");	ok	-	the manifest reads no `cflags`/`ldflags` key under `[c]` (src/manifest.rs); guarded by tests/c_emit.rs a_library_declares_no_c_flags_and_none_reach_the_build, whose package declares both and still builds
-C159	code	src/data.rs::pub fn field_is_out_of_line	ok	-	the layout (typedef::fill_database), the write (Stores::set_child_rec, the C loft_set_child_rec) and every walker follow it; guarded by loft-suite rules/layout/L-OutOfLine, tests/parse_errors.rs, tests/debugger.rs, tests/lsp_hover.rs
+C159	code	src/data/fields.rs::pub fn field_is_out_of_line	ok	-	the layout (typedef::fill_database), the write (Stores::set_child_rec, the C loft_set_child_rec) and every walker follow it; guarded by loft-suite rules/layout/L-OutOfLine, tests/parse_errors.rs, tests/debugger.rs, tests/lsp_hover.rs
 C160	code	src/parser/operators.rs::pub(crate) fn handle_present	ok	-	the formatter keeps `x!` glued (tools/fmt/whole.loft); guarded by loft-suite rules/types/N-Present and tests/reference/null-operators.loft
 C161	code	src/parser/match_repetition.rs::fn bind_alternation_group	ok	-	the group capture is read in parse_slice_pattern before the group is classified; a repetition takes the outer name in parse_slice_repetition; guarded by loft-suite rules/matching/P-Cap/a-capture-in-or-of-a-group-binds-what-the-group-matched.loft
 C162	code	src/parser/match_expr.rs::fn parse_match_inner	ok	-	the multi-pattern arm clones the guard into each listed pattern's branch; a nested alternation commits in parse_slice_alternation_element; guarded by loft-suite rules/matching/P-Guard/a-guard-is-asked-of-each-listed-pattern.loft
@@ -132,7 +132,7 @@ C172	code	src/debug_token.rs::pub fn admits(target: &str) -> bool	ok	-	checked a
 C173	code	src/parser/packages.rs::pub(super) fn lib_path(&mut self, id: &str) -> String	ok	-	the ranks live in lib_path and its twin in trigger_map (src/parser/imports.rs); loft develop is src/develop.rs; guarded by tests/lib_flag_override.rs (fails on the build before: four of five cells) and tests/loft_develop.rs
 C174	decline	-	ok	-	keywords() in src/lexer.rs defines no macro or derive keywords; compile-time metaprogramming uses 07_reflect.loft, #fields, lit/hole_* and generics instead; guarded by c174_macro_and_derive_syntax_are_not_part_of_loft in tests/parse_errors.rs
 C175	code	src/parser/definitions.rs::is an interface, not a type	ok	-	interfaces stay compile-time bounds (@FR-G-Scope) with no runtime vtable/type-erased representation while compile-time generics may grow onto existing store/value layouts; guarded by an_interface_as_a_local_type_names_the_bound in tests/parse_errors.rs and loft-suite G-Scope cells
-C176	code	src/data.rs; src/parser/visibility.rs	ok	-	
+C176	code	src/data/operators.rs; src/parser/visibility.rs	ok	-	
 C177	code	src/database/format.rs; src/state/io.rs; src/c/show.rs; src/parser/collections.rs; src/parser/objects.rs	ok	-	Text is for a reader or for a reader-back: display and data are two renderings
 C178	code	src/c/body/keyed.rs::@C178; src/database/allocation.rs::@C178	ok	-	built: every load walks (+19 % on a 12 MB load, inside the owner's 20 %), store_load_untrusted removed, no held header carries or tests a room, a counter write inside its held vector takes no index test; unbuilt: every write through a held header still tests the lock; owed: the lock test retired (C179's step three), a guard that every stdlib loader walks
 C179	code	src/parser/collections.rs::@C179; tests/locked_writes.rs::@C179	ok	-	built: `#lock` (set and read) is a build error naming `const`, n_set_store_lock removed from both backends and the port; owed: expose decided (snapshot recommended), the run-time write test retired to a verify-build assertion, (H-WriteLocked) and (R-NoLocks) rewritten
@@ -161,11 +161,11 @@ C201	code	src/parser/advice.rs; src/parser/control.rs; src/parser/expressions.rs
 C202	code	src/parser/ship_assertions.rs; src/parser/passes.rs; src/c/body.rs	ok	-	built: `--ship` drops an assertion with no effect and keeps an effectful condition's evaluation (@PLN244 step 3e)
 C203	code	src/parser/mod.rs; src/parser/expressions.rs; src/sandbox.rs; selfhost/src/el_loop_walk.loft; selfhost/src/el_loop_rounds.loft	ok	-	built: `#decreases` is checked, a counted `while` needs no marker and one over it is stale (@PLN244 step 3d)
 C204	code	src/parser/definitions.rs; src/parser/bounds.rs; src/parser/operators.rs; src/parser/monomorph.rs; selfhost/src/el_op_def.loft; selfhost/src/el_ex_operator.loft	ok	-	built: a plain enum meets `Ordered` and `<=>` by its declaration, and its own `operator compare` is refused (@PLN236 P5-R2)
-C205	code	src/data.rs; src/parser/definitions.rs; src/parser/operators.rs; selfhost/src/el.loft; selfhost/src/el_definitions.loft; selfhost/src/el_ex_place_write.loft	ok	-	built: an operator that answers a value holds its heap operands read-only, a write refused naming the bind (@PLN236 P5-R3)
-C206	code	src/data.rs; src/parser/definitions.rs; src/parser/operators.rs; selfhost/src/el_definitions.loft; selfhost/src/el_dispatch.loft; selfhost/src/el_ex_operator.loft; selfhost/src/el_op_def.loft	ok	-	built: a two-operand operator form takes a built-in `self` beside a type of this source, keyed by the pair; a text's `+` takes none (@PLN236 P5-F1)
+C205	code	src/data/operators.rs; src/parser/definitions.rs; src/parser/operators.rs; selfhost/src/el.loft; selfhost/src/el_definitions.loft; selfhost/src/el_ex_place_write.loft	ok	-	built: an operator that answers a value holds its heap operands read-only, a write refused naming the bind (@PLN236 P5-R3)
+C206	code	src/data/functions.rs; src/data/operators.rs; src/parser/definitions.rs; src/parser/operators.rs; selfhost/src/el_definitions.loft; selfhost/src/el_dispatch.loft; selfhost/src/el_ex_operator.loft; selfhost/src/el_op_def.loft	ok	-	built: a two-operand operator form takes a built-in `self` beside a type of this source, keyed by the pair; a text's `+` takes none (@PLN236 P5-F1)
 C207	code	src/parser/definitions.rs; selfhost/src/el_op_def.loft	ok	-	built: a value struct that declares `operator drop` declares `operator copy`, refused at the drop otherwise (`value-struct-drop-without-copy`)
 C208	code	src/native.rs; src/runtime_error.rs; src/parser/control.rs	ok	-	built: `exit(n)` ends the program at the call on both backends; the rule written as (F-Exit) (@PLN236 C1)
-C209	code	src/parser/qualifier_reach.rs; src/data.rs; src/parser/imports.rs; selfhost/src/el_diag.loft; selfhost/src/el_def_package.loft	ok	-	built: a qualifier on a library the file's `use`s do not reach is refused with the cure, in either load order (@PLN249)
+C209	code	src/parser/qualifier_reach.rs; src/data/imports.rs; src/parser/imports.rs; selfhost/src/el_diag.loft; selfhost/src/el_def_package.loft	ok	-	built: a qualifier on a library the file's `use`s do not reach is refused with the cure, in either load order (@PLN249)
 C210	code	src/parser/match_expr.rs; src/parser/match_sequences.rs; src/parser/match_fields.rs	ok	-	built: an absent subject takes only a `null` arm or `_`; a match with neither answers null and is reported (`(N-Store)`); guard tests/match_absent.rs; the suite cells and the loft-in-loft mirror wait on the port (@PLN91 handoff)
 C211	code	src/scopes/kept_closure.rs; selfhost/src/scope_kept_closure.loft	ok	-	built: keeping or returning such a closure is refused with the cure in the message; guard the suite's rules/closures/L-CapOwn/2961c-*, the allowed shapes 2961d-*
 C212	code	src/parser/call_forms.rs; default/05_coroutine.loft	ok	-	built: `map` and `filter` over a cursor answer a cursor, over a vector a vector; guard in tests/coroutine_matrix.rs
@@ -175,3 +175,5 @@ C215	code	src/parser/compound_writes.rs; src/parser/vectors.rs; selfhost/src/el_
 C216	code	src/database/upgrade_map.rs; selfhost/src/lil_layout_change.loft	ok	-	built, in the C runtime too (src/c/loft_upgrade.h; headers are not indexed): a stored null of a field, an element or a tuple member that lost its `?` is loaded as the default; guard tests/store_upgrade.rs
 C217	code	src/scopes/kept_closure.rs; selfhost/src/scope_kept_closure.loft	ok	-	built: a capture of a name that may hold the closure of another name, or a lambda on one run and a call's answer on another, is refused; guard loft-suite/rules/closures/L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft
 C218	code	src/scopes/kept_closure.rs; selfhost/src/scope_kept_closure.loft	ok	-	built: a name in a chain of closures is bound once; guard loft-suite/rules/closures/L-CapOnce/a-name-in-a-chain-of-closures-is-bound-once-refused.loft
+C219	code	src/parser/given_answers.rs; selfhost/src/el_given_answers.loft	ok	-	built: a function that answers a closure it was given on one run and one it makes on another is refused; guard loft-suite/rules/closures/L-CapOwn/3031-a-function-answers-a-given-closure-or-its-own-refused.loft
+C220	code	src/scopes/outlived_closures.rs; selfhost/src/scope_outlived_closures.loft	ok	-	built: a struct or closure that a call makes around a closure is refused where it outlives that closure; guard loft-suite/rules/closures/L-CapOwn/3402-a-struct-that-outlives-the-closure-it-calls-refused.loft

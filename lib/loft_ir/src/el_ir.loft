@@ -436,3 +436,110 @@ pub fn clone_node(n: ir::Node) -> ir::Node {
     _ => n
   }
 }
+
+// `LOFT_RENUMBER_VARS` (`keys::renumber_vars_enabled`): a function's variables are named and
+// ordered by its code (`@FR-F-Order`), where their numbers follow what the build parsed before.
+pub fn renumbers_vars() -> boolean {
+  env_variable("LOFT_RENUMBER_VARS") != null
+}
+
+// The frame variables a body names, each once, in the order a walk of it meets them.
+pub struct VarOrder {
+  pub seen: vector<boolean>,
+  pub vars: vector<integer>
+}
+
+// `Value::frame_vars_by_use`: the variables `n` names go to the end of `o`, a `Set` of a value that
+// names no variable passed over (the null inits at a body's head stand in an order of their own),
+// and every call of one of `frees` with it (so do the releases).
+pub fn vars_by_use(o: VarOrder, n: ir::Node, frees: vector<integer>) {
+  vars_walk(o, n, true, frees);
+}
+
+// `Value::frame_vars_in_order`: the same with nothing passed over.
+pub fn vars_in_order(o: VarOrder, n: ir::Node) {
+  vars_walk(o, n, false, []);
+}
+
+// Each variable of a function of `count` by its place in `order`, -1 for one not in it.
+pub fn places_of(order: vector<integer>, count: integer) -> vector<integer> {
+  out: vector<integer> = [for _ in 0..count { -1 }];
+  for v in order {
+    if v < count {
+      out[v] = v#index;
+    }
+  }
+  out
+}
+
+fn note_var(o: VarOrder, v: integer) {
+  // (A function value without a closure names variable 65535: a use, and no entry of a table.)
+  if v < 0 || v >= 65535 {
+    if !o.vars.contains(65535) {
+      o.vars += [65535];
+    }
+    return;
+  }
+  #decreases v + 1 - len(o.seen)
+  while len(o.seen) <= v {
+    o.seen += [false];
+  }
+  if !o.seen[v]! {
+    o.seen[v] = true;
+    o.vars += [v];
+  }
+}
+
+fn vars_walk(o: VarOrder, n: ir::Node, skip_inits: boolean, frees: vector<integer>) {
+  match n {
+    NdVar { n: v } => note_var(o, v),
+    NdSet { var, inner } => {
+      if !(skip_inits && names_no_var(inner)) {
+        note_var(o, var);
+        vars_walk(o, inner, skip_inits, frees);
+      }
+    },
+    NdCall { def_nr, args } => {
+      if !frees.contains(def_nr) {
+        for a in args { vars_walk(o, a, skip_inits, frees); }
+      }
+    },
+    NdCallRef { var, args } => {
+      note_var(o, var);
+      for a in args { vars_walk(o, a, skip_inits, frees); }
+    },
+    NdInsert { items } => { for a in items { vars_walk(o, a, skip_inits, frees); } },
+    NdTuple { items } => { for a in items { vars_walk(o, a, skip_inits, frees); } },
+    NdParallel { arms } => { for a in arms { vars_walk(o, a, skip_inits, frees); } },
+    NdBlock { block } => { for a in block[0].operators { vars_walk(o, a, skip_inits, frees); } },
+    NdLoop { block } => { for a in block[0].operators { vars_walk(o, a, skip_inits, frees); } },
+    NdIf { cond, t, f } => {
+      vars_walk(o, cond, skip_inits, frees);
+      vars_walk(o, t, skip_inits, frees);
+      vars_walk(o, f, skip_inits, frees);
+    },
+    NdReturn { inner } => vars_walk(o, inner, skip_inits, frees),
+    NdDrop { inner } => vars_walk(o, inner, skip_inits, frees),
+    NdYield { inner } => vars_walk(o, inner, skip_inits, frees),
+    NdSpan { pos: _, inner } => vars_walk(o, inner, skip_inits, frees),
+    NdIter { var, create, next, init } => {
+      note_var(o, var);
+      vars_walk(o, create, skip_inits, frees);
+      vars_walk(o, next, skip_inits, frees);
+      vars_walk(o, init, skip_inits, frees);
+    },
+    NdTupleGet { var, idx: _ } => note_var(o, var),
+    NdFnRef { def_nr: _, var, t: _ } => note_var(o, var),
+    NdTuplePut { var, idx: _, inner } => {
+      note_var(o, var);
+      vars_walk(o, inner, skip_inits, frees);
+    },
+    _ => {}
+  }
+}
+
+fn names_no_var(n: ir::Node) -> boolean {
+  o = VarOrder { seen: [], vars: [] };
+  vars_walk(o, n, false, []);
+  len(o.vars) == 0
+}

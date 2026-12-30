@@ -589,8 +589,11 @@ pub fn keeps_arg(t: ir::TypeT, p: integer) -> boolean {
 
 // The place buffers `@FR-R-Place` claimed in the local's store.
 fn placed_in(n: ir::Node, v: integer, ops: Ops, p: Plan) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n {
+    NdSpan { inner } => { placed_in(inner, v, ops, p); return; },
+    _ => {}
+  }
+  match n {
     NdSet { var: buf, inner } => match scope_fn::unspan(inner) {
       NdCall { def_nr, args } => if def_nr == ops.place && len(args) > 1 && is_var(args[0]!, v) {
         tp = int_of(args[1]!);
@@ -611,8 +614,23 @@ fn placed_in(n: ir::Node, v: integer, ops: Ops, p: Plan) {
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    placed_in(c, v, ops, p);
+  match n {
+    NdSpan { inner: sub } => { placed_in(sub, v, ops, p); },
+    NdCall { args: kids } => for kid in kids { placed_in(kid, v, ops, p); },
+    NdCallRef { args: kids } => for kid in kids { placed_in(kid, v, ops, p); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { placed_in(kid, v, ops, p); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { placed_in(kid, v, ops, p); },
+    NdInsert { items: kids } => for kid in kids { placed_in(kid, v, ops, p); },
+    NdTuple { items: kids } => for kid in kids { placed_in(kid, v, ops, p); },
+    NdParallel { arms: kids } => for kid in kids { placed_in(kid, v, ops, p); },
+    NdSet { inner: sub } => { placed_in(sub, v, ops, p); },
+    NdReturn { inner: sub } => { placed_in(sub, v, ops, p); },
+    NdDrop { inner: sub } => { placed_in(sub, v, ops, p); },
+    NdYield { inner: sub } => { placed_in(sub, v, ops, p); },
+    NdTuplePut { inner: sub } => { placed_in(sub, v, ops, p); },
+    NdIf { cond: when, t: yes, f: no } => { placed_in(when, v, ops, p); placed_in(yes, v, ops, p); placed_in(no, v, ops, p); },
+    NdIter { create: made, next: walked, init: start } => { placed_in(made, v, ops, p); placed_in(walked, v, ops, p); placed_in(start, v, ops, p); },
+    _ => {}
   }
 }
 

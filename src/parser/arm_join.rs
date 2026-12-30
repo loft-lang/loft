@@ -11,6 +11,7 @@
 use super::control::{FORWARD_CALL, arm_body_is_null, behind_a_halt, is_block_divergent};
 use super::match_arms::{EnumArm, match_arm_types_unify};
 use super::{DefType, Level, Parser, Position, Type, Value, diagnostic_format};
+use super::{v_block, v_set};
 use crate::data::Deps;
 
 /// `LOFT_NO_CAPTURE_ARM_COPY=1` ([`Parser::copy_captured_record`]).
@@ -567,7 +568,7 @@ impl Parser {
     /// Enforces @FR-O-Complete for the arm side: what an arm CONTRIBUTES to the
     /// join's borrow set.  The join's own owned-vs-borrowed reconciliation lives in
     /// [`Type::joined_deps`], which cites the same rule.
-    fn arm_join_type(&self, arm: &Value, tp: &Type) -> Type {
+    pub(super) fn arm_join_type(&self, arm: &Value, tp: &Type) -> Type {
         let Some(deps) = tp.borrow_deps() else {
             return tp.clone();
         };
@@ -596,15 +597,53 @@ impl Parser {
         // `LOFT_NO_MATCH_ARM_TEMPLATE_DEP=1` drops it again.
         let template =
             !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_TEMPLATE_DEP").is_some());
+        // An arm that answers a PART of a record it mints (`_ => { ey(k).e.tp }`, whose inner
+        // record is copied out into `__ref_N`) lends that record: the frame keeps and releases it
+        // (`@FR-O-Borrow`).  Dropped here, a join whose first arm owns its answer read as the owner
+        // of the part too, and the record was released twice (`@FR-H-FreeTwice`, loft#3429).
+        // `LOFT_NO_MATCH_ARM_PART_DEP=1` drops it again.
+        let part = !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_PART_DEP").is_some());
         kept.retain(|v| {
             !minted.contains(v)
                 || (fn_ref && self.vars.label(*v).starts_with("___clos_"))
                 || (template && self.vars.label(*v).starts_with("__fmt_"))
+                || (part && Self::hands_up_a_part_of(&self.data, arm, *v))
         });
         if kept.len() == deps.len() {
             return tp.clone();
         }
         tp.rewrap_deps(&kept)
+    }
+
+    /// Does `arm`, or a branch of it, answer a place inside the store `v` holds?  An arm that
+    /// answers a list literal whole hands its store over, so the literal counts as `v` only where
+    /// a place is read out of it.
+    fn hands_up_a_part_of(data: &crate::data::Data, arm: &Value, v: u16) -> bool {
+        // A block's last value, or what the local it names was set to in the block (`_ncr_1`).
+        fn tail<'a>(ops: &'a [Value], asks: &dyn Fn(&'a Value) -> bool) -> bool {
+            ops.split_last().is_some_and(|(last, before)| {
+                asks(last)
+                    || matches!(last.unspan(), Value::Var(held) if before.iter().any(|op| {
+                        matches!(op.unspan(), Value::Set(w, read) if w == held && asks(read))
+                    }))
+            })
+        }
+        let part = |value: &Value| Self::hands_up_a_part_of(data, value, v);
+        match arm.unspan() {
+            Value::Block(bl) => bl.name != "Vector" && tail(&bl.operators, &part),
+            Value::Insert(ops) => tail(ops, &part),
+            Value::If(_, t, f) => part(t) || part(f),
+            Value::Call(d, args) if crate::use_analysis::names_a_place(data, *d) => {
+                args.first().is_some_and(|base| match base.unspan() {
+                    Value::Var(held) => *held == v,
+                    Value::Block(bl) => tail(&bl.operators, &|value| {
+                        matches!(value.unspan(), Value::Var(held) if *held == v) || part(value)
+                    }),
+                    _ => part(base),
+                })
+            }
+            _ => false,
+        }
     }
 
     /// Fold one `match`/`if` arm into the branch JOIN — the deps it contributes
@@ -1057,24 +1096,162 @@ impl Parser {
     /// arms settled on, the way a bare-`null` then arm is replaced by the join's null.  A
     /// block converts its last statement (a divergent block has no tail) and records the
     /// join as its result; a bare expression arm converts itself.
-    pub(super) fn convert_arm_tail(&mut self, code: &mut Value, from: &Type, to: &Type) {
+    ///
+    /// Answers the type the arm has now: the join, with the work-ref the arm was built into where the
+    /// join is a tuple's record (`box_sibling_tuple`).
+    pub(super) fn convert_arm_tail(&mut self, code: &mut Value, from: &Type, to: &Type) -> Type {
         if self.slot_match_pointer(from, to).is_some() {
             let mut t = from.clone();
             self.read_arm_through_tag(code, &mut t);
-            return;
+            return to.clone();
         }
         if let Value::Block(bl) = code.unspan_mut() {
+            let mut now = to.clone();
             if let Some(p) = bl.operators.len().checked_sub(1)
                 && !is_block_divergent(&bl.operators)
             {
                 let mut tail = std::mem::replace(&mut bl.operators[p], Value::Null);
-                self.convert(&mut tail, from, to);
+                now = self.convert_arm_tail(&mut tail, from, to);
                 bl.operators[p] = tail;
             }
-            bl.result = to.clone();
-        } else {
-            self.convert(code, from, to);
+            bl.result = now.clone();
+            return now;
         }
+        if let Some(w) = self.box_sibling_tuple(from, to, code) {
+            return to.with_deps(&Deps::frame1(w));
+        }
+        self.convert(code, from, to);
+        to.clone()
+    }
+
+    /// `@FR-T-Record`, `@FR-M-Total` — an arm that answers a tuple on the stack beside a sibling
+    /// that answers the same tuple as its record (a call's, loft#1350) is built into a record of
+    /// its own, so every arm hands on one kind of value.  A member that goes into its sibling's
+    /// whole is converted on the way, as a returned tuple's is (`@FR-C-Tuple`).  Asked by an arm in
+    /// braces (`block_result`) and by one without (`parse_match_arm_body`).  Answers the work-ref
+    /// that holds the record; `None` leaves the arm as it is, a tuple of another shape above all,
+    /// which the caller refuses.
+    pub(super) fn box_sibling_tuple(
+        &mut self,
+        tp: &Type,
+        sibling: &Type,
+        arm: &mut Value,
+    ) -> Option<u16> {
+        let read = self.read_other_record(tp, sibling, arm);
+        let tp = read.as_ref().unwrap_or(tp);
+        let (Type::Tuple(elems), Type::Reference(record, _)) = (tp.base(), sibling.base()) else {
+            return None;
+        };
+        // (Neither is a tuple that may be absent: that one has no record to build.)
+        if self.first_pass
+            || matches!(tp, Type::Optional(_))
+            || Self::record_tuple_def(&self.data, sibling).is_none()
+            || !super::control::tail_has_tuple_leaf(arm.unspan(), &self.vars)
+        {
+            return None;
+        }
+        if self.data.tuple_key(elems) != self.data.def(*record).name() {
+            let whole = self
+                .tuple_hint_type(sibling)
+                .is_some_and(|hint| match hint.base() {
+                    Type::Tuple(members) => self.members_go_whole(elems, members),
+                    _ => false,
+                });
+            if !whole || self.tuple_misfit(sibling, tp) {
+                return None;
+            }
+            self.store_returned_members(arm, tp, sibling);
+        }
+        let w = self
+            .vars
+            .work_refs(&Type::Reference(*record, Deps::none()), &mut self.lexer);
+        let known_type = self.data.def(*record).known_type();
+        self.rewrite_tail_tuple_with_work_ref(*record, known_type, w, arm);
+        Some(w)
+    }
+
+    /// An arm that answers ANOTHER tuple's record than `sibling`'s (`(L, integer)` beside `(L?,
+    /// integer)`), whose members go into it whole: read into a tuple local, which is written into
+    /// the sibling's record member by member.  Answers the type of the local.
+    fn read_other_record(&mut self, tp: &Type, sibling: &Type, arm: &mut Value) -> Option<Type> {
+        let own = Self::record_tuple_def(&self.data, tp)?;
+        let other = Self::record_tuple_def(&self.data, sibling)?;
+        let (have, want) = (
+            self.declared_tuple_elements(tp),
+            self.declared_tuple_elements(sibling),
+        );
+        if self.first_pass || own == other || !self.members_go_whole(&have, &want) {
+            return None;
+        }
+        let read = self.unbox_tuple_from_dbref(arm.clone(), &have);
+        let local = Type::Tuple(Self::unboxed_member_types(&read, &have));
+        let tmp = self.create_unique("_tret", &local);
+        self.vars.defined(tmp);
+        *arm = v_block(
+            vec![v_set(tmp, read), Value::Var(tmp)],
+            local.clone(),
+            "tuple_return_unbox",
+        );
+        Some(local)
+    }
+
+    /// `@FR-T-Record`, `@FR-N-Join` (loft#3480) — an arm that answers a tuple as its record (a
+    /// call's) beside arms that left a member open (`(null, 5)`): the join is the record of the
+    /// joined members, which the arms before it are built into (`convert_arm_tail`), and so is this
+    /// one where its own members are narrower.  `None` where the arm is no such record or the
+    /// members do not join.
+    pub(super) fn join_record_beside_open(
+        &mut self,
+        open: &Type,
+        arm: &mut Value,
+        tp: &mut Type,
+    ) -> Option<Type> {
+        let own = Self::record_tuple_def(&self.data, tp)?;
+        let members = self.tuple_hint_type(tp)?;
+        let (Type::Tuple(left), Type::Tuple(have)) = (open.base(), members.base()) else {
+            return None;
+        };
+        if self.members_go_whole(left, have) && !self.tuple_misfit(tp, open) {
+            return Some(tp.clone());
+        }
+        let declared = Type::Tuple(self.declared_tuple_elements(tp));
+        let members = self.join_tuple_arms(open, &declared)?;
+        let Type::Tuple(elems) = members.base() else {
+            return None;
+        };
+        let record = self.data.tuple_def(&mut self.lexer, elems);
+        if record == u32::MAX || record == own {
+            return Some(tp.clone());
+        }
+        let joined = Type::Reference(record, Deps::none());
+        let from = tp.clone();
+        *tp = self.convert_arm_tail(arm, &from, &joined);
+        Some(tp.clone())
+    }
+
+    /// Does every member of `have` go into its member of `want` with nothing lost?  An absent value
+    /// into a plain member, or a number into a narrower one, is a store with a check of its own, and
+    /// the two arms join to neither.
+    fn members_go_whole(&self, have: &[Type], want: &[Type]) -> bool {
+        let slot = |tp: &Type| matches!(tp.base(), Type::Enum(d, true, _) if self.nullable_payload_struct(*d).is_some());
+        have.len() == want.len()
+            && have.iter().zip(want).all(|(h, w)| {
+                let absent =
+                    matches!(h, Type::Optional(_)) || matches!(h.base(), Type::Null) || slot(h);
+                if absent && !matches!(w, Type::Optional(_)) && !slot(w) {
+                    return false;
+                }
+                match (h.base(), w.base()) {
+                    (Type::Integer(a), Type::Integer(b)) => a.min >= b.min && a.max <= b.max,
+                    (Type::Tuple(h), _) => {
+                        self.tuple_hint_type(w).is_some_and(|w| match w.base() {
+                            Type::Tuple(w) => self.members_go_whole(h, w),
+                            _ => false,
+                        })
+                    }
+                    _ => true,
+                }
+            })
     }
 
     /// loft#1682 — one match/if arm meeting a result the arms so far left UN-PINNED (a tuple
@@ -1121,6 +1298,9 @@ impl Parser {
         if !self.tuple_join_open(result_type) {
             return None;
         }
+        if let Some(record) = self.join_record_beside_open(result_type, arm_body, arm_type) {
+            return Some(record);
+        }
         // An OPEN result hands its arms no expected type (`match_arm_expected`), so the arm's
         // own conversion never ran and cannot refuse it: an arm that does not join is refused
         // HERE, the one place every match site asks.  Left to the sites, the scalar match has
@@ -1152,14 +1332,23 @@ impl Parser {
     }
 
     /// loft#1682 — the `EnumArm` half of the reconversion `join_null_tuple_arm` documents.
-    pub(super) fn reconvert_null_tuple_arms(&mut self, arms: &mut [EnumArm], joined: &Type) {
+    pub(super) fn reconvert_null_tuple_arms(&mut self, arms: &mut [EnumArm], joined: Type) -> Type {
+        let mut result = joined;
         for prev in arms.iter_mut() {
-            if self.arm_takes_join(&prev.tp, joined) {
-                let prev_orig = prev.tp.clone();
-                self.convert_arm_tail(&mut prev.code, &prev_orig, joined);
-                prev.tp = joined.clone();
-            }
+            result = self.reconvert_arm(&mut prev.code, &mut prev.tp, &result);
         }
+        result
+    }
+
+    /// One arm assembled before the join `joined` was known, converted to it where it still has to
+    /// be.  Answers the join, which borrows what the arm was built into as well.
+    pub(super) fn reconvert_arm(&mut self, code: &mut Value, tp: &mut Type, joined: &Type) -> Type {
+        if !self.arm_takes_join(tp, joined) {
+            return joined.clone();
+        }
+        let from = tp.clone();
+        *tp = self.convert_arm_tail(code, &from, joined);
+        joined.joined_deps(&self.arm_join_type(code, tp))
     }
 
     /// Does an arm assembled before the join was known still have to convert to it?  An arm
@@ -1192,6 +1381,17 @@ impl Parser {
     pub(super) fn join_arm_into(&self, so_far: &Type, arm: &Value, tp: &Type) -> Type {
         let fitted = self.arm_fits_named_width(so_far, arm, tp);
         let tp = fitted.as_ref().unwrap_or(tp);
+        // `@FR-H-FreeTwice` — a tuple an arm reads out of a call's record borrows that record,
+        // which the frame releases; a braced arm's type says so already (`block_result`), a bare
+        // one's does not.
+        let unboxed = match tp.base() {
+            Type::Tuple(elems) => {
+                let held = Type::Tuple(Self::unboxed_member_types(arm, elems));
+                Some(tp.with_member_deps_of(&held))
+            }
+            _ => None,
+        };
+        let tp = unboxed.as_ref().unwrap_or(tp);
         // `@FR-H-FreeTwice` — beside an arm that answers a list of its own (a generic's call), a
         // literal's list keeps its marker: its buffer releases it, so the join is a view and the
         // first arm takes a home (`own_joined_call_arms`).  Dropped, the join read as the owner

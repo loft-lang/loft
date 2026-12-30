@@ -714,11 +714,19 @@ fn reads_var_unless_exiting(value: &Value, v: u16) -> bool {
     }
 }
 
+fn is_checked_read(bl: &crate::data::Block) -> bool {
+    bl.name == "ncr" && !crate::env_once!(std::env::var_os("LOFT_NO_CHECKED_READ_TAIL").is_some())
+}
+
 /// The locals a JOIN answers: each arm's tail variable of `w = if c { …; t } else { u }`, through
 /// the blocks the arms are.  The bind takes that arm's store by pointer and the join's type
 /// names none of an owning temporary, so `w` holds the store `t` owns with no dep to say it:
 /// `v = if c { __lift_1 = f(v); __lift_1 } else { v }` in a loop hands the next pass's call the
 /// store the lift is about to displace (loft#2989).  A bare `w = t` is a copy and names nothing.
+///
+/// The block of a `!` read answers its tail the same way: `cur = { …; __lift_1 = _ncr_1; __lift_1 }`
+/// borrows the copy the block took of the part, and the part the next pass of a loop reads lies in
+/// it.  `LOFT_NO_CHECKED_READ_TAIL=1` names nothing there.
 fn join_tail_locals(val: &Value, in_join: bool, found: &mut impl FnMut(u16)) {
     match val.unspan() {
         Value::If(_, t, e) => {
@@ -727,7 +735,7 @@ fn join_tail_locals(val: &Value, in_join: bool, found: &mut impl FnMut(u16)) {
         }
         Value::Block(bl) => {
             if let Some(last) = bl.operators.last() {
-                join_tail_locals(last, in_join, found);
+                join_tail_locals(last, in_join || is_checked_read(bl), found);
             }
         }
         Value::Var(t) if in_join => found(*t),
@@ -1977,6 +1985,12 @@ fn join_base_with(
 ) -> Option<u16> {
     choice_var_arm(data, d_nr, function, value, v).or_else(|| {
         if skip_discharge && block_hands_over_its_own(data, d_nr, function, value) {
+            return None;
+        }
+        // `@FR-H-Move` — a `??` the bind took hands over a store on every path.  The buffer a call
+        // in it answers (`r = ident(V { … }) ?? d`, loft#3538) is reset behind the bind, so it is
+        // no base to copy from: the store it names there is the one `v` takes.
+        if crate::scopes::binds_a_moved_join(function, value) {
             return None;
         }
         match crate::use_analysis::ownership_of(data, d_nr, value) {

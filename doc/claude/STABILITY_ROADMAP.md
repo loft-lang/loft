@@ -251,9 +251,35 @@ Two cuts matter more than the totals:
   two above: a rising count with a falling consumer share is a language settling, and the
   same rising count with a flat consumer share would be the opposite.
 
+- **HOW MANY were looking, and what each one found by** — the cut that reads a burst of
+  our own audits' findings.  The ticket rate is a product: the number of fixing streams, times
+  what each stream finds.  So a burst is decomposed before it is read, from the issue bodies:
+  the distinct `claim:` worktrees (how many streams), the share that says *found while curing
+  another* (a stream's own yield: the neighbours its matrix turns up on the way to one fix),
+  and the share with a `Found-via:` line (a chain, the family running).  What raises one
+  stream's yield is three multipliers, each a thing the repo already has: an instrument that
+  shows the defect class as one line of output (`operator drop` as a witness, the store
+  records and `scripts/lifetime_scan.py` over every program), a consumer deep enough to carry
+  shapes no test wrote (the loft-in-loft port), and a generated matrix (the crossing cells,
+  `scripts/pattern_matrix.py`, the slot matrix).  A rising count with more streams is
+  capacity; a rising count with the same streams is the yield; neither says the tree got
+  worse — only the `regression` share does, and it is the price of landing many fixes a day.
+  The family is running dry on the day the *found while curing* share falls below the
+  `Found-via` share: the chains are then longer than the matrices are wide.  The burst of
+  late December, decomposed this way, is in the
+  [companion](STABILITY_ROADMAP-history.md#the-find-rate-of-late-december-decomposed).
+
 Reproduce all of it from the tracker (needs `gh` + `jq`):
 
 ```sh
+# the burst cut: streams, and each stream's own yield, over the issues since a date
+gh api 'repos/loft-lang/loft/issues?state=all&since=2026-12-24T00:00:00Z&per_page=100' --paginate \
+  --jq '.[] | select(.pull_request == null and .created_at >= "2026-12-24") | .body // ""
+        | [ (capture("claim: (?<w>[A-Za-z0-9./_-]+@[A-Za-z0-9./_-]+)")? .w // "-"),
+            (test("found (while|next to|curing)|working nearby|met while"; "i") | tostring),
+            (test("Found-via:") | tostring) ] | @tsv' \
+  | awk -F'\t' '{w[$1]++; f+=($2=="true"); v+=($3=="true"); n++}
+                END {print n, "issues;", length(w)-("-" in w), "worktrees;", f, "found while curing;", v, "Found-via"}'
 # wa: share per month — the headline trend.  Exclude the un-labelled from the
 # shares, or better hygiene reads as better stability.
 gh issue list --state all --limit 500 --label bug --json createdAt,labels \

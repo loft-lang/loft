@@ -1,8 +1,7 @@
-diff --git a/src/data.rs b/src/data.rs
-index 9ee89dda35..3a349528cf 100644
---- a/src/data.rs
-+++ b/src/data.rs
-@@ -10474,7 +10474,7 @@ impl Data {
+diff --git a/src/data/functions.rs b/src/data/functions.rs
+--- a/src/data/functions.rs
++++ b/src/data/functions.rs
+@@ -676,7 +676,7 @@ impl Data {
                  Type::optional(tp.peel_link().clone())
              }
          };

@@ -98,7 +98,7 @@ pub(super) fn adopted_work_refs(rhs: &Value, function: &Function, data: &Data, o
 
 /// `LOFT_NO_CALL_DELIVERED_PAIR=1` (STORE_RECORDS.md § The checks): a work-ref a call hands back
 /// is not paired with the binding that adopts it — the re-free the store records must report.
-fn call_delivered_pair_off() -> bool {
+pub(super) fn call_delivered_pair_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_CALL_DELIVERED_PAIR").is_some())
 }
 
@@ -214,7 +214,7 @@ fn captured_only_by_borrowers(
 /// Did the build of record local `w` take a pass's own copy of `v` (`loop_captures::copy`), which
 /// bears its name?  Then the slot of that name holds nothing of `v`.
 fn holds_copy_of(function: &Function, built_with: &CaptureBuilds, w: u16, v: u16) -> bool {
-    let name = function.written_name(v).to_string();
+    let name = function.name(v).to_string();
     built_with.adopted.get(&w).is_some_and(|caps| {
         caps.iter()
             .any(|&(c, _)| c != v && function.is_skip_free(c) && goes_by(function, c, &name))
@@ -651,7 +651,7 @@ pub(crate) fn capture_build_backings(
             adopted_work_refs(rhs, function, data, &mut bufs);
             // A buffer reset behind a bind that took its store (`@FR-H-Move`) holds nothing: the
             // local is that store's one name (loft#3239).
-            let moved = super::scan_set::moved_join_holders(rhs, function);
+            let moved = super::scan_set::moved_join_holders(rhs, function, data);
             bufs.retain(|b| !moved.contains(b));
             if bufs.is_empty() {
                 minted.remove(v);
@@ -1628,7 +1628,7 @@ fn join_arm_stores(rhs: &Value, function: &Function, data: &Data) -> Vec<u16> {
             out.push(a);
         }
     }
-    let moved = super::scan_set::moved_join_holders(rhs, function);
+    let moved = super::scan_set::moved_join_holders(rhs, function, data);
     if out.iter().all(|a| moved.contains(a)) {
         out.clear();
     }
@@ -2535,7 +2535,7 @@ pub(super) fn captured_local(
     a: usize,
 ) -> u16 {
     let name = capture_name(data, function, record, a);
-    let named = |n: &str| function.var(crate::variables::VarName::written(n));
+    let named = |n: &str| function.var_by_own_name(n);
     if !crate::keys::capture_by_build() {
         return named(&name);
     }
@@ -2543,9 +2543,11 @@ pub(super) fn captured_local(
         // A `skip_free` local is a copy made for the slot, named as what it copies, unless a
         // witness releases its stores by identity: then it is the program's own.
         let own = || {
-            caps.iter()
-                .map(|&(c, _)| c)
-                .filter(|&c| !function.is_skip_free(c) || function.owner_witness(c).is_some())
+            caps.iter().map(|&(c, _)| c).filter(|&c| {
+                !function.is_skip_free(c)
+                    || function.owner_witness(c).is_some()
+                    || function.holds_record_of(c).is_some()
+            })
         };
         own()
             .find(|&c| function.name(c) == name)
@@ -2561,8 +2563,8 @@ pub(super) fn captured_local(
 }
 
 /// The slot of closure record `record` that captures local `c`, or the one beside it that
-/// `suffix` names (`__own`, `__clos`, the exit slot).  A slot is spelled as the program wrote the
-/// name, and a second bind of that name may have a local of its own (`q#1`).
+/// `suffix` names (`__own`, `__clos`, the exit slot).  A slot bears the captured variable's own
+/// name (`q#300091`); one spelled as the program wrote it is `c`'s where [`goes_by`] says so.
 pub(crate) fn local_slot(
     data: &Data,
     function: &Function,
@@ -2572,7 +2574,9 @@ pub(crate) fn local_slot(
 ) -> usize {
     let of = |name: &str| capture_slot(data, function, record, &format!("{name}{suffix}"));
     match of(function.name(c)) {
-        usize::MAX => of(function.written_name(c)),
+        usize::MAX if goes_by(function, c, function.written_name(c)) => {
+            of(function.written_name(c))
+        }
         a => a,
     }
 }
@@ -2589,10 +2593,14 @@ pub(super) fn took_a_namesake(function: &Function, builds: &CaptureBuilds, w: u1
     })
 }
 
-/// Is `name`, a capture's, the name of local `c`: its own, or the one the program wrote where a
-/// second bind of the name was given a local of its own (`q#1`)?
+/// Is `name`, a capture's, the name of local `c`: its own, or the one the program wrote where no
+/// other local has that name (`@FR-B-Scope`, loft#3017), or that of the link whose record it holds?
 pub(super) fn goes_by(function: &Function, c: u16, name: &str) -> bool {
-    function.name(c) == name || function.written_name(c) == name
+    function.name(c) == name
+        || function.holds_record_of(c) == Some(name)
+        || function.written_name(c) == name
+            && !(0..function.next_var())
+                .any(|v| v != c && !function.is_argument(v) && function.name(v) == name)
 }
 
 /// [`captured_local`] for a caller that knows the record's type alone.

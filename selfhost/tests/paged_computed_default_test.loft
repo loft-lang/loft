@@ -1,0 +1,156 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-L-Upgrade-Null, @FR-S-Paged, loft#3148, loft#3249 — a loader that reads page by page
+// (`store_load_key`, `_keys`, `_key_text`, `_keys_text`, `_range`, `_prefix`, `_box`, and a
+// `store_bind_lazy` lookup) refuses a record whose stored null requires a computed default before
+// filing anything, while records that carry their own value load; loaded whole with `store_load`
+// and persisted again with `store_persist_copy`, the store answers by key.
+//
+// @ARGS: --lib lib/process/src
+
+struct OldRow {
+  id: integer,
+  t: text,
+  x: integer,
+  y: integer,
+  n: integer?,
+}
+
+struct Row {
+  id: integer,
+  t: text,
+  x: integer,
+  y: integer,
+  n: integer = $.id * 10,
+}
+
+fn slot_line_of(dschema: text) -> text {
+  for ln in dschema.split('\n') {
+    if ln.starts_with("slot=") {
+      return ln;
+    }
+  }
+  ""
+}
+
+fn rewrite_as_nullable_row(store_path: text, tmpl_path: text) {
+  old_sc = file("{store_path}.dschema").content() ?? "";
+  tmpl_sc = file("{tmpl_path}.dschema").content() ?? "";
+  old_slot = slot_line_of(old_sc);
+  tmpl_slot = slot_line_of(tmpl_sc);
+  assert(old_slot != "" && tmpl_slot != "", "slot lines present");
+  marker = "--facts--\n";
+  at = tmpl_sc.find(marker);
+  assert(at != null, "template sidecar carries facts fence");
+  head = tmpl_sc[0..at! + size(marker)].replace(tmpl_slot, old_slot);
+  _ = file("{store_path}.dschema").write("{head}Row.n\tnullable\n");
+}
+
+fn old_rows() -> vector<OldRow> {
+  [
+    OldRow { id: 7, t: "kerk", x: 1, y: 1, n: null },
+    OldRow { id: 8, t: "kerkweg", x: 2, y: 2, n: 5 },
+    OldRow { id: 9, t: "plein", x: 9, y: 9, n: null },
+  ]
+}
+
+fn test_paged_loader_refuses_computed_default() {
+  dir = "{temp_dir() ?? "."}/loft-pg-comp-{now()}-{ticks()}";
+  _ = mkdir_all(dir);
+  a = "{dir}/a.store";
+  gs = "{dir}/g.store";
+  ss = "{dir}/s.store";
+  ts = "{dir}/t.store";
+  bs = "{dir}/b.store";
+  cs = "{dir}/c.store";
+  tmpl = "{dir}/tmpl.store";
+
+  oh: hash<OldRow[id]> = [];
+  og: hash<OldRow[t]> = [];
+  os: sorted<OldRow[id]> = [];
+  ot: trie<OldRow[t]> = [];
+  ob: spatial<OldRow[x, y]> = [];
+  for r in old_rows() {
+    oh += [r];
+    og += [r];
+    os += [r];
+    ot += [r];
+    ob += [r];
+  }
+  assert(store_persist_copy(oh, a), "persist a.store");
+  assert(store_persist_copy(og, gs), "persist g.store");
+  assert(store_persist_copy(os, ss), "persist s.store");
+  assert(store_persist_copy(ot, ts), "persist t.store");
+  assert(store_persist_copy(ob, bs), "persist b.store");
+
+  th: hash<Row[id]> = [];
+  assert(store_persist_copy(th, tmpl), "template hash id");
+  rewrite_as_nullable_row(a, tmpl);
+
+  tg: hash<Row[t]> = [];
+  assert(store_persist_copy(tg, tmpl), "template hash text");
+  rewrite_as_nullable_row(gs, tmpl);
+
+  tsort: sorted<Row[id]> = [];
+  assert(store_persist_copy(tsort, tmpl), "template sorted");
+  rewrite_as_nullable_row(ss, tmpl);
+
+  ttrie: trie<Row[t]> = [];
+  assert(store_persist_copy(ttrie, tmpl), "template trie");
+  rewrite_as_nullable_row(ts, tmpl);
+
+  tbox: spatial<Row[x, y]> = [];
+  assert(store_persist_copy(tbox, tmpl), "template spatial");
+  rewrite_as_nullable_row(bs, tmpl);
+
+  h: hash<Row[id]> = [];
+  assert(!store_load_key(h, a, 7) && len(h) == 0, "store_load_key refuses null needing computed default");
+  assert(store_load_key(h, a, 8) && h[8]?.n == 5, "store_load_key loads present value");
+
+  k: hash<Row[id]> = [];
+  assert(store_load_keys(k, a, [8, 7]) == 0 && len(k) == 0, "store_load_keys refuses batch before filing");
+  assert(store_load_keys(k, a, [8, 1]) == 1 && len(k) == 1, "store_load_keys loads batch without null");
+
+  g: hash<Row[t]> = [];
+  assert(!store_load_key_text(g, gs, "kerk") && len(g) == 0, "store_load_key_text refuses null");
+  assert(store_load_key_text(g, gs, "kerkweg") && len(g) == 1, "store_load_key_text loads present");
+
+  l: hash<Row[t]> = [];
+  assert(store_load_keys_text(l, gs, ["kerkweg", "plein"]) == 0 && len(l) == 0, "store_load_keys_text refuses batch");
+  assert(store_load_keys_text(l, gs, ["kerkweg"]) == 1 && len(l) == 1, "store_load_keys_text loads present");
+
+  s: sorted<Row[id]> = [];
+  assert(store_load_range(s, ss, 7, 8) == 0 && len(s) == 0, "store_load_range refuses range with null");
+  assert(store_load_range(s, ss, 8, 8) == 1 && s[8]?.n == 5, "store_load_range loads range without null");
+
+  t: trie<Row[t]> = [];
+  assert(store_load_prefix(t, ts, "kerk", 9) == 0 && len(t) == 0, "store_load_prefix refuses prefix with null");
+  assert(store_load_prefix(t, ts, "kerkw", 9) == 1 && len(t) == 1, "store_load_prefix loads prefix without null");
+
+  b: spatial<Row[x, y]> = [];
+  assert(store_load_box(b, bs, [0, 0], [5, 5], 9) == 0 && len(b) == 0, "store_load_box refuses box with null");
+  assert(store_load_box(b, bs, [2, 2], [5, 5], 9) == 1 && len(b) == 1, "store_load_box loads box without null");
+
+  want_reason = "`Row.n` holds no null, the store holds a null there, and its default is computed, which a loader that reads page by page does not do: load the store whole once with `store_load` and save it again with `store_persist_copy`";
+  z: hash<Row[id]> = [];
+  assert(store_bind_lazy(z, a), "store_bind_lazy");
+  assert(z[8]?.n == 5, "lazy lookup of present value");
+  assert(z[7] == null, "lazy lookup refuses null needing computed default");
+  err = store_lazy_error(z) ?? "";
+  assert(err.contains(want_reason), "lazy error text: {err}");
+
+  w: hash<Row[id]> = [];
+  assert(store_load(w, a), "whole store_load succeeds");
+  assert(w[7]?.n == 70 && w[8]?.n == 5 && w[9]?.n == 90, "store_load computes defaults");
+  assert(store_persist_copy(w, cs), "persist upgraded store");
+
+  ag: hash<Row[id]> = [];
+  assert(store_load_keys(ag, cs, [7, 8]) == 2 && ag[7]?.n == 70 && ag[8]?.n == 5, "paged load succeeds after whole load + persist");
+
+  for p in [a, gs, ss, ts, bs, cs, tmpl] {
+    _ = delete(p);
+    _ = delete("{p}.dschema");
+  }
+  _ = delete(dir);
+}

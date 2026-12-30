@@ -97,11 +97,31 @@ impl Parser {
         p
     }
 
+    /// Is the function being read the body of a lambda?
+    pub(super) fn in_lambda_body(&self) -> bool {
+        self.context != u32::MAX
+            && self
+                .data
+                .def(self.context)
+                .label()
+                .starts_with("n___lambda_")
+    }
+
+    /// Is `code` the record `$` names in the default being read?
+    pub(super) fn is_dollar(&self, code: &Value) -> bool {
+        if self.in_lambda_body() {
+            // (`Var(0)` is the lambda's own parameter.)
+            self.init_captured_record.as_ref() == Some(code)
+        } else {
+            *code == Value::Var(0)
+        }
+    }
+
     /// #91, `@FR-F-Default-Field`: note a field a default or computed value reads through
     /// `$` — every such read, a stored field's (`get_field`) and a computed one's, which is
     /// replayed rather than read.
     pub(super) fn note_dollar_field(&mut self, d_nr: u32, f_nr: usize, code: &Value) {
-        if self.init_field_tracking && *code == Value::Var(0) && f_nr != usize::MAX {
+        if self.init_field_tracking && self.is_dollar(code) && f_nr != usize::MAX {
             self.init_dollar_field_reads += 1;
             let name = self.data.attr_name(d_nr, f_nr);
             if !self.init_field_deps.contains(&name) {
@@ -1611,21 +1631,15 @@ impl Parser {
 
     /// The bit that hands the store of the tuple record `source` answers to the copy of it: a
     /// call's answer goes with the copy; one with a hook keeps the owner that runs it.
-    #[cfg(not(feature = "wasm"))]
     fn stored_tuple_free(&self, source: &Value, tuple_d_nr: u32) -> i32 {
         let hooked = self
             .data
             .type_owns_droppable_anywhere(&Type::Reference(tuple_d_nr, crate::data::Deps::none()));
-        if self.call_gives_away_its_store(source) && !hooked {
+        if !cfg!(feature = "wasm") && self.call_gives_away_its_store(source) && !hooked {
             i32::from(crate::keys::COPY_FREE_SOURCE)
         } else {
             0
         }
-    }
-
-    #[cfg(feature = "wasm")]
-    fn stored_tuple_free(&self, _source: &Value, _tuple_d_nr: u32) -> i32 {
-        0
     }
 
     /// The write of tuple member `i` at `elem_pos`: a link word as a field's

@@ -110,6 +110,116 @@ pub fn sig_code(x: Cx, key: text) -> text {
   "{out}_{shape_code(x, sig_ret(key))}"
 }
 
+// A dispatcher's code read back into its signature key (`Shapes`): `at` is the place reached, -1
+// where the code holds a shape it does not spell out (a returned `&` pointer, `p`).
+struct CodeReader {
+  code: text,
+  at: integer
+}
+
+fn read_number(r: CodeReader) -> integer {
+  start = r.at;
+  #decreases r.code.size() - r.at
+  while r.at < r.code.size() && r.code.byte_at(r.at) >= 48 && r.code.byte_at(r.at) <= 57 {
+    r.at += 1;
+  }
+  n = if r.at > start { r.code[start..r.at] as integer? } else { null };
+  if n == null {
+    r.at = -1;
+    return 0;
+  }
+  n!
+}
+
+// The part whose length stands before it.
+fn read_counted(r: CodeReader) -> text {
+  n = read_number(r);
+  if r.at < 0 || r.at + n > r.code.size() {
+    r.at = -1;
+    return "";
+  }
+  r.at += n;
+  r.code[r.at - n..r.at]
+}
+
+// The shape `shape_code` wrote at `r.at`, stepped over.
+#recursive unbounded "a tuple's members are read as the tuple is, each from a shorter code"
+fn read_shape(x: Cx, r: CodeReader) -> text {
+  if r.at < 0 || r.at >= r.code.size() {
+    r.at = -1;
+    return "";
+  }
+  c = r.code[r.at..r.at + 1];
+  r.at += 1;
+  if c == "T" {
+    inner = CodeReader { code: read_counted(r), at: 0 };
+    members: vector<text> = [];
+    #decreases inner.code.size() - inner.at
+    while inner.at >= 0 && inner.at < inner.code.size() {
+      members += [read_shape(x, inner)];
+    }
+    if inner.at < 0 {
+      r.at = -1;
+    }
+    return "tuple({members.join(",")})";
+  }
+  if c == "R" {
+    ident = read_counted(r);
+    for tp in 0..len(x.b.types) {
+      if cgen::type_ident(x, tp) == ident {
+        return "tr{tp}";
+      }
+    }
+    r.at = -1;
+    return "";
+  }
+  if c == "l" { "int" } else if c == "i" { "int32" } else if c == "b" { "bool" } else if c == "t" { "text" } else if c == "r" { "ref" } else if c == "e" { "enum" } else if c == "d" { "float" } else if c == "f" { "single" } else if c == "c" { "char" } else if c == "n" { "fn" } else if c == "v" { "trvec" } else if c == "z" { "void" } else {
+    r.at = -1;
+    ""
+  }
+}
+
+// The signature key `sig_code` names `code` by, "" where it cannot be read back.
+fn signature_of_code(x: Cx, code: text) -> text {
+  r = CodeReader { code: code, at: 0 };
+  params: vector<text> = [];
+  #decreases r.code.size() - r.at
+  while r.at >= 0 && r.at < r.code.size() && r.code.byte_at(r.at) != 95 {
+    mode = read_number(r);
+    params += ["{read_shape(x, r)}:{mode}"];
+  }
+  if r.at < 0 || r.at >= r.code.size() {
+    return "";
+  }
+  r.at += 1;
+  ret = read_shape(x, r);
+  if r.at != r.code.size() { "" } else { "{params.join(",")}->{ret}" }
+}
+
+// The dispatchers the stored units call (`link::seed_link`): each is written here, whether this
+// build calls through such a value or not.  The result is one shape, so a `b` behind it marks the
+// variant that takes the caller's record buffer.
+pub fn seed_calls(x: Cx, codes: vector<text>) {
+  for code in codes {
+    key = signature_of_code(x, code);
+    buffered = key == "" && code.ends_with("b");
+    if buffered {
+      key = signature_of_code(x, code[0..code.size() - 1]);
+    }
+    if key == "" {
+      continue;
+    }
+    if !x.sigs.contains(key) {
+      x.sigs += [key];
+    }
+    for s in x.sigs {
+      if buffered && s == key && !x.sigs_buf.contains(s#index) {
+        x.sigs_buf += [s#index];
+      }
+    }
+  }
+}
+
 // `value_signature`: `d`'s visible parameters as `shape:link` and its result, as a key the
 // dispatcher's signature is compared with ("" where a parameter or the result has no shape).
 fn value_signature(b: ir::Bundle, d: integer) -> text {

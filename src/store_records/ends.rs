@@ -7,10 +7,70 @@
 //! the function's exit leaves live.
 
 use super::{
-    ABSENT, BTreeSet, ENDED, FREED_NAME, Finding, HANDED, LIVE, MEMBER_BASE, Pt, Pts, Run, SKey,
-    State, Val, Value, cover_on, field_record_holds, forget_holder, guarded_rest_reports, info_of,
-    maybe_stale, normal_alts, slot_holders_off, slot_sole_holder, stale_on_end, uncover_all,
+    ABSENT, BTreeMap, BTreeSet, ENDED, FREED_NAME, Finding, HANDED, LIVE, MEMBER_BASE, Pt, Pts,
+    Run, SKey, State, Val, Value, cover_on, field_record_holds, forget_holder,
+    guarded_rest_reports, info_of, maybe_stale, normal_alts, slot_holders_off, slot_sole_holder,
+    stale_on_end, uncover_all,
 };
+
+/// By a captured fn-ref, the names of the closures calls made over it, each with the lambdas it may
+/// be (`capture_takeover::capturing_lambdas`).
+pub(super) type Takers = BTreeMap<u16, BTreeMap<u16, BTreeSet<u32>>>;
+
+/// For each fn-ref of `code` that a call made a closure over: the locals bound to such a call, and
+/// the names bound to one of those.  A name bound to the captured one (`__fkeep_1 = f`, what a
+/// rebind displaces) has the same.
+pub(super) fn made_over(
+    code: &Value,
+    data: &crate::data::Data,
+    vars: &crate::variables::Function,
+) -> Takers {
+    let mut over = Takers::new();
+    let mut names: Vec<(u16, u16)> = Vec::new();
+    code.walk(&mut |n| {
+        let Value::Set(x, rhs) = n else {
+            return;
+        };
+        if !matches!(vars.tp(*x).base(), crate::data::Type::Function(..)) {
+            return;
+        }
+        match rhs.unspan() {
+            Value::Var(y) if y != x => names.push((*x, *y)),
+            Value::Call(f, args) => {
+                for i in crate::capture_takeover::captured_params(data, *f) {
+                    if let Some(Value::Var(c)) = args.get(i).map(Value::unspan) {
+                        let lambdas = crate::capture_takeover::capturing_lambdas(data, *f, i);
+                        let takers = over.entry(*c).or_default();
+                        takers.entry(*x).or_default().extend(lambdas);
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+    let size = |over: &Takers| -> usize {
+        let of = |t: &BTreeMap<u16, BTreeSet<u32>>| t.values().map(|l| 1 + l.len()).sum::<usize>();
+        over.values().map(of).sum()
+    };
+    let mut before = usize::MAX;
+    while before != size(&over) {
+        before = size(&over);
+        for (x, y) in &names {
+            for takers in over.values_mut() {
+                if let Some(lambdas) = takers.get(y).cloned() {
+                    takers.entry(*x).or_default().extend(lambdas);
+                }
+            }
+            if let Some(of) = over.get(y).cloned() {
+                let own = over.entry(*x).or_default();
+                for (t, lambdas) in of {
+                    own.entry(t).or_default().extend(lambdas);
+                }
+            }
+        }
+    }
+    over
+}
 
 impl Run<'_> {
     /// End the stores `v` names.  `report` is off for a guarded free, whose skip the
@@ -39,7 +99,7 @@ impl Run<'_> {
     /// borrowed by every fn-ref but the one whose own build made it (`fn_record`).
     /// `LOFT_RECORDS_NO_OWN_BUILD=1` reads that one as a borrower too.
     pub(super) fn borrowed_by(&self, v: u16, k: SKey) -> bool {
-        if self.fn_borrowed.get(&v).is_some_and(|b| b.contains(&k)) {
+        if self.fn_borrows(v, k) {
             return true;
         }
         let built_for_it = || {
@@ -52,6 +112,53 @@ impl Run<'_> {
         self.factory_shared.contains(&k.site)
             && !self.fn_fresh_sites.contains(&k.site)
             && !built_for_it()
+    }
+
+    /// Was fn-ref `v` bound to a factory's answer over `k` (`fn_borrowed`), in this pass of a loop
+    /// or while `k` was the newest store of its site (`a = wrap(f)` on each pass: the next `f`
+    /// makes the one `a` borrows the older)?  `LOFT_RECORDS_NO_OLDER_BORROW=1` asks this pass only.
+    pub(super) fn fn_borrows(&self, v: u16, k: SKey) -> bool {
+        let older = k.older
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_OLDER_BORROW").is_some());
+        self.fn_borrowed.get(&v).is_some_and(|b| {
+            b.contains(&k)
+                || older
+                    && b.contains(&SKey {
+                        site: k.site,
+                        older: false,
+                    })
+        })
+    }
+
+    /// Does the take-over `block` of `o`'s closure find nobody to hand it to?  The frame has let go
+    /// every closure made over it, or one it still names may be a lambda the block does not ask
+    /// after.  Its release is then a free, and what goes on reading the closure (`b = wrap(f);
+    /// a = wrap(b)`, `b` let go first; another exit's lambda) reads it after its end.
+    /// `LOFT_RECORDS_NO_TAKER_GONE=1` reads the store as handed on.
+    pub(super) fn takers_gone(&self, st: &State, o: u16, block: &[Value]) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TAKER_GONE").is_some()) {
+            return false;
+        }
+        let Some(takers) = self.fn_over.get(&o) else {
+            return false;
+        };
+        let mut asked: BTreeSet<u32> = BTreeSet::new();
+        for op in block {
+            op.walk(&mut |n| {
+                if let Value::Call(_, args) = n
+                    && let [Value::FnRefDnr(_), Value::Int(l)] = &args[..]
+                    && let Ok(l) = u32::try_from(*l)
+                {
+                    asked.insert(l);
+                }
+            });
+        }
+        let mut held = takers
+            .iter()
+            .filter(|(t, _)| Self::pts(st, **t).iter().any(|p| *p != Pt::Null))
+            .peekable();
+        held.peek().is_none()
+            || held.any(|(_, lambdas)| !asked.is_empty() && !lambdas.is_subset(&asked))
     }
 
     /// [`Self::end`], limited to the stores in `only` when it is given.
@@ -754,16 +861,19 @@ impl Run<'_> {
                         .any(|p| matches!(p, Pt::Param(_) | Pt::Slot(..)))
             });
             if relayed {
-                self.find_relayed_end(w, r.site);
+                self.find_relayed_end(
+                    w,
+                    r.site,
+                    "a capture its frame relayed from its own closure",
+                );
             }
         }
     }
 
-    fn find_relayed_end(&mut self, w: u16, site: u32) {
+    fn find_relayed_end(&mut self, w: u16, site: u32, what: &str) {
         let name = self.var_name(w);
         let detail = format!(
-            "the record `{name}` releases by its cascade a capture its frame relayed \
-             from its own closure: that store is the caller's"
+            "the record `{name}` releases by its cascade {what}: that store is the caller's"
         );
         self.relay_end_found.insert(super::Finding {
             kind: "wrong-end",
@@ -776,21 +886,30 @@ impl Run<'_> {
     /// loft#3049, `@FR-L-CapOwn` — [`Self::report_cascade_param_ends`] for a record that leaves
     /// the frame's hands where it is built (in a struct's fn field, or in what the frame
     /// answers): its host's release, or its receiver's, runs the cascade, and no release of `w`
-    /// itself is there to ask, so the capture is judged where it is written.
+    /// itself is there to ask, so the capture is judged where it is written.  So is a parameter
+    /// captured there (loft#3527): its caller releases it.
     pub(super) fn report_relay_into_leaving(&mut self, w: u16, off: Option<i32>, value: &Val) {
         let vars = &self.data.def(self.d_nr).variables;
-        let relayed = value
-            .pts
-            .iter()
-            .any(|p| matches!(p, Pt::Param(c) if vars.label(*c) == "__closure"));
-        if relayed
-            && self.is_closure_record(w)
+        let params = || {
+            value.pts.iter().filter_map(|p| match p {
+                Pt::Param(c) => Some(vars.label(*c)),
+                _ => None,
+            })
+        };
+        let what = if params().any(|c| c == "__closure") {
+            "a capture its frame relayed from its own closure".to_string()
+        } else if let Some(name) = params().next().filter(|_| super::field_slot_param()) {
+            format!("the parameter `{name}`")
+        } else {
+            return;
+        };
+        if self.is_closure_record(w)
             && self.leaving.contains(&w)
             && let Some(off) = off
             && let crate::data::Type::Reference(record, _) = vars.tp(w).base()
             && self.type_cascade_frees(*record).contains(&off)
         {
-            self.find_relayed_end(w, u32::MAX);
+            self.find_relayed_end(w, u32::MAX, &what);
         }
     }
 
@@ -1595,4 +1714,188 @@ impl Run<'_> {
 /// `LOFT_RECORDS_NO_SLOT_STORE_KEPT=1`.
 fn slot_store_kept() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SLOT_STORE_KEPT").is_some())
+}
+
+/// Does function `d` write a closure through its `&` parameter `i` on every run, itself or by a
+/// call it hands that parameter to?  A write inside a branch or a loop answers no: whether it leaves
+/// a closure behind is a fact of the run.  `asked` are the functions being answered
+/// already.
+fn writes_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u32>) -> bool {
+    let def = data.def(d);
+    let Ok(link) = u16::try_from(i) else {
+        return false;
+    };
+    if asked.contains(&d)
+        || !def.variables.is_argument(link)
+        || !matches!(def.variables.tp(link).base(), crate::data::Type::RefVar(inner)
+            if matches!(inner.base(), crate::data::Type::Function(..)))
+    {
+        return false;
+    }
+    let Value::Block(body) = def.code.unspan() else {
+        return false;
+    };
+    asked.push(d);
+    let hit = body.operators.iter().any(|n| match n.unspan() {
+        Value::Set(x, _) => *x == link,
+        Value::Call(callee, args) if !data.def(*callee).name().starts_with("Op") => {
+            args.iter().enumerate().any(|(at, a)| {
+                matches!(a.unspan(), Value::Var(v) if *v == link)
+                    && writes_closure(data, *callee, at, asked)
+            })
+        }
+        _ => false,
+    });
+    asked.pop();
+    hit
+}
+
+impl Run<'_> {
+    /// `@FR-L-CapOwn` — a call that writes a closure through its `&` argument: nothing
+    /// releases the one the caller's name held, which no other name of the frame has.
+    /// `LOFT_RECORDS_NO_WRITTEN_CLOSURE=1` reads the call as writing none.
+    pub(super) fn closures_written(&mut self, s: &mut State, d: u32, args: &[Value]) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_WRITTEN_CLOSURE").is_some()) {
+            return;
+        }
+        for (i, a) in args.iter().enumerate() {
+            let Value::Call(op, of) = a.unspan() else {
+                continue;
+            };
+            if self.data.def(*op).name() != "OpCreateStack"
+                || !writes_closure(self.data, d, i, &mut Vec::new())
+            {
+                continue;
+            }
+            let Some(Value::Var(w)) = of.first().map(Value::unspan) else {
+                continue;
+            };
+            let held = Self::pts(s, *w);
+            for k in Self::stores_of(&held) {
+                let elsewhere = s
+                    .vars
+                    .iter()
+                    .any(|(v, p)| v != w && p.contains(&Pt::Store(k)));
+                if !info_of(s, k).has(LIVE) || elsewhere {
+                    continue;
+                }
+                let name = self.var_name(*w);
+                let detail = format!(
+                    "`{name}` is given another closure through a `&` argument, and nothing \
+                     releases the one it held"
+                );
+                self.sibling_write_found.insert(Finding {
+                    kind: "leak",
+                    site: k.site,
+                    detail: detail.clone(),
+                });
+                self.find("leak", k.site, detail);
+            }
+            // What it holds now, the callee made or was given: this frame does not know.
+            Self::hand_on(
+                s,
+                &Val {
+                    pts: held,
+                    corr: BTreeSet::new(),
+                },
+            );
+            self.bind(s, *w, &Val::null());
+        }
+    }
+
+    /// `@FR-L-CapOwn` — a call that puts a closure it is handed in a struct: the struct
+    /// names that closure's store and does not own it.  `to` is the local the call is bound to,
+    /// where the struct is its answer.  `LOFT_RECORDS_NO_PUT_CLOSURE=1` reads the struct as naming
+    /// none.
+    pub(super) fn closures_put(&self, s: &mut State, d: u32, args: &[Value], to: Option<u16>) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PUT_CLOSURE").is_some()) {
+            return;
+        }
+        let vars = &self.data.def(self.d_nr).variables;
+        let hands = |a: &Value| {
+            Self::tail_var(a).filter(|&v| {
+                v < vars.count() && matches!(vars.tp(v).base(), crate::data::Type::Function(..))
+            })
+        };
+        if !args.iter().any(|a| hands(a).is_some()) {
+            return;
+        }
+        for h in crate::scopes::held_by(self.data, d) {
+            let Some(f) = args.get(h.closure).and_then(hands) else {
+                continue;
+            };
+            let answered = self.data.def(d).attributes()[h.holder].hidden;
+            let holder = if answered {
+                to.or_else(|| self.holder_root(args.get(h.holder)))
+            } else {
+                match args.get(h.holder).map(Value::unspan) {
+                    Some(Value::Call(_, of)) => self.holder_root(of.first()),
+                    place => self.holder_root(place),
+                }
+            };
+            if let Some(holder) = holder {
+                let held: Pts = Self::stores_of(&Self::pts(s, f))
+                    .into_iter()
+                    .map(Pt::Store)
+                    .collect();
+                s.points.entry(holder).or_default().extend(held);
+            }
+        }
+    }
+}
+
+impl Run<'_> {
+    /// `@FR-L-CapOwn` — `x = nest(f)`: the closure `x` holds keeps the one of `f` behind another
+    /// closure.  It names that store and does not own it, so a call through `x` after its end is
+    /// a read after the end.  One a moved variant takes over is not the caller's any more.
+    /// `LOFT_RECORDS_NO_DEEP_CLOSURE=1` reads the answer as naming none.
+    pub(super) fn closures_deep(&self, s: &mut State, d: u32, args: &[Value], x: u16) {
+        let def = self.data.def(d);
+        if !matches!(def.returned().base(), crate::data::Type::Function(..))
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DEEP_CLOSURE").is_some())
+        {
+            return;
+        }
+        let vars = &self.data.def(self.d_nr).variables;
+        let moved = def.moved_params();
+        for (i, a) in args.iter().enumerate() {
+            let Some(f) = Self::tail_var(a).filter(|&v| {
+                v < vars.count() && matches!(vars.tp(v).base(), crate::data::Type::Function(..))
+            }) else {
+                continue;
+            };
+            if (i < 64 && moved & (1 << i) != 0) || !crate::closure_depth::buried(self.data, d, i) {
+                continue;
+            }
+            let held: Pts = Self::stores_of(&Self::pts(s, f))
+                .into_iter()
+                .map(Pt::Store)
+                .collect();
+            if !held.is_empty() {
+                s.points.entry(x).or_default().extend(held);
+            }
+        }
+    }
+
+    /// What a call of `d` answers.  A closure that keeps the one of an argument behind another is a
+    /// store of its own: the callee's body names only what it reaches through that argument, and
+    /// reads as the argument handed back.
+    pub(super) fn call_summary(&self, d: u32) -> Option<super::Summary> {
+        let found = self.summaries.get(&d).copied();
+        let def = self.data.def(d);
+        let own = matches!(
+            found,
+            Some(super::Summary::Arg(_) | super::Summary::Args(_) | super::Summary::Join(_))
+        ) && matches!(def.returned().base(), crate::data::Type::Function(..))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DEEP_CLOSURE").is_some())
+            && (0..def.attributes().len()).any(|i| {
+                (i >= 64 || def.moved_params() & (1 << i) == 0)
+                    && crate::closure_depth::buried(self.data, d, i)
+            });
+        if own {
+            Some(super::Summary::Fresh)
+        } else {
+            found
+        }
+    }
 }

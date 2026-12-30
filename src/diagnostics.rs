@@ -420,6 +420,9 @@ pub struct Diagnostics {
     /// that walk was reading (`order_by_walk`); and the key the next entry takes.
     walk_keys: Vec<(u32, u32)>,
     walk_key: (u32, u32),
+    /// The errors the SCANNER reported, by file, line, column and message: a token read a second
+    /// time is replayed, not scanned, so nothing reports them again ([`Self::rewind_to_reread`]).
+    scanned: Vec<(String, u32, u32, String)>,
 }
 
 impl Default for Diagnostics {
@@ -480,6 +483,7 @@ impl Diagnostics {
             last_dropped: false,
             walk_keys: Vec::new(),
             walk_key: (0, 0),
+            scanned: Vec::new(),
         }
     }
 
@@ -697,6 +701,33 @@ impl Diagnostics {
         self.walk_keys.truncate(mark.0);
         self.level = mark.1;
         self.last_dropped = false;
+    }
+
+    /// The entry just added is the scanner's own.
+    pub fn note_scanned(&mut self) {
+        if let Some(e) = self.last_index().map(|i| &self.entries[i]) {
+            self.scanned
+                .push((e.file.clone(), e.line, e.col, e.message.clone()));
+        }
+    }
+
+    /// As [`Self::rewind`], for text that is read again from its tokens: that reading reports
+    /// anew what the parser found, and what the scanner found stays.
+    pub fn rewind_to_reread(&mut self, mark: (usize, Level)) {
+        let at = mark.0.min(self.entries.len());
+        let later = self.entries.split_off(at);
+        let later_keys = self.walk_keys.split_off(at);
+        self.rewind(mark);
+        for (e, key) in later.into_iter().zip(later_keys) {
+            let scanned = self.scanned.iter().any(|(file, line, col, message)| {
+                *line == e.line && *col == e.col && *file == e.file && *message == e.message
+            });
+            if scanned {
+                self.level = self.level.max(e.level);
+                self.walk_keys.push(key);
+                self.entries.push(e);
+            }
+        }
     }
 
     /// `@FR-F-Order` — drop each entry added since `mark` that repeats one before it: the same

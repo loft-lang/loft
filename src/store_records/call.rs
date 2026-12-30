@@ -41,6 +41,17 @@ impl Run<'_> {
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_CALL_FRESH").is_some()) {
             return Val::unknown();
         }
+        // A name that holds one lambda or function on every run answers as a call of
+        // that one does.
+        if let crate::data::Type::Function(_, ret, ..) =
+            self.data.def(self.d_nr).variables.tp(g).base()
+            && matches!(ret.base(), crate::data::Type::Function(..))
+            && let Some((d, _)) =
+                crate::scopes::wrapper_chains::called(self.data, self.d_nr, g, vals.len())
+            && let Some(answer) = self.factory_answer(d, vals)
+        {
+            return answer;
+        }
         let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
         let resolved = crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some();
         if keyed && resolved || !keyed && !self.fresh_value_call(g, resolved) {
@@ -60,6 +71,34 @@ impl Run<'_> {
             pts,
             corr: [k].into(),
         }
+    }
+
+    /// The answer of a call of `d` where it is a closure over arguments of the call: it names their
+    /// stores.
+    fn factory_answer(&mut self, d: u32, vals: &[Val]) -> Option<Val> {
+        if !matches!(
+            self.data.def(d).returned().base(),
+            crate::data::Type::Function(..)
+        ) || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FACTORY_CAPTURE").is_some())
+        {
+            return None;
+        }
+        let captured = crate::capture_takeover::captured_params(self.data, d);
+        if captured.is_empty() {
+            return None;
+        }
+        let pts: Pts = captured
+            .iter()
+            .filter_map(|i| vals.get(*i))
+            .flat_map(|v| v.pts.iter().copied())
+            .collect();
+        for k in Self::stores_of(&pts) {
+            self.factory_shared.insert(k.site);
+        }
+        Some(Val {
+            pts,
+            corr: BTreeSet::new(),
+        })
     }
 
     /// Does a call through `g` answer a store of its own (no place return): a vector in the
@@ -109,7 +148,9 @@ impl Run<'_> {
             return false;
         }
         let Some(rec) = Self::first_var(gargs, 0) else {
-            return false;
+            return gargs
+                .first()
+                .is_some_and(|place| self.free_field_capture(place, args.get(1), name, st));
         };
         if !Self::is_record(st, rec) {
             return false;
@@ -150,6 +191,53 @@ impl Run<'_> {
                     info.alts.clear();
                 } else {
                     info.status |= ENDED;
+                }
+            }
+        }
+        true
+    }
+
+    /// `@FR-L-CapOwn` — a capture freed through the struct whose fn field holds the closure
+    /// (`OpFreeRefIfDistinct(OpGetDbRef(OpRefFromChildRec(OpGetField(h, …)), off), w)`, ahead of a
+    /// second write of the field): what the field's record took over ends here, where the witness
+    /// cannot name it.  Read as no free, the field's next record would give the store back to the
+    /// frame, live.  `LOFT_RECORDS_NO_FIELD_CAPTURE_FREE=1` reads it so.
+    fn free_field_capture(
+        &mut self,
+        place: &Value,
+        witness: Option<&Value>,
+        name: &str,
+        st: &mut State,
+    ) -> bool {
+        let Some((host, field, _)) = self.hosted_place(place, "OpRefFromChildRec") else {
+            return false;
+        };
+        if !super::field_capture_free() {
+            return false;
+        }
+        let named = witness
+            .and_then(|a| Self::named_var(st, a))
+            .map(|w| Self::pts(st, w))
+            .unwrap_or_default();
+        let records: Vec<u16> = self
+            .hosted_in
+            .iter()
+            .filter(|(_, at)| **at == (host, field))
+            .map(|(r, _)| *r)
+            .collect();
+        let label = format!("{name}({})", self.var_name(host));
+        for r in records {
+            let held = st.field_captures.get(&r).cloned().unwrap_or_default();
+            for k in Self::stores_of(&held) {
+                if named.contains(&Pt::Store(k)) {
+                    continue;
+                }
+                if let Some(info) = st.stores.get_mut(&k)
+                    && info.has(HANDED)
+                    && info.captured_by.contains(&r)
+                {
+                    info.status = (info.status & !HANDED) | ENDED;
+                    self.sites[k.site as usize].ends.insert(label.clone());
                 }
             }
         }
@@ -1121,6 +1209,11 @@ impl Run<'_> {
             if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some()) {
                 named.retain(|p| !matches!(p, Pt::Store(k) if self.borrowed_by(new, *k)));
             }
+            // …and one `old` reaches that way is no record of `old`'s: `b = wrap(f)` stands beside
+            // `f` as a closure of its own.  `LOFT_RECORDS_NO_TAKER_GONE=1` reads the two as one.
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TAKER_GONE").is_some()) {
+                named.retain(|p| !matches!(p, Pt::Store(k) if self.fn_borrows(old, *k)));
+            }
             let mut s = st;
             // `old` may also be null on some path: a null fn-ref releases nothing, so standing it
             // down there changes nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
@@ -1696,7 +1789,7 @@ impl Run<'_> {
                         v != f
                             && p.contains(&Pt::Store(*k))
                             // A factory's answer borrows the record; it is no holder of it.
-                            && !self.fn_borrowed.get(&v).is_some_and(|b| b.contains(k))
+                            && !self.fn_borrows(v, *k)
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
                                 || !(super::decide::is_record_name(function.label(v))
@@ -2411,32 +2504,13 @@ impl Run<'_> {
         // @C180 — a factory's closure shares the arguments it captured (`(L-CapHeap)`): the
         // answer names their stores, so the owner's release before a read through the closure
         // is a read after the end.  `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` reads it as holding none.
-        let captured = if matches!(def.returned().base(), crate::data::Type::Function(..))
-            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FACTORY_CAPTURE").is_some())
-        {
-            crate::capture_takeover::captured_params(self.data, d)
-        } else {
-            Vec::new()
-        };
-        if !captured.is_empty() {
+        if let Some(answer) = self.factory_answer(d, &vals) {
             if bodied {
                 self.call_write_backs(&mut s, d, args);
             }
-            let pts: Pts = captured
-                .iter()
-                .filter_map(|i| vals.get(*i))
-                .flat_map(|v| v.pts.iter().copied())
-                .collect();
-            for k in Self::stores_of(&pts) {
-                self.factory_shared.insert(k.site);
-            }
-            return Some((
-                s,
-                Val {
-                    pts,
-                    corr: BTreeSet::new(),
-                },
-            ));
+            // A factory may take over one argument while it captures another.
+            self.take_moved(d, &vals, &mut s);
+            return Some((s, answer));
         }
         // loft#2831 — a closure the callee builds and answers (`Fresh`) is a store of its own:
         // the holder releases it or hands it on, and a factory's answer that captured it reads
@@ -2444,7 +2518,7 @@ impl Run<'_> {
         // records saw no store a fn-ref local owns, so its release under a closure that still
         // read it was no read after the end.  `LOFT_RECORDS_NO_FN_FRESH=1` reads it as before.
         let fn_fresh = matches!(def.returned().base(), crate::data::Type::Function(..))
-            && matches!(self.summaries.get(&d), Some(Summary::Fresh))
+            && matches!(self.call_summary(d), Some(Summary::Fresh))
             && self
                 .fn_fresh_calls
                 .contains(&(std::ptr::from_ref(node) as usize))
@@ -2578,28 +2652,8 @@ impl Run<'_> {
             };
             return Some((s, val));
         }
-        // A moved variant (`variants`, `@FR-F-ParamHeap` as a move) is handed the store of each
-        // argument its mask names: the callee releases it or answers it, so for the caller it
-        // has ended under every name that held it, and a later free or read through one of them
-        // is the caller's fault (`Run::own_moved_params` is the callee's half).
-        let moved = def.moved_params();
-        if moved != 0 {
-            for (i, v) in vals.iter().enumerate() {
-                if i >= 64 || moved & (1 << i) == 0 {
-                    continue;
-                }
-                for k in Self::stores_of(&v.pts) {
-                    if let Some(info) = s.stores.get_mut(&k)
-                        && info.status & LIVE != 0
-                    {
-                        info.ended = std::mem::take(&mut info.live);
-                        info.status = (info.status & !LIVE) | ENDED | HANDED;
-                        info.alts.clear();
-                    }
-                }
-            }
-        }
-        let summary = self.summaries.get(&d).copied().unwrap_or(Summary::Unknown);
+        self.take_moved(d, &vals, &mut s);
+        let summary = self.call_summary(d).unwrap_or(Summary::Unknown);
         self.buffer_handed(summary, args, &mut s);
         let mut val = match summary {
             Summary::Bottom => Val::null(),
@@ -3543,4 +3597,58 @@ fn top_write_back_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
 /// of the store it clears (`Run::remint_ends_placed`).
 fn keyed_remint_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_KEYED_REMINT_ENDS").is_some())
+}
+
+/// `@FR-L-CapOwn` — a closure a call takes over goes with what its record captured, as one the frame
+/// answers does; off with `LOFT_RECORDS_NO_HANDED_CAPTURES=1`.
+fn handed_captures() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HANDED_CAPTURES").is_some())
+}
+
+impl Run<'_> {
+    /// A moved variant (`variants`, `@FR-F-ParamHeap` as a move) is handed the store of each
+    /// argument its mask names: the callee releases it or answers it, so for the caller it
+    /// has ended under every name that held it, and a later free or read through one of them
+    /// is the caller's fault (`Run::own_moved_params` is the callee's half).
+    fn take_moved(&self, d: u32, vals: &[Val], s: &mut State) {
+        let def = self.data.def(d);
+        let moved = def.moved_params();
+        for (i, v) in vals.iter().enumerate() {
+            if i >= 64 || moved & (1 << i) == 0 {
+                continue;
+            }
+            // A closure the answer keeps on every exit goes on for as long as the answer does.
+            let kept = Self::answer_keeps(self.data, d, i);
+            for k in Self::stores_of(&v.pts) {
+                if let Some(info) = s.stores.get_mut(&k)
+                    && info.status & LIVE != 0
+                {
+                    let live = std::mem::take(&mut info.live);
+                    info.status = (info.status & !LIVE) | HANDED;
+                    if !kept {
+                        info.ended = live;
+                        info.status |= ENDED;
+                    }
+                    info.alts.clear();
+                }
+            }
+            if handed_captures()
+                && matches!(
+                    def.attributes().get(i).map(|a| a.typedef.base()),
+                    Some(crate::data::Type::Function(..))
+                )
+            {
+                Self::hand_on(s, v);
+            }
+        }
+    }
+
+    /// Does the closure a call of moved variant `d` answers hold the one of parameter `i`, whichever
+    /// way the callee leaves?
+    pub(super) fn answer_keeps(data: &crate::data::Data, d: u32, i: usize) -> bool {
+        matches!(
+            data.def(d).attributes().get(i).map(|a| a.typedef.base()),
+            Some(crate::data::Type::Function(..))
+        ) && crate::closure_depth::kept_by_each_exit(data, d, i, &mut Vec::new())
+    }
 }

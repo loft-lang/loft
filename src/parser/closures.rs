@@ -20,6 +20,17 @@ pub(crate) const FN_FIELD_REPLACE: &str = "fn_ref_field_replace";
 pub(crate) const FN_FIELD_CURE: &str = "write the lambda inline in the struct literal or the \
      field assignment, or keep the state it needs in a field beside a plain fn";
 
+/// The endings of the slots that go with a capture's, and stand beside it.
+const BESIDE_A_CAPTURE: [&str; 3] = ["__clos", "__own", crate::data::EXIT_SLOT];
+
+/// A slot name split into the capture's and the ending that says what stands beside it.
+fn slot_ending(name: &str) -> (&str, &'static str) {
+    BESIDE_A_CAPTURE
+        .iter()
+        .find_map(|end| name.strip_suffix(end).map(|capture| (capture, *end)))
+        .unwrap_or((name, ""))
+}
+
 /// loft#1874 — for a lambda whose closure record is a fn field's UNION, the capture slots its
 /// build does NOT write: the new record is claimed with whatever bytes the store held there
 /// (C137), and its cascade reads every capture slot of the union, so each starts empty.
@@ -1040,6 +1051,9 @@ impl Parser {
         if !(new_returned.depend().is_empty() && crate::data::has_lifetime_concern(&new_returned)) {
             return;
         }
+        if Self::lists_answered_whole(&new_returned) {
+            return;
+        }
         let attrs_n = self.data.def(d_nr).attributes().len();
         crate::loft_trace!(
             generic,
@@ -1215,6 +1229,72 @@ impl Parser {
         }
     }
 
+    /// `@FR-L-Enum`, `@FR-L-Escape` — a function field that several variants of an enum declare
+    /// is ONE field to `v.field`, whichever variant `v` holds: the closures stored in it share
+    /// one record ([`Self::unite_field_closure_records`], as in a struct's field), and every
+    /// variant has room for that record.  Kept per variant, a read took each closure by the first
+    /// variant's shape and lost its captures (loft#3522).
+    pub(super) fn share_variant_closures(&mut self) {
+        for e in 0..self.data.definitions() {
+            if self.data.def_type(e) != DefType::Enum {
+                continue;
+            }
+            let mut fields: Vec<(String, Type, Vec<(u32, usize)>)> = Vec::new();
+            for v in self.data.def(e).attributes() {
+                let v = self.data.variant_of(e, &v.name);
+                if v == u32::MAX {
+                    continue;
+                }
+                for (a_nr, a) in self.data.def(v).attributes().iter().enumerate() {
+                    if !matches!(a.typedef.base(), Type::Function(..)) {
+                        continue;
+                    }
+                    let tp = a.typedef.without_deps();
+                    match fields.iter_mut().find(|(n, t, _)| *n == a.name && *t == tp) {
+                        Some((_, _, at)) => at.push((v, a_nr)),
+                        None => fields.push((a.name.clone(), tp, vec![(v, a_nr)])),
+                    }
+                }
+            }
+            for (_, _, at) in fields {
+                self.share_field_closure(&at);
+            }
+        }
+    }
+
+    /// One closure record for the fields `at` (variant, attribute), which one name reads.
+    fn share_field_closure(&mut self, at: &[(u32, usize)]) {
+        let lambda_of =
+            |p: &Self, (v, a): (u32, usize)| p.data.def(v).attributes()[a].assigned_lambda_d_nr;
+        let Some(first) = at
+            .iter()
+            .map(|f| lambda_of(self, *f))
+            .find(|l| *l != u32::MAX)
+        else {
+            return;
+        };
+        for &(v, a) in at {
+            let lambda = lambda_of(self, (v, a));
+            if lambda == u32::MAX {
+                self.data.definitions[v as usize].attributes[a].assigned_lambda_d_nr = first;
+                continue;
+            }
+            let record = self.data.def(lambda).closure_record();
+            if record == u32::MAX || record == self.data.def(first).closure_record() {
+                continue;
+            }
+            // Each lambda written into this variant's field joins with the record of its own.
+            for l in 0..self.data.definitions() {
+                if self.data.def(l).closure_record() == record {
+                    if let Some(own) = self.own_closure_record.get(&l) {
+                        self.data.definitions[l as usize].closure_record = *own;
+                    }
+                    self.unite_field_closure_records(first, l);
+                }
+            }
+        }
+    }
+
     /// loft#2889, `@FR-L-CapOwn` — give every heap capture of a fn field's closure record an
     /// EXIT slot beside it, `<slot>#exit`, hidden and owning.
     ///
@@ -1232,7 +1312,10 @@ impl Parser {
         }
         let mut records: Vec<u32> = Vec::new();
         for d in 0..self.data.definitions() {
-            if self.data.def(d).def_type != DefType::Struct {
+            if !matches!(
+                self.data.def(d).def_type,
+                DefType::Struct | DefType::EnumValue
+            ) {
                 continue;
             }
             for a in self.data.def(d).attributes() {
@@ -1304,16 +1387,17 @@ impl Parser {
             .map(|a| (a.name.clone(), a.typedef.clone(), a.value_const))
             .collect();
         for (name, tp, value_const) in attrs {
-            let beside = ["__clos", "__own", crate::data::EXIT_SLOT]
-                .iter()
-                .find_map(|end| {
-                    let capture = name.strip_suffix(end)?;
-                    let slot = self.capture_alias.get(&(lambda, capture.to_string()))?;
-                    (self.data.attr(from, capture) != usize::MAX).then(|| format!("{slot}{end}"))
-                });
+            let spelled = self.spelled_slot(lambda, &name);
+            let beside = BESIDE_A_CAPTURE.iter().find_map(|end| {
+                let capture = name.strip_suffix(end)?;
+                let slot = self
+                    .capture_alias
+                    .get(&(lambda, self.spelled_slot(lambda, capture)))?;
+                (self.data.attr(from, capture) != usize::MAX).then(|| format!("{slot}{end}"))
+            });
             if let Some(slot) = &beside {
                 self.capture_alias
-                    .insert((lambda, name.clone()), slot.clone());
+                    .insert((lambda, spelled.clone()), slot.clone());
                 if self.data.attr(into, slot) != usize::MAX {
                     continue;
                 }
@@ -1334,7 +1418,7 @@ impl Parser {
             } else if other_frame {
                 let fa = self.data.attr(into, &framed);
                 if fa != usize::MAX && self.data.attr_type(into, fa) == tp {
-                    self.capture_alias.insert((lambda, name.clone()), framed);
+                    self.capture_alias.insert((lambda, spelled), framed);
                     continue;
                 }
                 let alias = if fa == usize::MAX {
@@ -1342,15 +1426,13 @@ impl Parser {
                 } else {
                     format!("{name}__{lambda}")
                 };
-                self.capture_alias
-                    .insert((lambda, name.clone()), alias.clone());
+                self.capture_alias.insert((lambda, spelled), alias.clone());
                 alias
             } else if self.data.attr_type(into, at) == tp {
                 continue;
             } else {
                 let alias = format!("{name}__{lambda}");
-                self.capture_alias
-                    .insert((lambda, name.clone()), alias.clone());
+                self.capture_alias.insert((lambda, spelled), alias.clone());
                 alias
             };
             self.union_slot_frames.insert((into, slot.clone()), frame);
@@ -1370,11 +1452,32 @@ impl Parser {
     }
 
     /// The attribute of closure record `rec` that holds lambda `lambda`'s capture `name` —
-    /// `name` itself, or the alias a fn field's union record gave it (loft#1874).
+    /// the captured variable's own name, or the alias a fn field's union record gave it
+    /// (loft#1874).
     pub(crate) fn capture_attr(&self, lambda: u32, rec: u32, name: &str) -> usize {
         match self.capture_alias.get(&(lambda, name.to_string())) {
             Some(alias) => self.data.attr(rec, alias),
-            None => self.data.attr(rec, name),
+            None => self.data.attr(rec, &self.own_slot(lambda, name)),
+        }
+    }
+
+    /// The slot name of lambda `lambda`'s capture spelled `name`: the captured variable's own name
+    /// (`@FR-B-Scope`, loft#3017), which is the spelling unless that named another variable first.
+    /// `name` may carry the ending of a slot beside a capture ([`Self::merge_closure_attrs`]).
+    pub(crate) fn own_slot(&self, lambda: u32, name: &str) -> String {
+        let (capture, end) = slot_ending(name);
+        match self.captured_own_name(lambda, capture) {
+            Some(own) => format!("{own}{end}"),
+            None => name.to_string(),
+        }
+    }
+
+    /// The inverse of [`Self::own_slot`]: how lambda `lambda` spells the capture of slot `slot`.
+    pub(crate) fn spelled_slot(&self, lambda: u32, slot: &str) -> String {
+        let (own, end) = slot_ending(slot);
+        match self.captured_as(lambda, own) {
+            Some(spelled) if spelled != own => format!("{spelled}{end}"),
+            _ => slot.to_string(),
         }
     }
 
@@ -1404,7 +1507,7 @@ impl Parser {
             tp: &Type,
             seen: &mut std::collections::HashSet<u32>,
         ) -> bool {
-            match tp {
+            match tp.base() {
                 // #328: a `reference<T>` POINTER field (the u16::MAX share
                 // marker) copies only a 12-byte DbRef, never the record —
                 // it cannot smuggle a closure record's bytes, so the
@@ -1420,6 +1523,12 @@ impl Parser {
                 | Type::Radix(d, _, _)
                 | Type::Trie(d, _, _) => walk_def(data, db, *d, seen),
                 Type::Tuple(elems) => elems.iter().any(|e| walk(data, db, e, seen)),
+                // A value of an enum may be any of its variants (loft#3523).
+                Type::Enum(d, true, _) => data
+                    .def(*d)
+                    .attributes()
+                    .iter()
+                    .any(|v| walk_def(data, db, data.variant_of(*d, &v.name), seen)),
                 _ => false,
             }
         }

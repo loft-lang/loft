@@ -25,6 +25,7 @@ use own;
 use el_ex_deliver;
 use el_ex_text_return;
 use el_ex_tail_view;
+use el_ex_return;
 
 // Is a body's last statement `return <vector literal or comprehension>`?
 pub fn trailing_literal_return(e: el::El, body: integer) -> boolean {
@@ -387,6 +388,14 @@ pub fn forward_copy_tail(e: el::El, vars: el_vars::Vars, bl: ir::Block, tail: ir
   d = e.context;
   fc_elm = match el_types::base(result) { TyVector { inner: fce } => fce, _ => ir::TyVoid };
   fc_tp = el_ex_vector::append_row(e, fc_elm);
+  inner = match el_ir::unspan(bl.operators[-1]) { NdBlock { block: ib } => if el_ex_base::is_written_block(ib[0]) && len(ib[0].operators) > 0 { [ib[0]] } else { [] }, _ => [] };
+  if len(inner) > 0 {
+    filled = forward_copy_tail(e, vars, inner[0]!, tail, rb, ba, result);
+    whole = bl;
+    whole.operators[-1] = el_ir::respan(bl.operators[-1], filled);
+    whole.result = match filled { NdBlock { block: fb } => fb[0].result, _ => bl.result };
+    return ir::NdBlock { block: [whole] };
+  }
   fc_fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: fc_elm, dep: [] }, el_vars::Made);
   el_vars::set_defined(vars, fc_fwd);
   out = bl;
@@ -886,6 +895,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
     bt = branch_literals_into_buffer(e, vars, out, rb, result);
     if bt != null {
       out = bt!;
+      vars.tail_arms_built = true;
     }
   }
   out
@@ -1000,19 +1010,29 @@ pub fn fresh_opt_vec_expr(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integ
 // (`rebind_safe_literal`, `__stg_p2_N`, numbered by the variable count) follow the tail's, exit by
 // exit in source order.  `record_return` redirected each exit unstaged; this stages them.
 pub fn stage_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer) -> ir::Node {
+  out = stage_returns(e, vars, n, rb);
+  // (The arms of a branch tail built beside them come last, as `build_exit_arms` reaches them.)
+  if vars.tail_arms_built {
+    vars.tail_arms_built = false;
+    out = stage_exit(e, vars, out, rb);
+  }
+  out
+}
+
+fn stage_returns(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer) -> ir::Node {
   match n {
     NdReturn { inner } => ir::NdReturn { inner: stage_exit(e, vars, inner, rb) },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: stage_exits(e, vars, inner, rb) },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: stage_exits(e, vars, t, rb), f: stage_exits(e, vars, f, rb) },
-    NdInsert { items } => ir::NdInsert { items: [for x in items { stage_exits(e, vars, x, rb) }] },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: stage_returns(e, vars, inner, rb) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: stage_returns(e, vars, t, rb), f: stage_returns(e, vars, f, rb) },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { stage_returns(e, vars, x, rb) }] },
     NdBlock { block } => {
       b = block[0];
-      b.operators = [for x in b.operators { stage_exits(e, vars, x, rb) }];
+      b.operators = [for x in b.operators { stage_returns(e, vars, x, rb) }];
       ir::NdBlock { block: [b] }
     },
     NdLoop { block } => {
       b = block[0];
-      b.operators = [for x in b.operators { stage_exits(e, vars, x, rb) }];
+      b.operators = [for x in b.operators { stage_returns(e, vars, x, rb) }];
       ir::NdLoop { block: [b] }
     },
     _ => n
@@ -1087,4 +1107,261 @@ pub fn param_proj_returns_in(e: el::El, vars: el_vars::Vars, ops: vector<ir::Nod
     r += param_proj_returns_in(e, vars, el_ir::children(op));
   }
   r
+}
+
+// A call answering a vector, handed a temporary at a parameter it may answer a view of
+// (`led(numbers(n))`), from a `vector<T>?` function (`tail_call_filling`, `@FR-F-Ret`): the call keeps
+// the buffer of its own, and its answer is bound to a `__vtail` and copied into `rb` where present,
+// that buffer freed there.  Null for any other call.
+pub fn lent_call_delivery(e: el::El, vars: el_vars::Vars, call: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  lent = el_ex_deliver::temp_subject_any(e, vars, call);
+  lelem = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
+  lrow = el_ex_vector::append_row(e, lelem);
+  if lent < 0 || lent == rb || rb < 0 || lrow < 0 {
+    return null;
+  }
+  el_trace::retpromo(e, vars, lent, "Bind");
+  ltmp = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: lelem, dep: [lent] });
+  el_vars::set_defined(vars, ltmp);
+  lv = ir::NdVar { n: ltmp };
+  lb = ir::NdVar { n: rb };
+  copied = ir::NdInsert { items: [
+    el::cl(e, "OpClearVector", [lb]),
+    el::cl(e, "OpAppendVector", [lb, lv, ir::NdInt { n: lrow }]),
+    el::cl(e, "OpFreeRef", [ir::NdVar { n: lent }]),
+    lb
+  ] };
+  ir::NdInsert { items: [el_ir::v_set(ltmp, call), el_ir::v_if(el::cl(e, "OpVectorIsNull", [lv]), el::cl(e, "OpNullRefSentinel", []), copied)] }
+}
+
+// Is `tail` a list the lambda's own frame holds: a local that is not its buffer, or a place in
+// one (`b.v`)?  It is copied into the buffer as a literal is, and released with the frame.
+pub fn local_view_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> boolean {
+  root = match tail {
+    NdVar { n } => n,
+    NdCall { def_nr } => if projection_op(el::def(e, def_nr).name) { place_root(e, tail) } else { -1 },
+    _ => -1
+  };
+  root >= 0 && !vars.vars[root].argument && !el_types::deps(el_vars::tp(vars, root)).contains(e.closure_var)
+}
+
+// Is `tail` a list a closure captured, or a place in one?
+pub fn closure_view(e: el::El, tail: ir::Node) -> boolean {
+  e.closure_var >= 0 && closure_rooted(e, tail)
+}
+
+// `deliver_mid_vector_returns` for a lambda (`@FR-F-Ret`): a `return` of a local list before the
+// body's end answers the buffer, as every other exit does.
+pub fn lambda_early_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> ir::Node {
+  bl = match code { NdBlock { block } => block[0], _ => return code };
+  // (A closing `return x` is the body's value, delivered as a tail without the word is.)
+  match el_ir::unspan(bl.operators[-1] ?? ir::NdNull) {
+    NdReturn { inner } => if local_view_tail(e, vars, el_ir::unspan(inner)) || closure_view(e, el_ir::unspan(inner)) {
+      bl.operators[-1] = inner;
+    },
+    _ => {}
+  }
+  buf = el_ex_return::vector_buffer(e, vars);
+  row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  last = len(bl.operators) - 1;
+  if buf < 0 || row < 0 || last < 1 || el_ex_copy::local_vector_returns(vars, bl.operators[0..last]) == 0 {
+    return ir::NdBlock { block: [bl] };
+  }
+  for at in 0..last {
+    bl.operators[at] = mid_deliver(e, vars, bl.operators[at]!, buf, row);
+  }
+  ir::NdBlock { block: [bl] }
+}
+
+// Is `n` a part of the record a local of this frame holds (`d.v`)?
+pub fn part_of_a_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  part = peel_tail_blocks(n);
+  root = if calls(e, part, "OpGetField") { place_root(e, part) } else { -1 };
+  root >= 0 && !vars.vars[root]!.argument
+}
+
+// `collect_hidden_ref_args`, through the blocks, inserts, binds and branches `n` ends in.
+fn filled_buffers(e: el::El, vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
+  match n {
+    NdSpan { pos: _, inner } => filled_buffers(e, vars, inner),
+    NdBlock { block } => if len(block[0].operators) > 0 { filled_buffers(e, vars, block[0].operators[-1]!) } else { [] },
+    NdInsert { items } => if len(items) > 0 { filled_buffers(e, vars, items[-1]!) } else { [] },
+    NdSet { var: _, inner } => filled_buffers(e, vars, inner),
+    NdIf { cond: _, t, f } => filled_buffers(e, vars, t) + filled_buffers(e, vars, f),
+    NdCall { def_nr: _ } => el_ex_deliver::hidden_ref_args(e, vars, n),
+    _ => []
+  }
+}
+
+// Does a `return` inside `n` hand up a call that fills a buffer of this template's own?
+fn returns_a_filled_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdReturn { inner } => len(filled_buffers(e, vars, inner)) > 0,
+    NdSpan { pos: _, inner } => returns_a_filled_buffer(e, vars, inner),
+    NdIf { cond, t, f } => returns_a_filled_buffer(e, vars, cond) || returns_a_filled_buffer(e, vars, t) || returns_a_filled_buffer(e, vars, f),
+    NdSet { var: _, inner } => returns_a_filled_buffer(e, vars, inner),
+    NdInsert { items } => some_returns(e, vars, items),
+    NdParallel { arms } => some_returns(e, vars, arms),
+    NdBlock { block } => some_returns(e, vars, block[0].operators),
+    NdLoop { block } => some_returns(e, vars, block[0].operators),
+    NdCall { def_nr: _, args } => some_returns(e, vars, args),
+    NdCallRef { var: _, args } => some_returns(e, vars, args),
+    NdTuple { items } => some_returns(e, vars, items),
+    NdDrop { inner } => returns_a_filled_buffer(e, vars, inner),
+    _ => false
+  }
+}
+
+fn some_returns(e: el::El, vars: el_vars::Vars, ns: vector<ir::Node>) -> boolean {
+  for x in ns {
+    if returns_a_filled_buffer(e, vars, x) {
+      return true;
+    }
+  }
+  false
+}
+
+// `deliver_mid_vector_walk` for a template: each `return` answers the buffer `rb` — a local
+// copied in, and a literal, a branch, a view or a call that fills a buffer of its own delivered
+// as an arm is.
+fn template_returns(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, row: integer) -> ir::Node {
+  match n {
+    NdReturn { inner } => {
+      u = el_ir::unspan(inner);
+      local = match u { NdVar { n: v } => v != rb && el_types::base(el_vars::tp(vars, v)) is TyVector, _ => false };
+      if local {
+        b = ir::NdVar { n: rb };
+        return ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [b, u, ir::NdInt { n: row }]), ir::NdReturn { inner: b }] };
+      }
+      literal = match u { NdBlock { block: lb } => literal_backing_store(lb[0]) >= 0 || lb[0].name == "iter_vec" || lb[0].name == "reading file", _ => false };
+      view = match u { NdCall { def_nr: vd } => projection_op(el::def(e, vd).name), NdBlock { block: vb } => vb[0].name == "tvfield", _ => false };
+      if literal || view || el_ex_return::branch_value(u) || len(filled_buffers(e, vars, u)) > 0 {
+        consumed: vector<integer> = [];
+        return ir::NdReturn { inner: el_ex_deliver::vector_arms_into(e, vars, inner, rb, row, consumed) };
+      }
+      mid_deliver(e, vars, n, rb, row)
+    },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: template_returns(e, vars, inner, rb, row) },
+    NdIf { cond, t, f } => ir::NdIf { cond: template_returns(e, vars, cond, rb, row), t: template_returns(e, vars, t, rb, row), f: template_returns(e, vars, f, rb, row) },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { template_returns(e, vars, x, rb, row) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { template_returns(e, vars, x, rb, row) }] },
+    NdBlock { block } => {
+      bl = block[0];
+      bl.operators = [for x in bl.operators { template_returns(e, vars, x, rb, row) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      bl.operators = [for x in bl.operators { template_returns(e, vars, x, rb, row) }];
+      ir::NdLoop { block: [bl] }
+    },
+    _ => n
+  }
+}
+
+// The exits of a generic template that answers a list (`@FR-O-Buffer`).  A tail that is an `if`,
+// a `match` or a `??` is copied into the buffer `rb` arm by arm, and the result borrows it.  A
+// call that filled a buffer of the template's own, handed up as it stood, was released under the
+// answer: where an exit is one, every exit is delivered.  Any other tail stays as built.
+// `LOFT_NO_TEMPLATE_DELIVERY` hands the call up as it stands again.
+pub fn template_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
+  bl = match code { NdBlock { block } => block[0]!, _ => return code };
+  if len(bl.operators) == 0 {
+    return code;
+  }
+  elem = match el_types::base(result) { TyVector { inner } => inner, _ => return code };
+  join = el_ex_tail_view::tail_is_join(bl.operators[-1]!);
+  off = env_variable("LOFT_NO_TEMPLATE_DELIVERY") != null;
+  if !join && (off || len(filled_buffers(e, vars, bl.operators[-1]!)) == 0 && !some_returns(e, vars, bl.operators)) {
+    return code;
+  }
+  row = el_ex_vector::append_row(e, elem);
+  consumed: vector<integer> = [];
+  if join {
+    bl.operators[-1] = el_ex_deliver::vector_arms_into(e, vars, bl.operators[-1]!, rb, row, consumed);
+  }
+  if !off && !el::def(e, e.context).returned_ref {
+    bl.operators = [for op in bl.operators { template_returns(e, vars, op, rb, row) }];
+  }
+  if !join {
+    bl.operators[-1] = el_ex_deliver::vector_arms_into(e, vars, bl.operators[-1]!, rb, row, consumed);
+  }
+  delivered = ir::TyVector { inner: elem, dep: [attr_nr(el::def(e, e.context), "__retbuf")] };
+  e.b.data.definitions[e.context].returned = [if result is TyOptional { ir::TyOptional { inner: delivered } } else { delivered }];
+  ir::NdBlock { block: [bl] }
+}
+
+// The value the plain blocks of `n` end in: `n` itself where it is no such block.
+pub fn block_value(n: ir::Node) -> ir::Node {
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => if block[0].name == "block" && len(block[0].operators) > 0 { block_value(block[0].operators[-1]!) } else { u },
+    _ => u
+  }
+}
+
+// `n` with every way through that ends in `null` ending in `OpNullRefSentinel()`.
+pub fn absent_ends(e: el::El, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: absent_ends(e, inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: absent_ends(e, t), f: absent_ends(e, f) },
+    NdBlock { block } => {
+      b = block[0];
+      if len(b.operators) > 0 {
+        b.operators[-1] = absent_ends(e, b.operators[-1]!);
+      }
+      ir::NdBlock { block: [b] }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        items[len(items) - 1] = absent_ends(e, items[-1]!);
+      }
+      ir::NdInsert { items: items }
+    },
+    _ => if el_ex_deliver::all_leaves_null(e, n) { el::cl(e, "OpNullRefSentinel", []) } else { n }
+  }
+}
+
+// Does every way through `n` answer the buffer `rb`, or null?
+pub fn answers_buffer(e: el::El, n: ir::Node, rb: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v == rb,
+    NdReturn { inner } => answers_buffer(e, inner, rb),
+    NdIf { t, f } => answers_buffer(e, t, rb) && answers_buffer(e, f, rb),
+    NdBlock { block } => len(block[0].operators) > 0 && answers_buffer(e, block[0].operators[-1]!, rb),
+    NdInsert { items } => len(items) > 0 && answers_buffer(e, items[-1]!, rb),
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel",
+    _ => false
+  }
+}
+
+// A returned value whose ways through all end in a vector literal, or in `null` beside one: a
+// block (`return { k = 7; [k] }`), or, for a `vector<T>?`, an `if` or a `match` too.
+pub fn returned_literals(e: el::El, n: integer, optional: boolean) -> boolean {
+  (e.p.nodes[n] is SBlock || (optional && (e.p.nodes[n] is SIf || e.p.nodes[n] is SMatch))) && literal_ends(e, n, optional) == 1
+}
+
+// 1 where some way through `n` ends in a literal and every other in one or in `null`, 0 where all
+// end in `null`, -1 otherwise.
+fn literal_ends(e: el::El, n: integer, optional: boolean) -> integer {
+  ends: vector<integer> = [];
+  match e.p.nodes[n] {
+    SNull { at: _ } => return if optional { 0 } else { -1 },
+    SVecLit { items } => return if len(items) > 0 { 1 } else { -1 },
+    SBlock { at: _ } => {
+      t = el_ex_deliver::tail_syntax(e, n);
+      return if t >= 0 && t != n { literal_ends(e, t, optional) } else { -1 };
+    },
+    SIf { then, other } => {
+      if other == null { return -1; }
+      ends = [literal_ends(e, then, optional), literal_ends(e, other!, optional)];
+    },
+    SMatch { arms } => {
+      for a in arms {
+        ends += [match e.p.nodes[a] { SArm { body } => if body == null { -1 } else { literal_ends(e, body!, optional) }, _ => -1 }];
+      }
+    },
+    _ => return -1
+  }
+  if ends.contains(-1) || len(ends) == 0 { -1 } else if ends.contains(1) { 1 } else { 0 }
 }

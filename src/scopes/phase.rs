@@ -278,6 +278,7 @@ pub(super) fn run_scan_phase(
         returns_seen: 0,
         prefix_released: Vec::new(),
         displaced_owned,
+        owned_in_block: HashSet::default(),
         views_to_materialise,
         materialise_buffers: HashMap::default(),
         text_views_reported: HashSet::default(),
@@ -311,6 +312,7 @@ pub(super) fn run_scan_phase(
         free_transferred: HashSet::default(),
         consumed_lifts: Vec::new(),
         place_operand: false,
+        disturbed,
         fn_defs: None,
         witness_reach: HashMap::default(),
         written_out: Vec::new(),
@@ -329,6 +331,11 @@ pub(super) fn run_scan_phase(
             d_nr,
             orig_code,
         );
+    let ended = super::closure_keep::captures_lent_to_a_call(data, &function, orig_code);
+    scopes
+        .capture_build_backing
+        .stays_beside_a_leaver
+        .extend(ended);
     for a in function.arguments() {
         scopes.var_scope.insert(a, 0);
     }
@@ -1629,7 +1636,7 @@ fn literal_buffers_of(
     if buffers.is_empty() {
         return;
     }
-    let moved = super::scan_set::moved_join_holders(rhs, vars);
+    let moved = super::scan_set::moved_join_holders(rhs, vars, data);
     let known = out.entry(v).or_default();
     for b in buffers {
         if b != v && !moved.contains(&b) && !known.contains(&b) {

@@ -1208,6 +1208,21 @@ impl Parser {
             })
     }
 
+    /// `@FR-L-Null-Tag` — the members of a stored tuple as they are DECLARED: one the record holds in
+    /// a tagged slot is the `S?` it was written as, so a member read at this type is read through
+    /// its tag.  Read at the slot's own type, an absent record answered a record of defaults.
+    pub(crate) fn declared_tuple_elements(&self, stored: &Type) -> Vec<Type> {
+        let mut elems = self.stored_tuple_elements(stored);
+        for e in &mut elems {
+            if let Type::Enum(d, true, _) = e.base()
+                && let Some(s) = self.data.nullable_payload_struct(*d)
+            {
+                *e = Type::optional(Type::Reference(s, crate::data::Deps::none()));
+            }
+        }
+        elems
+    }
+
     /// Element types of a stored tuple (`Reference(__tuple<…>)`), in order — the argument
     /// [`Parser::unbox_tuple_from_dbref`] needs.  Empty for any other type.
     pub(crate) fn stored_tuple_elements(&self, stored: &Type) -> Vec<Type> {

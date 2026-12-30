@@ -32,4 +32,5 @@ use c_signature;
 use per_file;
 use held;
 use lazy_facts;
+use type_json;
 use borrow_reach;

@@ -129,3 +129,43 @@ fn a_heap_record_builder_takes_the_element_and_a_struct_enum_field_keeps_the_cop
         );
     }
 }
+
+/// `@FR-E-Asgn-Compound` — an element whose own value calls a function value appends in place: the
+/// call runs before the element is made, so nothing it does to the list can move the element.  An
+/// element with a part that cannot be taken first is built in a list of its own.
+const VALUE_CALL_PROBE: &str = "\
+struct Item { n: integer, t: text }
+struct Box { recs: vector<Item> }
+fn staged(b: Box, f: fn() -> integer) { b.recs += [Item { n: f(), t: \"x\" }]; }
+fn whole(b: Box, f: fn() -> Item) { b.recs += [f()]; }
+fn main() {
+  b = Box { recs: [] };
+  staged(b, fn() -> integer { 3 });
+  whole(b, fn() -> Item { Item { n: 4, t: \"y\" } });
+  println(\"{len(b.recs)}\");
+}
+";
+
+#[test]
+fn an_element_valued_by_a_function_value_is_appended_in_place() {
+    let src = std::env::temp_dir().join("loft_append_value_call_probe.loft");
+    fa::write(&src, VALUE_CALL_PROBE).expect("write probe");
+    let dump = introspect(&src);
+    let _ = fa::remove_file(&src);
+
+    let staged = ir_of(&dump, "n_staged");
+    let call = staged.find("fn_ref[").expect("the call");
+    let made = staged
+        .find("OpNewRecord(b(")
+        .expect("the element, in the field");
+    assert!(
+        call < made && !staged.contains("__vdb_"),
+        "the call runs first and the element is made in the field:\n{staged}"
+    );
+
+    let whole = ir_of(&dump, "n_whole");
+    assert!(
+        whole.contains("__vdb_"),
+        "a record the call answers may not be taken into the field while it runs:\n{whole}"
+    );
+}

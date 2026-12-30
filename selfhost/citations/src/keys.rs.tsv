@@ -3,6 +3,7 @@ port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/ir.loft
 port	selfhost/src/el_yield_fn.loft
 port	selfhost/src/scope_arm_binds.loft
+port	selfhost/src/scope_held_places.loft
 registered	@C127	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@C155	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@C80	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -12,7 +13,6 @@ registered	@FR-B-Scope	Cited on a `LOFT_*` switch's function, which the port doe
 registered	@FR-Col-Group	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-Col-Order-Sign	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-E-Asgn	the port reads LOFT_NO_REBOUND_PLACE_LIFT where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
-registered	@FR-E-Asgn-Compound	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-E-Eq-Key	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-E-Left	the port reads LOFT_NO_OPERAND_LINK_WRITE and LOFT_NO_OPERAND_HEAP_COPY where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
 registered	@FR-E-NullArg	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
@@ -166,6 +166,7 @@ registered	loft#2947	Cited on a `LOFT_*` switch's function, which the port does 
 registered	loft#2961	the port reads LOFT_NO_FRAME_HOST_BORROW where the borrow is decided, not in a switch table	selfhost/src/scope_capture_adoption.loft
 registered	loft#3365	the port reads LOFT_NO_STAYING_BORROWS_BESIDE_OWN where the borrow is decided, not in a switch table	selfhost/src/scope_capture_adoption.loft
 registered	loft#2961	the port reads LOFT_NO_LOOP_FN_NAMES where the split is made, not in a switch table	selfhost/src/scope_loop_names.loft
+registered	loft#3017	the port reads LOFT_NO_REBOUND_NAMES where the split is made, not in a switch table	selfhost/src/el_rebind.loft
 registered	loft#2977	the port reads each switch where the bind is split or released, not in a switch table	selfhost/src/scope_backings.loft
 registered	loft#2978	the port reads LOFT_NO_BUILT_RETURN_FIRST where the return is delivered, not in a switch table	selfhost/src/el_ex_return.loft
 registered	loft#2979	the port reads each switch where the arm is judged or the rename taken back, not in a switch table	selfhost/src/scope_branches.loft

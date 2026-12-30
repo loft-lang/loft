@@ -11,15 +11,111 @@
 // Part of the coroutine runtime (`@I84`).
 
 use ir;
-use own;
-use binds;
 use loop_shape;
 
 // `Type::base`: the type without its `τ?` marker.
-fn peel(t: ir::TypeT) -> ir::TypeT {
+pub fn peel(t: ir::TypeT) -> ir::TypeT {
   match t {
     TyOptional { inner } => peel(inner),
     _ => t,
+  }
+}
+
+// Does a value of `t` travel as a store handle (`@FR-Col-Store`)?  On the type as given, no peel.
+pub fn is_dbref(t: ir::TypeT) -> boolean {
+  match t {
+    TyReference { n: _, dep: _ } => true,
+    TyVector { inner: _, dep: _ } => true,
+    TySorted { n: _, keys: _, dep: _ } => true,
+    TyIndex { n: _, keys: _, dep: _ } => true,
+    TyHash { n: _, names: _, dep: _ } => true,
+    TyRadix { n: _, names: _, dep: _ } => true,
+    TyTrie { n: _, key: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  }
+}
+
+fn has_int(list: const vector<integer>, x: integer) -> boolean {
+  for e in list {
+    if e == x {
+      return true;
+    }
+  }
+  false
+}
+
+fn append_deps(out: vector<integer>, dep: const vector<integer>) {
+  for x in dep {
+    out += [x];
+  }
+}
+
+fn collect_depend(t: ir::TypeT, out: vector<integer>) {
+  match t {
+    TyText { dep } => append_deps(out, dep),
+    TyReference { n: _, dep } => append_deps(out, dep),
+    TyIndex { n: _, keys: _, dep } => append_deps(out, dep),
+    TyRadix { n: _, names: _, dep } => append_deps(out, dep),
+    TyTrie { n: _, key: _, dep } => append_deps(out, dep),
+    TyHash { n: _, names: _, dep } => append_deps(out, dep),
+    TySorted { n: _, keys: _, dep } => append_deps(out, dep),
+    TyEnum { n: _, is_ref: _, dep } => append_deps(out, dep),
+    TyVector { inner: _, dep } => append_deps(out, dep),
+    TyFunction { args: _, result: _, dep, consts: _ } => append_deps(out, dep),
+    TyRefVar { inner } => collect_depend(inner, out),
+    TyOptional { inner } => collect_depend(inner, out),
+    TyTuple { elems } => {
+      for e in elems {
+        ds: vector<integer> = [];
+        collect_depend(e, ds);
+        for x in ds {
+          if !has_int(out, x) {
+            out += [x];
+          }
+        }
+      }
+    }
+    _ => {}
+  }
+}
+
+fn tp_depend(f: ir::Function, v: integer) -> vector<integer> {
+  x = f.variables[v];
+  if x == null {
+    return [];
+  }
+  out: vector<integer> = [];
+  collect_depend(x!.type_def[0]!, out);
+  out
+}
+
+fn is_inline_ref(f: ir::Function, v: integer) -> boolean {
+  has_int(f.inline_refs, v)
+}
+
+fn is_captured(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < len(f.variables) && f.variables[v]!.captured
+}
+
+fn node_children(n: ir::Node) -> vector<ir::Node> {
+  match n {
+    NdSpan { inner } => [inner],
+    NdCall { args } => args,
+    NdCallRef { args } => args,
+    NdBlock { block } => block[0]!.operators,
+    NdLoop { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    NdTuple { items } => items,
+    NdSet { inner } => [inner],
+    NdReturn { inner } => [inner],
+    NdDrop { inner } => [inner],
+    NdYield { inner } => [inner],
+    NdIf { cond, t, f } => [cond, t, f],
+    NdIter { create, next, init } => [create, next, init],
+    NdTuplePut { inner } => [inner],
+    NdParallel { arms } => arms,
+    _ => []
   }
 }
 
@@ -27,10 +123,10 @@ fn peel(t: ir::TypeT) -> ir::TypeT {
 // lone dependency on itself for anything but a record.
 pub fn owns_store(f: ir::Function, v: integer) -> boolean {
   var = f.variables[v]!;
-  if binds::is_inline_ref(f, v) || var.skip_free {
+  if is_inline_ref(f, v) || var.skip_free {
     return false;
   }
-  deps = own::tp_depend(f, v);
+  deps = tp_depend(f, v);
   record = match peel(var.type_def[0] ?? ir::TyVoid) {
     TyReference { n: _, dep: _ } => true,
     TyEnum { n: _, is_ref, dep: _ } => is_ref,
@@ -73,10 +169,10 @@ pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
     t = v.type_def[0] ?? ir::TyVoid;
     iterator = peel(t) is TyIterator;
     // `@FR-N-Shape` — a `τ?` local holds its store as a `τ` one does.
-    if !(own::is_dbref(peel(t)) || iterator) {
+    if !(is_dbref(peel(t)) || iterator) {
       continue;
     }
-    flagged = owns_store(f, i) && !binds::is_captured(f, i);
+    flagged = owns_store(f, i) && !is_captured(f, i);
     keep = if v.argument { iterator && flagged } else if !by_body { flagged } else if released[i]! == 2 { true } else if released[i]! == 1 { flagged } else { false };
     if keep {
       out += [i];
@@ -128,7 +224,7 @@ fn fn_releases(data: ir::Data, n: ir::Node, seen: vector<integer>) {
     },
     _ => {}
   }
-  for c in binds::children(n) {
+  for c in node_children(n) {
     fn_releases(data, c, seen);
   }
 }
@@ -138,7 +234,7 @@ fn asked_of(n: ir::Node, seen: vector<integer>) {
     NdVar { n: v } => if v >= 0 && v < len(seen) && seen[v]! < 2 { seen[v] += 2; },
     _ => {}
   }
-  for c in binds::children(n) {
+  for c in node_children(n) {
     asked_of(c, seen);
   }
 }
@@ -154,7 +250,7 @@ fn yields_by_scope(n0: ir::Node, out: vector<integer>) -> boolean {
     NdLoop { block } => { scope = block[0]!.scope; },
     _ => {}
   }
-  for c in binds::children(n) {
+  for c in node_children(n) {
     if yields_by_scope(c, out) {
       any = true;
     }
@@ -191,7 +287,7 @@ fn body_released(data: ir::Data, n: ir::Node, out: vector<integer>) {
     },
     _ => {}
   }
-  for c in binds::children(n) {
+  for c in node_children(n) {
     body_released(data, c, out);
   }
 }
@@ -243,7 +339,7 @@ fn every_yield_inside(n0: ir::Node, scope: integer, inside: boolean) -> boolean 
     },
     _ => {}
   }
-  for c in binds::children(n) {
+  for c in node_children(n) {
     if !every_yield_inside(c, scope, inside) {
       return false;
     }
@@ -265,7 +361,7 @@ fn drop_call_on(data: ir::Data, n: ir::Node, v: integer) -> integer {
     },
     _ => {}
   }
-  for c in binds::children(n) {
+  for c in node_children(n) {
     fd = drop_call_on(data, c, v);
     if fd >= 0 {
       return fd;

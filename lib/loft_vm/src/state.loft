@@ -46,6 +46,8 @@ pub struct State {
   // asserting.  "" when no such call ended the run.
   pub asked_path: text,
   pub asked_line: integer,
+  pub asked_col: integer,
+  pub relayed_frames: vector<text>,
   // `@FR-R-DispatchStop` — set with `fault` (`stop`): what the dispatch loop tests each step.
   pub stopped: boolean,
   // The operator slot the table does not carry, when that is why the run stopped (-1: not).
@@ -175,9 +177,11 @@ pub struct State {
   // driver that faults leaves is released by it.  Empty in a program without a driver.
   pub text_slots: vector<integer>,
   pub sidecars: vector<ir::RunSidecar>,
+  pub upgrades: vector<ir::ImageUpgrade>,
   pub sidecar_ix: vector<integer>,
   pub oldest: text,
   pub bridge: text,
+  pub version: text,
   // `@C177`, `@FR-F-Mode` — registered `operator to_text` display overrides (`ov_tps`, `ov_fns`, `ov_plans`)
   // and pending markers when `format_database` / `format_stack_database` yields to `fill_run`.
   pub ov_tps: vector<integer>,
@@ -201,6 +205,9 @@ pub struct State {
   // `--dev-soft-halt`: a fault the run goes on past is told of as it happens; did one?
   pub soft_halt: boolean,
   pub softened: boolean,
+  pub placed_slot: vector<integer>,
+  pub placed_def: integer,
+  pub placed_args: integer,
 }
 
 // What `OpNewRecord` / `OpFinishRecord` file a record into, derived once per parent type and
@@ -267,9 +274,11 @@ pub STOPPED_DROPS = 1000004;
 pub LAZY_DRIVER = 1000006;
 // `State.native` when it is time to look for replaced functions (`look_at`).
 pub LOOK = 1000005;
+pub PLACED_CALL = 1000006;
 pub NEVER = 9223372036854775807;
-// `State.elen` of a run whose functions may be replaced.
+// `State.elen` of a run whose functions may be replaced, or routed to placed library workers.
 pub OPEN_CODE = -1;
+pub PLACED_CODE = -2;
 // An `OpCall`'s bytes: the operator, the function, the size of its arguments and where it is.
 CALL_BYTES = 19;
 
@@ -448,7 +457,7 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, asked_path: "", asked_line: 0, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on() || crt::trace_db() || crt::told_stores() || (env_variable("LOFT_REFREE_FAILS") ?? "0") != "0", trace_db: crt::trace_db(), soft_halt: soft_halt_on(), fnref_nat: [], fnref_dest: [], lazy_on: false, lazy_drivers: [], lazy_refusal: "", lazy_at: [], lazy_key: null, text_slots: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, asked_path: "", asked_line: 0, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on() || crt::trace_db() || crt::told_stores() || (env_variable("LOFT_REFREE_FAILS") ?? "0") != "0", trace_db: crt::trace_db(), soft_halt: soft_halt_on(), fnref_nat: [], fnref_dest: [], lazy_on: false, lazy_drivers: [], lazy_refusal: "", lazy_at: [], lazy_key: null, text_slots: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false, asked_col: 1, relayed_frames: [], upgrades: img.upgrades, version: img.version, placed_slot: [], placed_def: -1, placed_args: 0 };
   unlike = op_names::unlike(img.ops, op_table::names());
   if unlike != "" {
     s.stop(unlike);
@@ -551,6 +560,8 @@ pub fn extended(self: State, img: ir::RunImage, consts_from: integer) {
   self.store_insts = img.store_insts;
   self.types = img.types;
   self.sidecars = img.sidecars;
+  self.upgrades = img.upgrades;
+  self.version = img.version;
   self.sidecar_ix.clear();
   add_natives(self, img, len(self.handlers));
   #decreases len(img.starts) - len(self.fnref_of)
@@ -985,6 +996,12 @@ pub fn call(self: State, d_nr: integer, args_size: integer, to: integer) {
 // overflow.  The callee's whole frame is in
 // reach before it runs (`@FR-R-FrameHeadroom`).
 pub fn fn_call(self: State, d_nr: integer, args_size: integer, to: integer) {
+  if d_nr >= 0 && d_nr < len(self.placed_slot) && (self.placed_slot[d_nr] ?? -1) >= 0 {
+    self.placed_def = d_nr;
+    self.placed_args = args_size;
+    self.native = PLACED_CALL;
+    return;
+  }
   if self.depth >= MAX_CALL_DEPTH {
     self.overflow();
     return;
@@ -2749,7 +2766,7 @@ pub fn fn_call_ref(self: State, fn_var: integer, arg_size: integer) {
 // through a reference allocated for it, freed outright — the callee neither frees nor answers
 // one (`@FR-R-WorkBuffer`).  A deeper frame's, left by one that unwound some other way, are
 // dropped.
-fn release_fnref_work(self: State) {
+pub fn release_fnref_work(self: State) {
   depth = self.depth;
   #decreases len(self.fn_work)
   while len(self.fn_work) > 0 && (self.fn_work[len(self.fn_work) - 1]?.depth ?? -1) >= depth {

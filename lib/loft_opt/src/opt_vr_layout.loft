@@ -839,6 +839,7 @@ pub fn tuple_param_candidates(b: ir::Bundle, w: opt_writes::Writes, vr: ValueRec
     rebound_done = false;
     rebound: vector<boolean> = [];
     written_state = 0;
+    opt_writes::set_home(b, w, d_nr);
     wset = opt_wset::empty();
     for a in def.attributes {
       at = a.typedef[0] ?? ir::TyVoid;

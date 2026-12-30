@@ -34,8 +34,32 @@ pub(super) fn one_name_per_value(code: &mut Value, vars: &mut Function, data: &D
             && matches!(vars.tp(f).base(), Type::Function(..))
             && !(0..vars.count()).any(|v| vars.tp(v).depend().contains(&f))
         {
-            split(code, f, vars, build);
+            split(code, f, vars, &|d, args| by_build(d, args, build), false);
         }
+    }
+}
+
+/// The argument of a call that hands a record the closure of a local.
+type Captures<'a> = &'a dyn Fn(u32, &[Value]) -> Vec<usize>;
+
+fn by_build(d: u32, args: &[Value], build: u32) -> Vec<usize> {
+    if d == build && !args.is_empty() {
+        vec![0]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Give every value of fn local `f` a variable of its own, where no read sees two of them and
+/// `captures` names an argument one of them is: a closure a call makes over it is a record too.
+pub(super) fn one_name_per_wrapped(
+    code: &mut Value,
+    f: u16,
+    vars: &mut Function,
+    captures: Captures,
+) {
+    if !(0..vars.count()).any(|v| vars.tp(v).depend().contains(&f)) {
+        split(code, f, vars, captures, true);
     }
 }
 
@@ -43,7 +67,7 @@ fn addr(n: &Value) -> usize {
     std::ptr::from_ref(n) as usize
 }
 
-fn split(code: &mut Value, f: u16, vars: &mut Function, build: u32) {
+fn split(code: &mut Value, f: u16, vars: &mut Function, build: Captures, all: bool) {
     let mut sets: Vec<usize> = Vec::new();
     code.walk(&mut |n| {
         if matches!(n, Value::Set(x, _) if *x == f) {
@@ -88,9 +112,12 @@ fn split(code: &mut Value, f: u16, vars: &mut Function, build: u32) {
             }
         });
         mentions.extend(reads.map(|(a, _)| *a));
-        if mentions.iter().any(|a| flow.captures.contains(a)) {
+        if all || mentions.iter().any(|a| flow.captures.contains(a)) {
             groups.push(mentions);
         }
+    }
+    if all && flow.captures.is_empty() {
+        return;
     }
     // One captured value is what the name stands for already: only a second one confuses.  The
     // first keeps the local, with every value no record holds.
@@ -98,7 +125,9 @@ fn split(code: &mut Value, f: u16, vars: &mut Function, build: u32) {
     for mentions in groups.into_iter().skip(1) {
         if begins_its_list(code, &mentions) {
             let own = vars.copy_variable(f);
-            vars.set_captured(own);
+            if !all {
+                vars.set_captured(own);
+            }
             renamed.extend(mentions.into_iter().map(|a| (a, own)));
         }
     }
@@ -162,9 +191,9 @@ fn begins_its_list(n: &Value, mentions: &HashSet<usize>) -> bool {
 }
 
 /// The sets that reach each read of `f`, as one bit per set.
-struct Reach {
+struct Reach<'a> {
     f: u16,
-    build: u32,
+    build: Captures<'a>,
     of: HashMap<usize, usize>,
     reads: HashMap<usize, u64>,
     /// The reads that hand the closure to a record.
@@ -173,7 +202,7 @@ struct Reach {
     loops: Vec<(u64, u64)>,
 }
 
-impl Reach {
+impl Reach<'_> {
     fn read(&mut self, n: &Value, now: u64) {
         *self.reads.entry(addr(n)).or_insert(0) |= now;
     }
@@ -229,11 +258,12 @@ impl Reach {
                 0
             }
             Value::Call(d, args) => {
-                if *d == self.build
-                    && let Some(a) = args.first().map(Value::unspan)
-                    && matches!(a, Value::Var(x) if *x == self.f)
-                {
-                    self.captures.insert(addr(a));
+                for at in (self.build)(*d, args) {
+                    if let Some(a) = args.get(at).map(Value::unspan)
+                        && matches!(a, Value::Var(x) if *x == self.f)
+                    {
+                        self.captures.insert(addr(a));
+                    }
                 }
                 args.iter().fold(now, |s, a| self.step(a, s))
             }

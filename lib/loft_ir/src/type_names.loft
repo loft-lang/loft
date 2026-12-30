@@ -56,6 +56,73 @@ pub fn type_key(b: ir::Bundle, t: ir::TypeT) -> text? {
   }
 }
 
+// `Type::name`: the name a definition built from types is keyed by, as the `__tuple<…>` of a tuple
+// shape or the `main_vector<…>` of a list.  It differs from the reader's spelling at an integer
+// range, a keyed collection's keys and a type variable.
+pub fn type_name(b: ir::Bundle, t: ir::TypeT) -> text {
+  match t {
+    TyOptional { inner } => "{type_name(b, inner)}?",
+    TyRewritten { inner } => type_name(b, inner),
+    TyRefVar { inner } => "&{type_name(b, inner)}",
+    TyEnum { n } => record_name(b, n),
+    TyReference { n } => record_name(b, n),
+    TyText { dep: _ } => "text",
+    TyVector { inner } => if inner is TyUnknown { "vector" } else { "vector<{type_name(b, inner)}>" },
+    TySorted { n, keys } => "sorted<{def_name(b, n)},{directed_keys(keys)}>",
+    TyIndex { n, keys } => "index<{def_name(b, n)},{directed_keys(keys)}>",
+    TyHash { n, names } => "hash<{def_name(b, n)},{plain_keys(names)}>",
+    TyRadix { n, names } => "spatial<{def_name(b, n)},{plain_keys(names)}>",
+    TyTrie { n, key } => "trie<{def_name(b, n)}[{key}]>",
+    TyRoutine { n } => "fn {def_name(b, n)}[{n}]",
+    TyUnknown { n: _ } => "unknown",
+    TyNull => "null",
+    TyVoid => "void",
+    TyNever => "never",
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyInteger { spec } => integer_key(spec),
+    TyKeys => "keys",
+    TyIterator { step } => "iterator<{type_name(b, step)}>",
+    TyTuple { elems } => {
+      names = [for m in elems { type_name(b, m) }];
+      "({names.join(", ")})"
+    },
+    TyFunction { args, result, consts } => {
+      names = [for a in args { if ((consts >> a#index) & 1) == 1 { "const {type_name(b, a)}" } else { type_name(b, a) } }];
+      ps = names.join(", ");
+      ret_ref = ((consts >> 32) & 1) == 1;
+      ret_const = ((consts >> 33) & 1) == 1;
+      peeled = if ret_ref { match result { TyRefVar { inner: rvi } => rvi, _ => result } } else { result };
+      pref = "{if ret_const { \"const \" } else { \"\" }}{if ret_ref { \"&\" } else { \"\" }}";
+      if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {pref}{type_name(b, peeled)}" }
+    }
+  }
+}
+
+fn def_name(b: ir::Bundle, n: integer) -> text {
+  b.data.definitions[n]?.name ?? ""
+}
+
+// A struct or enum by its name; a type variable's placeholder by the `__typevar_` row
+// (`TYPEVAR_ROW_PREFIX`) its runtime type is minted under.
+fn record_name(b: ir::Bundle, n: integer) -> text {
+  if binds::is_type_var_placeholder(b, n) { "__typevar_{def_name(b, n)}" } else { def_name(b, n) }
+}
+
+// A sort key list as Rust's `{:?}` writes a `Vec<(String, bool)>`: `[("id", true)]`.
+fn directed_keys(keys: vector<ir::SortKey>) -> text {
+  names = [for k in keys { "(\"{k.name}\", {k.asc})" }];
+  "[{names.join(", ")}]"
+}
+
+// A key name list as Rust's `{:?}` writes a `Vec<String>`: `["id"]`.
+fn plain_keys(keys: vector<ir::NameRef>) -> text {
+  names = [for k in keys { "\"{k.name}\"" }];
+  "[{names.join(", ")}]"
+}
+
 // The name of the function type `t` (`fn(integer) -> text`), `Type::name`'s arm for one.  Null
 // where a type in it has no key name.
 pub fn function_key(b: ir::Bundle, t: ir::TypeT) -> text? {

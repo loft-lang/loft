@@ -209,21 +209,27 @@ again: the caller reads the buffer and the call's store is left to the run-time 
 — the bisect step for a store left per call by an early `return` of a native's answer
 (`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).
 
+**A generic function that hands on a call's list fills the caller's buffer (`@FR-O-Buffer`,
+default-ON, parse time, both backends).**  Where an exit of a template answers a call that
+builds its list in a buffer, every exit of that template delivers into the template's own
+return buffer, as an instance's twin without a type variable does.
+**`LOFT_NO_TEMPLATE_DELIVERY=1`** hands the call up as it stands again: the template releases the
+buffer the answer is in, and the caller releases it a second time
+(`loft-suite/rules/ownership/O-Buffer/a-generic-function-that-hands-on-a-calls-list-fills-the-callers-buffer.loft`).
+
+**An enum's method that answers a list answers its caller's buffer (`@FR-O-Buffer`, `@FR-F-Recv`,
+default-ON, parse time, both backends).**  The function the compiler writes to choose a variant's
+own method hands its return buffer on to that method, so its result borrows the buffer.
+**`LOFT_NO_DISPATCH_DELIVERY=1`** types the answer as a store of its own again: a caller that uses
+the list in place releases it and the buffer, which are one store
+(`loft-suite/rules/heap/H-FreeTwice/3431-a-list-answered-by-a-variants-method-is-freed-once.loft`).
+
 **An absent list handed back is null in the buffer (`@FR-L-Null`, `@FR-O-Buffer`, default-ON,
 parse time, both backends).**  A tail that views a list of a parameter (`{ e }`, `{ v[i] }` for a
 result `vector<T>?`) is copied with its absence by `OpReplaceVector`.  **`LOFT_NO_ABSENT_VIEW_COPY=1`**
 answers the absent element itself, which still names the list it lies in: a caller through a
 function value releases that list.  Guard
 `loft-suite/rules/layout/L-Null/an-absent-element-handed-back-names-no-store.loft`.
-
-**An explicit record return through a fn-ref parameter is copied into the buffer
-(`@FR-O-Buffer`, default-ON, parse time, both backends).**  A call through a function-value
-parameter answers a store of its own, or the capture of the closure the caller passed, never the
-buffer a record-returning function was handed: `return f(4);` copies the answer in, as the tail
-`{ f(4) }` does.  **`LOFT_NO_RETURN_FNREF_COPY=1`** hands the answer up as it stands: the caller
-frees its empty buffer and the answer is left to the run-time hand-up — the bisect step for a
-record answer only that hand-up releases
-(`loft-suite/rules/ownership/O-Buffer/an-explicit-return-through-a-fn-ref-parameter-is-copied-into-the-buffer.loft`).
 
 **A nested literal is written into its field (@PLN164 C6, `@FR-R-InPlaceLiteral`, default-ON,
 both backends, parse time):** `sc.ops += [Op { paint: Paint { … } }]` writes `Paint`'s fields

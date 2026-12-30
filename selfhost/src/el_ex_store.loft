@@ -24,6 +24,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
+use el_group;
 use el_vp_census;
 use el_ex_place;
 use el_ex_instance_rewrite;
@@ -201,34 +202,13 @@ fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
-// `Parser::vector_group_site`: the vector member of a linked collection group a place reads
-// (`OpGetField(base, off, k)` with two or more members), as the record type, the field number
-// and the record it is read from; null for any other place.
-struct InsertGroupSite { base: ir::Node, tp: integer, fld: integer }
-
-fn insert_group_site(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> InsertGroupSite? {
-  site = el_ex_object::keyed_field_site(e, vars, coll);
-  if site == null || len(el_ex_object::keyed_group_members(e, site!.tp, site!.off)) < 2 {
-    return null;
-  }
-  base = match coll { NdCall { args } => args[0] ?? ir::NdNull, _ => ir::NdNull };
-  if base is NdNull {
-    return null;
-  }
-  fld = -1;
-  for sf in el_schema::struct_fields(e, site!.tp) {
-    if fld < 0 && sf.position == site!.off {
-      fld = sf#index;
-    }
-  }
-  if fld < 0 { null } else { InsertGroupSite { base: base, tp: site!.tp, fld: fld } }
-}
-
 // The element is a store into the vector's element slot (`stored`): converted as every element
 // write is, a narrowing refused (`@FR-I-Narrow`).
-pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT, vec_tp: ir::TypeT = ir::TyVoid) -> ir::Node? {
+pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT, vec_tp: ir::TypeT = ir::TyVoid) -> ir::Node? {
   it = el_types::without_deps(inner);
   ib = el_types::base(it);
+  opened = el_group::open_checked(e, vars, into, vec_tp);
+  vec = opened.place;
   root = place_root(e, el_ir::unspan(vec));
   // (A tuple element read — `tv[1]` — is the stack tuple its members are, unboxed from the
   // element's record (`tuple_unbox`), before it is stored or staged.)
@@ -296,11 +276,8 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::N
   // `@FR-Col-Group`: a record entering through any member is in every member.  An insert
   // reaches no `OpFinishRecord`, so the new element is handed to the keyed siblings here, once
   // its fields (and so its key) are written (`group_elem_write`'s relink, loft#1670).
-  gs = insert_group_site(e, vars, el_ir::unspan(vec));
-  if gs != null {
-    ops += [el::cl(e, "OpLinkRecord", [gs!.base, at, ir::NdInt { n: gs!.tp }, ir::NdInt { n: gs!.fld }])];
-  }
-  el_ir::v_block(ops, ir::TyVoid, "insert")
+  ops += el_group::owed_where_present(e, vars, vec, el_group::relink(e, vars, el_ir::unspan(vec), at));
+  el_ir::v_block(opened.ahead + ops, ir::TyVoid, "insert")
 }
 
 // `Parser::parse_reverse`: `reverse(v)` / `v.reverse()` reverses the vector in place at its

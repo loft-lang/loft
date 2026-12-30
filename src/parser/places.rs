@@ -62,6 +62,16 @@ impl Parser {
         self.vars.loop_variable(name, var_type, &mut self.lexer)
     }
 
+    /// `@FR-E-Asgn` — the variable `vnr` of the function being read is named: where it is one a
+    /// literal is being rebuilt into, the literal is built apart (`Parser::rebuild_watch`).
+    /// A lambda that captures it reads it whenever it runs, so building its record is a read.
+    pub(super) fn note_watched_read(&mut self, vnr: u16, captured: bool) {
+        let w = &self.rebuild_watch;
+        if w.context == self.context && (captured || !w.captures_only) && w.vars.contains(&vnr) {
+            self.rebuild_watch_hit = true;
+        }
+    }
+
     pub(super) fn var_usages(&mut self, vnr: u16, plus: bool) {
         // @P387 — a captured-var number can arrive from a DIFFERENT var table
         // (a capturing lambda passed as a fn-value records its captures, which
@@ -75,9 +85,7 @@ impl Parser {
                 reads.push(vnr);
             }
             self.vars.in_use(vnr, true);
-            if self.rebuild_watch.contains(&vnr) {
-                self.rebuild_watch_hit = true;
-            }
+            self.note_watched_read(vnr, false);
         } else if self.vars.uses(vnr) > 0 {
             self.vars.in_use(vnr, false);
         }
@@ -882,7 +890,7 @@ impl Parser {
         // p += 1; }; }` reported both "Cannot modify const parameter 'p' from a closure" and
         // "'p' is const but is never modified".
         for name in self.data.def(self.context).scalars_to_box() {
-            let v = self.vars.var(crate::variables::VarName::written(name));
+            let v = self.vars.var_by_own_name(name);
             if v != u16::MAX {
                 written.insert(v);
             }

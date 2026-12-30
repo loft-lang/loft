@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @I60 — the scope check (`store_records.loft`, `@FR-B-Scope`, `@FR-H-Free`) on code built by hand: a
+// @I60 — the scope check (`store_scope_check.loft`, `@FR-B-Scope`, `@FR-H-Free`) on code built by hand: a
 // local that holds a store is used only inside its own scope, and released only where every path
 // wrote it.  The compiler places none of these wrongly, so no program shows that the check looks.
-// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src
+// @ARGS: --lib lib/loft_ir/src --lib selfhost/src
 // CHANNEL: the assertions, on the lines of the lifetime report.
 use ir;
-use store_records;
+use store_scope_check;
 
 const FREE = 0;
 const NOWHERE = 65535;
@@ -61,7 +61,7 @@ fn told(locals: vector<ir::Variable>, code: ir::Node) -> text {
 // The report on the last of `definitions`.
 fn report(definitions: vector<ir::Definition>) -> text {
   b = ir::Bundle { data: ir::Data { definitions: definitions, source: 1 } };
-  store_records::lifetime_lines_by_def(b)[len(definitions) - 1] ?? ""
+  store_scope_check::scope_lifetime_lines_by_def(b)[len(definitions) - 1] ?? ""
 }
 
 fn marks(lines: text) -> text {

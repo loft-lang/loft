@@ -13,7 +13,7 @@ use process;
 use lil_test_ann;
 use lil_exit;
 use lil_test_run;
-use lil_c_driver;
+use lil_native_tests;
 use lil_per_file;
 
 fn stem_of(p: text) -> text {
@@ -519,7 +519,8 @@ pub fn run_cli_tests(
   leak_check: boolean,
   no_warnings: boolean,
   deny_warnings: boolean,
-  timeout_secs: integer
+  timeout_secs: integer,
+  loft_root: text
 ) -> integer {
   lil_test_run::cap_test_memory();
   specs = lil_test_run::collect_test_specs(inputs);
@@ -562,7 +563,7 @@ pub fn run_cli_tests(
         worst_rc = lil_exit::worst(worst_rc, if rc_s != 0 { rc_s } else { 1 });
       }
     } else if native_mode {
-      rc_n = lil_c_driver::run_native_tests(std, [sp], rt_dir, tier, cli_libs, cli_project, no_warnings, deny_warnings, timeout_secs);
+      rc_n = lil_native_tests::run_native_tests(std, [sp], rt_dir, tier, cli_libs, cli_project, no_warnings, deny_warnings, timeout_secs, loft_root);
       if rc_n == 0 {
         total_pass += 1;
       } else {

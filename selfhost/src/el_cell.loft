@@ -13,8 +13,10 @@ use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
+use el_captured_slot;
 use el_ir;
 use el_vars;
+use el_rebind;
 use el_types;
 use el_convert;
 use el_ex_assign;
@@ -142,10 +144,9 @@ pub fn ensure_cell(e: el::El, t: ir::TypeT, pos: ir::Position) -> integer {
     return d;
   }
   vt = value_type(t);
-  // (A tuple field inlines the `__tuple<…>` record, which has to exist before the cell is laid
-  // out — `ensure_tuple_defs`.)
+  // (A tuple with a member still unresolved has no cell yet.)
   match vt {
-    TyTuple { elems } => if el_types::tuple_def(e, elems, pos) < 0 { return -1; },
+    TyTuple { elems } => { for te in elems { if el_types::type_has_unresolved(te) { return -1; } } },
     _ => {}
   }
   d = el::add_made_def(e, nm, pos, el::DT_STRUCT);
@@ -153,6 +154,12 @@ pub fn ensure_cell(e: el::El, t: ir::TypeT, pos: ir::Position) -> integer {
   a = el::attribute("value", vt);
   a.nullable = vt is TyOptional;
   e.b.data.definitions[d].attributes += [a];
+  // (A tuple field inlines the `__tuple<…>` record, which has to exist before the cell is laid
+  // out — `ensure_tuple_defs`, after the cell itself.)
+  match vt {
+    TyTuple { elems } => { _ = el_types::tuple_def(e, elems, pos); },
+    _ => {}
+  }
   d
 }
 
@@ -173,7 +180,7 @@ pub fn box_in(e: el::El, owner: integer, name: text) {
 pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
   seeds: vector<ir::Node> = [];
   for n in el::def(e, e.context).scalars_to_box {
-    v = el_vars::var(vars, n.name);
+    v = el_rebind::var_by_own_name(vars, n.name);
     if v < 0 || cell_of(e, el_vars::tp(vars, v)) >= 0 {
       continue;
     }
@@ -302,10 +309,7 @@ fn target_cell(e: el::El, vars: el_vars::Vars, target: integer) -> Place? {
       if e.closure_var < 0 || e.closure_rec < 0 {
         return if e.first_pass { Place { place: ir::NdNull, cd: -2, v: -1 } } else { null };
       }
-      // (`el_ex_closure::capture_slot`: the lambda's own alias, then its frame's own slot of a
-      // union record, `f<frame>__<name>` — `@FR-L-CapOwn`, loft#2886.)
-      cfr = if e.context >= 0 { el::lambda_frame(e, e.context) } else { -1 };
-      cslot = if e.context >= 0 && attr_nr(el::def(e, e.closure_rec), "{name}__{e.context}") >= 0 { "{name}__{e.context}" } else if cfr >= 0 && attr_nr(el::def(e, e.closure_rec), "f{cfr}__{name}") >= 0 { "f{cfr}__{name}" } else { name };
+      cslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, name);
       a = attr_nr(el::def(e, e.closure_rec), cslot);
       if a < 0 {
         return null;

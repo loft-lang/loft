@@ -3,7 +3,7 @@
 
 use super::{
     AmpHead, DefType, HashSet, IntegerSpec, Level, LexItem, LexResult, Mode, OUTPUT_DEFAULT,
-    OutputState, Parser, Position, SKIP_TOKEN, SKIP_WIDTH, ToString, Type, Value,
+    OutputState, Parser, Position, RebuildWatch, SKIP_TOKEN, SKIP_WIDTH, ToString, Type, Value,
     diagnostic_format, to_default, v_block, v_if, v_set,
 };
 
@@ -55,13 +55,13 @@ pub(crate) struct FieldSinks {
     /// loft#926 — collection fields this literal gives RECORDS to, as opposed to the
     /// `field: []` that every construction of a linked group writes.  Only a member
     /// actually handed records can surprise the author about which set they landed in,
-    /// so this, not `found_fields`, is what the advice counts.
+    /// so this, not `found_fields`, is what the advice counts — and what a member's fill
+    /// asks for the records already in its group.
     filled_collections: HashSet<String>,
     /// loft#1266 — the VECTOR members this literal filled in bulk, each owing its linked
     /// group's other members an `OpIndexGroup`.  Deferred to the end of `parse_object`
-    /// rather than emitted at the field, because the answer depends on which OTHER members
-    /// the literal fills — and a member later in the same literal is not known yet when an
-    /// earlier one is handled.
+    /// rather than emitted at the field: a member later in the same literal may file records
+    /// of its own, and the walk is to find those too.
     group_fills: Vec<Value>,
     /// loft#1574 — a collection member of a literal rebuilt into a whole local reads that local,
     /// or runs code that must precede the release the rebuild makes: the literal is parsed
@@ -603,6 +603,13 @@ impl Parser {
         });
     }
 
+    /// `@FR-B-Scope` — does the statement being parsed start the binding of `var`?
+    pub(crate) fn starts_binding(&self, var: u16) -> bool {
+        self.binding_starts
+            .iter()
+            .any(|(c, v, _)| (*c, *v) == (self.context, var))
+    }
+
     /// `@FR-B-Scope` — a binding starts when the statement that binds it COMPLETES, so a
     /// read of the variable on that statement's right-hand side reads nothing: on its first
     /// binding no value was ever written, and after its block ended the old one is gone.
@@ -719,7 +726,14 @@ impl Parser {
     /// ended binding's, and pass 2's first bind of the ended binding then met it as a type
     /// change (`if c { b = later_r(); return b.a } b = earlier_v();`).  Pass 2 splits wherever
     /// pass 1 did, so the split is the statement's on both passes.
+    ///
+    /// Where a closure captured the ended binding, a new variable at any type (loft#3017): the
+    /// closure holds that variable's value, its cell or its store, and none of the new binding's.
+    /// So too where the ended binding held a closure, whose record has one name (`@FR-L-CapOnce`).
     pub(crate) fn rebind_split_unforced(&self, old: u16, tp: &Type) -> bool {
+        if self.took_part_in_a_closure(old) {
+            return true;
+        }
         if tp.is_unknown() || self.vars.is_declared(old) {
             return false;
         }
@@ -732,6 +746,174 @@ impl Parser {
         )) != u16::MAX
     }
 
+    /// Did a closure capture binding `v`, or did `v` hold one?  Asked on pass 1; pass 2 finds the
+    /// split at its statement.
+    fn took_part_in_a_closure(&self, v: u16) -> bool {
+        self.first_pass
+            && crate::keys::rebound_names()
+            && (self.captured_vars.contains(&(self.context, v))
+                || matches!(self.vars.tp(v).base(), Type::Function(..)))
+    }
+
+    /// The variables of this body the lambda just parsed captured, for
+    /// [`Self::rebind_split_unforced`].
+    pub(crate) fn note_captured_vars(&mut self, captured: &[(String, Type)]) {
+        if !self.first_pass {
+            return;
+        }
+        for (name, _) in captured {
+            let v = self.vars.var(crate::variables::VarName::written(name));
+            if v != u16::MAX {
+                self.captured_vars.insert((self.context, v));
+            }
+        }
+    }
+
+    /// Pass 1, before a lambda is entered: each name the lambda may capture whose binding took over
+    /// the variable of an ended one gets a variable apart (loft#3017).  The bind could not know that
+    /// a closure would follow; pass 2 finds the split at its statement.
+    pub(crate) fn split_rebound_names(&mut self) {
+        if !self.first_pass || self.rebound_at.is_empty() || !crate::keys::rebound_names() {
+            return;
+        }
+        let mut rebound: Vec<(u16, (u32, u32))> = self
+            .rebound_at
+            .iter()
+            .filter(|((c, _), _)| *c == self.context)
+            .map(|((_, v), at)| (*v, *at))
+            .collect();
+        rebound.sort_unstable();
+        for (old, (line, pos)) in rebound {
+            let name = self.vars.written_name(old).to_string();
+            let kind = self.vars.name_kind(old);
+            if self.vars.var(crate::variables::VarName::new(&name, kind)) != old
+                || self.binding_ended(old)
+            {
+                continue;
+            }
+            let own = format!(
+                "{name}#{}",
+                u64::from(line) * 100_000 + u64::from(pos.min(99_999))
+            );
+            let tp = self.vars.tp(old).clone();
+            let v = self.vars.add_variable(
+                crate::variables::VarName::new(&own, kind),
+                &tp,
+                &mut self.lexer,
+            );
+            if v == u16::MAX {
+                continue;
+            }
+            self.rebound_at.remove(&(self.context, old));
+            self.vars
+                .set_name(crate::variables::VarName::new(&name, kind), v);
+            self.split_at
+                .insert((self.context, line, pos, name.clone()), v);
+            self.first_bind_at.insert((self.context, v), (line, pos));
+            let bound = self.bound_in_block.get(&(true, self.context, old)).copied();
+            if let Some(at) = bound {
+                self.bound_in_block.insert((true, self.context, v), at);
+            }
+            // The spelling is the ended binding's again where the block that bound it closes.
+            let depth = bound
+                .and_then(|(b, _)| b)
+                .and_then(|b| self.block_path.iter().position(|&p| p == b));
+            let frames = self.block_rebinds.len();
+            let frame = depth.map_or(0, |d| {
+                (d + 1 + frames).saturating_sub(self.block_path.len())
+            });
+            if let Some(frame) = self
+                .block_rebinds
+                .get_mut(frame.min(frames.saturating_sub(1)))
+            {
+                frame.push((name, old));
+            }
+        }
+    }
+
+    /// Pass 2, before a statement's target is read: the variable pass 1 split its bind off to takes
+    /// the spelling now.  Read first, the target was the ended binding's place — its cell where a
+    /// closure writes it — and the new binding's value went there (loft#3017).
+    pub(crate) fn repoint_split_bind(&mut self) {
+        let crate::lexer::LexItem::Identifier(name) = &self.lexer.peek().has else {
+            return;
+        };
+        let name = name.clone();
+        let (line, pos) = self.assign_at;
+        let Some(&v) = self.split_at.get(&(self.context, line, pos, name.clone())) else {
+            return;
+        };
+        let old = self.vars.var(crate::variables::VarName::written(&name));
+        if self.first_pass || old == v || old == u16::MAX {
+            return;
+        }
+        self.vars.set_name(
+            crate::variables::VarName::new(&name, self.vars.name_kind(old)),
+            v,
+        );
+        if let Some(frame) = self.block_rebinds.last_mut() {
+            frame.push((name, old));
+        }
+    }
+
+    /// Did pass 1 split the bind of the statement at `start` off to variable `v`?
+    pub(crate) fn split_off_at(&self, start: &Position, v: u16) -> bool {
+        !self.first_pass
+            && self.split_at.iter().any(|((context, line, pos, _), nr)| {
+                *nr == v && (*context, *line, *pos) == (self.context, start.line, start.pos)
+            })
+    }
+
+    /// Pass 1, where `lambda` ends: the name of its own each captured variable has.
+    pub(crate) fn note_captured_own(&mut self, lambda: u32) {
+        if !self.first_pass {
+            return;
+        }
+        for (name, _) in &self.captured_names {
+            if let Some(own) = self.capture_own.get(name) {
+                self.captured_own
+                    .insert((lambda, name.clone()), own.clone());
+            }
+        }
+    }
+
+    /// The name of its own the variable has that `lambda` captures as `spelled`, `None` where that
+    /// is the spelling.  An instance of a template's lambda captures what the template's does.
+    pub(crate) fn captured_own_name(&self, lambda: u32, spelled: &str) -> Option<&String> {
+        let mut at = lambda;
+        while (at as usize) < self.data.definitions.len() {
+            if let Some(own) = self.captured_own.get(&(at, spelled.to_string())) {
+                return Some(own);
+            }
+            at = self.data.def(at).instance_of;
+        }
+        None
+    }
+
+    /// The spelling under which `lambda` would capture the variable whose own name is `variable`,
+    /// `None` where that spelling is another variable's in it.
+    pub(crate) fn captured_as<'n>(&self, lambda: u32, variable: &'n str) -> Option<&'n str> {
+        let spelled = variable.split('#').next().unwrap_or(variable);
+        let captured = self.captured_own_name(lambda, spelled);
+        (captured.map_or(spelled, String::as_str) == variable).then_some(spelled)
+    }
+
+    /// The variable of the body being parsed that `lambda` captures as `spelled`.
+    pub(crate) fn captured_variable(&self, lambda: u32, spelled: &str) -> u16 {
+        let own = self.captured_own_name(lambda, spelled);
+        self.vars
+            .var_by_own_name(own.map_or(spelled, String::as_str))
+    }
+
+    /// The slot of record `rec` in which `lambda` captures the variable whose own name is
+    /// `variable`, `usize::MAX` where it captures none.
+    pub(crate) fn variable_attr(&self, lambda: u32, rec: u32, variable: &str) -> usize {
+        self.captured_as(lambda, variable)
+            .map_or(usize::MAX, |spelled| {
+                self.capture_attr(lambda, rec, spelled)
+            })
+    }
+
     /// `@FR-B-Scope`, loft#2913 — the per-loop twin of [`Self::rebind_split_unforced`]: a
     /// body local bound again in ANOTHER loop, at a known type, after the binding it ended
     /// was left untyped by pass 1.  Pass 1 splits it; pass 2 needs no answer of its own,
@@ -739,7 +921,8 @@ impl Parser {
     /// (loft#1145), so the name already resolves to the split.  The caller asks it only of a
     /// known value type.
     pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
-        self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
+        self.took_part_in_a_closure(old)
+            || self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
     }
 
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended
@@ -765,12 +948,21 @@ impl Parser {
             &mut self.lexer,
         );
         if v != u16::MAX {
-            // Assigned by the statement that split it; the caller's own mark went to `old`.
-            self.vars.defined(v);
+            // Assigned by the statement that split it; the caller's own mark went to `old`.  On
+            // pass 2 only, as a body local's: pass 2 inherits the mark, and a cell is made where
+            // its variable holds nothing yet.
+            if !self.first_pass {
+                self.vars.defined(v);
+            }
             self.vars.set_name(
                 crate::variables::VarName::new(&name, self.vars.name_kind(old)),
                 v,
             );
+            if self.first_pass {
+                let (line, pos) = self.assign_at;
+                self.split_at
+                    .insert((self.context, line, pos, name.clone()), v);
+            }
             if let Some(frame) = self.block_rebinds.last_mut() {
                 frame.push((name, old));
             }
@@ -834,6 +1026,25 @@ impl Parser {
         // each instance (`Parser::TV_FIELD`, bound by `bind_instance_code`).
         // Inside the function a `$`-reading default was lowered into, `$` is that function's
         // first parameter (`dollar_record`), which IS `Var(0)` there too.
+        // A lambda in that function captures the parameter, as it does any other.
+        let in_lambda = name == "$" && self.in_lambda_body();
+        if in_lambda && self.init_field_tracking {
+            self.init_reads_record = true;
+            // (Read in place, a lambda has no record to take a field's type from.)
+            self.default_reads_later = true;
+        }
+        if in_lambda && let Some(record) = self.dollar_record {
+            let tp = self.parse_var_inner(code, Self::RECORD_PARAM, parent_tp, name_pos);
+            if self.init_field_tracking {
+                self.init_dollar_uses += 1;
+                self.init_captured_record = Some(code.clone());
+            }
+            // (Taken as its enum, a generic enum's variant is still the variant `$` names.)
+            return match tp.base() {
+                Type::Enum(_, true, deps) => Type::Reference(record, deps.clone()),
+                _ => tp,
+            };
+        }
         if name == "$"
             && let Some(record) = self.dollar_record
         {
@@ -1174,6 +1385,7 @@ impl Parser {
             let closure_d_nr = self.data.def(self.context).closure_record();
             let fnr = self.capture_attr(self.context, closure_d_nr, name);
             *code = self.closure_capture_read(closure_d_nr, fnr);
+            *code = self.captured_link_place(name, std::mem::replace(code, Value::Null));
             // @PLN93 (#511): a collection capture's stored attr is a `Reference` DbRef,
             // but the body must see the ORIGINAL collection type (from capture_context)
             // so `h[key]` / iteration type-check — the DbRef value read via OpGetDbRef is
@@ -1511,6 +1723,7 @@ impl Parser {
                 *code = Value::Var(v_nr);
             } else {
                 *code = self.get_field(closure_d_nr, fnr, Value::Var(self.closure_param));
+                *code = self.captured_link_place(name, std::mem::replace(code, Value::Null));
                 // A collection capture's stored attr is a `Reference` DbRef, but the body
                 // must see the original collection type (from capture_context) — the value
                 // (a 12-byte DbRef read via OpGetDbRef) is exactly what a collection var is.
@@ -3176,7 +3389,7 @@ impl Parser {
     ///
     /// Takes `&mut` and rewrites nothing: `visit_constant_vars` is the exhaustive walker,
     /// and a read-only twin of it would be a second list of the same facts.
-    fn constant_carries_no_slot(code: &mut Value) -> bool {
+    pub(super) fn constant_carries_no_slot(code: &mut Value) -> bool {
         let mut sentinel = false;
         crate::parser::definitions::visit_constant_vars(code, &mut |v| {
             if *v == u16::MAX {
@@ -3493,6 +3706,7 @@ impl Parser {
             } else if self.data.def_type(d_nr) == DefType::Constant {
                 let mut const_code = self.data.def(d_nr).code().clone();
                 let const_tp = self.data.def(d_nr).returned().clone();
+                self.read_untyped_constant = self.first_pass && const_tp.has_unknown();
                 // loft#962 — a constant reached before pass 2 has re-read its own
                 // declaration still holds pass 1's answer, and pass 1 resolves names
                 // against an incomplete table.  `create_var` has no frame at file scope,
@@ -3937,6 +4151,10 @@ impl Parser {
                 // inferred: that refusal is the report, so answer "reported" and let the caller
                 // poison the value rather than add an "Unknown variable" per read (loft#2085).
                 if self.vars.is_argument(*nr) && self.vars.tp(*nr).is_unknown() {
+                    return true;
+                }
+                if self.starts_binding(*nr) {
+                    // `read-in-own-binding` named the read already.
                     return true;
                 }
                 let name = self.vars.name(*nr).to_string();
@@ -5394,13 +5612,7 @@ impl Parser {
             }
             self.vars.defined(for_var);
             let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
-            let if_step = if self.lexer.has_token("if") {
-                let mut if_expr = Value::Null;
-                self.expression(&mut if_expr);
-                if_expr
-            } else {
-                Value::Null
-            };
+            let if_step = self.loop_filter();
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
             // length (`@FR-I-For`), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
@@ -5449,7 +5661,15 @@ impl Parser {
             let in_loop = self.in_loop;
             self.in_loop = true;
             let mut block = Value::Null;
+            let captures = self.take_is_captures();
+            // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
+            let body_at = self.lexer.peek().position;
+            let loop_writes = self.loop_writes_begin(&body_at);
+            let filter_facts = self.assume_filter(&if_step);
             let format_type = self.parse_block("for", &mut block, &Type::Unknown(0));
+            self.loop_writes_end(loop_writes);
+            self.place_is_captures(captures, &mut block);
+            self.forget_facts(filter_facts);
             self.change_var_type(*append_value, &format_type);
             self.in_loop = in_loop;
             let is_coro = matches!(in_type.base(), Type::Iterator(..))
@@ -7415,7 +7635,9 @@ impl Parser {
             self.check_visibility("literal-field", td_nr, nr);
         }
         if nr == usize::MAX {
-            if let Some(s) = self.suggest_field_name(td_nr, &field) {
+            if self.default_awaits_field_of(td_nr) {
+                self.default_reads_later = true;
+            } else if let Some(s) = self.suggest_field_name(td_nr, &field) {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -7462,11 +7684,9 @@ impl Parser {
             // loft#926 — is this collection field being given records, or is it the
             // `field: []` that constructing a linked group writes for every member?  An
             // empty literal is exactly two tokens, so the question is answered by looking
-            // at them and putting the cursor straight back.  Scoped to a collection field
-            // with the advice enabled, so no other parse meets the lookahead.
-            if crate::keys::linked_group_lint_enabled()
-                && Self::collection_element(&td_base).is_some()
-            {
+            // at them and putting the cursor straight back.  Scoped to a collection field,
+            // so no other parse meets the lookahead.
+            if Self::collection_element(&td_base).is_some() {
                 let before = self.lexer.link();
                 let empty = self.lexer.has_token("[") && self.lexer.has_token("]");
                 self.lexer.revert(before);
@@ -7660,11 +7880,14 @@ impl Parser {
                 // — is written through its field after the re-init, so the #330 hoist below
                 // cannot reach it: watch for the author naming the local, or a view of it,
                 // inside it (see `Parser::rebuild_watch`).
+                // Any other member runs before the re-init, so it reads the old record; but a
+                // lambda in it that captures the local holds that record on, and `@FR-L-CapRebind`
+                // moves the local to a fresh store instead of refilling the one it holds.
+                let collection_member = primed && crate::parser::vectors::is_collection(&td_base);
                 let watch = match self_read_root {
                     Some((xv, off))
-                        if primed
-                            && off == crate::use_analysis::ANY_FIELD
-                            && crate::parser::vectors::is_collection(&td_base)
+                        if off == crate::use_analysis::ANY_FIELD
+                            && (collection_member || crate::keys::caprebind_mint())
                             && (matches!(self.vars.tp(xv).base(), Type::Reference(d, _) if *d == td_nr)
                                 || self.is_variant_of_local(xv, td_nr)) =>
                     {
@@ -7672,7 +7895,13 @@ impl Parser {
                     }
                     _ => None,
                 };
-                let outer_watch = watch.map(|xv| self.arm_rebuild_watch(xv));
+                let outer_watch = watch.map(|xv| {
+                    if collection_member {
+                        self.arm_rebuild_watch(xv)
+                    } else {
+                        self.arm_capture_watch(xv)
+                    }
+                });
                 let value_pos = *self.lexer.peek_pos();
                 // An enum field primed above was zeroed: the variant literal built in it
                 // needs no reset (`variant_place_reset`).
@@ -7920,15 +8149,21 @@ impl Parser {
                     sinks.hoists.push(v_set(own, view));
                 }
             }
-            if let Some(bulk) = self.handle_field(
+            let shared = self.group_given(td_nr, &field, &sinks.filled_collections);
+            // `@FR-L-CapOwn` — a literal written into a place the program reads (`s.h = H { f: … }`)
+            // replaces the closures that place held, as `s.h.f = …` does.
+            let displaces = std::mem::replace(&mut self.fn_field_displaces, sinks.projection_place);
+            let bulk = self.handle_field(
                 td_nr,
                 code,
                 list,
                 &field,
                 &mut value,
                 &exp_tp,
-                Some(&value_at),
-            ) {
+                (Some(&value_at), shared),
+            );
+            self.fn_field_displaces = displaces;
+            if let Some(bulk) = bulk {
                 sinks.group_fills.push(bulk);
             }
         }
@@ -8436,36 +8671,59 @@ impl Parser {
         inst
     }
 
+    /// Field `a` of `d` where it was declared: an instance's is its template's, by name — a
+    /// template also holds its methods, and one may stand between two fields.
+    fn declared_field(&self, d: u32, a: usize) -> (u32, usize) {
+        let def = self.data.def(d);
+        // A variant of a generic enum's instance: the variant of that name in the template.
+        let template = if def.def_type() == DefType::EnumValue && def.parent != u32::MAX {
+            self.data
+                .variant_of(self.data.def(def.parent).instance_of, def.name())
+        } else {
+            def.instance_of
+        };
+        if template == u32::MAX {
+            return (d, a);
+        }
+        match self
+            .data
+            .attr(template, &self.data.def(d).attributes()[a].name)
+        {
+            usize::MAX => (d, a),
+            at => (template, at),
+        }
+    }
+
+    /// The `assert(…)` on field `a` of `d`, bound to `d`.  An instance runs its TEMPLATE's:
+    /// the copy `instance_def` took can predate the template's pass-2 parse, which is when a
+    /// field check is stored.
+    pub(crate) fn field_check(&mut self, d: u32, a: usize) -> Value {
+        let (owner, a) = self.declared_field(d, a);
+        let code = self.data.def(owner).attributes()[a].check.clone();
+        self.bind_instance_code(code, d)
+    }
+
+    /// The stored default of field `a` of `d`, bound to `d`: an instance reads its TEMPLATE's, as
+    /// [`Parser::field_check`] does, since what it calls may be declared below the struct.
+    pub(crate) fn field_default_code(&mut self, d: u32, a: usize) -> Value {
+        let (owner, a) = self.declared_field(d, a);
+        let code = self.data.attr_value(owner, a);
+        let code = self.bind_instance_code(code, d);
+        let own = self.record_param_type(d);
+        self.instance_default(code, &[own])
+    }
+
+    /// The message of that check, read where [`Parser::field_check`] reads the check.
+    pub(crate) fn field_check_message(&self, d: u32, a: usize) -> Value {
+        let (owner, a) = self.declared_field(d, a);
+        self.data.def(owner).attributes()[a].check_message.clone()
+    }
+
     /// Bind code a generic struct's declaration lowered — a field `assert`, a stored default
     /// that reads the record — to its instance `d` (@PLN165): each field read the template
     /// deferred (`Parser::TV_FIELD` naming the template, whose positions depend on the
     /// arguments) becomes the instance's own read, as its twin's declaration lowered it.
     /// Any other definition's code is returned as it is.
-    /// The `assert(…)` on field `a` of `d`, bound to `d`.  An instance runs its TEMPLATE's:
-    /// the copy `instance_def` took can predate the template's pass-2 parse, which is when a
-    /// field check is stored.
-    pub(crate) fn field_check(&mut self, d: u32, a: usize) -> Value {
-        let template = self.data.def(d).instance_of;
-        let owner = if template != u32::MAX && a < self.data.def(template).attributes().len() {
-            template
-        } else {
-            d
-        };
-        let code = self.data.def(owner).attributes()[a].check.clone();
-        self.bind_instance_code(code, d)
-    }
-
-    /// The message of that check, read where [`Parser::field_check`] reads the check.
-    pub(crate) fn field_check_message(&self, d: u32, a: usize) -> Value {
-        let template = self.data.def(d).instance_of;
-        let owner = if template != u32::MAX && a < self.data.def(template).attributes().len() {
-            template
-        } else {
-            d
-        };
-        self.data.def(owner).attributes()[a].check_message.clone()
-    }
-
     pub(crate) fn bind_instance_code(&mut self, mut code: Value, d: u32) -> Value {
         let template = self.data.def(d).instance_of;
         if template == u32::MAX || code == Value::Null {
@@ -8477,7 +8735,9 @@ impl Parser {
                 && let [Value::Int(open), Value::Int(f_nr), receiver] = &bl.operators[..]
                 && *open as u32 == template
             {
-                let (f_nr, receiver) = (*f_nr as usize, receiver.clone());
+                // (By name, as `declared_field`: the template's methods stand among its fields.)
+                let name = self.data.attr_name(template, *f_nr as usize);
+                let (f_nr, receiver) = (self.data.attr(d, &name), receiver.clone());
                 *v = self.get_field(d, f_nr, receiver);
             }
         });
@@ -8534,9 +8794,27 @@ impl Parser {
     /// every variable viewing its store — the set `reads_place` asks of a staged field, so the
     /// two roads agree on what reads the destination (`@FR-R-InPlaceLiteral`).  Answers the
     /// outer watch, which the caller puts back.
-    fn arm_rebuild_watch(&mut self, dest: u16) -> (Vec<u16>, bool) {
-        let mut watch: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
-        watch.push(dest);
+    fn arm_rebuild_watch(&mut self, dest: u16) -> (RebuildWatch, bool) {
+        let mut vars: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
+        vars.push(dest);
+        let watch = RebuildWatch {
+            context: self.context,
+            vars,
+            captures_only: false,
+        };
+        (
+            std::mem::replace(&mut self.rebuild_watch, watch),
+            std::mem::replace(&mut self.rebuild_watch_hit, false),
+        )
+    }
+
+    /// [`Self::arm_rebuild_watch`] for a member that only a lambda capturing `dest` declines.
+    fn arm_capture_watch(&mut self, dest: u16) -> (RebuildWatch, bool) {
+        let watch = RebuildWatch {
+            context: self.context,
+            vars: vec![dest],
+            captures_only: true,
+        };
         (
             std::mem::replace(&mut self.rebuild_watch, watch),
             std::mem::replace(&mut self.rebuild_watch_hit, false),
@@ -9140,26 +9418,8 @@ impl Parser {
             self.advise_linked_group_fill(td_nr, &sinks.filled_collections, &literal_pos);
             let primed = std::mem::take(&mut sinks.group_primed);
             self.object_init(&mut list, td_nr, 0, code, &found_fields, &primed);
-            // loft#1266 — the linked-group maintenance a bulk vector fill skips, emitted
-            // once the whole body is read and AFTER `object_init`, which is the last thing
-            // that can write a member's header.  A member this literal filled itself is
-            // skipped: it owns its records, and indexing the group's into it releases them
-            // out from under the member that holds them (measured on the loft#889 shape,
-            // where only `LOFT_POISON=1` shows the read landing on freed bytes).
             let fills = std::mem::take(&mut sinks.group_fills);
-            let skip: std::collections::HashSet<u16> = sinks
-                .filled_collections
-                .iter()
-                .map(|f| self.field_position(td_nr, f))
-                .collect();
-            self.group_keyed_member_writes(&mut list, code, td_nr, &skip);
-            if !fills.is_empty() {
-                let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
-                for to in &fills {
-                    let ops = self.keyed_sibling_view_fills(to, &parent_ty, &skip);
-                    list.extend(ops);
-                }
-            }
+            self.group_fills_owed(&mut list, code, td_nr, &fills, &sinks.filled_collections);
             // emit all field constraint checks after construction completes.
             let assert_dnr = self.data.def_nr("n_assert");
             for a_nr in 0..self.data.def(td_nr).attributes().len() {
@@ -10144,14 +10404,32 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Default-Field` — the record of type `d` that stands `pos` bytes into `code`: what `$`
+    /// names in the defaults of a struct field that was itself left out.
+    fn record_at(&mut self, d: u32, code: &Value, pos: u16) -> Value {
+        if pos == 0 {
+            return code.clone();
+        }
+        let kt = Value::Int(i32::from(self.data.def(d).known_type()));
+        self.cl(
+            "OpGetField",
+            &[code.clone(), Value::Int(i32::from(pos)), kt],
+        )
+    }
+
     /// Recursively replace `Value::Var(0)` (the record placeholder used in field default
     /// expressions) with the actual record reference from the calling context.
     pub(crate) fn replace_record_ref(mut val: Value, record: &Value) -> Value {
-        val.map_nodes(&mut |n| {
+        // What was put in is not walked again: `record` is an expression of the CALLER's frame,
+        // where variable 0 is a variable of its own.
+        fn put(n: &mut Value, record: &Value) {
             if matches!(n, Value::Var(0)) {
                 *n = record.clone();
+            } else {
+                n.for_each_child_mut(&mut |c| put(c, record));
             }
-        });
+        }
+        put(&mut val, record);
         val
     }
 
@@ -10241,22 +10519,43 @@ impl Parser {
         groups
     }
 
+    /// loft#1266 — the linked-group maintenance that a bulk vector fill skips, for a literal of `d`
+    /// built at `code` whose body gave the fields `filled`; `fills` names the places filled in bulk.
+    /// It runs once the whole body is read and after `object_init`, which is the last thing that
+    /// can write a member's header.
+    pub(super) fn group_fills_owed(
+        &mut self,
+        list: &mut Vec<Value>,
+        code: &Value,
+        d: u32,
+        fills: &[Value],
+        filled: &HashSet<String>,
+    ) {
+        self.group_keyed_member_writes(list, code, d);
+        if fills.is_empty() {
+            return;
+        }
+        let parent_ty = Type::Reference(d, crate::data::Deps::none());
+        // A second member the literal gives records to has filed them in this one's views already:
+        // those forget them, and the walk of the vector finds them all.
+        let handed: HashSet<u16> = filled.iter().map(|f| self.field_position(d, f)).collect();
+        for to in fills {
+            let holders = self.group_holders(to, Some(&parent_ty));
+            if self.group_filled_twice(&holders, &handed) {
+                list.extend(self.group_sibling_resets(&holders));
+            }
+            list.extend(self.group_sibling_fills(&holders));
+        }
+    }
+
     /// A whole KEYED value a literal (or a field default) writes into a member
     /// of a linked group reaches the group's other members (`@FR-Col-Group`): the member's
     /// `OpReplaceKeyed` becomes the group's fill ([`Parser::keyed_group_fill`]).
     ///
-    /// Only where that member is the one the literal gives records to.  A literal filling
-    /// several members hands each its own records, and those members are left as written —
-    /// the rule the vector member's fill follows (`skip`, loft#1266), and the shape
-    /// `linked-group-double-fill` advises on.  Run once the body is read, because which
-    /// members the literal fills is not known before.
-    pub(crate) fn group_keyed_member_writes(
-        &mut self,
-        list: &mut [Value],
-        code: &Value,
-        td_nr: u32,
-        filled: &HashSet<u16>,
-    ) {
+    /// A literal filling several members hands each its own records, and all of them are the
+    /// group's (`linked-group-double-fill` advises on the shape).  Run once the body is read,
+    /// ahead of the vector members' re-index, which walks what these filed.
+    fn group_keyed_member_writes(&mut self, list: &mut [Value], code: &Value, td_nr: u32) {
         if self.first_pass {
             return;
         }
@@ -10282,12 +10581,7 @@ impl Parser {
                 continue;
             };
             let off = *off as u16;
-            let members = self.database.keyed_group_members(struct_tp, off);
-            if members.is_empty()
-                || members
-                    .iter()
-                    .any(|(o, _, _)| *o != off && filled.contains(o))
-            {
+            if self.database.keyed_group_members(struct_tp, off).is_empty() {
                 continue;
             }
             let kt = (*tp_val & 0x7FFF) as u16;
@@ -10636,8 +10930,7 @@ impl Parser {
             // OpDatabase/set_default_value.  The Reference-recursion / to_default paths
             // below would write inner-struct field defaults over the inline enum bytes
             // and corrupt the record; "absent" is exactly discriminant 0, so skip it.
-            let default = self.data.attr_value(td_nr, aid);
-            let mut default = self.bind_instance_code(default, td_nr);
+            let mut default = self.field_default_code(td_nr, aid);
             let tagged = match tp.base() {
                 Type::Enum(e, true, _) if self.data.def(*e).name.starts_with("__nullable<") => {
                     Some(*e)
@@ -10822,9 +11115,11 @@ impl Parser {
                 // freed at scope end (NOT skip_free, unlike the `s = Idle`
                 // assignment case where the LHS owns the store directly).
                 let fresh = self.vars.work_refs(&tp, &mut self.lexer);
-                default = Self::rehome_variant_default(default, own, fresh, code);
+                let record = self.record_at(td_nr, code, pos);
+                default = Self::rehome_variant_default(default, own, fresh, &record);
             } else {
-                default = Self::replace_record_ref(default, code);
+                let record = self.record_at(td_nr, code, pos);
+                default = Self::replace_record_ref(default, &record);
             }
             // loft#698 — a default that CALLS something (the function a default needing a
             // temporary is lowered into, or a plain `= mk()`) is stored with its user
@@ -10920,6 +11215,19 @@ impl Parser {
         listed || !self.field_store_mismatch("=", u16::MAX, field, value)
     }
 
+    /// Does `built` build a closure, and does each capture a list or a scalar?  A captured record is
+    /// released by its block unless its closure is seen to stay in a struct, and a copy that first
+    /// releases what it replaces hides that struct (`capture_adoption::field_host_builds`).
+    fn captures_only_lists(&self, built: &Value) -> bool {
+        let set_dbref = self.data.def_nr("OpSetDbRef");
+        built.any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "fn_ref_field_set"))
+            && !built.any_node(&mut |n| {
+                matches!(n, Value::Call(d, args) if *d == set_dbref
+                    && matches!(args.get(2).map(Value::unspan), Some(Value::Var(x))
+                        if !Self::is_collection_type(self.vars.tp(*x).base())))
+            })
+    }
+
     // Eight with `self`, and the list is two groups that are already named: the FIELD being
     // handled (`td_nr` / `field` / `value` / `exp_tp`) and where its output goes (`code` /
     // `list` / `sinks`, of which `sinks` is itself the bundle for the literal-level
@@ -10936,7 +11244,7 @@ impl Parser {
         field: &str,
         value: &mut Value,
         exp_tp: &Type,
-        value_at: Option<&Position>,
+        (value_at, shared): (Option<&Position>, bool),
     ) -> Option<Value> {
         let nr = self.data.attr(td_nr, field);
         let td = self.data.attr_type(td_nr, nr);
@@ -11132,7 +11440,10 @@ impl Parser {
                     // what leaves it absent.
                     // A callee one of whose exits answers a constant or a parameter is placed
                     // too, its answer copied in when it is not the field (`place_answer_copy`).
+                    // A field that holds the records another member of its group was given
+                    // (`shared`) is appended to: a callee starts its buffer empty.
                     if whole == "OpAppendVector"
+                        && !shared
                         && let Some((vr, foreign)) = self.place_buffer_of(&field_ref, value)
                     {
                         self.vars.mark_inline_ref(vr);
@@ -11163,10 +11474,8 @@ impl Parser {
                     // of a group that is simply empty.  The assignment and append spellings
                     // gained this in loft#1152; the constructor is their sibling.
                     //
-                    // Recorded rather than emitted, because which siblings are owed it is not
-                    // decidable here: a member the SAME literal fills owns its own records and
-                    // must be left alone, and a member later in the literal has not been seen
-                    // yet.  `parse_object` knows both once the body is read.
+                    // Recorded rather than emitted: a member later in the literal may add records
+                    // to the vector, and one walk at the end indexes them all.
                     return Some(field_ref);
                 }
                 list.push(value.clone());
@@ -11229,18 +11538,8 @@ impl Parser {
                     ));
                 } else {
                     let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
-                    let (parent, parent_tp_id, field_nr) =
-                        self.fill_keyed_site(&field_ref, &parent_ty, kt);
-                    list.push(self.cl(
-                        "OpFillKeyed",
-                        &[
-                            parent,
-                            value.clone(),
-                            Value::Int(tp_val),
-                            Value::Int(i32::from(parent_tp_id)),
-                            Value::Int(i32::from(field_nr)),
-                        ],
-                    ));
+                    let fill = self.fill_keyed_op(&field_ref, &parent_ty, kt, tp_val, value, 0);
+                    list.push(fill);
                 }
             } else {
                 list.push(value.clone());
@@ -11298,7 +11597,20 @@ impl Parser {
                     self.field_store_refusal(exp_tp, &td, Some(&named));
                 }
             }
-            list.push(self.set_field_no_check(td_nr, nr, 0, code.clone(), value.clone()));
+            let mut write = self.set_field_no_check(td_nr, nr, 0, code.clone(), value.clone());
+            // A struct built apart and copied over a member releases the closures of the one it
+            // replaces.
+            if self.fn_field_displaces
+                && crate::keys::field_write_release()
+                && self.captures_only_lists(value)
+                && let copy = self.data.def_nr("OpCopyRecord")
+                && let Value::Call(d, args) = write.unspan_mut()
+                && *d == copy
+                && let [_, place, _] = args.as_mut_slice()
+            {
+                *place = self.release_displaced_closures(place, exp_tp);
+            }
+            list.push(write);
         }
         None
     }

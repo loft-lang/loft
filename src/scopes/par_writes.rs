@@ -374,12 +374,13 @@ fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<S
         .collect();
     let clos_taint = 1u64 << clos_attr.min(63);
     let links = collect_refvar_links(def, data);
-    let mut out: Vec<String> = def
-        .mutated_captures
-        .iter()
-        .filter(|n| captures.contains(n))
-        .cloned()
-        .collect();
+    // The body writes a capture by its spelling; the slot bears the variable's own name.
+    let written = |slot: &String| {
+        let spelled = crate::variables::author_spelling(slot);
+        let mutated = &def.mutated_captures;
+        mutated.contains(slot) || mutated.contains(&spelled)
+    };
+    let mut out: Vec<String> = captures.iter().filter(|c| written(c)).cloned().collect();
     let mut every = false;
     let mut nested = Vec::new();
     def.code.walk(&mut |node| match node {
@@ -390,9 +391,11 @@ fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<S
         }
         Value::Call(f, args) if !every && (*f as usize) < data.definitions.len() => {
             let callee = &data.definitions[*f as usize];
-            if !callee.is_loft_defined() {
+            if !data.loft_defined(*f) {
                 return;
             }
+            // `@FR-C-Arms` — a callee placed from its header answers from the chains its body gave.
+            let placed = super::placed_fact(data, *f, super::FACT_PAR_WRITE);
             for (k, a) in args.iter().enumerate() {
                 if callee
                     .attributes
@@ -400,11 +403,14 @@ fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<S
                     .is_some_and(|at| !at.hidden && param_can_alias_store(&at.typedef))
                     && arg_may_alias_tainted(a, def, &links, data, clos_taint)
                 {
-                    let callee_links = collect_refvar_links(callee, data);
                     let mask = (1u64 << k.min(63), 0);
-                    if walk_deep_parent_write(&callee.code, data, *f, mask, &callee_links, visited)
-                        .is_some()
-                    {
+                    let writes = if let Some(fact) = placed {
+                        fact.and_then(|t| placed_chain(t, mask))
+                    } else {
+                        let callee_links = collect_refvar_links(callee, data);
+                        walk_deep_parent_write(&callee.code, data, *f, mask, &callee_links, visited)
+                    };
+                    if writes.is_some() {
                         every = true;
                     }
                 }

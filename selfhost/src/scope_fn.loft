@@ -39,14 +39,32 @@ pub fn name(f: ir::Function, v: integer) -> text {
 }
 
 // The name as the author wrote it, without the
-// `#<n>` a split binding carries (`e#900028` is the author's `e`).
+// `#<n>` or `#b<n>` a split binding carries (`e#900028` is the author's `e`).
 pub fn written_name(f: ir::Function, v: integer) -> text {
-  nm = name(f, v);
+  spelled(name(f, v))
+}
+
+// `Function::holds_record_of`: the own name of the `&` link whose record local `v` holds
+// (`el_group::hold`), empty for any other.
+pub fn holds_record_of(f: ir::Function, v: integer) -> text {
+  nm = fn_label(f, v);
+  cut = nm.rfind("_") ?? 0;
+  if !nm.starts_with("_held_") || cut <= 6 { "" } else { nm[6..cut] }
+}
+
+pub fn spelled(nm: text) -> text {
   h = nm.rfind("#");
-  if h == null || h! == 0 || h! + 1 >= len(nm) {
+  if h == null || h! == 0 {
     return nm;
   }
-  for ch in nm[h! + 1..] {
+  number = nm[h! + 1..];
+  if starts_with(number, "b") {
+    number = number[1..];
+  }
+  if len(number) == 0 {
+    return nm;
+  }
+  for ch in number {
     if ch < '0' || ch > '9' {
       return nm;
     }
@@ -57,6 +75,10 @@ pub fn written_name(f: ir::Function, v: integer) -> text {
 // `Function::shown_name`: the written name, and for the result of a `par` loop the name its
 // clause gives it.  For a message only.
 pub fn shown_name(f: ir::Function, v: integer) -> text {
+  link = holds_record_of(f, v);
+  if link != "" {
+    return spelled(link);
+  }
   nm = written_name(f, v);
   // (The row counts as named by the program, so its label is empty.)
   if f.variables[v]?.user_named ?? false { par_row_name(nm) } else { nm }
@@ -226,6 +248,21 @@ pub fn var(f: ir::Function, nm: text) -> integer {
     }
   }
   -1
+}
+
+// `Function::var_by_own_name` (`@FR-B-Scope`): the variable whose own name is `own` (`q#300091`),
+// whichever one the spelling reaches; a parameter whose name passed to a local is that local.
+pub fn var_by_own_name(f: ir::Function, own: text) -> integer {
+  named = var(f, own);
+  if named >= 0 && name(f, named) == own {
+    return named;
+  }
+  for x in f.variables {
+    if !x.argument && x.name == own {
+      return x#index;
+    }
+  }
+  named
 }
 
 // Does `n` name `v` anywhere (`names_var_here`: a read, a `Set`
@@ -456,7 +493,7 @@ pub fn native_writes(b: ir::Bundle, c: integer, i: integer) -> boolean {
     return false;
   }
   d = b.data.definitions[c]!;
-  if d.name.starts_with("Op") || (len(d.code) > 0 && !(d.code[0]! is NdNull)) {
+  if d.name.starts_with("Op") || !binds::native_callee(b, c) {
     return false;
   }
   at = d.attributes[i] ?? return false;
@@ -716,6 +753,16 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
 pub fn def_nr(b: ir::Bundle, nm: text) -> integer {
   for d in b.data.definitions {
     if d.name == nm && !d.made {
+      return d#index;
+    }
+  }
+  -1
+}
+
+// `Data::made_nr`: the definition the compiler made under the name `nm`, -1 for none.
+pub fn made_nr(b: ir::Bundle, nm: text) -> integer {
+  for d in b.data.definitions {
+    if d.name == nm && d.made {
       return d#index;
     }
   }
@@ -1029,6 +1076,27 @@ fn any_holds_dbref(elems: vector<ir::TypeT>) -> boolean {
     }
   }
   false
+}
+
+// Are `a` and `b` function types that take the same and answer the same?
+pub fn same_signature(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  match base(a) {
+    TyFunction { args: xs, result: x, consts: cx } => match base(b) {
+      TyFunction { args: ys, result: y, consts: cy } => {
+        if len(xs) != len(ys) || ((cx >> 32) & 1) != ((cy >> 32) & 1) || !shape_eq(x, y) {
+          return false;
+        }
+        for p in xs {
+          if !shape_eq(p, ys[p#index]!) {
+            return false;
+          }
+        }
+        true
+      },
+      _ => false
+    },
+    _ => false
+  }
 }
 
 // `type_may_hold`'s `shape_eq` — a record by its definition (a reference and a

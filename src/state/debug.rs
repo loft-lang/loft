@@ -2135,7 +2135,7 @@ pub(super) fn execute_log_impl(
     shared: &Arc<Data>,
 ) -> Result<(), Error> {
     let data: &Data = shared;
-    let d_nr = data.def_nr(&format!("n_{name}"));
+    let d_nr = data.entry_nr(name);
     assert_ne!(d_nr, u32::MAX, "Unknown routine {name}");
 
     // Set up parallel context so n_parallel_for can access bytecode/library.

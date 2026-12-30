@@ -23,6 +23,7 @@ use el_expressions;
 use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
+use el_ex_link;
 use el_ex_base;
 use el_definitions;
 use diagnostics;
@@ -719,7 +720,9 @@ pub fn enum_fn(e: el::El) {
   members: vector<ir::NameNr> = [];
   todo: vector<ir::NameNr> = [];
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 {
+    // `@FR-F-Recv` — a function the program named: what the compiler made (a lambda, the function
+    // of a default) implements no method.
+    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 || d.made || compiler_written(ir::def_label(d)) {
       continue;
     }
     recv = receiver_def_nr(e, d#index);
@@ -914,6 +917,11 @@ fn type_spelling(e: el::El, t: ir::TypeT) -> text {
   }
   base = el::def(e, tn).name;
   if ut is TyOptional { "{base}?" } else { base }
+}
+
+// `Definition::is_compiler_written_fn`: the body of a lambda, of a default value or of a parallel arm.
+fn compiler_written(label: text) -> boolean {
+  label.starts_with("n___lambda_") || label.starts_with("n___dflt_") || label.starts_with("n___arm_")
 }
 
 // The definition a first parameter of reference type names.
@@ -2465,6 +2473,13 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> 
       types += [el_types::element_binding(e, b.types[ev#index] ?? ir::TyVoid)];
     }
   }
+  // (`@FR-L-Null-Tag`: a variable bound to `S?` has the form a list stores it in made here.)
+  for sb in b.types {
+    tagged = match sb { TyOptional { inner: si } => match si { TyReference { n: sn } => sn >= 0 && el::def(e, sn).def_type == el::DT_STRUCT && el_types::type_var(e, si) < 0, _ => false }, _ => false };
+    if tagged {
+      _ = el_types::element_binding(e, sb);
+    }
+  }
   el_ex_generic::Binding { vars: vars, types: types, ok: true }
 }
 
@@ -3336,10 +3351,12 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   every = if null_leaf >= 0 { leaves + [null_leaf] } else { leaves };
   ret = el::def(e, leaves[0]!).returned[0] ?? ir::TyVoid;
   ret_ref = el::def(e, leaves[0]!).returned_ref;
+  borrowed = own::borrowed_param(el::def(e, leaves[0]!));
   ret_const = false;
   for m in every {
     if identity(e, el::def(e, m).returned[0] ?? ir::TyVoid) != identity(e, ret)
-      || el::def(e, m).returned_ref != ret_ref {
+      || el::def(e, m).returned_ref != ret_ref
+      || (ret_ref && own::borrowed_param(el::def(e, m)) != borrowed) {
       // `report_mixed_returns`: the dispatcher is one function with one return type, so two
       // definitions it chooses between that return different ones are the program's error
       // (`@FR-Disp-Return`; @PLN162 DESIGN.md, open question 4).
@@ -3354,11 +3371,12 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     }
   }
   // A null subject answers the TYPED null of the return, never a bare one that pushes nothing
-  // (loft#1778).
+  // (loft#1778, loft#3434).
   null_ret = if ret_ref {
-    el::cl(e, "OpNullRefSentinel", [])
+    sent = el::cl(e, "OpNullRefSentinel", []);
+    if binds::slot_link_def(e.b, ret) != null { el::cl(e, "OpSlotTag", [sent]) } else { sent }
   } else {
-    el_convert::null_of(e, ret)
+    el_convert::null_value(e, ret)
   };
   if len(positions) > 0 && null_leaf < 0 && null_ret == null && !(ret is TyVoid) {
     el::refuse(e, "a call decided by variant answering a type with no null");
@@ -3448,18 +3466,21 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     if rb is TyRefVar {
       match rb {
         TyRefVar { inner: rvi } => if el_types::base(rvi) is TyText {
-          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [0]);
+          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [borrowed]);
           ret = if ret is TyOptional { ir::TyOptional { inner: ir::TyRefVar { inner: rvi2 } } } else { ir::TyRefVar { inner: rvi2 } };
         },
         _ => {}
       }
     } else if !(rb is TyTuple) {
-      rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
+      rbd = el_types::with_deps(el_types::without_deps(rb), [borrowed]);
       ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
     }
   }
   el::set_returned(e, c, ret);
   e.b.data.definitions[c].returned_ref = ret_ref;
+  if ret_ref {
+    e.b.data.definitions[c].returned_ref_param = borrowed;
+  }
   e.b.data.definitions[c].returned_const = ret_const;
   e.b.data.definitions[c].synthetic = "dynamic_dispatcher";
   vars = el_vars::new_vars(key, pos.file);
@@ -3490,7 +3511,8 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     visible = [for a in el::def(e, leaves[k]!).attributes if !a.hidden { a }];
     omitted = [for a in visible[len(dv)..] { a.value[0] ?? ir::NdNull }];
     call = ir::NdCall { def_nr: leaves[k]!, args: handed(e, args, dv, leaves[k]!) + omitted + if has_hidden { [for v in fwd { ir::NdVar { n: v } }] } else { [] } };
-    ls += [if len(positions) == 0 { ir::NdReturn { inner: call } } else { el_ir::v_if(cond, el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull) }];
+    answer = ir::NdReturn { inner: el_ex_link::dispatched_place(e, vars, leaves[k]!, call) };
+    ls += [if len(positions) == 0 { answer } else { el_ir::v_if(cond, el_ir::v_block([answer], ir::TyVoid, "ret"), ir::NdNull) }];
   }
   if len(positions) == 0 {
     // (The one member is every answer.)
@@ -3513,7 +3535,7 @@ fn handed(e: el::El, args: vector<ir::TypeT>, dv: vector<integer>, leaf: integer
   [for v in dv {
     p = visible_attr(e, leaf, v#index);
     if (args[v#index] ?? ir::TyVoid) is TyNull && p != null {
-      el_convert::null_of(e, el_types::without_deps(el_types::base(p!.typedef[0] ?? ir::TyVoid))) ?? ir::NdNull
+      el_convert::null_value(e, p!.typedef[0] ?? ir::TyVoid) ?? ir::NdNull
     } else {
       ir::NdVar { n: v }
     }
@@ -3697,17 +3719,14 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   ret_ref = el::def(e, from).returned_ref;
   from_ret = el::def(e, from).returned[0] ?? ir::TyVoid;
   from_id = identity(e, el_types::peel_link(from_ret));
-  from_rdeps = el_types::deps(from_ret);
-  from_rp = if ret_ref { if len(from_rdeps) > 0 { from_rdeps[0]! } else { 0 } } else { -1 };
+  borrowed = own::borrowed_param(el::def(e, from));
   ret_mismatch = false;
   mismatch_nr = -1;
   ret_const = false;
   for nr in nrs {
     nr_ret = el::def(e, nr).returned[0] ?? ir::TyVoid;
     nr_id = identity(e, el_types::peel_link(nr_ret));
-    nr_rdeps = el_types::deps(nr_ret);
-    nr_rp = if el::def(e, nr).returned_ref { if len(nr_rdeps) > 0 { nr_rdeps[0]! } else { 0 } } else { -1 };
-    if el::def(e, nr).returned_ref != ret_ref || nr_id != from_id || nr_rp != from_rp {
+    if el::def(e, nr).returned_ref != ret_ref || nr_id != from_id || (ret_ref && own::borrowed_param(el::def(e, nr)) != borrowed) {
       ret_mismatch = true;
       if mismatch_nr < 0 && nr != from {
         mismatch_nr = nr;
@@ -3785,10 +3804,17 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   if key == "" {
     return;
   }
+  // `@FR-F-OneBody`: two packages may each have an enum of this name, so the second dispatcher is
+  // keyed and joined as a second function of the name is.
+  key = definition_key(e, key, name, [for a in args if !a.name_made { a.typedef }], pos);
+  if key == "" {
+    return;
+  }
   fd = el_definitions::add_fn(e, key, name, args, pos);
   if fd < 0 {
     return;
   }
+  join(e, name, fd);
   e.b.data.definitions[fd].synthetic = "enum_dispatcher";
   ret = el::def(e, from).returned[0] ?? ir::TyVoid;
   if ret_ref {
@@ -3796,18 +3822,33 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
     if rb is TyRefVar {
       match rb {
         TyRefVar { inner: rvi } => if el_types::base(rvi) is TyText {
-          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [0]);
+          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [borrowed]);
           ret = if ret is TyOptional { ir::TyOptional { inner: ir::TyRefVar { inner: rvi2 } } } else { ir::TyRefVar { inner: rvi2 } };
         },
         _ => {}
       }
     } else if !(rb is TyTuple) {
-      rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
+      rbd = el_types::with_deps(el_types::without_deps(rb), [borrowed]);
       ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
+    }
+  }
+  // `@FR-O-Buffer` — the arms build their list in the buffer handed on to them, so the answer is
+  // the caller's own buffer, as any function's that hands on such a call
+  // (`LOFT_NO_DISPATCH_DELIVERY`: a store of the dispatcher's).
+  if el_types::base(ret) is TyVector && env_variable("LOFT_NO_DISPATCH_DELIVERY") == null {
+    for a in args {
+      if a.name_made && el_types::base(a.typedef) is TyVector {
+        lb = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [a#index]);
+        ret = if ret is TyOptional { ir::TyOptional { inner: lb } } else { lb };
+        break;
+      }
     }
   }
   el::set_returned(e, fd, ret);
   e.b.data.definitions[fd].returned_ref = ret_ref;
+  if ret_ref {
+    e.b.data.definitions[fd].returned_ref_param = borrowed;
+  }
   e.b.data.definitions[fd].returned_const = ret_const;
   vars = el_vars::new_vars(name, pos.file);
   av: vector<integer> = [];
@@ -3825,14 +3866,20 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
       // (Visible parameters go to every arm, the hidden buffers only to an arm that declares any.)
       has_hidden = len([for a in el::def(e, nr).attributes if a#index > 0 && a.hidden { a }]) > 0;
       passed = if has_hidden { av } else { av[..common + 1] };
+      // `@FR-F-OneBody`: the arm calls the implementation it stands for, never one it finds by name
+      // (loft#3424).
       call = ir::NdCall { def_nr: nr, args: [for v in passed { ir::NdVar { n: v } }] };
-      ls += [el_ir::v_if(el::cl(e, "OpEqInt", [tag, ir::NdInt { n: ord }]), el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull)];
+      ls += [el_ir::v_if(el::cl(e, "OpEqInt", [tag, ir::NdInt { n: ord }]), el_ir::v_block([ir::NdReturn { inner: el_ex_link::dispatched_place(e, vars, nr, call) }], ir::TyVoid, "ret"), ir::NdNull)];
     }
   }
-  // `null_value`: a collection's and a struct enum's null is the reference sentinel.
-  rb = el_types::base(ret);
-  ref_null = ret_ref || rb is TyVector || el_types::keyed_elem(rb) >= 0 || match rb { TyEnum { is_ref } => is_ref, _ => false };
-  ls += [ir::NdReturn { inner: if ref_null { el::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, ret) ?? ir::NdNull } }];
+  // `null_value`: a collection's, a struct enum's and an optional value's null is its typed null.
+  enum_null = if ret_ref {
+    sent = el::cl(e, "OpNullRefSentinel", []);
+    if binds::slot_link_def(e.b, ret) != null { el::cl(e, "OpSlotTag", [sent]) } else { sent }
+  } else {
+    el_convert::null_value(e, ret) ?? ir::NdNull
+  };
+  ls += [ir::NdReturn { inner: enum_null }];
   e.b.data.definitions[fd].code = [el_ir::v_block(ls, ret, "dynamic_fn")];
   // (The between-passes return-buffer sweep finds the forwarded `__retbuf` and marks it hidden,
   // as a signature's own is.)

@@ -6,6 +6,7 @@
 // a cursor's `#next`, a variable's and a file's attributes) and the token helpers they share.
 // `if` arms are `el_ex_if`, the operators `el_ex_operator`, and `return`, `break` and the
 // buffers a borrowing value is delivered into `el_ex_return`.
+use binds;
 use scope_fn;
 use el_ex_base::*;
 use ir;
@@ -142,6 +143,10 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     }
     if !e.first_pass && el_types::is_unknown(x.tp) && !el_types::is_unknown(d.tp) {
       return ex(ir::NdNull, d.tp);
+    }
+    // (An untyped side nothing has reported yet is a value this road cannot build: never null.)
+    if !e.first_pass && !diagnostics::has_errors(e.diags) {
+      el::refuse(e, "a `??` with a side of unknown type");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -397,6 +402,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         return coalesce_mismatch(e, vars, d, lhs);
       }
       kdc = hand_over_discharged(vars, d.code, view: len(el_types::deps(lhs)) > 0);
+      // A call default of the viewing join gets its home (`join-arm-owner`), made before the holder.
+      kdf = if !e.first_pass && len(el_types::deps(lhs)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, lhs) } else { kdc };
       kheld = el_vars::create_unique(vars, "_ncc", lhs);
       // Handed off, never freed here: the consumer releases the store, and a holder freed at the
       // block's exit would be freed before that consumer reads it (`@FR-H-FreeAll`).
@@ -415,8 +422,6 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       }
       kh = ir::NdVar { n: kheld };
       kpresent = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [kh])]);
-      // A call default of the viewing join gets its home (`join-arm-owner`).
-      kdf = if len(el_types::deps(lhs)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, lhs) } else { kdc };
       return ex(el_ir::v_block([el_ir::v_set(kheld, if kcall { x.code } else { nullable_arith(e, x.code, true) }), el_ir::v_if(kpresent, kh, kdf)], lhs, "ncc"), lhs);
     }
     if !el_types::is_equal(e, el_types::without_deps(lhs), el_types::without_deps(el_types::base(d.tp))) {
@@ -1434,6 +1439,33 @@ fn tuple_default_node(e: el::El, t: ir::TypeT) -> ir::Node? {
   null
 }
 
+// Whether finding the place `n` calls something.  A member of a tuple in a tuple is read through a
+// `__ref_N` of the compiler's own, which binds the inner tuple and calls nothing by itself.
+fn place_calls(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdSet { var, inner } => {
+      return !el_vars::label(vars, var).starts_with("__ref_") || place_calls(e, vars, inner);
+    },
+    NdBlock { block } => {
+      for op in block[0].operators {
+        if place_calls(e, vars, op) { return true; }
+      }
+      return false;
+    },
+    NdSpan { inner } => { return place_calls(e, vars, inner); },
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name.starts_with("Op") && el::def(e, def_nr).name != "OpCoroutineNext" {
+        for a in args {
+          if place_calls(e, vars, a) { return true; }
+        }
+        return false;
+      }
+    },
+    _ => {}
+  }
+  el_ex_into::any_user_call(e, [n])
+}
+
 // `done`, a compound assignment to a place, behind the halt of `present`, the read of that place
 // through `!` (`postfix`'s "ncr" block): the place is tested where it stands, through the `__place_N`
 // that `done` binds first where its addressing calls something, so it is addressed once.
@@ -1466,7 +1498,7 @@ pub fn halts_before(e: el::El, vars: el_vars::Vars, present: Ex, done: ir::Node)
           _ => {}
         }
       }
-      if el_ex_into::any_user_call(e, [where]) {
+      if place_calls(e, vars, where) {
         el::refuse(e, "a compound assignment through a `!` on a place whose addressing calls something");
         return done;
       }
@@ -1688,7 +1720,9 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       sdv = el_default::default_variant(e, sen);
       first = if sdv < 0 { -1 } else { el::variant_of(e, sen, el::def(e, sen).attributes[sdv]!.name) };
       if first >= 0 {
-        return el_ex_binary::enum_coalesce(e, vars, x, el_ex_name::unit_variant(e, vars, sen, first));
+        // (The slot is read before its default, which numbers after a holder the read names.)
+        sx = ex(el_ex_slot::enum_slot_read(e, x.code, x.tp, vars), x.tp);
+        return el_ex_binary::enum_coalesce(e, vars, sx, el_ex_name::unit_variant(e, vars, sen, first));
       }
     }
     if b is TyTuple {
@@ -1766,6 +1800,17 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     held1 = -1;
     if !(el_ir::unspan(x.code) is NdVar) && !(e.p.nodes[pe!] is SName) {
       held1 = ncr_temp(e, vars, x.code, b);
+    }
+    // (The names a test of a tuple inside the tuple takes are taken on this pass too.)
+    if held1 >= 0 {
+      match b {
+        TyTuple { elems: b_elems } => if read_off_record(e, vars, x.code) {
+          el_ex_operator::record_test_names(e, vars, b_elems);
+        } else {
+          _ = el_ex_binary::present_check(e, vars, ir::NdVar { n: held1 }, b, false, false);
+        },
+        _ => {}
+      }
     }
     // A record's `!` is a block typed as what it borrows on this pass too: a tail `t!` answers
     // a view of the parameter `t` (`MergeAttr`) from the first pass on, so a call of this
@@ -1847,6 +1892,54 @@ fn absent_halt(e: el::El, check: ir::Node, shown: text, at: integer) -> ir::Node
 // `@FR-T-Record` — a tuple read off a place is discharged at its RECORD, and its members are read
 // after: `v[i]!.0 += [9]` writes the element, as `v[i].0 += [9]` does.  Held as the tuple of its
 // members, the write reached the temporary alone (loft#3379).  Null for any other subject.
+pub fn discharged_at_record_jump(e: el::El, vars: el_vars::Vars, x: Ex, jump: ir::Node) -> Ex? {
+  match el_ir::unspan(x.code) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name != "tuple_unbox" || len(bl.operators) != 2 {
+        return null;
+      }
+      match el_ir::unspan(bl.operators[0]!) {
+        NdSet { var: cursor, inner: place } => {
+          ct = el_vars::tp(vars, cursor);
+          td = match ct { TyReference { n } => n, _ => -1 };
+          if td < 0 || len(el_types::deps(ct)) == 0 {
+            return null;
+          }
+          held = el_vars::create_unique(vars, "ncr", ct);
+          el_vars::set_var_type(vars, held, ct);
+          if e.first_pass {
+            match el_types::base(x.tp) { TyTuple { elems } => el_ex_operator::record_test_names(e, vars, elems), _ => {} }
+            return ex(ir::NdNull, el_types::base(x.tp));
+          }
+          read = el_ir::unspan(place);
+          check = el_ex_operator::record_tuple_not_null(e, vars, held, td);
+          if check == null {
+            return null;
+          }
+          test = el_ir::v_if(el::cl(e, "OpNot", [check!]), jump, ir::NdNull);
+          bl.operators[0] = el_ir::v_set(cursor, el_ir::v_block([el_ir::v_set(held, read), test, ir::NdVar { n: held }], ct, "ncr"));
+          ex(ir::NdBlock { block: [bl] }, el_types::base(x.tp))
+        },
+        _ => null
+      }
+    },
+    _ => null
+  }
+}
+
+// Is `code` a tuple read off a place that holds it as a record (`discharged_at_record`)?
+fn read_off_record(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdBlock { block } => block[0]!.name == "tuple_unbox" && len(block[0]!.operators) == 2 && match el_ir::unspan(block[0]!.operators[0]!) {
+      NdSet { var: cursor } => el_vars::tp(vars, cursor) is TyReference && len(el_types::deps(el_vars::tp(vars, cursor))) > 0,
+      _ => false
+    },
+    NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "OpGetVector") || starts_with(el::def(e, def_nr).name, "OpVectorRef"),
+    _ => false
+  }
+}
+
 fn discharged_at_record(e: el::El, vars: el_vars::Vars, x: Ex, shown: text, at: integer) -> Ex? {
   match el_ir::unspan(x.code) {
     NdBlock { block } => {
@@ -1861,7 +1954,7 @@ fn discharged_at_record(e: el::El, vars: el_vars::Vars, x: Ex, shown: text, at: 
           if td < 0 || len(el_types::deps(ct)) == 0 {
             return null;
           }
-          read = el_ex_binary::nullable_getter(e, el_ir::unspan(place));
+          read = el_ir::unspan(place);
           held = el_vars::create_unique(vars, "ncr", ct);
           el_vars::set_var_type(vars, held, ct);
           check = el_ex_operator::record_tuple_not_null(e, vars, held, td);
@@ -1975,14 +2068,14 @@ pub fn ncr_type(e: el::El, subject: ir::Node, b: ir::TypeT, held: integer) -> ir
   }
   heap = record_ref(e, b) >= 0 || el_convert::struct_enum(b);
   match el_ir::unspan(subject) {
-    NdCall { def_nr } => if heap && !starts_with(el::def(e, def_nr).name, "Op") && loft_defined(el::def(e, def_nr)) { el_types::without_deps(b) } else { b },
+    NdCall { def_nr } => if heap && !starts_with(el::def(e, def_nr).name, "Op") && !el::def(e, def_nr).returned_ref && (binds::loft_defined(e.b, def_nr) || def_nr == e.context) { el_types::without_deps(b) } else { b },
     _ => b
   }
 }
 
 // A vector's tuple element read as the stack tuple, its members borrowing the vector; null where
 // `code` reads no element, or the tuple has no record yet.
-fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems: vector<ir::TypeT>) -> Ex? {
+pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems: vector<ir::TypeT>) -> Ex? {
   u = el_ir::unspan(code);
   if len(elems) == 0 || !(calls(e, u, "OpGetVector") || calls(e, u, "OpGetVectorNullable") || calls(e, u, "OpVectorRef") || calls(e, u, "OpVectorRefNullable")) {
     return null;
@@ -1991,7 +2084,7 @@ fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems: ve
   if td < 0 {
     return null;
   }
-  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, u, td, elems, force_p1: true);
+  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, u, td, elems, force_p1: true, by_root: true);
   if ub == null { null } else { ex(el_ir::respan(code, ub!.code), ub!.tp) }
 }
 
@@ -2116,7 +2209,8 @@ pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT
   }
   ux = el_ir::unspan(x);
   if el_ex_link::call_returns_enum_slot(e, vars, ux) {
-    w_es = el_vars::work_ref(vars, el_types::without_deps(vb));
+    // (Typed as the call is, with what it borrows: a borrow lives in the test's own block.)
+    w_es = el_vars::work_ref(vars, vb);
     el_vars::set_skip_free(vars, w_es, "enum_null_test");
     el_vars::mark_inline(vars, w_es, "enum_null_test");
     w_empty = el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: w_es }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]);

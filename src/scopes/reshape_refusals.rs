@@ -371,7 +371,7 @@ fn trace_plain_call_borrow(
 /// returns not be read — `None`?  Each value it returns is asked as an argument is
 /// ([`arg_references_element_in_at`]) against the parameter's own place in the callee, so an
 /// answer the callee cannot place stays "names", and a call in it is asked one callee deeper.
-fn callee_answers_element_in(
+pub(super) fn callee_answers_element_in(
     d_nr: u32,
     param: u16,
     field: u32,
@@ -681,10 +681,13 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
             out.extend(super::kept_closure::rebound_closure_refusals(data, d_nr));
         }
         out.extend(kept);
+        out.extend(super::kept_closure::chain_refusals(data, d_nr));
+        out.extend(super::outlived_closures::refusals(data, d_nr));
         out.extend(super::loop_captures::refusals(
             data, d_nr, database, disturbed,
         ));
         out.extend(super::capture_home::refusals(data, d_nr));
+        out.extend(super::acting_links::refusals(data, d_nr, disturbed));
     }
     out
 }
@@ -1190,12 +1193,15 @@ pub(super) fn def_reshape_hazards(
         // The copy rule's two events are a PLAIN bind's: a `&` link written through is what it
         // asked for, so it is refused only for the disturbances that end its place.
         let copy_event = matches!(d.cause, ViewCause::Written | ViewCause::WrittenThrough);
-        if (!amp && !drops) || (amp && copy_event) {
+        // The record a write to a linked group holds is refused in the write's own words
+        // (`scopes::acting_links`).
+        let held_for_a_group = function.label(view).starts_with(super::acting_links::HELD);
+        if (!amp && !drops) || (amp && copy_event) || held_for_a_group {
             continue;
         }
         // The names the author wrote: a second binding of one name carries a `#N` suffix.
-        let view_name = function.written_name(view);
-        let container = function.written_name(d.container);
+        let view_name = function.shown_name(view);
+        let container = function.shown_name(d.container);
         // A removal destroys the place for a DIFFERENT reason depending on the kind, and
         // this split only became necessary WITH loft#1460 — before it, only a `sorted`
         // reached this refusal and "renumbers" was right for the one kind that could see
@@ -1475,6 +1481,11 @@ pub(super) fn def_reshape_hazards(
         // argument naming an element of THAT container, and the test below asks for any element
         // of the place — so a growth there is left to the materialise, which reads the depth,
         // and only a removal keeps the reach it had when the map named it the whole parameter.
+        // An element of a called link's list is the exception: `link_keep` copies the one a callee
+        // only reads, so one that is left is written, and that write is lost at any depth.
+        let link_handed = args
+            .iter()
+            .any(|a| super::link_keep::hands_a_held_link(a, data));
         let mut places: Vec<(ParamPlace, ViewCause, ContainerAt)> = disturbed
             .zip(callee)
             .and_then(|(d, c)| d.get(&c))
@@ -1482,6 +1493,7 @@ pub(super) fn def_reshape_hazards(
                 m.iter()
                     .filter(|(_, d)| {
                         d.at.depth == 0
+                            || link_handed
                             || matches!(d.cause, ViewCause::Reshaped | ViewCause::Released)
                     })
                     .map(|(p, d)| (*p, d.cause, d.at))
@@ -1556,6 +1568,12 @@ pub(super) fn def_reshape_hazards(
             };
             for (j, arg) in args.iter().enumerate() {
                 if j == k || reported.contains(&(k, j)) {
+                    continue;
+                }
+                if inner_at.depth > 0
+                    && !matches!(cause, ViewCause::Reshaped | ViewCause::Released)
+                    && !super::link_keep::hands_a_held_link(arg, data)
+                {
                     continue;
                 }
                 let Some(ptype) = param_type(j) else {

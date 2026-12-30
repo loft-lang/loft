@@ -221,9 +221,22 @@ fn store_owner(f: ir::Function, v: integer) -> integer {
 // callee-frame note of its returned function type names.  The note names one local at most: a
 // function that answers a lambda at one exit and another at the next is read exit by exit
 // (`LOFT_NO_ANSWER_PER_EXIT=1` reads the note alone).
-fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
+// A factory placed from its header (@PLN249) answers as its body did.
+pub fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
+  answer_records(b, fn_nr, env_variable("LOFT_NO_ANSWER_PER_EXIT") == null)
+}
+
+// `frame_records`, off the note alone unless `every_exit`.
+fn answer_records(b: ir::Bundle, fn_nr: integer, every_exit: boolean) -> vector<integer> {
+  fact = own::placed_fact(b, fn_nr, "frame_records");
+  if fact != null {
+    return [for t in fact!.split(' ') if t.starts_with("#") { t[1..t.size()] as integer ?? continue }];
+  }
   def = b.data.definitions[fn_nr]!;
   out: vector<integer> = [];
+  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
+    return out;
+  }
   deps: vector<integer> = match scope_fn::base(def.returned[0] ?? ir::TyVoid) {
     TyFunction { dep } => dep,
     _ => { return out; }
@@ -241,7 +254,7 @@ fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
       out += [record];
     }
   }
-  if env_variable("LOFT_NO_ANSWER_PER_EXIT") == null {
+  if every_exit {
     for r in scope_closure_copy::answered_records(b, fn_nr) {
       if !scope_fn::has(out, r) {
         out += [r];
@@ -251,20 +264,52 @@ fn frame_records(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
   out
 }
 
+// A parameter a function hands to `callee` as its parameter `at`, whose closure it answers as its own.
+struct HandedOn { param: integer, callee: integer, at: integer }
+
+// `@FR-L-CapOwn` — the parameters `fn_nr` hands to a function whose closure it answers as its own:
+// `fn nest(f) { wrap(f) }`.  The answer holds what that function's holds.  A parameter given another
+// value first is none: the caller's closure is not what is handed on.
+// `LOFT_NO_CAPTURE_HANDED_ON=1` reads none.
+fn handed_on(b: ir::Bundle, fn_nr: integer) -> vector<HandedOn> {
+  out: vector<HandedOn> = [];
+  def = b.data.definitions[fn_nr]!;
+  if env_variable("LOFT_NO_CAPTURE_HANDED_ON") != null || !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) || !(scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction) {
+    return out;
+  }
+  for c in scope_closure_copy::answering_calls(b, fn_nr) {
+    for arg in c.args {
+      v = match scope_fn::unspan(arg) { NdVar { n: x } => x, _ => -1 };
+      if v < 0 || !scope_fn::is_argument(def.variables, v) || scope_closure_copy::is_given(b, fn_nr, v) {
+        continue;
+      }
+      p = attr_nr(def, scope_fn::name(def.variables, v));
+      q = arg#index;
+      if p >= 0 && !def.attributes[p]!.hidden && len([for o in out if o.param == p && o.callee == c.callee && o.at == q { 1 }]) == 0 {
+        out += [HandedOn { param: p, callee: c.callee, at: q }];
+      }
+    }
+  }
+  out
+}
+
 // The parameters of `fn_nr` that its answered closure captures with an owner slot: what a call's
 // answer holds of its arguments, for the store records.  One it owns (a moved variant's) is no longer
-// its caller's: the answer owns that.
+// its caller's: the answer owns that.  Every exit is read whatever the compiler read.
 pub fn captured_params(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
+  captured_through(b, fn_nr, [])
+}
+
+// `captured_params`, with the functions of `asked` being answered already: one met again on the way
+// adds nothing its other exits do not.
+fn captured_through(b: ir::Bundle, fn_nr: integer, asked: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
     return out;
   }
   def = b.data.definitions[fn_nr]!;
-  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
-    return out;
-  }
   moved = binds::moved_params(def);
-  for record in frame_records(b, fn_nr) {
+  for record in answer_records(b, fn_nr, true) {
     rdef = b.data.definitions[record]!;
     for a in def.attributes {
       p = a#index;
@@ -273,19 +318,30 @@ pub fn captured_params(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
       }
     }
   }
+  if scope_fn::has(asked, fn_nr) {
+    return out;
+  }
+  further = asked + [fn_nr];
+  for h in handed_on(b, fn_nr) {
+    if !scope_fn::has(out, h.param) && (h.param > 62 || (moved & (1 << h.param)) == 0) && scope_fn::has(captured_through(b, h.callee, further), h.at) {
+      out += [h.param];
+    }
+  }
   out
 }
 
 // The parameters of `fn_nr` that its answered closure captures with an owner slot.
 fn factory_captures(b: ir::Bundle, fn_nr: integer) -> vector<Capture> {
+  factory_through(b, fn_nr, [])
+}
+
+// `factory_captures`, with the functions of `asked` being answered already.
+fn factory_through(b: ir::Bundle, fn_nr: integer, asked: vector<integer>) -> vector<Capture> {
   out: vector<Capture> = [];
   if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
     return out;
   }
   def = b.data.definitions[fn_nr]!;
-  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
-    return out;
-  }
   for record in frame_records(b, fn_nr) {
     lambda = -1;
     for ld in b.data.definitions {
@@ -318,6 +374,17 @@ fn factory_captures(b: ir::Bundle, fn_nr: integer) -> vector<Capture> {
       own_pos = scope_handles::position(b, kt, own_name);
       if slot != scope_fn::NONE && own_pos != scope_fn::NONE {
         out += [Capture { lambda: lambda, param: param, slot: slot, own: own_pos, fn_ref: fn_ref }];
+      }
+    }
+  }
+  if scope_fn::has(asked, fn_nr) {
+    return out;
+  }
+  further = asked + [fn_nr];
+  for h in handed_on(b, fn_nr) {
+    for c in factory_through(b, h.callee, further) {
+      if c.param == h.at && len([for o in out if o.param == h.param && o.lambda == c.lambda && o.slot == c.slot { 1 }]) == 0 {
+        out += [Capture { lambda: c.lambda, param: h.param, slot: c.slot, own: c.own, fn_ref: c.fn_ref }];
       }
     }
   }

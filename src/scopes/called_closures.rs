@@ -174,7 +174,7 @@ fn edit_one(
                 vars,
             )
             && dead_after_each(code, &[v], &|n| addr(n) == s.node)
-            && builds_given(v, data, vars, code).is_some()
+            && builds_given(v, data, vars, code, false).is_some()
         {
             replace(code, s.node, &mut |call| {
                 Value::Call(adopt, vec![call, Value::Var(v)])
@@ -333,7 +333,7 @@ pub(super) fn given_builds(data: &Data, vars: &Function, code: &Value) -> HashMa
     });
     taken
         .into_iter()
-        .filter_map(|v| builds_given(v, data, vars, code))
+        .filter_map(|v| builds_given(v, data, vars, code, false))
         .flatten()
         .collect()
 }

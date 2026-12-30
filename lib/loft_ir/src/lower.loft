@@ -2330,8 +2330,7 @@ fn is_vector(ts: vector<ir::TypeT>) -> boolean {
   }
 }
 
-// The `main_vector<T>` wrapper of vector type `ts` (`Data::owned_vector_type`): the type of the
-// definition named `main_vector<` the element's key name `>`; null when the image has none.
+// Is definition `nr` a type variable's placeholder, a type that answers itself?
 fn is_type_placeholder(d: ir::Definition, nr: integer) -> boolean {
   len(d.attributes) == 0 && d.def_type == 5 && match d.returned[0] ?? ir::TyVoid {
     TyReference { n, dep: _ } => n == nr,
@@ -2389,17 +2388,15 @@ fn wrapper_disambig(b: ir::Bundle, t0: ir::TypeT, seen: &vector<integer>, out: &
   }
 }
 
-pub fn wrapper_name_of(b: ir::Bundle, inner: ir::TypeT) -> text? {
-  key = type_names::type_key(b, inner);
-  if key == null {
-    return null;
-  }
-  out = "main_vector<{key!}>";
+pub fn wrapper_name_of(b: ir::Bundle, inner: ir::TypeT) -> text {
+  out = "main_vector<{type_names::type_name(b, inner)}>";
   seen: vector<integer> = [];
   wrapper_disambig(b, inner, seen, out);
   out
 }
 
+// The `main_vector<T>` wrapper of vector type `ts` (`Data::owned_vector_type`): the type of the
+// definition named `main_vector<` the element's key name `>`; null when the image has none.
 // `Data::function_slot_name`: the name of the store type of a function value of type `t`.
 pub fn function_slot_name(b: ir::Bundle, t: ir::TypeT) -> text? {
   key = type_names::function_key(b, t);

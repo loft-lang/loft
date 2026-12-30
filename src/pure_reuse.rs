@@ -153,7 +153,7 @@ fn candidates(data: &Data) -> Vec<u32> {
 }
 
 /// The variables of `f` that are its parameters, its own hidden return buffer excluded.
-fn params(data: &Data, f: u32) -> HashSet<u16> {
+pub(crate) fn params(data: &Data, f: u32) -> HashSet<u16> {
     let def = data.def(f);
     let retbuf = def.hidden_return_buffer_attr();
     def.attributes()

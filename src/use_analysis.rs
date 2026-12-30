@@ -2234,7 +2234,7 @@ pub(crate) fn fnref_target_in(rhs: &Value) -> Option<u32> {
 ///
 /// Every branch is yielded, so a fn-ref genuinely chosen between two lambdas
 /// (`f = if c { a } else { b }`) still reports the ambiguity that reading is for.
-fn collect_yielded<'a>(rhs: &'a Value, out: &mut Vec<&'a Value>) {
+pub(crate) fn collect_yielded<'a>(rhs: &'a Value, out: &mut Vec<&'a Value>) {
     let tail = |ops: &'a [Value]| {
         ops.iter()
             .rev()
@@ -3482,8 +3482,27 @@ pub(crate) fn pin_return_classes(data: &mut Data, fresh: &[u32]) {
         return;
     }
     data.class_pinned = true;
-    let got = classes_of(data, fresh);
+    let mut got = classes_of(data, fresh);
+    for (d, class) in &mut got {
+        *class = delivered_class(data, *d, *class);
+    }
     data.pinned_classes.extend(got);
+}
+
+/// The class a CALLER of `d_nr` is given for `class`, read off the body as parsed.  A local's
+/// store ends with the call, so an answer that borrows a local which owns its store is delivered
+/// as a copy, and the caller owns that (`@FR-O-Owner`).  A base that views another place keeps
+/// its class: what it views may be the caller's.
+fn delivered_class(data: &Data, d_nr: u32, class: (u8, u16)) -> (u8, u16) {
+    let (Own::Borrowed { base } | Own::Join { base }) = own_of_code(class.0, class.1) else {
+        return class;
+    };
+    let vars = &data.def(d_nr).variables;
+    // @FR-O-Proxy asks free — of the callee's own exit, which releases the store this names.
+    if base < vars.count() && !vars.is_argument(base) && vars.proxy_says_owned(base) {
+        return own_code(Own::Owned);
+    }
+    class
 }
 
 /// End [`pin_return_classes`], and settle the class of each function of `fresh` as its checked

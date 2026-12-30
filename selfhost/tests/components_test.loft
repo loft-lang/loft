@@ -65,14 +65,18 @@ fn test_a_page_is_served_and_fetched_through_the_component() {
   _ = all.run();
 }
 
+// A copy of this loft in `{d}/bare`, so that none of this checkout's components is found beside it.
+fn bare(d: text) -> boolean {
+  _ = mkdir_all("{d}/bare");
+  copy: process::Command = "sh {process::flag("-c")} {process::args(["cp \"$1\" $(ls \"$(dirname \"$1\")\"/libcrt_shim_*.so 2>/dev/null) \"$2\"", "sh", beside(), "{d}/bare"])}";
+  said(copy).code == 0
+}
+
 fn test_a_program_that_calls_a_missing_component_does_not_start() {
   if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-component-{now()}-{ticks()}";
   made(d);
-  _ = mkdir_all("{d}/bare");
-  // Beside a loft of its own, so none of this checkout's is found.
-  copy: process::Command = "sh {process::flag("-c")} {process::args(["cp \"$1\" $(ls \"$(dirname \"$1\")\"/libcrt_shim_*.so 2>/dev/null) \"$2\"", "sh", beside(), "{d}/bare"])}";
-  if said(copy).code != 0 { return; }
+  if !bare(d) { return; }
   _ = file("{d}/ask.loft").write("use asks;\nfn main() {{\n  println(\"first\");\n  println(\"{{asks::fetch(\"GET\", \"\", \"\", \"\")}}\");\n}}\n");
   c: process::Command = "env LOFT_COMPONENTS={process::path("{d}/none")} LOFT_HOME={process::path(d)} {process::path("{d}/bare/loft")} --interpret --lib {process::path("{d}/lib")} {process::path("{d}/ask.loft")}";
   s = said(c);
@@ -91,13 +95,15 @@ fn test_a_system_library_a_component_needs_is_asked_for_first() {
   if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-component-{now()}-{ticks()}";
   made(d);
+  if !bare(d) { return; }
   u: process::Command = "uname -s";
   mac = u.run().stdout.trim() == "Darwin";
   own = if mac { "libloftnowhere.dylib" } else { "libloftnowhere.so.1" };
   other = if mac { "libloftelse.so.1" } else { "libloftelse.dylib" };
   for libs in ["{own}", "{other}, {own}", "{other}"] {
     _ = file("{d}/lib/asks/loft.toml").write("[package]\nname = \"asks\"\nversion = \"0.1.0\"\n\n[native]\ncomponent = \"net\"\nruntime-libs = \"{libs}\"\n");
-    s = said(command("--interpret", d, "ask", "{d}/none", 1));
+    asks: process::Command = "env LOFT_COMPONENTS={process::path("{d}/none")} LOFT_HOME={process::path(d)} {process::path("{d}/bare/loft")} --interpret --lib {process::path("{d}/lib")} {process::path("{d}/ask.loft")}";
+    s = said(asks);
     assert(s.code != 0, "{libs}: {s.code} {s.out}");
     asked = s.out.contains("needs the system library") && s.out.contains(own) && s.out.contains("install it with your OS package manager");
     assert(asked == libs.contains(own), "{libs}: {s.out}");

@@ -92,170 +92,6 @@ fn any_hands_to_ref_param(e: el::El, n: ir::Node, v: integer) -> boolean {
   false
 }
 
-fn attr_of_var(dd: ir::Definition, vars: el_vars::Vars, v: integer) -> integer {
-  for a in dd.attributes {
-    if !a.hidden && el_vars::var(vars, a.name, el_vars::kind_of(a.name_made)) == v {
-      return a#index;
-    }
-  }
-  -1
-}
-
-fn scalar_place_leaf(e: el::El, dd: ir::Definition, vars: el_vars::Vars, n: ir::Node, env: vector<ir::Node>, marks: &vector<integer>) {
-  u = el_ir::unspan(n);
-  match u {
-    NdNull => {},
-    NdIf { t, f } => {
-      scalar_place_leaf(e, dd, vars, t, env, marks);
-      scalar_place_leaf(e, dd, vars, f, env, marks);
-    },
-    NdBlock { block } => {
-      bn = block[0].name;
-      ops = block[0].operators;
-      if len(ops) == 0 {
-        return;
-      }
-      inner_env = env + ops;
-      if (bn == "place_ref_call" || bn == "place_ref_ret") && len(ops) >= 2 {
-        match el_ir::unspan(ops[-2]!) {
-          NdSet { inner: prc } => { scalar_place_leaf(e, dd, vars, prc, inner_env, marks); return; },
-          _ => {}
-        }
-      }
-      if bn == "tuple_field_place" {
-        match el_ir::unspan(ops[0]!) {
-          NdDrop { inner: tfp } => { scalar_place_leaf(e, dd, vars, tfp, inner_env, marks); return; },
-          _ => {}
-        }
-      }
-      if bn == "tuple_unbox" {
-        match el_ir::unspan(ops[0]!) {
-          NdSet { inner: tub } => { scalar_place_leaf(e, dd, vars, tub, inner_env, marks); return; },
-          _ => {}
-        }
-      }
-      scalar_place_leaf(e, dd, vars, ops[-1]!, inner_env, marks);
-    },
-    NdInsert { items } => {
-      if len(items) > 0 {
-        scalar_place_leaf(e, dd, vars, items[-1]!, env + items, marks);
-      }
-    },
-    NdTupleGet { var: tv } => scalar_place_leaf(e, dd, vars, ir::NdVar { n: tv }, env, marks),
-    NdCall { def_nr, args } => {
-      if def_nr < 0 || def_nr >= len(e.b.data.definitions) {
-        marks[1] = 1;
-        return;
-      }
-      cd = el::def(e, def_nr);
-      nm = cd.name;
-      if len(args) == 0 && (nm == "OpNullRefSentinel" || (starts_with(nm, "OpConv") && ends_with(nm, "FromNull"))) {
-        return;
-      }
-      if (starts_with(nm, "OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpRefFromChildRec" || nm == "OpCreateStack" || nm == "OpVarRef" || nm == "OpSlotTag") && len(args) >= 1 {
-        scalar_place_leaf(e, dd, vars, args[0]!, env, marks);
-        return;
-      }
-      if cd.returned_ref && len(args) >= 1 {
-        cds = el_types::deps(cd.returned[0] ?? ir::TyVoid);
-        ci = if len(cds) == 1 { cds[0]! } else { 0 };
-        if ci >= 0 && ci < len(args) {
-          scalar_place_leaf(e, dd, vars, args[ci]!, env, marks);
-          return;
-        }
-      }
-      marks[1] = 1;
-    },
-    NdVar { n: v } => {
-      if v >= 0 && v < len(vars.vars) && vars.vars[v]!.argument {
-        an = attr_of_var(dd, vars, v);
-        if an < 0 {
-          marks[1] = 1;
-        } else if marks[0]! == -1 {
-          marks[0] = an;
-        } else if marks[0]! != an {
-          marks[1] = 1;
-        }
-        return;
-      }
-      for op in env {
-        match el_ir::unspan(op) {
-          NdSet { var: sv, inner: sr } => if sv == v && !(el_ir::unspan(sr) is NdNull) {
-            scalar_place_leaf(e, dd, vars, sr, [], marks);
-            return;
-          },
-          _ => {}
-        }
-      }
-      marks[1] = 1;
-    },
-    _ => { marks[1] = 1; }
-  }
-}
-
-fn scalar_return_exits(e: el::El, dd: ir::Definition, vars: el_vars::Vars, n: ir::Node, env: vector<ir::Node>, marks: &vector<integer>) {
-  u = el_ir::unspan(n);
-  match u {
-    NdReturn { inner } => {
-      marks[2] = 1;
-      scalar_place_leaf(e, dd, vars, inner, env, marks);
-      return;
-    },
-    NdBlock { block } => {
-      inner_env = env + block[0].operators;
-      for c in block[0].operators {
-        scalar_return_exits(e, dd, vars, c, inner_env, marks);
-      }
-      return;
-    },
-    NdInsert { items } => {
-      inner_env = env + items;
-      for c in items {
-        scalar_return_exits(e, dd, vars, c, inner_env, marks);
-      }
-      return;
-    },
-    _ => {}
-  }
-  for c in el_ir::children(u) {
-    scalar_return_exits(e, dd, vars, c, env, marks);
-  }
-}
-
-// `Definition::returned_ref_param`: the one parameter a `-> &T` answer borrows, or -1.
-fn returned_ref_param(e: el::El, vars: el_vars::Vars, d: integer) -> integer {
-  dd = el::def(e, d);
-  if !dd.returned_ref {
-    return -1;
-  }
-  ds = el_types::deps(dd.returned[0] ?? ir::TyVoid);
-  if len(ds) == 1 {
-    return ds[0]!;
-  }
-  if len(ds) > 1 {
-    return -1;
-  }
-  body = dd.code[0] ?? ir::NdNull;
-  bl = match body { NdBlock { block } => block[0], _ => { return -1; } };
-  marks = [-1, 0, 0];
-  scalar_return_exits(e, dd, vars, body, bl.operators, marks);
-  if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
-    marks[2] = 1;
-    scalar_place_leaf(e, dd, vars, bl.operators[-1]!, bl.operators, marks);
-  }
-  if marks[0]! == -1 && marks[1]! == 0 && marks[2]! == 1 {
-    cand: vector<integer> = [];
-    for a in dd.attributes {
-      ab = el_types::base(a.typedef[0] ?? ir::TyVoid);
-      if !a.hidden && !starts_with(a.name, "__") && (ab is TyRefVar || ab is TyReference || ab is TyVector || match ab { TyEnum { is_ref } => is_ref, _ => false }) {
-        cand += [a#index];
-      }
-    }
-    if len(cand) == 1 { marks[0] = cand[0]!; }
-  }
-  if marks[1]! == 0 { marks[0]! } else { -1 }
-}
-
 // `Parser::warn_redundant_amp` (@PLN87 P3, W4): advise dropping a `&` on a heap struct parameter
 // the body never writes whole.  `self`, hidden parameters, the parameter a `-> &T` answer
 // borrows, a tuple, a value struct and a type variable keep their `&`.  `body_at` is the token
@@ -268,7 +104,7 @@ pub fn warn_redundant_amp(e: el::El, vars: el_vars::Vars, d: integer, body_at: i
   }
   dd = el::def(e, d);
   body = dd.code[0] ?? ir::NdNull;
-  rrp = returned_ref_param(e, vars, d);
+  rrp = el::def(e, d).returned_ref_param;
   for a in dd.attributes {
     a_nr = a#index;
     if a.hidden || a.name == "self" || a.name == "both" || (dd.returned_ref && rrp == a_nr) {
@@ -609,7 +445,7 @@ fn lambda_modifies_name(e: el::El, lam: integer, name: text) -> boolean {
 pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks: vector<integer>, param_names: vector<text>) {
   dd = el::def(e, d);
   body = dd.code[0] ?? ir::NdNull;
-  rrp = returned_ref_param(e, vars, d);
+  rrp = el::def(e, d).returned_ref_param;
   lroot = el::lambda_root(dd.name, dd.made);
   own_vts = [for v in vars.vars { el_vars::tp(vars, v#index) }];
   alinks = [for v in vars.vars if v.amp_link { v#index }];

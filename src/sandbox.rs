@@ -18,7 +18,7 @@
 //! trusted symbol is a leaf: its body is the host's contract and is not walked.
 
 use crate::data::{Data, DefType, Position, Type, Value};
-use crate::upgrade_names::{self, STORE_LOADS, TEXT_READS};
+use crate::upgrade_names::{self, TEXT_READS};
 use std::collections::{HashMap, HashSet};
 
 /// A named admission profile: which capability **groups** a sandboxed script may
@@ -632,14 +632,13 @@ fn compiler_wrote(data: &Data, d: u32) -> bool {
 /// Does a call of `d` make values of what a store file or a text says?
 fn loads_values(data: &Data, d: u32) -> bool {
     let name = data.def(d).name();
-    STORE_LOADS.contains(&name)
+    upgrade_names::is_loader(data.def(d))
         || name == "OpCastVectorFromText"
         || name == "n_struct_from_jsonvalue"
 }
 
 fn is_store_load(data: &Data, d: u32) -> bool {
-    let name = data.def(d).name();
-    STORE_LOADS.contains(&name) && !TEXT_READS.contains(&name)
+    upgrade_names::is_loader(data.def(d)) && !TEXT_READS.contains(&data.def(d).name())
 }
 
 /// What a call of a loader makes records of.
@@ -2154,6 +2153,37 @@ pub fn raw_write_violations(
     out
 }
 
+/// `@FR-Cap-Write` — each sandboxed def that calls a library function which writes the host's
+/// list it is called on, the function's name and where.
+#[must_use]
+pub fn list_write_violations(
+    sandboxed: &HashMap<u32, String>,
+    writes: &HashMap<u32, (String, Position)>,
+) -> Vec<(u32, String, Position)> {
+    let mut out: Vec<(u32, String, Position)> = writes
+        .iter()
+        .filter(|(d, _)| sandboxed.contains_key(d))
+        .map(|(&def, (callee, position))| (def, callee.clone(), *position))
+        .collect();
+    out.sort_by_key(|v| v.0);
+    out
+}
+
+#[must_use]
+pub fn describe_list_write_violation(
+    data: &Data,
+    def: u32,
+    callee: &str,
+    position: &Position,
+) -> String {
+    let from = display_name(data, def);
+    format!(
+        "{position}: sandboxed `{from}` changes a list it was given with `{callee}` — a sandboxed \
+         script may not directly mutate host data.\n  fix: work on a copy (`c = v; \
+         c.{callee}(…);`), or let the host grant `update` on the field that holds the list."
+    )
+}
+
 /// @PLN86 step 2.4 — render a no-raw-write violation as an actionable error.
 #[must_use]
 pub fn describe_raw_write_violation(data: &Data, v: &RawWriteViolation) -> String {
@@ -2163,7 +2193,8 @@ pub fn describe_raw_write_violation(data: &Data, v: &RawWriteViolation) -> Strin
          `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, \
          which could break an invariant.\n  fix: mutate only through an allow-listed write \
          operation (a `*.write` capability such as `damage(e, 10)`); construct new values \
-         freely.",
+         freely.  A write through a link names no field: where the profile grants the field \
+         `r = &x.field` links to, write `x.field = …` itself.",
         v.position
     )
 }

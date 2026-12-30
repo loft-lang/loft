@@ -282,7 +282,7 @@ fn bind_name(b: ir::Bundle, f: ir::Function, v: integer, rhs: ir::Node, names: N
   if fresh {
     return;
   }
-  ri = scope_view_places::root_elem_idx(b, rhs);
+  ri = opt_vr_disturb::root_element_index(b, rhs);
   found: vector<At> = [];
   places: vector<scope_view_places::VPlace> = [];
   scope_view_places::view_place_in(b, rhs, f, scope_call_writes::Env { vars: [], vals: [], steps: steps }, 0, places);
@@ -612,7 +612,7 @@ fn written_at(b: ir::Bundle, f: ir::Function, place: ir::Node, slot: integer) ->
   target = peel_place(b, place);
   p = opt_vr_disturb::named_place(b, target);
   if p.v >= 0 {
-    ri = scope_view_places::root_elem_idx(b, target);
+    ri = opt_vr_disturb::root_element_index(b, target);
     return [At {
       v: p.v, f: if p.depth == 0 { opt_vr_disturb::add_offset(p.f, slot) } else { p.f }, depth: p.depth,
       has_idx: ri != null, run: if ri != null { ri!.run } else { ANY }, idx: if ri != null { ri!.idx } else { 0 }, exact: true
@@ -665,7 +665,7 @@ fn growth(b: ir::Bundle, f: ir::Function, nm: text, args: vector<ir::Node>, out:
       }
     }
   }
-  ri = scope_view_places::root_elem_idx(b, args[0]!);
+  ri = opt_vr_disturb::root_element_index(b, args[0]!);
   at = At { v: p.v, f: fld, depth: p.depth, has_idx: ri != null, run: if ri != null { ri!.run } else { ANY }, idx: if ri != null { ri!.idx } else { 0 }, exact: true };
   // A place grown twice keeps the shallower reach, and the index only where both agree.
   for g in out {

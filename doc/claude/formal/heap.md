@@ -212,7 +212,8 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    takes a COPY of it ((B-View-Base), (H-WriteLocked-Static)).  It holds what
                    such an element can hold: a field that holds a record or a collection, or a
                    value known only at run time, is refused at the declaration, with a function
-                   of no arguments named as the cure.  A use above the declaration reads it as
+                   of no arguments named as the cure.  A variant with fields (`A { n: 3 }`) is no
+                   struct, and is refused there too.  A use above the declaration reads it as
                    one below does.
   (H-Write-Else)  an assignment STATEMENT may end in `else { B }`: `place = v else { B }`
                    (and `place op= v else { B }`).  The place and `v` are each evaluated ONCE,
@@ -415,7 +416,16 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 home's own life.  What none of these keeps is refused where the
                 reference is written, copied, or handed to a callee that links it: an element
                 of a parameter's collection or a copy into one, two parameters naming one
-                record, a record holding a stored reference, a callee answering a local.  A
+                record, a record holding a stored reference, a callee answering a local.  What a
+                function ANSWERS is judged as a write into the place it is answered to, by
+                whatever road the reference came into the answer: a call, a local, an arm of a
+                choice, a tuple's member, an optional.  A record that lies in the answer itself
+                goes with it, and lasts as long as the answer: a call's buffer until its next
+                call, a variable that takes the answer over while each later assignment of it
+                is such a call again.  Any other assignment ends the record, so a second name
+                that is still read after it is refused.  A call through a function value answers what its function does;
+                where any function may be meant, it is taken to keep a reference to every
+                argument one could name.  A
                 record reached through a parameter has its home in the caller.  A local
                 collection a stored reference names into is emptied in place when reassigned.
                 A named local whose own record a stored reference names is reassigned in place,
@@ -504,9 +514,13 @@ through calls: what it cannot see, no `deps` can.
   user's `reference<T>` field — a struct enum's variant field too, whose place is typed as the
   enum (`Stores::reference_field_name`) — the holder's life with the record's home (`Walk::holder_life`,
   `Walk::home_life`), through copies of the holder — a record's, a whole collection's, a call
-  answering its argument (`Walk::answered_args`) — and calls (a per-callee summary, `ParamPair`;
+  answering its argument (`Walk::answered_args`) — and calls (a per-callee summary, `ParamPair`,
+  which holds what each `return` and the tail put in the return buffer, `Walk::answer`; a call
+  through a function value reads its one function's, or `Walk::handed`;
   `carried` for a callee's copy of one argument into another; a return buffer holds only until its
-  next call refills it).  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
+  next call refills it).  An answer that holds a reference into itself is a pair of the buffer with
+  itself (`Walk::holds_itself`); `Walk::taken_over` gives it the life of the variable that takes it,
+  and `Walk::assigned_later` asks whether another value may still come.  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
   `Walk::reassigned_after` (the walk's assignment order) declines `place_own` for a holder minted
   after the home and admits it to `evacuate`; a hold kept that way carries `evacuated_from`, so
   `Walk::copy` judges a copy taken inside the home's block by the home's life.

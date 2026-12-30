@@ -457,6 +457,10 @@ impl Parser {
                     _ => false,
                 }
             }
+            Value::Block(bl) if Self::is_written_block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|last| self.expr_borrows_local(last)),
             _ => false,
         }
     }
@@ -497,6 +501,68 @@ impl Parser {
             }
         }
         stmts.iter().any(|s| walk(self, s, body))
+    }
+
+    /// `@FR-F-Ret`, `@FR-O-Borrow` — is the record local `v` bound, in an arm or whole, to a part of
+    /// a value this frame builds and never names: an element of a list literal
+    /// (`ft = [mk(5)][0]!`), or a member two deep in a call's answer (`ft = ey(k).e.tp`)?  No dep
+    /// names that value on the first pass, so the local reads as the owner of a store and would be
+    /// renamed onto the caller's buffer.  `LOFT_NO_UNNAMED_PART_COPY=1` answers no.
+    pub(super) fn var_bound_to_unnamed_part(&self, body: &[Value], v: u16) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_NO_UNNAMED_PART_COPY").is_some()) {
+            return false;
+        }
+        let mut found = false;
+        for s in body {
+            s.walk(&mut |n| {
+                if let Value::Set(w, rhs) = n
+                    && *w == v
+                {
+                    found = found || self.reads_an_unnamed_part(rhs, &[]);
+                }
+            });
+        }
+        found
+    }
+
+    /// Does `value`, or an arm of it, read a part of a value built where it stands?  `before` are
+    /// the statements ahead of it, which bind the temporaries it reads.
+    fn reads_an_unnamed_part(&self, value: &Value, before: &[Value]) -> bool {
+        match value.unspan() {
+            Value::If(_, t, f) => {
+                self.reads_an_unnamed_part(t, before) || self.reads_an_unnamed_part(f, before)
+            }
+            Value::Block(bl) => bl
+                .operators
+                .split_last()
+                .is_some_and(|(last, ahead)| self.reads_an_unnamed_part(last, ahead)),
+            Value::Insert(ops) => ops
+                .split_last()
+                .is_some_and(|(last, ahead)| self.reads_an_unnamed_part(last, ahead)),
+            // The element a discharge holds (`_ncr_1`).
+            Value::Var(held) if self.vars.is_compiler_generated(*held) => before.iter().any(|op| {
+                matches!(op.unspan(), Value::Set(w, read) if w == held
+                    && self.reads_an_unnamed_part(read, &[]))
+            }),
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                args.first().is_some_and(|base| match base.unspan() {
+                    Value::Block(bl) => {
+                        !matches!(bl.name, "ncr" | "ncc" | "inline ref")
+                            || self.reads_an_unnamed_part(base, &[])
+                    }
+                    // A member of a member of a call's answer: the inner part is copied out.
+                    Value::Call(inner, below)
+                        if crate::use_analysis::names_a_place(&self.data, *inner)
+                            && matches!(below.first().map(Value::unspan), Some(Value::Call(f, _))
+                                if self.data.loft_defined(*f)) =>
+                    {
+                        true
+                    }
+                    _ => self.reads_an_unnamed_part(base, &[]),
+                })
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn var_defined_by_projection(&self, body: &[Value], v: u16) -> bool {

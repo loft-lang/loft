@@ -260,14 +260,14 @@ class Case(unittest.TestCase):
                          "head_repository": {"full_name": repo}, "created_at": f"2026-01-{28 - i}"})
             for n in names:
                 arts.append({"name": n, "expired": False, "workflow_run": {"id": rid}})
-                for t in TOOLS[:3] if n == "lil-bin-runner" else (n.removeprefix("lil-bin-"),):
-                    at = os.path.join(self.gh, str(rid), n, *(["stages", t] if n == "lil-bin-runner" else []))
-                    os.makedirs(at, exist_ok=True)
-                    write(os.path.join(at, t), NEEDS_ITS_LIBRARY.decode(), 0o755)
-                    write(os.path.join(at, "libcrt_shim_1.so"), "library")
+                t = n.removeprefix("lil-bin-")
+                at = os.path.join(self.gh, str(rid), n, *(["stages", t] if t in TOOLS[:3] else []))
+                os.makedirs(at, exist_ok=True)
+                write(os.path.join(at, t), NEEDS_ITS_LIBRARY.decode(), 0o755)
+                write(os.path.join(at, "libcrt_shim_1.so"), "library")
         write(os.path.join(self.gh, "say.json"), json.dumps({"runs": rows, "artifacts": arts, **more}))
 
-    def fits(self, event="push", repo="loft-lang/loft", status="completed", names=("lil-bin-runner", "lil-bin-cgen")):
+    def fits(self, event="push", repo="loft-lang/loft", status="completed", names=tuple(f"lil-bin-{t}" for t in TOOLS)):
         """GitHub holds a build of the checkout's commit."""
         self.say([(7, self.git(self.a, "rev-parse", "HEAD"), event, repo, status, names)])
 
@@ -323,12 +323,12 @@ class GitHub(Case):
         self.assertEqual(self.logged("build"), [], err)
         sha = self.git(self.a, "rev-parse", "HEAD")[:10]
         self.assertIn(f"check tools: cgen, lil_elab, lil_middle, lil_vm fetched, built on GitHub from {sha}", err)
-        self.assertEqual(len(self.logged("gh run")), 2)
-        self.assertEqual(len(self.logged("gh api")), 4, "one lookup serves the four tools")
+        self.assertEqual(len(self.logged("gh run")), 4, "one download a tool")
+        self.assertEqual(len(self.logged("gh api")), 6, "one lookup serves the four tools")
         again, err = self.run_(names=STAGES + ",cgen")
         self.assertEqual(again, got)
         self.assertIn("cgen, lil_elab, lil_middle, lil_vm ready here", err)
-        self.assertEqual(len(self.logged("gh api")), 4, "nothing is asked for a tool in the cache")
+        self.assertEqual(len(self.logged("gh api")), 6, "nothing is asked for a tool in the cache")
 
     def test_a_pull_requests_build_is_never_taken(self):
         self.fits(event="pull_request")
@@ -373,13 +373,13 @@ class GitHub(Case):
 
     def test_a_manifest_that_names_other_inputs_refuses(self):
         self.fits()
-        write(os.path.join(self.gh, "7", "lil-bin-runner", "stages", "lil_elab", "manifest.json"),
+        write(os.path.join(self.gh, "7", "lil-bin-lil_elab", "stages", "lil_elab", "manifest.json"),
               json.dumps({"tool": "lil_elab", "inputs": {"options": {}}}))
         self.built_here("names other inputs than its commit")
 
     def test_a_build_that_does_not_load_refuses(self):
         self.fits()
-        write(os.path.join(self.gh, "7", "lil-bin-runner", "stages", "lil_elab", "lil_elab"), "no program", 0o755)
+        write(os.path.join(self.gh, "7", "lil-bin-lil_elab", "stages", "lil_elab", "lil_elab"), "no program", 0o755)
         self.built_here("does not start on this system")
 
     def test_a_build_still_running_is_named_and_not_waited_for(self):
@@ -599,9 +599,10 @@ class Loft(Case):
         self.assertIn("GitHub offers none for these sources", said)
         self.assertIn("cargo build --release --bin loft", said)
 
-    def daily(self, stamp, broken=b""):
-        """Offer this loft as main's daily build alone, made from the sources of `stamp`."""
-        import hashlib
+    RUNTIME = "loft-runtime-x86_64-unknown-linux-gnu.tar.gz"
+
+    def runtime(self):
+        """The archive a build of main holds this loft in; the `tools` pre-release offers it no more."""
         import io
         import tarfile
         self.offers.files.pop(self.asset)
@@ -610,10 +611,40 @@ class Loft(Case):
             info = tarfile.TarInfo("loft-runtime-x86_64-unknown-linux-gnu/bin/loft")
             info.size = len(self.own)
             tar.addfile(info, io.BytesIO(self.own))
-        name = "loft-runtime-x86_64-unknown-linux-gnu.tar.gz"
-        self.offers.files[name] = held.getvalue() + broken
+        return held.getvalue()
+
+    def daily(self, stamp, broken=b""):
+        """Offer this loft as main's daily build alone, made from the sources of `stamp`."""
+        import hashlib
+        held = self.runtime()
+        self.offers.files[self.RUNTIME] = held + broken
         self.offers.files["loft-x86_64-unknown-linux-gnu.txt"] = (
-            f"commit: 1\nsources: {stamp}\nsha256: {hashlib.sha256(held.getvalue()).hexdigest()}  {name}\n").encode()
+            f"commit: 1\nsources: {stamp}\nsha256: {hashlib.sha256(held).hexdigest()}  {self.RUNTIME}\n").encode()
+
+    def run_of_main(self):
+        """Offer this loft as an artifact of the run of a commit of main that `daily` does not hold."""
+        self.say([(7, self.git(self.a, "rev-parse", "HEAD"), "push", "loft-lang/loft", "completed", [])])
+        at = os.path.join(self.gh, "7", "loft-daily-runtime-x86_64-unknown-linux-gnu")
+        os.makedirs(at)
+        with open(os.path.join(at, self.RUNTIME), "wb") as fh:
+            fh.write(self.runtime())
+
+    def test_a_later_merge_of_the_day_is_taken_from_its_run(self):
+        os.unlink(self.loft)
+        self.run_of_main()
+        code, said = self.ask()
+        self.assertEqual(code, 0, said)
+        self.assertIn("build of a commit of main", said)
+        with open(self.loft, "rb") as fh:
+            self.assertEqual(fh.read(), self.own)
+
+    def test_a_run_of_other_sources_is_not_taken(self):
+        self.run_of_main()
+        write(os.path.join(self.a, "src", "x.rs"), "// edited\n")
+        code, said = self.ask()
+        self.assertEqual(code, 3)
+        self.assertIn("GitHub offers none for these sources", said)
+        self.assertEqual(self.logged("gh run"), [])
 
     def test_main_takes_its_daily_build(self):
         os.unlink(self.loft)
@@ -1514,7 +1545,7 @@ class List(Case):
         _, err = self.run_(names="fifth")
         self.assertIn("fifth fetched from GitHub's tools pre-release", err)
         self.assertEqual(self.logged("build"), [])
-        for ask, want in (("workflow-builds", ["runner", "cgen", "fifth"]), ("tools", sorted([*TOOLS, "fifth"]))):
+        for ask, want in (("workflow-builds", [*TOOLS, "fifth"]), ("tools", sorted([*TOOLS, "fifth"]))):
             said = subprocess.run([sys.executable, os.path.join(self.a, "selfhost", "bench", "scratch.py"), ask],
                                   capture_output=True, text=True, env=self.env).stdout
             self.assertEqual(sorted(json.loads(said)), sorted(want))

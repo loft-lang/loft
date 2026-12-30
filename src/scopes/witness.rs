@@ -675,6 +675,18 @@ fn is_view_of_storage(value: &Value, function: &Function, data: &Data, d_nr: u32
     }
 }
 
+/// `@FR-F-Ret`, `@FR-O-Witness` — does `fn_nr` hand its answer over with no buffer of the caller's?
+/// No temp of the caller then holds the store: the bind adopts what the callee held, or copies what
+/// it may have borrowed, and the local is its one owner whichever it was.  A generic's instance
+/// answers so, where the same function written for one type fills a buffer; read off the oracle, an
+/// answer out of one of the callee's own locals (`(a, b) = (id(x), id(z)); if c { b } else { a }`)
+/// was a view, and a local bound from it beside another call's answer leaked it.
+/// `LOFT_NO_BUFFERLESS_MINT=1` answers `false`.
+fn answers_without_a_buffer(data: &Data, fn_nr: u32) -> bool {
+    data.def(fn_nr).hidden_return_buffer_attr().is_none()
+        && !crate::env_once!(std::env::var_os("LOFT_NO_BUFFERLESS_MINT").is_some())
+}
+
 /// What a `Set` hands a witnessed local (see [`owner_witness_locals`]).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum WitnessSet {
@@ -885,18 +897,27 @@ pub(super) fn witness_set_kind(
             false
         }
         Value::Call(_, _) | Value::CallRef(_, _) => {
-            let copied_by_both =
+            let local_alone_holds =
                 crate::use_analysis::callee_of(data, d_nr, value).is_some_and(|fn_nr| {
-                    data.loft_defined(fn_nr) && !data.def(fn_nr).return_adopts_fresh_store()
+                    data.loft_defined(fn_nr)
+                        && (!data.def(fn_nr).return_adopts_fresh_store()
+                            || matches!(value.unspan(), Value::Call(..))
+                                && answers_without_a_buffer(data, fn_nr))
                 });
             // Spell `Unknown` alongside `Owned` at all three `mints` tests below so an
             // inconclusive oracle result still counts as potentially minting rather than
             // silently answering "does not mint".
-            copied_by_both
+            // A named call of a record is no view here either where its answer MAY be the
+            // argument's: the bind's own lowering adopts it or copies it, by what the emitters read
+            // (`FirstArm::holds_own_store`), so the local holds a store of its own on every run.
+            local_alone_holds
                 || matches!(
                     own(value),
                     crate::use_analysis::Own::Owned | crate::use_analysis::Own::Unknown
                 )
+                || (matches!(value.unspan(), Value::Call(nr, _) if data.loft_defined(*nr))
+                    && crate::bind_lowering::first_arm(data, d_nr, function, v, value)
+                        .holds_own_store())
         }
         // The `!` discharge (`{ _ncr_N = call(…); check; _ncr_N }`): `_ncr_N` is the value the
         // block hands out, so no scope frees it, and its first bind's lowering decides what it
@@ -1497,16 +1518,25 @@ fn loop_coalesce_locals(code: &Value, function: &Function) -> Vec<u16> {
 /// The locals some statement binds from a value branch (`x = if c { a } else { b }`, a `match`
 /// lowers to the same `If` chain): the arms deliver into a temp of their own, so what the local
 /// holds after the bind is the arm's.  A block whose value is such a branch counts too.
+/// So does a bind of a part read with `!` (`x = v[i]!`, [`is_checked_read`]), whose block copies the
+/// part into a temp the same way.
 fn branch_bound_locals(code: &Value) -> HashSet<u16> {
     let mut out: HashSet<u16> = HashSet::default();
     code.walk(&mut |n| {
         if let Value::Set(x, rhs) = n.unspan()
-            && is_value_branch(rhs)
+            && (is_value_branch(rhs) || is_checked_read(rhs))
         {
             out.insert(*x);
         }
     });
     out
+}
+
+/// A `!` read, `{ _ncr_N = <subject>; check; _ncr_N }` (loft#3457).
+/// `LOFT_NO_UNWRAP_COPY_WITNESS=1` answers no.
+fn is_checked_read(v: &Value) -> bool {
+    matches!(v.unspan(), Value::Block(b) if b.name == "ncr")
+        && !crate::env_once!(std::env::var_os("LOFT_NO_UNWRAP_COPY_WITNESS").is_some())
 }
 
 /// A value branch — an `If`, or a block whose value is one: what [`branch_bound_locals`] and the

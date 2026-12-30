@@ -1,3 +1,2 @@
 uncarried	0
 port	selfhost/src/scope_host_store.loft
-registered	@PLN249	the port neither writes nor reads the `host_answers` header fact: `answers_only` over the empty body of a callee placed from a header counts no answer and declines, so the host write-back is not made (read)

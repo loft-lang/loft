@@ -265,3 +265,54 @@ on the paths that leave `f` as it was (`src/scopes/replaced_builds.rs`).  Both t
 releases what it answered.  Guards:
 `L-CapOwn/2929y-a-closure-a-call-replaces-on-some-paths-is-the-names-on-the-others.loft`,
 `H-Drop/2929b-the-hook-of-what-a-replaced-closure-captured-runs-once.loft`.
+
+**`LOFT_NO_WRAPPER_CHAIN_NAMES=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves the names of a chain of
+closures (`a = wrap(wrap(f))`, `b = wrap(f); a = wrap(b)` in a block of the pass) as the text has them
+(`src/scopes/wrapper_chains.rs`): a link then ends ahead of `f`, and `a`, from outside the loop, calls a released closure.
+Guard: `L-CapOwn/3401-a-chain-of-closures-a-loop-makes-is-kept-whole.loft`.
+
+**`LOFT_NO_NAMED_WRAPPER_CALL=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves a call through a local that
+only ever names one function, or closures of one lambda (`w = wrap; a = w(f)`, `w = mk(10)`), as a call through a function value (`wrapper_chains.rs`): what it
+makes is then unknown, and the pass releases `f`.
+
+**`LOFT_NO_READ_BESIDE_WRAPPER=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) reads a value the pass captured
+by its own name after a call wrapped the closure (`src/scopes/read_beside_wrapper.rs`): the frame then keeps the store, and
+the next pass releases it under the kept closure.
+Guard: `L-CapOwn/3481-a-value-read-after-a-wrapped-closure-took-it-stays-with-the-closure.loft`.
+
+**`LOFT_NO_CAPTURE_HANDED_ON=1`** (`@FR-L-CapOwn`, `@C180`, BOTH backends) reads no parameter that a function hands on to
+the call it answers (`fn nest(f) { wrap(f) }`, `src/capture_takeover.rs`): the caller then releases `f`.
+
+**`LOFT_NO_WRAPPED_BUILD_BORROW=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) takes a closure written in the frame and
+wrapped by a call for one the frame alone holds (`src/scopes/mixed_names.rs`).
+
+**`LOFT_NO_NESTED_CLOSURE_MOVE=1`** (`@FR-L-CapOwn`, the choice of a moved variant, BOTH backends) leaves the closure
+handed to a function whose answer holds it two or more closures deep (`fn nest(f) { wrap(wrap(f)) }`, `a = nest(f)`)
+with the caller (`src/closure_depth.rs`, `variants::decide_bound_closure`): no name of the caller reaches the closure made
+over `f`, so the pass releases `f` and `a` calls a released one.  Guards:
+`L-CapOwn/3442-a-closure-an-answer-holds-deep-goes-with-it.loft`,
+`L-CapOwn/3442b-a-closure-read-again-after-an-answer-took-it.loft`.
+
+**`LOFT_NO_NAMED_BUILT_ARGUMENT=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves a lambda written inside
+such a call without a name (`fn plus(f) { wrap(fn() -> integer { f() }) }`, `src/scopes/wrapped_builds.rs`), so nothing can
+hand it over and its frame releases it.  Guard: the first of the two above.
+
+**`LOFT_NO_WRITTEN_ANSWER=1`** (`@FR-L-CapOwn`, before the refusals and the scope pass, BOTH backends) keeps a call of a
+function that writes a closure to its `&` parameter (`fn sets(l: &fn() -> integer, f: fn() -> integer) { l = fn() ->
+integer { f() }; }`) as it is; `src/scopes/written_answers.rs` otherwise makes `sets(a, f)` the bind `a = …` of what a
+twin of the function answers.  With the switch the closure `a` held is never released, or `a` calls a released one.
+Guard: `L-CapOwn/3403-a-closure-written-to-a-parameter-replaces-the-callers.loft`.
+
+**`LOFT_NO_PASS_END_VIEW_RESET=1`** (`@FR-L-CapOwn`, `@FR-H-FreeTwice`, the scope pass, BOTH backends) leaves a loop
+pass's view of a closure pointing at the record that pass released (`closure_keep_pass_end`, `src/scopes/closure_keep.rs`).
+A closure kept from an earlier pass and replaced after the loop is then held against that released record.  Guard:
+`L-CapOwn/3371c-a-closure-kept-from-an-earlier-pass-may-be-replaced-after-the-loop.loft`.
+
+**`LOFT_NO_NULL_ARM_RELEASE=1`** (`@FR-O-Complete`, the scope pass, BOTH backends) writes the `null` arm of a branch in a
+loop into the branch's temporary without releasing what an earlier pass left there (`release_ahead_of_null_arms`,
+`src/scopes/arm_lift.rs`): `h = H { f: if i == 1 { null } else { mk(i) } }` leaks a record.  Guard:
+`O-Complete/3415b-a-null-arm-in-a-loop-releases-what-the-last-pass-made.loft`.
+
+**`LOFT_NO_OUTLIVED_CLOSURE_REFUSAL=1`** (`@C220`, a refusal, BOTH backends) compiles a call that puts a closure in a
+struct or a `&` closure which outlives the one it calls (`src/scopes/outlived_closures.rs`).  The program then reads a
+released store.  Guard: `L-CapOwn/3402-a-struct-that-outlives-the-closure-it-calls-refused.loft`.

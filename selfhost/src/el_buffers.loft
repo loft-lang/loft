@@ -12,6 +12,7 @@
 // Every walk's fallback is a decline; a shape the port cannot judge yet is refused by name.
 use ir;
 use lazy_facts;
+use el_tret;
 use type_hooks;
 use per_file;
 use el;
@@ -215,10 +216,23 @@ fn suspends(n: ir::Node) -> boolean {
     NdYield { inner: _ } => true,
     NdParallel { arms: _ } => true,
     _ => {
-      for c in el_ir::children(n) {
-        if suspends(c) {
-          return true;
-        }
+      match n {
+        NdSpan { inner: sub } => { if suspends(sub) { return true; } },
+        NdCall { args: kids } => for kid in kids { if suspends(kid) { return true; } },
+        NdCallRef { args: kids } => for kid in kids { if suspends(kid) { return true; } },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { if suspends(kid) { return true; } },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { if suspends(kid) { return true; } },
+        NdInsert { items: kids } => for kid in kids { if suspends(kid) { return true; } },
+        NdTuple { items: kids } => for kid in kids { if suspends(kid) { return true; } },
+        NdParallel { arms: kids } => for kid in kids { if suspends(kid) { return true; } },
+        NdSet { inner: sub } => { if suspends(sub) { return true; } },
+        NdReturn { inner: sub } => { if suspends(sub) { return true; } },
+        NdDrop { inner: sub } => { if suspends(sub) { return true; } },
+        NdYield { inner: sub } => { if suspends(sub) { return true; } },
+        NdTuplePut { inner: sub } => { if suspends(sub) { return true; } },
+        NdIf { cond: when, t: yes, f: no } => { if suspends(when) { return true; } if suspends(yes) { return true; } if suspends(no) { return true; } },
+        NdIter { create: made, next: walked, init: start } => { if suspends(made) { return true; } if suspends(walked) { return true; } if suspends(start) { return true; } },
+        _ => {}
       }
       false
     }
@@ -263,22 +277,36 @@ fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    taken_in(e, c, out, workers);
+  match n {
+    NdSpan { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdCall { args: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdCallRef { args: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { taken_in(e, kid, out, workers); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { taken_in(e, kid, out, workers); },
+    NdInsert { items: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdTuple { items: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdParallel { arms: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdSet { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdReturn { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdDrop { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdYield { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdTuplePut { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdIf { cond: when, t: yes, f: no } => { taken_in(e, when, out, workers); taken_in(e, yes, out, workers); taken_in(e, no, out, workers); },
+    NdIter { create: made, next: walked, init: start } => { taken_in(e, made, out, workers); taken_in(e, walked, out, workers); taken_in(e, start, out, workers); },
+    _ => {}
   }
 }
 
 // Phase A for one definition: the number of locals promoted.
 fn promote_in(e: el::El, d: integer) -> integer {
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = with_claims(e, d);
   code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
-  // (`promote_work_buffers_in` parks `Value::Null` in `definitions[d].code` while walking `d`,
-  // so `loft_callee_admits` declines a direct self-call: recursion needs a buffer per frame.)
+  // (Parked while `d` is walked, as `promote_work_buffers_in` does; a direct self-call is admitted
+  // all the same, `has_loft_body`, and each frame of the recursion holds a buffer for the next.)
   e.b.data.definitions[d].code = [ir::NdNull];
   promoted = 0;
-  #ends "one pass over vars.vars: promote_one turns a local into an argument in place and adds no variable"
-  for x in vars.vars {
-    v = x#index;
+  // (The promoted locals become parameters in the order they are taken.)
+  for v in promotion_order(code, len(vars.vars)) {
     db = candidate(vars, v);
     if db < 0 {
       continue;
@@ -298,6 +326,13 @@ fn promote_in(e: el::El, d: integer) -> integer {
         before_arg = true;
       }
     }
+    if before_arg && el_ir::renumbers_vars() {
+      moved = past_arguments(vars, code, v);
+      vars = moved.vars;
+      code = promote_one(e, d, vars, moved.code, moved.v, db);
+      promoted += 1;
+      continue;
+    }
     if before_arg {
       last = len(vars.vars) - 1;
       if last == v || vars.vars[last].argument || len(el_types::deps(e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid)) > 0 {
@@ -313,7 +348,71 @@ fn promote_in(e: el::El, d: integer) -> integer {
   }
   e.b.data.definitions[d].code = [code];
   e.b.data.definitions[d].variables = el_vars::stored(vars);
+  keep_claims(e, d, vars);
   promoted
+}
+
+// The variable table of `d` with the work refs the rounds before this one added (`el::WorkClaims`).
+fn with_claims(e: el::El, d: integer) -> el_vars::Vars {
+  vars = el_vars::load(el::def(e, d).variables);
+  if el_ir::renumbers_vars() && d < len(e.work_claims) {
+    vars.work_refs = [for r in e.work_claims[d]!.refs { r }];
+    vars.work_claims = [for r in e.work_claims[d]!.claims { r }];
+  }
+  vars
+}
+
+fn keep_claims(e: el::El, d: integer, vars: el_vars::Vars) {
+  if !el_ir::renumbers_vars() {
+    return;
+  }
+  #decreases d + 1 - len(e.work_claims)
+  while len(e.work_claims) <= d {
+    e.work_claims += [el::WorkClaims { refs: [], claims: [] }];
+  }
+  e.work_claims[d].refs = [for r in vars.work_refs { r }];
+  e.work_claims[d].claims = [for r in vars.work_claims { r }];
+}
+
+// The order `promote_in` takes a function's `count` variables in: by number, or under
+// `LOFT_RENUMBER_VARS` as the body first names them, those it never names last.
+fn promotion_order(code: ir::Node, count: integer) -> vector<integer> {
+  if !el_ir::renumbers_vars() {
+    return [for v in 0..count { v }];
+  }
+  o = el_ir::VarOrder { seen: [], vars: [] };
+  el_ir::vars_in_order(o, code);
+  order: vector<integer> = [for v in o.vars if v < count { v }];
+  named = el_ir::places_of(order, count);
+  order += [for v in 0..count if named[v]! < 0 { v }];
+  order
+}
+
+// Is some argument numbered after `v`?
+fn args_after(vars: el_vars::Vars, v: integer) -> boolean {
+  for a in vars.vars {
+    if a.argument && a#index > v {
+      return true;
+    }
+  }
+  false
+}
+
+struct Moved {
+  vars: el_vars::Vars,
+  code: ir::Node,
+  v: integer
+}
+
+// `past_arguments` (`@FR-F-Order`): local `v`, which becomes an argument next, takes a new number at
+// the end of the table, above every argument's, and leaves an entry nothing names behind.  Which of
+// a function's locals the first pass numbered before an argument follows what it had read by then.
+fn past_arguments(vars: el_vars::Vars, code: ir::Node, v: integer) -> Moved {
+  nv = el_vars::new_var(vars, "__moved_{len(vars.vars)}", ir::TyBoolean, el_vars::NameKind::Made);
+  out = el_vars::load(el_tret::swap_variables(el_vars::stored(vars), v, nv));
+  out.work_refs = [for r in vars.work_refs { if r == v { nv } else { r } }];
+  out.work_claims = [for r in vars.work_claims { if r == v { nv } else { r } }];
+  Moved { vars: out, code: el_tret::renumber_body(code, v, nv), v: nv }
 }
 
 // `work_buffer_candidate`: a plain local `v: vector<scalar>` viewing one `__vdb_N`.
@@ -466,10 +565,23 @@ fn walk(e: el::El, vars: el_vars::Vars, body: ir::Node, w: Walk, n: ir::Node, po
     NdFnRef { var } => !w.tracked.contains(var),
     NdFnRefDnr { n: x } => !w.tracked.contains(x),
     _ => {
-      for c in el_ir::children(n) {
-        if !walk(e, vars, body, w, c, -1, -1) {
-          return false;
-        }
+      match n {
+        NdSpan { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdCall { args: kids } => for kid in kids { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdCallRef { args: kids } => for kid in kids { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdInsert { items: kids } => for kid in kids { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdTuple { items: kids } => for kid in kids { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdParallel { arms: kids } => for kid in kids { if !walk(e, vars, body, w, kid, -1, -1) { return false; } },
+        NdSet { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdReturn { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdDrop { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdYield { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdTuplePut { inner: sub } => { if !walk(e, vars, body, w, sub, -1, -1) { return false; } },
+        NdIf { cond: when, t: yes, f: no } => { if !walk(e, vars, body, w, when, -1, -1) { return false; } if !walk(e, vars, body, w, yes, -1, -1) { return false; } if !walk(e, vars, body, w, no, -1, -1) { return false; } },
+        NdIter { create: made, next: walked, init: start } => { if !walk(e, vars, body, w, made, -1, -1) { return false; } if !walk(e, vars, body, w, walked, -1, -1) { return false; } if !walk(e, vars, body, w, start, -1, -1) { return false; } },
+        _ => {}
       }
       true
     }
@@ -608,7 +720,7 @@ fn one_op_wrapper(e: el::El, d: integer) -> integer {
 // answer's deps and a returned function value are the only ways out.
 fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
   def = el::def(e, d);
-  if def.def_type != el::DT_FUNCTION || def.rust != "" || !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdBlock) {
+  if def.def_type != el::DT_FUNCTION || def.rust != "" || !has_loft_body(e, d) {
     return false;
   }
   a = def.attributes[i];
@@ -624,6 +736,12 @@ fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
   }
   seen: vector<integer> = [];
   !answer_can_hold(e, r, i, seen)
+}
+
+// `Data::has_loft_body`: does `d` have a loft body — here, read ahead by the header sweep, or in the
+// unit of the file a header placed it from?
+fn has_loft_body(e: el::El, d: integer) -> boolean {
+  !el_ir::is_null(el::def(e, d).code[0] ?? ir::NdNull) || e.placed.bodied_elsewhere.contains(d) || e.bodied_ahead.contains(d)
 }
 
 // Can an answer of type `t` hold parameter `i`'s store past the call?  At any depth: a type
@@ -711,8 +829,23 @@ fn reads_of(e: el::El, n: ir::Node, v: integer, appended_copy: boolean) -> integ
     },
     _ => {
       c = 0;
-      for ch in el_ir::children(n) {
-        c += reads_of(e, ch, v, appended_copy);
+      match n {
+        NdSpan { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdCall { args: kids } => for kid in kids { c += reads_of(e, kid, v, appended_copy); },
+        NdCallRef { args: kids } => for kid in kids { c += reads_of(e, kid, v, appended_copy); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { c += reads_of(e, kid, v, appended_copy); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { c += reads_of(e, kid, v, appended_copy); },
+        NdInsert { items: kids } => for kid in kids { c += reads_of(e, kid, v, appended_copy); },
+        NdTuple { items: kids } => for kid in kids { c += reads_of(e, kid, v, appended_copy); },
+        NdParallel { arms: kids } => for kid in kids { c += reads_of(e, kid, v, appended_copy); },
+        NdSet { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdReturn { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdDrop { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdYield { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdTuplePut { inner: sub } => { c += reads_of(e, sub, v, appended_copy); },
+        NdIf { cond: when, t: yes, f: no } => { c += reads_of(e, when, v, appended_copy); c += reads_of(e, yes, v, appended_copy); c += reads_of(e, no, v, appended_copy); },
+        NdIter { create: made, next: walked, init: start } => { c += reads_of(e, made, v, appended_copy); c += reads_of(e, walked, v, appended_copy); c += reads_of(e, start, v, appended_copy); },
+        _ => {}
       }
       c
     }
@@ -839,9 +972,10 @@ fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>,
     if el_ir::is_null(body) || !calls_short(e, body, promoted) {
       continue;
     }
-    vars = el_vars::load(e.b.data.definitions[cd].variables);
+    vars = with_claims(e, cd);
     before = len(vars.vars);
     code = patch_node(e, cd, vars, body, promoted, pool);
+    claim_added(vars, code, [for x in vars.vars if x#index >= before || fresh.contains(cd * 65536 + x#index) { x#index }]);
     match el_ir::unspan(code) {
       NdBlock { block } => {
         bl = block[0];
@@ -855,12 +989,40 @@ fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>,
             fresh += [cd * 65536 + x#index];
           }
         }
+        bl.operators = el_vars::order_head_inits(vars, bl.operators);
         code = el_ir::respan(code, ir::NdBlock { block: [bl] });
       },
       _ => {}
     }
     e.b.data.definitions[cd].code = [code];
     e.b.data.definitions[cd].variables = el_vars::stored(vars);
+    keep_claims(e, cd, vars);
+  }
+}
+
+// `patch_callers_in` under `LOFT_RENUMBER_VARS`: the buffers the patches `added`, in this round and
+// the earlier ones, are claimed in the order the body first uses each.  A pooled buffer an earlier
+// round minted for a later site would keep that round's place, and which round reaches a site
+// follows which callees were declared.
+fn claim_added(vars: el_vars::Vars, code: ir::Node, added: vector<integer>) {
+  if !el_ir::renumbers_vars() {
+    return;
+  }
+  o = el_ir::VarOrder { seen: [], vars: [] };
+  el_ir::vars_by_use(o, code, []);
+  last = -1;
+  for u in o.vars {
+    if !vars.work_refs.contains(u) {
+      continue;
+    }
+    if !added.contains(u) {
+      if last < 0 || el_vars::work_claim(vars, u) > el_vars::work_claim(vars, last) {
+        last = u;
+      }
+    } else {
+      el_vars::reclaim_after(vars, u, last);
+      last = u;
+    }
   }
 }
 
@@ -997,21 +1159,19 @@ fn pooled(ctx: integer, vars: el_vars::Vars, def: ir::Definition, d: integer, a_
 // The transitive clause for one definition: each buffer Phase B minted here that is only
 // handed to work-buffer parameters of callees off a cycle with it becomes a hidden parameter.
 fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_groups::CallGraph) -> integer {
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = with_claims(e, d);
   code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
   promoted = 0;
-  for x in vars.vars {
-    r = x#index;
-    if !fresh.contains(d * 65536 + r) || x.argument {
-      continue;
-    }
+  for r0 in el_vars::in_claim_order(vars, [for x in vars.vars if !x.argument && fresh.contains(d * 65536 + x#index) { x#index }]) {
+    r = r0;
+    x = vars.vars[r]!;
     t = x.type_def[0] ?? ir::TyVoid;
     if t is TyOptional || !(t is TyVector) {
       continue;
     }
     numbered_before = false;
     for a in vars.vars {
-      if a.argument && a#index > r {
+      if a.argument && a#index > r && !el_ir::renumbers_vars() {
         numbered_before = true;
       }
     }
@@ -1021,6 +1181,13 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_gr
     handed = handed_down(e, d, code, r, calls);
     if handed <= 0 || handed != el_ir::mentions(code, r) {
       continue;
+    }
+    if el_ir::renumbers_vars() && args_after(vars, r) {
+      moved = past_arguments(vars, code, r);
+      vars = moved.vars;
+      code = moved.code;
+      r = moved.v;
+      x = vars.vars[r]!;
     }
     a = el::attribute(x.name, el_types::without_deps(t));
     a.hidden = true;
@@ -1048,6 +1215,7 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_gr
   }
   e.b.data.definitions[d].code = [code];
   e.b.data.definitions[d].variables = el_vars::stored(vars);
+  keep_claims(e, d, vars);
   promoted
 }
 
@@ -1216,19 +1384,27 @@ fn promote_result_refs_in(e: el::El, d: integer, again: boolean, calls: call_gro
   if len(refs) == 0 || !again {
     return 0;
   }
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = with_claims(e, d);
   code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
   n = 0;
-  for r in refs {
+  for r in el_vars::in_claim_order(vars, refs) {
     elem = admit_result_ref(e, d, vars, code, r, calls);
     if elem != null {
-      code = promote_result_ref(e, d, vars, code, r, elem!);
+      at = r;
+      if el_ir::renumbers_vars() && args_after(vars, r) {
+        moved = past_arguments(vars, code, r);
+        vars = moved.vars;
+        code = moved.code;
+        at = moved.v;
+      }
+      code = promote_result_ref(e, d, vars, code, at, elem!);
       n += 1;
     }
   }
   if n > 0 {
     e.b.data.definitions[d].code = [code];
     e.b.data.definitions[d].variables = el_vars::stored(vars);
+    keep_claims(e, d, vars);
   }
   n
 }
@@ -1244,7 +1420,7 @@ fn admit_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, 
     return null;
   }
   for x in vars.vars {
-    if x.argument && x#index > r {
+    if x.argument && x#index > r && !el_ir::renumbers_vars() {
       return null;
     }
   }
@@ -1280,8 +1456,23 @@ fn admit_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, 
 
 fn set_count(n: ir::Node, v: integer) -> integer {
   c = match n { NdSet { var } => if var == v { 1 } else { 0 }, _ => 0 };
-  for ch in el_ir::children(n) {
-    c += set_count(ch, v);
+  match n {
+    NdSpan { inner: sub } => { c += set_count(sub, v); },
+    NdCall { args: kids } => for kid in kids { c += set_count(kid, v); },
+    NdCallRef { args: kids } => for kid in kids { c += set_count(kid, v); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { c += set_count(kid, v); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { c += set_count(kid, v); },
+    NdInsert { items: kids } => for kid in kids { c += set_count(kid, v); },
+    NdTuple { items: kids } => for kid in kids { c += set_count(kid, v); },
+    NdParallel { arms: kids } => for kid in kids { c += set_count(kid, v); },
+    NdSet { inner: sub } => { c += set_count(sub, v); },
+    NdReturn { inner: sub } => { c += set_count(sub, v); },
+    NdDrop { inner: sub } => { c += set_count(sub, v); },
+    NdYield { inner: sub } => { c += set_count(sub, v); },
+    NdTuplePut { inner: sub } => { c += set_count(sub, v); },
+    NdIf { cond: when, t: yes, f: no } => { c += set_count(when, v); c += set_count(yes, v); c += set_count(no, v); },
+    NdIter { create: made, next: walked, init: start } => { c += set_count(made, v); c += set_count(walked, v); c += set_count(start, v); },
+    _ => {}
   }
   c
 }
@@ -1426,10 +1617,23 @@ fn iterated_call(n: ir::Node, r: integer) -> boolean {
     },
     _ => {}
   }
-  for ch in el_ir::children(n) {
-    if iterated_call(ch, r) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdCall { args: kids } => for kid in kids { if iterated_call(kid, r) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if iterated_call(kid, r) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if iterated_call(kid, r) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if iterated_call(kid, r) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if iterated_call(kid, r) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if iterated_call(kid, r) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if iterated_call(kid, r) { return true; } },
+    NdSet { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdReturn { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdDrop { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdYield { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdTuplePut { inner: sub } => { if iterated_call(sub, r) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if iterated_call(when, r) { return true; } if iterated_call(yes, r) { return true; } if iterated_call(no, r) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if iterated_call(made, r) { return true; } if iterated_call(walked, r) { return true; } if iterated_call(start, r) { return true; } },
+    _ => {}
   }
   false
 }

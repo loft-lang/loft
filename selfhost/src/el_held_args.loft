@@ -48,6 +48,13 @@ pub fn hold(e: el::El, vars: el_vars::Vars, callee: integer, default: ir::Node, 
       }
       continue;
     }
+    pt = el::def(e, callee).attributes[k]!.typedef[0] ?? ir::TyVoid;
+    // An untyped `[]` is the empty list of its parameter's type, built where it stands.
+    if el_ex_literal::is_empty_literal(given[k]!) && el_types::base(pt) is TyVector && binds::reads_var(default, k) {
+      given[k] = el_ex_literal::empty_literal_to(e, vars, el_types::without_deps(el_types::base(pt)), elm: false);
+      t = match given[k]! { NdBlock { block } => block[0].result[0] ?? pt, _ => pt };
+      types[k] = t;
+    }
     if r.held.contains(k) || t is TyUnknown || t is TyNever || !binds::reads_var(default, k) {
       continue;
     }
@@ -60,7 +67,6 @@ pub fn hold(e: el::El, vars: el_vars::Vars, callee: integer, default: ir::Node, 
       continue;
     }
     // A call's tuple still in its record is read out of it first, and read there again.
-    pt = el::def(e, callee).attributes[k]!.typedef[0] ?? ir::TyVoid;
     td = el_ex_tuple::boxed_as(e, t, pt);
     if td >= 0 && !is_var(given[k]!) {
       whole = el_ex_tuple::unbox_tuple_dbref(e, vars, given[k]!, td, match el_types::base(pt) { TyTuple { elems } => elems, _ => [] });
@@ -105,6 +111,10 @@ fn held_argument(e: el::El, vars: el_vars::Vars, given: ir::Node, tp: ir::TypeT)
     NdBlock { block } => {
       // A call's tuple is read out of the record it answers, which a work ref holds already.
       if block[0].name == "tuple_unbox" && len(block[0].operators) > 0 {
+        return [given, block[0].operators[-1]!];
+      }
+      // One an earlier default of the same call held: the variable is read again, never held twice.
+      if (block[0].name == "inline ref" || block[0].name == "held argument") && len(block[0].operators) > 1 && is_var(block[0].operators[-1]!) {
         return [given, block[0].operators[-1]!];
       }
     },

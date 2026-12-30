@@ -1,0 +1,881 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I116 — Out-of-process and remote library placement (`PLACEMENT.md`): manifest inspection,
+// `LOFT_REQUIRE_PLACEMENT` enforcement, signature frame classification, FNV-1a layout gate, and
+// caller-side worker / remote server installation on `state::State`.
+//
+// Keeps zero `lex`, `syntax`, `el*`, `scope*`, `ir_passes`, or `cgen*` imports so `lil_vm.loft`,
+// `lil_test_run.loft`, `lil_placement_serve.loft`, and `lil_cli.loft` can all share it.
+
+use ir;
+use lower;
+use binds;
+use state;
+use crt;
+use lil_manifest;
+use lil_stage_wire;
+
+pub const RET_VOID = 0;
+pub const RET_INT = 1;
+pub const RET_BOOL = 2;
+pub const RET_SINGLE = 3;
+pub const RET_TEXT = 4;
+pub const RET_COMPOUND = 5;
+
+const DT_FUNCTION = 1;
+const MAIN_SOURCE = 1;
+const MAX_DEP = 65535;
+
+pub struct PlacedLib {
+  pub name: text,
+  pub pkg_dir: text,
+  pub mode: text,
+}
+
+pub struct CallSpec {
+  pub ok: boolean,
+  pub def_nr: integer,
+  pub orig_name: text,
+  pub pspec: text,
+  pub ret_kind: integer,
+  pub ret_tp: integer,
+  pub delivery: integer,
+  pub carries_compound: boolean,
+  pub compound_tps: vector<integer>,
+}
+
+pub fn require_placement_on() -> boolean {
+  v = env_variable("LOFT_REQUIRE_PLACEMENT") ?? "";
+  v == "1" || v == "true"
+}
+
+fn find_pkg_root(f: text) -> text {
+  cur = lil_stage_wire::parent_dir(f);
+  steps = 0;
+  #decreases 16 - steps
+  while steps < 16 {
+    steps += 1;
+    toml = if cur == "" { "loft.toml" } else if cur == "/" { "/loft.toml" } else { "{cur}/loft.toml" };
+    if exists(toml) {
+      return if cur == "" { "." } else { cur };
+    }
+    if cur == "" || cur == "/" {
+      break;
+    }
+    cur = lil_stage_wire::parent_dir(cur);
+  }
+  ""
+}
+
+pub fn read_manifest_placement(toml_path: text) -> text {
+  raw = file(toml_path).content();
+  if raw == null {
+    return "";
+  }
+  table = "";
+  out = "";
+  for line in lil_manifest::statements(raw ?? "") {
+    if line.starts_with("[") {
+      table = line;
+      continue;
+    }
+    if table != "[library]" {
+      continue;
+    }
+    eq = line.find("=") ?? -1;
+    if eq < 1 {
+      continue;
+    }
+    key = line[0..eq].trim();
+    if key != "placement" {
+      continue;
+    }
+    rhs = line[eq + 1..line.size()].trim();
+    out = if rhs.starts_with("\"") { lil_manifest::quoted_text(rhs).trim() } else { rhs };
+  }
+  out
+}
+
+pub fn read_manifest_name(pkg_dir: text) -> text {
+  raw = file("{pkg_dir}/loft.toml").content();
+  if raw != null {
+    m = lil_manifest::read(raw ?? "");
+    if m.name != "" {
+      return m.name;
+    }
+  }
+  lil_stage_wire::base_name(pkg_dir)
+}
+
+pub fn is_placed_pkg(pkg_dir: text) -> boolean {
+  mode = read_manifest_placement("{pkg_dir}/loft.toml");
+  mode == "process" || mode == "remote"
+}
+
+pub fn placed_libs_of(b: ir::Bundle, prog_path: text) -> vector<PlacedLib> {
+  abs_prog = lil_stage_wire::canonical_path(prog_path);
+  own_raw = find_pkg_root(abs_prog);
+  own_pkg = if own_raw != "" { lil_stage_wire::canonical_path(own_raw) } else { "" };
+  seen_dirs: vector<text> = [];
+  out: vector<PlacedLib> = [];
+  for d in b.data.definitions {
+    if d.source <= MAIN_SOURCE || d.position.file == "" {
+      continue;
+    }
+    df = lil_stage_wire::canonical_path(d.position.file);
+    if own_pkg != "" && (df == own_pkg || df.starts_with("{own_pkg}/")) {
+      continue;
+    }
+    raw_root = find_pkg_root(df);
+    if raw_root == "" {
+      continue;
+    }
+    pkg_dir = lil_stage_wire::canonical_path(raw_root);
+    if seen_dirs.contains(pkg_dir) {
+      continue;
+    }
+    seen_dirs += [pkg_dir];
+    mode = read_manifest_placement("{pkg_dir}/loft.toml");
+    if mode == "process" || mode == "remote" {
+      out += [PlacedLib { name: read_manifest_name(pkg_dir), pkg_dir: pkg_dir, mode: mode }];
+    }
+  }
+  out
+}
+
+pub fn require_placement_refusal(b: ir::Bundle, prog_path: text, is_native: boolean) -> text {
+  if !require_placement_on() {
+    return "";
+  }
+  libs = placed_libs_of(b, prog_path);
+  if len(libs) == 0 {
+    return "";
+  }
+  why = if crt::windows() {
+    "out-of-process placement needs a Unix host"
+  } else if is_native {
+    "`--native` compiles a library's own body into the program binary, so its calls do not cross a process boundary"
+  } else {
+    ""
+  };
+  if why == "" {
+    return "";
+  }
+  "loft: LOFT_REQUIRE_PLACEMENT is set, but {why}, so {len(libs)} library/libraries that declared `placement = \"process\"` would run in-process without isolation."
+}
+
+pub fn address_var(library: text) -> text {
+  out = "LOFT_REMOTE_";
+  for i in 0..library.size() {
+    c = library.byte_at(i);
+    if c >= 97 && c <= 122 {
+      out += "{(c - 32) as character}";
+    } else if (c >= 65 && c <= 90) || (c >= 48 && c <= 57) {
+      out += "{c as character}";
+    } else {
+      out += "_";
+    }
+  }
+  out
+}
+
+pub fn address_for(library: text) -> text {
+  (env_variable(address_var(library)) ?? "").trim()
+}
+
+pub fn resolve_stdlib_dir() -> text {
+  ov = env_variable("LOFT_DEFAULT_DIR") ?? "";
+  if ov != "" && exists("{ov}/01_code.loft") {
+    return lil_stage_wire::canonical_path(ov);
+  }
+  for start in [lil_stage_wire::canonical_path(program_directory()), lil_stage_wire::canonical_path(env_variable("PWD") ?? ".")] {
+    cur = start;
+    steps = 0;
+    #decreases 12 - steps
+    while steps < 12 && cur != "" {
+      steps += 1;
+      cand = if cur == "/" { "/default" } else { "{cur}/default" };
+      if exists("{cand}/01_code.loft") {
+        return cand;
+      }
+      if cur == "/" {
+        break;
+      }
+      cur = lil_stage_wire::parent_dir(cur);
+    }
+  }
+  "default"
+}
+
+pub fn resolve_worker_exe() -> text {
+  ov = env_variable("LOFT_WORKER_EXE") ?? "";
+  if ov != "" {
+    return ov;
+  }
+  sv = env_variable("LOFT_SELF_EXE") ?? "";
+  if sv != "" && exists(sv) {
+    return sv;
+  }
+  pdir = lil_stage_wire::canonical_path(program_directory());
+  if pdir != "" {
+    for cand in ["{pdir}/loft", "{pdir}/loft.exe", "{pdir}/../../release/loft", "{pdir}/../../debug/loft"] {
+      if exists(cand) {
+        return lil_stage_wire::canonical_path(cand);
+      }
+    }
+  }
+  for rel in ["target/release/loft", "target/debug/loft"] {
+    if exists(rel) {
+      return lil_stage_wire::canonical_path(rel);
+    }
+  }
+  if exists("/proc/self/exe") {
+    return "/proc/self/exe";
+  }
+  "loft"
+}
+
+// ── Type classification & `Stores::db_type` lookup ──
+
+pub fn is_compound(ty: ir::TypeT) -> boolean {
+  match ty {
+    TyReference { n: _, dep: _ } => true,
+    TyVector { inner: _, dep: _ } => true,
+    _ => false
+  }
+}
+
+fn is_text_work_buffer(ty: ir::TypeT) -> boolean {
+  match ty {
+    TyRefVar { inner } => inner is TyText,
+    _ => false
+  }
+}
+
+fn type_named(ts: vector<ir::DbType>, nm: text) -> integer {
+  for t in ts {
+    if t.name == nm {
+      return t#index;
+    }
+  }
+  if nm.starts_with("vector<") {
+    an = "array<{nm[7..nm.size()]}";
+    for t in ts {
+      if t.name == an {
+        return t#index;
+      }
+    }
+  }
+  65535
+}
+
+fn int_elem_type(ts: vector<ir::DbType>, spec: ir::IntegerSpec) -> integer {
+  span = spec.max - spec.min;
+  if spec.not_null {
+    if span <= 255 {
+      nm = if spec.min == 0 { "byte" } else { "byte<{spec.min},false>" };
+      t = type_named(ts, nm);
+      if t != 65535 { return t; }
+    } else if span <= 65535 {
+      t = type_named(ts, "short_raw<{spec.min},false>");
+      if t != 65535 { return t; }
+    } else if span <= 4294967295 {
+      t = type_named(ts, "integer");
+      if t != 65535 { return t; }
+    }
+  } else {
+    if span <= 254 {
+      nm = if spec.min == 0 { "byte<0,true>" } else { "byte<{spec.min},true>" };
+      t = type_named(ts, nm);
+      if t != 65535 { return t; }
+    } else if span <= 65534 {
+      t = type_named(ts, "short<{spec.min},true>");
+      if t != 65535 { return t; }
+    } else if span <= 4294967294 {
+      t = type_named(ts, "integer");
+      if t != 65535 { return t; }
+    }
+  }
+  if span > 4294967296 {
+    t64 = type_named(ts, "long");
+    if t64 != 65535 { return t64; }
+  }
+  type_named(ts, "integer")
+}
+
+fn vector_elem_db_type(b: ir::Bundle, elem: ir::TypeT) -> integer {
+  match elem {
+    TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
+    TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n]?.known_type ?? 65535 } else { type_named(b.types, "byte") },
+    TyText { dep: _ } => type_named(b.types, "text"),
+    TyBoolean => type_named(b.types, "boolean"),
+    TySingle => type_named(b.types, "single"),
+    TyFloat => type_named(b.types, "float"),
+    TyCharacter => type_named(b.types, "character"),
+    TyInteger { spec } => int_elem_type(b.types, spec),
+    TyVector { inner: _, dep: _ } => db_type_of(b, elem),
+    _ => 65535
+  }
+}
+
+pub fn db_type_of(b: ir::Bundle, ty: ir::TypeT) -> integer {
+  match ty {
+    TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
+    TyVector { inner, dep: _ } => {
+      mv = lower::main_vector_of(b, [ty]);
+      if mv != null && mv! >= 0 && mv! < len(b.types) {
+        match b.types[mv!]!.parts[0] {
+          PtStruct { fields } => {
+            if len(fields) > 0 {
+              return fields[0]!.content;
+            }
+          },
+          _ => {}
+        }
+      }
+      et = vector_elem_db_type(b, inner);
+      if et != 65535 && et >= 0 && et < len(b.types) {
+        for t in b.types {
+          match t.parts[0] {
+            PtVector { content } => { if content == et { return t#index; } },
+            PtArray { content } => { if content == et { return t#index; } },
+            _ => {}
+          }
+        }
+      }
+      65535
+    },
+    _ => 65535
+  }
+}
+
+fn peel_opt(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => peel_opt(inner),
+    TyRewritten { inner } => peel_opt(inner),
+    _ => t
+  }
+}
+
+fn depend_of(t: ir::TypeT) -> vector<integer> {
+  match t {
+    TyText { dep } => dep,
+    TyReference { n: _, dep } => dep,
+    TyEnum { n: _, is_ref, dep } => if is_ref { dep } else { [] },
+    TyVector { inner: _, dep } => dep,
+    TySorted { n: _, keys: _, dep } => dep,
+    TyIndex { n: _, keys: _, dep } => dep,
+    TyRadix { n: _, names: _, dep } => dep,
+    TyHash { n: _, names: _, dep } => dep,
+    TyTrie { n: _, key: _, dep } => dep,
+    _ => []
+  }
+}
+
+fn is_synth_buffer(nm: text) -> boolean {
+  nm.starts_with("__ret") || nm.starts_with("__work_") || nm.starts_with("__buf_")
+}
+
+// `use_analysis::heap_return_delivery`: 0 NotHeap, 1 Owned, 2 RetBuf, 3 View.
+pub fn delivery_code(d: ir::Definition) -> integer {
+  ret_t = peel_opt(d.returned[0] ?? ir::TyVoid);
+  is_heap = match ret_t {
+    TyText { dep: _ } => true,
+    TyReference { n: _, dep: _ } => true,
+    TyVector { inner: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    TySorted { n: _, keys: _, dep: _ } => true,
+    TyIndex { n: _, keys: _, dep: _ } => true,
+    TyRadix { n: _, names: _, dep: _ } => true,
+    TyHash { n: _, names: _, dep: _ } => true,
+    TyTrie { n: _, key: _, dep: _ } => true,
+    _ => false
+  };
+  if !is_heap {
+    return 0;
+  }
+  deps = depend_of(ret_t);
+  if len(deps) == 0 {
+    return 1;
+  }
+  vars = d.variables.variables;
+  for dep in deps {
+    if dep >= 0 && dep != MAX_DEP && dep < len(vars) {
+      v = vars[dep]!;
+      vnm = if v.made { v.name } else { "" };
+      if is_synth_buffer(vnm) {
+        return 2;
+      }
+    }
+  }
+  3
+}
+
+fn add_unique(v: &vector<integer>, x: integer) {
+  if x >= 0 && x != 65535 && !v.contains(x) {
+    v += [x];
+  }
+}
+
+fn empty_spec() -> CallSpec {
+  CallSpec {
+    ok: false,
+    def_nr: -1,
+    orig_name: "",
+    pspec: "",
+    ret_kind: RET_VOID,
+    ret_tp: 65535,
+    delivery: 0,
+    carries_compound: false,
+    compound_tps: []
+  }
+}
+
+pub fn classify_def(b: ir::Bundle, d_nr: integer, require_pub: boolean) -> CallSpec {
+  d = b.data.definitions[d_nr]!;
+  if d.def_type != DT_FUNCTION || (require_pub && !d.pub_visible) || d.native != "" || d.c_sig != "" {
+    return empty_spec();
+  }
+  if !d.name.starts_with("n_") || d.name.find("@") != null {
+    return empty_spec();
+  }
+  orig = d.name[2..d.name.size()];
+  if orig == "" || orig.starts_with("_") {
+    return empty_spec();
+  }
+
+  ret_ty = d.returned[0] ?? ir::TyVoid;
+  rkind = -1;
+  rtp = 65535;
+  carries = false;
+  ctps: vector<integer> = [];
+  match ret_ty {
+    TyVoid => { rkind = RET_VOID; },
+    TyNull => { rkind = RET_VOID; },
+    TyInteger { spec: _ } => { rkind = RET_INT; },
+    TyBoolean => { rkind = RET_BOOL; },
+    TySingle => { rkind = RET_SINGLE; },
+    TyText { dep: _ } => { rkind = RET_TEXT; },
+    _ => {
+      if is_compound(ret_ty) {
+        rkind = RET_COMPOUND;
+        rtp = db_type_of(b, ret_ty);
+        if rtp == 65535 {
+          return empty_spec();
+        }
+        carries = true;
+        add_unique(ctps, rtp);
+      } else {
+        return empty_spec();
+      }
+    }
+  }
+
+  parts: vector<text> = [];
+  has_work_buf = false;
+  has_ret_buf = false;
+  vars = d.variables.variables;
+  for a in d.attributes {
+    ai = a#index;
+    aty = a.typedef[0] ?? ir::TyVoid;
+    if is_text_work_buffer(aty) {
+      has_work_buf = true;
+      parts += ["W"];
+    } else if a.work_buffer {
+      return empty_spec();
+    } else if a.hidden && is_compound(aty) {
+      ptp = db_type_of(b, aty);
+      if ptp == 65535 {
+        return empty_spec();
+      }
+      has_ret_buf = true;
+      carries = true;
+      add_unique(ctps, ptp);
+      parts += ["R:{ptp}"];
+    } else if a.hidden {
+      return empty_spec();
+    } else {
+      match aty {
+        TyInteger { spec: _ } => { parts += ["I"]; },
+        TyBoolean => { parts += ["B"]; },
+        TySingle => { parts += ["S"]; },
+        TyText { dep: _ } => { parts += ["T"]; },
+        _ => {
+          if is_compound(aty) {
+            ptp = db_type_of(b, aty);
+            if ptp == 65535 {
+              return empty_spec();
+            }
+            vconst = a.value_const || (ai < len(vars) && vars[ai]!.value_const);
+            wr = if vconst { 0 } else { 1 };
+            carries = true;
+            add_unique(ctps, ptp);
+            parts += ["C:{ptp}:{wr}"];
+          } else {
+            return empty_spec();
+          }
+        }
+      }
+    }
+  }
+
+  deliv = delivery_code(d);
+  if require_pub {
+    if rkind == RET_TEXT && !has_work_buf {
+      return empty_spec();
+    }
+    if rkind == RET_COMPOUND && !has_ret_buf {
+      return empty_spec();
+    }
+    if rkind == RET_COMPOUND && deliv == 3 {
+      return empty_spec();
+    }
+  }
+
+  CallSpec {
+    ok: true,
+    def_nr: d_nr,
+    orig_name: orig,
+    pspec: parts.join(";"),
+    ret_kind: rkind,
+    ret_tp: rtp,
+    delivery: deliv,
+    carries_compound: carries,
+    compound_tps: ctps
+  }
+}
+
+// ── Layout hash (`Stores::layout_algo_hash`, matching `sidecars.loft`) ──
+
+fn tp_name(ts: vector<ir::DbType>, k: integer) -> text {
+  if k >= 0 && k < len(ts) { ts[k]!.name } else { "#{k}" }
+}
+
+fn tp_size(ts: vector<ir::DbType>, k: integer) -> integer {
+  if k >= 0 && k < len(ts) && k != 65535 { ts[k]!.size } else { 0 }
+}
+
+fn layout_closure(ts: vector<ir::DbType>, roots: vector<integer>) -> vector<integer> {
+  seen: vector<integer> = [];
+  stack: vector<integer> = [];
+  for r in roots {
+    if r >= 0 && r < len(ts) && !seen.contains(r) {
+      stack += [r];
+    }
+  }
+  #ends "each type below len(ts) enters seen at most once"
+  while len(stack) > 0 {
+    kt = stack[len(stack) - 1]!;
+    stack.remove(len(stack) - 1);
+    if seen.contains(kt) {
+      continue;
+    }
+    seen += [kt];
+    refs: vector<integer> = [];
+    match ts[kt]!.parts[0] {
+      PtStruct { fields } => { for f in fields { refs += [f.content]; } },
+      PtEnumValue { fields } => { for f in fields { refs += [f.content]; } },
+      PtVector { content } => { refs += [content]; },
+      PtArray { content } => { refs += [content]; },
+      PtSorted { content } => { refs += [content]; },
+      PtOrdered { content } => { refs += [content]; },
+      PtHash { content } => { refs += [content]; },
+      PtIndex { content } => { refs += [content]; },
+      PtRadix { content } => { refs += [content]; },
+      PtTrie { content } => { refs += [content]; },
+      PtChildRec { content } => { refs += [content]; },
+      PtEnum { values } => {
+        for v in values {
+          if v.nr != 65535 { refs += [v.nr]; }
+        }
+      },
+      _ => {}
+    }
+    for r in refs {
+      if r >= 0 && r < len(ts) && !seen.contains(r) {
+        stack += [r];
+      }
+    }
+  }
+  seen.sort();
+  seen
+}
+
+fn key_type_orders(ts: vector<ir::DbType>, t: integer, depth: integer) -> boolean {
+  nm = tp_name(ts, t);
+  if nm == "float" || nm == "single" || nm == "text" {
+    return true;
+  }
+  if depth >= 8 || t < 0 || t >= len(ts) {
+    return false;
+  }
+  match ts[t]!.parts[0] {
+    PtStruct { fields } => {
+      for f in fields {
+        if key_type_orders(ts, f.content, depth + 1) { return true; }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn key_orders(ts: vector<ir::DbType>, elem: integer, keys: vector<ir::KeyField>) -> boolean {
+  if elem < 0 || elem >= len(ts) { return false; }
+  fields: vector<ir::DbField> = match ts[elem]!.parts[0] {
+    PtStruct { fields: fs } => fs,
+    PtEnumValue { fields: fs } => fs,
+    _ => []
+  };
+  for k in keys {
+    if k.nr >= 0 && k.nr < len(fields) && key_type_orders(ts, fields[k.nr]!.content, 0) {
+      return true;
+    }
+  }
+  false
+}
+
+fn fmt_key_fields(keys: vector<ir::KeyField>) -> text {
+  parts: vector<text> = [for k in keys { "({k.nr}, {if k.asc { "true" } else { "false" }})" }];
+  "[{parts.join(", ")}]"
+}
+
+fn fmt_u16_list(items: vector<integer>) -> text {
+  parts: vector<text> = [for x in items { "{x}" }];
+  "[{parts.join(", ")}]"
+}
+
+fn render_fields_dump(ts: vector<ir::DbType>, fields: vector<ir::DbField>) -> text {
+  parts: vector<text> = [for f in fields { "{f.name}@{f.position}:{tp_name(ts, f.content)}" }];
+  parts.join(", ")
+}
+
+fn render_parts_dump(ts: vector<ir::DbType>, id: integer) -> text {
+  match ts[id]!.parts[0] {
+    PtBase => "base",
+    PtStruct { fields } => "struct{{{render_fields_dump(ts, fields)}}}",
+    PtEnum { values } => {
+      inner: vector<text> = [for v in values {
+        tn = tp_name(ts, v.nr);
+        if v.nr != 65535 && tn != v.name { "{v.name}={tn}" } else { v.name }
+      }];
+      "enum{{{inner.join(", ")}}}"
+    },
+    PtEnumValue { value, fields } => "enumvalue[{value}]{{{render_fields_dump(ts, fields)}}}",
+    PtByte { start, nullable } => "byte(start={start},null={if nullable { "true" } else { "false" }})",
+    PtShort { start, nullable } => "short(start={start},null={if nullable { "true" } else { "false" }})",
+    PtInt { start, nullable } => "int4(start={start},null={if nullable { "true" } else { "false" }})",
+    PtShortRaw { start, nullable } => "shortraw(start={start},null={if nullable { "true" } else { "false" }})",
+    PtIntRaw { start, nullable } => "int4raw(start={start},null={if nullable { "true" } else { "false" }})",
+    PtVector { content } => "vector<{tp_name(ts, content)}>(elem_size={tp_size(ts, content)})",
+    PtArray { content } => "array<{tp_name(ts, content)}>(elem_size={tp_size(ts, content)})",
+    PtSorted { content, keys } => {
+      ord = if key_orders(ts, content, keys) { ",order=1" } else { "" };
+      "sorted<{tp_name(ts, content)}>(keys={fmt_key_fields(keys)},elem_size={tp_size(ts, content)}{ord})"
+    },
+    PtOrdered { content, keys } => {
+      ord = if key_orders(ts, content, keys) { ",order=1" } else { "" };
+      "ordered<{tp_name(ts, content)}>(keys={fmt_key_fields(keys)},elem_size={tp_size(ts, content)}{ord})"
+    },
+    PtHash { content, fields } => "hash<{tp_name(ts, content)}>(keys={fmt_u16_list(fields)},elem_size={tp_size(ts, content)},placement=5)",
+    PtIndex { content, keys } => {
+      ord = if key_orders(ts, content, keys) { ",order=1" } else { "" };
+      "index<{tp_name(ts, content)}>(keys={fmt_key_fields(keys)},elem_size={tp_size(ts, content)},placement=2{ord})"
+    },
+    PtRadix { content, fields } => "spatial<{tp_name(ts, content)}>(keys={fmt_u16_list(fields)},elem_size={tp_size(ts, content)})",
+    PtTrie { content, key } => "trie<{tp_name(ts, content)}[{key}]>,placement=2",
+    PtDbRef => "dbref12",
+    PtChildRec { content } => "childrec<{tp_name(ts, content)}>",
+    _ => "base"
+  }
+}
+
+fn render_dump(ts: vector<ir::DbType>, nodes: vector<integer>) -> text {
+  sorted: vector<integer> = [for x in nodes { x }];
+  i = 1;
+  #decreases len(sorted) - i
+  while i < len(sorted) {
+    cur = sorted[i]!;
+    cnm = tp_name(ts, cur);
+    j = i - 1;
+    #decreases j
+    while j >= 0 {
+      prev = sorted[j]!;
+      pnm = tp_name(ts, prev);
+      if pnm > cnm || (pnm == cnm && prev > cur) {
+        sorted[j + 1] = prev;
+        j -= 1;
+      } else {
+        break;
+      }
+    }
+    sorted[j + 1] = cur;
+    i += 1;
+  }
+  out = "@endian\tlittle\n";
+  for id in sorted {
+    out += "{tp_name(ts, id)}\tsize={tp_size(ts, id)}\t{render_parts_dump(ts, id)}\n";
+  }
+  out
+}
+
+fn hex_u16(v: integer) -> text {
+  digits = "0123456789abcdef";
+  out = "";
+  for sh in [12, 8, 4, 0] {
+    nib = (v >> sh) & 15;
+    out += digits[nib..nib + 1];
+  }
+  out
+}
+
+fn fnv1a_hex16(dump: text) -> text {
+  h0 = 8997;
+  h1 = 33826;
+  h2 = 40164;
+  h3 = 52210;
+  for i in 0..dump.size() {
+    b = dump.byte_at(i);
+    h0 = h0 ^ b;
+    m0 = h0 * 435;
+    n0 = m0 & 65535;
+    m1 = h1 * 435 + (m0 >> 16);
+    n1 = m1 & 65535;
+    m2 = h2 * 435 + h0 * 256 + (m1 >> 16);
+    n2 = m2 & 65535;
+    m3 = h3 * 435 + h1 * 256 + (m2 >> 16);
+    n3 = m3 & 65535;
+    h0 = n0;
+    h1 = n1;
+    h2 = n2;
+    h3 = n3;
+  }
+  "{hex_u16(h3)}{hex_u16(h2)}{hex_u16(h1)}{hex_u16(h0)}"
+}
+
+fn layout_hash_hex(ts: vector<ir::DbType>, tp: integer) -> text {
+  fnv1a_hex16(render_dump(ts, layout_closure(ts, [tp])))
+}
+
+pub fn signature_layout(b: ir::Bundle, d: ir::Definition) -> text {
+  parts: vector<text> = [];
+  for a in d.attributes {
+    if a.hidden {
+      continue;
+    }
+    aty = a.typedef[0] ?? ir::TyVoid;
+    if is_compound(aty) {
+      parts += [layout_hash_hex(b.types, db_type_of(b, aty))];
+    } else {
+      parts += ["."];
+    }
+  }
+  rty = d.returned[0] ?? ir::TyVoid;
+  if is_compound(rty) {
+    parts += [layout_hash_hex(b.types, db_type_of(b, rty))];
+  } else {
+    parts += ["."];
+  }
+  parts.join(",")
+}
+
+// ── Install & shutdown ──
+
+pub fn shutdown() {
+  crt::pl_reset();
+}
+
+pub fn apply_slots(s: state::State, slots: vector<integer>) {
+  if len(slots) == 0 {
+    return;
+  }
+  s.placed_slot = slots;
+  if s.elen == 0 {
+    s.elen = state::PLACED_CODE;
+  }
+}
+
+pub fn install_slots(b: ir::Bundle, img: ir::RunImage, prog_path: text, run_cwd: text, slots_out: &vector<integer>) -> text {
+  if crt::windows() {
+    return "";
+  }
+  libs = placed_libs_of(b, prog_path);
+  if len(libs) == 0 {
+    return "";
+  }
+  stdlib_dir = resolve_stdlib_dir();
+  worker_exe = resolve_worker_exe();
+
+  s0 = state::new_state(img, 1024);
+  s0.load_table();
+
+  ndefs = len(b.data.definitions);
+  slots: vector<integer> = [for _ in 0..ndefs { -1 }];
+  registered_tps: vector<integer> = [];
+  any_wired = false;
+
+  for lib in libs {
+    w = -1;
+    if lib.mode == "remote" {
+      addr = address_for(lib.name);
+      if addr == "" {
+        s0.free_state();
+        crt::pl_reset();
+        return "library '{lib.name}' declares placement = \"remote\" but no address is configured — set {address_var(lib.name)}=host:port to say where it runs";
+      }
+      w = crt::pl_connect(lib.name, addr);
+    } else {
+      w = crt::pl_spawn(lib.name, lib.pkg_dir, stdlib_dir, run_cwd, worker_exe);
+    }
+    if w < 0 {
+      err = crt::pl_last_error();
+      s0.free_state();
+      crt::pl_reset();
+      return err;
+    }
+
+    for d in b.data.definitions {
+      d_nr = d#index;
+      if d.source <= MAIN_SOURCE || d.position.file == "" {
+        continue;
+      }
+      df = lil_stage_wire::canonical_path(d.position.file);
+      if df != lib.pkg_dir && !df.starts_with("{lib.pkg_dir}/") {
+        continue;
+      }
+      spec = classify_def(b, d_nr, true);
+      if !spec.ok {
+        continue;
+      }
+      if spec.carries_compound {
+        here = signature_layout(b, d);
+        there = crt::pl_layout(w, spec.orig_name);
+        if there == null {
+          eprintln("Warning: '{lib.name}::{spec.orig_name}' is not placed — its worker could not report a layout ({crt::pl_last_error()}); the call runs in-process");
+          continue;
+        }
+        if there! != here {
+          eprintln("Warning: '{lib.name}::{spec.orig_name}' is not placed — this program and its worker lay its struct/vector types out differently ({here} vs {there!}); the call runs in-process");
+          continue;
+        }
+      }
+      for tp in spec.compound_tps {
+        if !registered_tps.contains(tp) {
+          registered_tps += [tp];
+          crt::pl_type_default(tp, s0.default_of(tp));
+        }
+      }
+      crt::pl_register(d_nr, w, spec.orig_name, spec.pspec, spec.ret_kind, spec.ret_tp);
+      slots[d_nr] = w;
+      any_wired = true;
+    }
+  }
+
+  s0.free_state();
+  if any_wired {
+    slots_out = slots;
+  }
+  ""
+}

@@ -20,7 +20,11 @@
 // call lands in ITS OWN package. The variants' field sets differ, so a call
 // reaching the wrong package would read the wrong offset.
 //
-// @FR-Disp-Key: each package's `Box` enum keys its own `area`.
+// The values are held at their enum, so each call goes through its package's dispatcher.  The
+// second package's looked its arms up by name and reached itself (loft#3424: it never ended),
+// and the function spelling found no dispatcher of a package at all (loft#3422).
+//
+// @FR-Disp-Key: each package's `Shape` enum keys its own `area`.
 // @FR-F-OneBody: `area(a, 5)` and `a.area(5)` reach the same body (106, 206).
 use dupenum_a::*;
 use dupenum_b::*;
@@ -33,6 +37,8 @@ fn main() {
   assert(area(b, 5) == 206, "B's Box: {area(b, 5)}");
   assert(a.area(5) == 106, "method spelling on A: {a.area(5)}");
   assert(b.area(5) == 206, "method spelling on B: {b.area(5)}");
+  assert(area(dot_a(1), 5) == 156 && dot_a(1).area(5) == 156, "A's Dot: {area(dot_a(1), 5)} {dot_a(1).area(5)}");
+  assert(area(dot_b(1), 5) == 256 && dot_b(1).area(5) == 256, "B's Dot: {area(dot_b(1), 5)} {dot_b(1).area(5)}");
 
   print("850 two packages, one enum name: ok\n");
 }

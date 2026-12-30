@@ -23,9 +23,12 @@ use ir_tail_frame;
 use el_amp_advice;
 use el_groups;
 use el_own_files;
+use el_def_fields;
 use el_default;
 use el_ex_base;
 use el_registry_hint;
+use el_dispatch;
+use el_schema;
 
 // A `const` local as its own initialising bind records it: that bind sets the value and is no
 // write `const` forbids (`@FR-Const-ConstructExempt`).
@@ -454,7 +457,7 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
   }
   nd = e.p.nodes[tp_idx!]!;
   if nd is STy { at, name, args, keys, not_null, keyed } {
-    if not_null {
+    if not_null && env_variable("LOFT_NO_HINT_NOT_NULL") == null {
       el::diag_advice(e, "not-null-deprecated", at, "`not null` is deprecated and has no effect — a type is non-null by default now");
       // `not` and `null` are two tokens, with any space between them: the edit takes both.
       for i in at..len(e.p.src) - 1 {
@@ -1378,6 +1381,8 @@ fn walk_fn_syn_diags(
         }
       }
       if filter != null {
+        // The filter's `is V { f }` binds its fields for the body, as a condition's does (`@FR-E-Is`).
+        collect_is_binders(cx.p, filter!, false, st);
         walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st);
       }
       if body != null {
@@ -1408,7 +1413,10 @@ fn walk_fn_syn_diags(
         st.loop_vars += [bn];
         add_live_var(st, bn);
       }
-      if filter != null { walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st); }
+      if filter != null {
+        collect_is_binders(cx.p, filter!, false, st);
+        walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st);
+      }
       if body != null {
         st.loop_depth += 1;
         walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
@@ -1796,17 +1804,6 @@ fn walk_fn_syn_diags(
     SMember { at, e: recv, name: mname, args, call } => {
       if !call && infer_simple_syn_kind(cx, b, def, recv) == "tuple" {
         el::diag_error(cx, at, "Tuple element access requires a numeric index, got `.{mname}`");
-      }
-      if call && (mname == "clear" || mname == "remove") && recv != null {
-        match cx.p.nodes[recv!]! {
-          SName { name: rnm } => {
-            ci = find_const_bind(st.consts, rnm);
-            if ci >= 0 {
-              emit_const_modify_err(cx, at, st.consts[ci]!, in_closure: st.lambda_live_floor > 0 && !is_live_in_current_fn(st, st.consts[ci]!.name));
-            }
-          }
-          _ => {}
-        }
       }
       if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, st); }
       for a in args {
@@ -2878,40 +2875,10 @@ fn fn_body_writes_var(e: el::El, n: ir::Node, x: integer) -> boolean {
   false
 }
 
-fn syn_mentions_ident(p: syntax::Syntax, idx: integer, want: text) -> boolean {
-  if idx < 0 || idx >= len(p.nodes) { return false; }
-  nd = p.nodes[idx]!;
-  match nd {
-    syntax::SName { name, member } => if member == "" && name == want { return true; },
-    syntax::SBin { l, r } => { return syn_mentions_ident(p, l, want) || syn_mentions_ident(p, r, want); },
-    syntax::SUnary { e: ue } => if ue != null { return syn_mentions_ident(p, ue!, want); },
-    syntax::SParen { e: pe } => if pe != null { return syn_mentions_ident(p, pe!, want); },
-    syntax::SCall { f, args } => {
-      if f != null && syn_mentions_ident(p, f!, want) { return true; }
-      for a in args { if syn_mentions_ident(p, a, want) { return true; } }
-    },
-    syntax::SArg { e: ae } => if ae != null { return syn_mentions_ident(p, ae!, want); },
-    syntax::SMember { e: me, args } => {
-      if me != null && syn_mentions_ident(p, me!, want) { return true; }
-      for a in args { if syn_mentions_ident(p, a, want) { return true; } }
-    },
-    syntax::SIndex { e: ie, keys } => {
-      if ie != null && syn_mentions_ident(p, ie!, want) { return true; }
-      for k in keys { if syn_mentions_ident(p, k, want) { return true; } }
-    },
-    syntax::SIf { cond, then, other } => {
-      if syn_mentions_ident(p, cond, want) || syn_mentions_ident(p, then, want) { return true; }
-      if other != null && syn_mentions_ident(p, other!, want) { return true; }
-    },
-    _ => {}
-  }
-  false
-}
-
 fn param_read_by_default(e: el::El, params: vector<integer>, pnm: text) -> boolean {
   for pi in params {
     match e.p.nodes[pi]! {
-      syntax::SParam { init } => if init != null && syn_mentions_ident(e.p, init!, pnm) {
+      syntax::SParam { init } => if init != null && el_def_fields::names_any(e, init!, [pnm]) {
         return true;
       },
       _ => {}
@@ -2997,6 +2964,42 @@ pub fn binder_peek(e: el::El, body: integer, name: text, nth: integer) -> intege
   found[if nth < len(found) { nth } else { len(found) - 1 }]!
 }
 
+// `@FR-T-Record` — a tuple's type is its members' types, and a written `null` names none.  A value the
+// body still holds at `(null, integer)` has no layout, so it is refused here, once; asked of what the
+// body holds rather than of the literal, which may still meet its context after it is parsed.
+pub fn refuse_untyped_members(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer) {
+  body_node = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  for v in vars.vars {
+    nr = v#index;
+    if v.argument || !holds_untyped_member(e, v.type_def[0] ?? ir::TyVoid, false) || !el_ir::reads_var(body_node, nr) {
+      continue;
+    }
+    spelled = el_vars::written_name_of(vars, nr);
+    unnamed = spelled.starts_with("_") || spelled.contains("#") || spelled.contains(" ");
+    tok_at = e.p.nodes[body_syn].at;
+    if !unnamed {
+      earlier = len([for w in vars.vars if w#index < nr && !w.argument && el_vars::written_name_of(vars, w#index) == spelled { 1 }]);
+      peek_at = binder_peek(e, body_syn, spelled, earlier);
+      if peek_at >= 0 {
+        tok_at = peek_at;
+      }
+    }
+    holder = if unnamed { "this tuple" } else { "the tuple in `{spelled}`" };
+    el::diag_past(e, diagnostics::DG_ERROR, "", tok_at, "a member of {holder} is `null` and has no type — write the type of the tuple, as in `r: (text?, integer) = (null, 5)`");
+    return;
+  }
+}
+
+// Is a member of a tuple in `tp` typed by nothing but a written `null`?
+fn holds_untyped_member(e: el::El, tp: ir::TypeT, member: boolean) -> boolean {
+  match el_types::base(tp) {
+    TyNull => member,
+    TyTuple { elems } => len([for m in elems if holds_untyped_member(e, m, true) { 1 }]) > 0,
+    TyVector { inner } => holds_untyped_member(e, inner, false),
+    _ => false
+  }
+}
+
 // Check unused parameters/locals (`never-read`) and unmodified `const` primitive parameters.
 pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer, params: vector<integer>, body_clean: boolean = true) {
   body_node = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
@@ -3026,7 +3029,7 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
     if !v.argument && ref_type_has_drop_hook(e, vtp) {
       continue;
     }
-    mut_cap = len([for mc in el::def(e, d).scalars_to_box if mc.name == spelled { 1 }]) > 0 || len([for mc in el::def(e, d).mutated_captures if mc.name == spelled { 1 }]) > 0;
+    mut_cap = len([for mc in el::def(e, d).scalars_to_box if mc.name == el_vars::name_of(vars, nr) { 1 }]) > 0 || len([for mc in el::def(e, d).mutated_captures if mc.name == spelled { 1 }]) > 0;
     if el_vars::reads(vars, nr) == 0 && !v.captured && !vars.captured.contains(nr) && !mut_cap && !starts_with(spelled, "arm closure ") && (!v.argument || (spelled != "self" && spelled != "both")) && el::def_nr(e, spelled) < 0 {
       tok_at = body_at;
       if !v.argument {
@@ -3093,14 +3096,12 @@ pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_sy
   }
 }
 
-pub fn report_scalar_or_text_constant_refusal(e: el::El, at: integer, name: text, tp: ir::TypeT, slot: boolean, kind_nm: text) {
+pub fn report_scalar_or_text_constant_refusal(e: el::El, at: integer, name: text, tp: ir::TypeT) {
   fn_name = name.to_lowercase();
-  if el_types::base(tp) is TyText && slot {
+  if el_types::base(tp) is TyText {
     el::diag_error(e, at, "text constant '{name}' is assembled in a way that cannot be pasted at a use site — a constant is inlined at every reference, and this initialiser builds its value across more than one buffer.  Use a zero-argument function instead: `fn {fn_name}() -> text {{ … }}`, then call `{fn_name}()`");
-  } else if slot {
-    el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");
   } else {
-    el::refuse(e, "a constant of this kind: {kind_nm}");
+    el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");
   }
 }
 
@@ -3553,7 +3554,10 @@ fn peel_caller_value_root(e: el::El, n: ir::Node) -> integer {
 
 fn const_place_of(e: el::El, vars: el_vars::Vars, arg_node: ir::Node) -> text {
   frz = el_ex_base::frozen_field_origin(e, vars, arg_node, true);
-  if frz != "" && !frz.starts_with("closure:") {
+  if frz.starts_with("closure:") {
+    return "'{frz[size("closure:")..size(frz)]}', which the closure captured read-only,";
+  }
+  if frz != "" {
     return frz;
   }
   rv = el_ex_base::const_view_root(e, arg_node, true);
@@ -3580,6 +3584,96 @@ fn const_what_of(vars: el_vars::Vars, arg_node: ir::Node, place: text) -> text {
   place
 }
 
+fn const_to_plain(e: el::El, what: text, vis_idx: integer, param_part: text, callee: text, arg_at: integer) {
+  el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to parameter {vis_idx + 1}{param_part} of `{callee}`, which is not `const`: its value is read-only, and a plain parameter names the caller's value — declare the parameter `const` if `{callee}` only reads it, or pass a local copy");
+  diagnostics::fix_last(e.diags, "declare parameter{param_part} of `{callee}` `const`", "`{callee}` only reads that parameter", "const parameters · @F18");
+}
+
+// The library functions that write the list they are called on, and nothing else of the caller's.
+pub fn writes_its_list(name: text) -> boolean {
+  name == "clear" || name == "insert" || name == "remove" || name == "reverse" || name == "sort" || name == "sort_by"
+}
+
+// `Parser::note_list_write`: a library function that writes the vector it is called on, lowered in
+// place instead of called — `insert`, `remove`, `reverse`, `sort`, and the `clear` of a vector whose
+// records others name.  No argument is bound to its declared `self`, so what the binding asks is asked
+// here, and every such lowering asks it: may a `const` list be handed to it (`@C124`), and is the list
+// a sandboxed function's to change (`@FR-Cap-Write`).
+pub fn note_list_write(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp: ir::TypeT, at: integer) {
+  if e.first_pass || !(el_types::base(el_types::peel_link(tp)) is TyVector) {
+    return;
+  }
+  list_written(e, vars, callee, list, tp);
+  place = const_place_of(e, vars, list);
+  if place != "" {
+    const_to_plain(e, const_what_of(vars, list, place), 0, " `self`", callee, el::past_call(e, at));
+  }
+}
+
+// `Parser::note_list_call`: the function `d` is called with `list` first.  A generic one of the
+// library is an instance registered under the caller's source (the `sort` of a list of records), and
+// keeps its template's position.
+pub fn note_list_call(e: el::El, vars: el_vars::Vars, d: integer, list: ir::Node, tp: ir::TypeT) {
+  if !e.sandboxed || e.first_pass {
+    return;
+  }
+  if el::def(e, d).source != 0 && !(el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) {
+    return;
+  }
+  callee = el_dispatch::original_name(el::def(e, d).name);
+  if writes_its_list(callee) {
+    list_written(e, vars, callee, list, tp);
+  }
+}
+
+fn list_written(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp: ir::TypeT) {
+  if !e.sandboxed || e.context < 0 {
+    return;
+  }
+  holder = "";
+  field = "";
+  root = -1;
+  whole = true;
+  cur = el_ir::unspan(list);
+  #ends "each step goes to the first operand of a node, and the tree is finite"
+  while true {
+    match cur {
+      NdVar { n: v } => { root = v; break; },
+      NdCall { def_nr, args } => {
+        // What a function answers is no part of a variable, whatever it was given.
+        if len(args) == 0 || !el::is_operator(el::def(e, def_nr)) {
+          break;
+        }
+        from = el_ir::unspan(args[0]!);
+        if whole && el::def(e, def_nr).name == "OpGetField" && len(args) > 1 {
+          sd = match from { NdVar { n: hv } => match el_types::base(el_vars::tp(vars, hv)) { TyReference { n: hsd } => hsd, _ => -1 }, _ => -1 };
+          off = match el_ir::unspan(args[1]!) { NdInt { n: ov } => ov, _ => -1 };
+          if sd >= 0 {
+            holder = el::def(e, sd).name;
+            for a in el::def(e, sd).attributes {
+              if field == "" && el_schema::field_position(e, el::def(e, sd).known_type, a.name) == off {
+                field = a.name;
+              }
+            }
+          }
+        }
+        whole = false;
+        cur = from;
+      },
+      _ => break
+    }
+  }
+  e.list_writes += [el::ListWrite {
+    d: e.context,
+    callee: callee,
+    root: if root < 0 { "" } else { el_vars::name_of(vars, root) },
+    whole: whole,
+    holder: holder,
+    field: field,
+    held: [for v in el_types::deps(tp) if v >= 0 && v < len(vars.vars) { el_vars::name_of(vars, v) }]
+  }];
+}
+
 // `@FR-G-Default` / `@C124`: refuse passing a `const` heap or link value to a non-`const` / `&` parameter.
 pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, vis_idx: integer, a: ir::Attribute, arg_node: ir::Node, arg_at: integer) {
   if e.first_pass || a.hidden || a.value_const {
@@ -3604,8 +3698,7 @@ pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, 
   if is_link {
     el::diag_error(e, arg_at, "Cannot pass {what} to the `&` parameter {vis_idx + 1} of `{callee}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{callee}` only reads it");
   } else {
-    el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to parameter {vis_idx + 1}{param_part} of `{callee}`, which is not `const`: its value is read-only, and a plain parameter names the caller's value — declare the parameter `const` if `{callee}` only reads it, or pass a local copy");
-    diagnostics::fix_last(e.diags, "declare parameter{param_part} of `{callee}` `const`", "`{callee}` only reads that parameter", "const parameters · @F18");
+    const_to_plain(e, what, vis_idx, param_part, callee, arg_at);
   }
 }
 

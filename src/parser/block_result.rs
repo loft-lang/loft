@@ -91,6 +91,9 @@ impl Parser {
         // honest `xs.map(|s| { "{s}!" })` into an internal compiler error.  Pass 2 finds
         // `returned` already set from pass 1, so the adoption is a pass-1-only event and
         // the two passes lower the same signature.
+        if context == "return from block" {
+            self.note_lambda_answer(t);
+        }
         let adopted;
         let result = if context == "return from block"
             && self.context != u32::MAX
@@ -239,6 +242,8 @@ impl Parser {
             && !self.first_pass
             && !crate::keys::tuple_choice_shared()
             && matches!(t.base(), Type::Tuple(_))
+            // A sibling's record is filled from the local below, which copies the members itself.
+            && Self::record_tuple_def(&self.data, result).is_none()
             && let Some(Value::Var(w)) = l.last().map(Value::unspan)
             && !self.vars.is_argument(*w)
             && Self::block_defines_var(&l[..l.len() - 1], *w)
@@ -420,24 +425,8 @@ impl Parser {
                         unreachable!()
                     };
                     if arm_of_sibling {
-                        let same_shape = if let Type::Tuple(elems) = t {
-                            self.data.tuple_key(elems) == self.data.def(synthetic_d_nr).name()
-                        } else {
-                            false
-                        };
-                        if same_shape {
-                            let ref_tp = Type::Reference(synthetic_d_nr, Deps::none());
-                            let w = self.vars.work_refs(&ref_tp, &mut self.lexer);
-                            let kt = self.data.def(synthetic_d_nr).known_type();
-                            self.rewrite_tail_tuple_with_work_ref(
-                                synthetic_d_nr,
-                                kt,
-                                w,
-                                &mut l[last],
-                            );
-                            boxed_arm_w = Some(w);
-                        }
-                        same_shape
+                        boxed_arm_w = self.box_sibling_tuple(t, result, &mut l[last]);
+                        boxed_arm_w.is_some()
                     } else {
                         if !self.returned_tuple_misfit(t, result, context, tail_pos) {
                             self.lexer.to((tail_pos.line, tail_pos.pos));
@@ -465,6 +454,7 @@ impl Parser {
                 && context == "return from block"
                 && !self.data.def(self.context).returned_ref
                 && crate::data::is_dbref(result.base())
+                && !self.answers_beside(t, result)
                 && matches!(l[last].unspan(), Value::If(_, _, _))
                 && self.unify_if_branches_work_refs(&mut l[last]).is_some();
             if if_unified {
@@ -773,6 +763,27 @@ impl Parser {
         // tuple) is built in the declared record already, as a tuple literal's is.  Read as the
         // stored tuple it was, it was copied once more as THAT type, whose members lie elsewhere.
         let t = converted_tuple.as_ref().unwrap_or(t);
+        // `@FR-O-Buffer` — a template takes none of the promotions below, so a call it handed up
+        // filled a buffer of the template's own, which the exit released under the answer.  Every
+        // exit delivers into the caller's buffer instead.  `LOFT_NO_TEMPLATE_DELIVERY=1` hands the
+        // call up as it stands again.
+        if context == "return from block"
+            && !self.first_pass
+            && self.context != u32::MAX
+            && self.data.def_type(self.context) == DefType::Generic
+            && !self.data.def(self.context).returned_ref
+            && let Type::Vector(elm, _) = result.ret_promo_base()
+            && (vec_arm_handled || self.hands_on_a_filled_buffer(l))
+            && let Some((buf_attr, buf_var)) = self.return_buffer()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TEMPLATE_DELIVERY").is_some())
+        {
+            let elm_ty = (**elm).clone();
+            self.deliver_mid_vector_returns(&elm_ty, l, buf_var);
+            if !vec_arm_handled {
+                self.dispatch_vector_delivery(Delivery::Materialize, &elm_ty, l);
+                self.set_delivered_vector_return(elm_ty, buf_attr);
+            }
+        }
         let generic_promote_ok = self.data.def_type(self.context) != DefType::Generic
             || matches!(self.data.def(self.context).returned(),
                 Type::Reference(d, _) if self.data.def(*d).name().starts_with("__tuple<"));

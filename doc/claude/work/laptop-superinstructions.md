@@ -2,17 +2,22 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-Your cut with the seven issues is merged: merge `tuxedo-merger` before you go on.  It also holds the cure of #3383 (a variant is a type for a parameter alone) and of #3294 and #3334 (a function field in data, and the calculated defaults of a text that is read): #3350 to #3352 touch the same code.
+Your last offer is joined, all eleven cures; their cells stand in the language suite, so write the receipts there
+(or offer the changed cells as new ones, as below).  A pull request is open and takes only cures of its own
+regressions: what you offer now goes into the next one.
+
+Merge `tuxedo-merger` before you go on: it holds the merge of #3440, your #3385 with its cells in the language suite, and a second single-file cut that changes how tuples are answered and copied.  Before an offer, run the quick checks: `scripts/ir_walker_audit.py optional --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.
 
 | Order | Work | Done when |
 |---|---|---|
-| 1 | **#3350, #3351, #3352, #3398**, which you have in hand: a default that is calculated.  #3398 is the same in a generic struct | as the issues say |
-| 2 | **#3111**, one of the five oldest issues: in a generic, a value a call hands back or a tuple's member is not copied.  The `fixer` releases it; read its last comment first | the cells pass on both halves, with the leak check on |
-| 3 | **#3348**: an append counts items that it has already added | as the issue says |
-| 4 | **#3385, decided by the owner** (P7-Q5, P7-Q6): every `match` has an arm for each value or a catch-all: a boolean, a tuple, and one number or text too.  A variable takes what its position can still have | as the issue says; `(M-Total)` and the two rows of p7-questions changed |
-| 5 | **#3400**: `if d is Dot { d }` as the filter of a comprehension stops the compiler.  A message that says the braces after `is Dot` name fields is enough | as the issue says |
-| 6 | **#3404**: a field behind `v is V && p && ...` is warned about as unchecked; the warning gates, so a right program is refused | as the issue says |
-| with your next offer | **The receipts of eight cells of `loft-suite`** miss a field, and a check of `main` counts that as red ([GUARDS.md](../GUARDS.md), the patch receipt).  `HOLDS`: `3001-an-append-keeps…`, the two `3025-a-…`, `3229-a-variable-bound…`, `a-text-grown-by-formatting…`, `a-tuple-answered-at-another-width…`.  `ARMED`: `3129-a-member-of-a-tuples…`.  `WITNESS`: `a-variant-split-with-a-value-left-out…` | `python3 scripts/falsify-review.py --check` names none beyond `tests/falsified_docs.baseline` |
+| first, small | Fourteen of your fifteen new cells miss a line in their receipt: `python3 scripts/falsify-review.py --check` names each with what it lacks (`HOLDS:`, what must not move; `WITNESS:`, what the control answers; one `CHANNEL:`) | the command prints none of them |
+| 7 | **#3524** with **#3486**, one set.  #3524: a call that answers `(L, integer)` is refused where `(L?, integer)` is declared, for a record, a text or a list.  #3486, the rest of the set of the joined #3479 and #3480: an arm that writes `null` in a tuple is refused after a call whose tuple has a plain record there | a cell for the order that is left, on both halves |
+| 7a | **#3530**: a tuple in a field or a list element, built from its own members (`b.t = (b.t.1, b.t.0)`), reads what it just wrote; wrong without a word | as the issue says: a local, a field, an element and a nested tuple, both halves |
+| 7b | **#3534**, **#3535**, **#3536** and **#3537**, the rest of the stored tuples, one set with 7 and 7a.  #3534 first, it answers wrong without a word: `b.t = (null, 7)` keeps the old enum value.  Then a tuple with a list written into a list element (compiled), and two refusals in a generic | each program of the issues answers as it says, for a field, an element and a link to one, both halves |
+| 8 | **#3471**: a library's method over the variants of an enum answers `a.area(5)`, and `area(a, 5)` is an unknown function.  `(F-OneBody)` says one definition answers both; both halves, Rust and loft in loft | as the issue says |
+| 11 | **#3492**, **#3513** and **#3529**, one set of false warnings beside the joined #3404: after `?? return` a local still counts as absent where the record is written out in an arm; `?? R { … }` leaves the `?` on a record chosen by an `if`, and a store through a `&T?` parameter is judged by what a guard showed of a read | no warning on both programs, and the right ones still there; both halves |
+| 12 | **#3516**: the prompt refuses a struct named like an enum variant of the standard library, which a file accepts | the prompt answers as the file does, both halves |
+| 13 | **#3517, #3518 and #3519**, one set: what is logged for an index out of range (rule `E-Report`). It is logged twice where the vector's records are referred to elsewhere, and in a vector of an enum with fields; a guarded read is logged there too, and in a library function that answers a text | a guarded read logs nothing, an unguarded one logs once, both halves |
 
 ## Where new cells go
 

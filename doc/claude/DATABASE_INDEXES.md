@@ -273,8 +273,7 @@ decides which when the group is built: its first vector is the PRIMARY, wherever
 or its first keyed member when it has no vector, and every other member gets a leading
 `u16::MAX` on its `other_indexes` marking it a VIEW. That marker is the only place the
 ownership fact lives, and its readers are the copy, the JSON default-init, the struct teardown
-walk, and the clear. A record's text and its comparison go through the first DECLARED member
-instead, whether or not it owns the records (`Field::group_written`).
+walk, the clear, and a record's text and its comparison (`Field::group_written`).
 
 Because the group is auto-formed, a struct literal that gives RECORDS to two members
 reads as two collections and behaves as one. That is documented behaviour, so it is not
@@ -542,7 +541,7 @@ An element at `idx` with ideal slot `ideal` moves to `hole` when `d_hole < d_idx
 collection on both backends (interpreter + `--native`). The `Radix(u16,
 Vec<u16>)` variant of `Parts` is the schema-level marker — content type nr
 plus the coordinate key field indices; the runtime `Type::Radix(content,
-coord_fields, deps)` (`src/data.rs`) mirrors it. This was renamed from
+coord_fields, deps)` (`src/data/types.rs`) mirrors it. This was renamed from
 `Spatial` to `Radix` (storage-honest — the language keyword stays `spatial`).
 
 The backing structure is a **store-backed binary PATRICIA/radix tree**

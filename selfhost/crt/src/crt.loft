@@ -3361,6 +3361,39 @@ pub fn foreground(words: vector<text>, ms: integer = 0) -> integer {
   c_foreground(all, all.size(), ms)
 }
 
+fn c_measured_run(words: text, wlen: integer) -> integer;
+#c "loft_crt_measured_run" "int64_t(const char*, int64_t)"
+
+fn c_measured_peak() -> integer;
+#c "loft_crt_measured_peak" "int64_t(void)"
+
+fn c_measured_cpu() -> integer;
+#c "loft_crt_measured_cpu" "int64_t(void)"
+
+fn c_own_peak() -> integer;
+#c "loft_crt_own_peak" "int64_t(void)"
+
+fn c_own_cpu() -> integer;
+#c "loft_crt_own_cpu" "int64_t(void)"
+
+pub const NOT_STARTED = -1;
+
+// Run a program with this one's streams and keep what the end of it told: `measured_peak_kib` and
+// `measured_cpu_ms`, with those of the processes it waited for.  Its exit code, 1 where a signal
+// ended it, `NOT_STARTED` where there is no such program (or on Windows).
+pub fn measured_run(words: vector<text>) -> integer {
+  all = "";
+  for w in words { all += "{w}\0"; }
+  c_measured_run(all, all.size())
+}
+
+pub fn measured_peak_kib() -> integer { c_measured_peak() }
+pub fn measured_cpu_ms() -> integer { c_measured_cpu() }
+
+// What this process has cost so far: 0 where the system does not say.
+pub fn own_peak_kib() -> integer { c_own_peak() }
+pub fn own_cpu_ms() -> integer { c_own_cpu() }
+
 fn c_crash_arm(path: text, plen: integer);
 #c "loft_crt_crash_arm" "void(const char*, int64_t)"
 fn c_crash_end(said: text, slen: integer);
@@ -3587,6 +3620,16 @@ pub fn close_file(path: text) -> boolean {
   c_close_file(path, path.size()) != 0
 }
 
+fn c_process_id() -> integer;
+#c "loft_crt_process_id" "int64_t()"
+
+// The part of a temporary file's name that no other process uses at the same time
+// (`file_access::scratch_tag`).  `ticks()` alone counts from the start of its own program, so two
+// builds started together reach the same number.
+pub fn scratch_tag() -> text {
+  "{c_process_id()}-{ticks()}"
+}
+
 fn c_listen(port: integer, why: vector<u8>, cap: integer) -> integer;
 #c "loft_crt_listen" "int64_t(int64_t, char*, int64_t)"
 
@@ -3672,6 +3715,13 @@ fn c_real_path(path: text, plen: integer, out: vector<u8>) -> integer;
 pub fn real_path(path: text) -> text {
   buf = room(4096);
   text_from_byte_range(buf, 0, c_real_path(path, path.size(), buf))
+}
+
+// `path` with its links followed (`file_access::plain_canonical_str`); one that names nothing is
+// answered as it is.
+pub fn followed_path(path: text) -> text {
+  real = real_path(path);
+  if real == "" { path } else { real }
 }
 
 fn c_private_temp(out: vector<u8>) -> integer;
@@ -3813,4 +3863,139 @@ pub fn net_profile_report() {
 
 pub fn net_profile_record(site: text, dur_us: integer, outcome: integer, budget_us: integer, bytes: integer) {
   c_net_profile_record(site, site.size(), dur_us, outcome, budget_us, bytes);
+}
+
+// ── Out-of-process & remote library placement (`PLACEMENT.md`, `@I116`) ──
+
+fn c_pl_reset();
+#c "loft_crt_pl_reset" "void()"
+fn c_pl_raw_exit(code: integer);
+#c "loft_crt_pl_raw_exit" "void(int64_t)"
+fn c_pl_type_default(tp: integer, bytes: vector<u8>);
+#c "loft_crt_pl_type_default" "void(int64_t, const char*, int64_t)"
+fn c_pl_spawn(nm: text, nml: integer, pkg: text, pkgl: integer, std_d: text, stdl: integer, cwd: text, cwdl: integer, exe: text, exel: integer) -> integer;
+#c "loft_crt_pl_spawn" "int64_t(const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
+fn c_pl_connect(nm: text, nml: integer, addr: text, addrl: integer) -> integer;
+#c "loft_crt_pl_connect" "int64_t(const char*, int64_t, const char*, int64_t)"
+fn c_pl_layout(w: integer, fn_nm: text, fnl: integer, out: vector<u8>) -> integer;
+#c "loft_crt_pl_layout" "int64_t(int64_t, const char*, int64_t, char*, int64_t)"
+fn c_pl_register(def_nr: integer, w: integer, fn_nm: text, fnl: integer, pspec: text, pl: integer, rkind: integer, rtp: integer);
+#c "loft_crt_pl_register" "void(int64_t, int64_t, const char*, int64_t, const char*, int64_t, int64_t, int64_t)"
+fn c_pl_call(def_nr: integer, stk: integer, sp_io: vector<integer>) -> integer;
+#c "loft_crt_pl_call" "int64_t(int64_t, int64_t, int64_t*, int64_t)"
+fn c_pl_last_error(out: vector<u8>) -> integer;
+#c "loft_crt_pl_last_error" "int64_t(char*, int64_t)"
+fn c_pl_fault_msg(out: vector<u8>) -> integer;
+#c "loft_crt_pl_fault_msg" "int64_t(char*, int64_t)"
+fn c_pl_fault_file(out: vector<u8>) -> integer;
+#c "loft_crt_pl_fault_file" "int64_t(char*, int64_t)"
+fn c_pl_fault_chain(out: vector<u8>) -> integer;
+#c "loft_crt_pl_fault_chain" "int64_t(char*, int64_t)"
+fn c_pl_fault_line() -> integer;
+#c "loft_crt_pl_fault_line" "int64_t()"
+fn c_pl_fault_col() -> integer;
+#c "loft_crt_pl_fault_col" "int64_t()"
+
+fn c_pl_worker_attach(wp: text, wpl: integer) -> integer;
+#c "loft_crt_pl_worker_attach" "int64_t(const char*, int64_t)"
+fn c_pl_worker_fail_load(msg: text, msgl: integer);
+#c "loft_crt_pl_worker_fail_load" "void(const char*, int64_t)"
+fn c_pl_worker_ready(sbase: integer) -> integer;
+#c "loft_crt_pl_worker_ready" "int64_t(int64_t)"
+fn c_pl_server_bind(addr: text, addrl: integer) -> integer;
+#c "loft_crt_pl_server_bind" "int64_t(const char*, int64_t)"
+fn c_pl_server_announce(pkg: text, pkgl: integer);
+#c "loft_crt_pl_server_announce" "void(const char*, int64_t)"
+fn c_pl_next_req(is_srv: integer) -> integer;
+#c "loft_crt_pl_next_req" "int64_t(int64_t)"
+fn c_pl_req_func(out: vector<u8>) -> integer;
+#c "loft_crt_pl_req_func" "int64_t(char*, int64_t)"
+fn c_pl_reply_void(is_srv: integer);
+#c "loft_crt_pl_reply_void" "void(int64_t)"
+fn c_pl_reply_text(is_srv: integer, s: text, sl: integer);
+#c "loft_crt_pl_reply_text" "void(int64_t, const char*, int64_t)"
+fn c_pl_cleanup_call(stk: integer, n_work: integer);
+#c "loft_crt_pl_cleanup_call" "void(int64_t, int64_t)"
+fn c_pl_reply_fault(is_srv: integer, msg: text, msgl: integer, file: text, filel: integer, line: integer, col: integer, chain: text, chainl: integer);
+#c "loft_crt_pl_reply_fault" "void(int64_t, const char*, int64_t, const char*, int64_t, int64_t, int64_t, const char*, int64_t)"
+fn c_pl_prepare_call(is_srv: integer, stk: integer, pspec: text, pl: integer, rkind: integer, rtp: integer, out_io: vector<integer>) -> integer;
+#c "loft_crt_pl_prepare_call" "int64_t(int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t*, int64_t)"
+fn c_pl_finish_call(is_srv: integer, stk: integer, sp: integer, rkind: integer, rtp: integer, delivery: integer, n_work: integer);
+#c "loft_crt_pl_finish_call" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+pub fn pl_reset() { c_pl_reset(); }
+pub fn pl_raw_exit(code: integer) { c_pl_raw_exit(code); }
+pub fn pl_type_default(tp: integer, bytes: vector<u8>) { c_pl_type_default(tp, bytes); }
+pub fn pl_spawn(name: text, pkg_dir: text, stdlib_dir: text, cwd: text, exe: text) -> integer {
+  c_pl_spawn(name, name.size(), pkg_dir, pkg_dir.size(), stdlib_dir, stdlib_dir.size(), cwd, cwd.size(), exe, exe.size())
+}
+pub fn pl_connect(name: text, addr: text) -> integer {
+  c_pl_connect(name, name.size(), addr, addr.size())
+}
+pub fn pl_layout(w: integer, func: text) -> text? {
+  buf = room(512);
+  n = c_pl_layout(w, func, func.size(), buf);
+  if n < 0 { return null; }
+  if n > len(buf) {
+    buf = room(n);
+    n = c_pl_layout(w, func, func.size(), buf);
+  }
+  if n < 0 { null } else { text_from_byte_range(buf, 0, n) }
+}
+pub fn pl_register(def_nr: integer, w: integer, func: text, pspec: text, rkind: integer, rtp: integer) {
+  c_pl_register(def_nr, w, func, func.size(), pspec, pspec.size(), rkind, rtp);
+}
+pub fn pl_call(def_nr: integer, stk: integer, sp_io: vector<integer>) -> integer {
+  c_pl_call(def_nr, stk, sp_io)
+}
+pub fn pl_last_error() -> text {
+  buf = room(512);
+  n = c_pl_last_error(buf);
+  if n > len(buf) { buf = room(n); n = c_pl_last_error(buf); }
+  text_from_byte_range(buf, 0, n)
+}
+pub fn pl_fault_msg() -> text {
+  buf = room(512);
+  n = c_pl_fault_msg(buf);
+  if n > len(buf) { buf = room(n); n = c_pl_fault_msg(buf); }
+  text_from_byte_range(buf, 0, n)
+}
+pub fn pl_fault_file() -> text {
+  buf = room(512);
+  n = c_pl_fault_file(buf);
+  if n > len(buf) { buf = room(n); n = c_pl_fault_file(buf); }
+  text_from_byte_range(buf, 0, n)
+}
+pub fn pl_fault_chain() -> text {
+  buf = room(512);
+  n = c_pl_fault_chain(buf);
+  if n > len(buf) { buf = room(n); n = c_pl_fault_chain(buf); }
+  text_from_byte_range(buf, 0, n)
+}
+pub fn pl_fault_line() -> integer { c_pl_fault_line() }
+pub fn pl_fault_col() -> integer { c_pl_fault_col() }
+
+pub fn pl_worker_attach(wire_path: text) -> boolean { c_pl_worker_attach(wire_path, wire_path.size()) != 0 }
+pub fn pl_worker_fail_load(msg: text) { c_pl_worker_fail_load(msg, msg.size()); }
+pub fn pl_worker_ready(sbase: integer) -> boolean { c_pl_worker_ready(sbase) != 0 }
+pub fn pl_server_bind(addr: text) -> boolean { c_pl_server_bind(addr, addr.size()) != 0 }
+pub fn pl_server_announce(pkg: text) { c_pl_server_announce(pkg, pkg.size()); }
+pub fn pl_next_req(is_srv: boolean) -> integer { c_pl_next_req(if is_srv { 1 } else { 0 }) }
+pub fn pl_req_func() -> text {
+  buf = room(256);
+  n = c_pl_req_func(buf);
+  if n > len(buf) { buf = room(n); n = c_pl_req_func(buf); }
+  text_from_byte_range(buf, 0, n)
+}
+pub fn pl_reply_void(is_srv: boolean) { c_pl_reply_void(if is_srv { 1 } else { 0 }); }
+pub fn pl_reply_text(is_srv: boolean, s: text) { c_pl_reply_text(if is_srv { 1 } else { 0 }, s, s.size()); }
+pub fn pl_cleanup_call(stk: integer, n_work: integer) { c_pl_cleanup_call(stk, n_work); }
+pub fn pl_reply_fault(is_srv: boolean, msg: text, file: text, line: integer, col: integer, chain: text) {
+  c_pl_reply_fault(if is_srv { 1 } else { 0 }, msg, msg.size(), file, file.size(), line, col, chain, chain.size());
+}
+pub fn pl_prepare_call(is_srv: boolean, stk: integer, pspec: text, rkind: integer, rtp: integer, out_io: vector<integer>) -> integer {
+  c_pl_prepare_call(if is_srv { 1 } else { 0 }, stk, pspec, pspec.size(), rkind, rtp, out_io)
+}
+pub fn pl_finish_call(is_srv: boolean, stk: integer, sp: integer, rkind: integer, rtp: integer, delivery: integer, n_work: integer) {
+  c_pl_finish_call(if is_srv { 1 } else { 0 }, stk, sp, rkind, rtp, delivery, n_work);
 }

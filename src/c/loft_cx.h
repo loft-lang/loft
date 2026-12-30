@@ -347,8 +347,6 @@ struct loft_cx {
     loft_vc_field *vc_fields;
     uint32_t *vc_field_at;
     uint32_t vc_words;
-    /* The words the walk found inside records past what their content needs (`loft_image_compact`). */
-    uint64_t vc_slack;
     /* How deep the walk is on its stack, the records it entered since its root, and the values
      * it left for later (`loft_vc_walk`). */
     uint32_t vc_depth, vc_records;

@@ -1,0 +1,471 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `@FR-L-CapOwn` (loft#3481): a value the pass reads after a closure over it went into another.
+// `p = P { a: i }; f = fn() { p.a }; a = wrap(f); s += p.a;` in a loop: the closure `a` keeps
+// holds `f`'s, and that one owns `p`'s store.  A record takes a store from its local only where
+// nothing reads the local after the build (`scope_closure_keep`), so the later read kept store and
+// record with the frame, which released both under `a` in the next pass.  The reads after the
+// build go by a second name, which owns nothing (`v = OpRefAlias(p)`): `p` is then read by nothing
+// after the build, and its store moves.
+//
+// The second name is good to the end of the pass: `f` holds the closure that long, whatever `a`
+// is given meanwhile.  So it is made where the one build that captures `p` is given to a call that
+// wraps it, and every later mention only reads or writes a place in `p`.
+// `LOFT_NO_READ_BESIDE_WRAPPER=1` leaves the reads on the local.  Part of the scope and lifetime
+// tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_wrapped_builds;
+use ir_pass_tree;
+
+pub fn name_later_reads(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_READ_BESIDE_WRAPPER") != null {
+    return code;
+  }
+  names: vector<integer> = [];
+  wrapped: vector<integer> = [];
+  wrapped_in(b, code, false, names, wrapped);
+  if len(names) == 0 && len(wrapped) == 0 {
+    return code;
+  }
+  bound_builds(b, code, false, names, wrapped);
+  xs = [for x in 0..scope_fn::count(f) if wrapped.contains(x) { x }];
+  if len(xs) == 0 {
+    return code;
+  }
+  captured: vector<integer> = [];
+  all_captures(b, code, captured);
+  out = code;
+  for x in xs {
+    // Two closures over one value have a rule of their own (`scope_loop_captures`).
+    builds = 0;
+    for c in captured {
+      if c == x {
+        builds += 1;
+      }
+    }
+    if builds == 1 && !scope_fn::is_argument(f, x) && held_whole(scope_fn::base(scope_fn::tp(f, x))) {
+      out = in_lists(b, out, x, f, State { done: false });
+    }
+  }
+  out
+}
+
+struct State {
+  done: boolean,
+}
+
+fn held_whole(t: ir::TypeT) -> boolean {
+  match t { TyReference => true, TyVector => true, _ => false }
+}
+
+fn is_build(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) { NdBlock { block } => block[0]!.name == "fn_ref_with_closure", _ => false }
+}
+
+// The locals the build `n` writes into its record, into `out`.
+fn captures(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
+  if !is_build(n) {
+    return;
+  }
+  for o in scope_fn::children(scope_fn::unspan(n)) {
+    match scope_fn::unspan(o) {
+      NdCall { def_nr, args } => if len(args) > 2 && b.data.definitions[def_nr]!.name == "OpSetDbRef" {
+        match scope_fn::unspan(args[2]!) { NdVar { n: x } => { out += [x]; }, _ => {} }
+      },
+      _ => {}
+    }
+  }
+}
+
+fn all_captures(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
+  if !(n is NdSpan) {
+    captures(b, n, out);
+  }
+  for c in scope_fn::children(n) {
+    all_captures(b, c, out);
+  }
+}
+
+// What a loop gives a call that wraps it: the closures' names into `names`, and the captures of
+// one written inside the call into `out`.
+fn wrapped_in(b: ir::Bundle, n: ir::Node, looped: boolean, names: vector<integer>, out: vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => if looped {
+      for p in scope_wrapped_builds::wrapped_params(b, def_nr) {
+        if p < len(args) {
+          match scope_fn::unspan(args[p]!) {
+            NdVar { n: f } => { names += [f]; },
+            _ => captures(b, args[p]!, out)
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    wrapped_in(b, c, looped || n is NdLoop, names, out);
+  }
+}
+
+// The captures of the closures a loop binds to one of `names`.
+fn bound_builds(b: ir::Bundle, n: ir::Node, looped: boolean, names: vector<integer>, out: vector<integer>) {
+  match n {
+    NdSet { var, inner } => if looped && names.contains(var) { captures(b, inner, out); },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    bound_builds(b, c, looped || n is NdLoop, names, out);
+  }
+}
+
+fn builds_over(b: ir::Bundle, n: ir::Node, x: integer) -> boolean {
+  held: vector<integer> = [];
+  all_captures(b, n, held);
+  held.contains(x)
+}
+
+// In the list of a pass that makes `x` and holds the build over it, read `x` by the second name
+// from the statement of the build on.
+fn in_lists(b: ir::Bundle, n: ir::Node, x: integer, f: ir::Function, st: State) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 || st.done {
+    return n;
+  }
+  is_list = match n { NdBlock => !is_build(n), NdLoop => true, NdInsert => true, _ => false };
+  if !is_list {
+    return ir_pass_tree::with_children(n, [for c in kids { in_lists(b, c, x, f, st) }]);
+  }
+  at = -1;
+  for i in 0..len(kids) {
+    if builds_over(b, kids[i]!, x) {
+      at = i;
+      break;
+    }
+  }
+  if at < 0 {
+    return n;
+  }
+  made = false;
+  for i in 0..at {
+    if scope_fn::names_var(kids[i]!, x) {
+      made = true;
+      break;
+    }
+  }
+  if !made {
+    return ir_pass_tree::with_children(n, [for i in 0..len(kids) { if i == at { in_lists(b, kids[i]!, x, f, st) } else { kids[i]! } }]);
+  }
+  p = pass_of(b, kids, at, x, f);
+  if len(p.names) == 0 {
+    return n;
+  }
+  for i in at..len(kids) {
+    if !places_only(b, p, kids[i]!) {
+      return n;
+    }
+  }
+  if !p.read {
+    return n;
+  }
+  st.done = true;
+  t = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, x)));
+  view = scope_fn::copy_variable(f, scope_fn::add_temp_var(f, scope_fn::name(f, x), t));
+  // The record of the closure releases the store.  The closure reads what is written to it.
+  f.variables[view].skip_free = true;
+  f.variables[view].captured = true;
+  out: vector<ir::Node> = [for i in 0..at { kids[i]! }];
+  out += [ir::NdSet { var: view, inner: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpRefAlias"), args: [ir::NdVar { n: x }] } }];
+  bound: vector<integer> = [];
+  for i in at..len(kids) {
+    out += [rename(kids[i]!, x, view)];
+    binds(kids[i]!, bound);
+  }
+  // What was read from `x` came through the second name.
+  for v in 0..scope_fn::count(f) {
+    if v != view && bound.contains(v) && scope_fn::deps(f, v).contains(x) {
+      now: vector<integer> = [for d in scope_fn::deps(f, v) { if d == x { view } else { d } }];
+      f.variables[v].type_def = [ir_pass_tree::with_deps(scope_fn::tp(f, v), now)];
+    }
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+fn rename(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  if is_build(n) {
+    return n;
+  }
+  match n { NdVar { n: x } => if x == from { return ir::NdVar { n: to }; }, _ => {} }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { rename(c, from, to) }])
+}
+
+// The locals `n` gives a value, into `out`.
+fn binds(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) { out += [var]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    binds(c, out);
+  }
+}
+
+// What a pass does with a captured value from the build of its closure on.
+struct Pass {
+  x: integer,
+  // `x` and the locals bound to it or to a place in it.
+  names: vector<integer>,
+  // Is there a use of them?
+  read: boolean,
+}
+
+// `names` is empty where a local bound to `x` or a place in it is there before statement `at`, or
+// is an argument: that name may be read when the pass is over.
+fn pass_of(b: ir::Bundle, ops: vector<ir::Node>, at: integer, x: integer, f: ir::Function) -> Pass {
+  p = Pass { x: x, names: [x], read: false };
+  known = 0;
+  while len(p.names) != known {
+    known = len(p.names);
+    for i in at..len(ops) {
+      more_names(b, p, ops[i]!);
+    }
+  }
+  for v in p.names {
+    if v == x {
+      continue;
+    }
+    if scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) {
+      return Pass { x: x, names: [], read: false };
+    }
+    for i in 0..at {
+      if scope_fn::names_var(ops[i]!, v) {
+        return Pass { x: x, names: [], read: false };
+      }
+    }
+  }
+  p
+}
+
+fn more_names(b: ir::Bundle, p: Pass, n: ir::Node) {
+  match n {
+    NdSet { var, inner } => if !p.names.contains(var) && is_place(b, p, inner) { p.names += [var]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    more_names(b, p, c);
+  }
+}
+
+// Does `n` use what the names hold, but for the capture of `x`, only for a place a value without a
+// store is read from or written to, or for another of the names?  An answer or a name from outside
+// the pass may outlive it: no.
+fn places_only(b: ir::Bundle, p: Pass, n: ir::Node) -> boolean {
+  u = scope_fn::unspan(n);
+  if is_build(u) {
+    return true;
+  }
+  match u {
+    NdSet { var, inner } => if p.names.contains(var) && var != p.x {
+      if is_place(b, p, inner) {
+        p.read = true;
+        return true;
+      }
+      return places_only(b, p, inner);
+    },
+    NdCall { def_nr, args } => {
+      used: vector<integer> = [];
+      for i in 0..len(args) {
+        if is_place(b, p, args[i]!) {
+          used += [i];
+        } else if !lent(b, p, def_nr, i, args[i]!) && !places_only(b, p, args[i]!) {
+          return false;
+        }
+      }
+      if len(used) > 0 {
+        if !keeps_nothing(b, def_nr, used) {
+          return false;
+        }
+        p.read = true;
+      }
+      return true;
+    },
+    _ => {}
+  }
+  if names_one(p, u) {
+    return false;
+  }
+  for c in scope_fn::children(u) {
+    if !places_only(b, p, c) {
+      return false;
+    }
+  }
+  true
+}
+
+// Does node `n` itself name one of the names, its children apart?
+fn names_one(p: Pass, n: ir::Node) -> boolean {
+  v = match n {
+    NdVar { n: x } => x,
+    NdSet { var: x } => x,
+    NdTupleGet { var: x } => x,
+    NdTuplePut { var: x } => x,
+    NdFnRefDnr { n: x } => x,
+    NdCallRef { var: x } => x,
+    NdIter { var: x } => x,
+    NdFnRef { var: x } => x,
+    _ => -1
+  };
+  v >= 0 && p.names.contains(v)
+}
+
+// Is argument `i` of a call of `d` a `&` to one of the names, whose function only reads and writes
+// places in it?  One that gives the parameter another value would give it to the second name alone.
+fn lent(b: ir::Bundle, p: Pass, d: integer, i: integer, arg: ir::Node) -> boolean {
+  held = match scope_fn::unspan(arg) {
+    NdCall { def_nr, args } => if len(args) > 0 && b.data.definitions[def_nr]!.name == "OpCreateStack" {
+      match scope_fn::unspan(args[0]!) { NdVar { n: v } => p.names.contains(v), _ => false }
+    } else { false },
+    _ => false
+  };
+  def = b.data.definitions[d]!;
+  if !held || ir_pass_tree::is_operator(def) || i >= len(def.attributes) || len(def.code) == 0 {
+    return false;
+  }
+  param = scope_fn::var_by_own_name(def.variables, def.attributes[i]!.name);
+  if param < 0 || !(scope_fn::unspan(def.code[0]!) is NdBlock) {
+    return false;
+  }
+  inside = Pass { x: param, names: [param], read: false };
+  if !places_only(b, inside, def.code[0]!) {
+    return false;
+  }
+  p.read = true;
+  true
+}
+
+// One of the names, or a field or an element of what it holds: `p[0]!` is a block that names the
+// element and tests it first.
+fn is_place(b: ir::Bundle, p: Pass, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => p.names.contains(v),
+    NdCall { def_nr, args } => {
+      if answers_a_place(b, def_nr) {
+        return len(args) > 0 && is_place(b, p, args[0]!);
+      }
+      def = b.data.definitions[def_nr]!;
+      if ir_pass_tree::is_operator(def) {
+        return false;
+      }
+      // A function that answers the argument itself, or a place in it.
+      of = scope_fn::depend(def.returned[0] ?? ir::TyVoid);
+      aside = Pass { x: p.x, names: p.names, read: false };
+      handed = false;
+      for i in 0..len(args) {
+        if of.contains(i) && is_place(b, p, args[i]!) {
+          handed = true;
+        } else if !places_only(b, aside, args[i]!) {
+          return false;
+        }
+      }
+      handed && takes_no_second_name(def)
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 {
+        return false;
+      }
+      last = scope_fn::unspan(ops[len(ops) - 1]!);
+      held = is_place(b, p, last);
+      if !held {
+        // The name inside the block is bound to a place, or is known already.
+        match last {
+          NdVar { n: v } => for i in 0..len(ops) - 1 {
+            match scope_fn::unspan(ops[i]!) {
+              NdSet { var, inner } => if var == v && is_place(b, p, inner) { held = true; },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+      if !held {
+        return false;
+      }
+      // Asked aside: what the block reads is counted where the block is used.
+      aside = Pass { x: p.x, names: p.names, read: false };
+      for i in 0..len(ops) - 1 {
+        if !places_only(b, aside, ops[i]!) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// The operators that answer a place in their first argument.
+fn answers_a_place(b: ir::Bundle, d: integer) -> boolean {
+  nm = b.data.definitions[d]!.name;
+  nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpGetField" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetRecord" || nm == "OpWalkVec" || nm == "OpNewRecord" || nm == "OpInsertVector"
+}
+
+// A call that keeps nothing of the store it is handed: an operator on a plain value at a place,
+// one that writes a value as text, or a function whose answer is none of the arguments `at` and
+// that is given no closure and no `&` it could leave a second name in.
+fn keeps_nothing(b: ir::Bundle, d: integer, at: vector<integer>) -> boolean {
+  def = b.data.definitions[d]!;
+  nm = def.name;
+  answer = scope_fn::base(def.returned[0] ?? ir::TyVoid);
+  plain = match answer {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyText => true,
+    _ => false
+  };
+  if ir_pass_tree::is_operator(def) {
+    return ((nm.starts_with("OpGet") || nm.starts_with("OpLength")) && plain)
+      || (nm.starts_with("OpSet") && nm != "OpSetDbRef")
+      || nm.starts_with("OpPush")
+      || nm == "OpFormatDatabase" || nm == "OpFormatStackDatabase" || nm == "OpVectorIsNull" || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef"
+      || nm == "OpPreAllocVector" || nm == "OpReserveVector" || nm == "OpClearVector" || nm == "OpRemoveVector" || nm == "OpAppendVector"
+      || nm == "OpPrependVector" || nm == "OpFinishRecord" || nm == "OpCopyRecord";
+  }
+  if answer is TyFunction {
+    return false;
+  }
+  if !plain {
+    of = scope_fn::depend(def.returned[0] ?? ir::TyVoid);
+    for i in at {
+      if of.contains(i) {
+        return false;
+      }
+    }
+  }
+  takes_no_second_name(def)
+}
+
+// Has the function no parameter it could leave a second name of another argument in?
+fn takes_no_second_name(def: ir::Definition) -> boolean {
+  for a in def.attributes {
+    if a.hidden {
+      continue;
+    }
+    match scope_fn::base(a.typedef[0] ?? ir::TyVoid) {
+      TyFunction => { return false; },
+      TyRefVar { inner } => if !(scope_fn::base(inner) is TyText) { return false; },
+      _ => {}
+    }
+  }
+  true
+}

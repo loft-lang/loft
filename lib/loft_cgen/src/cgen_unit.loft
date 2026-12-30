@@ -22,6 +22,7 @@ use cgen_clibs;
 use cgen_names;
 use cgen_natives;
 use opt_names;
+use opt_native_refusal;
 use opt_frame_calls;
 use opt_non_sentinel;
 use binds;
@@ -49,6 +50,14 @@ pub struct Assembled {
   // The `tables` layer's line (`LOFT_TRACE_TABLES`) of a written unit.
   pub tables: text,
   pub fns: vector<integer>,
+  // What a per-file unit leaves out (`emit_per_file`).
+  pub left_out: vector<LeftOut>,
+}
+
+// A function a per-file unit does not hold, and the least refusal of the C writer its calls reach.
+pub struct LeftOut {
+  pub d: integer,
+  pub answer: text,
 }
 
 fn not_carried(why: text) -> Assembled {
@@ -253,7 +262,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
       continue;
     }
     n = d.name;
-    rt = cgen_clibs::in_binary(d.native);
+    rt = opt_native_refusal::in_binary(d.native);
     if rt.starts_with("loft_kernel_") || rt.starts_with("loft_swap_") || rt.starts_with("loft_rebuild_") || rt == "loft_live_flip" {
       engine = true;
     }
@@ -468,6 +477,11 @@ fn split_file(x: Cx, d: integer) -> text? {
   def.position.file
 }
 
+// Does each unit that calls `d` hold a copy of it (`split_file` answers `SPLIT_COPY`)?
+pub fn copied(x: Cx, d: integer) -> boolean {
+  split_file(x, d) == cgen_units::SPLIT_COPY
+}
+
 fn wrap_split_fn(file: text?, body: text) -> text {
   if file == null {
     return body;
@@ -514,7 +528,8 @@ fn placed_prototype(x: Cx, d: integer, why: &text) -> text {
     }];
   }
   name = cgen_names::twin_name_mode(x.b, x.dups, cgen_names::plain(d), x.per_file);
-  "static {held(ret)} {name}({params.join(", ")})"
+  // A tuple among them is numbered here, ahead of the structs the unit writes.
+  resolve_tuples(x, "static {held(ret)} {name}({params.join(", ")})")
 }
 
 // One function or twin written into `p`, or why not.
@@ -555,6 +570,11 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
     cbody = "{cb.storage} {cb.ret} {cb.name}({cb.list}) {{\n{cb.text}}}\n";
     p.bodies += [if sfile != null { wrap_split_fn(sfile, cbody) } else { "\n{cbody}" }];
     return "";
+  }
+  // `LOFT_C_REFUSE=<fn>`: the writer refuses the function of that name, so a guard of the fallback
+  // holds a refusal that a growing backend cannot take away.
+  if (env_variable("LOFT_C_REFUSE") ?? "") == binds::original_name(x.b.data.definitions[t.d]!) {
+    return "{x.b.data.definitions[t.d]!.name}: refused on request (LOFT_C_REFUSE)";
   }
   helpers_from = len(x.gen_bodies);
   wr = cgen_fn::write_function(x, t);
@@ -613,15 +633,14 @@ fn seed_link_cx(x: Cx) {
     }
     sc_name = "loft_sidecar{cgen::table_suffix(x, tp)}";
     if x.seed.sidecars.contains(sc_name) {
-      x.sidecars[tp] = true;
-      cgen_tables::name_types(x);
-      cgen_tables::describe_type(x, tp);
+      cgen_store::seed_sidecar(x, tp);
     }
   }
   for d in cgen_link::seeded_functions(x.b, x.dups, x.per_file, x.seed) {
     x.fn_values[d] = true;
     _ = cgen_fnval::fn_number(x, d);
   }
+  cgen_fnval::seed_calls(x, x.seed.calls);
 }
 
 fn last_line_of(s: text) -> text {
@@ -632,15 +651,15 @@ fn last_line_of(s: text) -> text {
 // `@PLN249` B10 (`per_file_roots`): library functions and upgrade fills written beside `own`.
 pub fn per_file_roots(b: ir::Bundle, st: per_file::PlacedState, main_d: integer, own_src: integer) -> vector<integer> {
   out: vector<integer> = [];
+  fills = opt_names::upgrade_fill_defs(b);
   for d in b.data.definitions {
     dnr = d#index;
     has_code = len(d.code) > 0 && !(d.code[0]! is NdNull);
     if dnr == main_d || d.def_type != 1 || d.rust != "" || !has_code || len(d.type_params) > 0 || per_file::is_made_for_calls(d) || opt_names::is_stdlib(d) {
       continue;
     }
-    is_fill = d.name.starts_with("n___fill_") || (d.name.starts_with("n___upgrade_") && !d.made);
     is_callable = (per_file::callable_elsewhere(b, st, dnr) || (per_file::is_synthesized_cascade(b, dnr) && !per_file::is_cascade_of_spelled_type(b, dnr))) && d.source != own_src;
-    if is_callable || is_fill {
+    if is_callable || fills.contains(dnr) {
       out += [dnr];
     }
   }
@@ -668,6 +687,8 @@ pub fn emit_per_file(
   keep_out: &vector<text>
 ) -> Assembled {
   unwritten: vector<integer> = [];
+  // Each function left out, by the least refusal its reach holds (`c_refuses`).
+  refusals: vector<text> = [for _ in 0..len(b.data.definitions) { "" }];
   dups = cgen_names::duplicate_fn_names(b);
   #ends "each retry adds at least one element of `roots` to `unwritten`, or returns immediately"
   while true {
@@ -696,6 +717,7 @@ pub fn emit_per_file(
           keep_out += [sk];
         }
       }
+      a.left_out = [for r in refusals if r != "" { LeftOut { d: r#index, answer: r } }];
       return a;
     }
     colon = a.refused.find(": ") ?? -1;
@@ -718,6 +740,14 @@ pub fn emit_per_file(
     }
     if len(refused_defs) == 0 || own_hits {
       return a;
+    }
+    // The function that is refused, by the name the source gives it, as a header's fact says it.
+    said = if rfn.starts_with("n_") { "{binds::original_name(b.data.definitions[refused_defs[0]!]!)}{a.refused[colon..a.refused.size()]}" } else { a.refused };
+    for up in opt_frame_calls::reaching(b, st, refused_defs) {
+      least = refusals[up] ?? "";
+      if least == "" || said < least {
+        refusals[up] = said;
+      }
     }
     before = len(unwritten);
     for rt in roots {

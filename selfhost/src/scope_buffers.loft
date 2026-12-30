@@ -8,6 +8,7 @@
 // lifetime tracker (@I60).
 
 use ir;
+use el_ir;
 use type_hooks;
 use own;
 use binds;
@@ -301,7 +302,51 @@ pub fn amp_rebound_locals(b: ir::Bundle, create_stack: integer, ops: vector<ir::
   for op in ops {
     amp_rebound_walk(b, create_stack, op, cache, out);
   }
+  if env_variable("LOFT_NO_LINK_REBOUND_UNPOOLED") != null {
+    return out;
+  }
+  // A local a `&` link names (`l = &a`) that is written whole (`l = null`) or handed to such a
+  // parameter: the write lands in `a`, and no bind of `a` shows it.
+  binds: vector<LinkBind> = [];
+  for op in ops {
+    link_binds(create_stack, op, binds);
+  }
+  todo = [for v in out { v }] + [for w in binds if w.to < 0 { w.name }];
+  ti = 0;
+  #ends "a name joins todo only when it first joins out, and a body has finitely many names"
+  while ti < len(todo) {
+    for w in binds {
+      if w.to >= 0 && w.name == todo[ti]! && !scope_fn::has(out, w.to) {
+        scope_scan::set_add(out, w.to);
+        todo += [w.to];
+      }
+    }
+    ti += 1;
+  }
   out
+}
+
+// A bind of `name`: to a link to the local `to`, or, with -1, to any other value.
+struct LinkBind {
+  name: integer,
+  to: integer,
+}
+
+fn linked_local(v: ir::Node, create_stack: integer) -> integer {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr, args } => if def_nr == create_stack && len(args) > 0 { match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 } } else { -1 },
+    _ => -1
+  }
+}
+
+fn link_binds(create_stack: integer, v: ir::Node, out: vector<LinkBind>) {
+  match scope_fn::unspan(v) {
+    NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) { out += [LinkBind { name: var, to: linked_local(inner, create_stack) }]; },
+    _ => {}
+  }
+  for kid in el_ir::children(scope_fn::unspan(v)) {
+    link_binds(create_stack, kid, out);
+  }
 }
 
 fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: &param_walk::ParamWalk, out: vector<integer>) {
@@ -311,19 +356,12 @@ fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: &p
       attrs = b.data.definitions[d]!.attributes;
       for a in args {
         i = a#index;
-        match scope_fn::unspan(a) {
-          NdCall { def_nr: cs, args: cargs } => if cs == create_stack && len(cargs) > 0 {
-            match scope_fn::unspan(cargs[0]!) {
-              NdVar { n: x } => if i < len(attrs) && is_amp_rebindable_heap(attrs[i]!.typedef[0] ?? ir::TyVoid) {
-                cr = param_walk::query(b, d, cache);
-                if cr[i] ?? true {
-                  scope_scan::set_add(out, x);
-                }
-              },
-              _ => {}
-            }
-          },
-          _ => {}
+        x = match scope_fn::unspan(a) { NdVar { n } => n, _ => linked_local(a, create_stack) };
+        if x >= 0 && i < len(attrs) && is_amp_rebindable_heap(attrs[i]!.typedef[0] ?? ir::TyVoid) {
+          cr = param_walk::query(b, d, cache);
+          if cr[i] ?? true {
+            scope_scan::set_add(out, x);
+          }
         }
       }
     },
@@ -714,8 +752,20 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
   for op in ops {
     buffer_uses(op, sets_at, walks_at);
   }
-  for x in f.variables {
-    av = x#index;
+  // (The guards in front of one call stand in this order.  A mint releases nothing, so it decides
+  // no release, `@FR-H-Drop`.)
+  order: vector<integer> = [for x in f.variables { x#index }];
+  if el_ir::renumbers_vars() {
+    o = el_ir::VarOrder { seen: [], vars: [] };
+    for op in ops {
+      el_ir::vars_by_use(o, op, frees);
+    }
+    first = el_ir::places_of(o.vars, len(f.variables));
+    order = [for v in o.vars if v < len(f.variables) { v }];
+    order += [for p in first if p < 0 { p#index }];
+  }
+  for av in order {
+    x = f.variables[av]!;
     if !x.caller_hidden_buf || x.argument || scope_fn::has(f.inline_refs, av) || x.skip_free || !own::label_of(x).starts_with("__ref_") {
       continue;
     }

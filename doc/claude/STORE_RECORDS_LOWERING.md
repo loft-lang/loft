@@ -42,7 +42,8 @@ no-op).  A store only the C program makes is one the records never see, so under
 `LOFT_OWN_ORACLE=check-records` the Rust C writer reports a rebind it copies where `re_bind`
 decides no copy as `store-diverge` (`@FR-O-NoDiverge`); `own_sweep.py --native` reads it.  It
 also reports, as `store-leak` (`@FR-O-Owner`), a rebind copied out of the store its own variable
-holds (`x = k.sub[0]` with `k` an element of `x`) that does not release that store after the copy
+holds (`x = k.sub[0]` with `k` an element of `x`, or an arm's temporary that the branch's next
+pass reads a part of) that does not release that store after the copy
 (`LOFT_C_ALIASED_PRIOR_KEEP=1`), and, as `store-refree` (`@FR-H-FreeTwice`), a rebind through a
 function value that releases what it displaces where `re_bind` releases nothing: a temporary that
 holds the PLACE a `-> &T` function answered owns no store (`LOFT_C_PLACE_CALL_FREES=1`).  Where the two disagreed and the rules side with the C writer, the decision itself

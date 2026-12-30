@@ -86,10 +86,11 @@ fn total_op(nm: text) -> boolean {
     || nm == "OpNot" || nm == "OpRefIsNull" || nm == "OpClearVector" || nm == "OpAdoptVector" || nm == "t_6vector_len" || nm == "t_4text_len"
 }
 
-// A native whose declaration says its value is its only effect.
+// A native whose declaration says its value is its only effect.  @PLN249 — a loft function placed from its
+// header is no native: a `#pure` one is total only as its body proves, which its own unit reads.
 pub fn pure_native(b: ir::Bundle, d: integer) -> boolean {
   x = b.data.definitions[d];
-  x != null && !has_body(x!) && x!.purity == 1 && !x!.name.starts_with("Op")
+  x != null && binds::native_callee(b, d) && x!.purity == 1 && !x!.name.starts_with("Op")
 }
 
 fn body_total(b: ir::Bundle, n: ir::Node, total: vector<boolean>) -> boolean {
@@ -803,8 +804,11 @@ fn disturbs(b: ir::Bundle, v: ir::Node, key: Key, r: Rules, fresh: vector<intege
   if beside && site_matches(b, v, r, key) {
     return false;
   }
-  u = scope_fn::unspan(v);
-  match u {
+  match v {
+    NdSpan { inner } => { return disturbs(b, inner, key, r, fresh, apart, beside, after); },
+    _ => {}
+  }
+  match v {
     NdSet { var, inner } => {
       takes = after && contains_site(b, inner, key, r);
       return (scope_fn::has(key.args, var) && !takes) || disturbs(b, inner, key, r, fresh, apart, beside, after);
@@ -861,10 +865,23 @@ fn disturbs(b: ir::Bundle, v: ir::Node, key: Key, r: Rules, fresh: vector<intege
     NdYield => { return true; },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    if disturbs(b, c, key, r, fresh, apart, beside, after) {
-      return true;
-    }
+  match v {
+    NdSpan { inner: sub } => { if disturbs(b, sub, key, r, fresh, apart, beside, after) { return true; } },
+    NdCall { args: kids } => for kid in kids { if disturbs(b, kid, key, r, fresh, apart, beside, after) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if disturbs(b, kid, key, r, fresh, apart, beside, after) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if disturbs(b, kid, key, r, fresh, apart, beside, after) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if disturbs(b, kid, key, r, fresh, apart, beside, after) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if disturbs(b, kid, key, r, fresh, apart, beside, after) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if disturbs(b, kid, key, r, fresh, apart, beside, after) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if disturbs(b, kid, key, r, fresh, apart, beside, after) { return true; } },
+    NdSet { inner: sub } => { if disturbs(b, sub, key, r, fresh, apart, beside, after) { return true; } },
+    NdReturn { inner: sub } => { if disturbs(b, sub, key, r, fresh, apart, beside, after) { return true; } },
+    NdDrop { inner: sub } => { if disturbs(b, sub, key, r, fresh, apart, beside, after) { return true; } },
+    NdYield { inner: sub } => { if disturbs(b, sub, key, r, fresh, apart, beside, after) { return true; } },
+    NdTuplePut { inner: sub } => { if disturbs(b, sub, key, r, fresh, apart, beside, after) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if disturbs(b, when, key, r, fresh, apart, beside, after) { return true; } if disturbs(b, yes, key, r, fresh, apart, beside, after) { return true; } if disturbs(b, no, key, r, fresh, apart, beside, after) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if disturbs(b, made, key, r, fresh, apart, beside, after) { return true; } if disturbs(b, walked, key, r, fresh, apart, beside, after) { return true; } if disturbs(b, start, key, r, fresh, apart, beside, after) { return true; } },
+    _ => {}
   }
   false
 }
@@ -1055,6 +1072,7 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
   revs: vector<integer> = [for x in d.ref_evacuations { x }];
   clnk = d.const_linked;
   rref = d.returned_ref;
+  rrp = d.returned_ref_param;
   b.data.definitions += [ir::Definition {
     name: name,
     source: src,
@@ -1099,7 +1117,8 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
     value_struct: vs,
     ref_evacuations: revs,
     const_linked: clnk,
-    returned_ref: rref
+    returned_ref: rref,
+    returned_ref_param: rrp
   }];
   b.data.definitions[rec].variables = vf;
   for a in attrs {

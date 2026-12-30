@@ -35,7 +35,7 @@ pub fn record_deferred_lambda_fields(e: el::El) {
       kept += [df];
       continue;
     }
-    if el::def(e, df.stub).def_type != el::DT_STRUCT {
+    if el::def(e, df.stub).def_type != el::DT_STRUCT && el::def(e, df.stub).def_type != el::DT_ENUM_VALUE {
       continue;
     }
     fa = el_ex_base::attr_nr(el::def(e, df.stub), df.field);
@@ -765,10 +765,14 @@ pub fn apply_head_cell_preamble(e: el::El, vars: el_vars::Vars, code: ir::Node) 
     return code;
   }
   pre: vector<ir::Node> = [];
-  for hv in vars.head_vars {
-    cell = vars.head_cells[hv#index]!;
-    kt = el::def(e, cell).known_type;
-    pre += [el_ir::v_set(hv, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: hv }, ir::NdInt { n: kt }])];
+  // Each goes ahead of the ones before it, so the local declared last is made first.
+  for hv in 0..len(vars.vars) {
+    at = head_cell_idx(vars, hv);
+    if at < 0 {
+      continue;
+    }
+    kt = el::def(e, vars.head_cells[at]!).known_type;
+    pre = [el_ir::v_set(hv, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: hv }, ir::NdInt { n: kt }])] + pre;
   }
   match code {
     NdBlock { block } => {

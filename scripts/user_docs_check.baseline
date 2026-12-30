@@ -10,7 +10,6 @@ tests/docs/08-struct.loft	omitted-field-zero	1
 tests/docs/23-safety.loft	lost-write	1
 tests/docs/23-safety.loft	never-read	1
 tests/docs/23-safety.loft	omitted-field-zero	1
-tests/docs/29-match.loft	match-scalar-hole	1
 tests/reference/enum-variants-refused.loft	never-read	1
 tests/reference/json-values.loft	never-read	1
 tests/reference/keyed-collections.loft	never-read	1

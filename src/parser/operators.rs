@@ -65,74 +65,161 @@ impl Parser {
             return None;
         }
         let record_member = matches!(member.base(), Type::Reference(_, _));
-        let Value::Call(pd, args) = code.unspan() else {
-            return None;
+        // (In a template the read of an open record's field is a block, lowered per instance.)
+        let read_from = match code.unspan() {
+            Value::Call(pd, args) if self.data.def(*pd).name() == "OpGetField" => args.first(),
+            Value::Block(bl) if bl.name == Self::TV_FIELD => bl.operators.get(2),
+            _ => None,
         };
-        if self.data.def(*pd).name() != "OpGetField"
-            || !args.first().is_some_and(|a| match a.unspan() {
-                Value::If(..) => true,
-                Value::Block(bl) => match bl.name {
-                    "Object" => !record_member,
-                    name => name != "ncc" && !name.starts_with("inline ref"),
-                },
-                _ => false,
-            })
-        {
+        if !read_from.is_some_and(|a| match a.unspan() {
+            Value::If(..) => true,
+            Value::Block(bl) => match bl.name {
+                "Object" => !record_member,
+                // (`tv…`: a place or a value the instance decides.)
+                name => name != "ncc" && !name.starts_with("inline ref") && !name.starts_with("tv"),
+            },
+            _ => false,
+        }) {
             return None;
         }
         self.hold_projected(code, holder)
     }
 
     /// `@FR-B-Copy`, `@FR-H-FreeTwice` — a collection member read out of a call's answer
-    /// (`x = mk(2).v`), bound to a local that another `=` binds too or a closure captures.  Bound
-    /// once, the local views the lifted answer; otherwise it has no one lift to view, and released
-    /// the store each lift releases.  So it is lowered as the spelling that names the record,
-    /// `t = mk(2); x = t.v`: the call is bound to a work-ref ahead of the statement
-    /// (`held_record`) and the member is copied out of it.  Pass 1 counts the binds.
+    /// (`x = mk(2).v`), bound to a local that another `=` binds too, a `+=` adds to or a closure
+    /// captures.  Bound once and only read, the local views the lifted answer; otherwise it has no
+    /// one lift to view, and released the store each lift releases.  So it is lowered as the
+    /// spelling that names the record, `t = mk(2); x = t.v`: the call is bound to a work-ref ahead
+    /// of the statement (`held_record`) and the member is copied out of it.  Pass 1 counts the binds
+    /// and the adds.
     pub(crate) fn name_rebound_record(&mut self, local: u16, code: &mut Value, member: &mut Type) {
         let site = (self.context, local);
         if self.first_pass {
             *self.collection_binds.entry(site).or_insert(0) += 1;
         }
-        if (self.collection_binds.get(&site).is_none_or(|&n| n < 2)
-            && !self.vars.is_captured(local))
+        if !self.has_no_one_lift(local)
             || !crate::data::is_collection(member.base())
             || crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_MEMBER_COPY").is_some())
         {
             return;
         }
+        // A closure cannot share a part of a value that has no name where another bind gives the
+        // local a value too (`@FR-L-CapOwn`, `scopes::loop_captures`): that refusal reads the bind
+        // as it was written, so a part of a part is not named for such a local.
+        let shared = self.captured_vars.contains(&site)
+            && self.collection_binds.get(&site).is_some_and(|&n| n > 1);
+        if let Some((w, held)) = self.name_read_record(code, false, !shared) {
+            *member = member.with_deps(&crate::data::Deps::frame1(w));
+            self.held_record = Some(held);
+        }
+    }
+
+    /// Is `local` bound by more than one `=` or `+=`, or captured?  Then no one call's lifted
+    /// answer is the store it views.
+    pub(crate) fn has_no_one_lift(&self, local: u16) -> bool {
+        self.collection_binds
+            .get(&(self.context, local))
+            .is_some_and(|&n| n > 1)
+            || self.vars.is_captured(local)
+    }
+
+    /// The arms of a value branch that read a collection member out of a call's answer: each reads
+    /// it out of a record the arm names first, as [`Self::name_rebound_record`] does for a
+    /// statement.  Pass 2 only.
+    pub(crate) fn name_arm_records(&mut self, arm: &mut Value) {
+        match arm {
+            Value::Span(b) => self.name_arm_records(&mut b.1),
+            Value::If(_, t, f) => {
+                self.name_arm_records(t);
+                self.name_arm_records(f);
+            }
+            Value::Block(bl) if bl.name != Self::TV_FIELD => {
+                if let Some(last) = bl.operators.last_mut() {
+                    self.name_arm_records(last);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.name_arm_records(last);
+                }
+            }
+            tail => {
+                if let Some((_, held)) = self.name_read_record(tail, true, true) {
+                    let read = std::mem::replace(tail, Value::Null);
+                    *tail = Value::Insert(vec![held, read]);
+                }
+            }
+        }
+    }
+
+    /// Let the member read `code` read a work-ref in place of the call's answer it projects:
+    /// the work-ref and the bind that fills it, or `None` where `code` is no such read.  `parts`
+    /// asks for a member of a member too.
+    fn name_read_record(
+        &mut self,
+        code: &mut Value,
+        pass2: bool,
+        parts: bool,
+    ) -> Option<(u16, Value)> {
+        let member = self.data.def_nr("OpGetField");
         let mut read = code;
         while let Value::Span(spanned) = read {
             read = &mut spanned.1;
         }
         let Value::Call(pd, args) = read else {
-            return;
+            return None;
         };
-        if self.data.def(*pd).name() != "OpGetField" || args.is_empty() {
-            return;
+        if *pd != member {
+            return None;
         }
-        let (w, record) = match args[0].unspan() {
+        // A member of a member lies in the record at the bottom, at the sum of their places.  The
+        // read stays as it was written where that record is not one to name.
+        let mut from = args.first()?;
+        let mut added = 0;
+        while parts
+            && matches!(args.get(1), Some(Value::Int(_)))
+            && let Value::Call(inner, below) = from.unspan()
+            && *inner == member
+            && let [record, Value::Int(at), ..] = below.as_slice()
+        {
+            added += *at;
+            from = record;
+        }
+        let (w, held) = match from.unspan() {
             Value::Call(fd, _)
                 if self.data.loft_defined(*fd)
                     && !self.data.def(*fd).returned_ref
                     && matches!(self.data.def(*fd).returned().base(), Type::Reference(_, _)) =>
             {
                 let holder = self.data.def(*fd).returned().without_deps();
-                (
-                    self.vars.work_refs(&holder, &mut self.lexer),
-                    args[0].clone(),
-                )
+                let w = if pass2 {
+                    self.vars.work_refs_p2(&holder, &mut self.lexer)
+                } else {
+                    self.vars.work_refs(&holder, &mut self.lexer)
+                };
+                (w, v_set(w, from.clone()))
             }
             // A member of a discharge or a choice is held already (`hold_member_of_temp`).
             Value::Block(bl) if bl.name == "inline ref" => match bl.operators.as_slice() {
-                [Value::Set(w, record), Value::Var(tail)] if w == tail => (*w, (**record).clone()),
-                _ => return,
+                [Value::Set(w, record), Value::Var(tail)] if w == tail => {
+                    (*w, v_set(*w, (**record).clone()))
+                }
+                _ => return None,
             },
-            _ => return,
+            // A part of a part (`mk(2).s.v`) is copied into a work-ref of its own.
+            Value::Block(bl) if parts && bl.name == "inline ref copy" => {
+                match bl.operators.split_last() {
+                    Some((Value::Var(w), made)) => (*w, Value::Insert(made.to_vec())),
+                    _ => return None,
+                }
+            }
+            _ => return None,
         };
+        if let Some(Value::Int(at)) = args.get_mut(1) {
+            *at += added;
+        }
         args[0] = Value::Var(w);
-        *member = member.with_deps(&crate::data::Deps::frame1(w));
-        self.held_record = Some(v_set(w, record));
+        Some((w, held))
     }
 
     /// Is `v` a local of the program that pass 1 renamed onto the return buffer?  It is a parameter
@@ -150,14 +237,16 @@ impl Parser {
         while let Value::Span(spanned) = read {
             read = &mut spanned.1;
         }
-        let Value::Call(_, args) = read else {
-            return None;
+        let slot = match read {
+            Value::Call(_, args) => &mut args[0],
+            Value::Block(bl) if bl.name == Self::TV_FIELD => &mut bl.operators[2],
+            _ => return None,
         };
         let holder = holder.base().clone();
         let w = self.vars.work_refs(&holder, &mut self.lexer);
         self.vars.mark_inline_ref(w);
-        let record = std::mem::replace(&mut args[0], Value::Null);
-        args[0] = v_block(
+        let record = std::mem::replace(slot, Value::Null);
+        *slot = v_block(
             vec![v_set(w, record), Value::Var(w)],
             holder.with_deps(&crate::data::Deps::frame1(w)),
             "inline ref",
@@ -403,7 +492,7 @@ impl Parser {
         // `@FR-Const-Foreign` — a binding of foreign data, or a view of one: the author wrote no
         // `const`, so this is asked before the view wording below.
         if self.foreign_bound.contains(&(self.context, nr)) {
-            let name = self.vars.name(nr).to_string();
+            let name = self.vars.written_name(nr).to_string();
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -1270,9 +1359,14 @@ impl Parser {
     }
 
     /// Is this operand's type still a TYPE VARIABLE — a template's `T` / `T?`, whose
-    /// placeholder is an attribute-less struct rather than a real type (loft#1020)?
+    /// placeholder is an attribute-less struct rather than a real type (loft#1020)?  A link to
+    /// one (`s: &T?`) is one too: it is read through (`@FR-B-Ref-Uniform`).
     fn is_type_var_operand(&self, tp: &Type) -> bool {
-        matches!(tp.base(), Type::Reference(d, _) if self.data.is_type_var_placeholder(*d))
+        match tp.base() {
+            Type::RefVar(inner) => self.is_type_var_operand(inner),
+            Type::Reference(d, _) => self.data.is_type_var_placeholder(*d),
+            _ => false,
+        }
     }
 
     /// The lowering of `x == null` / `x != null` for an operand of CONCRETE type `tp`
@@ -3720,8 +3814,12 @@ impl Parser {
         self.produced = None;
         // Where the operand starts — `e!` quotes it in the halt's message (`@FR-N-Present`).
         let operand_start = *self.lexer.peek_pos();
+        self.read_untyped_constant = false;
         let mut t = self.parse_single(var_tp, code, parent_tp);
         self.settle_operand(code);
+        // `@FR-F-Order` — `K(2)` above `const K = f;` above `fn f`: pass 1 has no type for the
+        // constant yet, and pass 2 finds the function it holds.
+        let untyped_callee = std::mem::take(&mut self.read_untyped_constant);
         // --show-types --trace: log the type after the initial
         // `parse_single` (variable, literal, parenthesised expr).
         self.record_type_trace(&t);
@@ -3738,7 +3836,9 @@ impl Parser {
             // `if c { [1,2] } else { [3,4] }[0]` is unaffected, because its type is a
             // vector, not `Void`.
             || (self.lexer.peek_token("[") && !matches!(t, Type::Void))
-            || (self.lexer.peek_token("(") && matches!(t, Type::Function(..)))
+            || (self.lexer.peek_token("(")
+                && (matches!(t, Type::Function(..))
+                    || (untyped_callee && matches!(t, Type::Unknown(_)))))
             || self.lexer.peek_token("?")
             // `@FR-N-Present` — `e!` is written against its operand; a `!` after a space
             // starts the next expression's negation.
@@ -3824,6 +3924,8 @@ impl Parser {
                 // inferred, and that refusal is already reported once; one "Unknown variable"
                 // per read of it only buried it (loft#2085, `@FR-Disp-Hint`).
                 && !self.vars.is_argument(*nr)
+                // `read-in-own-binding` named the read already.
+                && !self.starts_binding(*nr)
             {
                 // Name it, like every sibling site does (`objects.rs` reports `Unknown
                 // variable 'x' — did you mean 'y'?`).  A bare "Unknown variable" leaves
@@ -4370,6 +4472,17 @@ impl Parser {
                         );
                     }
                     t = *ret_type;
+                } else {
+                    // Named on both passes, as the call's own temporary is.
+                    self.create_unique("__fn_ref_tmp", &t);
+                    while !self.lexer.peek_token(")") && !self.lexer.peek_token("") {
+                        self.expression(&mut Value::Null);
+                        if !self.lexer.has_token(",") {
+                            break;
+                        }
+                    }
+                    self.lexer.token(")");
+                    *code = Value::Null;
                 }
             }
             // Plan-07 phase 1, steps 1.11 + 1.12 — wrap the chained
@@ -4659,7 +4772,8 @@ impl Parser {
         })
     }
 
-    fn record_tuple_def(data: &crate::data::Data, t: &Type) -> Option<u32> {
+    /// The `__tuple<…>` record `t` names, straight or through a link.
+    pub(crate) fn record_tuple_def(data: &crate::data::Data, t: &Type) -> Option<u32> {
         let d = match t {
             Type::Reference(d, _) => *d,
             Type::RefVar(inner) => match **inner {
@@ -5317,7 +5431,14 @@ impl Parser {
             // `@FR-T-Absent` — a function value is its number and its closure half, and it is
             // there when the number is.  No `OpConv*FromX → Boolean` takes one, so the generic
             // arm below handed the whole value back and its number was read as a boolean's byte.
-            self.cl("OpConvBoolFromInt", std::slice::from_ref(src))
+            // One read off a record is asked for its number alone: the pair is wider than the
+            // operator takes, and the stack kept the rest.
+            let number = match src.unspan() {
+                Value::Block(b) if b.name == "fn_ref_field_read" => b.operators.first(),
+                _ => None,
+            };
+            let number = number.unwrap_or(src).clone();
+            self.cl("OpConvBoolFromInt", &[number])
         } else {
             let mut nc = src.clone();
             // @FR-N-Store admits a null TEST: this reads whether the value is absent, it

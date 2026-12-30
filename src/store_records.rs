@@ -523,6 +523,14 @@ fn borrowed_capture_hold() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD").is_none())
 }
 
+/// `LOFT_RECORDS_NO_FIELD_SLOT_PARAM=1`: a parameter's own store written into a slot the cascade
+/// of a fn field's record frees is not reported (a borrowed capture whose slot the
+/// frame did not find).
+fn field_slot_param() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_FIELD_SLOT_PARAM").is_none())
+}
+
 /// `LOFT_RECORDS_NO_EXIT_SLOT_HAND=1`: a store written into a slot the cascade of a fn field's
 /// record frees, the record read in place, stays the frame's (loft#2889's exit hand-over).
 fn exit_slot_hand() -> bool {
@@ -543,6 +551,12 @@ fn helper_links() -> bool {
 fn field_record_holds() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_FIELD_RECORD_HOLDS").is_none())
+}
+
+/// `LOFT_RECORDS_NO_FIELD_CAPTURE_FREE=1` — a capture freed through the struct's fn field that
+/// holds the closure is not read as a free (`Run::free_field_capture`).
+fn field_capture_free() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FIELD_CAPTURE_FREE").is_some())
 }
 
 /// `LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD=1`: a capture into a fn field's record is taken over
@@ -1382,6 +1396,11 @@ fn member_key(t: u16, i: u16) -> Option<u16> {
     (t < 0x0800 && i < 16).then_some(MEMBER_BASE | (t << 4) | i)
 }
 
+/// The keys the members of tuple local `t` can have.
+fn member_keys(t: u16) -> impl Iterator<Item = u16> {
+    (0..16).filter_map(move |i| member_key(t, i))
+}
+
 /// The evaluation steps one function may take before it is marked imprecise.
 const STEP_BUDGET: usize = 4_000_000;
 
@@ -1553,6 +1572,9 @@ struct Run<'a> {
     /// borrow, never its own record.  A store can be one fn-ref's own closure record (a fresh
     /// fn answer, `fn_fresh_sites`) and another's borrow, so this is per holder.
     fn_borrowed: BTreeMap<u16, BTreeSet<SKey>>,
+    /// @C180 — the fn-refs bound to a call that made its closure over a fn-ref of this frame, by
+    /// the captured one, with the names bound to either and the lambdas each may hold there.
+    fn_over: ends::Takers,
     /// `@FR-B-Ref-Write` — the last whole write through a link the records read (`link_write`):
     /// the link, its target and whether the write released the target's old store.  The bind
     /// that made it hands it to the graphs (`Run::shapes_link_write`) after it binds the link.
@@ -1596,7 +1618,8 @@ struct Run<'a> {
     /// A sibling argument's view into a record a callee's whole write replaces
     /// (`Run::sibling_views_of_written`): the write releases the old record inside a store that
     /// lives on, and the heap graphs follow stores, not the records within one, so they veto
-    /// none of them.
+    /// none of them.  Nor do they follow a closure a callee writes through its `&` parameter
+    /// (`Run::closures_written`), whose leak is kept here too.
     sibling_write_found: BTreeSet<Finding>,
     /// A function breaking its contract with its caller: a body a call through a function value
     /// reaches answering a store a parameter holds (`Run::value_answer`, `@FR-O-Opaque`), a
@@ -2137,6 +2160,7 @@ fn run_fn<'a>(
         answer_source: BTreeMap::new(),
         stop_found: BTreeSet::new(),
         fn_borrowed: BTreeMap::new(),
+        fn_over: BTreeMap::new(),
         link_written: None,
         fn_fresh_sites: BTreeSet::new(),
         fn_fresh_calls: BTreeSet::new(),
@@ -2179,6 +2203,7 @@ fn run_fn<'a>(
             }
         }
     });
+    run.fn_over = ends::made_over(&body, data, &def.variables);
     // And every call whose closure is the caller's, bound, called through or handed
     // on: the assignment that displaces it, or the frame, releases it
     // (`scopes::displaced_closure`).  `LOFT_RECORDS_NO_DISPLACED_FN=1` follows none of them.
@@ -2369,15 +2394,41 @@ fn closure_records(
             {
                 leaving.insert(*g);
             }
-            rhs.walk(&mut |m| {
-                if let Value::FnRef(_, w, _) = m
-                    && *w != u16::MAX
-                {
-                    fn_record.insert(*g, *w);
-                }
-            });
+            if let Some(w) = built_record(data, rhs) {
+                fn_record.insert(*g, w);
+            }
         }
     });
+}
+
+/// The record of the closure `rhs` builds for the name it is bound to: the last one written in it.
+/// `@FR-L-CapOwn` — one built as an argument that the call's answer captures (`a = wrap(fn() { i })`)
+/// is not the name's: the name holds the closure `wrap` made over it, and calling it reads the
+/// argument's record.  `LOFT_RECORDS_NO_ARGUMENT_BUILD=1` takes it as the name's.
+fn built_record(data: &Data, rhs: &Value) -> Option<u16> {
+    let rhs = rhs.unspan();
+    if let Value::FnRef(_, w, _) = rhs
+        && *w != u16::MAX
+    {
+        return Some(*w);
+    }
+    let captured = match rhs {
+        Value::Call(d, _)
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ARGUMENT_BUILD").is_some()) =>
+        {
+            crate::capture_takeover::captured_params(data, *d)
+        }
+        _ => Vec::new(),
+    };
+    let mut found = None;
+    let mut at = 0;
+    rhs.for_each_child(&mut |c| {
+        if !captured.contains(&at) {
+            found = built_record(data, c).or(found);
+        }
+        at += 1;
+    });
+    found
 }
 
 fn is_analysed(data: &Data, d: u32) -> bool {
@@ -2505,6 +2556,9 @@ fn finding_lines(data: &Data, d: u32, run: &Run) -> (Vec<String>, ShapeOut) {
             run.shape.vetoes_leak(f.site)
         } else {
             run.shape.vetoes(f.kind, subject, *line)
+                || run
+                    .host_of_record(subject)
+                    .is_some_and(|host| run.shape.vetoes(f.kind, &host, *line))
         };
         if f.kind == "leak"
             && run.shape.explain

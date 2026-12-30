@@ -17,8 +17,12 @@
 
 use el;
 use el_diag;
+use el_rows;
+use binds;
+use per_file;
 use ir;
 use syntax::*;
+use lex;
 
 // An item the walk reads: its file's source times `AT`, plus its node in that file.
 pub const AT = 4294967296;
@@ -230,35 +234,166 @@ fn groups(edges: vector<vector<integer>>) -> vector<integer> {
   comp
 }
 
+// Is `t` the word `test`, which a `#` before it makes a test's mark?
+fn names_test(t: lex::Tok) -> boolean {
+  match t { Ident { name } => name == "test", _ => false }
+}
+
+// Generic type `d` as a node of the walk (`Parser::has_default_function`): does a field of it, or
+// of a variant of it, hold a default that became a function?  That is a generic function, whose
+// body is read with the type, so a body that builds an instance is read after it.
+fn default_is_function(e: el::El, d: integer) -> boolean {
+  for a in el::def(e, d).attributes {
+    match a.value[0] ?? ir::NdNull {
+      NdCall { def_nr } => if def_nr >= 0 && el::def(e, def_nr).def_type == el::DT_GENERIC { return true; },
+      NdSpan { pos: _, inner } => match inner {
+        NdCall { def_nr: sd } => if sd >= 0 && el::def(e, sd).def_type == el::DT_GENERIC { return true; },
+        _ => {}
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+fn has_default_function(e: el::El, d: integer) -> boolean {
+  if default_is_function(e, d) {
+    return true;
+  }
+  if el::def(e, d).returned[0] is ir::TyEnum {
+    for v in 0..len(e.b.data.definitions) {
+      if e.b.data.definitions[v]!.parent == d && default_is_function(e, v) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// The generic struct or enum item `item` of the file being read declares, or -1.
+pub fn type_at(e: el::El, item: integer) -> integer {
+  name = match e.p.nodes[item] {
+    SStruct { name: sn, tvars: st } => if len(st) > 0 { sn } else { "" },
+    SEnum { name: en, tvars: et } => if len(et) > 0 { en } else { "" },
+    _ => ""
+  };
+  d = if name == "" { -1 } else { el::source_nr(e, e.source, name) };
+  if d >= 0 && el::def(e, d).def_type == el::DT_TYPE_TEMPLATE && el::def(e, d).source == e.source { d } else { -1 }
+}
+
+// The token item `item` starts at.
+pub fn item_at(e: el::El, item: integer) -> integer {
+  match e.p.nodes[item] {
+    SStruct { at: sa } => sa,
+    SEnum { at: ea } => ea,
+    _ => 0
+  }
+}
+
 // `Parser::note_walk_item`: the header sweep read item `item`, the `seq`-th of its file; if it is
-// a function the sweep declared, index it.
-pub fn note_item(e: el::El, item: integer, seq: integer) {
+// a function the sweep declared, index it, by where it starts: at its marks or its `pub`, or after
+// the `pub` of the file's first definition (`opens`), which the `use` region reads.
+pub fn note_item(e: el::El, item: integer, seq: integer, opens: boolean) {
   if !e.walk_mention || e.header_sweep != 1 {
     return;
   }
   match e.p.nodes[item] {
-    SFn { at } => {
+    SFn { at, public, marks } => {
+      start = if opens && public && len(marks) == 0 { at + 1 } else { at };
+      for m in marks {
+        match e.p.nodes[m] {
+          SMark { at: ma } => {
+            if ma < start {
+              start = ma;
+            }
+          },
+          _ => {}
+        }
+      }
+      // A `#test` before the function is no mark of its node, and the item starts there.
+      if start > 1 && names_test(e.p.src[start - 1]!) && (e.p.src[start - 2] is lex::Hash) {
+        start -= 2;
+      }
       f = e.swept_fns["{e.source}\t{at}"];
       if f != null && e.walk_fns[f!.def] == null {
-        e.walk_fns += [el::WalkFn { def: f!.def, source: e.source, item: item, seq: seq, group: -1, line: e.p.line[item] ?? 0, col: e.p.col[item] ?? 0 }];
+        e.walk_fns += [el::WalkFn { def: f!.def, source: e.source, item: item, seq: seq, group: -1, line: e.p.line[start] ?? 0, col: e.p.col[start] ?? 0 }];
         e.walk_list += [f!.def];
       }
     },
-    _ => {}
+    _ => {
+      t = type_at(e, item);
+      if t >= 0 && e.walk_fns[t] == null && has_default_function(e, t) {
+        public = match e.p.nodes[item] { SStruct { public: sp } => sp, SEnum { public: ep } => ep, _ => false };
+        from = item_at(e, item) + if opens && public { 1 } else { 0 };
+        e.walk_fns += [el::WalkFn { def: t, source: e.source, item: item, seq: seq, group: -1, line: e.p.line[from] ?? 0, col: e.p.col[from] ?? 0 }];
+        e.walk_list += [t];
+      }
+    }
   }
+}
+
+// A job that builds one member of a `use` cycle alone places the files that reach back to it.  The
+// whole program walks their functions, whose mentions may join two of the member's bodies in one
+// group: each enters the graph from its header, read already, so it orders the walk and is never
+// walked (`Parser::walk_nodes`).
+fn placed_partners(e: el::El) -> vector<el::PlacedMark> {
+  out: vector<el::PlacedMark> = [];
+  if len(e.placed.lone_sources) == 0 {
+    return out;
+  }
+  asked: vector<integer> = [];
+  back: vector<integer> = [];
+  for m in e.placed_marks {
+    s = el::def(e, m.d).source;
+    if !asked.contains(s) {
+      asked += [s];
+      reached = el_diag::reached_from(e, s);
+      if len([for l in e.placed.lone_sources if reached.contains(l) { 1 }]) > 0 {
+        back += [s];
+      }
+    }
+    if back.contains(s) && e.walk_fns[m.d] == null {
+      e.walk_fns += [el::WalkFn { def: m.d, source: s, item: -1, seq: 0, group: -1, line: m.line, col: m.col, placed: true }];
+      e.walk_list += [m.d];
+      out += [m];
+    }
+  }
+  el::restart_walk(e);
+  out
+}
+
+// `Parser::walks_later`: is `d` a placed function the whole program's body sweep reads after the
+// body being read?  A member of that body's own group starting below it is; every other function it
+// reaches is read before it.  Its caller then sees its signature as the header sweep declared it
+// (`PlacedState::declared`).
+pub fn walks_later(e: el::El, d: integer) -> boolean {
+  e.header_sweep == 2 && el_rows::read_later(e, d)
 }
 
 // `Parser::body_unread` (`@FR-O-Borrow-Final`): on the body sweep, is `d` a function whose body
 // this walk has not read yet?  Its signature is declared, but what it returns is not.  A
 // recursive call is none: the function's own return is the one being read.
 pub fn body_unread(e: el::El, d: integer) -> boolean {
-  e.header_sweep == 2 && d != e.context && !e.pass1_ended.contains(d) && e.walk_fns[d] != null
+  if e.header_sweep != 2 || d == e.context || e.pass1_ended.contains(d) {
+    return false;
+  }
+  f = e.walk_fns[d];
+  f != null && !f!.placed || walks_later(e, d)
 }
 
 // Is callee `d` native, a function with no loft body at all?  One whose body this walk has not
 // read yet has no code either, and is none.
 pub fn native_here(e: el::El, d: integer) -> boolean {
-  !body_unread(e, d) && ((el::def(e, d).code[0] ?? ir::NdNull) is NdNull)
+  !body_unread(e, d) && binds::native_callee(e.b, d)
+}
+
+// `Parser::unread_call_buffers`, one buffer at a time: `buf` is the hidden buffer of a call to
+// `d`, so where `d` is unread the first pass does not rename the return buffer onto it.
+pub fn note_unread_call(e: el::El, d: integer, buf: integer) {
+  key = "{e.context}:{buf}";
+  if body_unread(e, d) && !e.pass1_unresolved_binds.contains(key) {
+    e.pass1_unresolved_binds += [key];
+  }
 }
 
 // `Parser::walk_rank`: between the sweeps, each indexed function's group, each group's members and
@@ -267,6 +402,18 @@ pub fn rank(e: el::El) {
   if !e.walk_mention {
     return;
   }
+  marks: vector<text> = [for _ in e.b.data.definitions { "" }];
+  // (A header names functions alone.)
+  for d in [for wd in e.walk_list if el::def(e, wd).def_type != el::DT_TYPE_TEMPLATE { wd }] {
+    marks[d] = "{e.walk_fns[d]!.line} {e.walk_fns[d]!.col} ";
+  }
+  for m in e.mention_defs {
+    if marks[m]! != "" && len(e.mentions[m#index]!) > 1 {
+      marks[m] += e.mentions[m#index]![1..];
+    }
+  }
+  e.placed.marks = marks;
+  partners = placed_partners(e);
   top = 0;
   for d in e.walk_list {
     top = top.max(e.walk_fns[d]!.source);
@@ -314,6 +461,12 @@ pub fn rank(e: el::El) {
     p = places.by_name["{e.mention_defs[m]}"];
     if p != null {
       mention[p!.nodes[0]] = e.mentions[m];
+    }
+  }
+  for m in partners {
+    p = places.by_name["{m.d}"];
+    if p != null {
+      mention[p!.nodes[0]] = "\t{m.names}";
     }
   }
   // A body calls a function of its own file or of a library its file reaches (`@FR-F-Reach`):
@@ -403,29 +556,13 @@ pub fn rank(e: el::El) {
   e.walk_uses = [for u in e.use_names { el::WalkUse { name: u.name, source: u.source } }];
 }
 
-// The path of the file function `d` is in: where an item starts is told by its file's path,
-// not its source number, which follows the order the program reached the files.
-fn path_of(e: el::El, d: integer) -> text {
-  w = file_at(e, e.walk_fns[d]!.source);
-  if w < 0 { "" } else { e.walk_files[w]!.file }
-}
-
-// Does function `a`'s item start before function `b`'s: by file path, then line and column?
-fn start_before(e: el::El, a: integer, b: integer) -> boolean {
-  pa = path_of(e, a);
-  pb = path_of(e, b);
-  fa = e.walk_fns[a]!;
-  fb = e.walk_fns[b]!;
-  pa < pb || (pa == pb && (fa.line < fb.line || (fa.line == fb.line && fa.col < fb.col)))
-}
-
 // `ds` by where each starts, by insertion.
 fn sorted_by_start(e: el::El, ds: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   for d in ds {
     k = len(out);
     #decreases k
-    while k > 0 && start_before(e, d, out[k - 1]) {
+    while k > 0 && el_rows::start_before(e, d, out[k - 1]) {
       k -= 1;
     }
     out.insert(k, d);
@@ -480,7 +617,7 @@ fn first_needed(e: el::El, d: integer) -> integer {
   }
   // By file, then line and column (`start_before`): a group can span files that use each other.
   for m in e.walk_members[own]! {
-    if m != d && e.walk_read[m] == null && start_before(e, m, d) {
+    if m != d && e.walk_read[m] == null && el_rows::start_before(e, m, d) {
       return m;
     }
   }
@@ -494,7 +631,7 @@ fn item_def(e: el::El, item: integer) -> integer {
       f = e.swept_fns["{e.source}\t{at}"];
       if f == null { -1 } else { f!.def }
     },
-    _ => -1
+    _ => type_at(e, item)
   }
 }
 
@@ -540,16 +677,6 @@ pub fn note_file(e: el::El) {
     }
   }
   e.walk_files += [el::WalkFile { source: e.source, p: Syntax { ..e.p }, file: e.file, lines: [for l in e.lines { l }] }];
-}
-
-// The `walk_files` entry of `source`, or -1.
-pub fn file_at(e: el::El, source: integer) -> integer {
-  for f in e.walk_files {
-    if f.source == source {
-      return f#index;
-    }
-  }
-  -1
 }
 
 // A body read ahead in another file: the header sweep's `use` names this pass has not bound
@@ -609,7 +736,7 @@ fn def_at(e: el::El, source: integer, item: integer) -> integer {
 
 // The name of file `source` without its directory.
 fn file_name(e: el::El, source: integer) -> text {
-  w = file_at(e, source);
+  w = el_rows::file_at(e, source);
   if w < 0 {
     return "";
   }

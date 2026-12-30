@@ -1765,6 +1765,80 @@ pub fn qu(n: integer) -> text {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-R-BufferReturn` — a generic's instance is written into the unit that calls it, which
+/// holds no body of the generic's own file: a call in it takes no twin made from such a body, in
+/// the whole build as in a file built alone.  `b`'s unit holds `a::gen` at `float`, which calls
+/// `a::pu`.  Answer by hand: `gen(1.5, 2)` is "2" and `pu(2)`'s "a2".
+/// @falsified-at: 9c08543787 — `b`'s unit built alone differs from its cut, which calls `pu`'s
+/// `__wr` twin.
+#[test]
+fn an_instance_calls_a_function_of_its_generics_file_as_a_file_built_alone_does() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("instance_seen");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            r#"pub fn pu(n: integer) -> text {
+  seen: vector<integer> = [];
+  pin(n, seen)
+}
+fn pin(n: integer, seen: &vector<integer>) -> text {
+  if n <= 0 { return ""; }
+  seen += [n];
+  "a{n}"
+}
+pub fn gen<T>(x: T, n: integer) -> text { s = "{n}"; "{s}{pu(n)}" }
+"#,
+        ),
+        (
+            "lib/b.loft",
+            r#"use a;
+pub fn qu(n: integer) -> text {
+  s: vector<integer> = [n];
+  "{a::gen(1.5, len(s) + 1)}"
+}
+"#,
+        ),
+        (
+            "whole.loft",
+            "use b;\nfn main() {\n  println(b::qu(5));\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "2a2",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["a", "b"] {
+        let (cut, alone) = unit_alone(
+            loft,
+            &dir,
+            "whole.loft",
+            file,
+            &[("LOFT_PLACE_OVER_PARSED", "1")],
+        );
+        assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253 B8) — a lone job reads a placed partner the
 /// whole build's walk reads later as unread, as the whole build does.  `p::f`'s early
 /// `return q::g(n)` calls a function on its call cycle that the whole build reads after `f`,
@@ -2733,6 +2807,60 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
     assert!(
         cut == alone,
         "`obj`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-C-Arms` — an arm of a `parallel` block that runs a closure writing an enclosing local is
+/// refused, whether the function the closure hands the local to is in this file or placed from
+/// its header: the header's `par_write` line says which parameter it writes.  A closure that
+/// only reads through a placed function runs.  The answer by hand: the arm prints `x`, and the
+/// record still holds 1.
+/// @falsified-at 03588b98a0: the writing program runs and prints `x` and `4`.
+#[test]
+fn an_arm_running_a_closure_that_writes_through_a_placed_function_is_refused() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("arm_placed_writer");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch dir");
+    fa::write(
+        dir.join("q.loft"),
+        "pub struct Bag { pub n: integer }\n\n\
+         pub fn bump(b: Bag, k: integer) -> integer { b.n += k; k }\n\n\
+         pub fn peek(b: Bag, k: integer) -> integer { b.n + k }\n",
+    )
+    .expect("write the library");
+    let run = |called: &str| {
+        let text = format!(
+            "use q;\n\nfn main() {{\n  bag = q::Bag {{ n: 1 }};\n  \
+             f = fn(k: integer) -> integer {{ q::{called}(bag, k) }};\n  \
+             parallel {{\n    f(3);\n    println(\"x\");\n  }}\n  println(\"{{bag.n}}\");\n}}\n"
+        );
+        fa::write(dir.join("main.loft"), text).expect("write the program");
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .args(["--native", "main.loft"])
+            .output()
+            .expect("run loft");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let (ok, answer, said) = run("peek");
+    assert!(ok, "a closure that reads: {said}");
+    assert_eq!(answer, "x\n1");
+    assert!(
+        fa::exists(dir.join(".loft/per-file/main/hdr/q.hdr")),
+        "the library's header is there to place it from"
+    );
+    let (ok, answer, said) = run("bump");
+    assert!(!ok, "a closure that writes ran: {answer}");
+    assert!(
+        said.contains("cannot write or mutate enclosing-scope variable 'bag'"),
+        "{said}"
     );
     let _ = fa::remove_dir_all(&dir);
 }
@@ -7017,6 +7145,60 @@ fn a_timed_build_keeps_the_cost_of_each_file() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A library file's front end and its C compile are one row of one table, beside the headers,
+/// under the name its unit has; the row names the program it was built for.
+/// @falsified-at dec2a75f9b (two tables, the front end's under the file's whole path).
+#[test]
+fn a_per_file_build_keeps_one_row_for_each_file() {
+    let dir = scratch("one_row");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("scratch");
+    fa::write(
+        dir.join("main.loft"),
+        "use two;\nfn main() { println(\"{two::twice(4)}\"); }\n",
+    )
+    .expect("write");
+    for body in ["n * 2", "n + n"] {
+        fa::write(
+            dir.join("lib/two.loft"),
+            format!("pub fn twice(n: integer) -> integer {{ {body} }}\n"),
+        )
+        .expect("write");
+        let run = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .current_dir(&dir)
+            .env("LOFT_NATIVE_CACHE_DIR", dir.join("cache"))
+            .env("LOFT_TIMEOUT", "300")
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft --native");
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim_end(),
+            "8",
+            "{err}"
+        );
+    }
+    let tables: Vec<PathBuf> = files_below(&dir)
+        .into_iter()
+        .filter(|f| fa::file_name(f).is_some_and(|n| n == "times.tsv"))
+        .collect();
+    assert_eq!(tables.len(), 1, "{tables:?}");
+    let table = fa::read_to_string(&tables[0]).expect("the table");
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .filter(|l| l.contains("two.loft\t"))
+        .map(|l| l.split('\t').collect())
+        .collect();
+    assert_eq!(rows.len(), 1, "{table}");
+    assert_eq!(rows[0][0], "lib/two.loft", "{table}");
+    assert!(
+        [1, 3, 5].iter().all(|&at| !rows[0][at].is_empty()),
+        "front end, C compile and size: {table}"
+    );
+    assert!(rows[0][6].ends_with("main.loft"), "{table}");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// loft#3110, `@FR-F-Reach` — a library's re-exported module is reached by its name in every build of a
 /// program: the build that places the library writes its header again, and the next one places
 /// it from that.  The answers are by hand: `wide` doubles.
@@ -7202,5 +7384,129 @@ fn a_file_is_placed_with_the_files_its_types_methods_come_from() {
         Vec::<String>::new(),
         "`a` and `b` are placed"
     );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// Two files whose generic functions ask the same of a `D` share one type variable, which the
+/// first file holds; what the bound asks of it are stubs, in the second file too where the
+/// interface stands below the first file's function.  Placed, those stubs are
+/// no members of the variable (`@FR-G-Gen-Scope`): with members it was a record like any other,
+/// and no call bound it (loft#3515).
+/// By hand: `twice` is `go(3) * 2` = (3 + 10) * 2 = 26, `thrice` 13 * 3 = 39; the edit of the
+/// program asks for 4: 28 and 42; the edit of the library makes `thrice` a `* 4`: 56.
+/// @falsified-at 8653e6f52e: the second build is refused, `Unknown function twice`.
+#[test]
+fn a_type_variable_two_placed_files_share_binds() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("shared-variable");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/base.loft",
+            "pub fn twice<D: Runs>(d: D, n: integer) -> integer {\n  d.go(n) * 2\n}\n\n\
+             pub interface Runs {\n  fn go(self: Self, n: integer) -> integer\n}\n",
+        ),
+        (
+            "lib/more.loft",
+            "pub use base::*;\n\n\
+             pub fn thrice<D: Runs>(d: D, n: integer) -> integer {\n  d.go(n) * 3\n}\n",
+        ),
+        (
+            "main.loft",
+            "use more::*;\n\nstruct Ten { by: integer }\n\n\
+             fn go(self: Ten, n: integer) -> integer {\n  self.by + n\n}\n\n\
+             fn main() {\n  t = Ten { by: 10 };\n  println(\"{twice(t, 3)} {thrice(t, 3)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "26 39");
+    edit(
+        &dir,
+        "main.loft",
+        "{twice(t, 3)} {thrice(t, 3)}",
+        "{twice(t, 4)} {thrice(t, 4)}",
+    );
+    let moved = build(loft, &dir);
+    assert_eq!(moved.answer, "28 42", "both files placed");
+    assert_eq!(moved.fronts, Vec::<String>::new());
+    edit(&dir, "lib/more.loft", "* 3", "* 4");
+    assert_eq!(build(loft, &dir).answer, "28 56", "`more` built apart");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// An instance writes its elements by the row of the variable it binds, so a header names each
+/// type variable's row by the variable (`TypeNames::with_labels`).  Named alike, the placed body
+/// held the first variable's row of the program, and `twice<integer>` was written as the record
+/// that one stands for (`@FR-G-Mono`, loft#3506).
+/// By hand: `twice(3)` is `[3,3]`, `pair(1, "a")` `[1,1]` and `["a","a"]`.
+/// @falsified-at 8653e6f52e: the second build stops the compiler (`Incorrect var _vec_1`).
+#[test]
+fn a_placed_generic_that_builds_a_list_is_instanced_by_its_own_variable() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("variable-row");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/pairs.loft",
+            "pub fn twice<T>(a: T) -> vector<T> { [a, a] }\n\n\
+             pub fn grown<T>(a: T) -> integer {\n  v: vector<T> = [];\n  v += [a];\n  v += [a];\n  len(v)\n}\n\n\
+             pub fn pair<A, B>(a: A, b: B) -> text {\n  x = [a, a];\n  y = [b, b];\n  \"{len(x)}{len(y)}\"\n}\n",
+        ),
+        (
+            "main.loft",
+            "use pairs::*;\n\nfn main() {\n  println(\"{twice(3)} {twice(2.5)} {twice(\\\"x\\\")} {grown(true)} {pair(1, \\\"a\\\")}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(
+        build(loft, &dir).answer,
+        "[3,3] [2.5,2.5] [\"x\",\"x\"] 2 22"
+    );
+    edit(&dir, "main.loft", "twice(3)", "twice(4)");
+    let moved = build(loft, &dir);
+    assert_eq!(moved.answer, "[4,4] [2.5,2.5] [\"x\",\"x\"] 2 22");
+    assert_eq!(moved.fronts, Vec::<String>::new(), "`pairs` is placed");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// A call on an enum value reaches the dispatcher the compiler wrote for its variants' methods
+/// (`@FR-F-Recv`), so the unit of the file that has them holds it, also where that file is built
+/// alone and calls it nowhere (`Data::callable_elsewhere`, loft#3493).
+/// By hand: `area` of `Box { v: 1 }` with 5 is 1 + 5 + 100 = 106, of `Dot { d: 2 }`
+/// 2 + 5 + 150 = 157; the edit adds 200 instead of 100: 206.
+/// @falsified-at 8653e6f52e: the link of the second build misses `t_5Shape_area`.
+#[test]
+fn a_library_built_alone_holds_the_dispatcher_of_its_variants_methods() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("dispatcher");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/one.loft",
+            "pub enum Shape { Dot { d: integer }, Box { v: integer } }\n\n\
+             pub fn mk(v: integer) -> Shape {\n  if v < 2 { Box { v: v } } else { Dot { d: v } }\n}\n\n\
+             pub fn area(self: Box, k: integer) -> integer { self.v + k + 100 }\n\n\
+             pub fn area(self: Dot, k: integer) -> integer { self.d + k + 150 }\n",
+        ),
+        (
+            "main.loft",
+            "use one::*;\n\nfn main() {\n  println(\"{area(mk(1), 5)} {mk(2).area(5)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "106 157");
+    edit(&dir, "lib/one.loft", "k + 100", "k + 200");
+    let moved = build(loft, &dir);
+    assert_eq!(moved.answer, "206 157");
+    assert_eq!(moved.fronts, ["lib/one.loft"]);
     let _ = fa::remove_dir_all(&dir);
 }

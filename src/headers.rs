@@ -116,6 +116,7 @@ pub const NUMBERED_FIELDS: &[(&str, NumberKind)] = &[
     ("Definition.instance_of", NumberKind::Definition),
     ("Definition.native_answer_tp", NumberKind::DbType),
     ("Definition.ref_evacuations", NumberKind::Body),
+    ("Definition.returned_ref_param", NumberKind::Plain),
 ];
 
 /// The two kinds of number a declaration holds that move between programs.
@@ -749,7 +750,7 @@ pub struct Header {
     pub never_mints: Vec<u32>,
     /// Each loft function's other body facts (`scopes::placed_facts`): `(place, name, answer)`.
     pub facts: Vec<(u32, String, String)>,
-    /// One of the file's own bodies calls a store loader (`upgrade_names::STORE_LOADS`): a program
+    /// One of the file's own bodies calls a store loader (`upgrade_names::is_loader`): a program
     /// that places the file makes the upgrade drain that call is wrapped in, and the fill
     /// functions the drain calls (`Parser::synth_upgrade_drain`).
     pub loads: bool,
@@ -1050,9 +1051,9 @@ fn shared_by_place<'a>(
 
 /// Does `d`'s body call a store loader?  A placed function answers from its header.
 fn calls_a_store_load(data: &Data, d: u32) -> bool {
-    data.def(d).code.any_node(&mut |v| {
-        matches!(v, Value::Call(c, _) if crate::upgrade_names::STORE_LOADS.contains(&data.def(*c).name()))
-    })
+    data.def(d).code.any_node(
+        &mut |v| matches!(v, Value::Call(c, _) if crate::upgrade_names::is_loader(data.def(*c))),
+    )
 }
 
 /// A fact's answer with every definition it names (`#<nr>`, `scopes::placed_facts`) renumbered
@@ -1100,6 +1101,12 @@ fn adopt_methods(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed: &[u32
         let Some(name) = Data::split_key(def.name()).map(|k| k.rest.to_string()) else {
             continue;
         };
+        // `@FR-G-Gen-Scope` — what a bound asks of a type variable is a stub, no member of it: a
+        // variable is the record without fields (`Data::is_type_var_placeholder`), also where a
+        // second file's functions share it.
+        if Data::is_bound_stub_name(def.name()) {
+            continue;
+        }
         // A method of a lone job's member type is adopted once [`bind_late`] has bound it.
         if holds_late(&def.attributes[0].typedef) {
             continue;
@@ -1253,9 +1260,18 @@ pub fn pack_params(data: &Data) -> Vec<i64> {
     out
 }
 
+/// The name [`pack_facts`] gives the parameters a function writes (`Data::written_elsewhere`).
+const WRITES: &str = "writes";
+
+/// The name [`pack_facts`] gives what a function's body does with its closure parameters
+/// (`Data::closure_params_elsewhere`), `<parameter>:<bits>` for each that has any.
+const CLOSURE_PARAMS: &str = "closure_params";
+
 /// Every [`Header::facts`] answer of the functions placed from a header as the IR image holds
 /// them (`own::placed_fact` of the port): by definition number, one `<name> <answer>` line per
-/// fact in the order of the names, an answer of the body as parsed under its `@p` name.
+/// fact in the order of the names, an answer of the body as parsed under its `@p` name, the
+/// parameters it writes ([`Header::writes`]) under [`WRITES`] and those that can carry a closure
+/// ([`Header::closure_params`]) under [`CLOSURE_PARAMS`].
 #[must_use]
 pub fn pack_facts(data: &Data) -> Vec<String> {
     let mut lines: Vec<(u32, String)> = data
@@ -1273,6 +1289,22 @@ pub fn pack_facts(data: &Data) -> Vec<String> {
                 }),
         )
         .collect();
+    lines.extend(data.written_elsewhere.iter().map(|(d, ps)| {
+        let mut ps: Vec<u16> = ps.iter().copied().collect();
+        ps.sort_unstable();
+        let ps: Vec<String> = ps.iter().map(u16::to_string).collect();
+        (*d, format!("{WRITES} {}\n", ps.join(" ")))
+    }));
+    let mut closures: std::collections::BTreeMap<u32, Vec<(u16, u8)>> =
+        std::collections::BTreeMap::new();
+    for (&(d, p), &bits) in &data.closure_params_elsewhere {
+        closures.entry(d).or_default().push((p, bits));
+    }
+    lines.extend(closures.into_iter().map(|(d, mut ps)| {
+        ps.sort_unstable();
+        let ps: Vec<String> = ps.iter().map(|(p, bits)| format!("{p}:{bits}")).collect();
+        (d, format!("{CLOSURE_PARAMS} {}\n", ps.join(" ")))
+    }));
     lines.sort_unstable();
     let mut out: Vec<String> = Vec::new();
     for (d, line) in lines {
@@ -1286,6 +1318,21 @@ pub fn pack_facts(data: &Data) -> Vec<String> {
 pub fn unpack_facts(data: &mut Data, d: u32, lines: &str) {
     for line in lines.lines() {
         let (name, answer) = line.split_once(' ').unwrap_or((line, ""));
+        if name == WRITES {
+            data.written_elsewhere.insert(
+                d,
+                answer.split(' ').filter_map(|p| p.parse().ok()).collect(),
+            );
+            continue;
+        }
+        if name == CLOSURE_PARAMS {
+            for (p, bits) in answer.split(' ').filter_map(|w| w.split_once(':')) {
+                if let (Ok(p), Ok(bits)) = (p.parse(), bits.parse()) {
+                    data.closure_params_elsewhere.insert((d, p), bits);
+                }
+            }
+            continue;
+        }
         put_fact(data, d, name, answer.to_string());
     }
 }
@@ -1541,7 +1588,7 @@ fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, String, Vec<Stri
             continue;
         }
         let mut callees: Vec<u32> = Vec::new();
-        written_callees(data, d, data.def(d).code(), &mut Vec::new(), &mut callees);
+        written_callees(data, d, d, (&mut Vec::new(), &mut Vec::new()), &mut callees);
         // An operator has no body, so no edges past it: it is left out.
         let named: Vec<String> = callees
             .iter()
@@ -1561,18 +1608,29 @@ fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, String, Vec<Stri
     out
 }
 
-/// The functions `code`, a body of `d` or of a twin of it, calls as `d` was written: a twin
+/// The functions the body of `of`, `d` or a twin of it, calls as `d` was written: a twin
 /// `d`'s body was moved into (`f@hs`, `R-HostStore`'s split) is read in place, and a call of a
-/// twin of another function, or back to `d`'s own, is one of the function it is a twin of.  A
-/// twin is no declaration of the file and has no line of its own, so an edge to it would end
-/// there and hide the call cycle through it.
-fn written_callees(data: &Data, d: u32, code: &Value, twins: &mut Vec<u32>, out: &mut Vec<u32>) {
-    code.walk(&mut |v| {
+/// twin of another function, or back to `d` or to a twin still being read (`open`; `read` are
+/// all those met), is one of the function it is a twin of.  A twin is no declaration of the
+/// file and has no line of its own, so an edge to it would end there and hide the call cycle
+/// through it.
+fn written_callees(
+    data: &Data,
+    d: u32,
+    of: u32,
+    (open, read): (&mut Vec<u32>, &mut Vec<u32>),
+    out: &mut Vec<u32>,
+) {
+    data.def(of).code().walk(&mut |v| {
         let Value::Call(c, _) = v else { return };
         let origin = data.twins.origin_of(*c);
-        if origin == d && *c != d && !twins.contains(c) {
-            twins.push(*c);
-            written_callees(data, d, data.def(*c).code(), twins, out);
+        if origin == d && *c != d && !open.contains(c) {
+            if !read.contains(c) {
+                read.push(*c);
+                open.push(*c);
+                written_callees(data, d, *c, (&mut *open, &mut *read), out);
+                open.pop();
+            }
         } else if !out.contains(&origin) {
             out.push(origin);
         }
@@ -2018,7 +2076,7 @@ fn late_prefixes(data: &Data, keys: &Keys) -> Vec<String> {
 /// `made` holds what an earlier read of this header made each of its stubs into
 /// ([`PlacedFile::made`]): read again, a stub is that definition, never one found by its key
 /// again — a made stub's key may be held by several definitions (a type variable's wrapper
-/// is keyed `main_vector{vector:vector<typevar>}` whichever generic's variable it holds).
+/// is keyed `main_vector{vector:vector<typevar:std::T#4>}` in every file that uses that variable).
 #[allow(clippy::too_many_arguments)]
 #[expect(
     clippy::too_many_lines,

@@ -308,7 +308,7 @@ round-tripped a co-located record for closures, so the representation costs one 
 operator.  Keeping the field's own type in the row lets every walker reuse that type's routine.
 **Revisit when.** A program needs a child it can MOVE between hosts without a copy — that is a
 move operator over this layout, not a different layout.
-**Holds at:** `@C159` — `./scripts/idx tag:@C159`: `Data::field_is_out_of_line` (`src/data.rs`),
+**Holds at:** `@C159` — `./scripts/idx tag:@C159`: `Data::field_is_out_of_line` (`src/data/fields.rs`),
 the layout (`typedef::fill_database`), the write (`Stores::set_child_rec`, C `loft_set_child_rec`);
 `formal/layout.md` `(L-OutOfLine)`, `formal/types.md` `(T-Recursive)`, `formal/binding.md`
 `(B-OutOfLine)`, `formal/formatting.md` `(F-Render-Child)`; guards in

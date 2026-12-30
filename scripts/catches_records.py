@@ -24,6 +24,7 @@ that passes, or one the records do report, makes the line false, and this script
     scripts/catches_records.py                # check every pair against the baseline
     scripts/catches_records.py --update       # write today's non-CAUGHT verdicts as the baseline
     scripts/catches_records.py --loft BIN     # the loft binary (default target/release/loft)
+    scripts/catches_records.py --only TEXT    # the pairs whose cell path or switch holds TEXT
 
 Fails when a pair reads worse than the baseline says (a CAUGHT pair that no longer is, a new
 `@catches` cell the records do not catch), and names the pairs the baseline can drop.
@@ -111,6 +112,14 @@ def main():
     update = "--update" in args
     suite = os.path.abspath(suite_dir())
     todo, by_run = pairs(suite)
+    if "--only" in args:
+        only = args[args.index("--only") + 1]
+        if update:
+            sys.exit("catches_records: --update writes the whole baseline, so it takes no --only")
+        todo = [key for key in todo if only in key[0] or only in key[1]]
+        by_run &= set(todo)
+        if not todo:
+            sys.exit(f"catches_records: no pair holds {only!r}")
     now = measure(loft, suite, todo)
     if update:
         with open(BASELINE, "w", encoding="utf-8") as fh:

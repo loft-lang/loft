@@ -98,7 +98,8 @@ impl Parser {
                     && !self.vars.is_argument(*o)
                     && (self.var_views_local(*o)
                         || self.var_defined_by_projection(body, *o)
-                        || self.call_bound_view_of_argument(body, *o))
+                        || self.call_bound_view_of_argument(body, *o)
+                        || self.views_an_argument_list(*o))
                     && matches!(self.vars.tp(*o).ret_promo_base(), Type::Vector(_, _)) =>
             {
                 Some(vec![*o])
@@ -132,6 +133,17 @@ impl Parser {
         matches!(self.vars.tp(o).ret_promo_base(), Type::Vector(_, d) if d.iter().any(|&a| {
             self.vars.is_argument(a) && attrs.get(a as usize).is_some_and(|at| !at.hidden)
         })) && body.iter().any(|s| any_call_def(s, o))
+    }
+
+    /// `@FR-F-Ret` — does the local `o` name a list that lies in what the caller passed (`w = p[0]!`,
+    /// `w = if c { p[0]! } else { … }`)?  Answered, it is copied out, as the tail `w` is.
+    /// `LOFT_NO_LIST_PART_ANSWER_COPY=1` hands up the caller's own list.
+    fn views_an_argument_list(&self, o: u16) -> bool {
+        let attrs = self.data.def(self.context).attributes();
+        Self::lists_answered_whole(self.vars.tp(o))
+            && self.vars.tp(o).depend().iter().any(|&a| {
+                self.vars.is_argument(a) && attrs.get(a as usize).is_some_and(|at| !at.hidden)
+            })
     }
 
     /// #448 — is the fn's `returned` type already classified to deliver into the
@@ -445,6 +457,14 @@ impl Parser {
                 consumed.append(&mut cf);
                 a || b2
             }
+            // A template's field read, whose offset its instances fill in, is a projection too.
+            Value::Block(bl) if bl.name == crate::data::TV_FIELD => {
+                let read = std::mem::replace(op, Value::Null);
+                let mut seq = self.copy_view_into(w, read, elm);
+                seq.push(Value::Var(w));
+                *op = Value::Insert(seq);
+                true
+            }
             // loft#1491 — an arm that BINDS the buffer from a call before yielding it
             // (`{ buf = head(n); buf }`) has rebound `w` to the call's OWN `__ref_N`, so
             // the `Var(w)` tail below is no longer the buffer it names: the callee filled
@@ -715,7 +735,8 @@ impl Parser {
                             matches!(self.vars.tp(*bv).peel_optional().0, Type::Reference(_, _))
                         }
                         // loft#2585 — an ELEMENT of an argument (`{ h[0] }`, read as
-                        // `OpGetField(OpGetVector(h, …), 0, <vector>)`): `(F-Ret)` makes the
+                        // `OpGetField(OpGetVector(h, …), 0, <vector>)`), or a field further
+                        // down one (`{ o.inner.items }`): `(F-Ret)` makes the
                         // answer the caller's own, and the caller adopts the one-buffer result
                         // it is published as, so a write through it wrote the argument.  The
                         // store-reuse hazard #426 met on this path was the premature free
@@ -732,29 +753,23 @@ impl Parser {
         }
     }
 
-    /// Is `v` a vector ELEMENT read (`OpGetVector`) on a projection chain whose root is an
-    /// argument of this function?
+    /// Is `v` a projection chain — fields and vector elements, at any depth — whose root is an
+    /// argument of this function?  A discharge on the way (`o?.items`, `o!.items`,
+    /// `(o ?? d).items`) reads from whichever arm it takes, so one arm rooted there is enough:
+    /// the other is a record this frame builds and frees.
     fn projection_rooted_at_argument(&self, v: &Value) -> bool {
-        let mut v = v;
-        let mut through_element = false;
-        loop {
-            match v.unspan() {
-                Value::Var(bv) => return through_element && self.vars.is_argument(*bv),
-                Value::Call(d, args) => {
-                    let name = self.data.def(*d).name();
-                    if name == "OpGetVector" {
-                        through_element = true;
-                    } else if name != "OpGetField" {
-                        return false;
-                    }
-                    let Some(first) = args.first() else {
-                        return false;
-                    };
-                    v = first;
-                }
-                _ => return false,
+        self.an_arm_answers(v, &[], &|e| match e.unspan() {
+            Value::Var(bv) => self.vars.is_argument(*bv),
+            Value::Call(d, args) => {
+                matches!(
+                    self.data.def(*d).name(),
+                    "OpGetVector" | "OpGetVectorNullable" | "OpGetField"
+                ) && args
+                    .first()
+                    .is_some_and(|a| self.projection_rooted_at_argument(a))
             }
-        }
+            _ => false,
+        })
     }
 
     /// Row-104 funnel: does the body tail return a WHOLE vector PARAMETER
@@ -1138,6 +1153,26 @@ impl Parser {
                 .any(|a| matches!(a.unspan(), Value::Var(w) if self.vars.is_caller_hidden_buf(*w)))
     }
 
+    /// Is `v` a projection of a place, or a template's read of a field?
+    fn hands_up_a_view(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, _) => crate::use_analysis::is_projection_op(&self.data, *d),
+            Value::Block(bl) => bl.name == crate::data::TV_FIELD,
+            _ => false,
+        }
+    }
+
+    /// Does an exit of the template being read hand up a call that fills a buffer of the
+    /// template's own?
+    pub(super) fn hands_on_a_filled_buffer(&self, body: &[Value]) -> bool {
+        let fills = |v: &Value| !Self::collect_hidden_ref_args(v, &self.data).is_empty();
+        let mut found = body.last().is_some_and(fills);
+        for op in body {
+            op.walk(&mut |v| found |= matches!(v, Value::Return(inner) if fills(inner)));
+        }
+        self.data.def_type(self.context) == crate::data::DefType::Generic && found
+    }
+
     fn deliver_mid_vector_walk(&mut self, elm: &Type, op: &mut Value, buf_var: u16) {
         match op {
             Value::Return(inner) => {
@@ -1203,7 +1238,11 @@ impl Parser {
                             Value::Return(Box::new(Value::Var(buf_var))),
                         ]);
                     }
-                } else if Self::is_branch_value(inner) {
+                } else if Self::is_branch_value(inner)
+                    || (self.data.def_type(self.context) == crate::data::DefType::Generic
+                        && (self.hands_up_a_view(inner)
+                            || !Self::collect_hidden_ref_args(inner, &self.data).is_empty()))
+                {
                     // A mid-body `return <branch>` — a `??` chain or a `match` is one — delivers ARM BY ARM,
                     // the same walk the tail takes: each arm's own value is copied into the
                     // buffer and the arm that yields a local frees the store it built

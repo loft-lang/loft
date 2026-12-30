@@ -845,11 +845,9 @@ pub fn omitted_field_lint_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_OMITTED_FIELD"))
 }
 
-/// `match-scalar-hole` (loft-lang/plans#202 P3): a `match` over an integer, text or character
-/// subject that names some values and has no `_` arm — a value none of them names selects no
-/// arm, so the match answers null (`(M-Total)`) or, as a statement, does nothing.  ADVICE: the
-/// null is the rule's answer and the type carries it; the hole is said at the match because
-/// a lexer's unhandled character is otherwise silent.
+/// `match-scalar-hole`: a `match` over a plain struct whose arms leave a value out — the match
+/// answers null for it (`(M-Total)`) or, as a statement, does nothing.  ADVICE: the null is the
+/// rule's answer and the type carries it.
 ///
 /// **Default ON**; `LOFT_NO_SCALAR_HOLE` opts out. One cached env read.
 #[must_use]
@@ -1064,7 +1062,9 @@ pub fn caprebind_keep() -> bool {
 /// `LOFT_NO_CAPREBIND_MINT=1` — `@FR-L-CapRebind`: a whole-value rebind of a captured VECTOR
 /// local that reads the local itself (`a = a + [3]`, `a = a[0..1]`) works in the local's store
 /// again, where the default first moves the local to a fresh store while a closure record
-/// holds the old one (`Parser::concat_into_a_held_store`).  The bisect step for a closure that
+/// holds the old one (`Parser::concat_into_a_held_store`); and a record literal whose plain field
+/// has a lambda that captures the local it is assigned to refills the store that lambda holds
+/// (`Parser::arm_capture_watch`).  The bisect step for a closure that
 /// sees its local's later rebind.
 #[must_use]
 pub fn caprebind_mint() -> bool {
@@ -2531,6 +2531,14 @@ pub fn rebound_place_lift_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_REBOUND_PLACE_LIFT"))
 }
 
+/// `LOFT_NO_MOVED_PLACE_LIFT=1` — `@FR-E-Place`: the address of a path through a list's element
+/// is taken where the path stands, so a later operand that moves the list leaves it naming the
+/// old record (`e.defs[1].list[grow(e)]` reads null, and a write through it is lost).
+pub fn moved_place_lift_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_MOVED_PLACE_LIFT"))
+}
+
 /// `LOFT_NO_LITERAL_HOST_BINDS=1` — `@FR-H-DropOnce`: the host clause admits a vector local
 /// bound after the literal's mint or off the function's own list, so the record is claimed in
 /// a store its owner's free does not release, and that store is freed twice.
@@ -3092,6 +3100,14 @@ pub fn view_elision_enabled() -> bool {
 pub fn view_witness_store_off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
     *OFF.get_or_init(|| env_set("LOFT_NO_VIEW_WITNESS_STORE"))
+}
+
+/// `@FR-B-RefType-Return` — an index into a part of a `-> &T` answer (`def(e, n).list[i]!`) holds
+/// the place that call names.  `LOFT_NO_LINK_IN_PLACE=1` holds a copy of the whole record.
+#[must_use]
+pub fn link_in_place_enabled() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| !env_set("LOFT_NO_LINK_IN_PLACE"))
 }
 
 /// `@FR-R-Const` — a heap value handed to a native that does not declare the parameter `const`
@@ -4059,6 +4075,14 @@ pub fn loop_fn_names() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_LOOP_FN_NAMES").is_some())
 }
 
+/// `@FR-B-Scope` (loft#3017) — a name a closure captured, or that held a closure, is a variable
+/// apart where it is bound again after its block.  `LOFT_NO_REBOUND_NAMES=1` lets the later bind
+/// take over the ended binding's variable, as where no closure is near.
+#[must_use]
+pub fn rebound_names() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_NAMES").is_some())
+}
+
 /// `@FR-B-Scope` with `@FR-H-Drop`'s scope-end clause — a local whose type runs a hook, bound in one
 /// block and again after it, is a variable apart for each, released at its own block's end.
 /// `LOFT_NO_BLOCK_HOOK_NAMES=1` keeps the name one variable.
@@ -4150,6 +4174,24 @@ pub fn captured_copy_backing() -> bool {
 pub fn loop_return_keeps_captures() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES"))
+}
+
+/// `LOFT_NO_NULL_ARM_RELEASE=1` — an arm that is `null`, written into a compiler temporary in a
+/// loop, leaves the store an earlier pass put there to nobody
+/// (`scopes::arm_lift::release_ahead_of_null_arms`, `@FR-O-Complete`).
+#[must_use]
+pub fn null_arm_leaves_temp() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_NULL_ARM_RELEASE"))
+}
+
+/// `LOFT_NO_PASS_END_VIEW_RESET=1` — a fn-ref that holds nothing after a loop pass leaves its views
+/// `__kept_N` on the record it held (`closure_keep_pass_end`): the next hand-over reads a record
+/// the pass released (`@FR-L-CapKeep`).
+#[must_use]
+pub fn pass_end_view_reset() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_VIEW_RESET"))
 }
 
 /// `LOFT_NO_PASS_END_OWNER_GIVE_BACK=1` — a loop pass's record released at the pass end keeps

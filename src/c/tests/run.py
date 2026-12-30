@@ -54,7 +54,7 @@ def one(test, flags, out, checked):
     if built.returncode:
         return name, False, "does not build:\n" + built.stderr, ""
     # A poison build keeps every buffer a growth leaves: that is its work, not a leak.
-    env = {**os.environ, "TMPDIR": str(out.parent)}
+    env = {**os.environ, "TMPDIR": str(out.parent), "LOFT_TMPDIR": str(out.parent)}
     if "-DLOFT_POISON" in flags:
         env["ASAN_OPTIONS"] = "detect_leaks=0"
     try:

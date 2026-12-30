@@ -391,7 +391,7 @@ fn copy(b: ir::Bundle, s: ir::Node, x: integer, f: ir::Function, ops: scope_scan
   }
   no_deps: vector<integer> = [];
   // Named as the slot it fills: a capture is looked up by its local's name.
-  nm = "{scope_fn::written_name(f, x)}__clos";
+  nm = "{scope_fn::name(f, x)}__clos";
   c = scope_fn::copy_variable(f, scope_fn::add_temp_var(f, nm, ir::TyReference { n: of, dep: no_deps }));
   f.variables[c].captured = true;
   ahead += [ir::NdSet { var: c, inner: ir::NdNull }];

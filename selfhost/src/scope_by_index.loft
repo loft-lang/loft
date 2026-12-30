@@ -40,6 +40,7 @@ use opt_vr_disturb;
 use scope_reshape_refusals;
 use scope_pure_reuse;
 use scope_view_walk;
+use scope_link_keep;
 
 // The origin tag of a by-index form.
 const WHY = "a by-index form (@PLN236 C13 step 2)";
@@ -321,12 +322,6 @@ fn sets_var(n: ir::Node, p: integer) -> boolean {
   false
 }
 
-// `Definition::returned_ref_param`: the image does not carry it; Rust sets it only on a
-// synthesised dispatcher or stub of a `-> &T` answer, as parameter 0.
-fn returned_ref_param(d: ir::Definition) -> integer {
-  if d.returned_ref && d.synthetic != "" { 0 } else { -1 }
-}
-
 fn no_shape(why: text) -> Shape {
   Shape { why: why, elem: 0, container: 0, template: ir::NdNull, holes: [] }
 }
@@ -369,7 +364,7 @@ fn shape_of(b: ir::Bundle, std_end: integer, callee: integer, args: vector<ir::N
   if sets_var(def.code[0]!, p) {
     return no_shape("the callee binds the element parameter again");
   }
-  rrp = returned_ref_param(def);
+  rrp = def.returned_ref_param;
   if scope_fn::depend(def.returned[0] ?? ir::TyVoid).contains(p) || rrp == p {
     return no_shape("the callee answers the element parameter");
   }
@@ -391,7 +386,7 @@ fn shape_of(b: ir::Bundle, std_end: integer, callee: integer, args: vector<ir::N
   if len(st.holes) == 0 {
     return no_shape("no element read in the projection");
   }
-  if len(st.holes) > 1 && rrp >= 0 {
+  if len(st.holes) > 1 && rrp != own::MAX {
     return no_shape("the callee answers a parameter and the projection has several indices");
   }
   Shape { why: "", elem: elem, container: container, template: template, holes: st.holes }
@@ -821,11 +816,12 @@ fn restore(n: ir::Node, form: integer, left: vector<ir::Node>, at: Counter) -> i
   ir_pass_tree::with_children(n, [for c in kids { restore(c, form, left, at) }])
 }
 
-// The by-index forms, the re-aim (@C191) and the withdrawal of a form the re-aim could not make
+// The copies of a called link's elements whose list moves (`@FR-E-Place-Held`), the by-index forms, the re-aim (@C191) and the withdrawal of a form the re-aim could not make
 // follow its link, in Rust's order (`Parser::check_reshape_under_reference`); before the
 // withdrawal, the copies of the captures whose place gets a new value (`@FR-P-Cap-View`).
 // @C191: a `&` element link is bound again after each append it follows, before any refusal reads the body.
 pub fn rewrite_with_link_reaims(b: ir::Bundle, std_end: integer) {
+  scope_link_keep::rewrite_program(b, std_end);
   forms = rewrite_program(b, std_end);
   scope_view_walk::rewrite_link_reaims(b, std_end);
   scope_view_walk::rewrite_capture_keeps(b, std_end);

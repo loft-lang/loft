@@ -1,8 +1,7 @@
-diff --git a/src/data.rs b/src/data.rs
-index 77c80a361..dfeb5ed1a 100644
---- a/src/data.rs
-+++ b/src/data.rs
-@@ -11856,7 +11856,7 @@ impl Data {
+diff --git a/src/data/instances.rs b/src/data/instances.rs
+--- a/src/data/instances.rs
++++ b/src/data/instances.rs
+@@ -1267,7 +1267,7 @@ impl Data {
                  .is_some_and(|p| p.def_type == DefType::Enum)
                  && self.is_open_instance(d.parent);
          }

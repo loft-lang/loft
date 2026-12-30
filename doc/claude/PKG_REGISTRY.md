@@ -797,7 +797,12 @@ Index signing, reproducible-build verification and nightly toolchain validation 
 
 ### Deprecation
 
-A release this loft cannot build is **deprecated**: its `versions` entry gains
+A release a newer loft refuses, but that a numbered release still builds, gets an **upper limit**
+on the loft it asks for: `"loft": ">=<oldest>, <<first that refuses it>"`.  It installs on the lofts
+before the limit, and a newer one skips it.  Deprecated, it would be skipped there too, and a
+library that needs it could not be installed on the newest numbered release.
+
+A release that no supported loft builds is **deprecated**: its `versions` entry gains
 `"deprecated": "<reason>"`.  Like a yank it is held, never withdrawn — it stays listed and
 downloadable, and an exact pin or a `loft.lock` still resolves it — and no range lands on it, so
 `>=0.9.0` and a library's API line (@C166) skip it, also where 0.9.0 is the deprecated release:
@@ -810,16 +815,17 @@ refusals say so:
   naming the library and `loft install <library>` — never compiled into a stub that halts at
   the call (`tests/c_emit.rs` `a_rust_crate_native_is_named_as_such_on_the_c`).
 
-Two reasons are read from a release itself: **its native part is Rust only** (a `[native] crate`
-with no `[c]` shim, prebuilt library or component), which loft does not build; and **its source
-writes a drop hook as `fn OpDrop`**, which loft refuses, so no program that uses it compiles.
+Both are read from a release itself: **its native part is Rust only** (a `[native] crate`
+with no `[c]` shim, prebuilt library or component), which loft does not build: deprecated; and
+**its source writes a drop hook as `fn OpDrop`**, which loft refuses from `HOOK_REFUSED_FROM`
+(in the script) on, so no program that uses it compiles there: limited, or deprecated where it asks for a newer loft.
 `scripts/registry_deprecate.py <index.json>` lists them from each release's `loft.toml` and
-`src/`; with `--write` it writes the field and prints the bound signing command
+`src/`; with `--write` it writes the fields and prints the bound signing command
 (`scripts/registry-sign.sh --pr <N> --expect <pkg>@<ver> …`: a changed version matches
 `--expect`, and every other version and package must stay byte-identical).  A DEPENDANT of a
 deprecated release is not inferred deprecated: with nothing left in its range's API line it
 resolves to the newest release, and whether it works there is registry validation's to say.
-No scope of `registry-validation` tests a deprecated release.  A release with a security hole or
+No scope of `registry-validation` tests a deprecated or a limited release.  A release with a security hole or
 a known hardware failure is not deprecated but named in an ADVISORY (`advisories.json`, signed
 the same way): that channel refuses a `security_critical` release even for a pin or a lock
 (LIBRARY_PUBLISH.md § the severity tiers, @C167).  Deprecating a release a project

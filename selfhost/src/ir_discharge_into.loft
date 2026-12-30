@@ -148,13 +148,34 @@ fn replace_under_spans(n: ir::Node, ops: vector<ir::Node>) -> ir::Node {
 struct Count { n: integer }
 
 // Children first, then the statements of a block or loop.
-fn rewrite_in(ops: Ops, code: ir::Node, node: ir::Node, c: Count) -> ir::Node {
-  kids = scope_fn::children(node);
-  if len(kids) == 0 {
-    return node;
+fn rewrite_in(ops: Ops, code: ir::Node, n: ir::Node, c: Count) {
+  match n {
+    NdSpan { inner: sub } => { rewrite_in(ops, code, sub, c); },
+    NdCall { args: kids } => for kid in kids { rewrite_in(ops, code, kid, c); },
+    NdCallRef { args: kids } => for kid in kids { rewrite_in(ops, code, kid, c); },
+    NdInsert { items: kids } => for kid in kids { rewrite_in(ops, code, kid, c); },
+    NdTuple { items: kids } => for kid in kids { rewrite_in(ops, code, kid, c); },
+    NdParallel { arms: kids } => for kid in kids { rewrite_in(ops, code, kid, c); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { rewrite_in(ops, code, kid, c); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { rewrite_in(ops, code, kid, c); },
+    NdSet { inner: sub } => { rewrite_in(ops, code, sub, c); },
+    NdReturn { inner: sub } => { rewrite_in(ops, code, sub, c); },
+    NdDrop { inner: sub } => { rewrite_in(ops, code, sub, c); },
+    NdYield { inner: sub } => { rewrite_in(ops, code, sub, c); },
+    NdTuplePut { inner: sub } => { rewrite_in(ops, code, sub, c); },
+    NdIf { cond: when, t: yes, f: no } => { rewrite_in(ops, code, when, c); rewrite_in(ops, code, yes, c); rewrite_in(ops, code, no, c); },
+    NdIter { create: made, next: walked, init: start } => { rewrite_in(ops, code, made, c); rewrite_in(ops, code, walked, c); rewrite_in(ops, code, start, c); },
+    _ => {}
   }
-  n2 = ir_pass_tree::with_children(node, [for k in kids { rewrite_in(ops, code, k, c) }]);
-  bl = match n2 { NdBlock { block } => block[0]!, NdLoop { block } => block[0]!, _ => return n2 };
+  match n {
+    NdBlock { block } => settle(ops, code, block[0]!, c),
+    NdLoop { block } => settle(ops, code, block[0]!, c),
+    _ => {}
+  }
+}
+
+// The statements of one block, whose children are settled.
+fn settle(ops: Ops, code: ir::Node, bl: ir::Block, c: Count) {
   st: vector<ir::Node> = [for o in bl.operators { o }];
   at = 0;
   changed = false;
@@ -189,12 +210,9 @@ fn rewrite_in(ops: Ops, code: ir::Node, node: ir::Node, c: Count) -> ir::Node {
     at += 1;
   }
   if !changed {
-    return n2;
+    return;
   }
-  match n2 {
-    NdLoop => ir::NdLoop { block: [ir_pass_tree::with_operators(bl, st)] },
-    _ => ir::NdBlock { block: [ir_pass_tree::with_operators(bl, st)] }
-  }
+  bl.operators = st;
 }
 
 // Every admitted text discharge read straight into
@@ -216,7 +234,8 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     d_nr = d#index;
     c = Count { n: 0 };
     snapshot = d.code[0]!;
-    code = rewrite_in(ops, snapshot, snapshot, c);
+    code = snapshot;
+    rewrite_in(ops, snapshot, code, c);
     if c.n > 0 {
       if (env_variable("LOFT_TRACE_DISCHARGE_INTO") ?? "0") != "0" {
         eprintln("discharge-into: {d.name} — {c.n} read(s) straight into their local");

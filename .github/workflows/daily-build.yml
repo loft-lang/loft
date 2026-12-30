@@ -14,9 +14,12 @@
 # reference PDF + BUILD-INFO + SHA256SUMS).  A separate artefact shape would need its own
 # install instructions and its own verification story, and would drift from the release one.
 #
-# A push to `main` also puts each system's build on the public pre-release `daily`
-# (`scripts/daily_release.py`): downloads under fixed names, without a login.  The builds of a
-# pull request stay artifacts of its run.
+# The first merge of a day (UTC) is that day's DAILY RELEASE (`scripts/daily_release.py`): a public
+# pre-release `daily-<version>` whose files are never replaced, and the same files on `daily`,
+# where the links stay the same.  A system whose build failed is added by "Re-run failed jobs" of
+# that run.  A later merge of the day, and a pull request, leave their builds as artifacts of the
+# run: `scripts/install_main_ci.sh` and `scripts/lil_tools_fetch.py loft` take main's newest
+# commit from there.
 #
 # NOT a required check, and it must not become one: it is a convenience, and a red bundle
 # leg should never block a merge that the gate itself passed.
@@ -37,10 +40,11 @@ permissions:
   contents: read
 
 # One bundle set per ref.  A rapid re-push should replace its predecessor rather than
-# queue behind it — this job is never the thing anyone is waiting on.  Not on `main`: a run
-# stopped while it uploads leaves files of two commits on the pre-release, so the next one waits.
+# queue behind it — this job is never the thing anyone is waiting on.  On `main` every commit has
+# its own: GitHub keeps one waiting run per group, so a third merge would drop the second one's,
+# and that may be the daily of a new day.
 concurrency:
-  group: daily-build-${{ github.ref }}
+  group: daily-build-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
@@ -49,7 +53,39 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  which:
+    # @windows-exempt: asks git which commit is the first of its day
+    name: which daily this commit makes
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # the tag of the day
+    outputs:
+      version: ${{ steps.mark.outputs.version }}
+      first: ${{ steps.mark.outputs.first }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # the commit before this one, and the last release tag
+          persist-credentials: false
+      - id: mark
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/daily_release.py --mark > marked
+          cat marked
+          cat marked >> "$GITHUB_OUTPUT"
+
   bundle:
+    # Also where `which` was skipped (a pull request) or failed: the builds are of use without it.
+    needs: which
+    if: ${{ !cancelled() }}
+    env:
+      # What `loft --version` says (build.rs) and what the bundle is called (make-release.sh).
+      # Empty outside `main`: then the commit's day and Cargo.toml name them.
+      LOFT_VERSION: ${{ needs.which.outputs.version }}
+      LOFT_BUNDLE_VERSION: ${{ needs.which.outputs.version }}
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     # Empty on every leg but Linux, which then runs on the runner itself.
@@ -275,8 +311,8 @@ jobs:
           retention-days: 30
       # After every check of this leg, so a leg that went red hands nothing on and the
       # pre-release keeps the files it has for that system.
-      - name: Hand the build to the pre-release (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: Hand the build to the daily release (the first merge of a day)
+        if: needs.which.outputs.first == 'yes'
         uses: actions/upload-artifact@v4
         with:
           name: daily-release-${{ matrix.target }}
@@ -297,10 +333,15 @@ jobs:
 
   publish:
     # @windows-exempt: moves files that each system built and checked
-    name: the pre-release `daily`
-    needs: bundle
-    # Also when a leg is red: the others are replaced.
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    name: the daily release
+    needs: [which, bundle]
+    # Also when a leg is red, or GitHub had no machine for it and cancelled it: the others are
+    # released, the text names the one that is missing, and a rerun of that leg adds it.
+    if: ${{ always() && needs.which.outputs.first == 'yes' }}
+    # Two days' runs that end together take turns at `daily`.
+    concurrency:
+      group: daily-publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -308,13 +349,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0   # which of two commits is the later one
+          fetch-depth: 0   # which of two commits is the later one, and the last release tag
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: daily-release-*
           path: built
-      - name: Replace the files of each system that built
+      - name: Release the files of each system that built
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

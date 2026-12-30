@@ -65,9 +65,24 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   // below: 1990's `if i == 99 { S { a: 5 } } else { e }` under `-> S?`.)
   // (A record's the same where an arm yields null; one with no null arm keeps the road below.)
   if_arms = el_ir::unspan(el_ir::last(bl.operators));
-  arms: ir::Node? = if el_expressions::branch_yields_null(e, if_arms) || (result is TyOptional && (el_convert::struct_enum(el_types::base(result)) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false })) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
+  arms: ir::Node? = if el_expressions::branch_yields_null(e, if_arms) || (result is TyOptional && (el_convert::struct_enum(el_types::base(result)) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc" || ncb[0].name == "match" || ncb[0].name == "scalar_match", _ => false })) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
   if arms == null && !mixed {
-    arms = materialize_arm(e, vars, el_ir::unspan(el_ir::last(bl.operators)), rb, kt, owned, any_block: true);
+    is_match_blk = match if_arms { NdBlock { block: mbb } => mbb[0].name == "match" || mbb[0].name == "scalar_match", _ => false };
+    if is_match_blk {
+      mb0 = match if_arms { NdBlock { block: mbb2 } => mbb2[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
+      if len(mb0.operators) > 0 && el_ir::unspan(mb0.operators[-1]!) is NdIf {
+        sub_arms = materialize_arm(e, vars, el_ir::unspan(mb0.operators[-1]!), rb, kt, owned, any_block: true);
+        if sub_arms != null {
+          mb0.operators[-1] = el_ir::respan(mb0.operators[-1]!, sub_arms!);
+          if el_types::base(mb0.result[0] ?? ir::TyVoid) is TyReference {
+            mb0.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
+          }
+          arms = ir::NdBlock { block: [mb0] };
+        }
+      }
+    } else {
+      arms = materialize_arm(e, vars, if_arms, rb, kt, owned, any_block: true);
+    }
   }
   // (An arm that is a nullable local, `t ?? S { … }`: each arm copied where it is present.)
   if arms == null && len(e.refused) == 0 && el_ex_copy::branch_has_nullable_leaf(e, vars, if_arms) {
@@ -115,7 +130,7 @@ pub fn materialize_whole_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb
     el_vars::set_defined(vars, vr);
     vcopy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: vr }, b, kt]), b], owned, "materialized_view_return");
     vtested = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: vr }]), el::cl(e, "OpNullRefSentinel", []), vcopy);
-    bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(vr, tail), vtested], owned, "return_source"));
+    bl.operators[-1] = el_ir::v_block([el_ir::v_set(vr, tail), vtested], owned, "return_source");
   } else {
     bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
   }
@@ -129,7 +144,11 @@ pub fn materialize_whole_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb
 
 pub fn opt_view_if_leaves(vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
-  for arm in el_ex_deliver::branch_arms(el_ir::unspan(n), []) {
+  root = match el_ir::unspan(n) {
+    NdBlock { block: mb } => if (mb[0].name == "match" || mb[0].name == "scalar_match") && len(mb[0].operators) > 0 { el_ir::unspan(mb[0].operators[-1]!) } else { el_ir::unspan(n) },
+    _ => el_ir::unspan(n)
+  };
+  for arm in el_ex_deliver::branch_arms(root, []) {
     leaf = el_ir::unspan(el_expressions::join_leaf(arm));
     match leaf {
       NdVar { n: av } => if av >= 0 && av < len(vars.vars) && !vars.vars[av].argument && el_vars::tp(vars, av) is TyOptional && el_ex_copy::views_an_argument(vars, av) && !out.contains(av) {
@@ -274,6 +293,30 @@ pub fn materialize_match_value(e: el::El, vars: el_vars::Vars, tail: ir::Node, r
   ir::NdBlock { block: [mb] }
 }
 
+// Does the slice arm `ab` answer its element binding from inside a block or a branch of its own
+// (`[a, ..] => { note(); a }`), or bind an element of a dense enum?  A binding of a tagged slot
+// (`vector<S?>`) reads through its tag, which its own delivery does.
+fn copied_by_leaf(e: el::El, vars: el_vars::Vars, ab: ir::Block) -> boolean {
+  if ab.name != "slice_binding" || len(ab.operators) < 2 {
+    return false;
+  }
+  bound = match el_ir::unspan(ab.operators[0]!) { NdSet { var } => el_vars::tp(vars, var), _ => ir::TyVoid };
+  if bound is TyVoid || is_nullable_wrapper(e, bound) {
+    return false;
+  }
+  last = el_ir::unspan(el_ir::last(ab.operators));
+  match last {
+    NdVar => el_convert::struct_enum(bound),
+    NdBlock { block } => block[0].name == "block" && (el_ex_copy::branch_has_nullable_leaf(e, vars, last) || (el_convert::struct_enum(bound) && el_ir::unspan(el_ex_copy::arm_tail(last)) is NdVar)),
+    _ => false
+  }
+}
+
+// Is what the slice arm `ab` binds first an element of a dense enum?
+fn dense_enum_bound(vars: el_vars::Vars, ab: ir::Block) -> boolean {
+  match el_ir::unspan(ab.operators[0]!) { NdSet { var } => el_convert::struct_enum(el_vars::tp(vars, var)), _ => false }
+}
+
 fn has_null_arm(n: ir::Node) -> boolean {
   match n {
     NdSpan { inner } => has_null_arm(inner),
@@ -314,6 +357,19 @@ fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt:
           },
           _ => {}
         }
+      }
+      if !any_block && copied_by_leaf(e, vars, ab) {
+        // `materialize_return_into`: a record is copied at each leaf, behind its test; a dense
+        // enum binding runs its block first and is then tested and copied (`return_source`).
+        ltd = heap_def(owned);
+        lc = if ltd < 0 { null } else { el_ex_copy::copy_arms(e, vars, n, rb, ltd, owned) };
+        if lc != null {
+          vars.mat_binding = vars.mat_binding || !dense_enum_bound(vars, ab);
+          if el_types::base(owned) is TyReference {
+            vars.mat_dense = true;
+          }
+        }
+        return lc;
       }
       if len(ab.operators) == 0 || (!any_block && !(el_ir::unspan(el_ir::last(ab.operators)) is NdVar)) {
         return null;

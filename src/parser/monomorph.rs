@@ -1247,7 +1247,12 @@ impl Parser {
         {
             return None;
         }
-        let elem = Self::substitute_all((**elem).clone(), bindings);
+        let mut elem = Self::substitute_all((**elem).clone(), bindings);
+        // `@FR-L-Null-Tag` — a variable bound to `S?` has its elements behind their tag, as a
+        // written `vector<S?>` has: over the bare `S?` the wrapper's row had the width of `S`.
+        if matches!(&elem, Type::Optional(_)) && matches!(elem.base(), Type::Reference(..)) {
+            elem = self.data.element_binding(&mut self.lexer, elem);
+        }
         self.refuse_closure_carrying_collection(&elem);
         let fresh = self.data.vector_def(&mut self.lexer, &elem);
         self.vector_wrapper_known_type(fresh);
@@ -2176,7 +2181,11 @@ impl Parser {
                 let mut bl = *bl;
                 let subject = self.rewrite_generic_type_defaults(bl.operators.remove(0));
                 // `T` may be bound to a `τ?`: the test is `τ`'s, as at a concrete `??`.
-                let tp = bl.result.base().clone();
+                let mut tp = bl.result.base();
+                while let Type::RefVar(inner) = tp {
+                    tp = inner.base();
+                }
+                let tp = tp.clone();
                 self.coalesce_not_null(&subject, &tp)
             }
             // `@FR-G-Mono` — the deferred `null`.  `bl.result` came through type
@@ -2332,7 +2341,7 @@ impl Parser {
                 let fnr = if rec == u32::MAX {
                     usize::MAX
                 } else {
-                    self.data.attr(rec, &name)
+                    self.capture_attr(self.context, rec, &name)
                 };
                 if fnr == usize::MAX || self.closure_param == u16::MAX {
                     return Value::Block(bl);
@@ -2599,25 +2608,15 @@ impl Parser {
         // vector value (`q.m += src()`) is walked as the vector it is (`(Col-Insert)`).
         if matches!(op.as_str(), "+" | "+=")
             && let Some(kt) = self.keyed_type_id(&f_type)
+            && !self.group_holders(&to, Some(&parent_tp)).is_empty()
         {
-            let (parent, parent_tp_id, field_nr) = self.fill_keyed_site(&to, &parent_tp, kt);
-            if field_nr != u16::MAX {
-                let flagged = i32::from(if crate::parser::vectors::is_keyed(&src_tp) {
-                    parent_tp_id | crate::database::FILL_KEYED_SOURCE
-                } else {
-                    parent_tp_id
-                });
-                return self.cl(
-                    "OpFillKeyed",
-                    &[
-                        parent,
-                        value,
-                        Value::Int(i32::from(kt) & 0x7FFF),
-                        Value::Int(flagged),
-                        Value::Int(i32::from(field_nr)),
-                    ],
-                );
-            }
+            let flag = if crate::parser::vectors::is_keyed(&src_tp) {
+                crate::database::FILL_KEYED_SOURCE
+            } else {
+                0
+            };
+            let tp_val = i32::from(kt) & 0x7FFF;
+            return self.fill_keyed_op(&to, &parent_tp, kt, tp_val, &value, flag);
         }
         // `@FR-H-TextReplace` — a text field's write releases the text it replaces, as the twin's
         // does (`assign_text`); `scopes::text_replace` takes back the one that cannot be proven.
@@ -2758,30 +2757,35 @@ impl Parser {
             let zero = [code.clone(), Value::Int(i32::from(off)), Value::Int(0)];
             list.push(self.cl("OpSetInt4", &zero));
         }
-        let known_tp = self.data.def(d).known_type();
-        let own: std::collections::HashSet<u16> = found
-            .iter()
-            .map(|n| self.database.position(known_tp, n))
-            .filter(|off| primed.contains(off))
-            .collect();
         let mut fills = Vec::new();
+        let mut before = std::collections::HashSet::new();
         for (name, mut value, value_tp) in given {
             if self.data.attr(d, &name) == usize::MAX {
                 continue;
             }
-            if let Some(bulk) =
-                self.handle_field(d, &mut code, &mut list, &name, &mut value, &value_tp, None)
-            {
+            let shared = self.group_given(d, &name, &before);
+            before.insert(name.clone());
+            if let Some(bulk) = self.handle_field(
+                d,
+                &mut code,
+                &mut list,
+                &name,
+                &mut value,
+                &value_tp,
+                (None, shared),
+            ) {
                 fills.push(bulk);
             }
         }
         self.object_init(&mut list, d, 0, &code, &found, &primed);
-        self.group_keyed_member_writes(&mut list, &code, d, &own);
-        let parent_ty = Type::Reference(d, crate::data::Deps::none());
-        for to in &fills {
-            let ops = self.keyed_sibling_view_fills(to, &parent_ty, &own);
-            list.extend(ops);
-        }
+        let filled = before
+            .into_iter()
+            .filter(|f| {
+                let tp = self.data.attr_type(d, self.data.attr(d, f));
+                crate::parser::vectors::is_collection(tp.base())
+            })
+            .collect();
+        self.group_fills_owed(&mut list, &code, d, &fills, &filled);
         // The field checks a literal of the twin runs once it is built (`parse_object`).
         let assert_dnr = self.data.def_nr("n_assert");
         for a_nr in 0..self.data.def(d).attributes().len() {

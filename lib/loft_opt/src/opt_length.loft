@@ -100,8 +100,14 @@ pub fn param_writes(b: ir::Bundle, d: integer, c: Cache) -> vector<boolean> {
   }
   def = b.data.definitions[d]!;
   n = len(def.attributes);
-  // Break recursion: a placeholder before walking the body.
   c.asked[d] = true;
+  // A function placed from its header (@PLN249) has no body here: the header says what it writes.
+  placed = own::placed_numbers(b, d, "writes");
+  if placed != null {
+    c.rows[d] = [for i in 0..n { placed!.contains(i) }];
+    return c.rows[d]!;
+  }
+  // Break recursion: a placeholder before walking the body.
   c.rows[d] = [for _ in 0..n { false }];
   if !binds::has_code(def) || n == 0 {
     return c.rows[d]!;
@@ -142,12 +148,10 @@ pub fn written_vars(b: ir::Bundle, d: ir::Definition, code: ir::Node, written: v
         }
         written_vars(b, d, a, written, c);
       }
-      if binds::has_code(callee) {
-        rows = param_writes(b, def_nr, c);
-        for a in args {
-          if a#index < len(rows) && rows[a#index]! {
-            collect_vars(a, written);
-          }
+      rows = param_writes(b, def_nr, c);
+      for a in args {
+        if a#index < len(rows) && rows[a#index]! {
+          collect_vars(a, written);
         }
       }
     },
@@ -220,7 +224,7 @@ fn writes_node(b: ir::Bundle, d: ir::Definition, n: ir::Node, base: integer, c: 
         return false;
       }
       callee = b.data.definitions[def_nr]!;
-      rows: vector<boolean> = if binds::has_code(callee) { param_writes(b, def_nr, c) } else { [] };
+      rows = param_writes(b, def_nr, c);
       for a in args {
         i = a#index;
         writes = (i == 0 && writes_first(callee.name)) || (i == 1 && callee.name == "OpCopyRecord") || (i < len(callee.attributes) && is_ref_var(binds::base(callee.attributes[i]!.typedef[0] ?? ir::TyVoid))) || (i < len(rows) && rows[i]!);

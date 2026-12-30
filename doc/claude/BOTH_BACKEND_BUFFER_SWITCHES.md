@@ -142,9 +142,13 @@ frame and the stores its `frame_holds` retain leak past the call (`unfreed` in t
 backends) lets a rebind of a captured vector local that reads the local itself (`a = a + [3]`,
 `a = a[0..1]`) work in the local's store again, and drops the detach that keeps a loop pass's
 closure record on the store it was built with (`scopes::rebound_captures`, records confined to
-the pass).  The first bisect step for a closure that sees its local's later rebind;
-`LOFT_STRICT_STORES=1` and the leak gate are the falsifiers, since an escaping closure then reads
-a freed store.  **`LOFT_NO_CAPREBIND_KEEP=1`** lets the last-use pass free a store a captured
+the pass).  The closure then reads the new value.  The first bisect step for a closure that sees
+its local's later rebind; `LOFT_STRICT_STORES=1` and the leak gate are the falsifiers, since an
+escaping closure then reads a freed store.  **`LOFT_NO_READ_REBUILD_LET_GO=1`** (`@FR-E-Asgn`,
+scope pass) leaves the store of a new record literal with the work record it was built in
+(`x = P { k: f(fn… x.k …) }`): in a loop the lambda reads an emptied record from the second pass
+on, and an enum is released twice.
+**`LOFT_NO_CAPREBIND_KEEP=1`** lets the last-use pass free a store a captured
 local was bound to at its last read here (`scopes::last_use`), while the closure record still
 reads it: a use after free the next allocation exposes (`--native-c` under
 `LOFT_STRICT_STORES=1` names it; the interpreter under `LOFT_POISON=1` reads a corrupt
@@ -435,3 +439,27 @@ as a statement of its own binds it (`Scopes::sink_borrowing_branch`).  With the 
 branch keeps its one bind and the frame frees the store it answers.  It is the first bisect
 step for a double release out of a returned `if` or `match` (guard: the suite cell
 `rules/calls/F-Ret/a-returned-branch-binds-each-arm-when-one-arm-is-a-literal-or-a-chain.loft`).
+
+**`LOFT_NO_LIST_PART_ANSWER_COPY=1`** (`@FR-F-Ret`, default-ON, parse time and generic
+instantiation, BOTH backends) answers a list that lies in an argument as the caller's own list: a
+name bound to one and returned (`w = p[0]!; return w;`), and any part a generic instance answers
+(`p[0]!`, `b.xs`), which it published as a borrow.  A list's bind takes the store it is handed, so
+the caller's `+=` on the answer changed the argument.  By default both are copied into the return
+buffer (`Parser::views_an_argument_list`, `Parser::lists_answered_whole`); a record answered out of
+an argument stays a borrow, which its bind copies.  Guards: the suite cells
+`rules/calls/F-Ret/3165-a-list-read-out-of-an-argument-and-answered-by-name-is-the-callers-own.loft`
+and `rules/calls/F-Ret/3147-a-generic-answers-a-part-of-its-argument-as-a-list-of-its-own.loft`.
+
+**`LOFT_NO_WRITTEN_BLOCK_TAIL=1`** (`@FR-F-Ret`, default-ON, parse time, BOTH backends) reads a block
+written as a function's answer (`{ mk(x).xs }`) as the value itself, so a list of the record a call
+gave the block is handed up after the block released it, and a name bound to such a block becomes the
+return buffer.  By default the list is copied out inside the block (`Parser::written_tail`).  Guard:
+`rules/calls/F-Ret/3165b-a-written-block-answers-a-list-of-a-calls-result.loft`.
+
+**`LOFT_NO_LINK_REBOUND_UNPOOLED=1`** (`@FR-B-Ref-Write`, `@FR-H-FreeTwice`, default-ON, scope pass,
+BOTH backends) keeps the pooled buffer of a call whose result local a `&` link writes whole
+(`a = mk(i); l = &a; l = null;` in a loop).  The write releases the record the buffer still names,
+so the next pass builds in a freed one.  By default such a local counts as rebound
+(`amp_rebound_locals`), as one handed to a `&` parameter that writes it does, and the call makes a
+record of its own on each pass.  Guard: the suite cell
+`rules/binding/B-Ref-Write/3426-a-record-replaced-through-a-link-in-a-loop-is-released-once.loft`.

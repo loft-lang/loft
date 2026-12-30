@@ -54,6 +54,17 @@ fn test_a_shim_is_named_by_all_it_is_made_of() {
   lil_shim::clear(p.dir);
 }
 
+// The loft that writes the compiled bodies of a shim: the one beside the program, else the one said.
+fn test_a_tool_kept_by_itself_takes_the_loft_it_is_told_of() {
+  dir = "{temp_dir() ?? "/tmp"}/loft-shim-beside-{ticks()}";
+  _ = mkdir_all(dir);
+  said = env_variable("LOFT_SELFHOST_LOFT") ?? "{dir}/loft";
+  assert(lil_shim::loft_of(dir) == said, "none beside it: {lil_shim::loft_of(dir)}");
+  _ = file("{dir}/loft").write("");
+  assert(lil_shim::loft_of(dir) == "{dir}/loft", "one beside it: {lil_shim::loft_of(dir)}");
+  lil_shim::clear(dir);
+}
+
 fn banner(cc: text, version: text) { _ = file(cc).write("#!/bin/sh\necho cc {version}\n"); }
 
 // The key a built program and its units are kept under takes the compiler and the runtime as they are,

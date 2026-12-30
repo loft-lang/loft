@@ -81,6 +81,13 @@ def _floor(entry: dict) -> tuple:
     return _key(m.group(1)) if m else ()
 
 
+def _limited(entry: dict) -> bool:
+    """Whether a release names a newest loft (`>=2026.10.0, <2026.12.20261210`).  The limit is set
+    when a newer loft refuses the release (PKG_REGISTRY.md § Deprecation), so the loft under test
+    never resolves it: no scope tests it, as none tests a deprecated one."""
+    return "<" in (entry.get("loft") or "")
+
+
 def _api_line_tips(pkg: dict, usable: list) -> list:
     """The newest release of each API line among `usable` (oldest first), the line being the
     `api_compatible_with` a release declares — or the release itself when it declares none."""
@@ -100,10 +107,11 @@ def versions_for(pkg: dict, scope: str) -> list:
     # A PRERELEASE is excluded from both scopes: `loft install` will not resolve one without an
     # exact pin, so it is not what a user gets and not what a pin lands on either.
     # A DEPRECATED release (this loft cannot build it — scripts/registry_deprecate.py) is held
-    # for a pin, but no scope tests it.
+    # for a pin, but no scope tests it; nor does one test a LIMITED release (`_limited`).
     usable = sorted(
         (v for v, e in pkg.get("versions", {}).items()
-         if v not in yanked and "-" not in v and not (e or {}).get("deprecated")),
+         if v not in yanked and "-" not in v and not (e or {}).get("deprecated")
+         and not _limited(e or {})),
         key=_key,
     )
     if not usable:
@@ -165,6 +173,14 @@ _CASES = [
     # The boundary reads the floor as a version, so 2026.12 is past 2026.11 and 2026.9 is not.
     ("a deprecated release is in no scope",
      {"versions": {"0.1.0": {"deprecated": "Rust only"}, "0.2.0": {}}}, "full", ["0.2.0"]),
+    ("a limited release is in no scope, whatever its floor",
+     {"versions": {"0.1.0": {"loft": ">=2026.11.20261113, <2026.12.20261210"}, "0.2.0": {}}}, "full", ["0.2.0"]),
+    ("and the release before it stands for its API line",
+     {"versions": {"0.1.0": {"loft": ">=2026.11.1", "api_compatible_with": "0.1.0"},
+                   "0.1.1": {"loft": ">=2026.11.1, <2026.12.20261210", "api_compatible_with": "0.1.0"}}},
+     "contract", ["0.1.0"]),
+    ("a package whose every release is limited contributes no leg",
+     {"versions": {"0.1.0": {"loft": ">=2026.11.1, <2026.12.20261210"}}}, "tip", []),
     ("the floor compares as a version, not a string",
      {"versions": {"0.1.0": {"loft": ">=2026.9.0"}, "0.2.0": {"loft": ">=2026.12.0"}}},
      "contract", ["0.2.0"]),

@@ -176,6 +176,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     s.written_out_t += ["{value}"];
   }
   sunk = if writes_out { sink_set_into_arms(b, v, ov, value, f, false) } else { null };
+  if sunk != null && len(s.loops) > 0 { sunk = release_ahead_of_null_arms(b, sunk!, ov, f); }
   // A reassignment kept in its value form beside the written-out rule takes the generic legs
   // below, as in Rust.
   if sunk != null {
@@ -479,7 +480,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
               NdCall { def_nr, args } => len(args) == 0 && def_nr == s.ops.null_ref_sentinel,
               _ => false
             };
-            if is_null && scope_fn::has(s.written_tuple_members, ov * 65536 + idx) && !m.keys.contains(idx) {
+            // (Not one that names the buffer it lives in: this function releases that.)
+            buffered = match scope_fn::base(scope_fn::tp(f, v)) { TyTuple { elems } => len(scope_fn::depend(elems[idx] ?? ir::TyVoid)) > 0, _ => false };
+            if is_null && !buffered && scope_fn::has(s.written_tuple_members, ov * 65536 + idx) && !m.keys.contains(idx) {
               m.keys += [idx];
               m.vals += [-1];
             }
@@ -641,7 +644,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       // displaces: its deps are stripped so it owns it everywhere.  The `@FR-O-Override` veto
       // is read alone, not `proxy_says_owned`: the strip asks whether a dep list is left, which
       // is work to do, not an ownership answer (@PLN155 phase 1).
-      if record_shaped && !publishes_through_ref && scope_fn::has(s.displaced_owned, ov) && len(scope_fn::deps(f, v)) > 0 && !scope_fn::is_skip_free(f, v) {
+      displaces = scope_fn::has(s.displaced_owned, ov) || scope_fn::has(s.owned_in_block, v);
+      if record_shaped && !publishes_through_ref && displaces && len(scope_fn::deps(f, v)) > 0 && !scope_fn::is_skip_free(f, v) {
         for d in scope_fn::deps(f, v) {
           scope_fn::make_independent(f, v, d);
         }
@@ -678,7 +682,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     match unspanned {
       NdCall { def_nr: fn_nr, args } => {
         callee = b.data.definitions[fn_nr]!;
-        if callee.name.starts_with("n_") && len(callee.code) > 0 && !(callee.code[0]! is NdNull) && !binds::return_adopts_fresh_store(callee) {
+        if callee.name.starts_with("n_") && !binds::native_callee(b, fn_nr) && !binds::return_adopts_fresh_store(callee) {
           for arg in args {
             av = match arg { NdVar { n } => n, NdSet { var } => var, _ => -1 };
             if av >= 0 {
@@ -1342,6 +1346,18 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     r2 = call_view_root(b, set_value);
     if r2 >= 0 && r2 != v && r2 < scope_fn::count(f) && scope_fn::fn_label(f, r2).starts_with("__lift_") {
       note_lift_viewers(s, v, [r2]);
+    }
+  }
+  // A part of what a choice or a `!` answers (`(if c { mk(1) } else { mk(2) }).xs`) lies in the
+  // record of the arm that ran, which that record's own name releases (loft#3509).
+  roots = if root < 0 && scope_fn::is_dbref(scope_fn::base(t)) { chosen_view_roots(b, set_value) } else { [] };
+  // (A name of the program, and the hold of a `??`, had their view from the parser.)
+  named = len([for r in roots if r == v || r >= scope_fn::count(f) || !(scope_fn::fn_label(f, r).starts_with("__lift_") || scope_fn::fn_label(f, r).starts_with("_ncr_")) { r }]);
+  if len(roots) > 0 && named == 0 {
+    if scope_fn::has(s.multi_assigned, ov) {
+      note_lift_viewers(s, v, roots);
+    } else if len(scope_fn::deps(f, v)) == 0 {
+      set_deps(f, v, roots);
     }
   }
   kept = kept_displaced_free(s, b, v, was_in_scope, set_value, f);
@@ -2343,20 +2359,27 @@ fn all_witnessed(s: scope_scan::Scopes, pairs: vector<integer>) -> boolean {
   true
 }
 
-// The root variable of a projection; -1 for none.
-fn projection_root_var(b: ir::Bundle, n: ir::Node) -> integer {
+// `use_analysis::projection_root`: the root variable of a field, element or tuple-member read at
+// any depth; -1 for a bare variable or anything else.
+pub fn projection_root_var(b: ir::Bundle, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdTupleGet { var } => var,
+    // A field of an open instance: the read an instance lowers (`TV_FIELD`).
+    NdBlock { block } => if block[0].name == "tvfield" && len(block[0].operators) > 0 { place_root_var(b, block[0].operators[-1]!) } else { -1 },
     NdCall { def_nr, args } => {
-      if !scope_args::def_name(b, def_nr).starts_with("OpGet") || len(args) == 0 {
-        return -1;
-      }
-      match scope_fn::unspan(args[0]!) {
-        NdVar { n: x } => x,
-        _ => projection_root_var(b, args[0]!)
-      }
+      nm = scope_args::def_name(b, def_nr);
+      at = if nm.starts_with("OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 0 } else if nm == "OpStep" || nm == "OpStepKey" { 1 } else { -1 };
+      if at < 0 || at >= len(args) { -1 } else { place_root_var(b, args[at]!) }
     },
     _ => -1
+  }
+}
+
+// `use_analysis::place_root`: the variable itself, or a projection's root.
+pub fn place_root_var(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => x,
+    _ => projection_root_var(b, n)
   }
 }
 
@@ -2381,6 +2404,43 @@ fn lifted_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   if r >= 0 { r } else { call_view_root(b, value) }
 }
 
+// The variables a projection of a choice reads from: the name each arm ends in.  A `!` over a call
+// is a choice of one (`mo(x)!.xs`).  Empty for any other value, and where an arm ends in a value
+// that has no name.
+fn chosen_view_roots(b: ir::Bundle, value: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  source = binds::projected_source(b, value, true);
+  if source == null || (source! is NdVar) || !ends_in_names(b, source!, out) {
+    return [];
+  }
+  out
+}
+
+// Does each path through `node` end in a variable?  They are added to `out`.
+fn ends_in_names(b: ir::Bundle, node: ir::Node, out: &vector<integer>) -> boolean {
+  match scope_fn::unspan(node) {
+    NdVar { n } => {
+      if !out.contains(n) {
+        out += [n];
+      }
+      true
+    },
+    NdIf { cond: _, t: yes, f: no } => ends_in_names(b, yes, out) && ends_in_names(b, no, out),
+    NdInsert { items } => len(items) > 0 && ends_in_names(b, items[len(items) - 1]!, out),
+    NdBlock { block } => ends_in_names_past_releases(b, block[0]!.operators, out),
+    _ => false
+  }
+}
+
+// The same of the last of `ops` that is no release.
+fn ends_in_names_past_releases(b: ir::Bundle, ops: vector<ir::Node>, out: &vector<integer>) -> boolean {
+  at = len(ops) - 1;
+  while at >= 0 && own::is_release_statement(b, ops[at]!) {
+    at -= 1;
+  }
+  at >= 0 && ends_in_names(b, ops[at]!, out)
+}
+
 // The argument a DECLARED view answers into.
 // `@FR-B-RefType-Return` — a loft function's `-> &T` answer views its argument; any other loft call's does not.
 fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
@@ -2391,8 +2451,8 @@ fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
         return -1;
       }
       rdeps = scope_fn::depend(d.returned[0] ?? ir::TyVoid);
-      if len(rdeps) == 0 && d.returned_ref {
-        rdeps = [0];
+      if len(rdeps) == 0 && d.returned_ref && d.returned_ref_param != own::MAX {
+        rdeps = [d.returned_ref_param];
       }
       for dep in rdeps {
         if dep >= len(args) || dep >= len(d.attributes) || own::attr_label(d.attributes[dep]!).starts_with("__") {
@@ -2545,22 +2605,114 @@ fn ends_in_if(v: ir::Node) -> boolean {
   }
 }
 
+// `@FR-O-Complete` — an arm that is `null` is a VALUE of the branch, not the reset of a temporary that
+// was released.  So where the branch is written out per arm into the temporary `ov`, that arm releases
+// what an earlier pass of the loop left in it: `for i in 0..n { h = H { f: if i == 1 { null } else {
+// mk(i) } }; }`.  `LOFT_NO_NULL_ARM_RELEASE=1` leaves it.
+fn release_ahead_of_null_arms(b: ir::Bundle, sunk: ir::Node, ov: integer, f: ir::Function) -> ir::Node {
+  // @FR-O-Proxy asks free — a temporary that views a place releases nothing here.
+  if !scope_fn::is_compiler_generated(f, ov) || !scope_fn::proxy_says_owned(f, ov) || env_variable("LOFT_NO_NULL_ARM_RELEASE") != null {
+    return sunk;
+  }
+  release_null_arms(sunk, ov, scope_fn::def_nr(b, "OpFreeRef"), scope_fn::def_nr(b, "OpNullRefSentinel"))
+}
+
+fn release_null_arms(n: ir::Node, ov: integer, free: integer, sentinel: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: release_null_arms(inner, ov, free, sentinel) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: release_null_arms(t, ov, free, sentinel), f: release_null_arms(f, ov, free, sentinel) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: release_in_last(bl.operators, ov, free, sentinel), result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdInsert { items } => ir::NdInsert { items: release_in_last(items, ov, free, sentinel) },
+    NdSet { var, inner } => {
+      nothing = match scope_fn::unspan(inner) {
+        NdNull => true,
+        NdCall { def_nr, args } => def_nr == sentinel && len(args) == 0,
+        _ => false
+      };
+      if var == ov && nothing {
+        ir::NdInsert { items: [ir::NdCall { def_nr: free, args: [ir::NdVar { n: ov }] }, n] }
+      } else { n }
+    },
+    _ => n
+  }
+}
+
+fn release_in_last(ops: vector<ir::Node>, ov: integer, free: integer, sentinel: integer) -> vector<ir::Node> {
+  last = len(ops) - 1;
+  [for i in 0..len(ops) { if i == last { release_null_arms(ops[i]!, ov, free, sentinel) } else { ops[i]! } }]
+}
+
+// port: constructs
+// Is `bl` the construction of a record: a struct literal, a tuple literal written into a record of
+// its own, or a variant without fields (`Z`)?
+fn constructs(bl: ir::Block) -> boolean {
+  bl.name == "Object"
+    || (bl.name == "synthetic_tuple_return" && env_variable("LOFT_NO_TUPLE_LITERAL_SINK") == null)
+    || (bl.name == "EnumUnitLit" && env_variable("LOFT_NO_UNIT_VARIANT_SINK") == null)
+}
+
 // The statement form of `Set(v, <value branch>)`:
 // every arm tail `t` becomes `Set(ov, t)`, or null where an arm tail is not one a plain bind can
 // take as it is.  A `??` chain's own block is sunk as a unit, bound whole, never through its
 // hoisted `__ncc_N` temp (loft#1612).
 pub fn sink_set_into_arms(b: ir::Bundle, v: integer, ov: integer, value: ir::Node, f: ir::Function, beside_any: boolean) -> ir::Node? {
   match scope_fn::unspan(value) {
-    NdBlock { block } => if block[0]!.name == "ncc" || block[0]!.name == "Object" { return null; },
+    NdBlock { block } => if block[0]!.name == "ncc" || constructs(block[0]!) { return null; },
     _ => {}
   }
   if !sinkable(b, value, v, ov, f) || (!beside_any && !owners_beside_locals_only(value)) {
     return null;
   }
-  sink(value, v, ov)
+  sink(b, value, v, ov)
+}
+
+// port: copied_arm_value — the value a branch arm copies into a buffer of its own for the value form
+// (`if <X is null> null else { copy X into w; w }`), null where `arm` is no such copy.  Written out,
+// the arm binds the value itself, and that bind copies (`@FR-B-Copy`).  A call which may hand back
+// its argument is held first, and its value is the call.
+fn copied_arm_value(b: ir::Bundle, arm: ir::Node) -> ir::Node? {
+  if env_variable("LOFT_NO_COPIED_ARM_SINK") != null {
+    return null;
+  }
+  match scope_fn::unspan(arm) {
+    NdInsert { items } => {
+      if len(items) != 2 {
+        return null;
+      }
+      whole = copied_arm_value(b, items[1]!);
+      if whole == null {
+        return null;
+      }
+      match scope_fn::unspan(items[0]!) {
+        NdSet { var: held, inner: call } => match scope_fn::unspan(whole!) {
+          NdVar { n: x } => if held == x { call } else { null },
+          _ => null
+        },
+        _ => null
+      }
+    },
+    NdIf { cond, t: none, f: copy } => {
+      copies = match scope_fn::unspan(copy) { NdBlock { block } => block[0]!.name == "materialized_view_return", _ => false };
+      absent = match scope_fn::unspan(none) { NdCall { def_nr } => b.data.definitions[def_nr]!.name == "OpNullRefSentinel", _ => false };
+      if !copies || !absent {
+        return null;
+      }
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => if b.data.definitions[def_nr]!.name == "OpRefIsNull" && len(args) > 0 { args[0]! } else { null },
+        _ => null
+      }
+    },
+    _ => null
+  }
 }
 
 fn sinkable(b: ir::Bundle, tail: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
+  if copied_arm_value(b, tail) != null {
+    return true;
+  }
   match scope_fn::unspan(tail) {
     NdVar { n: x } => x == v || x == ov || (x < scope_fn::count(f) && !scope_fn::is_compiler_generated(f, x)),
     NdNull => true,
@@ -2572,7 +2724,7 @@ fn sinkable(b: ir::Bundle, tail: ir::Node, v: integer, ov: integer, f: ir::Funct
       if bl.name == "join-arm-owner" {
         return owner_block_call(bl) != null;
       }
-      if bl.name == "Object" {
+      if constructs(bl) {
         return scope_backings::construction_work_ref(tail, f) >= 0;
       }
       if bl.name == "ncc" {
@@ -2638,7 +2790,11 @@ fn owners_walk(n: ir::Node, st: vector<boolean>) {
 }
 
 // `sink`: every arm tail written out as `Set(ov, tail)`.
-fn sink(n: ir::Node, v: integer, ov: integer) -> ir::Node {
+fn sink(b: ir::Bundle, n: ir::Node, v: integer, ov: integer) -> ir::Node {
+  whole = copied_arm_value(b, n);
+  if whole != null {
+    return scope_fn::v_set(ov, whole!);
+  }
   match scope_fn::unspan(n) {
     NdVar { n: x } => if x == v || x == ov { return ir::NdInsert { items: [] }; },
     _ => {}
@@ -2652,25 +2808,25 @@ fn sink(n: ir::Node, v: integer, ov: integer) -> ir::Node {
           return scope_fn::v_set(ov, c!);
         }
       }
-      if bl.name == "Object" || bl.name == "ncc" {
+      if constructs(bl) || bl.name == "ncc" {
         return scope_fn::v_set(ov, n);
       }
       k = len(bl.operators);
       ops: vector<ir::Node> = [for i in 0..k { bl.operators[i]! }];
       if k > 0 {
-        ops[k - 1] = sink(bl.operators[k - 1]!, v, ov);
+        ops[k - 1] = sink(b, bl.operators[k - 1]!, v, ov);
       }
       return ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
     },
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: sink(inner, v, ov) },
-    NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: block_arm(sink(t, v, ov)), f: block_arm(sink(f, v, ov)) },
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: sink(b, inner, v, ov) },
+    NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: block_arm(sink(b, t, v, ov)), f: block_arm(sink(b, f, v, ov)) },
     NdInsert { items } => {
       k = len(items);
       if k == 0 {
         return n;
       }
       ops: vector<ir::Node> = [for i in 0..k - 1 { items[i]! }];
-      ops += [sink(items[k - 1]!, v, ov)];
+      ops += [sink(b, items[k - 1]!, v, ov)];
       return ir::NdInsert { items: ops };
     },
     _ => {}
@@ -2681,11 +2837,11 @@ fn sink(n: ir::Node, v: integer, ov: integer) -> ir::Node {
 // Each reassignment the scan wrote out, written
 // out in the body the analyses before the scan read (keyed by its binding and the text of the
 // value the scan saw; a value the scan built itself is never recorded, `built_depth`).
-pub fn rewrite_written_out(b: ir::Bundle, code: ir::Node, f: ir::Function, wv: vector<integer>, wt: vector<text>, hit: vector<boolean>) -> ir::Node {
+pub fn rewrite_written_out(b: ir::Bundle, code: ir::Node, f: ir::Function, wv: vector<integer>, wt: vector<text>, hit: vector<boolean>, in_loop: boolean = false) -> ir::Node {
   kids = scope_fn::children(code);
   n = code;
   if len(kids) > 0 {
-    n = ir_pass_tree::with_children(code, [for c in kids { rewrite_written_out(b, c, f, wv, wt, hit) }]);
+    n = ir_pass_tree::with_children(code, [for c in kids { rewrite_written_out(b, c, f, wv, wt, hit, in_loop || code is NdLoop) }]);
   }
   // The key is the value as the scan saw it, before its children were rewritten here: Rust
   // keys by the node's address, which a rewrite of a child leaves in place.
@@ -2710,7 +2866,7 @@ pub fn rewrite_written_out(b: ir::Bundle, code: ir::Node, f: ir::Function, wv: v
             }
           }
           hit[0] = true;
-          return stmt!;
+          return if in_loop { release_ahead_of_null_arms(b, stmt!, t, f) } else { stmt! };
         }
       }
     },

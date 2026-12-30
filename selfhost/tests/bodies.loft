@@ -7,12 +7,12 @@
 // the bytecode's call leaves it, on a program's own type table, and answers what this
 // program's own call of the same function answers.  Such a body does not answer before the
 // table is loaded.  (The text predicates and the text answers: `tests/crt_bodies.rs`.)
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_vm/src
 
-use loft_ir;
-use loft_vm;
 use ir;
 use load;
 use state;
+use state_ops;
 use types;
 use crt;
 
@@ -110,6 +110,8 @@ fn join_compiled(s: state::State, t: text, sep: character, with: text) -> text {
 #test
 fn test_a_body_on_records_waits_for_the_type_table() {
   s = machine();
+  // Unload any table a host runner loaded into the shared C shim before this test.
+  _ = crt::load_types([], 0);
   assert(crt::body_find("t_4text_split") >= 0, "split is carried");
   assert(split_compiled(s, "a,b", ',') == null, "no table loaded: the loft body runs");
   // A predicate names no type: it answers at once.

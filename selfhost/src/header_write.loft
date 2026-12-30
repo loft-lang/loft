@@ -15,13 +15,24 @@ use param_walk;
 use binds;
 use call_groups;
 use scope_placed_facts;
+use scope_closure_keep;
+use type_json;
 use scope_call_writes;
+use scope_fn;
 use opt_non_sentinel;
+use written_params;
 use program_layouts;
 use type_rows;
 
 pub const HEADER_SOURCE = 2;
 pub const STUB_SOURCE = 65535;
+
+const DT_FUNCTION = 1;
+const DT_VECTOR = 6;
+const DT_GENERIC = 9;
+
+// `data::MAIN_SOURCE`: the standard library is the source before it.
+const MAIN_SOURCE = 1;
 
 struct DefMapEntry {
   old_d: integer,
@@ -38,7 +49,13 @@ pub fn header_file_path(dir: text, label: text) -> text {
   "{dir}/{stem}.hdr"
 }
 
-fn is_loader_fn(nm: text) -> boolean {
+// `upgrade_names::is_loader`: the standard library's loaders, and a library's native of the name.  A
+// function of the program's own under one of the names loads nothing.
+fn is_loader_fn(d: const ir::Definition) -> boolean {
+  if d.source != 0 && d.native == "" {
+    return false;
+  }
+  nm = d.name;
   nm == "n_store_load" || nm == "n_store_load_url" || nm == "n_store_load_url_trusted" || nm == "n_swap_world" || nm.starts_with("n_store_parse_ahead")
 }
 
@@ -47,7 +64,7 @@ fn calls_loader(b: ir::Bundle, n: ir::Node) -> boolean {
   opt_non_sentinel::walk(n, fn(x: ir::Node) {
     match x {
       NdCall { def_nr, args: _ } => {
-        if def_nr >= 0 && def_nr < len(b.data.definitions) && is_loader_fn(b.data.definitions[def_nr]!.name) {
+        if def_nr >= 0 && def_nr < len(b.data.definitions) && is_loader_fn(b.data.definitions[def_nr]!) {
           hit[0] = true;
         }
       },
@@ -69,8 +86,68 @@ pub struct ParseBody {
   pub variables: ir::Function,
 }
 
+// The facts of function `d` as its body was parsed (`Data::parse_facts`).
+pub struct ParseFacts {
+  pub d: integer,
+  pub facts: vector<scope_placed_facts::FactPair>,
+}
+
+// What a header carries of the program as the parse left it: empty where no header is written.
+pub struct AsParsed {
+  pub bodies: hash<ParseBody[d]>,
+  pub facts: hash<ParseFacts[d]>,
+}
+
+// `placed_facts::snapshot_parse_facts`, taken before the scope pass changes a body.
+pub fn as_parsed(b: ir::Bundle, st: per_file::PlacedState) -> AsParsed {
+  out = AsParsed { bodies: [], facts: [] };
+  if per_file::write_dir() == "" && per_file::check_dir() == "" {
+    return out;
+  }
+  out.bodies = parse_bodies(b, st);
+  walk = fact_walk(b, st);
+  for d in b.data.definitions {
+    if d.def_type == 1 && d.rust == "" && len(d.code) > 0 && !(d.code[0]! is NdNull) {
+      facts = facts_at(b, walk, d#index);
+      if len(facts) > 0 {
+        out.facts += [ParseFacts { d: d#index, facts: facts }];
+      }
+    }
+  }
+  out
+}
+
+// What the facts of every function are read with, kept over one walk of the program.
+struct FactWalk {
+  program: scope_placed_facts::ProgramFacts,
+  proof: opt_non_sentinel::Proof,
+  cw_done: vector<boolean>,
+  cw_mask: vector<integer>,
+}
+
+fn fact_walk(b: ir::Bundle, st: per_file::PlacedState) -> FactWalk {
+  walk = FactWalk {
+    program: scope_placed_facts::program_facts(b, st),
+    proof: opt_non_sentinel::new_proof(b),
+    cw_done: scope_call_writes::memo_done(b),
+    cw_mask: scope_call_writes::memo_mask(b),
+  };
+  // What a function placed from its header hands on is what the header says.
+  for d in b.data.definitions {
+    for p in scope_placed_facts::placed_params(st, d#index, scope_placed_facts::FACT_HANDS_ON) ?? [] {
+      scope_call_writes::seed_hand_on(walk.cw_mask, d#index, p);
+    }
+  }
+  walk
+}
+
+// The facts of function `d` as its body stands.
+fn facts_at(b: ir::Bundle, walk: FactWalk, d: integer) -> vector<scope_placed_facts::FactPair> {
+  scope_placed_facts::facts_of_fn(b, walk.program, walk.proof, scope_call_writes::hand_ons(b, d, walk.cw_done, walk.cw_mask), d)
+}
+
 // The bodies of `b` a header carries, taken before the scope pass changes them.
-pub fn parse_bodies(b: ir::Bundle, placed: per_file::PlacedState) -> hash<ParseBody[d]> {
+fn parse_bodies(b: ir::Bundle, placed: per_file::PlacedState) -> hash<ParseBody[d]> {
   out: hash<ParseBody[d]> = [];
   for tb in placed.templates_before {
     out += [ParseBody { d: tb.d, code: tb.code, variables: tb.variables }];
@@ -107,7 +184,7 @@ pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
     }
     // Skip what the program makes for its own calls — spelled types, their variants and cascades,
     // a generic's instance, a copy for one call shape — and DT_VECTOR (6) and DT_UNKNOWN (0).
-    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || per_file::is_call_twin(d) || per_file::is_cascade_of_spelled_type(b, d#index) || d.def_type == 6 || d.def_type == 0 {
+    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || per_file::is_call_twin(d) || per_file::is_cascade_of_spelled_type(b, d#index) || per_file::is_vector_cascade(b, d#index) || d.def_type == 6 || d.def_type == 0 {
       continue;
     }
     out += [d#index];
@@ -395,10 +472,65 @@ fn stub_key_of(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer) -> text {
 // The key of a definition no type spells: its file's label, a variant's enum (two enums of one
 // file may each have a `Dot`), and its name.
 pub fn variant_key(b: ir::Bundle, label: text, def: ir::Definition) -> text {
+  // A generic's instance is named by its template and bindings (`D-Key`, @FR-G-Key), whichever
+  // file made it first.
+  if per_file::is_instance(def) {
+    return "{INSTANCE}{def.name}";
+  }
   if def.def_type == 4 && def.parent >= 0 && def.parent < len(b.data.definitions) {
     return "{label}::{b.data.definitions[def.parent]!.name}::{def.name}";
   }
   "{label}::{def.name}"
+}
+
+// The key prefix of a generic's instance.
+pub const INSTANCE = "instance:";
+
+// `headers::written_callees`: the functions the body of `of`, `d` or a copy of it, calls as `d`
+// was written, added to `out`.  A copy `d`'s body was moved into is read in place, and a call of
+// another function's copy, or back to `d` or to a copy still being read (`open`; `read` are all
+// those met), is one of the function it is a copy of.
+#recursive "a copy enters `read` before its body is read, and is read once"
+fn written_callees(b: ir::Bundle, d: integer, of: integer, open: vector<integer>, read: &vector<integer>, out: &vector<integer>) {
+  for n in b.data.definitions[of]!.code {
+    for c in call_groups::callees_of(n) {
+      o = per_file::origin_of(b, c);
+      if o == d && c != d && !open.contains(c) {
+        if !read.contains(c) {
+          read += [c];
+          written_callees(b, d, c, open + [c], read, out);
+        }
+      } else if !out.contains(o) {
+        out += [o];
+      }
+    }
+  }
+}
+
+// The key a `@calls` line names function `d_nr` by (`Keys::def`).
+fn callee_key(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer) -> text {
+  def = b.data.definitions[d_nr] ?? return "";
+  variant_key(b, lib_ids::label_of_source(tn, b, def.source), def)
+}
+
+// `headers::instance_template`: the template generic instance `def` was made from
+// (`i_<LEN><bindings>_<template>`, a library's with `@<library>` in its bindings), -1 for none.
+fn instance_template(tn: lib_ids::TypeNames, b: ir::Bundle, def: ir::Definition) -> integer {
+  if !per_file::is_instance(def) {
+    return -1;
+  }
+  name = binds::split_key_rest(def.name);
+  spelling = binds::split_key_spelling(def.name);
+  at = spelling.rfind("@");
+  for t in b.data.definitions {
+    if t.name != name || t.def_type != DT_GENERIC {
+      continue;
+    }
+    if if at == null { t.source <= MAIN_SOURCE } else { lib_ids::label_of_source(tn, b, t.source) == spelling[at! + 1..] } {
+      return t#index;
+    }
+  }
+  -1
 }
 
 // The struct `S` of definition `def`, a `__nullable<S>`: -1 for any other definition.
@@ -421,9 +553,11 @@ fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefM
   st.name = stub_key_of(tn, b, d_nr);
   st.source = STUB_SOURCE;
   st.code = [];
-  st.known_type = remap_tp_nr(tm, orig.known_type);
+  st.known_type = 65535;
   // A variant of a made enum is found under the enum its reader makes.
-  st.parent = if is_spelled_variant(b, orig) { remap_def_nr(dm, orig.parent) } else { -1 };
+  // An instance keeps its parameter types and names its template, which its reader makes it from.
+  template = instance_template(tn, b, orig);
+  st.parent = if is_spelled_variant(b, orig) { remap_def_nr(dm, orig.parent) } else if template >= 0 { remap_def_nr(dm, template) } else { -1 };
   st.closure_record = -1;
   st.instance_of = if orig.instance_of >= 0 { remap_def_nr(dm, orig.instance_of) } else { -1 };
   st.type_params = [];
@@ -444,7 +578,14 @@ fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefM
     }];
   } else {
     st.returned = [];
-    st.attributes = [];
+    st.attributes = if template < 0 { [] } else {
+      [for a in orig.attributes if !a.hidden {
+        na = a;
+        na.typedef = [for at in a.typedef { remap_type(at, dm) }];
+        na.value = [];
+        na
+      }]
+    };
   }
   fn_empty = orig.variables;
   fn_empty.variables = [];
@@ -465,35 +606,311 @@ fn fnv64_mix(h_hi: &integer, h_lo: &integer, s: text) {
   h_hi = ((h_hi ^ 255) * 16777619) & 4294967295;
 }
 
-pub fn compute_api_stamp(hdr_defs: vector<ir::Definition>, own_count: integer, fact_lines: vector<text>, type_keys: vector<text>) -> text {
-  hi = 2166136261;
-  lo = 3405691582;
-  for i in 0..own_count {
-    d = hdr_defs[i]!;
-    fnv64_mix(hi, lo, "{d.def_type}:{d.name}:{if d.pub_visible { 1 } else { 0 }}:{len(d.attributes)}:{len(d.returned)}:{len(d.code)}");
-    for a in d.attributes {
-      fnv64_mix(hi, lo, "a:{a.name}:{if a.hidden { 1 } else { 0 }}:{if a.work_buffer { 1 } else { 0 }}:{if a.pub_field { 1 } else { 0 }}");
+// One line of the stamp, or one key a stamped declaration names: in the order of the text.
+struct StampLine {
+  line: text
+}
+
+// `api_stamp`: what file `source` shows other files — the declarations another file can reach
+// (`pub`, a type a `pub` signature names, what such a definition holds; every declaration of a
+// `#package` file), each with what a caller reads of it, and the names its `pub use` passes on.  A
+// body, a private declaration, a line number and the file's own numbering are not in it, so an edit
+// to any of them leaves the files that use this one as they were.  `facts` holds what a caller reads
+// of each function's body, by place among `own_defs`.
+fn api_stamp(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per_file::PlacedState, tn: lib_ids::TypeNames, source: integer, own_defs: vector<integer>, facts: vector<text>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, nums: hash<per_file::NumberArg[op]>) -> text {
+  package = st.package_sources.contains(source);
+  shown: vector<integer> = [for d in own_defs if package || is_shown(b, st, d) { d#index }];
+  ref_defs: vector<integer> = [];
+  ref_tps: vector<integer> = [];
+  for i in shown {
+    def = declared_with(b, bodies, own_defs[i]!);
+    carried = per_file::body_carried(b, own_defs[i]!);
+    collect_refs_def(def, carried, nums, ref_defs, ref_tps);
+    for a in def.attributes {
+      for av in a.value { type_rows::collect(av, rows, ref_tps); }
+    }
+    if carried {
+      for c in def.code { type_rows::collect(c, rows, ref_tps); }
     }
   }
-  for fl in fact_lines {
-    fnv64_mix(hi, lo, fl);
+  // A number becomes the place of the key it names among the sorted keys: the file's own numbering
+  // moves with every declaration added before.
+  def_keys: sorted<StampLine[line]> = [];
+  for d in ref_defs {
+    if d >= 0 && d < len(b.data.definitions) {
+      k = stub_key_of(tn, b, d);
+      if def_keys[k] == null {
+        def_keys += [StampLine { line: k }];
+      }
+    }
   }
-  for tk in type_keys {
-    fnv64_mix(hi, lo, tk);
+  type_keys: sorted<StampLine[line]> = [];
+  for t in ref_tps {
+    k = lib_ids::key(tn, b, t);
+    if type_keys[k] == null {
+      type_keys += [StampLine { line: k }];
+    }
+  }
+  def_list: vector<text> = [for k in def_keys { k.line }];
+  type_list: vector<text> = [for k in type_keys { k.line }];
+  dm: hash<DefMapEntry[old_d]> = [];
+  for d in ref_defs {
+    if d >= 0 && d < len(b.data.definitions) {
+      dm += [DefMapEntry { old_d: d, new_d: place_of(def_list, stub_key_of(tn, b, d)) }];
+    }
+  }
+  tm: hash<TypeMapEntry[old_tp]> = [];
+  row_to: hash<type_rows::RowTo[old]> = [];
+  for t in ref_tps {
+    at = lib_ids::BASE_TYPES + place_of(type_list, lib_ids::key(tn, b, t));
+    tm += [TypeMapEntry { old_tp: t, new_tp: at }];
+    row_to += [type_rows::RowTo { old: t, to: at }];
+  }
+  lines: sorted<StampLine[line]> = [];
+  for i in shown {
+    d = own_defs[i]!;
+    shape = stamp_text(declaration_copy(b, bodies, d, dm, tm, names, rows, row_to, nums), per_file::body_carried(b, d));
+    line = "{stub_key_of(tn, b, d)}{facts[i] ?? ""} {shape}";
+    if lines[line] == null {
+      lines += [StampLine { line: line }];
+    }
+  }
+  traced = env_variable("LOFT_TRACE_HEADERS") != null;
+  hi = 2166136261;
+  lo = 3405691582;
+  for l in lines {
+    if traced {
+      eprintln("loft: api {per_file::get_source_label(st, b, source)} {l.line}");
+    }
+    fnv64_mix(hi, lo, l.line);
+  }
+  for k in def_list + type_list {
+    fnv64_mix(hi, lo, k);
+  }
+  fnv64_mix(hi, lo, if package { "package" } else { "" });
+  for ai in st.applied_imports {
+    if ai.into_source == source && ai.public {
+      fnv64_mix(hi, lo, "{per_file::get_source_label(st, b, ai.lib_source)} {ai.name} {ai.bind}");
+    }
   }
   "{hi:08x}{lo:08x}"
 }
 
+fn key_number(key: text) -> integer {
+  hi = 2166136261;
+  lo = 3405691582;
+  fnv64_mix(hi, lo, key);
+  lo
+}
+
+fn place_of(list: vector<text>, key: text) -> integer {
+  for k in list {
+    if k == key {
+      return k#index;
+    }
+  }
+  -1
+}
+
+// Does an importer receive `d`, or what holds it?
+fn is_shown(b: ir::Bundle, st: per_file::PlacedState, d: integer) -> boolean {
+  def = b.data.definitions[d]!;
+  if st.passed_on[d] ?? def.pub_visible {
+    return true;
+  }
+  def.parent != d && def.parent >= 0 && def.parent < len(b.data.definitions) && (st.passed_on[def.parent] ?? b.data.definitions[def.parent]!.pub_visible)
+}
+
+// A declaration as the stamp holds it (`comparable`, `without_lines`): no line, no file, and the
+// trailing work buffers in an order of their own, since a build appends them in the order its body
+// numbers their locals.
+fn stamp_text(def: ir::Definition, carried: boolean) -> text {
+  first = 0;
+  for a in def.attributes {
+    if !a.work_buffer {
+      first = a#index + 1;
+    }
+  }
+  attrs: vector<text> = [];
+  buffers: sorted<StampLine[line]> = [];
+  for a in def.attributes {
+    if a#index < first {
+      attrs += ["{a:j}"];
+    } else {
+      buffers += [StampLine { line: "{a.typedef:j} {a#index}" }];
+    }
+  }
+  // (The place only keeps two buffers of one type apart in the sort.)
+  for w in buffers {
+    attrs += [w.line[0..w.line.rfind(" ")!]];
+  }
+  bare = def;
+  bare.source = 0;
+  bare.attributes = [];
+  bare.store_facts = "";
+  bare.ref_evacuations = [];
+  if !carried {
+    bare.variables = ir::Function { name: "", file: "", variables: [], names: [], inline_refs: [] };
+  }
+  out = "{bare:j} {attrs.join(" ")}";
+  for mark in ["\"line\":", "\"pos\":", "{{\"NdLine\":{{\"n\":"] {
+    out = without_number(out, mark);
+  }
+  without_file(out)
+}
+
+// `s` with the number after each `mark` left out.
+fn without_number(s: text, mark: text) -> text {
+  out = "";
+  for part in s.split_text(mark) {
+    if part#index == 0 {
+      out += part;
+      continue;
+    }
+    n = 0;
+    #decreases part.size() - n
+    while n < part.size() && part.byte_at(n) >= 48 && part.byte_at(n) <= 57 {
+      n += 1;
+    }
+    out += "{mark}{part[n..part.size()]}";
+  }
+  out
+}
+
+// `s` with each file a position names left out.
+fn without_file(s: text) -> text {
+  mark = "\"file\":\"";
+  out = "";
+  for part in s.split_text(mark) {
+    if part#index == 0 {
+      out += part;
+    } else {
+      out += "{mark}{part[part.find("\"") ?? 0..part.size()]}";
+    }
+  }
+  out
+}
+
+// What the stamp holds of a fact's `answer` (`stamped_answer`): of a `par_write` verdict its keys,
+// without the witness chain, which depends on what else the build holds.
+fn stamped_answer(name: text, answer: text) -> text {
+  if name != "par_write" && !name.starts_with("par_write@") {
+    return answer;
+  }
+  [for e in answer.split_text("\u{1e}") { e.split_text("\u{1f}")[0] ?? e }].join(" ")
+}
+
+// The types the bodies of file `source` hold that no declaration of it names: the element type of
+// each vector, and each keyed collection a local has.
+struct HeldTypes {
+  vectors: vector<ir::TypeT>,
+  keyed: vector<ir::TypeT>
+}
+
+fn held_types(b: ir::Bundle, source: integer) -> HeldTypes {
+  out = HeldTypes { vectors: [], keyed: [] };
+  vector_keys: vector<text> = [];
+  keyed_keys: vector<text> = [];
+  for d in b.data.definitions {
+    if d.source != source {
+      continue;
+    }
+    if d.def_type == DT_VECTOR {
+      match scope_fn::base(d.returned[0] ?? ir::TyVoid) {
+        TyVector { inner } => note_type(inner, out.vectors, vector_keys),
+        _ => {}
+      }
+    }
+    // A template's body travels, and its rows are looked up where it is placed; one typed by a
+    // variable gets its row with the instance.
+    if d.def_type == DT_FUNCTION || d.def_type == DT_GENERIC {
+      for v in d.variables.variables {
+        t = scope_fn::base(v.type_def[0] ?? ir::TyVoid);
+        if is_keyed(t) && !names_type_var(b, t) {
+          note_type(t, out.keyed, keyed_keys);
+        }
+      }
+    }
+  }
+  out
+}
+
+fn note_type(t: ir::TypeT, list: &vector<ir::TypeT>, keys: &vector<text>) {
+  k = type_json::to_text(t);
+  if !keys.contains(k) {
+    keys += [k];
+    list += [t];
+  }
+}
+
+fn is_keyed(t: ir::TypeT) -> boolean {
+  (t is TyHash) || (t is TyIndex) || (t is TySorted) || (t is TyRadix) || (t is TyTrie)
+}
+
+fn names_type_var(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  defs: vector<integer> = [];
+  tps: vector<integer> = [];
+  collect_refs_type(t, defs, tps);
+  len([for d in defs if d >= 0 && d < len(b.data.definitions) && binds::is_type_var_placeholder(b, d) { 1 }]) > 0
+}
+
+fn sorted_names(names: vector<text>) -> vector<text> {
+  names.sort();
+  names
+}
+
 // Write `.hdr` and `.hdr.keys` for `source` to `hdr_path` (@PLN249).
 #long "inherited"
-pub fn write_header_for_source(
+// `reaches_of`: the files whose functions the bodies of file `source` call or take as a value, or
+// whose types it names from an importer, without using them.
+fn reaches_of(b: ir::Bundle, st: per_file::PlacedState, own_defs: vector<integer>, source: integer, used: vector<integer>) -> vector<integer> {
+  named: vector<integer> = [for t in st.importer_types if t.source == source { t.def }];
+  for d in own_defs {
+    for c in b.data.definitions[d]!.code {
+      note_static_callees(c, named);
+    }
+  }
+  sources: sorted<ReachedFile[source]> = [];
+  for d in named {
+    if d < 0 || d >= len(b.data.definitions) {
+      continue;
+    }
+    s = b.data.definitions[d]!.source;
+    if s > 1 && s != source && !used.contains(s) && sources[s] == null && per_file::get_source_path(st, s) != "" {
+      sources += [ReachedFile { source: s }];
+    }
+  }
+  [for r in sources { r.source }]
+}
+
+struct ReachedFile {
+  source: integer
+}
+
+// `static_callees`: the functions `n` calls and the ones it takes as a value.
+fn note_static_callees(n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdCall { def_nr, args: _ } => {
+      out += [def_nr];
+    },
+    NdFnRef { def_nr, var: _, t: _ } => {
+      out += [def_nr];
+    },
+    NdFnRefDnr { n: f } => {
+      out += [f];
+    },
+    _ => {}
+  }
+  for k in binds::children(n) {
+    note_static_callees(k, out);
+  }
+}
+
+fn write_header_for_source(
   b: ir::Bundle,
-  bodies: hash<ParseBody[d]>,
+  parsed: AsParsed,
   st: per_file::PlacedState,
-  c_refuses: vector<text>,
-  proof: opt_non_sentinel::Proof,
-  cw_done: vector<boolean>,
-  cw_mask: vector<integer>,
+  walk: FactWalk,
   source: integer,
   hdr_path: text
 ) -> boolean {
@@ -512,17 +929,33 @@ pub fn write_header_for_source(
   src_content = if src_file != "" { file(src_file).content() ?? "" } else { "" };
   src_len = src_content.size();
 
-  tn = lib_ids::type_names_with_labels(b, st.source_labels, len(st.source_labels) > 0);
+  tn = lib_ids::header_type_names(b, st.source_labels, len(st.source_labels) > 0);
   nums = per_file::def_number_args(b);
   ref_defs: vector<integer> = [];
   ref_tps: vector<integer> = [];
+  held = held_types(b, source);
+  shared: vector<per_file::SharedAttr> = [];
   for d_nr in own_defs {
-    collect_refs_def(declared_with(b, bodies, d_nr), per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
+    collect_refs_def(declared_with(b, parsed.bodies, d_nr), per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
+    // With the first declaration: a file that declares nothing has no body to hold one.
+    if d_nr#index == 0 {
+      for t in held.vectors + held.keyed {
+        collect_refs_type(t, ref_defs, ref_tps);
+      }
+    }
+    for nm in sorted_names([for sa in st.shared if sa.rec == d_nr { sa.name }]) {
+      for sa in st.shared {
+        if sa.rec == d_nr && sa.name == nm {
+          shared += [sa];
+          collect_refs_type(sa.tp, ref_defs, ref_tps);
+        }
+      }
+    }
   }
   rows = type_rows::row_args(b);
   body_tps: vector<integer> = [];
   for d_nr in own_defs {
-    def = declared_with(b, bodies, d_nr);
+    def = declared_with(b, parsed.bodies, d_nr);
     if per_file::body_carried(b, d_nr) {
       for c in def.code { type_rows::collect(c, rows, body_tps); }
     }
@@ -556,10 +989,26 @@ pub fn write_header_for_source(
     rd = ref_defs[idx]!;
     idx += 1;
     if rd >= 0 && rd < len(b.data.definitions) && !own_defs.contains(rd) && is_spelled_def(b.data.definitions[rd]!) {
-      collect_refs_def(b.data.definitions[rd]!, false, nums, ref_defs, ref_tps);
+      // Its key names the stub, so its own type number is not written (`headers::stub`).
+      named = b.data.definitions[rd]!;
+      named.known_type = 65535;
+      collect_refs_def(named, false, nums, ref_defs, ref_tps);
       of = nullable_of(b, b.data.definitions[rd]!);
       if of >= 0 && !ref_defs.contains(of) {
         ref_defs += [of];
+      }
+    }
+    if rd >= 0 && rd < len(b.data.definitions) && !own_defs.contains(rd) {
+      template = instance_template(tn, b, b.data.definitions[rd]!);
+      if template >= 0 {
+        if !ref_defs.contains(template) {
+          ref_defs += [template];
+        }
+        for a in b.data.definitions[rd]!.attributes {
+          if !a.hidden {
+            for at in a.typedef { collect_refs_type(at, ref_defs, ref_tps); }
+          }
+        }
       }
     }
     if rd >= 0 && rd < len(b.data.definitions) && is_spelled_variant(b, b.data.definitions[rd]!) {
@@ -600,7 +1049,7 @@ pub fn write_header_for_source(
   names = per_file::storing_names(home, src_file);
   hdr_defs: vector<ir::Definition> = [];
   for d_nr in own_defs {
-    hdr_defs += [declaration_copy(b, bodies, d_nr, dm, tm, names, rows, row_to, nums)];
+    hdr_defs += [declaration_copy(b, parsed.bodies, d_nr, dm, tm, names, rows, row_to, nums)];
   }
   for sd in stub_defs {
     stub = make_stub(tn, b, sd, dm, tm);
@@ -647,6 +1096,9 @@ pub fn write_header_for_source(
     lp = per_file::get_source_path(st, ls);
     klines += ["@use {lbl}\t{per_file::stored_file(home, lp)}"];
   }
+  for ls in reaches_of(b, st, own_defs, source, used_libs) {
+    klines += ["@reaches {per_file::get_source_label(st, b, ls)}\t{per_file::stored_file(home, per_file::get_source_path(st, ls))}"];
+  }
   for ai in st.applied_imports {
     if ai.into_source == source {
       lbl = per_file::get_source_label(st, b, ai.lib_source);
@@ -680,11 +1132,26 @@ pub fn write_header_for_source(
 
   bodied_ix: vector<text> = [];
   fact_lines: vector<text> = [];
+  closure_bits: vector<text> = [];
+  values = [for d in own_defs if b.data.definitions[d]!.value_struct { "{d#index}" }];
+  if len(values) > 0 {
+    fact_lines += ["@value {values.join(" ")}"];
+  }
+  // The type variables with bounds, whose methods are keyed as stubs of those bounds.
+  holders = [for d in own_defs if len(b.data.definitions[d]!.bounds) > 0 && binds::is_type_var_placeholder(b, d) { "{d#index}" }];
+  if len(holders) > 0 {
+    fact_lines += ["@holders {holders.join(" ")}"];
+  }
   param_walks = [for kind in 0..3 { param_walk::new(kind) }];
+  written_memo: vector<written_params::WrittenParamsMemo> = [];
   mint_nothing: vector<text> = [];
   answers = own::new_state(own::ops_of(b));
   from_defs: vector<integer> = own_defs + stub_defs;
   to_defs: vector<integer> = [for idx2 in 0..len(from_defs) { idx2 }];
+  // The stamp names a definition by its key: the file's own numbering is not in it.
+  to_keys: vector<integer> = [for fd in from_defs { key_number(stub_key_of(tn, b, fd)) }];
+  // What a caller reads of each function's body, by place, for the stamp (`body_facts`).
+  shown_facts: vector<text> = [for d in own_defs { if b.data.definitions[d]!.value_struct { " value" } else { "" } }];
 
   for i in 0..own_count {
     d_nr = own_defs[i]!;
@@ -694,18 +1161,23 @@ pub fn write_header_for_source(
       if def.synthetic != "lambda_instance" {
         bodied_ix += ["{i}"];
       }
-      ws = scope_placed_facts::writes_of_fn(b, d_nr);
+      at_fact = len(fact_lines);
+      shown = " bodied";
+      ws = scope_placed_facts::writes_of_fn(b, d_nr, written_memo);
       if len(ws) > 0 {
         fact_lines += ["@writes {i} {[for p in ws { "{p}" }].join(" ")}"];
       }
       // `@calls <i> <own_key> <callee_keys...>` (@PLN249 B18 step 1): direct non-operator callees.
-      own_fk = lib_ids::fn_key(tn, b, d_nr);
+      own_fk = callee_key(tn, b, d_nr);
       callees: vector<text> = [];
-      for cd in call_groups::callees_of(def.code[0]!) {
+      called: vector<integer> = [];
+      read_copies: vector<integer> = [];
+      written_callees(b, d_nr, d_nr, [], read_copies, called);
+      for cd in called {
         if cd >= 0 && cd < len(b.data.definitions) {
           cdef = b.data.definitions[cd]!;
           if cdef.def_type == 1 && !cdef.name.starts_with("Op") {
-            cfk = lib_ids::fn_key(tn, b, cd);
+            cfk = callee_key(tn, b, cd);
             if cfk != "" && !callees.contains(cfk) {
               callees += [cfk];
             }
@@ -722,6 +1194,7 @@ pub fn write_header_for_source(
       }
       if binds::never_mints(b, answers.ops, d_nr) {
         mint_nothing += ["{i}"];
+        shown += " never_mints";
       }
       if binds::hidden_return_buffer_attr(def) != null {
         live = if binds::answers_live_buffer(b, d_nr, []) { own::BUFFER_LIVE } else { 0 };
@@ -730,25 +1203,61 @@ pub fn write_header_for_source(
           fact_lines += ["@buffer {i} {bits}"];
         }
       }
-      tail_c = if len(callees) > 0 { " {callees.join(" ")}" } else { "" };
-      fact_lines += ["@calls {i} {own_fk}{tail_c}"];
+      // (Each line names its function by place, which no caller reads.)
+      for fl in fact_lines[at_fact..len(fact_lines)] {
+        cols = fl.split(' ');
+        shown += " {cols[0]} {cols[2..len(cols)].join(" ")}";
+      }
+      // A key holding a space could not be read back; a function without the line has no edges.
+      if len(callees) > 0 && !own_fk.contains(" ") && len([for k in callees if k.contains(" ") { 1 }]) == 0 {
+        fact_lines += ["@calls {i} {own_fk} {callees.join(" ")}"];
+      }
+      for cp in scope_closure_keep::closure_param_facts(b, d_nr) {
+        closure_bits += ["{i}:{cp.p}:{cp.bits}"];
+        shown += " closure {cp.p}:{cp.bits}";
+      }
 
-      for fp in scope_placed_facts::facts_of_fn(b, c_refuses, proof, scope_call_writes::hand_ons(b, d_nr, cw_done, cw_mask), d_nr) {
+      was = parsed.facts[d_nr];
+      for fp in scope_placed_facts::with_parsed(facts_at(b, walk, d_nr), if was == null { [] } else { was!.facts }) {
         ans = scope_placed_facts::renumber_defs(fp.answer, from_defs, to_defs);
         fact_lines += ["@fact {i} {fp.name} {ans}"];
+        shown += " {fp.name}={stamped_answer(fp.name, scope_placed_facts::renumber_defs(fp.answer, from_defs, to_keys))}";
       }
       late = per_file::late_text_fact(st, d_nr);
       if late != "" {
         fact_lines += ["@fact {i} {scope_placed_facts::FACT_LATE_TEXT} {late}"];
+        shown += " {scope_placed_facts::FACT_LATE_TEXT}={late}";
       }
+      shown_facts[i] = "{shown_facts[i]!}{shown}";
     }
   }
 
   if len(mint_nothing) > 0 {
     fact_lines += ["@never_mints {mint_nothing.join(" ")}"];
   }
+  if len(closure_bits) > 0 {
+    fact_lines += ["@closure_params {closure_bits.join(" ")}"];
+  }
 
-  stamp = compute_api_stamp(hdr_defs, own_count, fact_lines, type_keys);
+  for d in own_defs {
+    mark = st.marks[d] ?? "";
+    if mark != "" {
+      fact_lines += ["@mentions {d#index} {mark}"];
+    }
+    n = per_file::declared_count(st, d);
+    if n != null && n! < len(b.data.definitions[d]!.attributes) {
+      fact_lines += ["@declared {d#index} {n!}"];
+    }
+  }
+  for sa in shared {
+    fact_lines += ["@shared {remap_def_nr(dm, sa.rec)}\t{sa.name}\t{type_json::to_text(remap_type(sa.tp, dm))}"];
+  }
+  if own_count > 0 {
+    fact_lines += [for t in held.vectors { "@vector {type_json::to_text(remap_type(t, dm))}" }];
+    fact_lines += [for t in held.keyed { "@keyed {type_json::to_text(remap_type(t, dm))}" }];
+  }
+
+  stamp = api_stamp(b, parsed.bodies, st, tn, source, own_defs, shown_facts, names, rows, nums);
   klines += ["@api {stamp}"];
   if len(bodied_ix) > 0 {
     klines += ["@bodied {bodied_ix.join(" ")}"];
@@ -760,19 +1269,32 @@ pub fn write_header_for_source(
   kf.write("{klines.join("\n")}\n").ok()
 }
 
-// Entry called from `lil_middle` when `LOFT_WRITE_HEADERS` or `LOFT_CHECK_HEADERS` is set.
-pub fn write_or_check_headers(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per_file::PlacedState) -> text {
-  wdir = per_file::write_dir();
-  cdir = per_file::check_dir();
-  if wdir == "" && cdir == "" {
-    return "";
-  }
+// `headers::written_sources`: the files whose headers this run writes, each one it parsed.
+pub fn written_sources(b: ir::Bundle, st: per_file::PlacedState) -> vector<integer> {
   sources: vector<integer> = [];
   for d in b.data.definitions {
     if d.source > 1 && !st.placed_sources.contains(d.source) && !sources.contains(d.source) {
       sources += [d.source];
     }
   }
+  // A file that declares nothing (`pub use shape::*;` alone) is used all the same: its header
+  // carries what it hands on.
+  for sp in st.source_paths {
+    if sp.source > 1 && !st.placed_sources.contains(sp.source) && !sources.contains(sp.source) {
+      sources += [sp.source];
+    }
+  }
+  sources
+}
+
+// Entry called from `lil_middle` when `LOFT_WRITE_HEADERS` or `LOFT_CHECK_HEADERS` is set.
+pub fn write_or_check_headers(b: ir::Bundle, parsed: AsParsed, st: per_file::PlacedState) -> text {
+  wdir = per_file::write_dir();
+  cdir = per_file::check_dir();
+  if wdir == "" && cdir == "" {
+    return "";
+  }
+  sources = written_sources(b, st);
   // A library job knows its own files alone: the program's build says what is linked.
   if wdir != "" && len(per_file::unit_use_binds()) == 0 && !program_layouts::store_links(wdir, b, st) {
     return "cannot write the program's linked types";
@@ -781,21 +1303,12 @@ pub fn write_or_check_headers(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per
     return "";
   }
   layouts = if wdir != "" { program_layouts::layouts_text(b, st) } else { "" };
-  c_refuses = scope_placed_facts::compute_c_refuses(b, st);
-  proof = opt_non_sentinel::new_proof(b);
-  // What a function placed from its header hands on is what the header says.
-  cw_done = scope_call_writes::memo_done(b);
-  cw_mask = scope_call_writes::memo_mask(b);
-  for d in b.data.definitions {
-    for p in scope_placed_facts::placed_params(st, d#index, scope_placed_facts::FACT_HANDS_ON) ?? [] {
-      scope_call_writes::seed_hand_on(cw_mask, d#index, p);
-    }
-  }
+  walk = fact_walk(b, st);
   for s in sources {
     lbl = per_file::get_source_label(st, b, s);
     if wdir != "" {
       hp = header_file_path(wdir, lbl);
-      if !write_header_for_source(b, bodies, st, c_refuses, proof, cw_done, cw_mask, s, hp) {
+      if !write_header_for_source(b, parsed, st, walk, s, hp) {
         return "cannot write header {hp}";
       }
       if !file(program_layouts::layouts_file(hp)).write(layouts).ok() {

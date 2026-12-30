@@ -13,6 +13,7 @@ use binds;
 use fold;
 use el_vars;
 use el_types;
+use el_ex_assign_link;
 use el_schema;
 use el_convert;
 use frame;
@@ -263,13 +264,8 @@ pub fn gives_away_its_store(e: el::El, code: ir::Node, vars: el_vars::Vars? = nu
   match el_ir::unspan(code) {
     NdCall { def_nr, args } => {
       cd = el::def(e, def_nr);
-      // (A call of the function being read, which hands a parameter back: the borrow Rust's
-      // first pass gave its result, which this port's delivery names only at the tail.)
-      if def_nr == e.context && e.self_view_tail {
-        return false;
-      }
       // @FR-B-RefType-Return — a place-returning call never hands over a fresh store.
-      starts_with(cd.name, "n_") && !((cd.code[0] ?? ir::NdNull) is NdNull) && !cd.returned_ref && !returns_argument_view(cd) && !answers_caller_buffer(e, vars, def_nr, args)
+      starts_with(cd.name, "n_") && !binds::native_callee(e.b, def_nr) && !cd.returned_ref && !returns_argument_view(cd) && !answers_caller_buffer(e, vars, def_nr, args)
     },
     NdBlock { block } => block[0].name == "Object",
     _ => false
@@ -368,9 +364,9 @@ pub fn is_amp_place(e: el::El, n: ir::Node) -> boolean {
       }
       if el::def(e, def_nr).returned_ref {
         // (`returned_ref_param`: the one parameter the return type borrows.)
-        ds = el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid);
-        if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(args) {
-          return is_amp_place(e, args[ds[0]!]);
+        p = el::def(e, def_nr).returned_ref_param;
+        if p < len(args) {
+          return is_amp_place(e, args[p]!);
         }
         return len([for a in args if is_amp_place(e, a) { 1 }]) > 0;
       }
@@ -961,22 +957,9 @@ fn local_record_tuple_elems(e: el::El, context: integer, local: text) -> vector<
 
 fn peel_amp_mat(e: el::El, rhs: ir::Node) -> vector<ir::Node> {
   match el_ir::unspan(rhs) {
-    NdBlock { block } => {
-      bl = block[0];
-      if bl.name == "materialized_amp_field" && len(bl.operators) == 4 {
-        match el_ir::unspan(bl.operators[2]!) {
-          NdCall { def_nr, args } => {
-            if el::def(e, def_nr).name == "OpCopyRecord" && len(args) == 3 && el_ir::unspan(bl.operators[3]!) is NdVar {
-              return [el_ir::unspan(bl.operators[3]!), args[0]!];
-            }
-          },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
+    NdBlock { block } => el_ex_assign_link::peel_materialized(e, block[0]),
+    _ => []
   }
-  []
 }
 
 fn unbox_tuple_amp_reads(e: el::El, vars: el_vars::Vars, n: ir::Node, tvars: vector<integer>, tdefs: vector<integer>, dropped: &vector<integer>) -> ir::Node {
@@ -1063,6 +1046,21 @@ fn unbox_tuple_amp_reads(e: el::El, vars: el_vars::Vars, n: ir::Node, tvars: vec
   }
 }
 
+// The op that refills a cleared vector place of type `t` (`Parser::nullable_place`): a nullable
+// place may be given an absent value (`@FR-B-Ref-Write`), which the replace carries into the slot
+// where an append to the cleared place leaves an empty vector.
+pub fn refill_op(t: ir::TypeT) -> text {
+  if nullable_place(t) { "OpReplaceVector" } else { "OpAppendVector" }
+}
+
+fn nullable_place(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner: _ } => true,
+    TyRefVar { inner } => nullable_place(inner),
+    _ => false
+  }
+}
+
 fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: vector<integer>, tvars: vector<integer>, tdefs: vector<integer>, dropped: &vector<integer>) -> ir::Node {
   u = match n {
     NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: settle_amp_link_sets(e, vars, inner, amp_vars, tvars, tdefs, dropped) }; },
@@ -1129,7 +1127,7 @@ fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: v
         el_ir::v_set(tmp, ir::NdNull),
         el::cl(e, "OpReplaceVector", [ir::NdVar { n: tmp }, rhs, ir::NdInt { n: rec_tp }]),
         el::cl(e, "OpClearVector", [ir::NdVar { n: lhs }]),
-        el::cl(e, "OpAppendVector", [ir::NdVar { n: lhs }, ir::NdVar { n: tmp }, ir::NdInt { n: rec_tp }])
+        el::cl(e, refill_op(inner), [ir::NdVar { n: lhs }, ir::NdVar { n: tmp }, ir::NdInt { n: rec_tp }])
       ] };
       return write;
     },
@@ -1935,6 +1933,22 @@ pub fn wrap_place_call(e: el::El, vars: el_vars::Vars, d: integer, call: ir::Nod
   ex(call, ret_tp)
 }
 
+// The call `call` of definition `d` as a dispatcher's `return` answers it (`@FR-B-RefType-Return`):
+// a returned place is held in `_plink_N` first, as any function returning such a call holds it.
+pub fn dispatched_place(e: el::El, vars: el_vars::Vars, d: integer, call: ir::Node) -> ir::Node {
+  ret = el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid);
+  slot = slot_place_return_param(e, d) >= 0;
+  if !el::def(e, d).returned_ref || e.returned_ref_ool.contains(d) || !(slot || el_types::base(ret) is TyRefVar) {
+    return call;
+  }
+  w = wrap_place_call(e, vars, d, call, ret, match call { NdCall { args } => args, _ => [] });
+  if slot {
+    return lower_slot_return_leaf(e, vars, w.code, ret);
+  }
+  r = prepare_place_return_expr(e, vars, w.code, w.tp, ret);
+  if r == null { w.code } else { r!.code }
+}
+
 pub fn wrap_predicted_place_call(e: el::El, vars: el_vars::Vars, d: integer, code: ir::Node, ret_tp: ir::TypeT, arg_tps: vector<ir::TypeT> = []) -> Ex {
   if !el::def(e, d).returned_ref {
     return ex(code, ret_tp);
@@ -2421,18 +2435,4 @@ pub fn amp_decl_rhs(e: el::El, vars: el_vars::Vars, v: integer, declared: ir::Ty
     }
   }
   x
-}
-
-// The variable whose record a stash of `value` views, or -1 (`Parser::stash_views`): a projection
-// (`s.h`, `v[i]`) views its root (`@FR-B-View`), and a tuple's member stands in a holder of its
-// own, which its copy ends in and which releases it (`@FR-H-FreeTwice`).
-pub fn stash_views(e: el::El, value: ir::Node) -> integer {
-  match el_ir::unspan(value) {
-    NdCall { def_nr, args } => if starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 { place_root(e, args[0]) } else { -1 },
-    NdTupleGet { var } => var,
-    NdBlock { block } => if block[0].name == "tuple_member_copy" || block[0].name == "tuple_member_move" {
-      match el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) { NdVar { n } => n, _ => -1 }
-    } else { -1 },
-    _ => -1
-  }
 }

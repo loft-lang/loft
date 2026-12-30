@@ -594,15 +594,20 @@ pub fn author_spelling(name: &str) -> String {
 }
 
 /// `f#1` → `f`: the numeric suffix [`Function::loop_binding`] gives a second binding of one
-/// name.  Only that suffix: `f#index` and `f#count` are names the author writes themselves.
+/// name, or the `f#b1` of [`Function::body_local_binding`].  Only those: `f#index` and `f#count`
+/// are names the author writes themselves.
 fn without_binding_number(name: &str) -> &str {
     match name.rsplit_once('#') {
-        Some((written, nr))
-            if !written.is_empty() && !nr.is_empty() && nr.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            written
+        Some((written, nr)) => {
+            let nr = nr.strip_prefix('b').unwrap_or(nr);
+            let numbered = !nr.is_empty() && nr.bytes().all(|b| b.is_ascii_digit());
+            if numbered && !written.is_empty() {
+                written
+            } else {
+                name
+            }
         }
-        _ => name,
+        None => name,
     }
 }
 
@@ -2631,10 +2636,20 @@ impl Function {
         without_binding_number(self.name(var_nr))
     }
 
+    /// The own name of the `&` link whose record local `v` holds (`Parser::hold_group_record`).
+    #[must_use]
+    pub fn holds_record_of(&self, v: u16) -> Option<&str> {
+        let (link, nr) = self.label(v).strip_prefix("_held_")?.rsplit_once('_')?;
+        nr.bytes().all(|b| b.is_ascii_digit()).then_some(link)
+    }
+
     /// [`Self::written_name`], and for the result of a `par` loop the name its clause gives it:
     /// the loop's local is `_r_par1` where the author wrote `par(r = …)`.  For a message only.
     #[must_use]
     pub fn shown_name(&self, var_nr: u16) -> &str {
+        if let Some(link) = self.holds_record_of(var_nr) {
+            return without_binding_number(link);
+        }
         let name = self.written_name(var_nr);
         // Asked of the KIND: the row stands for the author's name, so it counts as named by them.
         if self
@@ -3646,6 +3661,18 @@ impl Function {
     #[track_caller]
     pub fn var(&self, name: VarName) -> u16 {
         self.find(name).unwrap_or(u16::MAX)
+    }
+
+    /// `@FR-B-Scope` — the program's local whose own name is `own` (`q`, `q#300091`), whichever
+    /// variable the spelling reaches now; a parameter whose name passed to a local is that local.
+    pub fn var_by_own_name(&self, own: &str) -> u16 {
+        let named = self.var(VarName::written(own));
+        if named != u16::MAX && self.name(named) == own {
+            return named;
+        }
+        (0..self.next_var())
+            .find(|&v| !self.is_argument(v) && self.name(v) == own)
+            .unwrap_or(named)
     }
 
     /// `@FR-L-CapScalar` / `@FR-L-CapHeap` — every variable a lambda may capture, under the
@@ -6472,6 +6499,56 @@ impl Function {
                     concept_ref: "@F100",
                 });
             }
+        }
+    }
+
+    /// `@FR-T-Record` — a tuple's type is its members' types, and a written `null` names none.
+    /// Where a context gives one (a parameter, another arm, a declared local) the member has it;
+    /// a value the body still holds at `(null, integer)` has no layout, so it is refused here,
+    /// once, and the cure is to write the type.  Asked of what the body holds rather than of the
+    /// literal, which may still meet its context after it is parsed.
+    pub fn refuse_untyped_members(&self, lexer: &mut Lexer, data: &Data, body: &Value) {
+        for (nr, var) in self.variables.iter().enumerate() {
+            let nr = u16::try_from(nr).unwrap_or(u16::MAX);
+            if var.argument
+                || !Self::holds_untyped_member(data, &var.type_def, false)
+                || !body.reads_var(nr)
+            {
+                continue;
+            }
+            let spelled = self.written_name(nr);
+            let holder = if spelled.starts_with('_') || spelled.contains(['#', ' ']) {
+                "this tuple".to_string()
+            } else {
+                format!("the tuple in `{spelled}`")
+            };
+            lexer.to(var.source);
+            let said = Self::untyped_member_message(&holder);
+            diagnostic!(lexer, Level::Error, "{said}");
+            return;
+        }
+    }
+
+    /// What `refuse_untyped_members` says of `holder`, and a list literal of its element.
+    pub(crate) fn untyped_member_message(holder: &str) -> String {
+        format!(
+            "a member of {holder} is `null` and has no type — write the type of the tuple, \
+             as in `r: (text?, integer) = (null, 5)`"
+        )
+    }
+
+    /// Is a member of a tuple in `tp` typed by nothing but a written `null`?
+    pub(crate) fn holds_untyped_member(data: &Data, tp: &Type, member: bool) -> bool {
+        match tp.base() {
+            Type::Null => member,
+            Type::Tuple(elems) => elems
+                .iter()
+                .any(|e| Self::holds_untyped_member(data, e, true)),
+            Type::Vector(inner, _) => Self::holds_untyped_member(data, inner, false),
+            Type::Reference(d, _) => data
+                .boxed_tuple(*d)
+                .is_some_and(|t| Self::holds_untyped_member(data, &t, false)),
+            _ => false,
         }
     }
 

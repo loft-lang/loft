@@ -108,12 +108,7 @@ impl Scopes<'_> {
         ) {
             return None;
         }
-        let own = self.record_field_pos(
-            function,
-            data,
-            rec,
-            &format!("{}__own", function.written_name(c)),
-        )?;
+        let own = self.record_slot_pos(function, data, rec, c, "__own")?;
         let mut temps =
             super::capture_adoption::join_arm_holders(function, &self.capture_build_backing, c);
         // The copy a place arm took of its own (`lift_join_arm_tails`, `@FR-B-Copy`): made in this
@@ -252,27 +247,32 @@ impl Scopes<'_> {
     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
     fn capture_slot_pos(&self, function: &Function, data: &Data, rec: u16, c: u16) -> Option<i32> {
         let c = *self.var_mapping.get(&c).unwrap_or(&c);
-        self.record_field_pos(function, data, rec, function.written_name(c))
+        self.record_slot_pos(function, data, rec, c, "")
             .map(i32::from)
     }
 
-    fn record_field_pos(
+    /// The byte position of the slot of record local `rec` that holds capture `c`, or of the one
+    /// beside it that `suffix` names.
+    fn record_slot_pos(
         &self,
         function: &Function,
         data: &Data,
         rec: u16,
-        field: &str,
+        c: u16,
+        suffix: &str,
     ) -> Option<u16> {
         let rec = *self.var_mapping.get(&rec).unwrap_or(&rec);
         let Type::Reference(record, _) = function.tp(rec).base() else {
             return None;
         };
-        if data.attr(*record, field) == usize::MAX {
+        let slot = super::capture_builds::local_slot(data, function, *record, c, suffix);
+        if slot == usize::MAX {
             return None;
         }
-        let pos = self
-            .database
-            .position(data.def(*record).known_type(), field);
+        let pos = self.database.position(
+            data.def(*record).known_type(),
+            &data.attr_name(*record, slot),
+        );
         (pos != u16::MAX).then_some(pos)
     }
 
@@ -1044,6 +1044,13 @@ impl Scopes<'_> {
                         let mut ops = Vec::new();
                         if let Some(hook) = self.witness_hook(function, data, v, w) {
                             ops.push(hook);
+                        }
+                        // The store to build in is the one the local owns.  A local that borrows
+                        // another's on this path (`cur = cur.kids[0]!` in the arm beside, a pass
+                        // earlier, names the read's own temp) would be built in that one
+                        // (`@FR-B-View`).  `LOFT_NO_OWNED_REBUILD=1` builds in what it holds.
+                        if !crate::env_once!(std::env::var_os("LOFT_NO_OWNED_REBUILD").is_some()) {
+                            ops.push(witness_points_at(v, w, data));
                         }
                         ops.push(v_set(
                             w,

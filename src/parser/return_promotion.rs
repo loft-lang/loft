@@ -126,8 +126,12 @@ impl Parser {
     /// After the first promotion the attr carries the promoted local's
     /// name (the attr↔var coupling is by name), so the var is looked up
     /// through the attr's CURRENT name.  Returns None when the context
-    /// has no hidden heap attr or its var is not in this fn's table.
+    /// has no hidden heap attr or its var is not in this fn's table, and outside any function: a
+    /// parameter's default is read before the function it belongs to is recorded.
     pub(crate) fn return_buffer(&self) -> Option<(u16, u16)> {
+        if self.context == u32::MAX {
+            return None;
+        }
         let def = self.data.def(self.context);
         let a_idx = def.hidden_return_buffer_attr()?;
         let a = &def.attributes()[a_idx];
@@ -332,6 +336,10 @@ impl Parser {
             let views_another = self.vars.tp(r.local).depend().iter().any(|d| *d != r.local);
             if views_another
                 || binds_from_coalesce(&self.data.def(ctx).code, r.local)
+                || self.var_bound_to_unnamed_part(
+                    std::slice::from_ref(&self.data.def(ctx).code),
+                    r.local,
+                )
                 || self.nullable_record_views_a_temp(
                     std::slice::from_ref(&self.data.def(ctx).code),
                     r.local,
@@ -1956,6 +1964,7 @@ impl Parser {
                 self.expression(&mut v)
             };
             self.ret_site_reads(ret_at, ret_mark);
+            self.note_lambda_answer(&t);
             self.check_returned("return");
             if r_type == Type::Void {
                 diagnostic!(
@@ -2148,19 +2157,13 @@ impl Parser {
                     //
                     // loft#1977 — and a stored `reference<T>` read, whose record no frame owns.
                     //
-                    // `@FR-O-Buffer` — and a call through a fn-ref PARAMETER: it answers a
-                    // store of its own (or the caller's closure's capture), never the buffer
-                    // this function was handed.  The tail selector copies it (loft#1185's
-                    // leg); returned bare here, the caller freed its empty buffer and only
-                    // the run-time hand-up released the answer.
+                    // A call through a fn-ref PARAMETER is none of them: it answers a store of
+                    // its own, handed up as it stands, and the caller releases what it is
+                    // handed (`@FR-O-Opaque`).
                     if self.return_projects_into_local(&v)
                         || self.return_copies_a_leasing_value(&v)
                         || self.return_views_a_capture(ls, std::slice::from_ref(&v))
                         || self.return_reads_a_stored_reference(&v)
-                        || (Self::tail_calls_a_fnref_parameter(&v, &self.vars)
-                            && !crate::env_once!(
-                                std::env::var_os("LOFT_NO_RETURN_FNREF_COPY").is_some()
-                            ))
                     {
                         // The returned expression points INTO something this
                         // function frees — a field of an inline call's temporary
@@ -2349,11 +2352,15 @@ impl Parser {
                 // __ref_1 instead.
                 //
                 // A `vector<T>?` is delivered here where it is a view of a parameter — the
-                // parameter itself or a member of it (`return w`, `return t.xs`); every other
-                // nullable value has its own delivery at the end of the body
-                // (`deliver_mid_vector_returns`).
+                // parameter itself or a member of it (`return w`, `return t.xs`) — or a member read
+                // through a local (`r = mk(); return r.ys`), whose record this frame frees before
+                // the caller reads the answer (`@FR-F-Ret`).  Every other nullable value has its
+                // own delivery at the end of the body (`deliver_mid_vector_returns`).
                 if let Type::Vector(elm_tp, dep) = t.base()
-                    && (!matches!(t, Type::Optional(_)) || self.views_a_parameter(&v))
+                    && (!matches!(t, Type::Optional(_))
+                        || self.views_a_parameter(&v)
+                        || (matches!(v.unspan(), Value::Call(..) | Value::TupleGet(..))
+                            && self.return_projects_into_local(&v)))
                 {
                     let ref1_var = self.vars.var(VarName::made("__ref_1"));
                     // `__ref_1` is the promoted-local name after ref_return renames

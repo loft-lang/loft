@@ -57,9 +57,8 @@ use el_ex_substitute;
 // which every use inlines.  The value is read in a frame of its own, its temporaries numbered from
 // zero whatever was parsed before it, on both passes, and the
 // second pass's value and type replace the first's, which read an incomplete definition table
-// (`@FR-F-Order`).  A declared type, and a
-// value other than a plain scalar or a literal text — a vector, a record, a text assembled in a
-// buffer, anything that names a slot — are refused by name.
+// (`@FR-F-Order`).  A vector and a record are pre-built in the constant store; any other value is
+// pasted at each use, so one that names a slot is refused at the declaration.
 #long "inherited"
 pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integer?) {
   if value == null {
@@ -94,6 +93,11 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   if el_types::is_unknown(x.tp) {
     // (`constant_into_declared` answers the declared type whatever the value is.)
     if e.first_pass && declared != null {
+      // (A declared type says nothing of the value: the body sweep reads it again,
+      // `is_forward_constant`.)
+      if e.header_sweep == 1 && !e.forward_constants.contains(d) {
+        e.forward_constants += [d];
+      }
       el::set_returned(e, d, declared!);
       e.b.data.definitions[d].code = [x.code];
       return;
@@ -205,7 +209,6 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
       x = el_ex_base::Ex { code: ir::NdText { s: ft! }, tp: ir::TyText { dep: [] } };
     }
   }
-  plain = el_convert::plain_scalar(x.tp) || x.tp is TyText;
   // A value that names a slot of the scratch frame needs a temporary the use site does not have
   // (loft#744) — except a text constant's own `__work_N` text buffer(s), rebound at each paste site.
   slot = false;
@@ -220,8 +223,8 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   }
   // (A value with a slot is refused on the second pass, as Rust refuses it: the program's other errors are
   // found there too.)
-  if !plain || (slot && !e.first_pass) {
-    el_diag::report_scalar_or_text_constant_refusal(e, at, name, x.tp, slot, el_ex_base::type_kind(x.tp));
+  if slot && !e.first_pass {
+    el_diag::report_scalar_or_text_constant_refusal(e, at, name, x.tp);
     return;
   }
   el::set_returned(e, d, el_types::without_deps(x.tp));
@@ -366,7 +369,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
     was = e.context;
     e.context = d;
     e.machine_types = e.default;
-    t = el_types::parse_type(e, tp!);
+    t = el_types::alias_target(e, tp!);
     e.machine_types = false;
     e.context = was;
     if t != null && (e.first_pass || !el_types::is_unknown(t!)) {
@@ -778,19 +781,6 @@ fn enum_attribute(e: el::El, d: integer, name: text, tp: ir::TypeT, nr: integer)
 }
 
 
-// Does a body hand one of `names` back as it stands — a bare name ending the body, a branch or a
-// `match` arm there, or a `return` of one?
-pub fn tail_names_one_of(e: el::El, n: integer, names: vector<text>) -> boolean {
-  match e.p.nodes[n] {
-    SName { name: tn, member: tm } => tm == "" && names.contains(tn),
-    SBlock { stmts } => len(stmts) > 0 && tail_names_one_of(e, stmts[-1]!, names),
-    SStmt { e: se, semi } => !semi && se != null && tail_names_one_of(e, se!, names),
-    SIf { then: it, other: io } => tail_names_one_of(e, it, names) || (io != null && tail_names_one_of(e, io!, names)),
-    SMatch { arms } => len([for a in arms if match e.p.nodes[a] { SArm { body: ab } => ab != null && tail_names_one_of(e, ab!, names), _ => false } { 1 }]) > 0,
-    _ => false
-  }
-}
-
 // A type in an interface member's signature: `Self.<Name>` is the interface's associated type
 // (`<Interface>.<Name>`, registered above); anything else as any type is read.
 fn iface_type(e: el::El, d: integer, tn: integer) -> ir::TypeT? {
@@ -836,6 +826,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
   // one that is no interface, and one that closes a cycle.
   if d >= 0 {
     resolved: vector<integer> = [];
+    late = false;
     for sname in supers {
       sd = el::def_nr(e, sname);
       msg = if sd < 0 || el::def(e, sd).def_type == el::DT_UNKNOWN {
@@ -848,12 +839,17 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
       if msg != "" {
         if !e.first_pass {
           el::diag_error(e, el::name_tok(e, at, sname), msg);
+        } else if sd < 0 || el::def(e, sd).def_type == el::DT_UNKNOWN {
+          late = true;
         }
       } else if !resolved.contains(sd) {
         resolved += [sd];
       }
     }
     e.b.data.definitions[d].bounds = resolved;
+    if late {
+      e.late_supers += [el::LateSupers { iface: d, names: supers }];
+    }
   }
   if e.first_pass && el::def_nr(e, "Self") < 0 {
     s = el::add_def(e, "Self", ipos, el::DT_STRUCT);
@@ -961,6 +957,9 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
             e.b.data.definitions[sn].parent = d;
             e.b.data.definitions[sn].operator_form = kind == "operator";
             e.b.data.definitions[sn].returned_ref = ret_amp;
+            if ret_amp && len(params) > 0 {
+              e.b.data.definitions[sn].returned_ref_param = 0;
+            }
             e.b.data.definitions[sn].returned_const = ret_const;
             el::set_returned(e, sn, rt);
           }
@@ -1013,6 +1012,27 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
   }
 }
 
+fn iface_default_ret_type(e: el::El, ret: integer?, ret_amp: boolean) -> ir::TypeT? {
+  if ret == null {
+    return ir::TyVoid;
+  }
+  rt_parsed = el_types::parse_type(e, ret!);
+  if rt_parsed == null {
+    return null;
+  }
+  if ret_amp {
+    rb0 = el_types::base(rt_parsed!);
+    if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
+      return ir::TyRefVar { inner: rt_parsed! };
+    }
+    return rt_parsed!;
+  }
+  if !el_definitions::mentions_type_var(e, rt_parsed!) {
+    return el_definitions::boxed_tuple_return(e, rt_parsed!);
+  }
+  rt_parsed!
+}
+
 // `@FR-G-Default` — elaborate a default `{ … }` body on `fn <method>` inside `interface <iface_name>`
 // into the synthesised `DT_GENERIC` template `n___iface_dflt_<LEN><iface_name>_<arity>_<method>`.
 #long "inherited"
@@ -1038,46 +1058,32 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
           e.context = saved_ctx;
           return;
         }
-        t = el_types::variant_or_type(e, tp!);
-        if t == null || (amp && t! is TyTuple) {
+        pt_raw = el_types::variant_or_type(e, tp!);
+        if pt_raw == null || (amp && pt_raw! is TyTuple) {
           e.type_vars = saved_tvs;
           e.context = saved_ctx;
           return;
         }
-        if amp {
-          t = ir::TyRefVar { inner: t! };
-        }
+        pt_val: ir::TypeT = if amp { ir::TyRefVar { inner: pt_raw! } } else { pt_raw! };
         dv = ir::NdNull;
         if init != null {
-          dval = el_def_fields::param_default(e, init!, t!);
+          dval = el_def_fields::param_default(e, init!, pt_val);
           if dval != null {
             dv = dval!;
           }
         }
-        arguments += [el_definitions::Argument { name: an, typedef: t!, constant: fixed, dflt: dv }];
+        arguments += [el_definitions::Argument { name: an, typedef: pt_val, constant: fixed, dflt: dv }];
       },
       _ => {}
     }
   }
-  rt: ir::TypeT = ir::TyVoid;
-  if ret != null {
-    t = el_types::parse_type(e, ret!);
-    if t == null {
-      e.type_vars = saved_tvs;
-      e.context = saved_ctx;
-      return;
-    }
-    if ret_amp {
-      rb0 = el_types::base(t!);
-      // (One bind of the choice: as two binds `rt` kept the store of its first value, and that
-      // store was released under both names.)
-      rt = if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } { ir::TyRefVar { inner: t! } } else { t! };
-    } else if !el_definitions::mentions_type_var(e, t!) {
-      rt = el_definitions::boxed_tuple_return(e, t!);
-    } else {
-      rt = t!;
-    }
+  rt_opt = iface_default_ret_type(e, ret, ret_amp);
+  if rt_opt == null {
+    e.type_vars = saved_tvs;
+    e.context = saved_ctx;
+    return;
   }
+  rt: ir::TypeT = rt_opt!;
   key = el_ex_substitute::iface_default_fn_name(iface_name, len(arguments), method);
   tmpl_nr = -1;
   if e.first_pass {
@@ -1174,8 +1180,8 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     seeds = el_cell::flip(e, vars);
   }
   vars.start_ret_deps = el_types::deps(el::def(e, tmpl_nr).returned[0] ?? ir::TyVoid);
-  e.self_view_tail = !e.first_pass && tail_names_one_of(e, body, [for ta in arguments { ta.name }]);
   vars.start_attr_names = [for sa in el::def(e, tmpl_nr).attributes { sa.name }];
+  reading = el_rows::open(e);
   code = el_cell::seed_cells(el_expressions::parse_code(e, vars, body), seeds);
   el_held_defaults::check(e, vars, code);
   if e.first_pass {
@@ -1209,6 +1215,8 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   el_walk_replace::store(e, vars, tmpl_nr);
   e.b.data.definitions[tmpl_nr].variables = el_vars::stored(vars);
   el::body_end(e, tmpl_nr);
+  el_rows::walked(e);
+  el_rows::close(e, reading);
   e.type_vars = saved_tvs;
   e.context = saved_ctx;
 }
@@ -1250,6 +1258,89 @@ pub fn ends_in_repeat_literal(e: el::El, body: integer) -> boolean {
   }
   match e.p.nodes[x] {
     SVecLit { items } => len(items) > 0 && e.p.nodes[items[-1]!] is SRepeat,
+    _ => false
+  }
+}
+
+// `literal_body_constant`, pass 2: twin `tw` of the function in hand holds the literal its body
+// `code` consists of, and the function is linked to it.  A body that no longer reads as one
+// literal, or one the constant store cannot build, leaves the function unlinked and its twin
+// unused.
+pub fn link_literal(e: el::El, code: ir::Node, tw: integer) {
+  lit = body_literal(e, code);
+  if lit == null {
+    return;
+  }
+  was = e.b.data.definitions[tw]!.code;
+  e.b.data.definitions[tw].code = [lit!];
+  if consts::literal(e.b, tw) == null {
+    e.b.data.definitions[tw].code = was;
+    return;
+  }
+  e.b.data.definitions[e.context].const_linked = true;
+}
+
+// `Parser::sole_vector_literal`: the one vector literal a body consists of, null for any other
+// body.  Every other statement is entry bookkeeping: a work buffer's null, the return buffer's
+// clear, its witness alias.
+fn body_literal(e: el::El, body: ir::Node) -> ir::Node? {
+  ops = match el_ir::unspan(body) { NdBlock { block } => block[0]!.operators, _ => return null };
+  found: vector<ir::Node> = [];
+  for op in ops {
+    cand = match el_ir::unspan(op) { NdReturn { inner } => el_ir::unspan(inner), _ => el_ir::unspan(op) };
+    if match cand { NdBlock { block } => block[0]!.name == "Vector", _ => false } {
+      if len(found) > 0 {
+        return null;
+      }
+      found += [cand];
+    } else if !entry_bookkeeping(e, op) {
+      return null;
+    }
+  }
+  found[0]
+}
+
+fn entry_bookkeeping(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { inner } => plain_operand(inner) || plain_op_call(e, inner),
+    NdInsert { items } => {
+      for o in items {
+        if !entry_bookkeeping(e, o) {
+          return false;
+        }
+      }
+      true
+    },
+    NdLine => true,
+    NdNull => true,
+    _ => plain_op_call(e, u)
+  }
+}
+
+fn plain_op_call(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if !starts_with(el::def(e, def_nr).name, "Op") {
+        return false;
+      }
+      for a in args {
+        if !plain_operand(a) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+fn plain_operand(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar => true,
+    NdInt => true,
+    NdNull => true,
+    NdText => true,
     _ => false
   }
 }

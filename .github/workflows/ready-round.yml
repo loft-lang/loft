@@ -86,8 +86,19 @@ jobs:
       - name: Build the components
         run: |
           rustup update --no-self-update stable && rustup default stable
-          cargo build --release --locked --bin loft-components
+          cargo build --release --locked --bin loft-components --bin loft-lsp --bin loft-dap
           target/release/loft-components --out target/release/components
+      # What the tests of loft in loft start beside `loft`: the language server, the debug adapter
+      # and the builder of the components.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beside-loft
+          path: |
+            target/release/loft-components
+            target/release/loft-lsp
+            target/release/loft-dap
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
           name: revalidate-loft-build
@@ -119,7 +130,7 @@ jobs:
 
   corpus:
     # @windows-exempt: the tools offered are Linux builds
-    name: loft-in-loft corpus (${{ matrix.shard }}/4)
+    name: loft-in-loft corpus (${{ matrix.shard }}/6)
     needs: [loft, libraries]
     if: ${{ !cancelled() && needs.loft.result == 'success' }}
     runs-on: ubuntu-latest
@@ -128,17 +139,42 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      # Six parts on four machines: GitHub hands out machines that differ by half in speed, and a
+      # fourth of the corpus did not fit the budget below on a slow one.
+      max-parallel: 4
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     env:
       CI: ''   # the tools as they are offered, not built here
+      PACKAGES: ca-certificates gcc git libc6-dev python3
     steps:
-      - name: Install what the check needs
+      # The mirror gives these 96 MB in two seconds or in seven minutes.  They are kept under the
+      # list of files apt asks for, so a newer version of one is fetched and kept anew.
+      - name: Which packages the check needs
+        id: packages
         run: |
+          mkdir -p /debs/partial
           apt-get update -q
+          apt-get install -qy --no-install-recommends --print-uris $PACKAGES | grep "^'" | sort > /debs.list
+          echo "key=$(sha256sum /debs.list | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: debs
+        with:
+          path: /debs/*.deb
+          key: check-debs-${{ steps.packages.outputs.key }}
+          restore-keys: check-debs-
+      - name: Install them
+        run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
-            ca-certificates gcc git libc6-dev python3
+            -o Dir::Cache::archives=/debs -o APT::Keep-Downloaded-Packages=true $PACKAGES
+          apt-get -q -o Dir::Cache::archives=/debs autoclean   # what a newer version replaced
           git config --global --add safe.directory '*'
+      # Kept here, not at the end of the job: a red check would keep nothing.
+      - uses: actions/cache/save@v4
+        if: steps.debs.outputs.cache-hit != 'true'
+        with:
+          path: /debs/*.deb
+          key: check-debs-${{ steps.packages.outputs.key }}
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -151,11 +187,17 @@ jobs:
             [ "$attempt" = 3 ] || sleep 70
           done
           exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: beside-loft
+          path: target/release
+      - name: Make them executable
+        run: chmod +x target/release/loft-components target/release/loft-lsp target/release/loft-dap
       - name: Every program through both halves
         run: |
           mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
           python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --budget 2400 \
-            --shard ${{ matrix.shard }}/4 --timings-tsv times/corpus.tsv
+            --shard ${{ matrix.shard }}/6 --timings-tsv times/corpus.tsv
       - uses: actions/upload-artifact@v4
         if: always()
         with:

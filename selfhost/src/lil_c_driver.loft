@@ -14,22 +14,24 @@ use per_file;
 use program_end_words;
 use c_args;
 use c_refusal;
-use scratch;
 use cgen;
 use cgen_clibs;
 use cgen_bodies;
+use cgen_names;
 use cgen_tls;
 use crt;
 use lil_kept_file;
 use process;
 use lil_test_ann;
-use lil_test_leaks;
 use lil_test_run;
 use lil_shim;
 use component_rows;
 use lil_components;
 use lil_fault;
 use lil_tls;
+use sidecars;
+use header_refusals;
+use lil_build_times;
 
 pub const TIER_CHECK = 0;
 pub const TIER_RELEASE = 1;
@@ -39,6 +41,24 @@ pub const TIER_DEBUG = 3;
 fn split_unit_mark() -> text {
   open = "/";
   "{open}*@LOFT_UNIT "
+}
+
+pub fn self_exe_path() -> text {
+  ov = env_variable("LOFT_SELF_EXE") ?? "";
+  if ov != "" && exists(ov) {
+    return ov;
+  }
+  pdir = program_directory();
+  if pdir != "" && exists("{pdir}/loft") {
+    return "{pdir}/loft";
+  }
+  if pdir != "" && exists("{pdir}/loft.exe") {
+    return "{pdir}/loft.exe";
+  }
+  if exists("/proc/self/exe") {
+    return "/proc/self/exe";
+  }
+  "loft"
 }
 
 pub fn make_cmd(prog: text, extra: vector<text>) -> process::Command {
@@ -231,7 +251,7 @@ pub fn usable_dir(prog_path: text, sub: text) -> text {
 }
 
 // What the machine at hand says about the program's C libraries (`c::c_library_facts`).
-fn resolve_c_library_facts(b: ir::Bundle) {
+pub fn resolve_c_library_facts(b: ir::Bundle) {
   if len(b.c_libraries) == 0 {
     return;
   }
@@ -265,7 +285,7 @@ fn resolve_c_library_facts(b: ir::Bundle) {
 pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text) -> integer {
   not_carried = "";
   code = write_program_c(b, st, runtime_dir, out_c, not_carried);
-  if not_carried != "" { eprintln("cgen: not carried: {not_carried}"); }
+  if not_carried != "" { eprintln("loft: {refusal(not_carried)}"); }
   code
 }
 
@@ -280,6 +300,7 @@ pub fn refusal(why: text) -> text { "the C backend does not carry this program y
 // caller's to say.
 pub fn write_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text, not_carried: &text) -> integer {
   resolve_c_library_facts(b);
+  sidecars::add_seeded(b, st);
   if b.target == ir::HOST && b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
     b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
   }
@@ -289,8 +310,10 @@ pub fn write_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: te
     eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
     return 2;
   }
+  bodies = cgen_clibs::twin_bodies(b);
   unit = cgen::emit_program_placed(b, st, rt!);
   if unit.refused != "" {
+    cgen_clibs::put_back(b, bodies);
     if st.per_file {
       _ = file("{out_c}.refused").write("{unit.refused}\n");
     }
@@ -307,6 +330,7 @@ pub fn write_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: te
     not_carried = unit.refused;
     return 3;
   }
+  tell_left_out(b, st, unit);
   out_dir = lil_test_run::parent_dir(out_c);
   if out_dir != "" {
     _ = mkdir_all(out_dir);
@@ -318,6 +342,15 @@ pub fn write_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: te
     return 2;
   }
   0
+}
+
+// The headers this run wrote say what `unit` leaves out of their files.
+pub fn tell_left_out(b: ir::Bundle, st: per_file::PlacedState, unit: cgen::Unit) {
+  for line in header_refusals::add_c_refusals(b, st, unit.left_out) {
+    if (env_variable("LOFT_TRACE_PER_FILE") ?? "") != "" {
+      eprintln("per-file: {line}");
+    }
+  }
 }
 
 // Emit compiled standard-library bodies (`--emit-c-bodies <out.c>`).
@@ -347,10 +380,15 @@ pub struct BuiltBinary {
   pub opens: vector<text>,
 }
 
+// What the front end of `placed`'s program spent on each file, for the build's table of costs.
+pub fn front_costs(times: lil_build_times::Report, placed: per_file::PlacedState) {
+  times.front = [for c in placed.file_costs { lil_build_times::FrontCost { file: c.file, ms: c.us / 1000 } }];
+}
+
 // Compile `c_path` (monolithic or `/*@LOFT_UNIT` split units) into a cached native executable.  One to be
 // shipped (`ship`) is not linked against the libraries its packages carry: it opens them at its start, from
 // beside itself (`loft_c_bind_libraries`), and names no directory of this machine.
-pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_path: text, lib_dirs: vector<text>, timeout_secs: integer, ship: boolean = false) -> BuiltBinary {
+pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_path: text, lib_dirs: vector<text>, timeout_secs: integer, times: lil_build_times::Report, ship: boolean = false) -> BuiltBinary {
   cc = cc_program();
   if cc == "" {
     return BuiltBinary { ok: false, exe_path: "", stderr: "loft: {no_compiler()}\n", exit_code: 1 };
@@ -382,7 +420,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     crt::touch(cached);
     return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0, opens: opens };
   }
-  tmp_tag = "{ticks()}";
+  tmp_tag = crt::scratch_tag();
   tmp_exe = "{cdir}/.native-c-{key}-{tmp_tag}{exe_ext}";
   msvc = is_msvc(cc);
   link_libs: vector<text> = c_args::library_args(libs) + (if crt::windows() { [] } else { ["-lm", "-lpthread", "-ldl"] });
@@ -403,7 +441,16 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     if !no_cache {
       _ = mkdir_all(ucache_dir);
     }
+    lil_build_times::since_mark(times, "program front end", "this process");
     parts = c_src.split_text(mark);
+    // Each unit's row in the table of costs, by the file it holds, and the rows of the units to
+    // compile with where each one's cost is told.
+    unit_rows: vector<lil_build_times::Row> = [];
+    prog_abs = lil_test_run::canonical_path(prog_path);
+    rows_from = if times.main_dir != "" { times.main_dir } else { cgen_names::program_dir(prog_abs) };
+    prog_name = cgen_names::name_from(prog_abs, rows_from, times.std_dir);
+    todo_row: vector<integer> = [];
+    todo_size: vector<integer> = [];
     objs: vector<text> = [];
     todo_cmd: vector<process::Command> = [];
     todo_uo: vector<text> = [];
@@ -424,6 +471,11 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       body = part[end_head + 3..part.size()];
       def_flag = if first_unit { "-DLOFT_SPLIT_OWN" } else { "-DLOFT_SPLIT_USE" };
       first_unit = false;
+      holds = if role_head.starts_with("file ") { role_head[5..role_head.size()] } else { role_head };
+      unit_row = lil_build_times::empty_row(cgen_names::name_from(holds, rows_from, times.std_dir), prog_name);
+      unit_row.unit_bytes = body.size();
+      unit_row.front_ms = lil_build_times::front_ms(times, holds);
+      unit_rows += [unit_row];
       ukey = fnv_hex([tools, split_flags.join(" "), def_flag, body]);
       uo = "{split_dir}/u_{idx}.o";
       objs += [uo];
@@ -433,8 +485,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
         continue;
       }
       if (env_variable("LOFT_TRACE_PER_FILE") ?? "") != "" {
-        uf = if role_head.starts_with("file ") { role_head[5..role_head.size()] } else { role_head };
-        eprintln("per-file: compile {uf}");
+        eprintln("per-file: compile {holds}");
       }
       uc = "{split_dir}/u_{idx}.c";
       _ = file(uc).write(body);
@@ -443,7 +494,9 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       } else {
         split_flags + [def_flag, "-I{runtime_dir}", "-c", uc, "-o", uo]
       };
-      todo_cmd += [make_cmd(cc, uargs)];
+      todo_cmd += [lil_build_times::command(times, self_exe_path(), "{uo}.peak", cc, uargs)];
+      todo_row += [len(unit_rows) - 1];
+      todo_size += [body.size()];
       todo_uo += [uo];
       todo_cached += [cached_o];
     }
@@ -451,7 +504,15 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     // time share them: a unit another build is compiling is put off, and taken from the cache once
     // that build has kept it.
     width = units_jobs();
-    to_start: vector<integer> = [for i in 0..len(todo_cmd) { i }];
+    // The largest first, so no large one is left to run alone at the end.
+    to_start: vector<integer> = [];
+    for i in 0..len(todo_cmd) {
+      before = len([for j in to_start if todo_size[j]! >= todo_size[i]! { 1 }]);
+      to_start = to_start[0..before] + [i] + to_start[before..];
+    }
+    compiles_begun = lil_build_times::clock();
+    begun_at: vector<integer> = [for _ in 0..len(todo_cmd) { 0 }];
+    procs: vector<lil_build_times::Proc> = [];
     act_claim: vector<integer> = [];
     act_i: vector<integer> = [];
     act_p: vector<process::Process> = [];
@@ -480,6 +541,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
         to_start.remove(at);
         // (A started compiler writes on the error stream it is given: a file of its own, read when it is done.)
         kept_words = crt::errors_to("{todo_uo[k]!}.said");
+        begun_at[k] = lil_build_times::clock();
         pr = todo_cmd[k]!.start();
         if kept_words { crt::errors_back(); }
         act_i += [k];
@@ -502,6 +564,11 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
         if act_p[ai]!.wait(wms) {
           k = act_i[ai]!;
           cd = act_p[ai]!.code;
+          wall = lil_build_times::clock() - begun_at[k]!;
+          used = lil_build_times::usage("{todo_uo[k]!}.peak");
+          unit_rows[todo_row[k]!]!.cc_ms = wall;
+          unit_rows[todo_row[k]!]!.cc_kib = used.peak_kib;
+          procs += [lil_build_times::Proc { what: unit_rows[todo_row[k]!]!.file.basename(), wall_ms: wall, used: used }];
           if cd == 0 && !no_cache {
             _ = lil_kept_file::keep(todo_uo[k]!, todo_cached[k]!, tmp_tag);
           }
@@ -515,6 +582,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
           _ = delete("{todo_uo[k]!}.said");
           if cd == 0 && lint_asked() != "" { eprint(words); }
           if cd != 0 {
+            _ = lil_build_times::usage("{todo_uo[k]!}.peak");
             run_res = process::Run { ok: false, code: cd, stdout: "", stderr: words, timed_out: false };
             refused_unit = file("{todo_uo[k]![..size(todo_uo[k]!) - 2]}.c").content() ?? "";
             failed = true;
@@ -530,6 +598,8 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       _ = delete("{todo_uo[act_i[pr#index]!]!}.said");
       crt::unclaim(act_claim[pr#index]!, "{todo_cached[act_i[pr#index]!]!}.claim");
     }
+    lil_build_times::phase(times, "C compiles", width, compiles_begun, procs, len(objs) - len(procs), "");
+    lil_build_times::record(if times.dir != "" { times.dir } else if no_cache { "" } else { ucache_dir }, unit_rows);
     if !failed {
       for sh in shims {
         so = "{split_dir}/shim_{sh#index}.o";
@@ -553,8 +623,13 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       } else {
         flags + objs + link_libs + ["-o", tmp_exe]
       };
-      run_res = make_cmd(cc, largs).run(timeout: timeout_ms);
+      link_begun = lil_build_times::clock();
+      link_peak = "{tmp_exe}.peak";
+      run_res = lil_build_times::command(times, self_exe_path(), link_peak, cc, largs).run(timeout: timeout_ms);
+      link_cost = lil_build_times::Proc { what: "link", wall_ms: lil_build_times::clock() - link_begun, used: lil_build_times::usage(link_peak) };
+      lil_build_times::phase(times, "link", 1, link_begun, [link_cost], 0, "");
     }
+    lil_build_times::finish(times, width);
     for o in objs {
       _ = delete(o);
     }
@@ -631,6 +706,8 @@ pub fn execute_binary(exe_path: text, prog_path: text, has_cwd: boolean, user_ar
   // (Whole, before the directory changes: a kept build is found from the program's own path.)
   exe = lil_test_run::canonical_path(exe_path);
   anchor = if src_dir == "" { "." } else { src_dir };
+  // Named from the root: the program starts in its own directory, not in this one.
+  exe = lil_test_run::canonical_path(exe_path);
   crt::set_env("LOFT_SOURCE_DIR", anchor);
   crt::set_env(lil_fault::SOURCE_ROOT, lil_fault::program_root(abs_prog));
   crt::enter_source_dir(anchor, !has_cwd);
@@ -647,288 +724,4 @@ pub fn execute_binary(exe_path: text, prog_path: text, has_cwd: boolean, user_ar
   end = program_end_words::of(rc, system, abs_prog, beside, staged);
   for line in end.said { eprintln(line); }
   end.code
-}
-
-fn extract_emitted_test_fns(c_src: text) -> vector<text> {
-  out: vector<text> = [];
-  needle = "!strcmp(loft_only, \"";
-  cur = c_src;
-  #decreases cur.size()
-  while cur != "" {
-    at = cur.find(needle) ?? -1;
-    if at < 0 {
-      break;
-    }
-    after = cur[at + needle.size()..cur.size()];
-    q = after.find("\"") ?? -1;
-    if q < 0 {
-      break;
-    }
-    fn_nm = after[0..q];
-    if fn_nm != "" && !out.contains(fn_nm) {
-      out += [fn_nm];
-    }
-    cur = after[q + 1..after.size()];
-  }
-  out
-}
-
-// Set, a compiled program reports the stores it leaves behind.
-const LEFT_ASKED = "LOFT_NATIVE_LEAK_CHECK";
-
-// In-process `loft test --native` / `--tests --native` runner.
-#long "inherited"
-pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text, tier: integer, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, timeout_secs: integer) -> integer {
-  lil_test_run::cap_test_memory();
-  specs = lil_test_run::collect_test_specs(inputs);
-  missed = lil_test_run::nothing_to_test(inputs, specs);
-  if missed != 0 {
-    return missed;
-  }
-  missing = "";
-  rt = cgen::runtime(runtime_dir, missing);
-  if rt == null {
-    eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
-    return 2;
-  }
-  tmp_base = scratch::place("native-tests");
-  _ = mkdir_all(tmp_base);
-  bases: vector<lil_test_run::TestBaseSlot> = [];
-  total_pass = 0;
-  total_fail = 0;
-  dirs: vector<lil_test_run::DirSum> = [];
-  counted = "";
-  pass_then = 0;
-  fail_then = 0;
-  files_failed = 0;
-  sb_seen = false;
-  sb_files = 0;
-  worst_code = 0;
-  left_asked = env_variable(LEFT_ASKED) != null;
-  leak_gate = left_asked || env_variable("LOFT_LEAK_CHECK") != null;
-
-  for idx in 0..len(specs) {
-    crt::timeout_again();
-    spec = specs[idx]!;
-    sel = lil_test_ann::parse_selector(spec);
-    path_part = sel.path;
-    // (Each file is counted with its directory when the next one starts.)
-    lil_test_run::count_dir(dirs, counted, total_pass - pass_then, total_fail - fail_then);
-    counted = path_part;
-    pass_then = total_pass;
-    fail_then = total_fail;
-    raw_src = file(path_part).content();
-    if raw_src == null {
-      eprintln("stopped: cannot read {path_part}");
-      _ = rmdir(tmp_base);
-      return 2;
-    }
-    src = raw_src ?? "";
-    ann = lil_test_ann::parse_annotations(src);
-    if ann.ignore_file {
-      if len(specs) == 1 {
-        println("  ok    {path_part}  (0 fns, 1 ignored)");
-      }
-      continue;
-    }
-    rep = lil_test_run::FileReport {
-      path: path_part,
-      outcomes: [],
-      passed: 0,
-      failed: 0,
-      ignored: 0,
-      stop_code: 0,
-      stop_reason: "",
-      exit: 1,
-      is_script: false,
-      diag_lines: [],
-      diag_done: false,
-      sandbox_policy_seen: false,
-      sandbox_checked: false,
-      cov_entries: [],
-    };
-    placed = per_file::empty_placed_state();
-    compiled = lil_test_run::compile_bundle_with_placed(std, std, path_part, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed, false);
-    if rep.sandbox_policy_seen {
-      sb_seen = true;
-    }
-    if rep.sandbox_checked {
-      sb_files += 1;
-    }
-    for dl in rep.diag_lines {
-      println(dl);
-    }
-    if rep.diag_done {
-      if rep.failed > 0 {
-        files_failed += 1;
-        total_fail += rep.failed;
-        if rep.exit > worst_code {
-          worst_code = rep.exit;
-        }
-      } else {
-        total_pass += if rep.passed > 0 { rep.passed } else { 1 };
-      }
-      continue;
-    }
-    if compiled == null {
-      if rep.stop_reason != "" {
-        eprintln(rep.stop_reason);
-      }
-      println("  FAIL  {path_part}");
-      files_failed += 1;
-      total_fail += 1;
-      if rep.exit > worst_code {
-        worst_code = rep.exit;
-      }
-      continue;
-    }
-    b = compiled!;
-    if b.target == ir::HOST && b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
-      b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
-    }
-    // A `main` alone is run as the program it is: it has an exit status, and may take arguments.
-    // (`@ARGS`: each test that takes them is given them, as `main` is.)
-    tested = if len(ann.user_args) == 0 { cgen::test_functions(b) } else { [for d in lil_test_run::discover_tests(b, true, lil_test_ann::Selector { path: "", has_filter: false, names: [] }) if b.data.definitions[d]!.native == "" { d }] };
-    is_script = rep.is_script
-      || (len(tested) == 1 && b.data.definitions[tested[0]!]!.name == "n_main" && !lil_test_ann::is_ignored_fn(ann, "main"));
-    resolve_c_library_facts(b);
-    unit = if is_script {
-      cgen::emit_program_placed(b, placed, rt!)
-    } else {
-      fns: vector<integer> = [];
-      if sel.has_filter {
-        for sn in sel.names {
-          d = cgen::test_fn_named(b, sn);
-          if d >= 0 {
-            fns += [d];
-          }
-        }
-      }
-      if len(fns) == 0 {
-        fns = tested;
-      }
-      expected: vector<cgen::ExpectedFail> = [];
-      for d in fns {
-        named = b.data.definitions[d]!.name[2..];
-        subs = lil_test_ann::expect_fail_subs(ann, named);
-        if len(subs) > 0 { expected += [cgen::ExpectedFail { fn_name: named, subs: subs }]; }
-      }
-      cgen::emit_tests_of_placed(b, placed, rt!, fns, expected)
-    };
-    if unit.refused != "" {
-      if unit.refused.find("no test functions") != null && rep.passed > 0 {
-        total_pass += rep.passed;
-        plural = if rep.passed == 1 { "" } else { "s" };
-        println("  ok    {path_part}  ({rep.passed} fn{plural})");
-        continue;
-      }
-      // (A file of comments has nothing to run, as the interpreter finds.)
-      if has_no_entry(unit.refused) {
-        println("  ok    {path_part}  (0 fns)");
-        continue;
-      }
-      eprintln("cgen: not carried: {unit.refused}");
-      println("  FAIL  {path_part}  —  cgen refused");
-      files_failed += 1;
-      total_fail += 1;
-      worst_code = 3;
-      continue;
-    }
-    c_path = "{tmp_base}/t_{idx}.c";
-    _ = file(c_path).write(unit.code);
-    built = compile_c_to_binary(c_path, runtime_dir, tier, path_part, lil_test_run::named_libs(cli_libs), timeout_secs);
-    // (C a compiler refused stays: the message names it.)
-    if built.ok { _ = delete(c_path); }
-    if !built.ok {
-      if built.stderr != "" {
-        eprint(built.stderr);
-      }
-      println("  FAIL  {path_part}  —  cc exit {built.exit_code}");
-      files_failed += 1;
-      total_fail += 1;
-      continue;
-    }
-    emitted_fns = if is_script { ["main"] } else { extract_emitted_test_fns(unit.code) };
-    file_pass = rep.passed;
-    file_fail = 0;
-    file_ign = 0;
-    passed_names: vector<text> = [for o in rep.outcomes if o.passed && !o.ignored { o.fn_name }];
-    fail_lines: vector<text> = [];
-    left: vector<lil_test_leaks::Left> = [];
-    for fn_nm in emitted_fns {
-      if passed_names.contains(fn_nm) {
-        continue;
-      }
-      if !is_script && sel.has_filter && !sel.names.contains(fn_nm) {
-        continue;
-      }
-      if lil_test_ann::is_ignored_fn(ann, fn_nm) {
-        file_ign += 1;
-        continue;
-      }
-      made = cgen::test_fn_named(b, fn_nm);
-      if made >= 0 && lil_test_leaks::asks(b.data.definitions[made]!) { crt::set_env(LEFT_ASKED, "1"); }
-      held = crt::errors_to("{tmp_base}/said");
-      rc_fn = execute_binary(built.exe_path, path_part, b.cwd, if is_script { ann.user_args } else { [fn_nm] + ann.user_args }, timeout_secs);
-      crt::errors_back();
-      if !left_asked { crt::unset_env(LEFT_ASKED); }
-      errs = if held { file("{tmp_base}/said").content() ?? "" } else { "" };
-      // What a test left is loft's defect: told, and its failure only where that was asked.
-      report = if rc_fn == 0 { lil_test_leaks::report_in(errs) } else { "" };
-      if report != "" && !leak_gate {
-        left += [lil_test_leaks::of_report(fn_nm, report)];
-        errs = errs.replace("{report}\n", "");
-      }
-      eprint(errs);
-      // (A unit of tests judges an expected failure itself; a program cannot.)
-      if is_script && lil_test_ann::should_fail(ann, fn_nm) {
-        met = rc_fn != 0 && lil_test_ann::matches_expect_fail(ann, fn_nm, program_end_words::failure(errs, rc_fn));
-        if rc_fn == 0 { eprintln("FAIL {fn_nm} (expected to fail)"); }
-        rc_fn = if met { 0 } else { max(rc_fn, 1) };
-      }
-      if rc_fn == 0 && (report == "" || !leak_gate) {
-        file_pass += 1;
-        passed_names += [fn_nm];
-      } else {
-        file_fail += 1;
-        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  {if report != "" { report } else { program_end_words::failure(errs, rc_fn) }}"];
-      }
-    }
-    total_pass += file_pass;
-    total_fail += file_fail;
-    if file_fail == 0 {
-      plural = if file_pass == 1 { "" } else { "s" };
-      ign_s = if file_ign > 0 { ", {file_ign} ignored" } else { "" };
-      lst = if len(passed_names) > 0 { ": {passed_names.join(", ")}" } else { "" };
-      println("  ok    {path_part}  ({file_pass} fn{plural}{ign_s}{lst})");
-    } else {
-      files_failed += 1;
-      for fl in fail_lines {
-        println(fl);
-      }
-      println("  FAIL  {path_part}  ({file_fail} failed, {file_pass} passed)");
-    }
-    leaks = if no_warnings { "" } else { lil_test_leaks::line(path_part, left) };
-    if leaks != "" { println("  {leaks}"); }
-  }
-  _ = delete("{tmp_base}/said");
-  _ = rmdir(tmp_base);
-  lil_test_run::count_dir(dirs, counted, total_pass - pass_then, total_fail - fail_then);
-  lil_test_run::told_dirs(dirs);
-  adm_note = if sb_files > 0 {
-    "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
-  } else if sb_seen {
-    "; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)"
-  } else {
-    "; no [sandbox] policy — admission not exercised"
-  };
-  fword = if len(specs) == 1 { "file" } else { "files" };
-  scope = "[ran on native only — the interpreter not exercised: loft test{adm_note}]";
-  if files_failed == 0 && total_fail == 0 {
-    println("test result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}");
-    return 0;
-  }
-  tot = total_pass + total_fail;
-  println("test result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {fword}  {scope}");
-  if worst_code > 1 { worst_code } else { 1 }
 }

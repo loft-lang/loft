@@ -471,6 +471,13 @@ static uint16_t loft_store_scratch(loft_cx *cx, uint32_t words) {
 /* `take_store` + `release_slot`: the slot is free again, holding the freed sentinel
  * (`Store::new_freed_sentinel`, four words, parking on) its next store is made in. */
 static void loft_store_drop(loft_cx *cx, uint16_t nr) {
+#ifdef LOFT_HOSTED
+    if (cx->host_stores) {
+        loft_hosted->store_free(cx->host_stores, nr);
+        loft_host_sync(cx);
+        return;
+    }
+#endif
     loft_store_t *s = &cx->stores[nr];
     if (s->mapped) loft_map_release_hook(cx, s);
     loft_heap_moved(cx, s, s->size, 4);
@@ -480,6 +487,10 @@ static void loft_store_drop(loft_cx *cx, uint16_t nr) {
     if (!s->buf) { fputs("loft: out of memory\n", stderr); abort(); }
     s->live = 0;
     loft_store_freed(cx, nr);
+#ifdef LOFT_STRICT_STORES
+    if (LOFT_STRICT_ON && nr + 1u == cx->strict_floor)
+        while (cx->strict_floor > 0 && !cx->stores[cx->strict_floor - 1].live) cx->strict_floor--;
+#endif
     s->defined = 0;
     s->no_park = 0;
 }
@@ -1337,8 +1348,216 @@ static void loft_rekey_image(loft_cx *cx, const loft_sidecar *sc, loft_ref r) {
     loft_rekey_walk(cx, sc->rekey, sc->rekey_n, sc->tp, root, &budget);
 }
 
+/* `Stores::intra_record_slack`: unused growth capacity inside live vector, sorted and inline
+ * hash records reachable from `root`, walked on a heap list so deep chains never overflow the
+ * call stack (`@FR-S-Sound`). */
+typedef struct { loft_ref r; uint16_t tp; } loft_slack_item;
 
-static const char *loft_image_compact(loft_cx *cx, uint16_t nr, uint32_t *returned);
+static void loft_slack_push(loft_slack_item **work, size_t *len, size_t *cap, loft_ref r, uint16_t tp) {
+    if (*len == *cap) {
+        size_t ncap = *cap ? *cap * 2 : 64;
+        loft_slack_item *nw = (loft_slack_item *) realloc(*work, ncap * sizeof *nw);
+        if (!nw) { fputs("loft: out of memory\n", stderr); abort(); }
+        *work = nw;
+        *cap = ncap;
+    }
+    (*work)[(*len)++] = (loft_slack_item) { r, tp };
+}
+
+static uint32_t loft_intra_record_slack(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, uint16_t tp, loft_ref root, uint32_t *budget) {
+    if (!T || tp >= ntypes || root.rec == 0 || *budget == 0) return 0;
+    uint32_t total = 0;
+    loft_slack_item *work = 0;
+    size_t len = 0, cap = 0;
+    loft_slack_push(&work, &len, &cap, root, tp);
+    while (*budget > 0 && len > 0) {
+        loft_slack_item cur = work[--len];
+        if (cur.tp >= ntypes || cur.r.rec == 0) continue;
+        (*budget)--;
+        const loft_tdesc *d = &T[cur.tp];
+        loft_store_t *s = loft_store_of(cx, cur.r);
+        switch (d->kind) {
+        case LOFT_T_STRUCT:
+            for (uint16_t i = 0; i < d->n; i++) {
+                if (T[d->fields[i].type].owns_heap)
+                    loft_slack_push(&work, &len, &cap, loft_field(cx, cur.r, d->fields[i].pos), d->fields[i].type);
+            }
+            break;
+        case LOFT_T_ENUM: {
+            int e = (int) *loft_at(cx, s, cur.r.rec, cur.r.pos) - 1;
+            if (e >= 0 && e < d->n && d->variants[e] != 0xFFFF)
+                loft_slack_push(&work, &len, &cap, cur.r, d->variants[e]);
+            break;
+        }
+        case LOFT_T_VECTOR: {
+            uint32_t vrec = loft_collection_rec(cx, s, cur.r.rec, cur.r.pos);
+            if (vrec == 0) break;
+            uint32_t vlen = loft_u32(cx, s, vrec, 4), esize = T[d->elem].size;
+            uint32_t need = 1u + (uint32_t) (((uint64_t) esize * (uint64_t) vlen + 7u) / 8u);
+            uint32_t have = loft_rec_words(cx, s, vrec);
+            if (have > need) total += have - need;
+            if (T[d->elem].owns_heap) {
+                uint32_t lim = vlen < *budget ? vlen : *budget;
+                for (uint32_t i = 0; i < lim; i++) {
+                    loft_ref er = { cur.r.store_nr, vrec, 8 + esize * i, 0 };
+                    loft_slack_push(&work, &len, &cap, er, d->elem);
+                }
+            }
+            break;
+        }
+        case LOFT_T_CHILD: {
+            uint32_t crec = loft_u32(cx, s, cur.r.rec, cur.r.pos);
+            if (crec != 0 && crec != 0xFFFFFFFFu && T[d->elem].owns_heap) {
+                loft_ref er = { cur.r.store_nr, crec, 8, 0 };
+                loft_slack_push(&work, &len, &cap, er, d->elem);
+            }
+            break;
+        }
+        case LOFT_T_HASH: {
+            uint32_t hrec = loft_collection_rec(cx, s, cur.r.rec, cur.r.pos);
+            if (hrec != 0) total += loft_h_inline_slack(cx, s, hrec);
+            if (T[d->elem].owns_heap) {
+                uint32_t n = 0;
+                loft_hent *all = loft_h_entries_of(cx, cur.r, &n);
+                for (uint32_t i = 0; i < n; i++) loft_slack_push(&work, &len, &cap, all[i].e, d->elem);
+                free(all);
+            }
+            break;
+        }
+        case LOFT_T_INDEX: {
+            if (T[d->elem].owns_heap) {
+                uint32_t n = 0;
+                uint32_t *recs = loft_bt_records(cx, cur.r, &n);
+                for (uint32_t i = 0; i < n; i++) {
+                    loft_ref er = { cur.r.store_nr, recs[i], 8, 0 };
+                    loft_slack_push(&work, &len, &cap, er, d->elem);
+                }
+                free(recs);
+            }
+            break;
+        }
+        case LOFT_T_ORDERED: {
+            if (T[d->elem].owns_heap) {
+                uint32_t orec = loft_collection_rec(cx, s, cur.r.rec, cur.r.pos);
+                if (orec != 0) {
+                    uint32_t olen = loft_u32(cx, s, orec, 4);
+                    for (uint32_t i = 0; i < olen; i++) {
+                        uint32_t erec = loft_u32(cx, s, orec, 8 + 4 * i);
+                        if (erec != 0) {
+                            loft_ref er = { cur.r.store_nr, erec, 8, 0 };
+                            loft_slack_push(&work, &len, &cap, er, d->elem);
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+    free(work);
+    return total;
+}
+
+/* `Stores::compact_slot` (`@FR-H-LongRef`, `@PLN123`): rebuild the collection rooted in `slot`
+ * into a densely packed store and swap it in when interior free space plus intra-record slack
+ * exceeds an eighth of `live_end_words`.  Sets `*why` on decline (0 when compacted) and answers
+ * the words returned. */
+static uint32_t loft_compact_slot(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, uint16_t slot, const char **why) {
+    *why = 0;
+    if (slot >= cx->nstores) { *why = "slot out of range"; return 0; }
+    loft_store_t *s = &cx->stores[slot];
+    if (!s->live) { *why = "store is free"; return 0; }
+    if (s->read_only || s->mapped != 0
+#ifdef LOFT_FOREIGN
+        || s->foreign.span.owner != 0
+#endif
+    ) {
+        *why = "store is read-only or borrowed";
+        return 0;
+    }
+    uint16_t tp = LOFT_KNOWN(*s);
+    if (tp == 0xFFFF || !T || tp >= ntypes) {
+        *why = "store records no type, so there is no schema to walk";
+        return 0;
+    }
+    int32_t header = loft_st_i32(cx, s, LOFT_ST_PRIMARY, 0);
+    if (header <= 0) { *why = "the root block is free or malformed"; return 0; }
+    uint32_t before_words = s->size, root_words = (uint32_t) header;
+    if (loft_type_has_dbref(cx, T, ntypes, tp, 0)) {
+        *why = "the collection holds a shape the rebuild cannot carry";
+        return 0;
+    }
+    loft_usage u = loft_st_usage(cx, s);
+    if (!u.walk_complete) { *why = "the block chain does not tile the store"; return 0; }
+    if (u.live_end_words <= LOFT_MIN_BOUND_WORDS) {
+        *why = "the store is at or below the image floor";
+        return 0;
+    }
+    uint32_t interior = u.live_end_words > u.claimed_words ? u.live_end_words - u.claimed_words : 0;
+    uint32_t budget = 200000;
+    loft_ref root = { slot, LOFT_ST_PRIMARY, 8, 0 };
+    uint32_t slack = loft_intra_record_slack(cx, T, ntypes, tp, root, &budget);
+    if (((uint64_t) interior + (uint64_t) slack) * 8u <= (uint64_t) u.live_end_words) {
+        *why = "free space between records and slack inside them are together under the eighth the image format already allows";
+        return 0;
+    }
+    uint16_t dst = loft_store_scratch(cx, root_words + LOFT_ST_PRIMARY + 1u);
+    loft_store_t *d = &cx->stores[dst];
+    if (loft_st_claim(cx, d, root_words) != LOFT_ST_PRIMARY) {
+        loft_store_drop(cx, dst);
+        *why = "a fresh store did not hand out PRIMARY first";
+        return 0;
+    }
+    int32_t dst_header = loft_st_i32(cx, d, LOFT_ST_PRIMARY, 0);
+    memcpy(d->buf + 8, cx->stores[slot].buf + 8, (size_t) root_words * 8);
+    loft_st_set_i32(cx, d, LOFT_ST_PRIMARY, 0, dst_header);
+    LOFT_SET_KNOWN(*d, tp);
+    loft_ref to = { dst, LOFT_ST_PRIMARY, 8, 0 };
+    loft_copy_claims(cx, T, tp, root, to);
+    d = &cx->stores[dst];
+    loft_usage mark = loft_st_usage(cx, d);
+    if (mark.walk_complete) {
+        uint32_t target = mark.live_end_words + mark.live_end_words / 8u;
+        if (target < mark.live_end_words) target = UINT32_MAX;
+        (void) loft_st_shrink_to(cx, d, target);
+    }
+    uint32_t after_words = d->size;
+    if (after_words >= before_words) {
+        loft_store_drop(cx, dst);
+        *why = "already dense";
+        return 0;
+    }
+    s = &cx->stores[slot];
+    {
+        uint8_t *tbuf = s->buf; s->buf = d->buf; d->buf = tbuf;
+        uint32_t tsz = s->size; s->size = d->size; d->size = tsz;
+        loft_bits tb;
+        tb = s->claims; s->claims = d->claims; d->claims = tb;
+        tb = s->referenced; s->referenced = d->referenced; d->referenced = tb;
+        tb = s->removed; s->removed = d->removed; d->removed = tb;
+        tb = s->lazy_free; s->lazy_free = d->lazy_free; d->lazy_free = tb;
+        tb = s->parked_set; s->parked_set = d->parked_set; d->parked_set = tb;
+    }
+    s->serial = d->serial;
+    s->released_root = d->released_root;
+    memcpy(s->parked_heads, d->parked_heads, sizeof s->parked_heads);
+    s->parked_count = d->parked_count;
+    s->claimed_end = d->claimed_end;
+    s->free_root = d->free_root;
+    s->wild = d->wild;
+    s->dead_words = d->dead_words;
+    s->needs_coalesce = d->needs_coalesce;
+    s->lazy = d->lazy;
+    s->defined = d->defined;
+    s->no_park = d->no_park;
+    s->nplaced = 0;
+    loft_h_reshaped(cx, s);
+    loft_store_drop(cx, dst);
+    return before_words - after_words;
+}
+
 
 static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_sidecar *sc) {
     const char *who = "store_load";
@@ -1429,11 +1648,13 @@ static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_si
     if (ok && trie_v1) loft_trie_refile(cx, sc->types, sc->tp, r.store_nr);
     if (ok && gate == 2) loft_rekey_image(cx, sc, r);
     if (ok && !getenv("LOFT_NO_COMPACT_ON_LOAD")) {
-        uint32_t returned = 0;
-        const char *not_done = loft_image_compact(cx, r.store_nr, &returned);
+        const char *cwhy = 0;
+        uint32_t saved = loft_compact_slot(cx, loft_T, loft_T_n, r.store_nr, &cwhy);
         if (getenv("LOFT_LOADER_STATS")) {
-            if (not_done) fprintf(stderr, "store_load: not compacted #%u \xe2\x80\x94 %s\n", (unsigned) r.store_nr, not_done);
-            else fprintf(stderr, "store_load: compacted #%u \xe2\x80\x94 %u words returned\n", (unsigned) r.store_nr, returned);
+            if (!cwhy)
+                fprintf(stderr, "store_load: compacted #%u \xe2\x80\x94 %u words returned\n", (unsigned) r.store_nr, (unsigned) saved);
+            else
+                fprintf(stderr, "store_load: not compacted #%u \xe2\x80\x94 %s\n", (unsigned) r.store_nr, cwhy);
         }
     }
     return ok;
@@ -1527,52 +1748,6 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, c
     loft_bits_clear(cx, &s->removed);
     loft_st_resync(cx, s);
     return 1;
-}
-
-/* `Stores::compact_slot`: a store just loaded, written together again when an eighth of it or more
- * is free space between its records and room inside them.  Only here may records move: the load
- * replaced every byte, so no reference into the store is live but the one to its root, which
- * stays (`@FR-H-LongRef`).  0, or why the store was left as it is. */
-static const char *loft_image_compact(loft_cx *cx, uint16_t nr, uint32_t *returned) {
-    loft_store_t *s = &cx->stores[nr];
-    uint16_t tp = LOFT_KNOWN(*s);
-    if (tp == 0xFFFF || !loft_T) return "store records no type, so there is no schema to walk";
-    if (s->read_only) return "store is read-only or borrowed";
-    int32_t header = loft_st_i32(cx, s, LOFT_ST_PRIMARY, 0);
-    if (header <= 0) return "the root block is free or malformed";
-    if (loft_type_has_dbref(cx, loft_T, loft_T_n, tp, 0)) return "the collection holds a shape the rebuild cannot carry";
-    loft_usage u = loft_st_usage(cx, s);
-    if (!u.walk_complete) return "the block chain does not tile the store";
-    if (u.live_end_words <= LOFT_IMG_MIN_WORDS) return "the store is at or below the image floor";
-    if (((uint64_t) (u.live_end_words - u.claimed_words) + cx->vc_slack) * 8 <= u.live_end_words)
-        return "free space between records and slack inside them are together under the eighth the image format already allows";
-    uint16_t dst = loft_image_rebuild(cx, loft_T, nr, tp, (uint32_t) header);
-    if (dst == 0xFFFF) return "a fresh store did not hand out PRIMARY first";
-    loft_store_t *d = &cx->stores[dst];
-    s = &cx->stores[nr];
-    u = loft_st_usage(cx, d);
-    if (u.walk_complete) (void) loft_st_shrink_to(cx, d, u.live_end_words + u.live_end_words / 8);
-    if (d->size >= s->size) {
-        loft_store_drop(cx, dst);
-        return "already dense";
-    }
-    /* The two change buffers, and the one the file filled goes with the scratch. */
-    uint8_t *loose = s->buf;
-    uint32_t was = s->size;
-    loft_heap_moved(cx, s, was, d->size);
-    loft_heap_moved(cx, d, d->size, was);
-    s->buf = d->buf;
-    s->size = d->size;
-    d->buf = loose;
-    d->size = was;
-    *returned = was - s->size;
-    s->needs_coalesce = 0;
-    s->claimed_end = 0;
-    loft_bits_clear(cx, &s->referenced);
-    loft_bits_clear(cx, &s->removed);
-    loft_st_resync(cx, s);
-    loft_store_drop(cx, dst);
-    return 0;
 }
 
 /* ── store_verify (Stores::verify_graph_ok, validate_claims, `@FR-S-Sound`) ─────────────────
@@ -2343,7 +2518,6 @@ static void loft_vc_enter(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_
 static void loft_vc_walk(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
     cx->vc_depth = 0;
     cx->vc_records = 0;
-    cx->vc_slack = 0;
     cx->vc_at = loft_vc_nowhere;
     loft_validate_claims(cx, T, nt, tp, r, problems);
     while (*problems <= 8 && cx->vc_deep_n > 0) {
@@ -2401,7 +2575,6 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             LOFT_VC_BAD("vector record %u says %u elements of %u bytes and is %u words", cur, len, size, words);
             return;
         }
-        cx->vc_slack += words - (1 + ((uint64_t) len * size + 7) / 8);
         uint8_t k = LOFT_VC_KIND(d->elem);
         if (k == LOFT_VC_NONE) return;
         /* The length check above put every element inside the record: a text or a struct
@@ -2480,7 +2653,6 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * made dense before anything reads it through this build's placement. */
         if (ents && *problems == 0 && loft_h_written_at_buckets(cx, s, cur) && !loft_h_inline_densify(cx, s, cur))
             LOFT_VC_BAD("hash table record %u holds more entries than its buckets keep", cur);
-        if (ents && *problems == 0) cx->vc_slack += loft_h_inline_slack(cx, s, cur);
         free(ents);
         return;
     }

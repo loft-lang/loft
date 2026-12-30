@@ -365,13 +365,7 @@ impl Parser {
         // `-> T` looked concrete, the lambda took a return buffer, and an integer instance
         // kept a `__retbuf` no call through a function value hands it.  An interface's
         // associated type is no variable here, as in [`Self::template_vars`].
-        let mut tvs = Vec::new();
-        self.data.placeholders_in(t, &mut tvs);
-        tvs.retain(|tv| {
-            let parent = self.data.def(*tv).parent;
-            !((parent as usize) < self.data.definitions.len()
-                && self.data.def_type(parent) == DefType::Interface)
-        });
+        let tvs = self.type_vars_in(t);
         // `Type::contains_def` is the keystone-backed answer to "does this type mention
         // `d_nr`?" — `any_node` over `Type::for_each_child`, so it descends every
         // child-bearing variant and a new one extends ONE match.  The hand-rolled
@@ -384,6 +378,19 @@ impl Parser {
         // (`Box<T>`, @PLN165 D5) is a record whatever `T` becomes — the ABI its concrete twin
         // has (a `__retbuf`), so `type_mentions` would be the wrong question here.
         tvs.iter().any(|tv| t.contains_def(*tv))
+    }
+
+    /// The type variables `t` is written over, through an open instance (`Box<T>`) and an
+    /// element that may be absent (`vector<T?>`) as well.
+    pub(super) fn type_vars_in(&self, t: &Type) -> Vec<u32> {
+        let mut tvs = Vec::new();
+        self.data.placeholders_in(t, &mut tvs);
+        tvs.retain(|tv| {
+            let parent = self.data.def(*tv).parent;
+            !((parent as usize) < self.data.definitions.len()
+                && self.data.def_type(parent) == DefType::Interface)
+        });
+        tvs
     }
 
     pub(super) fn return_shape_depends_on_type_var(&self, t: &Type) -> bool {
@@ -1434,6 +1441,7 @@ impl Parser {
             }
         }
         self.fill_monomorph_body(d_nr, g_nr, new_code, &tmpl_vars, &bindings);
+        let declared = self.data.def(d_nr).returned().clone();
         self.derive_monomorph_return_deps(d_nr, g_nr);
         self.row_instance(d_nr, g_nr);
         // loft#1023 — a template declared BELOW its caller has not had its pass-2 body
@@ -1448,9 +1456,13 @@ impl Parser {
         }
         self.instantiate_nested_generics(d_nr, &bindings);
         self.lower_monomorph_place_calls(d_nr);
+        self.data.definitions[d_nr as usize].returned = declared.clone();
+        self.derive_monomorph_return_deps(d_nr, g_nr);
+        self.own_handed_values(d_nr);
         // loft#1934 — and again once the nested calls name their INSTANCES: a tail that
         // forwards a nested generic's borrow (`g5<T>(x) -> T { g1(x) }`) read the TEMPLATE's
-        // dep-free `-> T` above.  Only where no dep was derived, so nothing is written twice.
+        // dep-free `-> T` above, and a name bound to one is a copy of its own.
+        self.data.definitions[d_nr as usize].returned = declared;
         self.derive_monomorph_return_deps(d_nr, g_nr);
         // loft#2179 — what the deps could not name, the body now copies: an instance declared
         // fresh returns no parameter's store.
@@ -1785,6 +1797,7 @@ impl Parser {
             buf,
             clear: self.data.def_nr("OpClearVector"),
             append: self.data.def_nr("OpAppendVector"),
+            replace: Self::nullable_place(ret).then(|| self.data.def_nr("OpReplaceVector")),
             distinct: self.data.def_nr("OpDistinctStore"),
             elm_tp: self.append_elem_tp(&elm),
             tp: Type::Vector(Box::new(elm), crate::data::Deps::frame1(buf)),
@@ -3359,18 +3372,40 @@ impl Parser {
         let Value::Block(bl) = rhs.unspan() else {
             return None;
         };
-        if bl.name != "materialized_amp_field" || bl.operators.len() != 4 {
+        if bl.name != "materialized_amp_field" {
             return None;
         }
-        let Value::Call(d, args) = bl.operators[2].unspan() else {
+        // A `T?` source is held first where reading it twice would run it twice, and copied only
+        // where it is there.
+        let held = match bl.operators.as_slice() {
+            [first, _, _, _] => match first.unspan() {
+                Value::Set(h, view) if !matches!(view.unspan(), Value::Null) => Some((h, view)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let copy = bl.operators.iter().find_map(|op| match op.unspan() {
+            Value::If(_, _, fill) => match fill.unspan() {
+                Value::Block(f) if f.name == "materialized_amp_fill" => f.operators.last(),
+                _ => None,
+            },
+            Value::Call(d, _) if *d == copy_d => Some(op),
+            _ => None,
+        })?;
+        let Value::Call(d, args) = copy.unspan() else {
             return None;
         };
         if *d != copy_d || args.len() != 3 {
             return None;
         }
-        let Value::Var(w) = bl.operators[3].unspan() else {
+        let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan) else {
             return None;
         };
+        if let (Some((h, view)), Value::Var(read)) = (held, args[0].unspan())
+            && h == read
+        {
+            return Some((*w, (**view).clone()));
+        }
         Some((*w, args[0].clone()))
     }
 
@@ -3505,6 +3540,12 @@ impl Parser {
                     self.vars.defined(tmp);
                     let src = std::mem::replace(rhs.as_mut(), Value::Null);
                     let clear = self.cl("OpClearVector", &[Value::Var(lhs)]);
+                    // As the concrete `&vector<T>?` write: a nullable place takes an absence.
+                    let fill = if Self::nullable_place(&inner) {
+                        "OpReplaceVector"
+                    } else {
+                        "OpAppendVector"
+                    };
                     let write = Value::Insert(vec![
                         v_set(tmp, Value::Null),
                         self.cl(
@@ -3513,7 +3554,7 @@ impl Parser {
                         ),
                         clear,
                         self.cl(
-                            "OpAppendVector",
+                            fill,
                             &[Value::Var(lhs), Value::Var(tmp), Value::Int(rec_tp)],
                         ),
                     ]);
@@ -3555,6 +3596,9 @@ struct Delivery {
     buf: u16,
     clear: u32,
     append: u32,
+    /// `OpReplaceVector`, which a `vector<T>?` is copied with: it carries an absent list over, and
+    /// an append to a cleared buffer answers an empty one (`@FR-L-Null`).
+    replace: Option<u32>,
     distinct: u32,
     elm_tp: i32,
     tp: Type,
@@ -3611,16 +3655,21 @@ impl Delivery {
                     None
                 };
                 let buf = Value::Var(self.buf);
-                let clear = Value::Call(self.clear, vec![buf.clone()]);
-                let append =
-                    Value::Call(self.append, vec![buf.clone(), x, Value::Int(self.elm_tp)]);
+                let copy = vec![buf.clone(), x, Value::Int(self.elm_tp)];
+                let fill = match self.replace {
+                    Some(replace) => vec![Value::Call(replace, copy)],
+                    None => vec![
+                        Value::Call(self.clear, vec![buf.clone()]),
+                        Value::Call(self.append, copy),
+                    ],
+                };
                 let mut ops = match src {
                     Some(s) => vec![crate::data::v_if(
                         Value::Call(self.distinct, vec![Value::Var(s), buf.clone()]),
-                        Value::Insert(vec![clear, append]),
+                        Value::Insert(fill),
                         Value::Null,
                     )],
-                    None => vec![clear, append],
+                    None => fill,
                 };
                 ops.push(buf);
                 *v = crate::data::v_block(ops, self.tp.clone(), "one_buffer_vec_copy");

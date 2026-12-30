@@ -1,8 +1,7 @@
-diff --git b/src/data.rs a/src/data.rs
-index c99295261c..ee519938ca 100644
---- b/src/data.rs
-+++ a/src/data.rs
-@@ -16561,7 +16561,7 @@ impl Data {
+diff --git a/src/data/lookup.rs b/src/data/lookup.rs
+--- a/src/data/lookup.rs
++++ b/src/data/lookup.rs
+@@ -623,7 +623,7 @@ impl Data {
      /// outer type is already `Unknown` — we need to patch `Vector<Unknown>`,
      /// `RefVar<Unknown>`, etc., where the outer wrapper is not `Unknown`.
      pub fn rewrite_unknown_refs(&mut self, stub_nr: u32, target_def_nr: u32) {
@@ -11,7 +10,7 @@ index c99295261c..ee519938ca 100644
          for d_nr in 0..self.definitions.len() {
              if let Some(new_ret) =
                  Self::rewrite_type_opt(&self.definitions[d_nr].returned, stub_nr, &target_type)
-@@ -16576,22 +16576,6 @@ impl Data {
+@@ -638,22 +638,6 @@ impl Data {
          }
      }
  
@@ -34,11 +33,10 @@ index c99295261c..ee519938ca 100644
      /// Recursive helper for [`rewrite_unknown_refs`].  Returns
      /// `Some(new_type)` when the subtree contained `Type::Unknown(stub)`
      /// and was rewritten, or `None` when the subtree is unchanged.
-diff --git b/src/typedef.rs a/src/typedef.rs
-index c0f04ecae4..79b66f094b 100644
---- b/src/typedef.rs
-+++ a/src/typedef.rs
-@@ -249,7 +249,7 @@ fn copy_unknown_fields(data: &mut Data, d: u32) {
+diff --git a/src/typedef.rs b/src/typedef.rs
+--- a/src/typedef.rs
++++ b/src/typedef.rs
+@@ -267,7 +267,7 @@ fn copy_unknown_fields(data: &mut Data, d: u32) {
              && was != 0
              && !is_template(was)
          {
@@ -47,7 +45,7 @@ index c0f04ecae4..79b66f094b 100644
              set_attr_type_keeping_optional(data, d, nr, resolved, optional);
          } else if let Type::Vector(content, dep) = &attr_type
              && let Type::Unknown(was) = **content
-@@ -375,7 +375,7 @@ pub fn actual_types_deferred(
+@@ -393,7 +393,7 @@ pub fn actual_types_deferred(
                      && (!optional || was != 0)
                      && data.def_type(was) != DefType::TypeTemplate
                  {

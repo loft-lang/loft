@@ -746,12 +746,14 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   // (`_rep_base_N`) and what the arm advances the cursor past are all relative to it.
   cur = vars.cursor;
   for h0 in elems[0..gi] {
-    lh = el_ex_match::lexeme_lit_pattern(e, sed, h0);
-    h = if lh >= 0 { lh } else { h0 };
+    h = h0;
     at = el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, if len(cur) > 0 { el::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: h0#index }]) } else { ir::NdInt { n: h0#index } }]);
     nm = rename_of(e, h);
+    lext = el_ex_match::lexeme_test(e, vars, sed, h, slice_elem(e, elm, at));
     if e.p.nodes[h] is PWild {
       continue;
+    } else if lext != null {
+      head_conds += [lext!];
     } else if nm != "" {
       bv = pattern_bind(vars, nm, named_t, names);
       // (A named element around the run is a view into the subject: `mark_slice_element_view`.)
@@ -846,7 +848,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     }
     sep_disc = match el::def(e, sed).attributes[sa].value[0] { NdEnum { ord: o } => o, _ => 0 };
     if lsep >= 0 {
-      sep_lpat = sep_n;
+      sep_lpat = sep!;
     }
   }
   // The tail after the run, and a rest after it.
@@ -883,19 +885,21 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   end = ir::NdVar { n: end_v };
   tail_conds: vector<ir::Node> = [];
   for t0 in tail {
-    lt = el_ex_match::lexeme_lit_pattern(e, sed, t0);
-    t = if lt >= 0 { lt } else { t0 };
+    t = t0;
     pos = if forward { el::cl(e, "OpAddInt", [end, ir::NdInt { n: t0#index }]) } else { ir::NdInt { n: t0#index - tail_len } };
     at = el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, pos]);
     nm = rename_of(e, t);
+    lext = el_ex_match::lexeme_test(e, vars, sed, t, slice_elem(e, elm, at));
     if e.p.nodes[t] is PWild {
       continue;
+    } else if lext != null {
+      tail_conds += [lext!];
     } else if nm != "" {
       bv = pattern_bind(vars, nm, named_t, names);
       // (A named element around the run is a view into the subject: `mark_slice_element_view`.)
       el_ex_match::slice_element_view(vars, bv, named_t);
       binds += [el_ir::v_set(bv, slice_elem(e, elm, at))];
-    } else if (e.p.nodes[t] is PName) || (lt >= 0 && (e.p.nodes[t] is PAlt)) {
+    } else if (e.p.nodes[t] is PName) {
       va = slice_variant(e, vars, t, sed, slice_elem(e, elm, at), names);
       if va == null {
         return null;
@@ -925,10 +929,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     next = el::cl(e, "OpAddInt", [end, ir::NdInt { n: 1 }]);
     sep_test = rep_tag(e, elm, sv, end, sep_disc);
     if sep_lpat >= 0 {
-      sva = slice_variant(e, vars, sep_lpat, sed, slice_elem(e, elm, el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, end])), names);
-      if sva != null && sva!.fcond != null {
-        sep_test = el_ir::v_if(sep_test, sva!.fcond!, ir::NdBoolean { b: false });
-      }
+      sep_test = el_ex_match::lexeme_test(e, vars, sed, sep_lpat, slice_elem(e, elm, el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, end]))) ?? sep_test;
     }
     run += [first_v, el_ir::v_loop([
       el_ir::v_if(el::cl(e, "OpLeInt", [ln, next]), ir::NdBreak { n: 0 }, ir::NdNull),
@@ -1132,19 +1133,12 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   proj_rec = proj != null && (struct_ref(e, proj!.ft) >= 0 || el_convert::struct_enum(proj!.ft));
   proj_vec = proj != null && proj!.ft is TyVector;
   if proj == null {
-    // (A linked struct element dereferences its record pointer; a plain struct's is the slot
-    // itself; a type variable's stays bare at its stride marker for monomorph to wrap.)
-    elm_d = el_ex_name::elm_def(e, elm);
-    if elm_d < 0 {
-      elm_d = el::source_nr(e, 0, "reference");
-    }
-    elm_k = if elm_d >= 0 { el::def(e, elm_d).known_type } else { el_schema::NO_TYPE };
-    if elm_k != el_schema::NO_TYPE && elm_k < len(e.b.types) && e.b.types[elm_k]!.linked {
-      read = el_ir::v_block([el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: sv }, at])], elm, "Vector Index");
-    } else {
-      gn = el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at]);
-      read = el_ir::v_block([if tvs != null || psd >= 0 { gn } else { slice_elem(e, elm, gn) }], elm, "Vector Index");
-    }
+    // (A plain struct's element is the slot itself, read through no field; a type variable's
+    // stays bare at its stride marker for monomorph to wrap.)
+    // An element stored by its record's number is read through that number.
+    by_number = (psd >= 0 || sed >= 0) && !e.first_pass && el_ex_substitute::linked_record(e, elm);
+    gn = if by_number { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: sv }, at]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at]) };
+    read = el_ir::v_block([if by_number || (psd >= 0 && tvs == null) { gn } else { slice_elem(e, elm, gn) }], elm, "Vector Index");
   } else {
     fr = field_get(e, proj!.vd, proj!.fa, slice_elem(e, elm, el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at])));
     pnm = el_types::elem_name(e, el_types::without_deps(proj!.ft));
@@ -1287,8 +1281,8 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
   match e.p.nodes[pn] {
     PWild => {},
     // `@FR-N-Match`: a nullable record subject's `null` arm asks its store pointer
-    // (`OpRefIsNull`) and names no field.
-    PNull => { r.conds += [el::cl(e, "OpRefIsNull", [x.code])]; },
+    // (`OpRefIsNull`) and names no field; a type variable defers to its bound type (`tvnulleq`).
+    PNull => { r.conds += [if el_types::type_var(e, el_types::base(x.tp)) >= 0 { el_ir::v_block([x.code], el_types::base(x.tp), "tvnulleq") } else { el::cl(e, "OpRefIsNull", [x.code]) }]; },
     PName { name, member, fields } => {
       if !struct_pattern_names(e, pd, name, member, e.p.nodes[pn].at) {
         r.conds += [ir::NdBoolean { b: false }];
@@ -1538,6 +1532,9 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
       match e.p.nodes[pn0] { PName { fields: fs } => { if len(fs) > 0 { split = true; } }, _ => {} }
     }
   }
+  // (`A, B => …` without a binding is one arm per pattern too, the patterns `|` joins before the
+  // first comma tested as one: `all_discs`, then `multi_branches`.)
+  comma = if split || len([for pw in listed if !(e.p.nodes[pw] is PName) { 1 }]) > 0 { -1 } else { first_after_comma(e, listed) };
   first_names: vector<text> = [];
   alt_names: vector<text> = [];
   for pn in listed {
@@ -1707,7 +1704,8 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   r.aliases += [el_vars::VarName { name: bname, nr: el_vars::var(vars, bname) }];
                   el_vars::set_name(vars, bname, mv);
                 }
-                if !e.first_pass && !vars.mv_origins.contains(mv) {
+                // (A text's on both passes: `text_payload_mirror` makes the cell of its place on the first.)
+                if (!e.first_pass || (el_types::base(ft) is TyText)) && !vars.mv_origins.contains(mv) {
                   vars.mv_origins += [mv];
                   vars.mv_origin_reads += [field_get(e, vd, fa, subj) ?? ir::NdNull];
                   vars.mv_origin_defs += [vd];
@@ -1778,6 +1776,9 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
           alt_names += [anames.join("|")];
           r.alts += [VAlt { cond: c, binds: ab, fcond: fc }];
         } else {
+          if comma > 0 && pn#index >= comma - 1 {
+            r.alts += [VAlt { cond: if pn#index < comma { r.cond ?? c } else { c }, binds: [], fcond: null }];
+          }
           r.binds += ab;
           if fc != null {
             r.fcond = if r.fcond == null { fc } else { el_ir::v_if(r.fcond!, fc!, ir::NdBoolean { b: false }) };
@@ -1830,6 +1831,22 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
     }
   }
   r
+}
+
+// The index of the first of the arm's patterns `listed` that a comma stands before, -1 without one.
+fn first_after_comma(e: el::El, listed: vector<integer>) -> integer {
+  for pn in listed {
+    if pn#index > 0 {
+      at = e.p.nodes[pn].at - 1;
+      while at > 0 && (e.p.src[at] is LineEnd || e.p.src[at] is Space) {
+        at -= 1;
+      }
+      if at >= 0 && e.p.src[at] is Comma {
+        return pn#index;
+      }
+    }
+  }
+  -1
 }
 
 fn sorted_ints(xs: vector<integer>) -> vector<integer> {
@@ -1952,7 +1969,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
     // (Under a keyed expectation the block arm's literal is built as the collection, `arm_expect`.)
     bkn = vars.expect_node;
     bkt = vars.expect;
-    if keyed_kind(el_types::base(vars.arm_expect)) || el_types::base(vars.arm_expect) is TyFunction || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 {
+    if keyed_kind(el_types::base(vars.arm_expect)) || el_types::base(vars.arm_expect) is TyFunction || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 || is_nullable_wrapper(e, vars.arm_expect) {
       el_ex_if::arm_expect(e, vars, body, vars.arm_expect);
     }
     b = el_ex_assign::parse_block(e, vars, body, "match_arm", expected);
@@ -2415,9 +2432,23 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   w_aliases = vars.is_aliases;
   vars.is_bindings = [];
   vars.is_aliases = [];
-  vars.is_neg_bindings = [];
-  vars.is_neg_captures = [];
+  el_ex_if::refuse_negated_captures(e, vars, cond);
   _ = start_loop(e, vars);
+  ordinal = vars.loops_started - 1;
+  if !e.first_pass && env_variable("LOFT_NO_CONSTANT_CONDITION") == null {
+    eff_w = if !(c0.tp is TyOptional) && (el_ir::unspan(c0.code) is NdIter) {
+      match c0.tp { TyIterator { step } => ir::TyVector { inner: step, dep: [] }, _ => c0.tp }
+    } else {
+      c0.tp
+    };
+    if !(eff_w is TyOptional) && (eff_w is TyVector || eff_w is TyHash || eff_w is TySorted || eff_w is TyIndex) {
+      shown_w = match eff_w {
+        TyVector { inner } => if el_types::is_unknown(inner) { "vector" } else { el_convert::source_type_name(e, eff_w) },
+        _ => el_convert::source_type_name(e, eff_w)
+      };
+      el::diag_warn(e, "constant-condition", el_ex_null::node_start(e, cond), "a non-null `{shown_w}` is always true in a `while` condition — a heap value is falsy only when absent, and this one cannot be");
+    }
+  }
   cc = condition(e, c0, at: el_ex_null::node_start(e, cond));
   if cc == null {
     el::refuse(e, "a `while` condition that is not a boolean: {type_kind(c0.tp)}");
@@ -2431,37 +2462,32 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   vars.whiles += 1;
   writes = el_vars::set_writes_aside(vars);
   vars.while_marks += [len(vars.active_loops)];
-  vars.reach_seq += 1;
-  vars.while_ids += [vars.reach_seq];
+  vars.reach.seq += 1;
+  vars.reach.while_ids += [vars.reach.seq];
   // `parse_while`: the body runs only where the condition holds, so a non-null proof in it
   // narrows its variable there as an `if`'s does (`@FR-N-Chain`); a write drops it.
   facts = el_ex_proof::assume_condition(e, vars, c.code, true);
+  // (A loop of its own to a body local bound again in another loop, as a `for` is.)
+  vars.loop_ords += [ordinal];
   took_body = el_ex_if::capture_list_took_body(e, is_vd, cond, body!);
   b = if took_body {
     ex(el_ir::v_block([], ir::TyVoid, "empty block"), ir::TyVoid)
   } else {
     el_ex_assign::parse_block(e, vars, body!, "while", ir::TyVoid)
   };
-  if len(w_bindings) > 0 {
-    match b.code {
-      NdBlock { block: wbl } => {
-        wb0 = wbl[0]!;
-        wb0.operators = w_bindings + wb0.operators;
-        b.code = ir::NdBlock { block: [wb0] };
-      },
-      _ => {}
-    }
-  }
-  for wal in w_aliases {
-    el_vars::restore_name(vars, wal.name, wal.nr);
-  }
+  vars.loop_ords = vars.loop_ords[..-1];
+  b = el_ex_if::place_captures(vars, w_bindings, w_aliases, b);
   el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   vars.whiles -= 1;
   el_vars::put_writes_back(vars, writes);
   vars.while_marks = vars.while_marks[0..len(vars.while_marks) - 1];
-  vars.while_ids = vars.while_ids[0..len(vars.while_ids) - 1];
+  vars.reach.while_ids = vars.reach.while_ids[0..len(vars.reach.while_ids) - 1];
   if e.first_pass {
+    // (A loop that keeps its body as code keeps its condition with it.)
+    if len(vars.closure_loop) > 0 {
+      vars.closure_loop = [el_ir::v_if(c.code, vars.closure_loop[0]!, ir::NdNull)];
+    }
     return ex(ir::NdNull, ir::TyVoid);
   }
   // `@FR-F-Ends`, `@FR-F-Counted` — a `while` has no end of its own unless the compiler proves

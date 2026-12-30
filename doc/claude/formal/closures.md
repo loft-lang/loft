@@ -111,7 +111,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  the closure's write reaches the outer variable, and a later call sees what
                  the previous one wrote.  This does not weaken (L-CapScalar) — the closure
                  still starts from the creation-time value and still does not see the outer's
-                 later writes — it says only where the closure's OWN write lands.  Sharing one
+                 later writes — it says only where the closure's OWN write lands.  The variable
+                 is the one the name reaches where the closure is written: a name bound again
+                 after its block is another variable (binding.md (B-Scope)).  Sharing one
                  such variable between TWO closures is refused (a decided limit, not a gap);
                  the cure the refusal names is a struct field, which is (L-CapHeap) and shares
                  in both directions.  A capture handed to a `&` parameter inside the closure
@@ -248,7 +250,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  that is given a closure over a closure is bound ONCE.  Either further bind is
                  REFUSED (@C218): in a sequence, in a branch, in a later pass of a loop where
                  the name was first bound ahead of that loop, and in another block of the
-                 function that spells the name the same.  A loop that binds both names anew in
+                 function that spells the name the same, unless the closures of both blocks
+                 each hold a record of their own (B-Scope: they are two variables).  A loop that binds both names anew in
                  each pass binds each once.  A parameter counts as bound by its caller.  The
                  cure the refusal names is a name of its own for the second closure.  So each
                  closure a chain of closures holds has one name, and which record releases it
@@ -352,6 +355,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  (DESIGN_DECISIONS @C115: the copy is what (L-CapScalar) requires).  A SHARED
                  pointee is the caller's own record, so replacing it whole from inside the
                  closure (`p = S { … }`) reaches the caller exactly as a field write does.
+                 A LOCAL link to a list or a keyed collection is captured the same way: the
+                 closure reads and writes the list the link names at the build, and where that
+                 list is a member of a linked group the capture is the record it is a field
+                 of, so a write reaches the other members (collections.md Col-Group).
   (L-CapLink)    capturing a LOCAL link to a scalar (`q = &s`, `q = &o.a`, `q = &v[i]!`)
                  captures the VALUE it reads at creation (L-CapScalar): the link does not go
                  into the closure.  A WRITE through it from the closure — `q = v`, `q ⊕= v`, a
@@ -479,9 +486,12 @@ none, and its field is left out.  Read back, these limits hold:
               placed into another struct's field, overwriting that field releases what the
               displaced closure adopted (loft#1877).  An enum variant's payload field is a
               struct field here: the variant adopts what its closure captured, and the enum's
-              release, through whichever variant it holds, releases it (loft#2873).
+              release, through whichever variant it holds, releases it (loft#2873).  A fn field
+              that several variants declare at one type is one field to `v.f`: the closures
+              written into it share one record, and each variant has room for it, so a read, a
+              call or a write asks nothing of the variant `v` holds (loft#3522).
               A COLLECTION element holds a plain fn-ref, never a capturing closure and never a
-              struct transitively carrying one (@C116, #318 — whether the collection type is
+              struct or an enum value transitively carrying one (@C116, #318 — whether the collection type is
               spelled out or inferred from a literal, comprehension, `map` or generic instance);
               open-set per-element state lives in ordinary data fields beside a non-capturing
               `fn` field.
@@ -524,13 +534,12 @@ with the closure's environment in scope.
 
 **OPEN: 3.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-54** *(loft#2929, loft#3002, loft#3403)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name <!-- doc-lint: ok -->
+- **D-clo-54** *(loft#2929, loft#3002)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name <!-- doc-lint: ok -->
   stands for a closure the frame wrote and one a call made.
   A name given both in statements (`f = fn() { r.a }; if c { f =
   made(2); }`) has one owner, the name.  Open there: `f` is returned and the frame reads `r` after the `if` (read
   after free), or `r` is given another value after the build (freed twice).  In `f = made(1); if c { f = fn() {
   r.a }; }` the hook of `r` runs ahead of that of the closure `f` holds, where `(H-Drop)` says the reverse.
-  A closure a callee writes to its `&` parameter has no settled owner either (loft#3403). <!-- doc-lint: ok -->
   In a loop (loft#3002), a value that one closure writes, where a second closure over it is built in the <!-- doc-lint: ok -->
   opposite arm of a branch, or the struct is moved after the loop: a store leaks for each pass.
   A local that a branch gives either a call's closure or a lambda over a

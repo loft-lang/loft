@@ -1,0 +1,372 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapOwn` (loft#3403) — a function that writes a closure to its `&` parameter answers it.
+//
+// `fn sets(l: &fn() -> integer, f: fn() -> integer) { l = fn() -> integer { f() }; }`: who releases
+// the closure `a` held before `sets(a, f)`, and what the new one shares with `f`, the caller cannot
+// see in a write that happens inside the call.  In `a = sets2(f)` it does: the bind displaces the
+// old closure, and the answer says what it was made over.  So a call of a function that gives the
+// parameter one value on every run, before anything reads it, is a bind of what a twin of that
+// function answers.
+//
+// A write on some paths only, or beside a read of the parameter, keeps the call as it is: what `a`
+// holds after it is a fact of the run.  `LOFT_NO_WRITTEN_ANSWER=1` keeps every call.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use ir_pass_tree;
+use scope_variants;
+use scope_closure_copy;
+
+// The one write of the parameter gives it a closure built there (`v` its record local), the closure of
+// a parameter (`v` its variable, `arg` the place of its argument in a call of the twin), or what a
+// call answered.
+const BUILD = 1;
+const PARAM = 2;
+const CALL = 3;
+
+struct Given { kind: integer, v: integer, arg: integer }
+
+// A function whose calls are such a bind: the attribute and the variable of its `&` parameter, the
+// statement that writes it, what it writes, and its twin.
+struct Writer { of: integer, at: integer, var: integer, stmt: integer, given: Given, twin: integer = -1 }
+
+struct Calls { caller: integer, of: vector<integer> }
+
+// Bind what each such call writes, in every function from `from` on.  A function that hands its own `&`
+// parameter to such a call is one itself once that call is a bind, so the rounds go on while one
+// changed a body.
+pub fn bind_written(b: ir::Bundle, from: integer) {
+  if env_variable("LOFT_NO_WRITTEN_ANSWER") != null {
+    return;
+  }
+  left: vector<Calls> = [];
+  twins: vector<Writer> = [];
+  read = from;
+  changed = true;
+  #ends "a round goes on only where a call became a bind, and a body holds finitely many"
+  while changed {
+    // The first round reads every body, a later one the twins the round before it made.
+    for d_nr in read..len(b.data.definitions) {
+      d = b.data.definitions[d_nr]!;
+      if d.def_type == 1 && len(d.code) > 0 {
+        of: vector<integer> = [];
+        writing_calls(b, d.code[0]!, of);
+        if len(of) > 0 {
+          left += [Calls { caller: d_nr, of: of }];
+        }
+      }
+    }
+    read = len(b.data.definitions);
+    changed = false;
+    for c in left {
+      if bind_in(b, from, c.caller, c.of, twins) {
+        changed = true;
+      }
+    }
+  }
+}
+
+// The functions `n` calls that have a closure as a `&` parameter.
+fn writing_calls(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
+  match n {
+    NdCall { def_nr } => if !scope_fn::has(out, def_nr) && len([for a in b.data.definitions[def_nr]!.attributes if links_a_closure(a.typedef[0] ?? ir::TyVoid) { 1 }]) > 0 {
+      out += [def_nr];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    writing_calls(b, c, out);
+  }
+}
+
+fn bind_in(b: ir::Bundle, from: integer, caller: integer, calls: vector<integer>, twins: vector<Writer>) -> boolean {
+  for g in calls {
+    if len([for w in twins if w.of == g { 1 }]) == 0 {
+      w = writer(b, from, g);
+      if w.at >= 0 {
+        w.twin = answering_twin(b, g, w);
+        twins += [w];
+      }
+    }
+  }
+  if len([for w in twins if scope_fn::has(calls, w.of) { 1 }]) == 0 {
+    return false;
+  }
+  st = Changed { any: false };
+  stack = scope_fn::def_nr(b, "OpCreateStack");
+  code = statements(b.data.definitions[caller]!.code[0]!, b.data.definitions[caller]!.variables, stack, twins, st);
+  if st.any {
+    b.data.definitions[caller].code = [code];
+    retype(b, caller, twins);
+  }
+  st.any
+}
+
+struct Changed { any: boolean }
+
+fn links_a_closure(t: ir::TypeT) -> boolean {
+  match t { TyRefVar { inner } => inner is TyFunction, _ => false }
+}
+
+fn is_closure(t: ir::TypeT) -> boolean {
+  t is TyFunction
+}
+
+fn has_return(n: ir::Node) -> boolean {
+  if n is NdReturn {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if has_return(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `g` such a function?  `at` is -1 for no, also for one no caller may take a twin of.
+fn writer(b: ir::Bundle, from: integer, g: integer) -> Writer {
+  none = Writer { of: g, at: -1 };
+  if !scope_variants::movable_callee(b, from, g, g) {
+    return none;
+  }
+  def = b.data.definitions[g]!;
+  if !((def.returned[0] ?? ir::TyVoid) is TyVoid) {
+    return none;
+  }
+  ops = match def.code[0]! { NdBlock { block } => block[0]!.operators, _ => { return none; } };
+  for a in def.attributes {
+    if a.hidden || !links_a_closure(a.typedef[0] ?? ir::TyVoid) {
+      continue;
+    }
+    v = variable_of(def.variables, a.name);
+    with = [for o in ops if scope_fn::names_var(o, v) { o#index }];
+    if len(with) != 1 || len([for o in ops if o#index <= with[0]! && has_return(o) { 1 }]) > 0 {
+      continue;
+    }
+    rhs = match scope_fn::unspan(ops[with[0]!]!) { NdSet { var, inner } if var == v => inner, _ => ir::NdNull };
+    if scope_fn::is_null(rhs) || scope_fn::names_var(rhs, v) {
+      continue;
+    }
+    what = given(b, def, a#index, rhs);
+    if what.kind != 0 {
+      return Writer { of: g, at: a#index, var: v, stmt: with[0]!, given: what };
+    }
+  }
+  none
+}
+
+fn variable_of(f: ir::Function, name: text) -> integer {
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::is_argument(f, v) && scope_fn::name(f, v) == name {
+      return v;
+    }
+  }
+  -1
+}
+
+fn values_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
+  match n {
+    NdSet { var, inner } => if var == v && !scope_fn::is_null(inner) { out += [inner]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    values_of(c, v, out);
+  }
+}
+
+// What the value `rhs` gives; kind 0 where the text leaves it open.  `at` is the attribute of the `&`
+// parameter, which the twin does without.
+fn given(b: ir::Bundle, def: ir::Definition, at: integer, rhs: ir::Node) -> Given {
+  none = Given { kind: 0 };
+  f = def.variables;
+  match scope_fn::unspan(rhs) {
+    NdBlock { block } => {
+      last = block[0]!.operators[-1] ?? ir::NdNull;
+      if block[0]!.name == "fn_ref_with_closure" {
+        return match scope_fn::unspan(last) {
+          NdFnRef { var } if var != scope_fn::NONE => Given { kind: BUILD, v: var },
+          _ => none
+        };
+      }
+      // A call that hands on the closure it was given, and that closure's name.
+      if block[0]!.name == "given closure" { given(b, def, at, last) } else { none }
+    },
+    NdVar { n: v } => {
+      if !is_closure(scope_fn::tp(f, v)) {
+        return none;
+      }
+      values: vector<ir::Node> = [];
+      values_of(def.code[0]!, v, values);
+      if scope_fn::is_argument(f, v) {
+        q = -1;
+        for a in def.attributes {
+          if a.name == scope_fn::name(f, v) {
+            q = a#index;
+          }
+        }
+        return if len(values) > 0 || q < 0 { none } else { Given { kind: PARAM, v: v, arg: if q > at { q - 1 } else { q } } };
+      }
+      // The one closure of a local, which is no second name itself.
+      if len(values) != 1 || scope_fn::is_var(values[0]!) || scope_fn::is_captured(f, v) {
+        return none;
+      }
+      given(b, def, at, values[0]!)
+    },
+    NdCall { def_nr, args } => {
+      if !(scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyFunction) {
+        return none;
+      }
+      // A call may answer a closure it was given: that one has another owner.
+      gives = scope_closure_copy::gives(b, def_nr, []);
+      if len(gives.params) == 0 {
+        return Given { kind: CALL };
+      }
+      if len(gives.params) > 1 || gives.own {
+        return none;
+      }
+      of = args[gives.params[0]!] ?? ir::NdNull;
+      if scope_fn::is_var(of) { given(b, def, at, of) } else { none }
+    },
+    NdInt => Given { kind: CALL },
+    _ => none
+  }
+}
+
+// `n` with every return of nothing a return of local `own`.
+fn answer_with(n: ir::Node, own: integer) -> ir::Node {
+  if n is NdReturn {
+    return ir::NdReturn { inner: ir::NdVar { n: own } };
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { answer_with(c, own) }]) }
+}
+
+// The twin of `g` that answers what `g` writes: without the parameter, which stays in its table as a
+// local nothing mentions.
+fn answering_twin(b: ir::Bundle, g: integer, w: Writer) -> integer {
+  def = b.data.definitions[g]!;
+  name = "{def.name}@wa{w.at}";
+  for d in b.data.definitions {
+    // An earlier file of the program may have made it.
+    if d.name == name && d.source == def.source {
+      return d#index;
+    }
+  }
+  inner = match def.attributes[w.at]!.typedef[0]! { TyRefVar { inner: i } => i, _ => { return -1; } };
+  t = scope_variants::add_twin(b, g, name, "a closure written to a `&` parameter is answered (loft#3403)");
+  // What a caller reads of a closure record of the frame: its variable, with the sixteenth bit set.
+  returned = if w.given.kind == BUILD { ir_pass_tree::with_deps(inner, [32768 + w.given.v]) } else { ir_pass_tree::without_deps(inner) };
+  held = if w.given.kind == CALL { ir_pass_tree::without_deps(inner) } else { ir_pass_tree::with_deps(inner, [w.given.v]) };
+  code = b.data.definitions[t]!.code[0]!;
+  ops = scope_fn::children(code);
+  value = scope_fn::children(scope_fn::unspan(ops[w.stmt]!))[0]!;
+  out = [for o in ops if o#index < w.stmt { o }];
+  if w.stmt + 1 == len(ops) {
+    out += [ir::NdReturn { inner: value }];
+  } else {
+    // No name of the program's is spelled with a space.
+    own = scope_fn::add_temp_var(b.data.definitions[t].variables, "written closure", held);
+    out += [ir::NdSet { var: own, inner: value }];
+    for o in ops {
+      if o#index > w.stmt {
+        out += [answer_with(o, own)];
+      }
+    }
+    out += [ir::NdReturn { inner: ir::NdVar { n: own } }];
+  }
+  block = match ir_pass_tree::with_children(code, out) { NdBlock { block: bl } => bl, _ => { return -1; } };
+  block[0].result = [if w.given.kind == BUILD { ir_pass_tree::with_deps(inner, [65534]) } else { returned }];
+  b.data.definitions[t].code = [ir::NdBlock { block: block }];
+  b.data.definitions[t].returned = [returned];
+  b.data.definitions[t].attributes = [for a in def.attributes if a#index != w.at { a }];
+  b.data.definitions[t].variables.variables[w.var].argument = false;
+  t
+}
+
+// Rewrite the calls of `n`, each a statement: a function that answers nothing is no value.
+fn statements(n: ir::Node, f: ir::Function, stack: integer, twins: vector<Writer>, st: Changed) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  out = ir_pass_tree::with_children(n, [for c in kids { statements(c, f, stack, twins, st) }]);
+  match out {
+    NdCall { def_nr, args } => for w in twins {
+      if w.of == def_nr && w.at < len(args) {
+        to = place(args[w.at]!, f, stack);
+        rest = [for a in args if a#index != w.at { a }];
+        if to >= 0 && len([for a in rest if scope_fn::names_var(a, to) { 1 }]) == 0 {
+          st.any = true;
+          return ir::NdSet { var: to, inner: ir::NdCall { def_nr: w.twin, args: rest } };
+        }
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+// The fn local, or the caller's own `&` parameter, that `arg` lends; -1 for any other place.
+fn place(arg: ir::Node, f: ir::Function, stack: integer) -> integer {
+  v = match scope_fn::unspan(arg) {
+    NdCall { def_nr, args } if def_nr == stack && len(args) > 0 => match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 },
+    NdVar { n: x } => if links_a_closure(scope_fn::tp(f, x)) && scope_fn::is_argument(f, x) { x } else { -1 },
+    _ => -1
+  };
+  if v < 0 || scope_fn::is_captured(f, v) {
+    return -1;
+  }
+  t = scope_fn::tp(f, v);
+  if is_closure(t) || (links_a_closure(t) && scope_fn::is_argument(f, v)) { v } else { -1 }
+}
+
+struct Last { var: integer, rhs: ir::Node }
+
+fn note_last(n: ir::Node, out: vector<Last>) {
+  match n {
+    NdSet { var, inner } => {
+      for l in out {
+        if l.var == var {
+          out.remove(l#index);
+          break;
+        }
+      }
+      out += [Last { var: var, rhs: inner }];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    note_last(c, out);
+  }
+}
+
+// A local's type says whose closure it holds after its last bind, as for one the text writes.
+fn retype(b: ir::Bundle, caller: integer, twins: vector<Writer>) {
+  last: vector<Last> = [];
+  note_last(b.data.definitions[caller]!.code[0]!, last);
+  for l in last {
+    match scope_fn::unspan(l.rhs) {
+      NdCall { def_nr, args } => for w in twins {
+        t = scope_fn::tp(b.data.definitions[caller]!.variables, l.var);
+        if w.twin != def_nr || !is_closure(t) {
+          continue;
+        }
+        f = if w.given.kind == PARAM { match scope_fn::unspan(args[w.given.arg] ?? ir::NdNull) { NdVar { n: x } => x, _ => -1 } } else { -1 };
+        now = if w.given.kind == BUILD {
+          ir_pass_tree::with_deps(t, [65534])
+        } else if f >= 0 {
+          ir_pass_tree::with_deps(t, [f])
+        } else {
+          ir_pass_tree::without_deps(t)
+        };
+        b.data.definitions[caller].variables.variables[l.var].type_def = [now];
+      },
+      _ => {}
+    }
+  }
+}

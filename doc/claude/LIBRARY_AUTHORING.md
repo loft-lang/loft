@@ -809,9 +809,10 @@ release whose `loft` floor names the first loft build that has it.  The steps, i
    whether the library ships persisted data in the old layout; such data is refused, not
    misread (`formal/layout.md`), so consumers rebuild it, and the CHANGELOG says so.
 3. **Floor `loft` on the DAY that carries the change**, not on a release that does not exist
-   yet: `loft = ">=<release>.<yyyymmdd>"`, the date of the first `main` commit that contains it
-   ([PACKAGES.md § The `loft` floor names a release or a DAY](PACKAGES.md)).  Check that no
-   earlier `main` commit carries the same date without the change.  A loft below the floor
+   yet: `loft = ">=<release>.<yyyymmdd>"`, the day of the first DAILY that contains it
+   ([PACKAGES.md § The `loft` floor names a release or a DAY](PACKAGES.md)).  That is the first
+   merge of a day, so a change that came with a later merge has the next day's date
+   (`scripts/daily_release.py --plan 7` lists them).  A loft below the floor
    skips this release and keeps resolving to the previous one, whose layout matches it — from
    the loft whose resolver reads the floor (`registry_index::floor_admits`) on; an older loft
    resolves the release and its load refuses it, naming the floor, so a user there pins the

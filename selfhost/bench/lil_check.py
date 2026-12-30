@@ -874,6 +874,10 @@ def _pkg_shim_sos(f, libs):
 
 
 def _with_preload_shims(vm_env, shims):
+    # `lil_vm` already carries `selfhost/crt` and opens its own `libcrt_shim_*` with `RTLD_LOCAL`;
+    # preloading another `libcrt_shim_*` via `LD_PRELOAD` interposes ELF PLT calls across two
+    # copies of `crt.c` (each with its own `loft_main_cx` and `loft_crt_types`).
+    shims = tuple(s for s in shims if not os.path.basename(s).startswith(("libcrt_shim_", "crt_shim_")))
     if not shims or os.name == "nt":
         return vm_env
     key = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
@@ -1044,12 +1048,8 @@ def _attic_cli_lib_flags(f):
 def _lib_flags(f):
     """The `--lib` directories the file's `@ARGS` names: without them a downloaded package of the same
     name as the module it uses is taken in its place."""
-    found = re.findall(r"^// @ARGS:(.*)$", open(f, encoding="utf-8", errors="replace").read(), re.M)
-    dirs = re.findall(r"--lib[ =](\S+)", " ".join(found))
-    out = [x for d in dirs for x in ("--lib", os.path.join(ROOT, d))]
-    for fl in _attic_cli_lib_flags(f):
-        out.append(fl)
-    return out
+    src = open(f, encoding="utf-8", errors="replace").read()
+    return [x for d in elab_gate.lib_dirs(src, f) for x in ("--lib", d)]
 
 
 def _parse_stage_row(line):
@@ -1147,6 +1147,11 @@ def _tool_stage_envs(cenv):
     vm_env = dict(tool_env)
     if "LOFT_MEMORY_LIMIT" in cenv:
         vm_env["LOFT_CRT_MEMORY_LIMIT"] = cenv["LOFT_MEMORY_LIMIT"]
+    if HARNESS_LOFT:
+        # `lil_vm` has no `loft` beside it, and needs one to write the compiled bodies of a shim it
+        # builds.  Without them the shim in the package's `native-auto` carries none, for every later
+        # program too.
+        vm_env["LOFT_SELFHOST_LOFT"] = os.path.abspath(HARNESS_LOFT)
     return tool_env, vm_env
 
 
@@ -2251,17 +2256,68 @@ def parse_shard(spec):
     return k, n
 
 
-# Programs that take minutes each, dealt over the shards in turn: a hash put three of them in one,
-# which spent its time on them and left other programs unreached.
-LONG_PROGRAMS = [
-    "selfhost/tests/lower_test.loft",
-    "selfhost/tests/types_test.loft",
-    "selfhost/tests/narrow_test.loft",
-    "selfhost/tests/run_test.loft",
-    "selfhost/tests/fill_test.loft",
-    "selfhost/tests/frame_test.loft",
-    "selfhost/tests/bodies.loft",
-]
+# The programs that take a minute or more through both halves, with the seconds one job spends on them
+# on GitHub (a round's `times-corpus-*`, on one kind of machine).  A hash puts several of them in one
+# part, which then ends minutes after the others.  A time that is off costs balance, never a program.
+# 300 is a program that runs into its limit.
+LONG_PROGRAMS = {
+    "selfhost/tests/fill_test.loft": 740,
+    "selfhost/tests/scope_check_test.loft": 700,
+    "selfhost/tests/said_test.loft": 600,
+    "selfhost/tests/slot_check_test.loft": 460,
+    "selfhost/tests/release_order_test.loft": 450,
+    "selfhost/tests/op_names_test.loft": 440,
+    "selfhost/tests/bodies.loft": 380,
+    "selfhost/tests/types_test.loft": 320,
+    "selfhost/tests/debug_reverse_test.loft": 300,
+    "selfhost/tests/load_test.loft": 290,
+    "selfhost/tests/lang_server_test.loft": 280,
+    "selfhost/tests/lower_test.loft": 250,
+    "selfhost/tests/lifetime_report_test.loft": 300,
+    "selfhost/tests/profile_test.loft": 300,
+    "selfhost/tests/run_test.loft": 300,
+    "selfhost/tests/store_records_test.loft": 300,
+    "selfhost/tests/frame_test.loft": 200,
+    "selfhost/tests/auto_install_test.loft": 180,
+    "selfhost/tests/narrow_test.loft": 160,
+    "selfhost/tests/build_plan_test.loft": 150,
+    "selfhost/tests/free_order_test.loft": 150,
+    "selfhost/tests/superseded_lib_test.loft": 150,
+    "selfhost/tests/frame_step_test.loft": 130,
+    "selfhost/tests/type_shape_test.loft": 130,
+    "selfhost/tests/registry_cmd_test.loft": 120,
+    "selfhost/tests/source_name_test.loft": 120,
+    "lib/loft_syntax/tests/loft_syntax_test.loft": 110,
+    "selfhost/tests/registry_cache_test.loft": 110,
+    "selfhost/tests/compat_test.loft": 100,
+    "selfhost/tests/type_deps_test.loft": 100,
+    "selfhost/tests/type_names_test.loft": 100,
+    "lib/loft_ir/tests/c_signature_test.loft": 90,
+    "selfhost/tests/cgen_wide_ledger_test.loft": 90,
+    "lib/loft_ir/tests/loft_ir_test.loft": 80,
+    "lib/loft_testkit/tests/loft_testkit_test.loft": 70,
+    "selfhost/crt/tests/crt.loft": 70,
+    "selfhost/crt/tests/store.loft": 70,
+    "selfhost/tests/key_names_test.loft": 70,
+    "selfhost/tests/out_libraries_test.loft": 70,
+    "selfhost/tests/search_test.loft": 70,
+    "selfhost/tests/debug_test.loft": 60,
+    "selfhost/tests/publish_test.loft": 60,
+    "selfhost/tests/self_update_test.loft": 60,
+}
+
+# More parts than this are a sample.
+MOST_PARTS = 8
+
+
+def dealt(n):
+    """`{program: part}` for `LONG_PROGRAMS` over `n` parts: the longest first, each to the part with
+    the least so far."""
+    load, part = [0] * n, {}
+    for name in sorted(LONG_PROGRAMS, key=lambda p: (-LONG_PROGRAMS[p], p)):
+        part[name] = load.index(min(load))
+        load[part[name]] += LONG_PROGRAMS[name]
+    return part
 
 
 def in_shard(names, shard):
@@ -2269,9 +2325,9 @@ def in_shard(names, shard):
     no other program, so a shard is the same sample from one commit to the next."""
     k, n = shard
     # A sample (a shard of many) keeps the hash: dealt, one long program would stand in every sample.
-    dealt = LONG_PROGRAMS if n <= len(LONG_PROGRAMS) else []
+    long = dealt(n) if n <= MOST_PARTS else {}
     return [name for name in names
-            if (dealt.index(name) if name in dealt else zlib.crc32(name.encode())) % n == k]
+            if (long[name] if name in long else zlib.crc32(name.encode()) % n) == k]
 
 
 def _git(args, cwd):

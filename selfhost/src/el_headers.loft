@@ -11,13 +11,17 @@ use per_file;
 use own;
 use param_walk;
 use el;
+use diagnostics;
 use el_types;
 use el_schema;
 use call_groups;
 use scope_placed_facts;
+use scope_closure_keep;
+use type_json;
 use type_rows;
 use el_def_package;
 use el_dispatch;
+use el_ex_instance;
 use header_write;
 use scope_fn;
 
@@ -73,6 +77,22 @@ pub struct FactLine {
 }
 
 // Parsed representation of a `.hdr` + `.hdr.keys` pair.
+pub struct DeclaredLine {
+  pub idx: integer,
+  pub count: integer,
+}
+
+pub struct SharedLine {
+  pub idx: integer,
+  pub name: text,
+  pub tp: ir::TypeT,
+}
+
+pub struct ClosureParamsLine {
+  pub idx: integer,
+  pub bits: text,
+}
+
 pub struct LoadedHeader {
   pub bundle: ir::Bundle,
   pub own: integer,
@@ -88,6 +108,16 @@ pub struct LoadedHeader {
   pub loads: boolean,
   pub api: text,
   pub bodied: vector<integer>,
+  pub value_structs: vector<integer>,
+  pub closure_params: vector<ClosureParamsLine>,
+  // The closure records' attributes that share a captured vector, and the vector and keyed types
+  // the file's bodies hold: no declaration of the file names these.
+  pub shared: vector<SharedLine>,
+  // `@mentions` and `@declared` (`PlacedState::marks`, `PlacedState::declared`); `d` a place here.
+  pub mentions: vector<el::PlacedMark>,
+  pub declared: vector<DeclaredLine>,
+  pub vectors: vector<ir::TypeT>,
+  pub keyed: vector<ir::TypeT>,
   pub writes: vector<WritesLine>,
   pub returns: vector<ReturnsLine>,
   pub params: vector<ParamsLine>,
@@ -156,6 +186,13 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     loads: false,
     api: "",
     bodied: [],
+    value_structs: [],
+    closure_params: [],
+    shared: [],
+    mentions: [],
+    declared: [],
+    vectors: [],
+    keyed: [],
     writes: [],
     returns: [],
     params: [],
@@ -209,6 +246,31 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
       h.api = line[5..line.size()].trim();
     } else if line.starts_with("@bodied ") {
       h.bodied = parse_space_ints(line[8..line.size()]);
+    } else if line.starts_with("@value ") {
+      h.value_structs = parse_space_ints(line[7..line.size()]);
+    } else if line.starts_with("@closure_params ") {
+      note_closure_params(h, line[16..line.size()]);
+    } else if line.starts_with("@mentions ") {
+      words = line[10..line.size()].split(' ');
+      at = [for k in 0..3 { ((words[k] ?? "") as integer?) ?? -1 }];
+      if at[0]! >= 0 && at[1]! >= 0 && at[2]! >= 0 {
+        h.mentions += [el::PlacedMark { d: at[0]!, line: at[1]!, col: at[2]!, names: [for w in words if w#index > 2 { w }].join(" ") }];
+      }
+    } else if line.starts_with("@declared ") {
+      ns = parse_space_ints(line[10..line.size()]);
+      if len(ns) == 2 {
+        h.declared += [DeclaredLine { idx: ns[0]!, count: ns[1]! }];
+      }
+    } else if line.starts_with("@shared ") {
+      cols = line[8..line.size()].split('\t');
+      place = ((cols[0] ?? "") as integer?) ?? -1;
+      if place >= 0 && len(cols) >= 3 {
+        h.shared += [SharedLine { idx: place, name: cols[1]!, tp: type_json::from_text(cols[2]!) }];
+      }
+    } else if line.starts_with("@vector ") {
+      h.vectors += [type_json::from_text(line[8..line.size()])];
+    } else if line.starts_with("@keyed ") {
+      h.keyed += [type_json::from_text(line[7..line.size()])];
     } else if line.starts_with("@writes ") {
       ns = parse_space_ints(line[8..line.size()]);
       if len(ns) >= 2 {
@@ -268,12 +330,31 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     } else if line.starts_with("@guard_free ") {
       h.guard_free = parse_space_ints(line[12..line.size()]);
     } else if line.starts_with("@") {
-      // Other optional `@` directives (`@value`, `@holders`, `@params`, `@shared`, `@vector`, `@keyed`).
+      // Other optional `@` directives (`@holders`).
     } else {
       h.type_keys += [line];
     }
   }
   h
+}
+
+// `@closure_params <place>:<parameter>:<bits> …`, gathered per function as the bundle holds them
+// (`scope_closure_keep::CLOSURE_PARAMS`).
+fn note_closure_params(h: LoadedHeader, list: text) {
+  for w in list.split(' ') {
+    colon = w.find(":") ?? -1;
+    place = if colon > 0 { (w[0..colon] as integer?) ?? -1 } else { -1 };
+    if place < 0 {
+      continue;
+    }
+    bits = w[colon + 1..w.size()];
+    last = len(h.closure_params) - 1;
+    if last >= 0 && h.closure_params[last]!.idx == place {
+      h.closure_params[last].bits += " {bits}";
+    } else {
+      h.closure_params += [ClosureParamsLine { idx: place, bits: bits }];
+    }
+  }
 }
 
 struct KeyLookupEntry {
@@ -420,10 +501,75 @@ fn is_parsed_source(e: el::El, path: text) -> boolean {
   false
 }
 
+// Under `LOFT_TRACE_HEADERS`, why library `id` is parsed; the answer of a file that is not placed.
+fn parsed_for(id: text, why: text) -> boolean {
+  if (env_variable("LOFT_TRACE_HEADERS") ?? "") != "" {
+    eprintln("[headers] {id} parsed: {why}");
+  }
+  false
+}
+
+// `Parser::reachable_headers` with `headers::fresh`: why file `f` with header `hp` is parsed, "" where
+// its header and that of every file it reaches are fit to place.  A placed file uses placed files
+// only, so one unfit header has every file that reaches it parsed; asked before any of them is
+// loaded.  `lone`: a member built alone is parsed, and its partners are placed over it.
+fn unfit(e: el::El, hdir: text, hp: text, f: text, lone: boolean, seen: &vector<text>) -> text {
+  seen += [el::absolute(f)];
+  keys = file("{hp}.keys").content();
+  if keys == null || !exists(hp) {
+    return "no header {hp}";
+  }
+  home = per_file::dir_of(hp);
+  uses: vector<UseLine> = [];
+  source = "";
+  build = "";
+  for line in keys!.split('\n') {
+    if line.starts_with("@source ") {
+      source = line[8..line.size()].trim();
+    } else if line.starts_with("@build ") {
+      build = line[7..line.size()].trim();
+    } else if line.starts_with("@use ") {
+      rest = line[5..line.size()];
+      tb = rest.find("\t") ?? continue;
+      uses += [UseLine { label: rest[0..tb], path: per_file::found_file(home, rest[tb + 1..rest.size()]) }];
+    } else if line.starts_with("@api ") {
+      break;
+    }
+  }
+  if build != (env_variable("LOFT_BUILD_SIG") ?? "selfhost-v1") {
+    return "{hp}: written by another build";
+  }
+  raw = file(f).content();
+  if raw == null || source != "{raw!.size()} {per_file::content_hash(raw!)}" {
+    return "{hp}: older than {f}";
+  }
+  for u in uses {
+    if is_parsed_source(e, u.path) {
+      if !lone {
+        return "uses {u.label}, which this program parses";
+      }
+      continue;
+    }
+    at = el::absolute(u.path);
+    if seen.contains(at) || len([for sf in e.source_files if el::absolute(sf.name) == at { 1 }]) > 0 {
+      continue;
+    }
+    if unfit(e, hdir, header_file_path(hdir, u.label), u.path, lone, seen) != "" {
+      return "uses {u.label}, which this program parses";
+    }
+  }
+  ""
+}
+
 // `headers::made_by_reader`: a stub the reader makes a definition of, as the parser makes it where
 // it meets the type — a tuple's record, a vector's store wrapper, a struct's `__nullable<S>`.
 fn made_by_reader(stub: ir::Definition) -> boolean {
-  stub.name.starts_with("__tuple{{") || stub.name.starts_with("opt___tuple{{") || stub.name.starts_with("main_vector{{") || stub.name.starts_with("opt_main_vector{{") || nullable_stub(stub) || variant_stub(stub)
+  stub.name.starts_with("__tuple{{") || stub.name.starts_with("opt___tuple{{") || stub.name.starts_with("main_vector{{") || stub.name.starts_with("opt_main_vector{{") || nullable_stub(stub) || variant_stub(stub) || instance_stub(stub)
+}
+
+// `headers::instance_stub`: a generic's instance, made from its template as a call makes it.
+fn instance_stub(stub: ir::Definition) -> boolean {
+  stub.name.starts_with(header_write::INSTANCE)
 }
 
 // `Null` or `Some` of a `__nullable<S>`, made with its enum (`header_write::make_stub`).
@@ -433,6 +579,66 @@ fn variant_stub(stub: ir::Definition) -> boolean {
 
 fn nullable_stub(stub: ir::Definition) -> boolean {
   stub.def_type == el::DT_ENUM && len(stub.returned) > 0 && stub.returned[0]! is TyReference
+}
+
+// The store wrapper (`main_vector<T>`) of every vector a placed function's signature names, and of
+// each its bodies hold: a caller mints a store of that type for a vector it hands over, and the
+// parse of the callee's body, which made the wrapper in a whole build, does not run where the
+// function is placed.  An element type that names a member of a lone job waits (`bind_late`).
+fn make_vector_wrappers(e: el::El, placed: vector<integer>, held: vector<ir::TypeT>) {
+  elms: vector<ir::TypeT> = [];
+  for d in placed {
+    def = e.b.data.definitions[d]!;
+    if def.def_type != el::DT_FUNCTION {
+      continue;
+    }
+    for a in def.attributes {
+      elements_in(a.typedef[0] ?? ir::TyVoid, elms);
+    }
+    elements_in(def.returned[0] ?? ir::TyVoid, elms);
+  }
+  for t in elms + held {
+    named: vector<integer> = [];
+    rows: vector<integer> = [];
+    header_write::collect_refs_type(t, named, rows);
+    if len([for n in named if n >= LATE_MARK { 1 }]) > 0 {
+      e.late_vectors += [t];
+    } else {
+      make_wrapper(e, t);
+    }
+  }
+}
+
+// The element type of every vector in `t`.
+fn elements_in(t: ir::TypeT, out: &vector<ir::TypeT>) {
+  match t {
+    TyVector { inner } => { out += [inner]; elements_in(inner, out); },
+    TyOptional { inner } => elements_in(inner, out),
+    TyRefVar { inner } => elements_in(inner, out),
+    TyRewritten { inner } => elements_in(inner, out),
+    TyTuple { elems } => { for m in elems { elements_in(m, out); } },
+    TyIterator { step, inner } => { elements_in(step, out); elements_in(inner, out); },
+    TyFunction { args, result } => { for m in args { elements_in(m, out); } elements_in(result, out); },
+    _ => {}
+  }
+}
+
+// `Data::vector_def` over element type `t`, where the program has no wrapper for it yet.
+fn make_wrapper(e: el::El, t: ir::TypeT) {
+  bare = el_types::without_deps(t);
+  nm0 = el_types::elem_name(e, bare);
+  nm = if nm0 != "" { nm0 } else { el_types::key_name(e, bare) };
+  if nm == "" || !el_schema::wants_vector_def(e, nm, t: bare) {
+    return;
+  }
+  if bare is TyTuple {
+    el_schema::tuple_wrapper(e, bare, no_position());
+  }
+  el_schema::make_vector_def(e, bare, nm, no_position(), true, narrow_early: false);
+}
+
+fn no_position() -> ir::Position {
+  ir::Position { file: "", line: 0, pos: 0 }
 }
 
 // `headers::make_tuples`: the definition of each stub in `made`, its number in `stub_map` in place
@@ -454,9 +660,9 @@ fn make_stubs(e: el::El, hdr: LoadedHeader, made: vector<integer>, names: per_fi
       for t in types {
         header_write::collect_refs_type(t, named, rows);
       }
-      if variant_stub(stub) {
+      if variant_stub(stub) || instance_stub(stub) {
         stub.parent = map_placed_def(stub.parent, hdr.own, placed_own, stub_map);
-        named = [stub.parent];
+        named += [stub.parent];
       }
       if len([for n in named if n >= TUPLE_MARK && n < LATE_MARK { 1 }]) > 0 {
         waits += [si];
@@ -480,6 +686,19 @@ fn made_stub(e: el::El, stub: ir::Definition, types: vector<ir::TypeT>) -> integ
   if variant_stub(stub) {
     at = stub.name.rfind("::") ?? -2;
     return el::variant_of(e, stub.parent, stub.name[at + 2..stub.name.size()]);
+  }
+  if instance_stub(stub) {
+    if stub.parent < 0 {
+      return -1;
+    }
+    was_at = e.at;
+    was_context = e.context;
+    e.at = -1;
+    e.context = -1;
+    made = el_ex_instance::instance_for(e, stub.parent, types);
+    e.at = was_at;
+    e.context = was_context;
+    return made;
   }
   if nullable_stub(stub) {
     return match types[0]! { TyReference { n } => el_types::nullable_enum_for(e, n), _ => -1 };
@@ -647,23 +866,31 @@ pub fn try_place_library(
   }
   eff_label = if pkg_label != "" { pkg_label } else { id };
   hp = header_file_path(hdir, eff_label);
+  lone = per_file::lone_member();
+  // (A file reached through another being placed was asked with it.)
+  if len(e.placing_files) == 0 {
+    seen: vector<text> = [];
+    why_not = unfit(e, hdir, hp, f, lone, seen);
+    if why_not != "" {
+      return parsed_for(id, why_not);
+    }
+  }
   h = load_header(hp);
   if h == null {
-    return false;
+    return parsed_for(id, "no header {hp}");
   }
   hdr = h!;
   // Freshness check (`@source <len> <content hash>`).
   src_raw = file(f).content();
   if src_raw == null || src_raw!.size() != hdr.source_len || per_file::content_hash(src_raw!) != hdr.source_hash {
-    return false;
+    return parsed_for(id, "{hp}: older than {f}");
   }
-  lone = per_file::lone_member();
   // Unless `LOFT_LONE_MEMBER=1`, a header that uses a file this run parses cannot be placed:
   // it would miss changes to that parsed file.
   if !lone {
     for u in hdr.uses {
       if u.path != "" && is_parsed_source(e, u.path) {
-        return false;
+        return parsed_for(id, "uses {u.label}, which this program parses");
       }
     }
   }
@@ -722,7 +949,7 @@ pub fn try_place_library(
     }
   }
 
-  tn = lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
+  tn = lib_ids::header_type_names(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
   def_lu = build_def_lookup(e, tn);
   tp_lu = build_type_lookup(e, tn);
 
@@ -759,10 +986,7 @@ pub fn try_place_library(
       stub_map += [LATE_MARK + len(e.late_stub_keys) - 1];
       continue;
     }
-    if (env_variable("LOFT_TRACE_HEADERS") ?? "") != "" {
-      eprintln("headers: cannot place {eff_label}: missing stub {sdef.name}");
-    }
-    return false;
+    return parsed_for(id, "{hp}: names {sdef.name}, which this program has not");
   }
 
   // Allocate a fresh source number for this placed file and register its definitions.
@@ -771,6 +995,7 @@ pub fn try_place_library(
   placed_src = e.source;
   e.source = keep_source;
   el::note_source_file(e, placed_src, f);
+  el_def_package::register_package_c_libraries(e, f);
   el::key_source(e, placed_src, eff_label);
   per_file::set_source_label(e.placed, placed_src, eff_label);
   per_file::set_source_path(e.placed, placed_src, canon);
@@ -783,6 +1008,7 @@ pub fn try_place_library(
   }
   if hdr.package && !e.placed.package_sources.contains(placed_src) {
     e.placed.package_sources += [placed_src];
+    el::note_package_file(e, f);
   }
   if hdr.width32 {
     if !e.placed.width32_sources.contains(placed_src) {
@@ -801,6 +1027,8 @@ pub fn try_place_library(
   names = per_file::placing_names(hdir, f);
   nums = per_file::def_number_args(e.b);
 
+  // (`@FR-G-Gen-Scope`: what a bound asks of a type variable is a stub, registered by its key as
+  // any function and never a member of the variable, which stays the record without fields.)
   for i in 0..hdr.own {
     decl = placed_declaration(hdr, i, f, placed_src, names, nums, tp_lu, placed_own, stub_map);
     new_d = len(e.b.data.definitions);
@@ -838,12 +1066,46 @@ pub fn try_place_library(
       }
     }
   }
+  for vi in hdr.value_structs {
+    if vi >= 0 && vi < len(placed_own) {
+      vd = placed_own[vi]!;
+      e.b.data.definitions[vd].value_struct = true;
+      if !e.value_structs.contains(vd) {
+        e.value_structs += [vd];
+      }
+    }
+  }
+  for mk in hdr.mentions {
+    if mk.d >= 0 && mk.d < len(placed_own) {
+      e.placed_marks += [el::PlacedMark { d: placed_own[mk.d]!, line: mk.line, col: mk.col, names: mk.names }];
+    }
+  }
+  for dl in hdr.declared {
+    if dl.idx >= 0 && dl.idx < len(placed_own) {
+      per_file::set_declared(e.placed, placed_own[dl.idx]!, dl.count);
+    }
+  }
+  for sl in hdr.shared {
+    if sl.idx >= 0 && sl.idx < len(placed_own) {
+      e.shared_vecs += [el::SharedVec { rec: placed_own[sl.idx]!, name: sl.name, tp: map_placed_type_t(sl.tp, hdr.own, placed_own, stub_map) }];
+    }
+  }
+  for kt in hdr.keyed {
+    e.placed_keyed += [map_placed_type_t(kt, hdr.own, placed_own, stub_map)];
+  }
+  make_vector_wrappers(e, placed_own, [for vt in hdr.vectors { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }]);
+  for kl in hdr.closure_params {
+    if kl.idx >= 0 && kl.idx < len(placed_own) {
+      add_fact_line(e, placed_own[kl.idx]!, "{scope_closure_keep::CLOSURE_PARAMS} {kl.bits}");
+    }
+  }
   for wl in hdr.writes {
     if wl.idx >= 0 && wl.idx < len(placed_own) {
       pd = placed_own[wl.idx]!;
       for p in wl.params {
         per_file::note_written_elsewhere(e.placed, pd, p);
       }
+      add_fact_line(e, pd, "writes {[for p in wl.params { "{p}" }].join(" ")}");
     }
   }
   for rl in hdr.returns {
@@ -869,7 +1131,7 @@ pub fn try_place_library(
   }
 
   // Rebuild lookup with newly placed definitions so internal `@calls` resolve immediately.
-  tn2 = lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
+  tn2 = lib_ids::header_type_names(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
   def_lu2 = build_def_lookup(e, tn2);
   from_defs: vector<integer> = [for idx2 in 0..total_defs { idx2 }];
   to_defs: vector<integer> = placed_own + stub_map;
@@ -894,10 +1156,7 @@ pub fn try_place_library(
   for fl in hdr.facts {
     if fl.idx >= 0 && fl.idx < len(placed_own) {
       pd = placed_own[fl.idx]!;
-      while len(e.b.data.facts_elsewhere) <= pd {
-        e.b.data.facts_elsewhere += [ir::NameRef { name: "" }];
-      }
-      e.b.data.facts_elsewhere[pd].name += "{fl.name} {scope_placed_facts::renumber_defs(fl.answer, from_defs, to_defs)}\n";
+      add_fact_line(e, pd, "{fl.name} {scope_placed_facts::renumber_defs(fl.answer, from_defs, to_defs)}");
       if fl.name.ends_with(scope_placed_facts::PARSED_SUFFIX) {
         base_nm = fl.name[0..fl.name.size() - 2];
         if fl.answer == "-" {
@@ -951,8 +1210,15 @@ pub fn try_place_library(
   if len(e.placing_files) == 0 && !lone && (len(e.late_stub_keys) > 0 || len(e.late_call_edges) > 0) {
     bind_late(e);
   }
+  // What the file's own parse said (`headers::placed_diagnostics`): its warnings reach this run as
+  // they reached the run that built its unit.
+  for line in (file("{hp}.diag").content() ?? "").split('\n') {
+    kept = diagnostics::decode_from_cache(line) ?? continue;
+    kept.file = f;
+    diagnostics::restore_from_cache(e.diags, kept);
+  }
   if (env_variable("LOFT_TRACE_HEADERS") ?? "") != "" {
-    eprintln("headers: placed {eff_label} ({hdr.own} defs) from {hp}");
+    eprintln("[headers] {id} placed from {hp}");
   }
   true
 }
@@ -966,7 +1232,7 @@ pub fn settle_rows(e: el::El) {
   }
   rows = type_rows::row_args(e.b);
   for pr in e.placed_rows {
-    lu = build_type_lookup(e, lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0));
+    lu = build_type_lookup(e, lib_ids::header_type_names(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0));
     to: hash<type_rows::RowTo[old]> = [];
     for k in pr.keys {
       hit = lu[k];
@@ -1030,7 +1296,7 @@ pub fn bind_late(e: el::El) {
   if len(e.late_stub_keys) == 0 && len(e.late_call_edges) == 0 {
     return;
   }
-  tn = lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
+  tn = lib_ids::header_type_names(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
   def_lu = build_def_lookup(e, tn);
 
   resolved: vector<integer> = [];
@@ -1073,6 +1339,15 @@ pub fn bind_late(e: el::El) {
       d.variables = fn_copy;
       d.code = [for c in d.code { resolve_late_node(c, resolved, nums) }];
       e.b.data.definitions[di] = d;
+    }
+    for sv in e.shared_vecs {
+      e.shared_vecs[sv#index].tp = resolve_late_type(sv.tp, resolved);
+    }
+    e.placed_keyed = [for kt in e.placed_keyed { resolve_late_type(kt, resolved) }];
+    waiting = [for vt in e.late_vectors { resolve_late_type(vt, resolved) }];
+    e.late_vectors = [];
+    for vt in waiting {
+      make_wrapper(e, vt);
     }
   }
 
@@ -1201,7 +1476,7 @@ fn resolve_late_node(n: ir::Node, resolved: vector<integer>, nums: hash<per_file
 // `per_file::LONE_REFUSED` if any strongly connected component of the call graph joins a function
 // of a parsed library member (`lone_sources`) with a function of another file.
 pub fn refuse_lone_cycles(e: el::El) {
-  // `@PLN253`: `LOFT_PLACE_OVER_PARSED` builds such a member alone, its partners placed.
+  // `LOFT_PLACE_OVER_PARSED` builds such a member alone, its partners placed.
   if !per_file::lone_member() || len(e.placed.lone_sources) == 0 || env_variable("LOFT_PLACE_OVER_PARSED") != null {
     return;
   }
@@ -1231,9 +1506,18 @@ pub fn refuse_lone_cycles(e: el::El) {
   }
 }
 
+// Add `line` to what the bundle holds of placed function `pd` (`own::placed_fact`).
+fn add_fact_line(e: el::El, pd: integer, line: text) {
+  while len(e.b.data.facts_elsewhere) <= pd {
+    e.b.data.facts_elsewhere += [ir::NameRef { name: "" }];
+  }
+  e.b.data.facts_elsewhere[pd].name += "{line}\n";
+}
+
 // `Data::note_copied_callees`: the functions a body that travels names, in a per-file build.  Every
 // such body is read, copied by this program or not: what a file's unit offers is a fact of the
 // file alone.  A closure written in one is made again with the copy, so its body counts too.
+// Beside them, what only the parse knows of each function for its header (`PlacedState::compound`).
 pub fn note_copied_callees(e: el::El) {
   if !e.placed.per_file {
     return;
@@ -1250,6 +1534,20 @@ pub fn note_copied_callees(e: el::El) {
     }
   }
   e.placed.copied_callees = named;
+  // Each function's `compound` line, `<parameter>:<operator>` entries.
+  lines: vector<text> = [for _ in e.b.data.definitions { "" }];
+  for p in 0..64 {
+    for c in e.compound_params {
+      if c.site == p {
+        sep = if lines[c.d]! == "" { "" } else { " " };
+        lines[c.d] = "{lines[c.d]!}{sep}{p}:{c.name}";
+      }
+    }
+  }
+  e.placed.compound = lines;
+  e.placed.importer_types = [for t in e.importer_types { per_file::ImporterUse { source: t.source, def: t.def } }];
+  e.placed.passed_on = [for d in e.b.data.definitions { el::passes_on(e, d#index) }];
+  e.placed.shared = [for sv in e.shared_vecs { per_file::SharedAttr { rec: sv.rec, name: sv.name, tp: sv.tp } }];
 }
 
 // Function `f` is named: `value` where it is a function value, whose own body is walked too.
@@ -1296,5 +1594,26 @@ fn note_named(e: el::El, n: ir::Node, nums: hash<per_file::NumberArg[op]>, named
   }
   for c in scope_fn::children(n) {
     note_named(e, c, nums, named, work);
+  }
+}
+
+// `headers::write_diagnostics` (`@FR-F-Package`): what each written file's parse said, beside its
+// header, one line per diagnostic whose file is that file.  A program that places the header parses
+// no line of the file, so it says them from here.  Written for every header, empty when the file
+// said nothing, so a placed file never repeats what an earlier version of it said.
+pub fn write_diagnostics(e: el::El, b: ir::Bundle) {
+  dir = per_file::write_dir();
+  if dir == "" {
+    return;
+  }
+  for s in header_write::written_sources(b, e.placed) {
+    path = el::absolute(per_file::get_source_path(e.placed, s));
+    lines = "";
+    for d in e.diags.entries {
+      if d.file != "" && el::absolute(d.file) == path {
+        lines += "{diagnostics::encode_for_cache(diagnostics::DiagEntry { file: "", ..d })}\n";
+      }
+    }
+    _ = file("{header_file_path(dir, per_file::get_source_label(e.placed, b, s))}.diag").write(lines);
   }
 }

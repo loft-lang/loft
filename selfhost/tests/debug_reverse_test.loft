@@ -11,18 +11,16 @@
 //      or revert when the debugged program steps back.
 //   3. Step bound (`LOFT_REVERSE_DEPTH`) and byte bound (`LOFT_REVERSE_BYTES`) evict the oldest
 //      moments first; disarming frees everything and copies nothing.
-// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_bgen/src --lib lib/loft_vm/src
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_vm/src --lib selfhost/src
 
 use crt;
 use ir;
 use load;
 use state;
 use fill_run;
-use bgen_image;
-use native_table;
+use frame;
 use process;
 use lil_literal;
-use lil_frame;
 use lil_reverse;
 
 const PROOF_PROGRAM =
@@ -62,7 +60,6 @@ const PROOF_PROGRAM =
 struct MiniDbg {
   b: ir::Bundle,
   img: ir::RunImage,
-  st: bgen_image::Stream,
   s: state::State,
   ctx: fill_run::StepCtx,
   entry: fill_run::DefEntryFrame,
@@ -73,12 +70,59 @@ struct MiniDbg {
 }
 
 fn loft_bin() -> text {
-  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
   if given != "" && exists(given) { return given; }
-  for cand in ["../target/release/loft", "target/release/loft"] {
+  ext = if crt::windows() { ".exe" } else { "" };
+  dir = program_directory();
+  for cand in [
+    "{dir}/loft{ext}",
+    "{dir}/../../release/loft{ext}",
+    "{dir}/../../../release/loft{ext}",
+    "../../target/release/loft{ext}",
+    "../target/release/loft{ext}",
+    "target/release/loft{ext}"
+  ] {
     if exists(cand) { return cand; }
   }
-  "loft"
+  "loft{ext}"
+}
+
+fn pair_before(tbl: const vector<u32>, pc: integer) -> integer {
+  lo = 0;
+  hi = len(tbl) / 2;
+  #decreases hi - lo
+  while lo < hi {
+    mid = (lo + hi) / 2;
+    if (tbl[2 * mid] ?? 0) as integer <= pc { lo = mid + 1; } else { hi = mid; }
+  }
+  lo - 1
+}
+
+fn line_at(lines: const vector<u32>, pc: integer) -> integer {
+  k = pair_before(lines, pc);
+  if k < 0 { 0 } else { (lines[2 * k + 1] ?? 0) as integer }
+}
+
+fn starts_line(lines: const vector<u32>, pc: integer) -> boolean {
+  k = pair_before(lines, pc);
+  k >= 0 && (lines[2 * k] ?? 0) as integer == pc
+}
+
+fn lines_of(starts: const vector<u32>, lines: const vector<u32>, d: integer) -> vector<integer> {
+  from = (starts[d] ?? 0) as integer;
+  till = (starts[d + 1] ?? 0) as integer;
+  out: vector<integer> = [];
+  k = pair_before(lines, from - 1) + 1;
+  #decreases len(lines) / 2 - k
+  while 2 * k + 1 < len(lines) {
+    pc = (lines[2 * k] ?? 0) as integer;
+    if pc >= till {
+      break;
+    }
+    out += [pc, (lines[2 * k + 1] ?? 0) as integer];
+    k += 1;
+  }
+  out
 }
 
 fn open_mini(source: text, end_line: integer) -> MiniDbg {
@@ -86,19 +130,23 @@ fn open_mini(source: text, end_line: integer) -> MiniDbg {
   assert(mkdir_all(d).ok(), d);
   pfile = "{d}/prog.loft";
   ifile = "{d}/prog.store";
+  rfile = "{d}/prog.run";
   assert(file(pfile).write(source).ok(), pfile);
-  cmd: process::Command = "{process::path(loft_bin())} --emit-image {process::path(ifile)} {process::path(pfile)}";
-  r = cmd.run(timeout: 60000);
-  assert(r.ok, "emit-image failed: {r.stderr}");
+  bin = loft_bin();
+  cmd_i: process::Command = "{process::path(bin)} --emit-image {process::path(ifile)} {process::path(pfile)}";
+  ri = cmd_i.run(timeout: 60000);
+  assert(ri.ok, "emit-image failed: {ri.stderr}");
+  cmd_r: process::Command = "{process::path(bin)} --emit-run-image {process::path(rfile)} {process::path(pfile)}";
+  rr = cmd_r.run(timeout: 60000);
+  assert(rr.ok, "emit-run-image failed: {rr.stderr}");
   b = load::load(ifile);
+  img_opt = load::load_run(rfile);
   _ = delete(pfile);
   _ = delete(ifile);
-  assert(b != null, "load::load failed");
-  nats = native_table::of(b!);
-  img = ir::empty_run_image();
-  st = bgen_image::stream_debug(b!, nats, true);
-  assert(st.why == "", st.why);
-  bgen_image::install(b!, img, nats, st);
+  _ = delete(rfile);
+  _ = rmdir(d);
+  assert(b != null && img_opt != null, "load::load / load::load_run failed");
+  img = img_opt!;
   crt::rev_reset_session();
   was_subj = crt::rev_subject(true);
   s = state::new_state(img, 1 << 16);
@@ -112,7 +160,7 @@ fn open_mini(source: text, end_line: integer) -> MiniDbg {
   assert(entry.ok, "prepare_def");
 
   end_pc = -1;
-  ls = lil_frame::lines_of(st, img.main);
+  ls = lines_of(img.starts, img.lines, img.main);
   for i in 0..len(ls) / 2 {
     if end_line > 0 && ls[2 * i + 1] == end_line && end_pc < 0 {
       end_pc = ls[2 * i]!;
@@ -130,7 +178,6 @@ fn open_mini(source: text, end_line: integer) -> MiniDbg {
   MiniDbg {
     b: b!,
     img: img,
-    st: st,
     s: s,
     ctx: fill_run::new_step_ctx(img),
     entry: entry,
@@ -156,19 +203,57 @@ fn close_mini(m: MiniDbg) {
 }
 
 fn mini_line(m: MiniDbg) -> integer {
-  lil_frame::line_at(m.st, m.s.code_pos)
+  line_at(m.img.lines, m.s.code_pos)
+}
+
+fn peel_opt(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => peel_opt(inner),
+    _ => t,
+  }
+}
+
+fn scalar_tp(t: ir::TypeT) -> integer {
+  match peel_opt(t) {
+    TyInteger { spec: _ } => 0,
+    TySingle => 2,
+    TyFloat => 3,
+    TyBoolean => 4,
+    TyCharacter => 6,
+    _ => -1,
+  }
 }
 
 fn mini_summary(m: MiniDbg) -> text {
   fr = m.s.frame_at(m.s.depth - 1);
+  def = m.b.data.definitions[fr.d_nr]!;
   f = lil_literal::glance();
   parts: vector<text> = [];
-  for x in lil_frame::view(m.b, m.st, fr.d_nr, fr.args_base, m.s.code_pos) {
-    if x.state == lil_frame::ELSEWHERE || !lil_frame::written(x) { continue; }
-    mk = lil_frame::marker(x);
-    parts += ["{x.name}={if mk != "" { mk } else { lil_frame::shown(m.b, m.s, fr.d_nr, x, f) }}"];
+  arg_at = 0;
+  for v in def.variables.variables {
+    t = v.type_def[0] ?? ir::TyVoid;
+    if v.argument {
+      at = fr.args_base + arg_at;
+      arg_at += frame::stepped(frame::width(t, true));
+      if v.name.starts_with("__") || v.name.contains("#") { continue; }
+      if peel_opt(t) is TyText {
+        sv = crt::stack_str(m.s.stk, at);
+        parts += ["{v.name}={if sv == null { "null" } else { lil_literal::quoted(sv!, false) }}"];
+      } else {
+        stp = scalar_tp(t);
+        if stp >= 0 {
+          parts += ["{v.name}={lil_literal::value(m.b, stp, crt::Pos { s: m.s.stk, r: 1, p: 8 + at }, f)}"];
+        }
+      }
+    } else if v.stack_pos != 65535 && !v.name.starts_with("__") && !v.name.contains("#") {
+      at = fr.args_base + v.stack_pos;
+      stp = scalar_tp(t);
+      if stp >= 0 && at + 8 <= m.s.stack_pos {
+        parts += ["{v.name}={lil_literal::value(m.b, stp, crt::Pos { s: m.s.stk, r: 1, p: 8 + at }, f)}"];
+      }
+    }
   }
-  "d={m.s.depth}:l={mini_line(m)}:{parts.join(",")}"
+  "d={m.s.depth}:fn={def.name}:l={mini_line(m)}:pc={m.s.code_pos}:sp={m.s.stack_pos}:co={len(m.s.co_active)}:{parts.join(",")}"
 }
 
 // Step forward (`into == true`: step into calls/coroutines; `false`: step over).
@@ -186,9 +271,9 @@ fn mini_step(m: MiniDbg, into: boolean) -> boolean {
     if !first {
       pc = m.s.code_pos;
       d = m.s.depth;
-      here = lil_frame::line_at(m.st, pc);
+      here = line_at(m.img.lines, pc);
       stop = pc == m.end_pc || (if into {
-        (d > from_depth && lil_frame::starts_line(m.st, pc)) || d < from_depth || (d == from_depth && here != from_line)
+        (d > from_depth && starts_line(m.img.lines, pc)) || d < from_depth || (d == from_depth && here != from_line)
       } else {
         d < from_depth || (d == from_depth && here != from_line)
       });

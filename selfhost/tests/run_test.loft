@@ -3,8 +3,8 @@
 //
 // The run loop (@PLN91 S1.2) against values computed outside this code: the Fibonacci numbers,
 // and `fib(20)` as `loft --interpret` prints it for `kernels/fib.loft`.
-use loft_ir;
-use loft_vm;
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_vm/src
+use ir;
 use load;
 use lower;
 use run;

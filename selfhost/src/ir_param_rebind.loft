@@ -640,7 +640,7 @@ fn replace_unspanned(op: ir::Node, rep: ir::Node) -> ir::Node {
 
 // Each guard of `c` becomes the plain `OpFreeRef(w)`: `w` holds exactly the store the guard
 // would free, or the sentinel, whose free is a no-op on both backends (`@FR-H-FreeNull`).
-fn apply_stmts(b: ir::Bundle, snapshot: ir::Node, d: integer, stmts: vector<ir::Node>, has_value: boolean, param: integer, wit: integer, ops: Ops) -> vector<ir::Node> {
+fn apply_stmts(b: ir::Bundle, snapshot: ir::Node, d: integer, stmts: vector<ir::Node>, has_value: boolean, param: integer, wit: integer, ops: Ops) {
   end = len(stmts) - (if has_value && len(stmts) > 0 { 1 } else { 0 });
   def_ats: vector<integer> = [];
   def_keeps: vector<integer> = [];
@@ -667,6 +667,9 @@ fn apply_stmts(b: ir::Bundle, snapshot: ir::Node, d: integer, stmts: vector<ir::
       }
     }
   }
+  if len(def_ats) == 0 && len([for s in stmts if call_is_2(s, ops.put, wit, param) || call_is_2(s, ops.guarded, param, wit) { 1 }]) == 0 {
+    return;
+  }
   out: vector<ir::Node> = [];
   for idx in 0..len(stmts) {
     op = stmts[idx]!;
@@ -692,24 +695,38 @@ fn apply_stmts(b: ir::Bundle, snapshot: ir::Node, d: integer, stmts: vector<ir::
       out += [ir::NdCall { def_nr: ops.put, args: [ir::NdVar { n: wit }, ir::NdVar { n: param }] }];
     }
   }
-  out
+  stmts.clear();
+  stmts += out;
 }
 
-fn apply_node(b: ir::Bundle, snapshot: ir::Node, d: integer, n: ir::Node, param: integer, wit: integer, ops: Ops) -> ir::Node {
-  kids = scope_fn::children(n);
-  rebuilt = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for ch in kids { apply_node(b, snapshot, d, ch, param, wit, ops) }]) };
-  match rebuilt {
+// The puts of one pair settled in every list of `n`, in place.
+fn apply_in(b: ir::Bundle, snapshot: ir::Node, d: integer, n: ir::Node, param: integer, wit: integer, ops: Ops) {
+  match n {
+    NdSpan { inner } => { apply_in(b, snapshot, d, inner, param, wit, ops); },
+    NdSet { inner } => { apply_in(b, snapshot, d, inner, param, wit, ops); },
+    NdReturn { inner } => { apply_in(b, snapshot, d, inner, param, wit, ops); },
+    NdDrop { inner } => { apply_in(b, snapshot, d, inner, param, wit, ops); },
+    NdYield { inner } => { apply_in(b, snapshot, d, inner, param, wit, ops); },
+    NdTuplePut { inner } => { apply_in(b, snapshot, d, inner, param, wit, ops); },
+    NdCall { args } => for kid in args { apply_in(b, snapshot, d, kid, param, wit, ops); },
+    NdCallRef { args } => for kid in args { apply_in(b, snapshot, d, kid, param, wit, ops); },
+    NdInsert { items } => for kid in items { apply_in(b, snapshot, d, kid, param, wit, ops); },
+    NdTuple { items } => for kid in items { apply_in(b, snapshot, d, kid, param, wit, ops); },
+    NdParallel { arms } => for kid in arms { apply_in(b, snapshot, d, kid, param, wit, ops); },
+    NdBlock { block } => for kid in block[0]!.operators { apply_in(b, snapshot, d, kid, param, wit, ops); },
+    NdLoop { block } => for kid in block[0]!.operators { apply_in(b, snapshot, d, kid, param, wit, ops); },
+    NdIf { cond: when, t: yes, f: no } => { apply_in(b, snapshot, d, when, param, wit, ops); apply_in(b, snapshot, d, yes, param, wit, ops); apply_in(b, snapshot, d, no, param, wit, ops); },
+    NdIter { create, next, init } => { apply_in(b, snapshot, d, create, param, wit, ops); apply_in(b, snapshot, d, next, param, wit, ops); apply_in(b, snapshot, d, init, param, wit, ops); },
+    _ => {}
+  }
+  match n {
     NdBlock { block } => {
-      bl = block[0]!;
-      has_val = !(scope_fn::base(bl.result[0] ?? ir::TyVoid) is TyVoid);
-      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, apply_stmts(b, snapshot, d, bl.operators, has_val, param, wit, ops))] }
+      has_val = !(scope_fn::base(block[0]!.result[0] ?? ir::TyVoid) is TyVoid);
+      apply_stmts(b, snapshot, d, block[0]!.operators, has_val, param, wit, ops);
     },
-    NdLoop { block } => {
-      lbl = block[0]!;
-      ir::NdLoop { block: [ir_pass_tree::with_operators(lbl, apply_stmts(b, snapshot, d, lbl.operators, false, param, wit, ops))] }
-    },
-    NdInsert { items } => ir::NdInsert { items: apply_stmts(b, snapshot, d, items, false, param, wit, ops) },
-    _ => rebuilt
+    NdLoop { block } => apply_stmts(b, snapshot, d, block[0]!.operators, false, param, wit, ops),
+    NdInsert { items } => apply_stmts(b, snapshot, d, items, false, param, wit, ops),
+    _ => {}
   }
 }
 
@@ -769,10 +786,23 @@ fn has_compare(n: ir::Node, c: integer, w: integer, ops: Ops) -> boolean {
   if is_compare(n, c, w, ops) {
     return true;
   }
-  for ch in scope_fn::children(n) {
-    if has_compare(ch, c, w, ops) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if has_compare(sub, c, w, ops) { return true; } },
+    NdCall { args: kids } => for kid in kids { if has_compare(kid, c, w, ops) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_compare(kid, c, w, ops) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if has_compare(kid, c, w, ops) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if has_compare(kid, c, w, ops) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_compare(kid, c, w, ops) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_compare(kid, c, w, ops) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_compare(kid, c, w, ops) { return true; } },
+    NdSet { inner: sub } => { if has_compare(sub, c, w, ops) { return true; } },
+    NdReturn { inner: sub } => { if has_compare(sub, c, w, ops) { return true; } },
+    NdDrop { inner: sub } => { if has_compare(sub, c, w, ops) { return true; } },
+    NdYield { inner: sub } => { if has_compare(sub, c, w, ops) { return true; } },
+    NdTuplePut { inner: sub } => { if has_compare(sub, c, w, ops) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_compare(when, c, w, ops) { return true; } if has_compare(yes, c, w, ops) { return true; } if has_compare(no, c, w, ops) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_compare(made, c, w, ops) { return true; } if has_compare(walked, c, w, ops) { return true; } if has_compare(start, c, w, ops) { return true; } },
+    _ => {}
   }
   false
 }
@@ -806,51 +836,128 @@ fn has_rebind_slot(b: ir::Bundle, n: ir::Node, c: integer) -> boolean {
   if rebinds_slot(b, n, c) {
     return true;
   }
-  for ch in scope_fn::children(n) {
-    if has_rebind_slot(b, ch, c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if has_rebind_slot(b, sub, c) { return true; } },
+    NdCall { args: kids } => for kid in kids { if has_rebind_slot(b, kid, c) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_rebind_slot(b, kid, c) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if has_rebind_slot(b, kid, c) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if has_rebind_slot(b, kid, c) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_rebind_slot(b, kid, c) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_rebind_slot(b, kid, c) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_rebind_slot(b, kid, c) { return true; } },
+    NdSet { inner: sub } => { if has_rebind_slot(b, sub, c) { return true; } },
+    NdReturn { inner: sub } => { if has_rebind_slot(b, sub, c) { return true; } },
+    NdDrop { inner: sub } => { if has_rebind_slot(b, sub, c) { return true; } },
+    NdYield { inner: sub } => { if has_rebind_slot(b, sub, c) { return true; } },
+    NdTuplePut { inner: sub } => { if has_rebind_slot(b, sub, c) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_rebind_slot(b, when, c) { return true; } if has_rebind_slot(b, yes, c) { return true; } if has_rebind_slot(b, no, c) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_rebind_slot(b, made, c) { return true; } if has_rebind_slot(b, walked, c) { return true; } if has_rebind_slot(b, start, c) { return true; } },
+    _ => {}
   }
   false
 }
 
-fn fold_compares_stmts(stmts: vector<ir::Node>, c: integer, w: integer, ops: Ops, changed: &boolean) -> vector<ir::Node> {
-  out: vector<ir::Node> = [];
-  for s in stmts {
-    drop = match scope_fn::unspan(s) {
-      NdIf { cond, t: _, f: other } => is_compare(cond, c, w, ops) && (scope_fn::is_null(other)),
-      _ => false
-    };
-    if drop {
-      changed = true;
-      continue;
-    }
-    out += [fold_compares_node(s, c, w, ops, changed)];
+// Is `s` an `if` on such a compare with nothing for the other answer?
+fn drops(s: ir::Node, c: integer, w: integer, ops: Ops) -> boolean {
+  match s {
+    NdSpan { inner } => drops(inner, c, w, ops),
+    NdIf { cond, t: _, f: other } => is_compare(cond, c, w, ops) && (scope_fn::is_null(other)),
+    _ => false
   }
-  out
 }
 
-fn fold_compares_node(n: ir::Node, c: integer, w: integer, ops: Ops, changed: &boolean) -> ir::Node {
-  rebuilt = match n {
-    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, fold_compares_stmts(block[0]!.operators, c, w, ops, changed))] },
-    NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, fold_compares_stmts(block[0]!.operators, c, w, ops, changed))] },
-    NdInsert { items } => ir::NdInsert { items: fold_compares_stmts(items, c, w, ops, changed) },
-    _ => {
-      kids = scope_fn::children(n);
-      if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for ch in kids { fold_compares_node(ch, c, w, ops, changed) }]) }
-    }
-  };
-  match rebuilt {
-    NdIf { cond, t: _, f: other } => if is_compare(cond, c, w, ops) {
-      changed = true;
-      return other;
-    },
-    _ => if !(rebuilt is NdSpan) && is_compare(rebuilt, c, w, ops) {
-      changed = true;
-      return ir::NdBoolean { b: false };
-    }
+fn fold_stmts(stmts: vector<ir::Node>, c: integer, w: integer, ops: Ops) {
+  gone = false;
+  for s in stmts { gone = gone || drops(s, c, w, ops); }
+  if gone {
+    kept = [for s in stmts if !drops(s, c, w, ops) { s }];
+    stmts.clear();
+    stmts += kept;
   }
-  rebuilt
+  for i in 0..len(stmts) {
+    r = folded(stmts[i]!, c, w, ops);
+    if r != null { stmts[i] = r!; }
+  }
+}
+
+// The compares in `n` folded where they stand; the node that takes the place of `n` itself, or null.
+fn folded(n: ir::Node, c: integer, w: integer, ops: Ops) -> ir::Node? {
+  match n {
+    NdBlock { block } => fold_stmts(block[0]!.operators, c, w, ops),
+    NdLoop { block } => fold_stmts(block[0]!.operators, c, w, ops),
+    NdInsert { items } => fold_stmts(items, c, w, ops),
+    NdSpan { inner: sub } => {
+      r_inner = folded(sub, c, w, ops);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdCall { args: kids } => for i in 0..len(kids) {
+      r = folded(kids[i]!, c, w, ops);
+      if r != null { kids[i] = r!; }
+    },
+    NdCallRef { args: kids } => for i in 0..len(kids) {
+      r = folded(kids[i]!, c, w, ops);
+      if r != null { kids[i] = r!; }
+    },
+    NdTuple { items: kids } => for i in 0..len(kids) {
+      r = folded(kids[i]!, c, w, ops);
+      if r != null { kids[i] = r!; }
+    },
+    NdParallel { arms: kids } => for i in 0..len(kids) {
+      r = folded(kids[i]!, c, w, ops);
+      if r != null { kids[i] = r!; }
+    },
+    NdSet { inner: sub } => {
+      r_inner = folded(sub, c, w, ops);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdReturn { inner: sub } => {
+      r_inner = folded(sub, c, w, ops);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdDrop { inner: sub } => {
+      r_inner = folded(sub, c, w, ops);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdYield { inner: sub } => {
+      r_inner = folded(sub, c, w, ops);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdTuplePut { inner: sub } => {
+      r_inner = folded(sub, c, w, ops);
+      if r_inner != null { n.inner = r_inner!; }
+    },
+    NdIf { cond: when, t: yes, f: no } => {
+      r_cond = folded(when, c, w, ops);
+      if r_cond != null { n.cond = r_cond!; }
+      r_t = folded(yes, c, w, ops);
+      if r_t != null { n.t = r_t!; }
+      r_f = folded(no, c, w, ops);
+      if r_f != null {
+        made = ir::NdIf { cond: when, t: yes, f: r_f! };
+        again = folded_here(made, c, w, ops);
+        return if again != null { again! } else { made };
+      }
+    },
+    NdIter { create: made, next: walked, init: start } => {
+      r_create = folded(made, c, w, ops);
+      if r_create != null { n.create = r_create!; }
+      r_next = folded(walked, c, w, ops);
+      if r_next != null { n.next = r_next!; }
+      r_init = folded(start, c, w, ops);
+      if r_init != null { n.init = r_init!; }
+    },
+    _ => {}
+  }
+  folded_here(n, c, w, ops)
+}
+
+// The place of `n` itself, its parts settled.
+fn folded_here(n: ir::Node, c: integer, w: integer, ops: Ops) -> ir::Node? {
+  match n {
+    NdSpan => null,
+    NdIf { cond, t: _, f: other } => if is_compare(cond, c, w, ops) { other } else { null },
+    _ => if is_compare(n, c, w, ops) { ir::NdBoolean { b: false } } else { null }
+  }
 }
 
 fn fold_kept_params(b: ir::Bundle, ops: Ops, report: boolean) -> integer {
@@ -900,9 +1007,13 @@ fn fold_kept_params(b: ir::Bundle, ops: Ops, report: boolean) -> integer {
       if compares_before || witness_moves {
         continue;
       }
-      changed = false;
-      trial = fold_compares_node(code, cand.c, cand.w, ops, changed);
-      if !changed || has_rebind_slot(b, trial, cand.c) {
+      if !has_compare(code, cand.c, cand.w, ops) {
+        continue;
+      }
+      trial = code;
+      whole = folded(trial, cand.c, cand.w, ops);
+      if whole != null { trial = whole!; }
+      if has_rebind_slot(b, trial, cand.c) {
         continue;
       }
       code = trial;
@@ -968,7 +1079,8 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     }
     total += len(accepted);
     for pr in accepted {
-      code = apply_node(b, code, d_nr, code, pr.c, pr.w, ops);
+      before = code;
+      apply_in(b, before, d_nr, code, pr.c, pr.w, ops);
       b.data.definitions[d_nr].variables.variables[pr.w].skip_free = false;
     }
     b.data.definitions[d_nr].code = [code];
