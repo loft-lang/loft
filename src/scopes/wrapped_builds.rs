@@ -49,6 +49,18 @@ fn taken_params(data: &Data, g: u32) -> Vec<usize> {
 /// `LOFT_NO_NAMED_BUILT_ARGUMENT=1` leaves it unnamed.
 pub(crate) fn name_built_arguments(data: &mut Data, d_nr: u32) {
     fn built(n: &Value, data: &Data, nested: bool, out: &mut HashSet<usize>) {
+        // A call through a value takes over the closure it is handed (`variants::by_value`).
+        if let Some(Value::CallRef(_, args)) = crate::variants::by_value::called(n) {
+            for a in args {
+                match a.unspan() {
+                    Value::Block(b) if b.name == "fn_ref_with_closure" => {
+                        out.insert(std::ptr::from_ref(&**b) as usize);
+                    }
+                    inner => built(inner, data, nested, out),
+                }
+            }
+            return;
+        }
         let Value::Call(g, args) = n.unspan() else {
             return;
         };
@@ -172,7 +184,7 @@ fn lists(n: &mut Value, looped: bool, leaves: &HashSet<usize>, vars: &mut Functi
 /// Name the closures written as arguments of the call `n`, the innermost first; the binds go to
 /// `out` in the order they run.
 fn name_args(n: &mut Value, out: &mut Vec<Value>, leaves: &HashSet<usize>, vars: &mut Function) {
-    let Value::Call(_, args) = n else {
+    let (Value::Call(_, args) | Value::CallRef(_, args)) = n else {
         return;
     };
     for arg in args.iter_mut() {
@@ -223,6 +235,16 @@ pub(super) fn moved(data: &Data, function: &Function, code: &Value) -> HashMap<u
                     && !names.iter().any(|(n, _)| n == f)
                 {
                     names.push((*f, taken));
+                }
+            }
+        }
+        if let Value::CallRef(_, args) = n {
+            for f in args
+                .iter()
+                .filter_map(crate::variants::by_value::handed_local)
+            {
+                if !function.is_argument(f) && !names.iter().any(|(n, _)| *n == f) {
+                    names.push((f, true));
                 }
             }
         }

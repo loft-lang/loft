@@ -1413,6 +1413,18 @@ impl Data {
             .unwrap_or(u32::MAX)
     }
 
+    /// `@FR-L-CapOwn` — the version of `d` that owns the closures at `mask`
+    /// (`variants::by_value`), or `d` itself where its body cannot.
+    #[must_use]
+    pub fn owning_instance(&self, d: u32, mask: u64) -> u32 {
+        let def = self.def(d);
+        let name = format!("{}@mv{mask}", def.name);
+        self.def_names
+            .get(&made_key(&name, def.made), def.source)
+            .or_else(|| self.def_names.get(&name, def.source))
+            .unwrap_or(d)
+    }
+
     /// A definition's name as the AUTHOR wrote it, for a diagnostic to say out loud.
     ///
     /// Storage names are mangled — a free function is `n_<name>` and a method is

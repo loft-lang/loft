@@ -203,6 +203,11 @@ fn depth(data: &Data, n: &Value, held: &HashMap<u16, u8>, asked: &mut Vec<u32>) 
             }
             deepest
         }
+        // Through a function value nothing says how deep: as deep as can be told.
+        Value::CallRef(_, args) => args
+            .iter()
+            .any(|a| depth(data, a, held, asked).is_some())
+            .then_some(2),
         _ => None,
     }
 }

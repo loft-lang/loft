@@ -260,17 +260,30 @@ pub fn reachable_functions(data: &Data, entry_defs: &[u32]) -> HashSet<u32> {
     // arm, which names the function it copies.  Over-approximation, correctness-safe as the
     // fn-ref rules below are: it can only emit an unused instance.
     let mut instances: HashMap<(String, u16), Vec<u32>> = HashMap::new();
+    let mut owning: HashMap<(String, u16), Vec<u32>> = HashMap::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.is_store_text_instance()
-            && let Some((base, _)) = def.name().split_once('@')
-        {
-            instances
-                .entry((base.to_string(), def.source()))
+        let of = if def.is_store_text_instance() {
+            &mut instances
+        } else if def.moved_params() != 0 {
+            &mut owning
+        } else {
+            continue;
+        };
+        if let Some((base, _)) = def.name().split_once('@') {
+            of.entry((base.to_string(), def.source()))
                 .or_default()
                 .push(d);
         }
     }
+    let mut hands_over = false;
+    let owned = |f: u32| {
+        let def = data.def(f);
+        owning
+            .get(&(def.name().to_string(), def.source()))
+            .cloned()
+            .unwrap_or_default()
+    };
     while let Some(d) = queue.pop_front() {
         if !reachable.insert(d) {
             continue;
@@ -304,6 +317,20 @@ pub fn reachable_functions(data: &Data, entry_defs: &[u32]) -> HashSet<u32> {
         }
         if let Some(list) = instances.get(&(def.name().to_string(), def.source())) {
             calls.extend(list.iter().copied());
+        }
+        // `@FR-L-CapOwn` — a call that hands a closure over through a value reaches the owning
+        // version of any function used as one (`variants::by_value`).
+        if !hands_over
+            && def.code().any_node(&mut |n| {
+                matches!(n, Value::CallRef(_, args)
+                if args.iter().any(crate::variants::by_value::is_handed))
+            })
+        {
+            hands_over = true;
+            queue.extend(reachable.iter().flat_map(|&f| owned(f)));
+        }
+        if hands_over {
+            calls.extend(owned(d));
         }
         for c in calls {
             if !reachable.contains(&c) {

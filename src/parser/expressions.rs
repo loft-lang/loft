@@ -7790,6 +7790,7 @@ use a separate collection or add after the loop"
         // (`@FR-L-FieldCall`).
         if op == "="
             && var_nr != u16::MAX
+            && !self.first_pass
             && matches!(&s_type, Type::Function(..))
             && matches!(code.unspan(), Value::Block(b) if b.name == "fn_ref_field_read")
         {

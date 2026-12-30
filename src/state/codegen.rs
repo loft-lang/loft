@@ -5731,7 +5731,9 @@ impl State {
             let values: Vec<Value> = args.iter().map(|a| a.to_owned_value()).collect();
             stack.data.store_text_mask(&param_types, &values)
         } else {
-            0
+            // `@FR-L-CapOwn` — a closure handed over picks the owning version (`by_value`).
+            let values: Vec<Value> = args.iter().map(|a| a.to_owned_value()).collect();
+            crate::variants::by_value::handed_mask(values.iter())
         };
         if store_mask == 0 {
             stack.add_op("OpCallRef", self);

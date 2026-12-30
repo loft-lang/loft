@@ -735,3 +735,58 @@ pub(crate) fn copied_call(
     }
     Value::Call(g, out)
 }
+
+/// The one function that made every closure local `v` of `caller` holds.
+fn maker(data: &Data, caller: u32, v: u16) -> Option<u32> {
+    let def = data.def(caller);
+    let cx = Caller {
+        nr: caller,
+        vars: &def.variables,
+        body: &def.code,
+    };
+    let reach = |d: &Data, g: u32| crate::variants::in_reach(d, caller, g);
+    factory_of(data, &cx, v, &reach, &mut vec![v])
+}
+
+/// May releasing the closure local `v` of `caller` holds run a `drop`?  Read off the closures its
+/// maker answers, or off every closure of the program where one is not known or holds another.
+pub(crate) fn release_runs_a_drop(data: &Data, caller: u32, v: u16) -> bool {
+    let runs = |record: u32| record != u32::MAX && crate::scopes::closure_runs_hooks(data, record);
+    let holds_another = |record: u32| {
+        record != u32::MAX
+            && data
+                .def(record)
+                .attributes()
+                .iter()
+                .any(|a| is_fn(&a.typedef))
+    };
+    if !data.any_drop_hook() {
+        return false;
+    }
+    match maker(data, caller, v).map(|g| answered_records(data, g)) {
+        Some(records) if !records.is_empty() && !records.iter().any(|&r| holds_another(r)) => {
+            records.into_iter().any(runs)
+        }
+        _ => (0..data.definitions()).any(|d| runs(data.def(d).closure_record())),
+    }
+}
+
+/// Could a copy be made of the closure local `v` of `caller` holds?
+pub(crate) fn can_copy_local(data: &Data, caller: u32, v: u16) -> bool {
+    !off() && maker(data, caller, v).is_some()
+}
+
+/// The function that copies the closure local `v` of `caller` holds.
+pub(crate) fn copier_of(data: &mut Data, caller: u32, v: u16, made: &mut Vec<u32>) -> Option<u32> {
+    if off() {
+        return None;
+    }
+    let g = maker(data, caller, v)?;
+    // The function the copy goes to takes a closure: a parameter like that one.
+    let mut like = (0..data.definitions())
+        .flat_map(|d| data.def(d).attributes())
+        .find(|a| !a.hidden && is_fn(&a.typedef))?
+        .clone();
+    like.typedef = data.def(caller).variables.tp(v).without_deps();
+    copier(data, g, &like, made)
+}

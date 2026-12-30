@@ -1328,7 +1328,16 @@ impl State {
         if d_nr_i64 >= 0
             && let Some(data) = handle.get()
         {
-            let inst = data.store_text_instance(d_nr_i64 as u32, mask);
+            let takes_text = data.def(d_nr_i64 as u32).attributes().iter().any(|a| {
+                matches!(a.typedef.base(), crate::data::Type::RefVar(t)
+                    if matches!(t.base(), crate::data::Type::Text(_)))
+            });
+            // A closure handed over: the owning version (`variants::by_value`).
+            let inst = if takes_text {
+                data.store_text_instance(d_nr_i64 as u32, mask)
+            } else {
+                data.owning_instance(d_nr_i64 as u32, mask)
+            };
             assert!(
                 inst != u32::MAX,
                 "a text field or element cannot be linked through `{}`'s `&text` parameter — it \

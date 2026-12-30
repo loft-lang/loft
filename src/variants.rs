@@ -33,6 +33,8 @@
 //! `LOFT_NO_MOVED_VARIANT=1` keeps the shared body; `LOFT_MOVED_VARIANT=report` names each
 //! site and why it was or was not moved.
 
+pub(crate) mod by_value;
+
 use crate::data::{Data, DefType, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::fxhash::FxHashSet as HashSet;
@@ -58,7 +60,22 @@ pub fn rewrite_program(
     let mut built: HashMap<(u32, u64, bool), u32> = HashMap::default();
     let mut queue: Vec<u32> = fresh.to_vec();
     let mut at = 0;
-    while at < queue.len() {
+    let mut handed: Vec<u64> = Vec::new();
+    let mut owning: HashSet<u64> = HashSet::default();
+    loop {
+        // The first call that hands a closure over through a value asks for the owning versions,
+        // and each of those is a caller of its own.
+        if at == queue.len() {
+            handed.retain(|&m| owning.insert(m));
+            if handed.is_empty() {
+                break;
+            }
+            let made_now = by_value::owning_versions(data, database, &handed, &mut built);
+            handed.clear();
+            queue.extend(&made_now);
+            made.extend(made_now);
+            continue;
+        }
         let caller = queue[at];
         at += 1;
         settle_exits(data, caller);
@@ -70,6 +87,10 @@ pub fn rewrite_program(
             made.push(c);
         }
         for c in lend_copies(data, caller) {
+            queue.push(c);
+            made.push(c);
+        }
+        for c in by_value::hand_over(data, caller, &mut handed) {
             queue.push(c);
             made.push(c);
         }
@@ -2113,6 +2134,18 @@ pub(crate) fn movable_callee(data: &Data, caller: u32, f: u32) -> bool {
     copied_callee(data, caller, f, &[])
 }
 
+/// [`movable_callee`] of a function called through a value: a closure's own body too.
+fn owned_callee(data: &Data, f: u32) -> bool {
+    let def = data.def(f);
+    movable_callee(data, f, f)
+        || def.name.starts_with("n___lambda")
+            && def.closure_record != u32::MAX
+            && !def.variables.done
+            && !matches!(def.code, Value::Null)
+            && def.type_params.is_empty()
+            && !def.returned_ref
+}
+
 /// [`movable_callee`], or a twin of one whose every suffix is one of `twins` and a number.
 /// A version for a member of a linked group (`@of…`) is read from the text, and is no twin.
 pub(crate) fn copied_callee(data: &Data, caller: u32, f: u32, twins: &[&str]) -> bool {
@@ -2144,7 +2177,7 @@ pub(crate) fn copied_callee(data: &Data, caller: u32, f: u32, twins: &[&str]) ->
 /// file or of the standard library: a variant is written beside its callee's body, and a
 /// callee of another file has its body in a unit compiled apart, which a call from here must
 /// not change (@PLN249 B16).
-fn in_reach(data: &Data, caller: u32, f: u32) -> bool {
+pub(crate) fn in_reach(data: &Data, caller: u32, f: u32) -> bool {
     let def = data.def(f);
     !data.per_file || def.is_stdlib() || def.position.file == data.def(caller).position.file
 }
@@ -2562,6 +2595,20 @@ fn answers_param_whole_in(
     fn_ref: bool,
     open: &[(u32, u64)],
 ) -> Result<(), &'static str> {
+    param_leaves_whole(data, f, i, mask, fn_ref, open, false)
+}
+
+/// [`answers_param_whole_in`]; `through_value`: for the owning version a function value's call
+/// reaches (`by_value`).
+fn param_leaves_whole(
+    data: &Data,
+    f: u32,
+    i: usize,
+    mask: u64,
+    fn_ref: bool,
+    open: &[(u32, u64)],
+    through_value: bool,
+) -> Result<(), &'static str> {
     let def = data.def(f);
     let attrs = def.attributes();
     let p = def.variables.var(attrs[i].var_name());
@@ -2587,7 +2634,10 @@ fn answers_param_whole_in(
     let uncaptured = fn_ref && !def.variables.is_captured(p);
     if def.code.any_node(&mut |n| {
         // Reading which function a parameter names writes nothing: a closure's build does.
-        let writes_nothing = (uncaptured && matches!(n, Value::CallRef(..)))
+        // A closure the callee was given was made before the callee ran: it captured none of its
+        // parameters.
+        let given = |v: u16| through_value && def.variables.is_argument(v);
+        let writes_nothing = matches!(n, Value::CallRef(v, _) if uncaptured || given(*v))
             || (fn_ref && matches!(n, Value::FnRefDnr(_)));
         !writes_nothing && crate::use_analysis::writes_slot_here(n, p, data, false)
     }) {
@@ -2790,6 +2840,13 @@ fn leaf_answers(
                 && (crate::scopes::released_here(val, vars, data)
                     || moved_closures(data, f, vars, val, &read_once(val, given), open)
                         .is_some()) =>
+        {
+            true
+        }
+        // A call through a value is handed the parameter in its turn (`by_value`).
+        Value::CallRef(..)
+            if is_fn_ref(vars.tp(p))
+                && by_value::hands_on(data, f, val, &read_once(val, given)) =>
         {
             true
         }
