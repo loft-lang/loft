@@ -103,6 +103,7 @@ impl Parser {
     /// naming the cure; the arm is still parsed so the block reads on.
     pub(crate) fn parse_store_else(&mut self, n: &mut Value, advice_from: usize) {
         let at = *self.lexer.pos();
+        let ahead = std::mem::take(&mut self.steps_before);
         self.lexer.token("else");
         let mut arm = Value::Null;
         // The arm is a branch that may not run, bracketed like an `if` with no `else`: a
@@ -115,6 +116,11 @@ impl Parser {
         // once-evaluated `__place` binding in front of an append's own steps, loft#2571) is
         // the same statement: its steps are read at this level.
         let mut steps = Vec::new();
+        // The steps that make the value first (`Parser::value_before_place`) are no store.
+        let before = match n {
+            Value::Insert(all) if ahead > 0 && ahead < all.len() => all.drain(..ahead).collect(),
+            _ => Vec::new(),
+        };
         flatten_inserts(std::mem::replace(n, Value::Null), &mut steps);
         let Some(shape) = self
             .local_list_shape(&mut steps)
@@ -209,6 +215,7 @@ impl Parser {
                 steps.insert(at, v);
             }
         }
+        steps.splice(0..0, before);
         let misfit = match self.comprehension_misfits(&mut steps, advice_from) {
             Some(m) => Some(misfit.map_or(m.clone(), |o| v_if(o, Value::Boolean(true), m))),
             None => misfit,

@@ -82,9 +82,12 @@ impl Parser {
         };
         match place.base() {
             Type::Text(_) if matches!(op, "=" | "+=") => Some(Type::Text(Deps::none())),
-            Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..) if op == "=" => {
+            Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..) | Type::Tuple(..)
+                if op == "=" =>
+            {
                 Some(place.without_deps())
             }
+            _ if op == "=" && crate::data::is_keyed(place) => Some(place.without_deps()),
             Type::Vector(..) if op == "+=" => Some(place.base().without_deps()),
             _ if op == "+=" && crate::data::is_keyed(place) => {
                 let record = Box::new(place.content().without_deps());

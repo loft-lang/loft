@@ -5622,6 +5622,7 @@ use a separate collection or add after the loop"
         if !self.first_pass && self.stack_kind_cell_base(to).is_some() {
             *code = self.maybe_prepend_cell_alloc(std::mem::replace(code, Value::Null), to);
         }
+        self.steps_before = before.as_ref().map_or(0, Vec::len);
         if let Some(mut steps) = before {
             steps.push(std::mem::replace(code, Value::Null));
             *code = Value::Insert(steps);

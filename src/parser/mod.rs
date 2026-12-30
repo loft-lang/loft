@@ -801,6 +801,9 @@ pub struct Parser {
     /// `@FR-E-Asgn` — the right sides a `break`, `continue` or `return` can leave, by function and
     /// where they start (`left_values`).
     pub(crate) left_values: HashSet<(u32, u32, u32)>,
+    /// How many steps of the assignment read last make its value ahead of the write
+    /// ([`Parser::value_before_place`]).
+    pub(crate) steps_before: usize,
     /// `@FR-R-Demote` — `(function, line, column)` of a literal's `{` whose one out-of-line field
     /// is its destination variable, read nowhere else in the literal: pass 1 records the field's
     /// name, and pass 2 moves the old record into that field instead of copying it.
@@ -3051,6 +3054,7 @@ impl Parser {
             update_literals: HashSet::new(),
             effect_free_rhs: HashSet::new(),
             left_values: HashSet::new(),
+            steps_before: 0,
             demote_literals: HashMap::new(),
             demote_declined: HashSet::new(),
             binding_starts: Vec::new(),
