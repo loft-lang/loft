@@ -878,10 +878,36 @@ pub fn is_written_block(bl: ir::Block) -> boolean {
 pub fn tail_answers_own_store(e: el::El, d: integer) -> boolean {
   def = el::def(e, d);
   dret = def.returned[0] ?? ir::TyVoid;
-  el_ir::is_null(def.code[0] ?? ir::NdNull) && (def.rust != "" || def.native != "") && match dret {
+  own::answers_unnamed_list(def) || el_ir::is_null(def.code[0] ?? ir::NdNull) && (def.rust != "" || def.native != "") && match dret {
     TyReference { } => true,
     TyVector { } => true,
     TyEnum { is_ref: er } => er,
+    _ => false
+  }
+}
+
+// Is `tail` a choice each arm of which answers a list in a store of its own (`match n { 1 => g(n), _ =>
+// gg(n) }` over generics, loft#3554)?  An arm that answers `null` or leaves the function answers no store.
+pub fn arms_answer_own_lists(e: el::El, tail: ir::Node) -> boolean {
+  !(el_ir::unspan(tail) is NdCall) && own_list_arm(e, tail) && calls_own_list(e, tail)
+}
+
+fn own_list_arm(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdNull => true,
+    NdReturn => true,
+    NdCall { def_nr } => own::answers_unnamed_list(el::def(e, def_nr)),
+    NdIf { t, f } => own_list_arm(e, t) && own_list_arm(e, f),
+    NdBlock { block } => (block[0].result[0] ?? ir::TyVoid) is TyNever || (len(block[0].operators) > 0 && own_list_arm(e, block[0].operators[-1]!)),
+    _ => false
+  }
+}
+
+fn calls_own_list(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall => true,
+    NdIf { t, f } => calls_own_list(e, t) || calls_own_list(e, f),
+    NdBlock { block } => !((block[0].result[0] ?? ir::TyVoid) is TyNever) && len(block[0].operators) > 0 && calls_own_list(e, block[0].operators[-1]!),
     _ => false
   }
 }

@@ -155,6 +155,13 @@ impl Arms<'_> {
             let w = owned_value_call(&mut self.vars, *q, value);
             self.minted.push(w);
             views(&mut self.vars, *q, vec![w]);
+        } else if let Value::Set(q, value) = n
+            && self.asks(*q)
+            && let Some(w) = super::backings::value_call_owner(value)
+            && owned_lists()
+        {
+            // The parser made this owner, and typed `q` by its other binds alone.
+            views(&mut self.vars, *q, vec![w]);
         }
         if let Value::Call(d, args) = n
             && (*d == self.append || *d == self.replace)

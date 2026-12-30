@@ -1733,7 +1733,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   if tail is NdBlock && rb >= 0 && ba >= 0 && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, tail)) == 0 && match wtail { NdCall { def_nr: wtd } => el_ex_base::tail_answers_own_store(e, wtd), _ => false } {
     return el_ex_deliver_exit::forward_copy_tail(e, vars, bl, wtail, rb, ba, result);
   }
-  if rb >= 0 && ba >= 0 && (el_ex_base::calls_through_a_value(vars, tail) || (tcd >= 0 && el_ex_base::tail_answers_own_store(e, tcd) && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0)) {
+  if rb >= 0 && ba >= 0 && (el_ex_base::calls_through_a_value(vars, tail) || (len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 && el_ex_base::arms_answer_own_lists(e, tail)) || (tcd >= 0 && el_ex_base::tail_answers_own_store(e, tcd) && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0)) {
     return el_ex_deliver_exit::forward_copy_tail(e, vars, bl, tail, rb, ba, result);
   }
   if delivers_apart(e, tail, rb) {
