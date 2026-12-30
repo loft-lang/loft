@@ -494,12 +494,6 @@ impl Program {
                 got: args.len(),
             });
         }
-        // Hidden text work-buffers the callee carries (a `-> text` return needs them).
-        let n_hidden_text = def
-            .attributes()
-            .iter()
-            .filter(|a| crate::native_gate::is_text_work_buffer(&a.typedef))
-            .count();
         // The hidden compound destination (`__retbuf`), if this function has one.
         // It is pushed like any other argument, so a call that skipped it would
         // not fail here — it would shift every later frame by one cell.
@@ -522,11 +516,14 @@ impl Program {
         for (i, (val, ty)) in args.iter().zip(params.iter()).enumerate() {
             wargs.push(marshal_arg(func, i, val, ty)?);
         }
-        // The hidden compound parameters, in declaration order: the return buffer takes
-        // the caller's offer; a work buffer (`@FR-R-WorkBuffer`) takes the null sentinel,
-        // on which the callee mints a store of its own and releases it at exit.
+        // The hidden parameters, in declaration order, which is the order the callee reads
+        // them in: a text buffer is one `execute_host` makes; the return buffer takes the
+        // caller's offer; a work buffer (`@FR-R-WorkBuffer`) takes the null sentinel, on
+        // which the callee mints a store of its own and releases it at exit.
         for a in def.attributes() {
-            if a.hidden && is_compound(&a.typedef) {
+            if crate::native_gate::is_text_work_buffer(&a.typedef) {
+                wargs.push(WorkerArg::TextBuffer);
+            } else if a.hidden && is_compound(&a.typedef) {
                 wargs.push(WorkerArg::Ref(if a.work_buffer {
                     crate::keys::DbRef::NULL
                 } else {
@@ -535,9 +532,7 @@ impl Program {
             }
         }
 
-        let out = self
-            .state
-            .execute_host(&self.data, fn_pos, &wargs, n_hidden_text, ret);
+        let out = self.state.execute_host(&self.data, fn_pos, &wargs, ret);
 
         // A raise / fault populates `runtime_error`; surface it as an error, drained.
         if let Some(err) = self.state.database.runtime_error.take() {
