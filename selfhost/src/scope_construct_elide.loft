@@ -904,11 +904,8 @@ fn try_replace_one(b: ir::Bundle, names: scope_alias_partition::Partition, ops: 
       return null;
     }
   }
-  if len(scope_move_reach::not_built_in_place(b, ops, [base], append_store(co), [])) > 0 {
-    return null;
-  }
   // Nor is `base` read ahead of the copy: a read keeps naming a local nothing builds any more.
-  if source_escapes(ops, base, co) {
+  if len(scope_move_reach::not_built_in_place(b, ops, [base], append_store(co), [])) > 0 || source_escapes(ops, base, co) {
     return null;
   }
   bs = -1;
