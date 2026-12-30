@@ -21,6 +21,7 @@ use el_vars;
 use el_types;
 use el_ex_base;
 use ir_vr_shape;
+use el_trace;
 
 // The walk that builds a flow: the values each local is set to, and the step it stands at.
 struct LocalStep { var: integer, step: integer }
@@ -200,6 +201,7 @@ pub fn note_answer_flow(e: el::El, vars: el_vars::Vars, d: integer) {
   for x in exits {
     flow_value(e, vars, w, 0, x, -1, 0);
   }
+  trace_answer_flow(e, w.flow);
   by_call = false;
   for x in w.flow.edges {
     if x.callee >= 0 {
@@ -209,6 +211,17 @@ pub fn note_answer_flow(e: el::El, vars: el_vars::Vars, d: integer) {
   if by_call && len(w.flow.params) > 0 {
     e.answer_flows += [w.flow];
   }
+}
+
+// `LOFT_STATE_TRACE`'s `flow` line: the steps of one kept answer, `from>to`, a step a call takes
+// named with the callee and the argument it answers.
+fn trace_answer_flow(e: el::El, flow: el::AnswerFlow) {
+  if !el_trace::on() || e.source == el::STD_SOURCE {
+    return;
+  }
+  params = [for p in flow.params { "{p.step}={p.param}" }].join(",");
+  edges = [for x in flow.edges { if x.callee >= 0 { "{x.from}>{x.to}@{el::def(e, x.callee).name}.{x.slot}" } else { "{x.from}>{x.to}" } }].join(",");
+  eprintln("state 1 flow {el::def(e, flow.caller).name} params [{params}] edges [{edges}]");
 }
 
 fn return_of(e: el::El, d: integer) -> ir::TypeT {

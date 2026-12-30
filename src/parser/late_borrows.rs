@@ -202,6 +202,7 @@ impl Parser {
             walk.value(0, v, None);
         }
         let flow = walk.flow;
+        self.trace_answer_flow(&flow);
         if !flow.params.is_empty() && flow.edges.iter().any(|e| e.2.is_some()) {
             self.answer_flows.push(flow);
         }
@@ -287,5 +288,32 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// `LOFT_STATE_TRACE`'s `flow` line: the steps of one kept answer, `from>to`, a step a call
+    /// takes named with the callee and the argument it answers.
+    fn trace_answer_flow(&self, flow: &AnswerFlow) {
+        if !self.state_trace_on() {
+            return;
+        }
+        let params: Vec<String> = flow
+            .params
+            .iter()
+            .map(|(s, a)| format!("{s}={a}"))
+            .collect();
+        let edges: Vec<String> = flow
+            .edges
+            .iter()
+            .map(|(from, to, when)| match when {
+                Some((c, a)) => format!("{from}>{to}@{}.{a}", self.data.def(*c).name()),
+                None => format!("{from}>{to}"),
+            })
+            .collect();
+        eprintln!(
+            "state 1 flow {} params [{}] edges [{}]",
+            self.data.def(flow.caller).name(),
+            params.join(","),
+            edges.join(",")
+        );
     }
 }
