@@ -2013,6 +2013,7 @@ const FIXPOINT_ROUNDS: usize = 6;
 /// } if n == 1 { y = b; return y; } mx(a, b, n - 2) }`).  Never returned to a reader: a
 /// function whose every site is the self call answers `Unknown`.  Spelled as a borrow of a
 /// slot no function has, so the lattice keeps its variants.
+const CIRCLE_ROUNDS: usize = 12;
 const NOT_YET: Own = Own::Borrowed { base: u16::MAX - 1 };
 
 impl Own {
@@ -2153,6 +2154,10 @@ struct Ownership<'a> {
     /// outer frame is mutual recursion, where an inner function's class would be memoised
     /// off a provisional answer, and that keeps the conservative one.
     frames: Vec<(u32, Own)>,
+    /// The functions being settled, in the order they were met, each with the class its callers
+    /// read on this round and the shallowest entry of this list its answer reaches
+    /// ([`Ownership::settle_circle`]).
+    circle: Vec<(u32, Own, usize)>,
 }
 
 /// The tail (value) expression of a function body, or `None` for a native/`#rust`
@@ -2446,6 +2451,7 @@ impl<'a> Ownership<'a> {
             ret_memo: HashMap::default(),
             min_cut: usize::MAX,
             visiting: HashSet::default(),
+            circle: Vec::new(),
             visiting_vars: HashSet::default(),
             frames: Vec::new(),
         }
@@ -2528,6 +2534,9 @@ impl<'a> Ownership<'a> {
             span_put_return_class(self.data, d_nr, c);
             return c;
         }
+        if crate::keys::env_set("LOFT_CIRCLE_CLASS") {
+            return self.settle_circle(d_nr);
+        }
         if self.visiting.contains(&d_nr) {
             // The frame the cut reaches: the class of every derivation opened ABOVE it now
             // depends on this question's path, and is kept out of the span memo.
@@ -2578,6 +2587,79 @@ impl<'a> Ownership<'a> {
         }
         self.min_cut = outer_cut.min(self.min_cut);
         class
+    }
+
+    /// `@FR-O-Oracle` — the return class of `d_nr`, whose callees may call it back.  The members of
+    /// a circle are settled together, from [`NOT_YET`] and in definition order, every round reading
+    /// the classes of the round before: the answer is the circle's own, whichever member was asked
+    /// first.  Cut where the question came round again instead, `finish` in a circle with `again`
+    /// had a witness when `again` was classified before it and none when it was asked alone.
+    fn settle_circle(&mut self, d_nr: u32) -> Own {
+        if let Some(at) = self.circle.iter().position(|c| c.0 == d_nr) {
+            if let Some(asker) = self.frames.last().map(|f| f.0)
+                && let Some(from) = self.circle.iter_mut().find(|c| c.0 == asker)
+            {
+                from.2 = from.2.min(at);
+            }
+            return self.circle[at].1;
+        }
+        let at = self.circle.len();
+        self.circle.push((d_nr, NOT_YET, at));
+        let first = self.return_ownership_round(d_nr, NOT_YET);
+        let reach = self.circle[at..].iter().map(|c| c.2).min().unwrap_or(at);
+        if reach < at {
+            // A member of a circle met further out: settled there.
+            if let Some(asker) = self.frames.last().map(|f| f.0)
+                && let Some(from) = self.circle.iter_mut().find(|c| c.0 == asker)
+            {
+                from.2 = from.2.min(reach);
+            }
+            return first;
+        }
+        let alone = self.circle.len() == at + 1 && self.circle[at].2 == at;
+        let mut members = self.circle.len();
+        let mut rounds = 0;
+        loop {
+            let mut order: Vec<usize> = (at..members).collect();
+            order.sort_by_key(|&i| self.circle[i].0);
+            if rounds == 0 {
+                for &i in &order {
+                    self.circle[i].1 = NOT_YET;
+                }
+            }
+            let mut next = Vec::new();
+            for &i in &order {
+                let d = self.circle[i].0;
+                next.push((i, self.return_ownership_round(d, NOT_YET)));
+            }
+            // A call only a later round reaches brought more members in: start again with them.
+            if self.circle.len() > members {
+                members = self.circle.len();
+                rounds = 0;
+                continue;
+            }
+            rounds += 1;
+            let mut settled = true;
+            for (i, class) in next {
+                if self.circle[i].1 != class {
+                    settled = false;
+                    self.circle[i].1 = if rounds > CIRCLE_ROUNDS {
+                        Own::Borrowed { base: u16::MAX }
+                    } else {
+                        class
+                    };
+                }
+            }
+            if settled || rounds > CIRCLE_ROUNDS || alone && first == self.circle[at].1 {
+                break;
+            }
+        }
+        for (d, class, _) in self.circle.split_off(at) {
+            let class = if class == NOT_YET { Own::Unknown } else { class };
+            self.ret_memo.insert(d, (class, usize::MAX));
+            span_put_return_class(self.data, d, class);
+        }
+        self.ret_memo[&d_nr].0
     }
 
     /// One round of [`Self::return_ownership`]: the join of every site `d_nr` delivers from,
