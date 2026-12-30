@@ -3926,6 +3926,10 @@ impl Parser {
                 && !self.vars.is_argument(*nr)
                 // `read-in-own-binding` named the read already.
                 && !self.starts_binding(*nr)
+                // The element a list's item is built in stands where the item itself has no
+                // value: the name that left it so has its report.
+                && !(self.vars.name(*nr).starts_with("_elm_")
+                    && self.lexer.diagnostics().level() >= Level::Error)
             {
                 // Name it, like every sibling site does (`objects.rs` reports `Unknown
                 // variable 'x' — did you mean 'y'?`).  A bare "Unknown variable" leaves

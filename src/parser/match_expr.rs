@@ -482,12 +482,8 @@ impl Parser {
         // total arm's own tail reports the arm right after it, this head every later one.
         let mut after_total: Option<String> = None;
         let mut next_reported = false;
-        loop {
-            // The end of the file ends the arms too: an arm that consumed nothing there would
-            // be read again for ever.
-            if self.lexer.peek_token("}") || matches!(self.lexer.peek().has, LexItem::None) {
-                break;
-            }
+        let mut arm_at = None;
+        while self.arm_follows(&mut arm_at) {
             if let Some(msg) = &after_total {
                 if next_reported {
                     next_reported = false;
@@ -1731,6 +1727,18 @@ impl Parser {
         } else {
             self.arm_expectation(result_type)
         }
+    }
+
+    /// Whether an arm loop reads another arm: not at the closing `}`, not at the end of the
+    /// file, and not where the arm before it began (`last`).  An arm that took no token, as one
+    /// at a stray `]` does, would be read again for ever, its finding kept every time; the
+    /// caller's closing-brace expectation reports that token instead.
+    pub(super) fn arm_follows(&mut self, last: &mut Option<(u32, u32)>) -> bool {
+        if self.lexer.peek_token("}") || matches!(self.lexer.peek().has, LexItem::None) {
+            return false;
+        }
+        let here = self.lexer.at();
+        last.replace(here) != Some(here)
     }
 
     /// `@FR-M-Sep` — the separator after a match arm: a comma, which may be left out before the

@@ -1218,6 +1218,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
+memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
+`null` without a type, was refused with *"Expect token ;"*; the message now asks for the type, as in
+`x: vector<integer?> = [null]` (loft#3596).
+
 **A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
 wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native
 seat, with `client_send`, `post` and `http_fetch`; a program that listens is told that a page cannot
