@@ -1718,6 +1718,12 @@ fn join_base_with(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: 
   if skip_discharge && block_hands_over_its_own(b, ops, defs, d, f, value) {
     return null;
   }
+  // `@FR-H-Move`: a `??` the bind took hands over a store on every path.  The buffer a call in it
+  // answers (`r = ident(V { … }) ?? d`, loft#3538) is reset behind the bind, so it is no base to
+  // copy from: the store it names there is the one `v` takes.
+  if binds_a_moved_join(f, value) {
+    return null;
+  }
   own::named_join_base(own::ownership_of_with(b, ops, d, value, defs))
 }
 

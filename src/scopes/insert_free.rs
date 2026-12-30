@@ -534,7 +534,16 @@ impl Scopes<'_> {
                                 .then(|| self.sink_borrowing_branch(tmp, o, function, data))
                                 .flatten()
                             {
-                                Some(sunk) => ls.extend(sunk),
+                                Some(mut sunk) => {
+                                    let pending: Vec<&Value> =
+                                        trailing_frees.iter().chain(free.iter()).collect();
+                                    for arm in &mut sunk {
+                                        hand_up_unreleased_locals(
+                                            arm, tmp, &pending, self.d_nr, function, data,
+                                        );
+                                    }
+                                    ls.extend(sunk);
+                                }
                                 None => ls.push(v_set(tmp, o.clone())),
                             }
                             if is_text_result {
@@ -651,4 +660,79 @@ impl Scopes<'_> {
 /// Return inside the Set's expression generator.
 pub(super) fn expr_ends_in_return(expr: &Value) -> bool {
     matches!(expr.tail(), Value::Return(_))
+}
+
+/// `@FR-F-Ret`, `@FR-H-FreeAll` — in the arms of a branch written out per arm, a local whose store
+/// no free of this exit releases is handed up itself (`tmp = OpRefAlias(x)`): the sweep left it to
+/// the return.  Bound as a plain name, the arm copied it and its store had no owner (loft#3545).  A
+/// local that is, or views, a store the caller keeps or this exit releases is still copied.
+fn hand_up_unreleased_locals(
+    node: &mut Value,
+    tmp: u16,
+    pending: &[&Value],
+    d_nr: u32,
+    function: &Function,
+    data: &Data,
+) {
+    match node {
+        Value::Span(b) => hand_up_unreleased_locals(&mut b.1, tmp, pending, d_nr, function, data),
+        Value::If(_, t, f) => {
+            hand_up_unreleased_locals(t, tmp, pending, d_nr, function, data);
+            hand_up_unreleased_locals(f, tmp, pending, d_nr, function, data);
+        }
+        Value::Block(bl) => {
+            for op in &mut bl.operators {
+                hand_up_unreleased_locals(op, tmp, pending, d_nr, function, data);
+            }
+        }
+        Value::Insert(ops) => {
+            for op in ops {
+                hand_up_unreleased_locals(op, tmp, pending, d_nr, function, data);
+            }
+        }
+        Value::Set(t, inner) if *t == tmp => {
+            if let Value::Var(x) = inner.unspan()
+                && left_to_the_return(*x, pending, d_nr, function, data)
+            {
+                **inner = Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(*x)]);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Does no free in `pending` release `x` or a local it views, and is none of them the caller's?
+fn left_to_the_return(
+    x: u16,
+    pending: &[&Value],
+    d_nr: u32,
+    function: &Function,
+    data: &Data,
+) -> bool {
+    let (free, free_if) = (data.def_nr("OpFreeRef"), data.def_nr("OpFreeRefIfDistinct"));
+    let mut named = vec![x];
+    let mut i = 0;
+    while let Some(&n) = named.get(i) {
+        i += 1;
+        if n >= function.count()
+            || function.is_skip_free(n)
+            || !matches!(
+                function.tp(n).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            || (function.is_argument(n)
+                && !crate::bind_lowering::is_promoted_return_buffer(data, d_nr, function, n))
+            || pending
+                .iter()
+                .any(|op| super::free_vars::names_free_of(op, n, free, free_if))
+        {
+            return false;
+        }
+        for d in function.tp(n).depend() {
+            if !named.contains(&d) {
+                named.push(d);
+            }
+        }
+    }
+    true
 }
