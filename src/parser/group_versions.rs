@@ -137,7 +137,7 @@ impl Parser {
         let Type::Function(params, ..) = tp.base() else {
             return Vec::new();
         };
-        let read_only = tp.function_consts().map_or(0, |c| c.bits());
+        let read_only = tp.function_consts().map_or(0, crate::data::ConstParams::bits);
         params
             .iter()
             .zip(args)

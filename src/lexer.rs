@@ -3578,7 +3578,8 @@ impl Lexer {
                     }),
                 );
             }
-            self.memory.splice(at + 1..at + 1, ahead);
+            let behind = at + 1;
+            self.memory.splice(behind..behind, ahead);
         }
         self.revert(link);
     }
