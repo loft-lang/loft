@@ -1833,6 +1833,7 @@ const SEARCH_INDEX=[
 {name:"iter::permutations",kind:"fn",url:"lib-iter-api.html"},
 {name:"loft",kind:"library",url:"lib-loft.html"},
 {name:"markdown",kind:"library",url:"lib-markdown.html"},
+{name:"markdown guide",kind:"guide",url:"lib-markdown-guide.html"},
 {name:"markdown::html_escape",kind:"fn",url:"lib-markdown-api.html"},
 {name:"markdown::render",kind:"fn",url:"lib-markdown-api.html"},
 {name:"markdown::slugify",kind:"fn",url:"lib-markdown-api.html"},
