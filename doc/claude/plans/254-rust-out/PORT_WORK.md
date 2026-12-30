@@ -32,7 +32,6 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| **first of all: `main` is red on macOS** | `selfhost/tests/source_name_test.loft::test_a_file_has_one_name_by_whatever_path`, job `Test (macos-latest) [heavy]`: a file that is not there is named `app/gone.loft`, not `gone.loft`.  Look first at the temporary directory: there it lies behind a link (`/var` is `/private/var`), a directory that exists is followed and a file that does not exist is not | it passes on macOS, shown by a run there, on Linux and on Windows; the Rust names the file the same |
 | 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): what is left, in five points | each passes interpreted and compiled |
 | 2, an old issue | **#3142**: `promote_work_buffers` copies every child of a node, whole, at every level of its walk.  Your cures made `lifetime_report_test` and `op_names_test` quick by reading less source; look whether `load_test` stays within its limit too, and whether the walk still copies.  Measure its part of the time on a large program, for instance the elaborator read by itself | the three programs pass both halves within 300 s, and the walk visits a child without a copy, or the measurement says that it costs nothing that counts; `Fixes #3142` |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
