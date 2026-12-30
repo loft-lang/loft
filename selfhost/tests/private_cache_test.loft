@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — what `loft` keeps of a program it compiled, and where it works, is this user's alone: made closed to the
+// others, used again, and never run once another could have written it.
+//
+// CHANNEL: what the program prints and what `loft` says; the owner's rights on the files, by a shell.
+// @ARGS: --lib lib/process/src --no-warnings
+use process;
+
+const HEAD = `d=$(mktemp -d) || exit 9; trap 'chmod -R u+rwx "$d"; rm -rf "$d"' EXIT
+loft=$1; unset LOFT_NATIVE_CACHE_DIR; cd "$d"
+mode() {{ ls -ld "$1" | cut -c1-10; }}
+printf 'fn main() {{ println("ran"); }}\n' > p.loft`;
+
+fn told(script: text, words: vector<text>) -> vector<text> {
+  dir = program_directory();
+  own = if exists("{dir}/loft") { "{dir}/loft" } else { "{dir}/../../release/loft" };
+  line = "{HEAD}\n{script}";
+  c: process::Command = "sh -c {line} sh {process::path(own)}";
+  c.argv += words;
+  r = c.run(timeout: 250000);
+  assert(r.code == 0, "the script ends with {r.code}: {r.stdout}{r.stderr}");
+  [for l in "{r.stdout}{r.stderr}".split('\n') if l != "" { l }]
+}
+
+fn has(lines: const vector<text>, part: text) -> boolean {
+  for l in lines { if l.contains(part) { return true; } }
+  false
+}
+
+fn test_a_kept_binary_is_closed_to_others_and_used_again() {
+  if !exists("/bin/sh") { return; }
+  l = told(`"$loft" --native p.loft; b=$(ls .loft/cache/native-*); mode .loft/cache; for f in .loft/cache/*; do mode "$f"; done
+LOFT_TIMING=1 "$loft" --native p.loft 2>&1; [ "$b" = "$(ls .loft/cache/native-*)" ] && echo same
+LOFT_NATIVE_KEEP_SYMBOLS=1 "$loft" --native p.loft; [ "$b" = "$(ls .loft/cache/native-*)" ] && echo same
+case "$(head -c 4 "$b" | tail -c 3)" in ELF) grep -q .symtab "$b" && echo named;; *) echo named;; esac`, []);
+  assert(len([for x in l if x == "ran" { 1 }]) == 3 && len([for x in l if x == "same" { 1 }]) == 2 && has(l, "named"), "{l}");
+  for x in l { if (x.starts_with("-") || x.starts_with("d")) && x.len() == 10 { assert(x.ends_with("------"), "a kept file is open to others: {l}"); } }
+}
+
+fn test_a_kept_binary_another_could_have_written_is_not_run() {
+  if !exists("/bin/sh") { return; }
+  l = told(`"$loft" --native p.loft; b=$(ls .loft/cache/native-*)
+printf '#!/bin/sh\necho planted\n' > "$b"; chmod 777 "$b"; "$loft" --native p.loft 2>&1
+printf '#!/bin/sh\necho planted\n' > other; chmod 700 other; rm "$b"; ln -s ../../other "$b"; "$loft" --native p.loft 2>&1`, []);
+  assert(!has(l, "planted"), "the planted program ran: {l}");
+  assert(len([for x in l if x == "ran" { 1 }]) == 3, "the program is built again: {l}");
+  assert(len([for x in l if x.contains("rejecting suspicious cached binary") { 1 }]) == 2, "it is said: {l}");
+}
+
+// In a folder for temporary files that everyone writes, `loft-<user>` may be there already: open to all, or a link.
+// The third word is what is done with it, the second the way to run.
+const PLANT = `mkdir tmp elsewhere home; chmod 700 elsewhere; u="tmp/loft-$(id -u)"
+case "$3" in open) mkdir "$u"; chmod 777 "$u";; link) ln -s ../elsewhere "$u";; esac
+export TMPDIR="$d/tmp"; unset LOFT_TMPDIR`;
+const PLACED = `at=$(printf '%s\n' "$said" | sed -n "s|^.*at .*$d/tmp/|/|p" | head -1)
+# (Beside the program is a folder of the user's own.)
+[ -n "$at" ] || {{ printf '%s\n' "$said" | grep -Eq "at ($d/)?[.]loft/" && {{ echo looked; exit 0; }}; }}
+[ -n "$at" ] || {{ echo "nothing of it is below the temporary folder: $said"; exit 0; }}
+first=$(printf '%s' "$at" | cut -d/ -f2); [ "/$first" = "$at" ] && echo "it lies directly in the temporary folder: $at"
+if [ "$3" = none ]; then [ "tmp/$first" = "$u" ] || echo "not in the folder of the user: $at"
+else [ "tmp/$first" = "$u" ] && echo "the planted folder is used: $at"; fi
+for e in tmp/* tmp/.[!.]*; do [ -e "$e" ] || continue; [ "$e" = "$u" ] && [ "$3" != none ] && continue
+  [ "$(mode "$e")" = drwx------ ] || echo "$e is open: $(mode "$e")"; done
+[ "$3" = open ] && [ -n "$(ls -A "$u")" ] && echo "something is written in the planted folder"
+[ -n "$(ls -A elsewhere)" ] && echo "something is written through the planted link"
+echo looked`;
+
+fn test_a_build_works_in_a_folder_of_the_user_alone() {
+  if !exists("/bin/sh") { return; }
+  for plant in ["none", "open", "link"] {
+    l = told("{PLANT}\n" + `export HOME="$d/home" XDG_CACHE_HOME="$d/cache" LOFT_KEEP_NATIVE_C=1 LOFT_NATIVE_NO_CACHE=1
+said=$("$loft" "$2" p.loft 2>&1); printf '%s\n' "$said" | grep -x ran` + "\n{PLACED}", ["--native", plant]);
+    assert(l == ["ran", "looked"], "{plant}: {l}");
+  }
+}
+
+fn test_a_cache_without_a_home_is_in_a_folder_of_the_user_alone() {
+  if !exists("/bin/sh") { return; }
+  for way in ["--interpret", "--native"] {
+    for plant in ["none", "open", "link"] {
+      l = told("{PLANT}\n" + `unset HOME XDG_CACHE_HOME; export LOFT_HOME="$d/lh"
+printf 'fn main() {{ println("at {{cache_dir()}}"); }}\n' > p.loft
+said=$("$loft" "$2" p.loft 2>&1); printf '%s\n' "$said" | grep -q '^at .*/loft$' || echo "not a cache of loft: $said"` + "\n{PLACED}", [way, plant]);
+      assert(l == ["looked"], "{way} {plant}: {l}");
+    }
+  }
+}

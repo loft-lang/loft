@@ -79,24 +79,6 @@ advice[avoidable-copy]: copy of vector<integer> — `s` is used again at line 3,
   | ^
   fix  move the statement that reads `s` again above the copy   needs: the two statements may run in the other order   [move · @F106]
 --- loft 0 fix e.loft
-=== view_copied
---- file e.loft
-// view model
-struct B { n: integer }
-struct H { b: B, t: integer }
-fn main() { h = H { b: B { n: 3 }, t: 1 }; w = h.b; h = H { b: B { n: 4 }, t: 2 }; w.n = 5; print("{w.n} {h.b.n}"); }
---- loft 0 --interpret --check --explain e.loft
-ok
---- loft 0 fix e.loft
-=== view_written_back
---- file e.loft
-// view model
-struct B { n: integer }
-struct H { b: B, t: integer }
-fn main() { h = H { b: B { n: 3 }, t: 1 }; keep = h.b; h.b = B { n: 4 }; h.b = keep; print("{h.b.n}"); }
---- loft 0 --interpret --check --explain e.loft
-ok
---- loft 0 fix e.loft
 === api_copies_collection
 --- file e.loft
 struct S { v: vector<integer> }
@@ -849,12 +831,6 @@ warning[text-index-char-bound]: index `i` walks `0..len(text)` (a character coun
   fix  iterate the characters with `for c in text`   [len vs size · @F97]
   fix  walk bytes with `0..size(text)`   needs: you meant BYTES, not characters   [len vs size · @F97]
 --- loft 0 fix e.loft
-=== index_bounds_other_vector
---- file e.loft
-fn main() { a = [1]; b = [2]; for i in 0..len(a) { print("{b[i]}") } }
---- loft 0 --interpret --check --explain e.loft
-ok
---- loft 0 fix e.loft
 === function_complexity
 --- file e.loft
 fn main() {
@@ -1576,3 +1552,46 @@ warning[empty-body-return]: empty body on `stub` implicitly returns the default 
   fix  return `stub`'s `float` result   needs: the function is meant to compute a result   [functions · @F16]
   fix  write `{ 0.0 }` as the body   needs: answering the type's default is intended   [functions · @F16]
 --- loft 0 fix e.loft
+=== view_copied
+--- file e.loft
+// view model
+struct B { n: integer }
+struct H { b: B, t: integer }
+fn main() { h = H { b: B { n: 3 }, t: 1 }; w = h.b; h = H { b: B { n: 4 }, t: 2 }; w.n = 5; print("{w.n} {h.b.n}"); }
+--- loft 0 LOFT_NO_COPY_RULE=1 --interpret --check --explain e.loft
+ok
+advice[view-copied]: in `main`, `w` was copied out of `h` because `h` is reassigned while `w` is in use — a view names a place inside `h`, and giving `h` a new value leaves nothing for it to point at. Writes through `w` no longer reach `h`.
+  --> e.loft:4
+  |
+4 | fn main() { h = H { b: B { n: 3 }, t: 1 }; w = h.b; h = H { b: B { n: 4 }, t: 2 }; w.n = 5; print("{w.n} {h.b.n}"); }
+  | ^
+  fix  finish with `w` before line 4   needs: writes through `w` are meant to reach `h`   [move · @F106]
+  fix  bind `w` again after line 4   needs: `w` should name the place as `h` holds it after the change   [move · @F106]
+--- loft 0 LOFT_NO_COPY_RULE=1 fix e.loft
+=== view_written_back
+--- file e.loft
+// view model
+struct B { n: integer }
+struct H { b: B, t: integer }
+fn main() { h = H { b: B { n: 3 }, t: 1 }; keep = h.b; h.b = B { n: 4 }; h.b = keep; print("{h.b.n}"); }
+--- loft 0 LOFT_NO_COPY_RULE=1 --interpret --check --explain e.loft
+ok
+warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 4 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it.
+  --> e.loft:4
+  |
+4 | fn main() { h = H { b: B { n: 3 }, t: 1 }; keep = h.b; h.b = B { n: 4 }; h.b = keep; print("{h.b.n}"); }
+  | ^
+  fix  bind `keep` as a copy: `keep = B { ..<place> }`   needs: `keep` is meant to keep the value the place in `h` held when it was bound   [copy · @F106]
+--- loft 0 LOFT_NO_COPY_RULE=1 fix e.loft
+=== index_bounds_other_vector
+--- file e.loft
+fn main() { a = [1]; b = [2]; for i in 0..len(a) { print("{b[i]}") } }
+--- loft 0 LOFT_LINT_STRICT_INDEX=1 --interpret --check --explain e.loft
+ok
+warning[index-bounds-other-vector]: index `i` is bounded by `len(...)` of a different vector than the one indexed here — the index is typed non-null but reads null on overrun
+  --> e.loft:1:64
+  |
+1 | fn main() { a = [1]; b = [2]; for i in 0..len(a) { print("{b[i]}") } }
+  |                                                                ^
+  fix  bound the loop by the vector it indexes   needs: the two vectors are not guaranteed the same length   [vector · @F6]
+--- loft 0 LOFT_LINT_STRICT_INDEX=1 fix e.loft

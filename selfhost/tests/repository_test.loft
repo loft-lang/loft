@@ -359,3 +359,85 @@ fn test_what_a_test_program_asserts_is_run() {
   }
   assert(bad.len() == 0, "drop the `main`, so that each function is run, or call them from it: {bad}");
 }
+
+// The files of loft below `dir` that are source: no test, and not what a run left there.
+fn sources(dir: text, out: vector<text>) {
+  for f in file("{top()}/{dir}").files() {
+    at = f.path.replace("\\", "/");
+    name = last_of(at, '/');
+    if name.starts_with(".") || name == "tests" || name == "target" || name == "node_modules" || name == "native-auto" { continue; }
+    if f.format == Format.Directory { sources("{dir}/{name}", out); } else if name.ends_with(".loft") { out += ["{dir}/{name}"]; }
+  }
+}
+
+// How many lines, or 0 for a file whose head tells why it is not split.
+fn lines_to_split(source: text) -> integer {
+  lines = source.split('\n');
+  for l in lines { if l#index >= 40 { break; } if l.contains("@no-split:") { return 0; } }
+  if source.ends_with("\n") { len(lines) - 1 } else { len(lines) }
+}
+
+// The owner's ceiling for a file of loft, but for the tests: split it before it lands, into parts of at most 2500.
+fn test_no_source_of_loft_passes_the_ceiling() {
+  found: vector<text> = [];
+  for dir in ["default", "lib", "selfhost", "scripts", "tools", "examples"] { sources(dir, found); }
+  assert(len(found) > 300 && found.contains("selfhost/src/el.loft"), "{len(found)} files of loft are read");
+  long: vector<text> = [];
+  for f in found {
+    n = lines_to_split(read_any(f));
+    if n > 5000 { long += ["{f}: {n}"]; }
+  }
+  assert(len(long) == 0, "split these now, or say `@no-split: <why>` in the head of a file no split serves: {long}");
+  many = "";
+  for _ in 0..5001 { many += "\n"; }
+  assert(lines_to_split(many) == 5001 && lines_to_split("// @no-split: a table\n{many}") == 0, "a file of 5001 lines is told of");
+}
+
+fn read_any(name: text) -> text { file("{top()}/{name}").content() ?? "" }
+
+// The codes whose fix is mechanical and still not one `loft fix` writes: what it would change is no one place of the
+// source, or the author has to choose.
+const NOT_WRITTEN = ["char-slice-byte-bound", "stale-long-mark", "stale-loop-mark", "c-binding-not-interpretable",
+  "redundant-default-fallback", "redundant-present", "upper-case-local", "unreachable-code", "unreachable-match-arm",
+  "empty-parallel-block", "text-index-char-bound", "trailing-boolean-parameters", "read-size-not-element-multiple"];
+
+// What `called_test` holds of each code (`said/calls_codes.txt`): it says a fix, each fix leads to a feature that is in
+// the catalogue, and a fix that needs no condition is one `loft fix` offers, or is listed above.
+fn test_every_code_says_a_fix_and_where_to_read_of_it() {
+  features = read_any("index/features.json").replace(" ", "");
+  cases = read_any("selfhost/tests/said/calls_codes.txt").split_text("\n=== ");
+  assert(len(cases) >= 93, "{len(cases)} cases are read");
+  seen: vector<text> = [];
+  for c in cases {
+    name = c.split('\n')[0] ?? "";
+    code = "";
+    mechanical = false;
+    fixes = 0;
+    here = false;
+    offered = false;
+    in_fix = false;
+    for l in c.split('\n') {
+      if l.starts_with("--- ") { in_fix = l.contains(" fix "); here = false; continue; }
+      if in_fix { if l.trim() != "" { offered = true; } continue; }
+      if l.starts_with("error[") || l.starts_with("warning[") || l.starts_with("advice[") {
+        named = l[l.find("[")! + 1..l.find("]")!];
+        if code == "" || named.replace("-", "_") == name { code = named; mechanical = false; }
+        here = named == code;
+        continue;
+      }
+      if !l.starts_with("  fix  ") { continue; }
+      fixes += 1;
+      if here && !l.contains("needs:") { mechanical = true; }
+      at = l.find("· @F");
+      assert(at != null, "{name}: a fix leads nowhere: {l}");
+      door = l[at! + size("· @F")..].replace("]", "").trim();
+      assert(features.contains("\"number\":{door},"), "{name}: @F{door} is no feature");
+    }
+    assert(code != "" && fixes > 0, "{name}: no code with a fix is said");
+    listed = NOT_WRITTEN.contains(code);
+    assert(!mechanical || offered || listed, "`{code}`: `loft fix` does not offer its mechanical fix");
+    assert(!listed || !offered, "`{code}`: `loft fix` offers the fix now, so it is not to be listed");
+    seen += [code];
+  }
+  for n in NOT_WRITTEN { assert(seen.contains(n), "`{n}` is listed and no case holds it"); }
+}

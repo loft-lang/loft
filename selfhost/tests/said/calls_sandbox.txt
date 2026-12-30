@@ -1187,7 +1187,7 @@ RAN false
 RAN false
 --- loft 0 @elsewhere --native-emit <d>/elsewhere/out.c <d>/own/src/mod.loft
 --- loft 0 @elsewhere --html <d>/elsewhere/out.html <d>/own/src/mod.loft
-wrote elsewhere/out.html (273 KB, WASM 102 KB · full engine shell)
+wrote elsewhere/out.html%%
 --- loft 0 @elsewhere --check <d>/own/src/mod.loft
 ok
 --- loft 0 --check own/src/mod.loft

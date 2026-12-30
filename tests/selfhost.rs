@@ -114,6 +114,7 @@ selfhost_files! {
     the_selfhost_documents_tests_pass => "documents_test.loft",
     the_selfhost_scripts_tests_pass => "scripts_test.loft",
     the_selfhost_pages_tests_pass => "pages_test.loft",
+    the_selfhost_private_cache_tests_pass => "private_cache_test.loft",
     the_selfhost_catalogue_tests_pass => "catalogue_test.loft",
     the_selfhost_crossed_tests_pass => "crossed_test.loft",
     the_selfhost_https_tests_pass => "https_test.loft",

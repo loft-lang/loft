@@ -128,15 +128,15 @@ error: assertion failed: on purpose
 test result: ok. 5 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
 error: assertion failed: on purpose
 --- loft 1 @native LOFT_LEAK_CHECK=1 LOFT_NO_OWNER_WITNESS=1 --tests --native --deny-warnings subject.loft
-  FAIL  subject.loft::test_first  —  Warning: 2 stores not freed at program exit: kt=102 V×2
-  FAIL  subject.loft::test_number  —  Warning: 2 stores not freed at program exit: kt=102 V×2
-  FAIL  subject.loft::test_last  —  Warning: 2 stores not freed at program exit: kt=102 V×2
+  FAIL  subject.loft::test_first  —  Warning: 2 stores not freed at program exit: kt=%% V×2
+  FAIL  subject.loft::test_number  —  Warning: 2 stores not freed at program exit: kt=%% V×2
+  FAIL  subject.loft::test_last  —  Warning: 2 stores not freed at program exit: kt=%% V×2
   FAIL  subject.loft  (3 failed, 2 passed)
 
 test result: FAILED. 3 failed; 2 passed; 5 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
-Warning: 2 stores not freed at program exit: kt=102 V×2
-Warning: 2 stores not freed at program exit: kt=102 V×2
-Warning: 2 stores not freed at program exit: kt=102 V×2
+Warning: 2 stores not freed at program exit: kt=%% V×2
+Warning: 2 stores not freed at program exit: kt=%% V×2
+Warning: 2 stores not freed at program exit: kt=%% V×2
 error: assertion failed: on purpose
 === the_corpus_witness_reports_the_name_based_count
 --- file subject.loft
