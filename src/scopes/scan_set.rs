@@ -1736,6 +1736,8 @@ impl Scopes<'_> {
             Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
         ) || keyed_view)
             && let Some(cause) = self.views_to_materialise.get(&v).copied()
+            // `@FR-E-Place` — the place of a write whose address stands: a copy would take the write.
+            && !function.standing_places.contains(&v)
             // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root,
             // no variable; the walk names the anchor that stands for the constant store
             // (`Function::const_views`) as its container.

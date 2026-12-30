@@ -128,10 +128,11 @@ mod index_proof;
 mod link_reaim;
 pub(crate) use link_reaim::rewrite_program as reaim_element_links;
 mod acting_links;
+pub(crate) use acting_links::{GROUP_ELEM_WRITE, GROUP_WRITE, choose_group_writes};
 mod held_answer;
 mod held_places;
 mod link_keep;
-pub(crate) use link_keep::{by_place, rewrite_program as keep_called_links};
+pub(crate) use link_keep::{by_place, moves_the_room, rewrite_program as keep_called_links};
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;
@@ -805,6 +806,10 @@ struct Scopes<'s> {
     /// The places of its parameters each function disturbs, closed over the call graph
     /// (`disturbed_params_map`), as `lift_moved_places` asks it of a call.
     disturbed: Option<&'s DisturbedParams>,
+    /// The function each function value of the body holds.
+    fn_targets: args::FnTargets,
+    /// What `callee_appends_only` answered of the functions asked so far.
+    appending: std::collections::HashMap<u32, bool>,
     /// loft#854 — the whole-function half of the ownership oracle, computed once
     /// for `d_nr` instead of once per question.
     ///

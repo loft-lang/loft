@@ -208,7 +208,7 @@ fn moves_first(name: &str) -> bool {
 
 /// [`moves_first`], without the two that put the elements in another order where they are: there a
 /// place still names a position of the list.
-pub(super) fn moves_the_room(name: &str) -> bool {
+pub(crate) fn moves_the_room(name: &str) -> bool {
     name.starts_with("Op")
         && (super::disturbance::is_growth_op(name)
             || super::args::VECTOR_MUTATORS.contains(&name)
