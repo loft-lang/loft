@@ -457,7 +457,32 @@ pub(crate) fn delivery(
     {
         return Some((k, j, tmp));
     }
-    is_delivery_place(*x, vars).then_some((m, j, *x))
+    (is_delivery_place(*x, vars) || chain_writes(&ops[m], *x)).then_some((m, j, *x))
+}
+
+/// The call the parser writes into the function's one buffer at a `return` or the tail, where the
+/// source has the bare call: `{ w = f(…, w); w }`, a block named `one_buffer_chain`.  Answers `w`
+/// and the call.  `w` may be the author's own local, whose bind (`w = f(…); w`) is no such block.
+pub(crate) fn buffer_chain(v: &Value) -> Option<(u16, &Value)> {
+    if let Value::Block(bl) = v.unspan()
+        && bl.name == "one_buffer_chain"
+        && let [set, _] = bl.operators.as_slice()
+        && let Value::Set(w, call) = set.unspan()
+    {
+        return Some((*w, call));
+    }
+    None
+}
+
+/// Does `v` write `x` by such a block, itself or in an arm?
+fn chain_writes(v: &Value, x: u16) -> bool {
+    match v.unspan() {
+        Value::If(_, a, b) => chain_writes(a, x) || chain_writes(b, x),
+        Value::Block(bl) if bl.name != "one_buffer_chain" => {
+            bl.operators.iter().any(|op| chain_writes(op, x))
+        }
+        other => buffer_chain(other).is_some_and(|(w, _)| w == x),
+    }
 }
 
 /// The join lowering delivers in two steps — `tmp = E; x = tmp`, `tmp` a compiler
@@ -644,7 +669,10 @@ impl Finder<'_> {
                 self.value(a, at, out);
                 self.value(b, at, out);
             }
-            Value::Block(_) => self.block(v, true, at, out),
+            Value::Block(_) => match buffer_chain(v) {
+                Some((_, call)) => self.value(call, at, out),
+                None => self.block(v, true, at, out),
+            },
             // A block's second spelling: the scope pass splices a hoisted declaration in front
             // of an arm (`_mv_deeper_1 = null; if …`), and its last operator is the value.
             Value::Insert(items) => self.ops(items, true, at, out),
