@@ -477,3 +477,11 @@ so the next pass builds in a freed one.  By default such a local counts as rebou
 (`amp_rebound_locals`), as one handed to a `&` parameter that writes it does, and the call makes a
 record of its own on each pass.  Guard: the suite cell
 `rules/binding/B-Ref-Write/3426-a-record-replaced-through-a-link-in-a-loop-is-released-once.loft`.
+
+**`LOFT_NO_CHOICE_RETURN_COPY=1`** (`@FR-O-Complete`, `@FR-H-Read`, default-ON, generic instantiation,
+BOTH backends) hands up a generic's list local as it stands where a choice made in a loop, or beside
+another bind, or a list built beside a copy (`o ?? [x, x]`), gave it its value.  The local may then lie
+in one of several stores: the others stay behind, or the one handed up is released first.  By default
+the return copies it into the instance's one `__ret_copy` (`Parser::locals_returned_from_another_store`).
+Guard: the suite cell
+`rules/ownership/O-Complete/3271-a-generic-that-answers-a-chosen-list-releases-the-others.loft`.
