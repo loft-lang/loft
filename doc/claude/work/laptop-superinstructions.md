@@ -4,7 +4,9 @@ How to work, offer and claim: [README.md](README.md).
 
 **Your four cures of the prompt and of `-> vector` are joined**, and the new cell stands in the language suite.  Merge
 `origin/tuxedo-merger` before you go on.  `B-Ref-Intro/a-link-to-a-fn-value-is-a-link-like-any-other`, which you saw
-fail, is with another hand; send the message it ends with in your next commit text, and on which backend.
+fail, passes for another hand on 154a44058 with one more cure, a release build, both backends, the store checks on.  So
+say in your next commit text how you ran it: the sha of the tree, the backend, the kind of build, the switches, and the
+line and message it ends with.
 
 Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_walker_audit.py optional
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
