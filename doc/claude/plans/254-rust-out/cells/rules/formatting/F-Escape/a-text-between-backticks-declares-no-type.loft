@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Escape, loft#3613 — a text is its words, in both quote forms and wherever it stands: one that begins as the
+// declaration of a type of the standard library (`struct File`, `enum Format`) declares nothing, so the file goes on
+// naming the type of the library.  A type the file does declare, behind texts with an open brace and a lone quote,
+// is its own (@C101).
+//
+// CHANNEL: what is printed.
+// WITNESS: "Undefined type File", or the library's `Format` where the file's own is meant.
+// HOLDS: texts of a declaration in a function, which are read in the same way.
+// @falsified-at: 0a1dcdde88 — "Undefined type File" on both backends, at the first constant.
+const PROGRAM = `struct File {{ size: integer }}`;
+const KINDS = "enum Format {{ A }}";
+const OPEN = "one {{ and";
+const QUOTE = `a " and {OPEN}`;
+
+fn early() -> text {
+  f: Date = Date { mine: 3 };
+  "{f.mine}"
+}
+
+struct Date { mine: integer }
+
+fn main() {
+  assert(PROGRAM == "struct File {{ size: integer }}", PROGRAM);
+  assert(KINDS == "enum Format {{ A }}", KINDS);
+  assert(QUOTE == "a \" and one {{ and", QUOTE);
+  f: File = file("no such file");
+  assert(!f.exists(), "the library's File");
+  assert(early() == "3", early());
+}

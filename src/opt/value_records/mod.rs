@@ -85,6 +85,10 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
         {
             continue;
         }
+        // The program is started by code that hands `main` a buffer and frees its record.
+        if def.name() == "n_main" {
+            continue;
+        }
         let Type::Reference(rd, _) = def.returned().peel_link() else {
             continue;
         };

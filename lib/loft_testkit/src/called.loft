@@ -19,7 +19,9 @@
 //   `--- loft <code> [@<path>] [NAME=value…] <word…>`  the call, with its exit code; below it all it writes, first what
 //                       goes to its output and then the rest.  `--- root <code> …` calls it from the root of
 //                       the repository, and `@<path>` in that folder of the case.  The call after it finds what this one left.
-//   `--- typed`         the lines below it are what the next call reads; without it a call reads nothing.
+//                       `101/1` for the code: either is good, where the two halves end a run their own way.
+//   `--- typed`         the lines below it are what the next call reads (`--- typed-`: the last does not end); without it
+//                       a call reads nothing.
 //   `--- needs <tool…>`  the case ends here, and holds, on a machine where one of these programs is not found; `wasi`
 //                       is a compiler (`LOFT_WASM_CC`, else clang) with a WASI library that knows `setjmp`.
 //   `--- module <page> <file>`  the wasm module that the page `<page>` carries, written to `<file>`.
@@ -27,7 +29,8 @@
 //                       it writes is held as a call's is.
 // A line of a file or of what is said that begins as a step, a case or with `\` stands behind a `\`.
 // In a word of a call `%20` is a space, `%00` is no word at all but an empty one, `<d>` is the folder and `<loft>`
-// the root of the repository; in the text both are left out of every path.
+// the root of the repository; in the text both are left out of every path.  In a file `<sha256 <path>>` is the digest
+// of that file of the case as it is then (`--- needs sha256sum`).
 // In what is said `%%` stands for what differs each time (a duration, a number of a process), a line `%%%` for all
 // that follows, a place written
 // `3:52|17` is said at either column, and below a line `--- or` is what the loft written in loft says where both
@@ -36,18 +39,19 @@
 use process;
 use said;
 
-struct Step { what: text, path: text, code: integer, words: vector<text>, body: text, also: text? }
+struct Step { what: text, path: text, code: integer, other: integer, words: vector<text>, body: text, also: text? }
 
 struct Case { name: text, steps: vector<Step> }
 
 fn step_of(line: text) -> Step? {
-  if line == "--- typed" { return Step { what: "typed", path: "", code: 0, words: [], body: "", also: null }; }
+  if line == "--- typed" || line == "--- typed-" { return Step { what: line[4..], path: "", code: 0, other: 0, words: [], body: "", also: null }; }
   for what in ["file", "file-", "dir", "gone", "move", "copy", "holds", "has", "lacks", "counts", "same", "needs", "module", "loft", "root", "node"] {
     if line.starts_with("--- {what} ") {
       rest = line[5 + size(what)..];
-      if !["loft", "root", "node"].contains(what) { return Step { what: what, path: rest, code: 0, words: [], body: "", also: null }; }
+      if !["loft", "root", "node"].contains(what) { return Step { what: what, path: rest, code: 0, other: 0, words: [], body: "", also: null }; }
       words = rest.split(' ');
-      return Step { what: what, path: "", code: words[0]! as integer? ?? -1, words: [for w in words if w#index > 0 && w != "" { w }], body: "", also: null };
+      codes = words[0]!.split('/');
+      return Step { what: what, path: "", code: codes[0]! as integer? ?? -1, other: codes[len(codes) - 1]! as integer? ?? -1, words: [for w in words if w#index > 0 && w != "" { w }], body: "", also: null };
     }
   }
   null
@@ -149,11 +153,12 @@ fn misses(s: Step, d: text) -> text {
   named = s.path.split(' ');
   may_miss = named[0]!.ends_with("?");
   first = if may_miss { named[0]!.replace("?", "") } else { named[0]! };
-  whole = file("{d}/{first}").content() ?? return if may_miss { "" } else { "it is not there" };
   if s.what == "same" {
-    other = file("{d}/{named[1] ?? ""}").content() ?? return "{named[1] ?? ""} is not there";
-    return if whole == other { "" } else { "it is not the same as {named[1]!}" };
+    one = read_bytes("{d}/{first}") ?? return if may_miss { "" } else { "it is not there" };
+    other = read_bytes("{d}/{named[1] ?? ""}") ?? return "{named[1] ?? ""} is not there";
+    return if one == other { "" } else { "it is not the same as {named[1]!}" };
   }
+  whole = file("{d}/{first}").content() ?? return if may_miss { "" } else { "it is not there" };
   within = if len(named) > 1 { c_body(whole, named[1]!) ?? return "it has no function {named[1]!}" } else { whole };
   for l in s.body.split('\n') {
     if s.what == "counts" {
@@ -179,6 +184,18 @@ fn plain(said: text, d: text) -> text {
 
 // (Of the test that runs, `selfhost/tests/<name>`.)
 fn root() -> text { source_dir().dir().dir() }
+
+fn with_digests(body: text, d: text) -> text {
+  out = "";
+  parts = body.split_text("<sha256 ");
+  for part in parts {
+    if part#index == 0 { out += part; continue; }
+    end = part.find(">") ?? return body;
+    c: process::Command = "sha256sum {process::path("{d}/{part[0..end]}")}";
+    out += "{c.run().stdout[0..64]}{part[end + 1..]}";
+  }
+  out
+}
 
 fn filled(w: text, d: text) -> text { w.replace("%20", " ").replace("<d>", d).replace("<loft>", root()) }
 
@@ -327,6 +344,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
           }
           p = "{d}/{s.path}";
           if s.what == "typed" { typed = s.body; continue; }
+          if s.what == "typed-" { typed = s.body[0..size(s.body) - 1]; continue; }
           if s.what == "needs" {
             if len([for t in s.path.split(' ') if !found(t) { 1 }]) > 0 {
               println("{c.name}: not held here, which needs {s.path}");
@@ -372,7 +390,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
             continue;
           }
           _ = mkdir_all(p.dir());
-          body = s.body.replace("<d>", d).replace("<loft>", root());
+          body = with_digests(s.body.replace("<d>", d).replace("<loft>", root()), d);
           _ = file(p).write(if s.what == "file-" && size(body) > 0 { body[0..size(body) - 1] } else { body });
         }
         slot_step[sl] = k;
@@ -404,7 +422,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
       r = p.done();
       got = plain("{got}{r.stderr}", "{top}/{at}");
       if got != "" && !got.ends_with("\n") { got += "\n"; }
-      if r.code != s.code || !holds_text(got, s.body) && (s.also == null || !holds_text(got, s.also ?? "")) {
+      if r.code != s.code && r.code != s.other || !holds_text(got, s.body) && (s.also == null || !holds_text(got, s.also ?? "")) {
         many += 1;
         nor = if s.also == null { "" } else { "nor:\n{s.also ?? ""}" };
         if many <= 5 { wrong += "\n== {c.name}: {s.words.join(" ")}: exit {r.code}, not {s.code}\nsaid:\n{got}not:\n{s.body}{nor}"; }

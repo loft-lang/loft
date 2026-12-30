@@ -1,0 +1,1317 @@
+=== a_nullable_argument_into_a_non_null_reference_parameter_still_warns
+--- file interpret.loft
+fn bump(n: &integer) { n = n + 1; }
+fn main() {
+  x = "z" as integer?;
+  bump(x);
+  print("x={x}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/interpret.loft
+x=null
+warning: a nullable `integer?` is stored into parameter 1 of `bump` of the non-null type `&integer` — it becomes null there; `x` is `integer?` — line 3 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after)
+  --> interpret.loft:4:8
+  |
+4 |   bump(x);
+  |        ^
+--- or
+x=null
+warning: a nullable `integer?` is stored into parameter 1 of `bump` of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 3 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after)
+  --> interpret.loft:4:8
+  |
+4 |   bump(x);
+  |        ^
+--- file native.loft
+fn bump(n: &integer) { n = n + 1; }
+fn main() {
+  x = "z" as integer?;
+  bump(x);
+  print("x={x}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/native.loft
+x=null
+warning: a nullable `integer?` is stored into parameter 1 of `bump` of the non-null type `&integer` — it becomes null there; `x` is `integer?` — line 3 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after)
+  --> native.loft:4:8
+  |
+4 |   bump(x);
+  |        ^
+--- or
+x=null
+warning: a nullable `integer?` is stored into parameter 1 of `bump` of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 3 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after)
+  --> native.loft:4:8
+  |
+4 |   bump(x);
+  |        ^
+=== it_is_silent_on_a_boolean_and_on_a_generic
+--- file boolean.loft
+fn main() { b: boolean = true; if b { print("x"); } }
+--- file character.loft
+fn main() { d: character = 'a'; if d { print("x"); } }
+--- file empty.loft
+fn main() { }
+--- file empty_vector.loft
+fn main() { v: vector<integer> = []; if v { print("x"); } }
+--- file float.loft
+fn main() { d: float = 0.0; if d { print("x"); } }
+--- file generic.loft
+fn big<T: Comparable>(a: T, b: T) -> T { if a < b { return b; } a }
+fn main() { print("{big(1, 2)}"); }
+--- file integer.loft
+fn main() { d: integer = 0; if d { print("x"); } }
+--- file nullable.loft
+fn main() { v: vector<integer>? = null; if v { print("x"); } }
+--- file optout.loft
+fn main() { v: vector<integer> = [1]; if v { print("x"); } }
+--- file sentinel.loft
+fn main() { d: integer = 0 - 9223372036854775807 - 1; if d { print("x"); } }
+--- file text.loft
+fn main() { d: text = "hi"; if d { print("x"); } }
+--- file text_null.loft
+struct Tn { t: text }
+fn arg(x: text) -> text { if x { "a-then" } else { "a-else" } }
+fn main() {
+  l: text = null;
+  s = Tn { t: null };
+  a = "l-else";
+  if l { a = "l-then"; }
+  b = "f-else";
+  if s.t { b = "f-then"; }
+  print("{a} {b} {arg(null)}");
+}
+--- file vector.loft
+fn main() { v: vector<integer> = [1, 2]; if v { print("x"); } }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/boolean.loft
+x
+--- loft 3 LOFT_NO_CACHE=1 --interpret <d>/generic.loft
+error: 'Comparable' is not a known interface
+  --> generic.loft:1:37
+  |
+1 | fn big<T: Comparable>(a: T, b: T) -> T { if a < b { return b; } a }
+  |                                     ^
+
+error: generic type T: operator '<' needs the bound `Ordered`; add it to the bounds of T
+  --> generic.loft:1:51
+  |
+1 | fn big<T: Comparable>(a: T, b: T) -> T { if a < b { return b; } a }
+  |                                                   ^
+
+error: aborting due to 2 previous errors
+--- or
+error: 'Comparable' is not a known interface
+  --> generic.loft:1:24
+  |
+1 | fn big<T: Comparable>(a: T, b: T) -> T { if a < b { return b; } a }
+  |                        ^
+
+error: aborting due to 1 previous error
+=== every_case_terminates_cleanly
+--- loft 3 --interpret <loft>/tests/error_messages/cases/01_parse_unclosed_paren.loft
+error: Expect token )
+  --> tests/error_messages/cases/01_parse_unclosed_paren.loft:2:14
+  |
+2 |   x = (1 + 2;
+  |              ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/02_parse_missing_semicolon.loft
+error: Expect token ;
+  --> tests/error_messages/cases/02_parse_missing_semicolon.loft:2:8
+  |
+2 |   x = 1
+  |        ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/03_parse_unknown_keyword.loft
+error: Expect token =
+  --> tests/error_messages/cases/03_parse_unknown_keyword.loft:1:13
+  |
+1 | funcion main() {
+  |             ^
+
+error: Expect constants to be in upper case style
+  --> tests/error_messages/cases/03_parse_unknown_keyword.loft:1:13
+  |
+1 | funcion main() {
+  |             ^
+
+error: Expect token ;
+  --> tests/error_messages/cases/03_parse_unknown_keyword.loft:1:17
+  |
+1 | funcion main() {
+  |                 ^
+
+error: Syntax error: unexpected '{'
+  --> tests/error_messages/cases/03_parse_unknown_keyword.loft:1:17
+  |
+1 | funcion main() {
+  |                 ^
+
+error: aborting due to 4 previous errors
+--- or
+error: Syntax error: unexpected 'funcion'
+  --> tests/error_messages/cases/03_parse_unknown_keyword.loft:%%
+  |
+1 | funcion main() {
+  | ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/04_parse_unterminated_string.loft
+fatal: String not correctly terminated
+  --> tests/error_messages/cases/04_parse_unterminated_string.loft:2:14
+  |
+2 |   s = "hello;
+  |              ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/05_type_assign_int_to_text.loft
+error: Cannot assign integer to field S.name of type text
+  --> tests/error_messages/cases/05_type_assign_int_to_text.loft:3:20|11
+  |
+3 |   s = S { name: 5 };
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/06_type_arg_mismatch.loft
+error: expected integer, got text on argument 2 of call to add
+  --> tests/error_messages/cases/06_type_arg_mismatch.loft:3:15|7
+  |
+3 |   x = add(1, "two");
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/07_type_field_unknown.loft
+error[unknown-field]: Unknown field Player.naem — did you mean 'name'?
+  --> tests/error_messages/cases/07_type_field_unknown.loft:4:18|11
+  |
+4 |   print("{p.naem}");
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/08_type_method_unknown.loft
+error[unknown-field]: Unknown field text.lengt — did you mean 'len'?
+  --> tests/error_messages/cases/08_type_method_unknown.loft:3:15|9
+  |
+3 |   n = t.lengt();
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/09_type_unknown_struct.loft
+error: unknown type 'Plyer' — did you mean 'Player'?
+  --> tests/error_messages/cases/09_type_unknown_struct.loft:3:7
+  |
+3 |   p = Plyer { name: "Bob" };
+  |       ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/10_type_unknown_enum_variant.loft
+error: unknown variant Color::Bleu — did you mean 'Blue'?
+  --> tests/error_messages/cases/10_type_unknown_enum_variant.loft:3:7
+  |
+3 |   c = Color::Bleu;
+  |       ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/11_type_var_uninitialised.loft
+error: Unknown variable 'x'
+  --> tests/error_messages/cases/11_type_var_uninitialised.loft:2:11
+  |
+2 |   print("{x}");
+  |           ^
+
+error: aborting due to 1 previous error
+--- loft 0 --interpret <loft>/tests/error_messages/cases/12_type_unused_var.loft
+hi
+warning[never-read]: Variable unused_local is never read
+  --> tests/error_messages/cases/12_type_unused_var.loft:2:17
+  |
+2 |   unused_local = 42;
+  |                 ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 3 --interpret <loft>/tests/error_messages/cases/13_scope_break_outside_loop.loft
+error: Cannot break outside a loop
+  --> tests/error_messages/cases/13_scope_break_outside_loop.loft:2:9
+  |
+2 |   break;
+  |         ^
+
+error: aborting due to 1 previous error
+--- or
+error: Cannot break outside a loop
+  --> tests/error_messages/cases/13_scope_break_outside_loop.loft:2:3
+  |
+2 |   break;
+  |   ^
+
+warning[unreachable-code]: Unreachable code after break
+  --> tests/error_messages/cases/13_scope_break_outside_loop.loft:3:3
+  |
+3 |   print("never");
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/14_scope_continue_outside_loop.loft
+error: Cannot continue outside a loop
+  --> tests/error_messages/cases/14_scope_continue_outside_loop.loft:2:12
+  |
+2 |   continue;
+  |            ^
+
+error: aborting due to 1 previous error
+--- or
+error: Cannot continue outside a loop
+  --> tests/error_messages/cases/14_scope_continue_outside_loop.loft:2:3
+  |
+2 |   continue;
+  |   ^
+
+warning[unreachable-code]: Unreachable code after continue
+  --> tests/error_messages/cases/14_scope_continue_outside_loop.loft:3:3
+  |
+3 |   print("never");
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/15_scope_return_outside_fn.loft
+error: Syntax error: unexpected 'return'
+  --> tests/error_messages/cases/15_scope_return_outside_fn.loft:1:7|1
+  |
+1 | return 5;
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/16_scope_var_not_in_scope.loft
+error[local-out-of-scope]: `inner` was bound inside a block that has ended, so it does not exist here — bind it before the block, or give the block a value: `inner = if … { … } else { … }`
+  --> tests/error_messages/cases/16_scope_var_not_in_scope.loft:5:11
+  |
+5 |   print("{inner}");
+  |           ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 0 --interpret <loft>/tests/error_messages/cases/17_runtime_div_by_zero_int.loft
+result=null
+--- loft 0 --interpret <loft>/tests/error_messages/cases/18_runtime_div_by_zero_float.loft
+result=inf
+--- loft 0 --interpret <loft>/tests/error_messages/cases/19_runtime_mod_by_zero.loft
+result=null
+--- loft 0 --interpret <loft>/tests/error_messages/cases/20_runtime_index_oob_vector.loft
+x=null
+--- loft 0 --interpret <loft>/tests/error_messages/cases/21_runtime_index_oob_text.loft
+c=
+--- loft 0 --interpret <loft>/tests/error_messages/cases/22_runtime_index_negative.loft
+x=3
+--- loft 0 --interpret <loft>/tests/error_messages/cases/23_runtime_null_deref.loft
+null
+--- loft 3 --interpret <loft>/tests/error_messages/cases/24_runtime_narrow_cast_overflow.loft
+error: narrowing cast from integer to i32 may not fit at runtime; use `i32?` for a checked cast (value or null), give it a fallback with `as i32 ?? <value>`, or mask it first, `(<value> & 2147483647) as i32`
+  --> tests/error_messages/cases/24_runtime_narrow_cast_overflow.loft:3:22|15
+  |
+3 |   small = big as i32;
+%%^
+
+error: aborting due to 1 previous error
+--- loft 1 --interpret <loft>/tests/error_messages/cases/25_runtime_panic_builtin.loft
+error: panic: boom
+  --> 25_runtime_panic_builtin.loft:2:1
+  |
+2 |   panic("boom");
+  | ^
+--- loft 1 --interpret <loft>/tests/error_messages/cases/26_runtime_recursion_overflow.loft
+error: call stack overflow — exceeded 10000 stack frames
+  --> 26_runtime_recursion_overflow.loft:3:1
+  |
+3 | fn bomb() -> integer {
+  | ^
+  in fn bomb() ← called from
+        fn bomb()
+        fn bomb()
+        fn bomb()
+        fn bomb()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+--- loft 1 --interpret <loft>/tests/error_messages/cases/27_runtime_stack_overflow.loft
+error: call stack overflow — exceeded 10000 stack frames
+  --> 27_runtime_stack_overflow.loft:1:1
+  |
+1 | fn deep(n: integer) -> integer {
+  | ^
+  in fn deep() ← called from
+        fn deep()
+        fn deep()
+        fn deep()
+        fn deep()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+--- loft 1 --interpret <loft>/tests/error_messages/cases/28_runtime_unwrap_none.loft
+error: assertion failed: expected non-null but got null sentinel
+  --> 28_runtime_unwrap_none.loft:4:1
+  |
+4 |   assert(x, "expected non-null but got null sentinel");
+  | ^
+--- loft 3 --interpret <loft>/tests/error_messages/cases/29_enum_match_non_exhaustive.loft
+error: match on Color is not exhaustive — missing: Blue; add the missing variants or a '_ =>' wildcard
+  --> tests/error_messages/cases/29_enum_match_non_exhaustive.loft:4:10|3
+  |
+4 |   match c {
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/30_match_wrong_pattern_type.loft
+error: cannot match integer against pattern of type text
+  --> tests/error_messages/cases/30_match_wrong_pattern_type.loft:4:12|6
+  |
+4 |     "hello" => print("text arm"),
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/31_lambda_arg_count_mismatch.loft
+error: Function reference 'add' expects 2 argument(s), got 1
+  --> tests/error_messages/cases/31_lambda_arg_count_mismatch.loft:3:19
+  |
+3 |   result = add(1);
+  |                   ^
+
+warning[never-read]: Variable add is never read
+  --> tests/error_messages/cases/31_lambda_arg_count_mismatch.loft:2:8
+  |
+2 |   add = fn(a: integer, b: integer) -> integer { a + b };
+  |        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- or
+error: Function reference 'add' expects 2 argument(s), got 1
+  --> tests/error_messages/cases/31_lambda_arg_count_mismatch.loft:3:12
+  |
+3 |   result = add(1);
+  |            ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/32_iter_wrong_collection_type.loft
+error: cannot iterate over integer; expected vector, sorted, index, hash, text, or range
+  --> tests/error_messages/cases/32_iter_wrong_collection_type.loft:2:15|3
+  |
+2 |   for x in 5 {
+%%^
+
+error: aborting due to 1 previous error
+--- loft 0 --interpret <loft>/tests/error_messages/cases/33_struct_missing_field.loft
+Bob
+advice[omitted-field-zero]: `Player` literal omits the field `health`, which takes the type's zero — nothing in the declaration chose that value
+  --> tests/error_messages/cases/33_struct_missing_field.loft:3:20|15
+  |
+3 |   p = Player { name: "Bob" };
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 3 --interpret <loft>/tests/error_messages/cases/34_struct_extra_field.loft
+error: Unknown field Player.level
+  --> tests/error_messages/cases/34_struct_extra_field.loft:3:37
+  |
+3 |   p = Player { name: "Bob", level: 5 };
+%%^
+
+error: aborting due to 1 previous error
+--- or
+error: Field of unknown variable
+  --> tests/error_messages/cases/34_struct_extra_field.loft:4:12
+  |
+4 |   print("{p.name}");
+  |            ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/35_interface_method_unimpl.loft
+error: 'Box' does not satisfy interface 'Drawable': missing draw
+  --> tests/error_messages/cases/35_interface_method_unimpl.loft:7:30|11
+  |
+7 |   print("{show(Box { w: 10 })}");
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/36_par_worker_is_not_a_call.loft
+error: a parallel worker is one call of a function named at the call — `par(b = f(x, k), threads)` or `par(b = x.method(), threads)`; compute the rest from `b` in the loop body
+  --> tests/error_messages/cases/36_par_worker_is_not_a_call.loft:4:23|14
+  |
+4 |   for x in v par(b = x, 4) {
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/37_par_thread_count_zero.loft
+error: a parallel worker is one call of a function named at the call — `par(b = f(x, k), threads)` or `par(b = x.method(), threads)`; compute the rest from `b` in the loop body
+  --> tests/error_messages/cases/37_par_thread_count_zero.loft:3:23|14
+  |
+3 |   for x in v par(b = x * 2, 0) {
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/38_import_unknown_file.loft
+error: Library 'nonexistent_module' not found — searched lib/, lib_dirs, and sibling packages
+  --> tests/error_messages/cases/38_import_unknown_file.loft:1:27|1
+  |
+1 | use nonexistent_module::*;
+%%^
+
+error: aborting due to 1 previous error
+--- loft 0 --interpret --lib <loft>/tests/error_messages/cases/39_import_circular <loft>/tests/error_messages/cases/39_import_circular/main.loft
+from main
+--- loft 0 --interpret <loft>/tests/error_messages/cases/40_format_string_arg_mismatch.loft
+hello
+--- loft 3 --interpret --lib <loft>/tests/error_messages/cases/41_construct_private_library_type <loft>/tests/error_messages/cases/41_construct_private_library_type/main.loft
+error: type 'Point' is private — declare it `pub` to construct it outside its library
+  --> tests/error_messages/cases/41_construct_private_library_type/main.loft:5:14|7
+  |
+5 |   p = Point { x: 3, y: 4 };
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/42_diag_line_after_dead_assignment.loft
+warning[dead-assignment]: Dead assignment — 'c' is overwritten before being read
+  --> tests/error_messages/cases/42_diag_line_after_dead_assignment.loft:16:9
+   |
+16 |   c = 1;
+   |         ^
+
+warning[dead-assignment]: Dead assignment — 'c' is overwritten before being read
+  --> tests/error_messages/cases/42_diag_line_after_dead_assignment.loft:17:9
+   |
+17 |   c = 2;
+   |         ^
+
+error[unknown-function]: Unknown function printt — did you mean 'print'?
+  --> tests/error_messages/cases/42_diag_line_after_dead_assignment.loft:19:3
+   |
+19 |   printt("x");
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/43_c_binding_arity.loft
+error: #c "lc_add": the C signature takes 1 parameter(s), the loft declaration needs 2 (a `text` is one `const char*`)
+  --> tests/error_messages/cases/43_c_binding_arity.loft:5:12|1
+  |
+5 | #c "lc_add" "int(int)"
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/44_c_binding_float_needs_shim.loft
+error: #c "lc_f64": parameter 1 is a 64-bit float, which travels in an SSE register the caller does not write. Wrap `lc_f64` in an ANSI-C shim that takes it by POINTER instead, and bind that — a loft `vector<float>` crosses as a pointer plus a count, so a 1-element vector carries a scalar
+  --> tests/error_messages/cases/44_c_binding_float_needs_shim.loft:7:12|1
+  |
+7 | #c "lc_f64" "double(double)"
+%%^
+
+error: #c "lc_f64": parameter 1 cannot be bound: a float cannot cross directly — it travels in an SSE register the caller does not touch. Pass it by POINTER through an ANSI-C shim: a 1-element `vector<float>` crosses as `(const double*, int64_t)`, and C's writes through a `double*` are visible to loft
+  --> tests/error_messages/cases/44_c_binding_float_needs_shim.loft:7:12|1
+  |
+7 | #c "lc_f64" "double(double)"
+%%^
+
+error: aborting due to 2 previous errors
+--- loft 3 --interpret <loft>/tests/error_messages/cases/45_c_binding_nullable.loft
+error: #c "lc_raw_i64": parameter 1 cannot be bound: a nullable value cannot cross into C — C has no null model, so the sentinel would arrive as an ordinary number or a fault. Discharge it first (`?? 0`, `x?`, or a `match`) and declare the parameter non-null
+  --> tests/error_messages/cases/45_c_binding_nullable.loft:5:16|1
+  |
+5 | #c "lc_raw_i64" "long(long)"
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/46_c_binding_unknown_type.loft
+error: #c signature: in the return type of `struct timeval(int)`: `struct timeval` is not a C type this binding understands. Allowed: the C integer types (char, short, int, long, long long, size_t, the int*_t / uint*_t family), any pointer (`void*`, `const char*`), `void`, and `float`/`double` — which then need a shim. A struct passed by value, or a type from a header, has to go through an ANSI-C shim that presents it as one of these
+  --> tests/error_messages/cases/46_c_binding_unknown_type.loft:4:13|1
+  |
+4 | #c "lc_when" "struct timeval(int)"
+%%^
+
+error: aborting due to 1 previous error
+--- loft 0 --interpret --lib <loft>/tests/error_messages/cases/47_module_error_keeps_importer <loft>/tests/error_messages/cases/47_module_error_keeps_importer/main.loft
+1
+--- loft 0 --interpret <loft>/tests/error_messages/cases/48_advice_points_at_the_function_it_names.loft
+1 22 8
+advice[function-complexity]: `complex_function_marker` scores 40 for control-flow complexity (nudge at 40) — its deepest nesting is 1 levels, at line 12
+  --> tests/error_messages/cases/48_advice_points_at_the_function_it_names.loft:10:4
+   |
+10 | fn complex_function_marker(x: integer) -> integer {
+   |    ^
+
+advice[too-many-parameters]: `wide_function_marker` takes 8 required parameters (nudge at 8) — every caller has to get all 8 right, in order
+  --> tests/error_messages/cases/48_advice_points_at_the_function_it_names.loft:57:4
+   |
+57 | fn wide_function_marker(
+   |    ^
+
+advice[trailing-boolean-parameters]: `wide_function_marker` ends with 2 boolean parameters — a call reading `wide_function_marker(…, true, false)` says nothing about which flag is which
+  --> tests/error_messages/cases/48_advice_points_at_the_function_it_names.loft:57:4
+   |
+57 | fn wide_function_marker(
+   |    ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 3 --interpret <loft>/tests/error_messages/cases/49_loop_variable_conflict_names_the_loop_variable.loft
+error: loop variable 'p' shadows a local named 'p' — rename the loop variable (e.g. loop_p) or drop the outer `p` if it was a dead placeholder; a loop variable cannot reuse the name of a local still in scope
+  --> tests/error_messages/cases/49_loop_variable_conflict_names_the_loop_variable.loft:25:16
+   |
+25 |   for p in hb { hs = hs + p.0; }
+   |                ^
+
+error: aborting due to 1 previous error
+--- or
+error: Variable 'p' cannot change type from (integer, text) to integer; use a new variable name or cast with 'as'
+  --> tests/error_messages/cases/49_loop_variable_conflict_names_the_loop_variable.loft:21:3
+   |
+21 |   p = 7;
+   |   ^
+
+error: loop variable 'p' shadows a local named 'p' — rename the loop variable (e.g. loop_p) or drop the outer `p` if it was a dead placeholder; a loop variable cannot reuse the name of a local still in scope
+  --> tests/error_messages/cases/49_loop_variable_conflict_names_the_loop_variable.loft:25:3
+   |
+25 |   for p in hb { hs = hs + p.0; }
+   |   ^
+
+error: aborting due to 2 previous errors
+--- loft 3 --interpret <loft>/tests/error_messages/cases/50_c_binding_vector_arity.loft
+error: #c "lc_scale": the C signature takes 5 parameter(s), the loft declaration needs between 2 and 4 — a `vector` crosses as a bare element pointer, or as a pointer AND a count where the C signature has an integer for it
+  --> tests/error_messages/cases/50_c_binding_vector_arity.loft:8:14|1
+  |
+8 | #c "lc_scale" "int64_t(const double*, int64_t, const double*, int64_t, int64_t)"
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/51_c_binding_vector_element_width.loft
+error: #c "dgesv_": parameter 5 is `vector<integer>` — 8-byte integer elements — but C parameter 5 is `int *`, striding 4 bytes, so C reads every element after the first from the wrong offset — and where C writes, past the end of the vector. Declare the loft element the way the C header spells it, or `void*` in C if the bytes really are opaque
+  --> tests/error_messages/cases/51_c_binding_vector_element_width.loft:8:12|1
+  |
+8 | #c "dgesv_" "void(const int*, const int*, double*, const int*, int*, double*, const int*, int*)"
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/52_native_symbol_points_at_the_annotation.loft
+error: redundant `#native "n_redundant_symbol"` — the symbol equals the function name; write a bare `#native` instead (an explicit string is only for a symbol that differs)
+  --> tests/error_messages/cases/52_native_symbol_points_at_the_annotation.loft:14:10
+   |
+14 | #native "n_redundant_symbol"
+   |          ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/53_par_worker_writes_parent.loft
+error: par() worker add53 writes captured `bag` — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disallows rather than run.  Return the value from the worker and accumulate it in the fold body instead.
+  --> tests/error_messages/cases/53_par_worker_writes_parent.loft:11:36|22
+   |
+11 |   for x in v par(b = add53(x, bag), 4) {
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/54_format_unclosed_open_brace.loft
+error[format-unclosed-hole]: a literal `{` in a format string — `{` opens an interpolation hole, and nothing closes it
+  --> tests/error_messages/cases/54_format_unclosed_open_brace.loft:2:24
+  |
+2 |   println("a lone open { here");
+  |                        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/54_opdrop_points_at_its_own_declaration.loft
+error: `operator drop` cannot return — it runs at scope end with no caller to answer; anything whose failure matters stays an explicit call
+  --> tests/error_messages/cases/54_opdrop_points_at_its_own_declaration.loft:7:30|28
+  |
+7 | operator drop(self: Lease) -> integer {
+%%^
+
+error: `operator drop` takes only `self` — the compiler calls it, so a second argument has nowhere to come from
+  --> tests/error_messages/cases/54_opdrop_points_at_its_own_declaration.loft:11:46|45
+   |
+11 | operator drop(self: Ticket, extra: integer) {
+%%^
+
+error: aborting due to 2 previous errors
+--- loft 3 --interpret <loft>/tests/error_messages/cases/55_is_capture_needs_a_body_block.loft
+error: `{ radius }` after `is Circle` is the field-capture list, not the body — a block has to follow it. Write `is Circle { radius } { … }`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression
+  --> tests/error_messages/cases/55_is_capture_needs_a_body_block.loft:5:37|33
+  |
+5 |   v = if c is Circle { radius } else { 0 };
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/55_reference_tuple_scalar_only.loft
+error: a `&` reference tuple cannot hold a `text?` element — a nullable, fn-ref or nested-tuple element has no record form the reference can address; take the tuple by value and return a new one, or use a struct
+  --> tests/error_messages/cases/55_reference_tuple_scalar_only.loft:1:29
+  |
+1 | fn swap56(p: &(text?, text)) {
+  |                             ^
+
+error: expected &(text?, text), got (text, text) on argument 1 of call to swap56
+  --> tests/error_messages/cases/55_reference_tuple_scalar_only.loft:9:10
+  |
+9 |   swap56(s);
+  |          ^
+
+error: aborting due to 2 previous errors
+--- or
+error: a `&` reference tuple cannot hold a `text?` element — a nullable, fn-ref or nested-tuple element has no record form the reference can address; take the tuple by value and return a new one, or use a struct
+  --> tests/error_messages/cases/55_reference_tuple_scalar_only.loft:1:11
+  |
+1 | fn swap56(p: &(text?, text)) {
+  |           ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/55d_is_test_then_its_subject_needs_parentheses.loft
+error: `{ c }` after `is Circle` reads as a field-capture list, and `Circle` has no field `c` — to make the braces the then-branch, put the test in parentheses: `if (… is Circle) { c } else { … }`
+  --> tests/error_messages/cases/55d_is_test_then_its_subject_needs_parentheses.loft:4:28|24
+  |
+4 |   if c is Circle { c } else { Square { side: 1 } }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/55e_binding_a_call_that_answers_nothing.loft
+error: `s = …` binds nothing: the right-hand side answers no value — `tally55e` declares no result: give it one (`-> T`), or call it as a statement, `tally55e(…);`
+  --> tests/error_messages/cases/55e_binding_a_call_that_answers_nothing.loft:4:7
+  |
+4 |   s = tally55e();
+%%^
+
+error: aborting due to 1 previous error
+--- or
+error: No matching operator '+' on 'void' and 'integer'
+  --> tests/error_messages/cases/55e_binding_a_call_that_answers_nothing.loft:5:13
+  |
+5 |   println("{s + 1}");
+  |             ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/55f_an_is_capture_that_took_the_body_reports_once.loft
+error: `{ ok }` after `is A` reads as a field-capture list, and `A` has no field `ok` — to make the braces the then-branch, put the test in parentheses: `if (… is A) { ok } else { … }`
+  --> tests/error_messages/cases/55f_an_is_capture_that_took_the_body_reports_once.loft:6:28|24
+  |
+6 |   s = if t is A { ok } else { 2 };
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/56_method_is_not_a_fn_ref.loft
+error: `scaled` is a method on `P56`, and a method is not a function VALUE — there is nothing to pass here. Wrap it: `|x| { x.scaled(…) }`, or declare the function with a plain first-parameter name (not `self`), which makes it a free function and a usable fn-ref
+  --> tests/error_messages/cases/56_method_is_not_a_fn_ref.loft:9:21
+  |
+9 |   println("{apply56(scaled, p)}");
+  |                     ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/57_both_method_is_not_a_fn_ref.loft
+error: `tripled` is a method on `P57`, and a method is not a function VALUE — there is nothing to pass here. Wrap it: `|x| { x.tripled(…) }`, or declare the function with a plain first-parameter name (not `self`), which makes it a free function and a usable fn-ref
+  --> tests/error_messages/cases/57_both_method_is_not_a_fn_ref.loft:9:21
+  |
+9 |   println("{apply57(tripled, p)}");
+  |                     ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/58_keyed_collection_is_spelled_as_written.loft
+error: No matching operator '+=' on '&hash<Row58[id]>' and 'hash<Row58[id]>'
+  --> tests/error_messages/cases/58_keyed_collection_is_spelled_as_written.loft:31:9|3
+   |
+31 |   a += b;
+%%^
+
+error: No matching operator '+=' on '&sorted<Row58[-id]>' and 'sorted<Row58[-id]>'
+  --> tests/error_messages/cases/58_keyed_collection_is_spelled_as_written.loft:35:9|3
+   |
+35 |   a += b;
+%%^
+
+error: aborting due to 2 previous errors
+--- or
+error: cannot append a whole `hash<Row58[id]>` to another — a keyed collection's `+=` takes one `Row58` element written `[…]`, or a `vector<Row58>` of them
+  --> tests/error_messages/cases/58_keyed_collection_is_spelled_as_written.loft:31:3
+   |
+31 |   a += b;
+   |   ^
+
+error: cannot append a whole `sorted<Row58[-id]>` to another — a keyed collection's `+=` takes one `Row58` element written `[…]`, or a `vector<Row58>` of them
+  --> tests/error_messages/cases/58_keyed_collection_is_spelled_as_written.loft:35:3
+   |
+35 |   a += b;
+   |   ^
+
+error: aborting due to 2 previous errors
+--- loft 3 --interpret <loft>/tests/error_messages/cases/58_nullable_keyed_collection_is_spelled_as_written.loft
+error: cannot iterate over hash<Row58[id]>? because it is NULLABLE — a `hash<Row58[id]>` is iterable, but there is no implicit unwrap.  Discharge it first: add `?` (the type's default, an empty collection) or `?? []`; either spelling gives an absent collection zero iterations
+  --> tests/error_messages/cases/58_nullable_keyed_collection_is_spelled_as_written.loft:13:22|3
+   |
+13 |   for row in absent {
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/58b_a_bare_keyed_binding_is_spelled_as_written.loft
+error: Variable 'bare' cannot change type from integer to hash<Row58b[id]>; use a new variable name or cast with 'as'
+  --> tests/error_messages/cases/58b_a_bare_keyed_binding_is_spelled_as_written.loft:19:29|3
+   |
+19 |   bare: integer = one.by_id;
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/59_coalesce_continue.loft
+error: Cannot continue outside a loop
+  --> tests/error_messages/cases/59_coalesce_continue.loft:4:24|15
+  |
+4 |   x = v[0] ?? continue;
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/59b_coalesce_break.loft
+error: Cannot break outside a loop
+  --> tests/error_messages/cases/59b_coalesce_break.loft:3:21|15
+  |
+3 |   x = v[0] ?? break;
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/60_a_variant_without_the_method_its_siblings_declare.loft
+error: `Tri` has no method `area` — it is declared for Circle, Square only.  Give `Tri` its own `fn area(self: Tri)`, or declare a fallback `fn area(self: Shape)` for the variants without one
+  --> tests/error_messages/cases/60_a_variant_without_the_method_its_siblings_declare.loft:6:57|51
+  |
+6 | fn main() { s = Shape::Tri { a: 1.0 }; println("{s.area()}"); }
+%%^
+
+error: aborting due to 1 previous error
+--- or
+error: call of `area` on `Shape` is not exhaustive — missing: Tri; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches
+  --> tests/error_messages/cases/60_a_variant_without_the_method_its_siblings_declare.loft:6:51
+  |
+6 | fn main() { s = Shape::Tri { a: 1.0 }; println("{s.area()}"); }
+  |                                                   ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/60b_a_method_no_variant_declares.loft
+error: Unknown field Tri.nothing
+  --> tests/error_messages/cases/60b_a_method_no_variant_declares.loft:3:60|52
+  |
+3 | fn main() { s = Shape::Tri { a: 1.0 }; println("{s.nothing()}"); }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/61_an_overloaded_function_value_with_no_slot_type.loft
+error: `bump` has 2 definitions — bump(integer) -> integer, bump(text) -> text — and nothing here says which one is meant.  A function value names one: wrap the call you mean, `fn(x: …) -> … { bump(x) }`
+  --> tests/error_messages/cases/61_an_overloaded_function_value_with_no_slot_type.loft:4:22|17
+  |
+4 | fn main() { f = bump; println("{f(1)}"); }
+%%^
+
+warning[never-read]: Variable f is never read
+  --> tests/error_messages/cases/61_an_overloaded_function_value_with_no_slot_type.loft:4:16
+  |
+4 | fn main() { f = bump; println("{f(1)}"); }
+  |                ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/61_is_capture_without_else.loft
+error: `{ radius }` after `is Circle` is the field-capture list, not the body — a block has to follow it. Write `is Circle { radius } { … }`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression
+  --> tests/error_messages/cases/61_is_capture_without_else.loft:5:28
+  |
+5 |   if c is Circle { radius }
+%%^
+
+error: aborting due to 1 previous error
+--- or
+error: `{ radius }` after `is Circle` is the field-capture list, not the body — a block has to follow it. Write `is Circle { radius } { … }`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression
+  --> tests/error_messages/cases/61_is_capture_without_else.loft:6:3
+  |
+6 |   println("x");
+  |   ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/61b_an_overloaded_function_value_no_definition_fits.loft
+error: `bump` has 2 definitions — bump(integer) -> integer, bump(text) -> text — and none of its definitions is the `fn(float) -> float` expected here.  A function value names one: wrap the call you mean, `fn(x: …) -> … { bump(x) }`
+  --> tests/error_messages/cases/61b_an_overloaded_function_value_no_definition_fits.loft:5:33|28
+  |
+5 | fn main() { println("{call(bump, 1.0)}"); }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/61b_is_capture_in_an_else_if_chain.loft
+error: `{ radius }` after `is Circle` is the field-capture list, not the body — a block has to follow it. Write `is Circle { radius } { … }`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression
+  --> tests/error_messages/cases/61b_is_capture_in_an_else_if_chain.loft:3:57|53
+  |
+3 | fn f(c: Shape) -> float { if c is Circle { radius } else if c is Square { side } else { 0.0 } }
+%%^
+
+error: `{ side }` after `is Square` is the field-capture list, not the body — a block has to follow it. Write `is Square { side } { … }`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression
+  --> tests/error_messages/cases/61b_is_capture_in_an_else_if_chain.loft:3:86|82
+  |
+3 | fn f(c: Shape) -> float { if c is Circle { radius } else if c is Square { side } else { 0.0 } }
+%%^
+
+error: aborting due to 2 previous errors
+--- loft 3 --interpret <loft>/tests/error_messages/cases/61c_is_capture_then_a_later_error.loft
+error: `{ radius }` after `is Circle` is the field-capture list, not the body — a block has to follow it. Write `is Circle { radius } { … }`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression
+  --> tests/error_messages/cases/61c_is_capture_then_a_later_error.loft:5:37
+  |
+5 |   v = if c is Circle { radius } else { 0.0 };
+  |                                     ^
+
+error: Expected a value after `+`
+  --> tests/error_messages/cases/61c_is_capture_then_a_later_error.loft:6:11
+  |
+6 |   w = 1 +;
+  |           ^
+
+error: aborting due to 2 previous errors
+--- or
+error: Expected a value after `+`
+  --> tests/error_messages/cases/61c_is_capture_then_a_later_error.loft:6:10
+  |
+6 |   w = 1 +;
+  |          ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/61d_is_needs_a_variant_not_a_value.loft
+error: `is` tests an enum variant (`x is Circle`); to compare with a value, write `==`
+  --> tests/error_messages/cases/61d_is_needs_a_variant_not_a_value.loft:1:42|38
+  |
+1 | fn f(x: integer) -> integer { if x is 3 { 1 } else { 0 } }
+%%^
+
+error: aborting due to 1 previous error
+--- or
+error: Expect token ;
+  --> tests/error_messages/cases/61d_is_needs_a_variant_not_a_value.loft:1:38
+  |
+1 | fn f(x: integer) -> integer { if x is 3 { 1 } else { 0 } }
+  |                                      ^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/62_a_generic_enums_variant_takes_its_arguments_from_the_target.loft
+error: `Slot.Empty` is a variant of a generic enum, whose type arguments come from the target — bind it to a typed local (`x: Slot<…> = Empty`) or pass it where a `Slot<…>` is expected
+  --> tests/error_messages/cases/62_a_generic_enums_variant_takes_its_arguments_from_the_target.loft:6:28|17
+  |
+6 | fn main() { a = Slot.Empty; println("x"); }
+%%^
+
+warning[never-read]: Variable a is never read
+  --> tests/error_messages/cases/62_a_generic_enums_variant_takes_its_arguments_from_the_target.loft:6:16
+  |
+6 | fn main() { a = Slot.Empty; println("x"); }
+  |                ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 0 --interpret <loft>/tests/error_messages/cases/63_a_tail_self_call_the_frame_cannot_jump_warns.loft
+3
+warning[tail-call-not-jumped]: `build` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `acc` (a `text`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> tests/error_messages/cases/63_a_tail_self_call_the_frame_cannot_jump_warns.loft:3:40
+  |
+3 |   if n == 0 { len(acc) } else { build(n - 1, acc + "x") }
+  |                                        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 3 --interpret <loft>/tests/error_messages/cases/64_a_c_binding_with_a_body_is_a_twin_misspelled.loft
+error: a `#c` binding has no body — the C symbol is the function; for a C version of a loft body, which the C backend calls instead, write `#c_twin`
+  --> tests/error_messages/cases/64_a_c_binding_with_a_body_is_a_twin_misspelled.loft:7:11|1
+  |
+7 | #c "llabs" "long long(long long)"
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret <loft>/tests/error_messages/cases/65_a_c_twin_without_a_body_is_a_binding.loft
+error: a `#c_twin` is a C version of a loft body, and this function has none — to bind a C symbol as the whole function, write `#c`
+  --> tests/error_messages/cases/65_a_c_twin_without_a_body_is_a_binding.loft:5:16|1
+  |
+5 | #c_twin "llabs" "long long(long long)"
+%%^
+
+error: aborting due to 1 previous error
+=== warm_store_copies_a_borrowed_return_like_the_cold_run
+--- file m6_borrow.loft
+struct S { a: integer }
+fn first(p: vector<S>) -> S { p[0] }
+fn main() { q = [S { a: 7 }]; first(q).a = 99; println("{q[0].a}"); }
+--- loft 0 --interpret <d>/m6_borrow.loft
+7
+warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back.
+  --> m6_borrow.loft:3
+  |
+3 | fn main() { q = [S { a: 7 }]; first(q).a = 99; println("{q[0].a}"); }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- or
+7
+warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back.
+  --> m6_borrow.loft:3:31
+  |
+3 | fn main() { q = [S { a: 7 }]; first(q).a = 99; println("{q[0].a}"); }
+  |                               ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 LOFT_CODEGEN_STORE=1 --interpret <d>/m6_borrow.loft
+7
+warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back.
+  --> m6_borrow.loft:3
+  |
+3 | fn main() { q = [S { a: 7 }]; first(q).a = 99; println("{q[0].a}"); }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- or
+7
+warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back.
+  --> m6_borrow.loft:3:31
+  |
+3 | fn main() { q = [S { a: 7 }]; first(q).a = 99; println("{q[0].a}"); }
+  |                               ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_keyed_element_text_returned_through_a_borrow_leaves_no_buffer_text_borrow
+--- file keyed.loft
+
+struct Def { name: text, nr: integer }
+struct Plain { defs: vector<Def> }
+struct Hashed { defs: vector<Def>, idx: hash<Def[name]> }
+struct Indexed { defs: vector<Def>, idx: index<Def[nr]> }
+struct Sorted { defs: vector<Def>, idx: sorted<Def[nr]> }
+
+fn plain_name(self: Plain, d: integer) -> text {
+  if d >= 0 && d < len(self.defs) { return self.defs[d].name ?? ""; }
+  ""
+}
+fn hashed_name(self: Hashed, d: integer) -> text {
+  if d >= 0 && d < len(self.defs) { return self.defs[d].name ?? ""; }
+  ""
+}
+fn indexed_name(self: Indexed, d: integer) -> text {
+  if d >= 0 && d < len(self.defs) { return self.defs[d].name ?? ""; }
+  ""
+}
+fn sorted_name(self: Sorted, d: integer) -> text {
+  if d >= 0 && d < len(self.defs) { return self.defs[d].name ?? ""; }
+  ""
+}
+
+fn main() {
+  p = Plain { defs: [Def { name: "ab", nr: 1 }, Def { name: "cde", nr: 2 }] };
+  h = Hashed { defs: [Def { name: "ab", nr: 1 }, Def { name: "cde", nr: 2 }] };
+  x = Indexed { defs: [Def { name: "ab", nr: 1 }, Def { name: "cde", nr: 2 }] };
+  s = Sorted { defs: [Def { name: "ab", nr: 1 }, Def { name: "cde", nr: 2 }] };
+  // Five calls each, the indexes 0, 1, 0, 1, 2: "ab" + "cde" + "ab" + "cde" + "" — 10.
+  t = 0;
+  for i in 0..5 {
+    d = if i == 4 { 2 } else { i % 2 };
+    t += len(plain_name(p, d)) + len(hashed_name(h, d)) * 10;
+    t += len(indexed_name(x, d)) * 100 + len(sorted_name(s, d)) * 1000;
+  }
+  assert_eq(t, 11110, "every collection answers 10 characters over five calls");
+  assert_eq(hashed_name(h, 1), "cde", "a keyed element's name");
+  assert_eq(sorted_name(s, 5), "", "past the end");
+  println("keyed text returns ok");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TEXT_TIMELINE=1 --interpret <d>/keyed.loft
+keyed text returns ok
+[text-timeline] SUMMARY: 7 allocs, 6 frees, peak 82 bytes live — NO text leak (every buffer freed)
+--- or
+keyed text returns ok
+[text-timeline] SUMMARY: 6 allocs, 6 frees, peak 112 bytes live — NO text leak (every buffer freed)
+=== an_early_value_record_return_after_a_mint_reads_and_frees_the_loop_record
+--- file early_return_loop_record.loft
+struct P { v: integer }
+struct Pair { a: integer, b: integer }
+struct Refill { v: integer, xs: vector<integer> }
+
+fn mk_p(n: integer) -> P { P { v: n } }
+
+fn c1(k: integer) -> P {
+  for i in 0..3 {
+    _x = P { v: i + 20 };
+    if i == k { return P { v: 32 }; }
+  }
+  P { v: 34 }
+}
+
+fn c2(k: integer) -> P {
+  for i in 0..3 {
+    x = P { v: i + 20 };
+    if i == k { return P { v: x.v + 1 }; }
+  }
+  P { v: 34 }
+}
+
+fn c3(k: integer) -> Pair {
+  for i in 0..3 {
+    x = Pair { a: i + 10, b: i + 20 };
+    if i == k { return Pair { b: x.a + 1, a: x.b + 2 }; }
+  }
+  Pair { a: 1, b: 2 }
+}
+
+fn c4(k: integer) -> P? {
+  for i in 0..3 {
+    x = P { v: i + 20 };
+    if i == k {
+      if k == 1 { return null; }
+      return P { v: x.v + 5 };
+    }
+  }
+  P { v: 99 }
+}
+
+fn c5(k: integer) -> P {
+  for i in 0..3 {
+    x = P { v: i + 20 };
+    if i == k { return mk_p(x.v + 3); }
+  }
+  P { v: 50 }
+}
+
+fn c6(ps: const vector<P>, k: integer) -> P {
+  for i in 0..3 {
+    x = P { v: i };
+    if i == k { return ps[x.v]; }
+  }
+  P { v: 60 }
+}
+
+fn c7(k: integer) -> P {
+  for i in 0..3 {
+    x = Refill { v: i + 10, xs: [1, 2, 3] };
+    if i == k { return P { v: x.v + len(x.xs) }; }
+  }
+  P { v: 70 }
+}
+
+fn c8(k: integer) -> P {
+  for o in 0..2 {
+    for i in 0..3 {
+      x = P { v: o * 10 + i };
+      y = Pair { a: i, b: o };
+      if o * 3 + i == k { return P { v: x.v + y.a + y.b + 1 }; }
+    }
+  }
+  P { v: 80 }
+}
+
+fn test_c1() { t = 0; for k in 0..4 { t += c1(k).v; } assert(t == 32 * 3 + 34, "c1: {t}"); }
+fn test_c2() { t = 0; for k in 0..4 { t += c2(k).v; } assert(t == 21 + 22 + 23 + 34, "c2: {t}"); }
+fn test_c3() {
+  a = 0; b = 0;
+  for k in 0..4 { r = c3(k); a += r.a; b += r.b; }
+  assert(a == 22 + 23 + 24 + 1 && b == 11 + 12 + 13 + 2, "c3: {a},{b}");
+}
+fn test_c4() {
+  t = 0; n = 0;
+  for k in 0..4 {
+    r = c4(k);
+    if r { t += r.v; } else { n += 1; }
+  }
+  assert(t == 25 + 27 + 99 && n == 1, "c4: {t},{n}");
+}
+fn test_c5() { t = 0; for k in 0..4 { t += c5(k).v; } assert(t == 23 + 24 + 25 + 50, "c5: {t}"); }
+fn test_c6() {
+  ps = [P { v: 7 }, P { v: 8 }, P { v: 9 }];
+  t = 0;
+  for k in 0..4 { t += c6(ps, k).v; }
+  assert(t == 7 + 8 + 9 + 60, "c6: {t}");
+}
+fn test_c7() { t = 0; for k in 0..4 { t += c7(k).v; } assert(t == 13 + 14 + 15 + 70, "c7: {t}"); }
+fn test_c8() { t = 0; for k in 0..7 { t += c8(k).v; } assert(t == 1 + 3 + 5 + 12 + 14 + 16 + 80, "c8: {t}"); }
+--- loft 0 LOFT_LEAK_CHECK=1 LOFT_STRICT_STORES=1 --tests --interpret <d>/early_return_loop_record.loft
+  Warning: a nullable `P?` is stored into the return value of the non-null type `P` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at early_return_loop_record.loft:53:27
+  ok    early_return_loop_record.loft  (8 fns: test_c1, test_c2, test_c3, test_c4, test_c5, test_c6, test_c7, test_c8)
+
+test result: ok. 8 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- or
+  Warning: a nullable `P?` is stored into the return value of the non-null type `P` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `P?` (`?` takes the type's default — only when that default is the answer) at early_return_loop_record.loft:53:24
+  ok    early_return_loop_record.loft  (8 fns: test_c1, test_c2, test_c3, test_c4, test_c5, test_c6, test_c7, test_c8)
+
+test result: ok. 8 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --tests --native <d>/early_return_loop_record.loft
+  Warning: a nullable `P?` is stored into the return value of the non-null type `P` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at early_return_loop_record.loft:53:27
+  ok    early_return_loop_record.loft  (8 fns: test_c1, test_c2, test_c3, test_c4, test_c5, test_c6, test_c7, test_c8)
+
+test result: ok. 8 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- or
+  Warning: a nullable `P?` is stored into the return value of the non-null type `P` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `P?` (`?` takes the type's default — only when that default is the answer) at early_return_loop_record.loft:53:24
+  ok    early_return_loop_record.loft  (8 fns: test_c1, test_c2, test_c3, test_c4, test_c5, test_c6, test_c7, test_c8)
+
+test result: ok. 8 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_IR_VALUE_RECORD=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --tests --native <d>/early_return_loop_record.loft
+  Warning: a nullable `P?` is stored into the return value of the non-null type `P` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at early_return_loop_record.loft:53:27
+  ok    early_return_loop_record.loft  (8 fns: test_c1, test_c2, test_c3, test_c4, test_c5, test_c6, test_c7, test_c8)
+
+test result: ok. 8 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- or
+  Warning: a nullable `P?` is stored into the return value of the non-null type `P` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `P?` (`?` takes the type's default — only when that default is the answer) at early_return_loop_record.loft:53:24
+  ok    early_return_loop_record.loft  (8 fns: test_c1, test_c2, test_c3, test_c4, test_c5, test_c6, test_c7, test_c8)
+
+test result: ok. 8 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_LOOP_RECORD=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --tests --native <d>/early_return_loop_record.loft
+  Warning: a nullable `P?` is stored into the return value of the non-null type `P` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at early_return_loop_record.loft:53:27
+  ok    early_return_loop_record.loft  (8 fns: test_c1, test_c2, test_c3, test_c4, test_c5, test_c6, test_c7, test_c8)
+
+test result: ok. 8 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- or
+  Warning: a nullable `P?` is stored into the return value of the non-null type `P` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `P?` (`?` takes the type's default — only when that default is the answer) at early_return_loop_record.loft:53:24
+  ok    early_return_loop_record.loft  (8 fns: test_c1, test_c2, test_c3, test_c4, test_c5, test_c6, test_c7, test_c8)
+
+test result: ok. 8 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+=== an_unfillable_signature_is_refused_and_names_the_cure
+--- file loft/m.loft
+fn main(who: text) {
+  println("x");
+}
+--- loft 3 --interpret <d>/loft/m.loft Ada 3
+error: `main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse
+  --> loft/m.loft:1:21
+  |
+1 | fn main(who: text) {
+  |                     ^
+
+error: aborting due to 1 previous error
+--- or
+error: `main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse
+  --> loft/m.loft:1:20
+  |
+1 | fn main(who: text) {
+  |                    ^
+
+warning[never-read]: Parameter who is never read
+  --> loft/m.loft:1:21
+  |
+1 | fn main(who: text) {
+  |                     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- file loftx/m.loft
+fn main(n: integer) {
+  println("x");
+}
+--- loft 3 --interpret <d>/loftx/m.loft Ada 3
+error: `main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse
+  --> loftx/m.loft:1:22
+  |
+1 | fn main(n: integer) {
+  |                      ^
+
+error: aborting due to 1 previous error
+--- or
+error: `main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse
+  --> loftx/m.loft:1:21
+  |
+1 | fn main(n: integer) {
+  |                     ^
+
+warning[never-read]: Parameter n is never read
+  --> loftx/m.loft:1:22
+  |
+1 | fn main(n: integer) {
+  |                      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- file loftxx/m.loft
+fn main(a: integer, b: integer) {
+  println("x");
+}
+--- loft 3 --interpret <d>/loftxx/m.loft Ada 3
+error: `main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse
+  --> loftxx/m.loft:1:34
+  |
+1 | fn main(a: integer, b: integer) {
+  |                                  ^
+
+error: aborting due to 1 previous error
+--- or
+error: `main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse
+  --> loftxx/m.loft:1:33
+  |
+1 | fn main(a: integer, b: integer) {
+  |                                 ^
+
+warning[never-read]: Parameter a is never read
+  --> loftxx/m.loft:1:34
+  |
+1 | fn main(a: integer, b: integer) {
+  |                                  ^
+
+warning[never-read]: Parameter b is never read
+  --> loftxx/m.loft:1:34
+  |
+1 | fn main(a: integer, b: integer) {
+  |                                  ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- file loftxxx/m.loft
+fn main(a: text, b: text) {
+  println("x");
+}
+--- loft 3 --interpret <d>/loftxxx/m.loft Ada 3
+error: `main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse
+  --> loftxxx/m.loft:1:28
+  |
+1 | fn main(a: text, b: text) {
+  |                            ^
+
+error: aborting due to 1 previous error
+--- or
+error: `main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse
+  --> loftxxx/m.loft:1:27
+  |
+1 | fn main(a: text, b: text) {
+  |                           ^
+
+warning[never-read]: Parameter a is never read
+  --> loftxxx/m.loft:1:28
+  |
+1 | fn main(a: text, b: text) {
+  |                            ^
+
+warning[never-read]: Parameter b is never read
+  --> loftxxx/m.loft:1:28
+  |
+1 | fn main(a: text, b: text) {
+  |                            ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- file loftxxxx/m.loft
+fn main(v: vector<integer>) {
+  println("x");
+}
+--- loft 3 --interpret <d>/loftxxxx/m.loft Ada 3
+error: `main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse
+  --> loftxxxx/m.loft:1:30
+  |
+1 | fn main(v: vector<integer>) {
+  |                              ^
+
+error: aborting due to 1 previous error
+--- or
+error: `main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse
+  --> loftxxxx/m.loft:1:29
+  |
+1 | fn main(v: vector<integer>) {
+  |                             ^
+
+warning[never-read]: Parameter v is never read
+  --> loftxxxx/m.loft:1:30
+  |
+1 | fn main(v: vector<integer>) {
+  |                              ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
