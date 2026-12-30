@@ -1,0 +1,12 @@
+struct Doc { n: integer }
+struct Held { label: text, doc: reference<Doc> }
+struct Bag { h: Held, k: integer }
+fn lit(i: integer) -> Bag { Bag { h: Held { label: "m", doc: Doc { n: i * 35 } }, k: 5 } }
+fn loopy(i: integer) -> Bag { b = lit(0); for j in 0..i + 1 { b = lit(j); } b }
+struct Out { b: Bag, z: integer }
+fn main() {
+  f = lit; g = fn(q: integer) -> Bag { lit(q) };
+  r = 0; l = [lit(0)]; for i in 1..3 { l[0] = loopy(i); } r = l[0]!.h.doc.n;
+  z = [Doc { n: 7 }, Doc { n: 1 }]; y = lit(9);
+  println("r={r} {z[0]!.n + y.k} {f(1).k + g(1).k}");
+}

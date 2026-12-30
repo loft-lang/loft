@@ -1,0 +1,12 @@
+struct Doc { n: integer }
+struct Held { label: text, doc: reference<Doc> }
+struct Bag { h: Held, k: integer }
+fn lit(i: integer) -> Bag { Bag { h: Held { label: "m", doc: Doc { n: i * 35 } }, k: 5 } }
+fn twice(i: integer) -> Bag { a = lit(i); b = lit(i + 1); if i < 50 { a } else { b } }
+struct Out { b: Bag, z: integer }
+fn main() {
+  f = lit; g = fn(q: integer) -> Bag { lit(q) };
+  r = 0; b = lit(0); first = lit(0).h; for i in 2..5 { b = twice(i); if i == 2 { first = b.h; } } r = first.doc.n;
+  z = [Doc { n: 7 }, Doc { n: 1 }]; y = lit(9);
+  println("r={r} {z[0]!.n + y.k} {f(1).k + g(1).k}");
+}

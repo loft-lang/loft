@@ -1,0 +1,12 @@
+struct Doc { n: integer }
+struct Held { label: text, doc: reference<Doc> }
+struct Bag { h: Held, k: integer }
+fn lit(i: integer) -> Bag { Bag { h: Held { label: "m", doc: Doc { n: i * 35 } }, k: 5 } }
+fn relay(i: integer) -> Bag { lit(i) }
+struct Out { b: Bag, z: integer }
+fn main() {
+  f = lit; g = fn(q: integer) -> Bag { lit(q) };
+  r = 0; b = lit(0); b = relay(1); b = relay(2); r = b.h.doc.n;
+  z = [Doc { n: 7 }, Doc { n: 1 }]; y = lit(9);
+  println("r={r} {z[0]!.n + y.k} {f(1).k + g(1).k}");
+}
