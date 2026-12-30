@@ -206,19 +206,16 @@ fn give_line(node: &mut Value, quiet: &Value, loud: &Value) -> bool {
     if node == loud {
         return true;
     }
-    match node {
-        Value::If(test, then, els) => {
-            if give_line(test, quiet, loud) {
-                return true;
-            }
-            let first = give_line(then, quiet, loud);
-            give_line(els, quiet, loud) || first
+    if let Value::If(test, then, els) = node {
+        if give_line(test, quiet, loud) {
+            return true;
         }
-        _ => {
-            let mut met = false;
-            node.for_each_child_mut(&mut |n| met = met || give_line(n, quiet, loud));
-            met
-        }
+        let first = give_line(then, quiet, loud);
+        give_line(els, quiet, loud) || first
+    } else {
+        let mut met = false;
+        node.for_each_child_mut(&mut |n| met = met || give_line(n, quiet, loud));
+        met
     }
 }
 
@@ -239,8 +236,10 @@ pub(crate) fn same_place(data: &Data, a: &Value, b: &Value) -> bool {
                 && xs.iter().zip(ys).all(|(p, q)| same_place(data, p, q))
         }
         // The read of a tagged slot, its tag's read and its payload's.
-        (Value::If(t, p, n), Value::If(u, q, m)) => {
-            same_place(data, t, u) && same_place(data, p, q) && same_place(data, n, m)
+        (Value::If(test, then, els), Value::If(test_b, then_b, els_b)) => {
+            same_place(data, test, test_b)
+                && same_place(data, then, then_b)
+                && same_place(data, els, els_b)
         }
         (x, y) => x == y,
     }
