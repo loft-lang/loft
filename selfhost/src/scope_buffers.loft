@@ -258,6 +258,13 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
         }
       }
     }
+    // `@FR-H-FreeTwice` — a local whose store leaves with the return value has no release that asks
+    // this buffer: pooled, the buffer's own release frees the store the caller now has.
+    for v in call_result_locals(b, ops, av) {
+      if scope_fn::has(s.handed_out, v) {
+        skip = true;
+      }
+    }
     if skip || null_init_at(ops, av) < 0 {
       continue;
     }

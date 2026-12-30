@@ -197,16 +197,29 @@ impl Links {
     }
 }
 
+/// What the scan found that [`reuse_record_buffers`] gates on.
+#[derive(Clone, Copy)]
+pub(super) struct PoolFacts<'a> {
+    pub(super) witness_buffer: &'a HashMap<u16, Vec<u16>>,
+    pub(super) minted_pairs: &'a HashSet<u16>,
+    pub(super) handed_out: &'a HashSet<u16>,
+    pub(super) reassigned: &'a HashSet<u16>,
+}
+
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub(super) fn reuse_record_buffers(
     code: &mut Value,
     function: &mut Function,
     data: &Data,
     fn_nr: u32,
-    witness_buffer: &HashMap<u16, Vec<u16>>,
-    minted_pairs: &HashSet<u16>,
-    reassigned: &HashSet<u16>,
+    pool: &PoolFacts,
 ) {
+    let PoolFacts {
+        witness_buffer,
+        minted_pairs,
+        handed_out,
+        reassigned,
+    } = *pool;
     if !crate::keys::retbuf_reuse_enabled() {
         return;
     }
@@ -408,6 +421,18 @@ pub(super) fn reuse_record_buffers(
                 av,
                 "the local its call is bound to has a free that does not ask this buffer",
             );
+            continue;
+        }
+        if !ungated
+            && uses
+                .result_locals(av)
+                .iter()
+                .any(|v| handed_out.contains(v))
+        {
+            // `@FR-H-FreeTwice` — the local's store leaves with the return value, so no release of
+            // the local asks this buffer.  Pooled, the buffer names the store the caller now has
+            // and its own release frees it.
+            decline(av, "the local its call is bound to is handed to the return");
             continue;
         }
         if null_init_at(&bl.operators, av).is_none() {
