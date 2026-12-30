@@ -63,11 +63,8 @@ The corpus jobs on `integration-ready` name these; the next pull request is cut 
 the current base first, since some may be right by then, and take the groups in this order.  Offer each
 group by itself as soon as it passes: a small offer is joined the same evening.
 
-- **Joined, and out of this list**: the refusal of "a vector `return` before the body's end", and the module lists of
-  nine slow tests.  `places_test` and `base_names_test` take 184 and 194 of their 300 s: they are next for the time.
-- **`G-Mono`, a lambda in a generic**: `2947-a-lambda-in-a-generic-answers-what-its-twin-answers-whatever-it-captured`
-  answers "nullable 42", and `a-lambda-in-a-generic-answers-an-absent-list-as-absent` a list of 2233 where there is none.
-- **`B-Scope/a-read-in-its-own-binding-names-its-ways-out-refused`** ends with another text than the Rust.
+- **Joined, and out of this list**: the refusal of "a vector `return` before the body's end", the absent list of a
+  lambda in a generic, the message of a name read in its own binding, and the module lists of nine slow tests.  `places_test` and `base_names_test` take 184 and 194 of their 300 s: they are next for the time.
 - **The corpus does not end, and the ordinary programs are not the reason.**  In the last run one part of four came to
   its end: 1153 of 1159 programs right, at 50 to 60 programs a minute.  Another part reached 44 of 1123, since the long
   tests of `selfhost/tests/` stand first and took its whole time.  The order of the run is changed by another hand;
@@ -85,6 +82,8 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   Interpreted past the limit and compiled with a failing test: `abstract_alias_test`, `env_switches_test`,
   `superseded_lib_test` and `placement_test`; read that failure first, it may be the limit inside the test.  Look
   whether they pull in the umbrella packages, as the eight did.  The limit stays.
+- **A right program is refused**: `return g(mk, n);` before the end of a named function that answers a list.  The Rust
+  runs it; three cells of `H-Drop` with a generic that answers a list show it.
 - **`E-Place/a-read-beside-a-key-that-moves-its-list-has-the-record-as-it-was`**: `test_a_hash` fails, "bound null".
 - **`Col-Group/a-write-to-a-member-of-a-group-works-its-path-out-once`**: refused, "an assignment to a nullable
   place: an element of TyReference given TyNull".  Compiled the same.

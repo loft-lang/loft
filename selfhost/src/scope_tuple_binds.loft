@@ -272,11 +272,11 @@ fn walk(b: ir::Bundle, n: ir::Node, f: ir::Function, c: Binds) -> ir::Node {
     _ => {}
   }
   mine = match n {
-    NdSet { var: t, inner } => if has_local(c, t) || snap_of(c, t) != null { ir::NdSet { var: t, inner: bound(untaken(inner, t, c), t, [], f, c) } } else { n },
+    NdSet { var: t, inner } => if has_local(c, t) || snap_of(c, t) != null { ir::NdSet { var: t, inner: bound(b, untaken(inner, t, c), t, [], f, c) } } else { n },
     NdTuplePut { var: t, idx, inner } => {
       m = local_of(c, t, [idx]);
       if m < 0 { n } else {
-        put = ir::NdTuplePut { var: t, idx: idx, inner: walk(b, held(inner, m, f, c), f, c) };
+        put = ir::NdTuplePut { var: t, idx: idx, inner: walk(b, held(b, inner, m, f, c), f, c) };
         // Where the value read the tuple, the snapshot has already taken the old member over.
         if len([for sn in c.snaps if sn.of == t && names(inner, sn.snap) { 1 }]) > 0 {
           return put;
@@ -435,27 +435,27 @@ fn declares(op: ir::Node, t: integer) -> boolean {
 }
 
 // The value of a bind of `t`, or of its member at `path`, each member that has a local bound in it.
-fn bound(n: ir::Node, t: integer, path: vector<integer>, f: ir::Function, c: Binds) -> ir::Node {
+fn bound(b: ir::Bundle, n: ir::Node, t: integer, path: vector<integer>, f: ir::Function, c: Binds) -> ir::Node {
   m = local_of(c, t, path);
   if m >= 0 {
-    return held(read_back(n, t, path, m), m, f, c);
+    return held(b, read_back(n, t, path, m), m, f, c);
   }
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: bound(inner, t, path, f, c) },
-    NdTuple { items } => ir::NdTuple { items: [for i in items { bound(i, t, path + [i#index], f, c) }] },
-    NdIf { cond, t: a, f: o } => ir::NdIf { cond: cond, t: bound(a, t, path, f, c), f: bound(o, t, path, f, c) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: bound(b, inner, t, path, f, c) },
+    NdTuple { items } => ir::NdTuple { items: [for i in items { bound(b, i, t, path + [i#index], f, c) }] },
+    NdIf { cond, t: a, f: o } => ir::NdIf { cond: cond, t: bound(b, a, t, path, f, c), f: bound(b, o, t, path, f, c) },
     NdBlock { block } => {
       ops = block[0].operators;
       if len(ops) == 0 { return n; }
-      ir::NdBlock { block: [with_ops(block[0], ops[..len(ops) - 1] + [bound(ops[-1]!, t, path, f, c)])] }
+      ir::NdBlock { block: [with_ops(block[0], ops[..len(ops) - 1] + [bound(b, ops[-1]!, t, path, f, c)])] }
     },
     _ => n
   }
 }
 
 // `v` bound to the member's local `m` where it is made, and read back from it.
-fn held(v: ir::Node, m: integer, f: ir::Function, c: Binds) -> ir::Node {
-  one = scope_arm_binds::bind_value(v, m, f, c.get_field);
+fn held(b: ir::Bundle, v: ir::Node, m: integer, f: ir::Function, c: Binds) -> ir::Node {
+  one = scope_arm_binds::bind_value(b, v, m, f, c.get_field);
   if one == null {
     // A name of the program's own is bound whatever its value is.
     if scope_fn::name(f, m).contains("#") {
@@ -481,7 +481,7 @@ fn handed(b: ir::Bundle, a: ir::Node, f: ir::Function, c: Binds) -> ir::Node {
         while len([for n in f.names if n.made && n.name == "arg.{i#index}#{k}" { 1 }]) > 0 { k += 1; }
         m = scope_fn::add_temp_var(f, "arg.{i#index}#{k}", scope_fn::without_deps(scope_fn::base(tp)));
         c.ahead += [m];
-        held(i, m, f, c)
+        held(b, i, m, f, c)
       } else {
         handed(b, i, f, c)
       }

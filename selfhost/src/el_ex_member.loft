@@ -1331,7 +1331,9 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   cl = ir::NdVar { n: e.closure_var };
   ftp = el_types::without_deps(el::def(e, cr).attributes[ca]!.typedef[0] ?? ir::TyVoid);
   load = el_ir::v_block([el::cl(e, "OpGetInt4", [cl, ir::NdInt { n: field_position(e, cr, cslot) }]), el::cl(e, "OpGetDbRef", [cl, ir::NdInt { n: field_position(e, cr, "{cslot}__clos") }])], ftp, "fn_ref_field_read");
-  ex(el_ir::v_block([el_ir::v_set(v, load), r.code], r.tp, "captured_fn_ref_call"), r.tp)
+  // (A list answered by value is in a store of its own: it borrows nothing from the capture.)
+  rtp = if el_ex_base::calls_through_a_value(vars, r.code) { el_types::with_deps(r.tp, []) } else { r.tp };
+  ex(el_ir::v_block([el_ir::v_set(v, load), r.code], rtp, "captured_fn_ref_call"), rtp)
 }
 
 // (`Parser::convert_fn_value_arg`.)

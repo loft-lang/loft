@@ -583,6 +583,19 @@ pub fn returns_borrowed_view(d: ir::Definition) -> boolean {
   false
 }
 
+// `@FR-O-Owner`, `@FR-G-Mono` (loft#3554) — does a call of `d` answer a list in a store of its own, which no
+// buffer of the caller names?  A generic's instance does: its template decided the return before `T`
+// had a shape, so it takes no return buffer.  One that lends names what it lends in its deps, and
+// an operator or a bodiless declaration answers by its own rules.  `LOFT_NO_OWNED_LIST=1` answers no.
+pub fn answers_unnamed_list(d: ir::Definition) -> boolean {
+  if d.def_type != 1 || d.returned_ref || env_variable("LOFT_NO_OWNED_LIST") != null || (d.code[0] ?? ir::NdNull) is NdNull {
+    return false;
+  }
+  ret = d.returned[0] ?? ir::TyVoid;
+  list = match ret { TyVector => true, TyOptional { inner } => inner is TyVector, _ => false };
+  list && len(depend_of(ret)) == 0 && binds::hidden_return_buffer_attr(d) == null
+}
+
 // A record copies into a variable of its own definition, and a variant and its enum into each
 // other: the narrowing a variant cast proves (`@FR-N-Cast`, @C131) binds as a copy like any other.
 pub fn copies_as(b: ir::Bundle, dst: integer, src: integer) -> boolean {

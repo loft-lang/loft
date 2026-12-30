@@ -458,8 +458,11 @@ impl Parser {
             // `__fwd` local and `w` is filled from it, as the tail's forward copy does
             // (`emit_forward_copy_409`).  Left as it stood, the arm handed back a store its
             // caller reads as its own buffer, and only the run-time hand-up freed it.
-            // `LOFT_NO_VALUE_CALL_ARM_COPY=1` leaves the arm.
-            _ if self.tail_calls_through_a_value(op) && !value_call_arm_copy_off() => {
+            // `LOFT_NO_VALUE_CALL_ARM_COPY=1` leaves the arm.  A generic's call is one too: no
+            // buffer names its list (loft#3554).
+            _ if (self.tail_calls_through_a_value(op) && !value_call_arm_copy_off())
+                || matches!(op, Value::Call(d, _) if self.data.answers_unnamed_list(*d)) =>
+            {
                 let fwd =
                     self.create_unique("__fwd", &Type::Vector(Box::new(elm.clone()), Deps::none()));
                 self.vars.defined(fwd);
@@ -1178,7 +1181,7 @@ impl Parser {
 
     /// Is `v` a call of a loft function that answers a vector in a store of its own and takes no
     /// buffer for it?  An instance of a generic is one.
-    fn calls_without_a_buffer(&self, v: &Value) -> bool {
+    pub(super) fn calls_without_a_buffer(&self, v: &Value) -> bool {
         let Value::Call(d, args) = v.unspan() else {
             return false;
         };
@@ -1248,9 +1251,7 @@ impl Parser {
                     // the block yielding __retbuf; wrap it back in the `return`.
                     self.materialize_vector_arms_into(elm, inner.unspan_mut(), buf_var);
                 } else if !self.is_null_value(inner)
-                    && (Self::call_answers_own_store(inner, &self.data, true)
-                        || self.calls_without_a_buffer(inner)
-                        || self.tail_calls_through_a_value(inner))
+                    && self.answers_apart(inner)
                     && !crate::env_once!(std::env::var_os("LOFT_NO_MID_FORWARD_DELIVERY").is_some())
                 {
                     // `@FR-O-Buffer` — a function whose signature names the buffer answers it on
