@@ -71,6 +71,14 @@ echo whole`, []);
   assert(l == ["whole"], "{l}");
 }
 
+fn test_a_kept_file_that_holds_something_else_is_read_past() {
+  if !exists("/bin/sh") { return; }
+  l = told(`export LOFT_STDLIB_CACHE=1 XDG_CACHE_HOME="$d/c"; "$loft" --interpret p.loft 2>&1
+find c -type f 2>/dev/null | while read f; do chmod u+w "$f"; echo 'definitely not a valid loft store image' > "$f"; done
+"$loft" --interpret p.loft 2>&1`, []);
+  assert(l == ["ran", "ran"], "{l}");
+}
+
 fn test_a_build_without_a_cache_keeps_nothing() {
   if !exists("/bin/sh") { return; }
   l = told(`LOFT_NATIVE_NO_CACHE=1 "$loft" --native p.loft; ls .loft/cache/native-* 2>/dev/null; echo looked`, []);

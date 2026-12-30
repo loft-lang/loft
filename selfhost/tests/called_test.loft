@@ -185,3 +185,7 @@ fn test_what_is_typed() { called::holds("calls_typed", 7); }
 // later type, a policy over a library, and what is told of a field left out or a null put where none may be.
 fn test_what_whole_runs_answer() { called::part_holds("calls_runs", 35, 0, 2); }
 fn test_what_whole_runs_answer_too() { called::part_holds("calls_runs", 35, 1, 2); }
+
+// What the two halves say in words of their own: a null put into a tuple, `&` where it does not belong, a type of a
+// library that is not imported, a copy that could not be a move, and what the stores hold.
+fn test_what_each_half_says_its_own_way() { called::holds("calls_reworded", 16); }
