@@ -6,7 +6,7 @@
 // The rule is T-Chk (@FR-T-Chk): the value is checked against the type of the place, as for a local.
 // The member took any value, and read back its bits.
 //
-// @EXPECT_ERROR: expected vector<integer>, got vector<text> on assignment
+// @EXPECT_ERROR: cannot store text elements in a vector<integer>
 // @falsified-at: 8653e6f52 — by hand: the program compiles, and nothing says so.
 //   CHANNEL: diagnostic; both backends.
 
