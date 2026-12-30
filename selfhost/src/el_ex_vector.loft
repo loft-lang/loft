@@ -38,7 +38,7 @@ use el_ex_literal;
 use el_ex_for;
 use el_ex_object;
 use el_ex_member;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use narrow;
 use el_ex_into;
 use el_ex_instance_rewrite;
@@ -1915,7 +1915,7 @@ pub fn clear_after_stage(vars: el_vars::Vars, clear: vector<ir::Node>, kops: vec
 // for any other literal.
 pub fn keyed_tail_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
   result = el::def(e, e.context).returned[0] ?? ir::TyVoid;
-  if !keyed_kind(el_types::base(result)) || el_ex_deliver::tail_syntax(e, vars.body) != n {
+  if !keyed_kind(el_types::base(result)) || el_ex_deliver_syntax::tail_syntax(e, vars.body) != n {
     // (…or a literal read where its position expects a keyed collection — an arm of a keyed
     // join (`arm_expect`), a keyed `??` default: `parse_vector` is handed that type.)
     et = el_types::base(vars.expect);

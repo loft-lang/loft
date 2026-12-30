@@ -41,7 +41,7 @@ use el_ex_closure;
 use el_ex_into;
 use el_ex_instance_rewrite;
 use el_ex_generic;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_match;
 use el_ex_tuple;
 use el_ex_link;
@@ -1716,7 +1716,7 @@ pub fn comprehension_keyed_value(e: el::El, vars: el_vars::Vars, n: integer) -> 
   result = if e.context >= 0 { el::def(e, e.context).returned[0] ?? ir::TyVoid } else { ir::TyVoid };
   ct = if vars.expect_node == n && keyed_kind(el_types::base(vars.expect)) {
     el_types::without_deps(el_types::base(vars.expect))
-  } else if keyed_kind(el_types::base(result)) && el_ex_deliver::tail_syntax(e, vars.body) == n {
+  } else if keyed_kind(el_types::base(result)) && el_ex_deliver_syntax::tail_syntax(e, vars.body) == n {
     el_types::without_deps(el_types::base(result))
   } else {
     ir::TyVoid
@@ -1739,7 +1739,7 @@ pub fn comprehension_keyed_value(e: el::El, vars: el_vars::Vars, n: integer) -> 
 
 pub fn comprehension_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   declared = if vars.expect_node == n { match el_types::base(vars.expect) { TyVector { inner: dei } => dei, _ => ir::TyUnknown { n: 0 } } } else { ir::TyUnknown { n: 0 } };
-  if el_types::is_unknown(declared) && e.context >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == n {
+  if el_types::is_unknown(declared) && e.context >= 0 && el_ex_deliver_syntax::tail_syntax(e, vars.body) == n {
     declared = match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyVector { inner: rdei } => rdei, _ => ir::TyUnknown { n: 0 } };
   }
   v = el_vars::create_unique(vars, "vec", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] });

@@ -28,7 +28,6 @@ use el_op_def;
 use el_schema;
 use el_cell;
 use el_trace;
-use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_link;
 use el_walk_replace;
