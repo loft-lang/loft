@@ -606,11 +606,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     };
     if len(velems) > 0 {
       element_read_ref(e, vars, p.tp, peeled_vec_elem);
-      vx = el_ex_assign::expression(e, vars, rhs);
+      vx = el_ex_tuple::value_for_place(e, vars, rhs, velems);
       if e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      vx = el_ex_tuple::empty_members_typed(e, vars, vx, velems);
       tplace_ve = peeled_vec_elem;
       tsetup_ve: vector<ir::Node> = [];
       if len(velems) > 1 && (el_ex_into::any_user_call(e, [peeled_vec_elem]) || addressing_has_effects(e, peeled_vec_elem)) {

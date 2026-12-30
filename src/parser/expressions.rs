@@ -14549,6 +14549,13 @@ use a separate collection or add after the loop"
             }
             _ => {}
         }
+        self.refuse_narrow_members(slots, values);
+    }
+
+    /// The members of a tuple of `values` that may not fit the slots they are stored in, each
+    /// refused (`@FR-I-Narrow`); a slot written `τ?` takes any value.
+    pub(crate) fn refuse_narrow_members(&mut self, slots: &[Type], values: &[Type]) -> Vec<usize> {
+        let mut unfit = Vec::new();
         for (i, (slot, value)) in slots.iter().zip(values).enumerate() {
             if !matches!(slot, Type::Optional(_))
                 && Self::is_narrowing_int_store(value.base(), slot)
@@ -14562,8 +14569,10 @@ use a separate collection or add after the loop"
                      the tuple with a value that fits, or make the member `{dst}?` so a value \
                      that does not fit reads null"
                 );
+                unfit.push(i);
             }
         }
+        unfit
     }
 
     /// `@FR-C-Num` — the numeric widenings the conversion table makes implicit: an integer or

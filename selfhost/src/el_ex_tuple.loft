@@ -136,7 +136,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (LOFT_LITERALS.md § Closures: a NESTED tuple literal takes its member's declared
     // type as its own expected type, so a `|x|` inside it reads its parameter types too — only on
     // the way to a `fn(…)`: member types are not threaded in general.)
-    if n#index < len(want_elems) && e.p.nodes[n] is STupleLit && (seeds_a_fn(el_types::base(want_elems[n#index]!)) || has_nullable_wrapper(e, el_types::base(want_elems[n#index]!))) {
+    if n#index < len(want_elems) && e.p.nodes[n] is STupleLit && (seeds_a_fn(el_types::base(want_elems[n#index]!)) || holds_empty_list(e, n) || has_nullable_wrapper(e, el_types::base(want_elems[n#index]!))) {
       vars.expect_node = n;
       vars.expect = want_elems[n#index]!;
     }
@@ -3926,11 +3926,14 @@ pub fn unbox_for_declared(e: el::El, vars: el_vars::Vars, x: Ex, declared: ir::T
   }
   // (`@FR-I-Narrow` per member: one refused is typed as its slot, so that no later check says it again.)
   unfit = el_convert::refuse_narrow_members(e, want, own);
-  ub = boxed_value_read(e, vars, x, xtd, own) ?? return x;
-  if len(unfit) == 0 {
-    return ub;
+  ub = boxed_value_read(e, vars, x, xtd, own);
+  if ub == null {
+    return x;
   }
-  held = match ub.tp { TyTuple { elems } => elems, _ => return ub };
+  if len(unfit) == 0 {
+    return ub!;
+  }
+  held = match ub.tp { TyTuple { elems } => elems, _ => [] };
   ex(ub.code, ir::TyTuple { elems: [for m in held { if unfit.contains(m#index) { want[m#index]! } else { m } }] })
 }
 
@@ -4311,38 +4314,72 @@ pub fn open_tuple_field_write(e: el::El, vars: el_vars::Vars, read: ir::Node, tp
   out
 }
 
-// `@FR-T-Chk-Vec` — a `[]` in the tuple literal `x` names no element: the place it is written to does
-// (`b.t = ([], 2)`), so it is built as that member's empty list.
-pub fn empty_members_typed(e: el::El, vars: el_vars::Vars, x: Ex, elems: vector<ir::TypeT>) -> Ex {
-  items = match el_ir::unspan(x.code) { NdTuple { items: its } => its, _ => return x };
-  tps = match x.tp { TyTuple { elems: ts } => ts, _ => return x };
-  if e.first_pass || len(items) != len(elems) || len(tps) != len(elems) {
-    return x;
+// `@FR-T-Chk-Vec` — a `[]` in a tuple literal names no element: the place the tuple is written to does
+// (`b.t = ([], 2)`).  The value `rhs` for a place of `members`, each such `[]` read as that member's.
+pub fn value_for_place(e: el::El, vars: el_vars::Vars, rhs: integer, members: vector<ir::TypeT>) -> Ex {
+  hint = empty_list_hint(e, rhs, members);
+  if hint is TyVoid {
+    return el_ex_assign::expression(e, vars, rhs);
   }
-  codes: vector<ir::Node> = [];
-  types: vector<ir::TypeT> = [];
+  kept_node = vars.expect_node;
+  kept = ex(ir::NdNull, vars.expect);
+  vars.expect_node = rhs;
+  vars.expect = hint;
+  x = el_ex_assign::expression(e, vars, rhs);
+  vars.expect_node = kept_node;
+  vars.expect = kept.tp;
+  x
+}
+
+// The types of `members` where the tuple literal `n` has a `[]`, in a tuple within it too; the others
+// are left out, as a write converts them.  `TyVoid` where it has none.
+fn empty_list_hint(e: el::El, n: integer, members: vector<ir::TypeT>) -> ir::TypeT {
+  items = match e.p.nodes[n] { STupleLit { elems } => elems, _ => return ir::TyVoid };
+  if len(items) != len(members) {
+    return ir::TyVoid;
+  }
+  any = false;
+  hint: vector<ir::TypeT> = [];
   for item in items {
-    want = el_types::without_deps(el_types::base(elems[item#index]!));
-    typed = match want {
-      TyVector { inner: _ } => if el_ex_literal::is_empty_literal(item) { ex(el_ex_literal::empty_literal_to(e, vars, want), want) } else { ex(item, tps[item#index]!) },
-      TyTuple { elems: inner } => empty_members_typed(e, vars, ex(item, tps[item#index]!), inner),
-      _ => ex(item, tps[item#index]!)
+    want = el_types::base(members[item#index]!);
+    typed = if empty_list_syntax(e, item) && (want is TyVector || keyed_kind(want)) {
+      el_types::without_deps(want)
+    } else {
+      match tuple_hint_type(e, want) { TyTuple { elems: inner } => empty_list_hint(e, item, inner), _ => ir::TyVoid }
     };
-    codes += [typed.code];
-    types += [typed.tp];
+    any = any || !(typed is TyVoid);
+    hint += [typed];
   }
-  ex(ir::NdTuple { items: codes }, ir::TyTuple { elems: types })
+  if any { ir::TyTuple { elems: hint } } else { ir::TyVoid }
+}
+
+fn empty_list_syntax(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] { SVecLit { items } => len(items) == 0, _ => false }
+}
+
+// Does the tuple literal `n` have a `[]`, in a tuple within it too?
+fn holds_empty_list(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    STupleLit { elems } => {
+      for m in elems {
+        if empty_list_syntax(e, m) || holds_empty_list(e, m) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
 }
 
 pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple_reads: vector<ir::Node>, rhs: integer, element: boolean = false) -> Ex {
-  tx = el_ex_assign::expression(e, vars, rhs);
+  tx = value_for_place(e, vars, rhs, match tuple_hint_type(e, p.tp) { TyTuple { elems: phe } => phe, _ => [] });
   r0 = peel_leaf_tuple_lhs(e, tuple_reads[0]!);
   first = match r0 { NdCall { args: fa } => fa, _ => [] };
   fpos = match el_ir::unspan(first[1] ?? ir::NdNull) { NdInt { n: fp } => fp, _ => -1 };
   pe = match p.tp { TyTuple { elems: tpe } => tpe, _ => [] };
   errs0 = len([for d0 in e.diags.entries if d0.level >= diagnostics::DG_ERROR { 1 }]);
   if !e.first_pass && op == "=" {
-    tx = empty_members_typed(e, vars, tx, pe);
     tx = unbox_for_declared(e, vars, tx, p.tp);
     if tx.tp is TyTuple {
       te_src = match tx.tp { TyTuple { elems: tse } => tse, _ => [] };

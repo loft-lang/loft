@@ -1897,8 +1897,18 @@ impl Parser {
             }
             // The members are reads of the record the unbox holds (`@FR-B-View`): typed as owners,
             // each was released beside that record where an `if` chooses it.
-            let held = Type::Tuple(Self::unboxed_member_types(code, &elems));
-            return self.convert(code, &held, should);
+            let mut held = Self::unboxed_member_types(code, &elems);
+            // A member refused for its width (`@FR-I-Narrow`) is typed as its slot, so that no
+            // later check says it again.
+            if !self.first_pass
+                && !self.in_explicit_cast
+                && let Type::Tuple(slots) = should.base()
+            {
+                for i in self.refuse_narrow_members(slots, &elems) {
+                    held[i] = slots[i].clone();
+                }
+            }
+            return self.convert(code, &Type::Tuple(held), should);
         }
         if self.unboxes_stored_tuple(is_type, should) {
             // A `Value::Null` here is the shape-only probe the Tuple→Tuple arm above
