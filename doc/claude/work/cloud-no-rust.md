@@ -10,7 +10,9 @@ next pull request.  Merge `origin/tuxedo-merger` before you go on, and look at w
 - `pure_reuse` and `shared_call` stand in the layer of the parser (`scripts/crate_layers.py`), since they ask it now;
 - a commit that cures an issue says `Fixes #<number>` on a line of its own, one per issue: #3507 had none.
 
-A cure is merged as soon as its commit carries `Ready-to-merge:`; do not wait for the rest.
+A cure is merged as soon as its commit carries `Ready-to-merge:`; do not wait for the rest.  The list that a function
+hands on and the four answers of a list in loft in loft stand on your branch without that line: offer them when both
+halves are right.
 
 The owner's rule behind this list: loft in loft is the whole of the Rust version, or better.  It drops nothing
 by itself.  A feature goes only when it is unstable in the Rust version too, and then it leaves the Rust first.
@@ -25,6 +27,7 @@ language suite now; merge `tuxedo-merger` before you go on.  What you finish nex
 | after it | **#3456**, the name of a type written as a value is taken for `null`: claim it, and look at it with #3454 as one set (a value where a type stands, and the reverse) | cured in both halves with a refusal cell |
 | with #3460 | **#3462**: a named argument takes no part in the choice of an overload.  One set with #3460, the choice of an overload; claim it first | both forms answer alike in both halves, with a cell |
 | after those | **#3476**: `loft --html` with `engine_host` says the toolchain is incomplete.  The message first: it names what a page has not; then `run_local` and `run_client` in a page, as the library says of itself | the program of the issue, as a page |
+| after those too | **#3567**: `a = same(n.es)`, where `same` takes a list by `&` and hands the link back, shares the list of the field where it must copy it; with a variable as the argument it is right | the table of the issue answers right, both backends and both halves |
 | 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
 | 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
 
