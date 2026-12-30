@@ -27,6 +27,10 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**The name of a type is not a value.**  `x = Point`, `area(Shape)` and `return Color` compiled, and the name stood for
+`null`, so a forgotten `{ … }` or variant showed only much later.  All are refused now: *"`Point` is a type, not a
+value — `Point { … }` makes one"*.  Write the value that was meant, or `null` (loft#3456).
+
 **A list of values with a drop hook is not copied into a field.**  `b = Pool { open: a.open }` and
 `b.open += a.open` compiled, and each element was released twice; both are refused now, as `d = a.open`
 was.  Build new values, `Pool { open: [for h in a.open { Handle { id: h.id } }] }`, or read the list
@@ -1194,6 +1198,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**The name of an argument takes part in which function a call reaches.**  With `fn f(a: integer)` and
+`fn f(a: integer, b: integer)`, `f(1, b: 4)` was refused with *"Unknown parameter 'b'"*, and `f(a: 3)` beside an
+`f(s: text)` was called ambiguous.  Each named argument is now held against the parameter it names, for a method
+too (loft#3462).
 
 **A write to a list that shares its records with a hash works its path out once.**  With `rs: vector<R>` and
 `h: hash<R[a]>` in one struct, `pick(e, 0).rs.clear()` and `pick(e, 0).h[2] = null` called `pick` twice, and it is

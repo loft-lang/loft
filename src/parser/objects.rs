@@ -3870,6 +3870,8 @@ impl Parser {
             }
             if !self.first_pass
                 && !self.lexer.peek_token(".")
+                // (A function may carry the name of a built-in type: `radix(…)` is its call.)
+                && !self.lexer.peek_token("(")
                 && !self.at_binding_name()
                 && !self
                     .vars
