@@ -1524,7 +1524,7 @@ pub fn note_copied_callees(e: el::El) {
   }
   nums = per_file::def_number_args(e.b);
   named: vector<integer> = [];
-  work: vector<integer> = [for d in e.b.data.definitions if per_file::body_travels(e.b, d#index) { d#index }];
+  work: vector<integer> = [for d in e.b.data.definitions if per_file::body_travels(e.b, d#index) || per_file::text_travels(e.b, d#index) { d#index }];
   #ends "a round pops one entry, and a definition is pushed only when it enters `named`"
   while len(work) > 0 {
     d = work[-1]!;

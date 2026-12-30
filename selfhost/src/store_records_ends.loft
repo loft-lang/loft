@@ -7,6 +7,7 @@
 // scope and dependency/lifetime tracker (`@I60`).
 
 use ir;
+use per_file;
 use own;
 use binds;
 use scope_fn;
@@ -1237,7 +1238,7 @@ pub fn normalize_state(r: Run, st: State) {
 // `LOFT_RECORDS_NO_VALUE_ANSWER=1` stays silent.
 pub fn value_answer(r: Run, pts: vector<Pt>) {
   def = r.b.data.definitions[r.d_nr]!;
-  reached = def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !def.name.contains("@"));
+  reached = def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !per_file::is_copied_body(def));
   // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an answer
   // only where the compiler says it is the queue's (`@FR-O-Opaque`).
   queue_only = def.name.starts_with("__vb___par_destructure_w_") && !binds::worker_answers_its_own(r.b, r.d_nr);

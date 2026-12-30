@@ -7,6 +7,8 @@
 // (`find_fn`); and a call through a function reference.
 use el_binder_refusal;
 use el_ex_base::*;
+use el_link_records;
+use per_file;
 use ir;
 use syntax::*;
 use lex;
@@ -66,6 +68,7 @@ use scope_variants;
 use el_ex_substitute;
 use el_ex_slot;
 use el_ex_text_return;
+use el_place_node;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -607,7 +610,8 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       uniform = len(owning) == total && len([for ov in owning if field_position(e, ov, name) != field_position(e, found, name) { 1 }]) == 0;
       slot_read = match place { NdCall { def_nr: spd } => el::def(e, spd).name == "OpGetField" || el::def(e, spd).name == "OpGetVector", _ => false };
       non_place_call = not_a_place(e, place);
-      if !uniform && !non_place_call && !(slot_read && proot >= 0) {
+      // (A tuple member is read twice without an effect, so its tag may be asked beside its field.)
+      if !uniform && !non_place_call && !(slot_read && proot >= 0) && !el_place_node::is_tuple_member(place) {
         el::refuse(e, "a field of a struct enum read off something other than a local");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -841,6 +845,27 @@ pub fn has_no_one_lift(e: el::El, vars: el_vars::Vars, local: integer) -> boolea
   bind_count(e, local) > 1 || vars.captured.contains(local)
 }
 
+// port: reads_a_made_choice — is `code`, bound to `local`, a member of a `??` whose subject is a record
+// made for it (`(may(k) ?? mk(7)).l`)?  A local bound to it alone views the subject's temporary; one
+// that another bind gives a value too owns its store, so the member is copied into it, as
+// `name_rebound_record` has a call's (`@FR-B-Copy`).
+pub fn copies_a_made_choice(e: el::El, vars: el_vars::Vars, local: integer, code: ir::Node) -> boolean {
+  if !has_no_one_lift(e, vars, local) {
+    return false;
+  }
+  match el_ir::unspan(code) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name != "OpGetField" || len(args) == 0 {
+        return false;
+      }
+      subject = el_ex_base::coalesce_subject(args[0]!);
+      // @FR-O-Proxy asks copy: a subject that borrows nothing is a record made for this read.
+      subject >= 0 && len(el_types::deps(el_vars::tp(vars, subject))) == 0
+    },
+    _ => false
+  }
+}
+
 // How many `=` and `+=` pass 1 read into `local`.
 fn bind_count(e: el::El, local: integer) -> integer {
   site = "{e.context}:{local}";
@@ -1008,6 +1033,19 @@ pub fn count_bind(e: el::El, local: integer) {
   }
   e.bind_sites += [site];
   e.bind_counts += [1];
+}
+
+// Does an append of `rhs` build its records in the keyed `local` itself, as a literal does?  It gives
+// the local no value: the bind stays the one bind.
+pub fn builds_into(e: el::El, vars: el_vars::Vars, local: integer, rhs: integer?) -> boolean {
+  if local < 0 || rhs == null {
+    return false;
+  }
+  t = el_types::base(el_vars::tp(vars, local));
+  if t is TyVector || !keyed_kind(t) {
+    return false;
+  }
+  match e.p.nodes[rhs!] { SVecLit => true, SComprehension => true, SRepeat => true, SStructLit => true, _ => false }
 }
 
 // The statement `r` with the binds held for it in front (`name_rebound_record`, `el_group::hold`).
@@ -1408,6 +1446,9 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     // `&` parameter does: a local is linked, a link is forwarded as it is.  (A place's work ref
     // is never freed; Rust's trace names `try_fn_ref_call`, the caller of that `convert`.)
     if pt is TyRefVar {
+      if per_file::links_collection(pt) && (len(list) >= 32 || (fconsts >> len(list)) & 1 == 0) {
+        x.code = el_link_records::hand_over(e, vars, x.code);
+      }
       l = el_ex_link::link_argument(e, vars, x.code, x.tp, pt, reason: "try_fn_ref_call");
       if l == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -3617,7 +3658,11 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
     ka = el::def(e, d).attributes[k]!;
     kv = el_ir::unspan(ka.value[0] ?? ir::NdNull);
     khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && el::is_default_fn(e, hdn) { hdn } else { -1 }, _ => -1 };
-    if khd >= 0 {
+    if e.first_pass && !(kv is NdNull) && !gap_constant(kv) {
+      // (The first pass leaves the slot open: what the default needs is declared by the second.)
+      list += [ir::NdNull];
+      types += [ka.typedef[0] ?? ir::TyVoid];
+    } else if khd >= 0 {
       khc = el_ex_call::call_args(e, vars, khd, [], []);
       list += [if khc == null { ir::NdNull } else { khc!.code }];
       types += [if khc == null { ka.typedef[0] ?? ir::TyVoid } else { khc!.tp }];

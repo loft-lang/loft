@@ -6,7 +6,7 @@
 // off the Rust rules by hand (`NarrowIntKind::of`, `IntegerSpec::usable_min`, `code`, `get_op`,
 // `set_op`).  The front end's field reads and the bytecode writer's linked narrow locals both
 // read these, so a wrong answer here is wrong bytes in both.
-use loft_ir;
+// @ARGS: --lib lib/loft_ir/src
 use ir;
 use narrow;
 

@@ -1243,7 +1243,7 @@ impl Run<'_> {
     fn value_answer(&mut self, pts: &Pts) {
         let def = self.data.def(self.d_nr);
         let reached = def.name.starts_with("__vb_")
-            || def.name.starts_with("n___lambda") && !def.name.contains('@');
+            || def.name.starts_with("n___lambda") && !def.is_copied_body();
         // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an
         // answer only where the compiler says it is the queue's (`@FR-O-Opaque`).
         let queue_only = def.name.starts_with("__vb___par_destructure_w_")

@@ -86,9 +86,10 @@ fn links_a_closure(t: ir::TypeT) -> boolean {
 }
 
 // Is `name` one without a twin's suffix, or with those of the two passes over written closures alone?
+// A version for a member of a linked group (`@of…`) is read from the text, and is no twin.
 fn copied_name(name: text) -> boolean {
   for part in name.split('@') {
-    if part#index > 0 && !part.starts_with("wa") && !part.starts_with("rl") {
+    if part#index > 0 && !part.starts_with("of") && !part.starts_with("wa") && !part.starts_with("rl") {
       return false;
     }
   }

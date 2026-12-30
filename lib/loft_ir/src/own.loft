@@ -2057,6 +2057,40 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
   class
 }
 
+// `join` of two arms of `func`.  In the class of a function's return (a frame is open) a `Join` is
+// witnessed by a parameter where an arm names one: the caller has no other name of the function's.
+// Read as `ident(V { … })`'s own buffer beside a returned `p`, the caller adopted `p`'s record and
+// released it again (loft#3546).
+fn join_answers(b: ir::Bundle, st: St, a: Own, c: Own, func: ir::Function) -> Own {
+  joined = join(a, c);
+  if len(st.frame_d) == 0 || !(joined is Join) || names_param(b, st, joined, func) {
+    return joined;
+  }
+  if a != not_yet() && names_param(b, st, a, func) {
+    return Join { base: base_of(a) ?? MAX };
+  }
+  if c != not_yet() && names_param(b, st, c, func) {
+    return Join { base: base_of(c) ?? MAX };
+  }
+  joined
+}
+
+// Is `o`'s base a parameter the program declared?  The return buffer, under a local's name or its own,
+// is none.
+fn names_param(b: ir::Bundle, st: St, o: Own, func: ir::Function) -> boolean {
+  p = base_of(o) ?? MAX;
+  if p >= len(func.variables) || !is_argument(func, p) {
+    return false;
+  }
+  name = var_name(func, p);
+  for at in b.data.definitions[st.frame_d[-1]!]!.attributes {
+    if at.name == name {
+      return !at.hidden;
+    }
+  }
+  true
+}
+
 // One round of the fixpoint: the class of
 // the tail JOINED with every early `return` (`early`), each of which delivers as the tail does
 // (`@FR-F-Ret`).
@@ -2072,7 +2106,7 @@ fn return_ownership_round(b: ir::Bundle, st: St, d_nr: integer, so_far: Own, def
   st.visiting_vars = [];
   class = classify_tail(b, st, def.code[0]!, def.variables, defs);
   for c in classify_sites(b, st, early, d_nr, defs) {
-    class = join(class, c);
+    class = join_answers(b, st, class, c, def.variables);
   }
   st.visiting_vars = outer_vars;
   st.frame_d.remove(len(st.frame_d) - 1);
@@ -2172,7 +2206,7 @@ fn classify(b: ir::Bundle, st: St, node: ir::Node, func: ir::Function, defs: Def
     }
     NdIf { cond: _, t, f } => {
       if through_null_arm_is_if(b, node) {
-        join(classify(b, st, t, func, defs), classify(b, st, f, func, defs))
+        join_answers(b, st, classify(b, st, t, func, defs), classify(b, st, f, func, defs), func)
       } else {
         classify_through_null_arm(b, st, node, func, defs)
       }

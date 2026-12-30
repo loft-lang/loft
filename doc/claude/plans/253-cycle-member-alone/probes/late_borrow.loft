@@ -1,0 +1,15 @@
+// @PLN253 (@FR-O-Borrow-Final): `wrap` answers its own parameter by way of `back`; expected S20(L1) S20(L1) L91.
+enum N { Leaf { v: integer }, Span { inner: vector<N>, w: integer } }
+fn show(n: N) -> text { match n { Leaf { v } => "L{v}", Span { inner, w } => "S{w}({show(inner[0]!)})", _ => "-" } }
+fn main() {
+  u = Span { inner: [Leaf { v: 1 }], w: 20 };
+  a = wrap(u, 1); x = Leaf { v: 91 };
+  println("{show(u)} {show(a)} {show(x)}");
+}
+fn wrap(p: N, k: integer) -> N { pick(p, k) }
+fn pick(p: N, k: integer) -> N {
+  match p { Span { inner, w } => { return Span { inner: [wrap(inner[0]!, k)], w: w }; }, _ => {} }
+  match p { Leaf { v } => if v > 50 { Leaf { v: v + 1 } } else { back(p, k) }, _ => back(p, k) }
+}
+fn back(p: N, k: integer) -> N { if k == 2 { return again(p, k + 1); } p }
+fn again(p: N, k: integer) -> N { l = Leaf { v: k }; m = pick(l, k); if show(m) == "" { return m; } p }

@@ -1429,7 +1429,10 @@ impl Scopes<'_> {
                             std::env::var_os("LOFT_NO_COALESCE_SAME_SCOPE_WITNESS").is_some()
                         );
                     if v_scope <= av_scope && v_scope != u16::MAX && !same_scope_coalesce {
-                        if !may_leave {
+                        // `@FR-O-Buffer` — a local renamed onto the return buffer is a parameter by
+                        // slot: it holds a store ahead of its bind too, so the buffer's free may
+                        // ask it at every exit, the one the coalesce leaves by included.
+                        if !may_leave || self.entry_witness.is_some_and(|(buf, _)| buf == v) {
                             self.paired_witness.entry(*av).or_insert(v);
                         }
                     } else if v_scope != u16::MAX && av_scope != u16::MAX && v_scope >= av_scope {
@@ -2176,7 +2179,11 @@ impl Scopes<'_> {
         // through the call (`delivered_work_ref`, loft#1575's `s = me(Bx { … })`): the binding
         // adopts that work-ref's store and the work-ref is disarmed, so the bind must stay the
         // plain adopt — flattened, the split would copy and the disarmed store would leak.
-        let delivered = delivered_work_ref(value, function, data).is_some();
+        let delivered_in = delivered_work_ref(value, function, data);
+        let delivered = delivered_in.is_some();
+        // A value with no position hides nothing, and the same answer goes for it where `v` is
+        // paired with that work-ref: its free is the pairing's to drop.
+        let kept_whole = delivered_in.is_some_and(|w| self.literal_buffer.get(&w) == Some(&v));
         let scanned = match scanned {
             Value::Span(b)
                 if !delivered && matches!(&b.1, Value::Insert(ops) if ops.len() >= 2) =>
@@ -2193,7 +2200,7 @@ impl Scopes<'_> {
             other => other,
         };
         let (mut ls, mut set_value) = if let Value::Insert(mut ops) = scanned {
-            if ops.len() >= 2 {
+            if ops.len() >= 2 && !kept_whole {
                 let final_val = ops.pop().unwrap();
                 (ops, final_val)
             } else {
@@ -4255,6 +4262,7 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function, data: &Data
                             {
                                 let mut arms = Vec::new();
                                 super::witness::value_tails(made, &mut arms);
+                                super::arm_lift::copied_arm_calls(made, data, &mut arms);
                                 holders.extend(arms.into_iter().filter_map(|a| match a {
                                     Value::Var(h) => (*h != t).then_some(*h),
                                     call if !super::capture_builds::call_delivered_pair_off() => {

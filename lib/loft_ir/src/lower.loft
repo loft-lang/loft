@@ -17,15 +17,15 @@
 use ir;
 use type_names;
 use types;
-use show;
 use own;
 use binds;
 use frame;
-use eq;
 use ret_adopt;
 use char_walk;
-use crt;
-use ptypes;
+
+W_CHARACTER = 5;
+W_BOOLEAN = 6;
+W_ENUM = 7;
 
 // What kind of value a node, a variable or a result is, and so which stack holds it.
 pub enum Kind {
@@ -1082,9 +1082,9 @@ fn access_of(l: Lowering, var: integer) -> integer {
 fn access_for(t: ir::TypeT) -> integer {
   match t {
     TyOptional { inner } => access_for(inner),
-    TyBoolean => 1 + crt::W_BOOLEAN,
-    TyCharacter => 1 + crt::W_CHARACTER,
-    TyEnum { n: _, is_ref, dep: _ } => if is_ref { 0 } else { 1 + crt::W_ENUM },
+    TyBoolean => 1 + W_BOOLEAN,
+    TyCharacter => 1 + W_CHARACTER,
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { 0 } else { 1 + W_ENUM },
     TySingle => 1,
     TyRefVar { inner } => narrow_access(inner) ?? access_for(inner),
     _ => 0,
@@ -1867,8 +1867,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     value(l, b, args[1]!, KInt);
     tp = literal(l, args[2]!);
     ctp = types::content_of(b.types, tp);
-    if ctp == null || (b.types[ctp!]?.linked ?? false) {
-      // A repeat of a linked element is refused as the C backend refuses it.
+    if ctp == null {
       refuse(l, "a repeat of an element type the interpreter does not carry");
     } else {
       emit(l, AppendCopy, KRef, ctp!, 0);
@@ -2087,7 +2086,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     }
     tp = literal(l, args[2]!);
     fmt = literal(l, args[3]!);
-    why = show::refusal(b.types, tp, []);
+    why = types::show_refusal(b.types, tp, []);
     if why != "" {
       refuse(l, why);
       return true;
@@ -2446,7 +2445,7 @@ pub fn par_packed_type(b: ir::Bundle, d: integer) -> integer {
     TyVector { inner: _, dep: _ } => main_vector_of(b, ret) ?? -1,
     _ => -1,
   };
-  if kt < 0 || kt >= len(b.types) || types::enum_parent_size(b.types, kt) <= 0 || ptypes::reaches_reference(b.types, kt, []) {
+  if kt < 0 || kt >= len(b.types) || types::enum_parent_size(b.types, kt) <= 0 || types::reaches_reference(b.types, kt, []) {
     return -1;
   }
   kt

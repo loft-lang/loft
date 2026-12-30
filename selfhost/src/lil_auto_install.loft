@@ -12,6 +12,7 @@ use lil_install;
 use lil_registry_cache;
 use lil_release;
 use lil_version;
+use loft_version;
 
 fn is_set(name: text) -> boolean {
   (env_variable(name) ?? "-") != "-"
@@ -214,7 +215,7 @@ fn newest(name: text, kept: el_ask_registry::Kept) -> text {
   if is_set("LOFT_OFFLINE") || is_set("LOFT_NO_UPGRADE_NOTICE") {
     return "";
   }
-  newest_known(name, kept, lil_install::default_options(LOFT_VERSION))
+  newest_known(name, kept, lil_install::default_options(lil_install::running_version(loft_version::LOFT_VERSION)))
 }
 
 pub fn newest_known(name: text, kept: el_ask_registry::Kept, o: const lil_install::Options) -> text {

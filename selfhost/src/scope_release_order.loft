@@ -5,8 +5,20 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
-use scope_fn;
-use ir_pass_tree;
+
+fn unspan_node(op: ir::Node) -> ir::Node {
+  match op {
+    NdSpan { inner } => unspan_node(inner),
+    _ => op,
+  }
+}
+
+fn var_of_node(op: ir::Node) -> integer {
+  match unspan_node(op) {
+    NdVar { n } => n,
+    _ => -1,
+  }
+}
 
 // The operators a release is written with.
 pub struct ReleaseOps {
@@ -79,17 +91,17 @@ pub fn readers_before_their_witnesses(s: ReleaseOps, ls: vector<ir::Node>) {
 // The release at `at`, or the drop hook listed just before it when that hook is the released
 // local's.
 fn unit_start(s: ReleaseOps, ls: vector<ir::Node>, at: integer) -> integer {
-  if at > 0 && hook_of(s, ls[at - 1]!) >= 0 && scope_fn::has(release_frees(s, ls[at]!), hook_of(s, ls[at - 1]!)) { at - 1 } else { at }
+  if at > 0 && hook_of(s, ls[at - 1]!) >= 0 && release_frees(s, ls[at]!).contains(hook_of(s, ls[at - 1]!)) { at - 1 } else { at }
 }
 
 // `hook_of`: the local a sweep op runs the drop hook of — `if OpConvBoolFromRef(x) <hook>(x)
 // else null` — or -1.
 pub fn hook_of(s: ReleaseOps, op: ir::Node) -> integer {
-  match scope_fn::unspan(op) {
+  match unspan_node(op) {
     NdIf { cond, t, f } => {
-      x = match scope_fn::unspan(cond) { NdCall { def_nr, args } => if def_nr == s.conv_bool_from_ref && len(args) == 1 { match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 } } else { -1 }, _ => -1 };
-      y = match scope_fn::unspan(t) { NdCall { args } => if len(args) > 0 { match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -2 } } else { -2 }, _ => -2 };
-      if x >= 0 && x == y && scope_fn::is_null(f) { x } else { -1 }
+      x = match unspan_node(cond) { NdCall { def_nr, args } => if def_nr == s.conv_bool_from_ref && len(args) == 1 { var_of_node(args[0]!) } else { -1 }, _ => -1 };
+      y = match unspan_node(t) { NdCall { args } => if len(args) > 0 { match unspan_node(args[0]!) { NdVar { n } => n, _ => -2 } } else { -2 }, _ => -2 };
+      if x >= 0 && x == y && (unspan_node(f) is NdNull) { x } else { -1 }
     },
     _ => -1
   }
@@ -97,7 +109,7 @@ pub fn hook_of(s: ReleaseOps, op: ir::Node) -> integer {
 
 fn shares_any(a: vector<integer>, b: vector<integer>) -> boolean {
   for x in a {
-    if scope_fn::has(b, x) {
+    if b.contains(x) {
       return true;
     }
   }
@@ -111,7 +123,7 @@ fn release_frees(s: ReleaseOps, op: ir::Node) -> vector<integer> {
   match op {
     NdSpan { inner } => { out += release_frees(s, inner); },
     NdCall { def_nr, args } => if (def_nr == s.free_ref || def_nr == s.free_if_distinct) && len(args) > 0 {
-      x = ir_pass_tree::var_of(args[0]!) ?? -1;
+      x = var_of_node(args[0]!);
       if x >= 0 {
         out += [x];
       }
@@ -135,7 +147,7 @@ fn release_reads(s: ReleaseOps, op: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   release_reads_into(s, op, out);
   freed = release_frees(s, op);
-  [for x in out if !scope_fn::has(freed, x) { x }]
+  [for x in out if !freed.contains(x) { x }]
 }
 
 // The variables an `OpDistinctStore` guard compares.
@@ -144,7 +156,7 @@ fn distinct_reads(s: ReleaseOps, cond: ir::Node, out: vector<integer>) {
     NdSpan { inner } => distinct_reads(s, inner, out),
     NdCall { def_nr, args } => if def_nr == s.distinct_store {
       for a in args {
-        x = ir_pass_tree::var_of(a) ?? -1;
+        x = var_of_node(a);
         if x >= 0 {
           out += [x];
         }
@@ -158,7 +170,7 @@ fn release_reads_into(s: ReleaseOps, op: ir::Node, out: vector<integer>) {
   match op {
     NdSpan { inner } => release_reads_into(s, inner, out),
     NdCall { def_nr, args } => if def_nr == s.free_if_distinct && len(args) > 1 {
-      x = ir_pass_tree::var_of(args[1]!) ?? -1;
+      x = var_of_node(args[1]!);
       if x >= 0 {
         out += [x];
       }

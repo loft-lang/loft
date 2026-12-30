@@ -1812,6 +1812,15 @@ fn keyed_row(e: el::El, t: ir::TypeT) -> integer {
 // of an `if` and the tail of a block) are copied into the buffer here: a variable only where
 // it is not the buffer's store, and a leaf that already answers the buffer, or a written
 // `null`, as it stands.  The signature then names the buffer, as the twin's does.
+fn nullable_place(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional => true,
+    TyRefVar { inner } => nullable_place(inner),
+    TyRewritten { inner } => nullable_place(inner),
+    _ => false
+  }
+}
+
 fn lambda_instance_delivers(e: el::El, inst: integer, ret: ir::TypeT, a: integer) {
   rb = el_types::base(match ret { TyOptional { inner } => inner, _ => ret });
   if !(rb is TyVector) {
@@ -1823,7 +1832,7 @@ fn lambda_instance_delivers(e: el::El, inst: integer, ret: ir::TypeT, a: integer
   if buf < 0 || buf >= len(vars.vars) || !vars.vars[buf]!.argument {
     return;
   }
-  cx = Delivery { buf: buf, elm_tp: el_ex_vector::append_row(e, elm), tp: ir::TyVector { inner: elm, dep: [buf] } };
+  cx = Delivery { buf: buf, replace: nullable_place(ret), elm_tp: el_ex_vector::append_row(e, elm), tp: ir::TyVector { inner: elm, dep: [buf] } };
   code = deliver_returns(e, cx, el::def(e, inst).code[0] ?? ir::NdNull);
   match code {
     NdBlock { block } => {
@@ -1839,8 +1848,9 @@ fn lambda_instance_delivers(e: el::El, inst: integer, ret: ir::TypeT, a: integer
   e.b.data.definitions[inst].returned = [el_types::with_deps(ret, [a])];
 }
 
-// The copy of a template lambda instance's exits into its return buffer.
-struct Delivery { buf: integer, elm_tp: integer, tp: ir::TypeT }
+// The copy of a template lambda instance's exits into its return buffer (`replace` for a
+// `vector<T>?`, where `OpReplaceVector` carries an absent list over without turning it empty).
+struct Delivery { buf: integer, replace: boolean, elm_tp: integer, tp: ir::TypeT }
 
 // Every `return x` in `n`: its leaves delivered.
 fn deliver_returns(e: el::El, cx: Delivery, n: ir::Node) -> ir::Node {
@@ -1865,7 +1875,7 @@ fn deliver_returns(e: el::El, cx: Delivery, n: ir::Node) -> ir::Node {
     NdIf { cond, t, f } => ir::NdIf { cond: deliver_returns(e, cx, cond), t: deliver_returns(e, cx, t), f: deliver_returns(e, cx, f) },
     NdDrop { inner } => ir::NdDrop { inner: deliver_returns(e, cx, inner) },
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: deliver_returns(e, cx, inner) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: deliver_returns(e, cx, inner) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var, idx, inner: deliver_returns(e, cx, inner) },
     _ => n
   }
 }
@@ -1902,15 +1912,20 @@ fn deliver_leaf(e: el::El, cx: Delivery, n: ir::Node) -> ir::Node {
   }
 }
 
-// `x` copied into the buffer: cleared and appended to, a variable only where it is not the
-// buffer's own store.
+// `x` copied into the buffer: `OpReplaceVector` for a `vector<T>?` (carrying an absent list
+// over), or cleared and appended to otherwise; a variable only where it is not the buffer's
+// own store.
 fn deliver_copy(e: el::El, cx: Delivery, x: ir::Node) -> ir::Node {
   buf = ir::NdVar { n: cx.buf };
-  clear = el::cl(e, "OpClearVector", [buf]);
-  append = el::cl(e, "OpAppendVector", [buf, x, ir::NdInt { n: cx.elm_tp }]);
+  copy = [buf, x, ir::NdInt { n: cx.elm_tp }];
+  fill: vector<ir::Node> = if cx.replace {
+    [el::cl(e, "OpReplaceVector", copy)]
+  } else {
+    [el::cl(e, "OpClearVector", [buf]), el::cl(e, "OpAppendVector", copy)]
+  };
   ops: vector<ir::Node> = match el_ir::unspan(x) {
-    NdVar { n: s } => [el_ir::v_if(el::cl(e, "OpDistinctStore", [ir::NdVar { n: s }, buf]), ir::NdInsert { items: [clear, append] }, ir::NdNull)],
-    _ => [clear, append]
+    NdVar { n: s } => [el_ir::v_if(el::cl(e, "OpDistinctStore", [ir::NdVar { n: s }, buf]), ir::NdInsert { items: fill }, ir::NdNull)],
+    _ => fill
   };
   el_ir::v_block(ops + [buf], cx.tp, "one_buffer_vec_copy")
 }

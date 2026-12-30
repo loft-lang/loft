@@ -499,6 +499,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
 // (`@FR-F-Ret`): the substitution drops them, and they say which argument the answer borrows.
 fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text) -> integer {
   d = el::add_def(e, nm, ir::Position { ..el::def(e, g).position }, el::DT_FUNCTION);
+  e.instance_origins += [el::InstanceOrigin { d: d, template: g, vars: b.vars, types: b.types }];
   // `@FR-Cap-Call` — the instance is the template at these types, behind the same gate.
   e.b.data.definitions[d].cap = el::def(e, g).cap;
   ai = 0;
@@ -2839,10 +2840,10 @@ fn join_leaves(e: el::El, f: ir::Function, n: ir::Node, params: vector<integer>,
         // A temp the branch itself hoists its subject into (`v[0] ?? d`, `v[0]!`) is that
         // subject; any other local owns what it holds.
         subject = hoisted_subject(root, v);
-        if subject is NdNull || (match el_ir::unspan(subject) { NdVar { n: sv } => sv == v, _ => false }) {
+        if len(subject) == 0 || (match el_ir::unspan(subject[0]!) { NdVar { n: sv } => sv == v, _ => false }) {
           marks[0] = 1;
         } else {
-          join_leaves(e, f, subject, params, marks, root);
+          join_leaves(e, f, subject[0]!, params, marks, root);
         }
       }
     },
@@ -2851,14 +2852,15 @@ fn join_leaves(e: el::El, f: ir::Function, n: ir::Node, params: vector<integer>,
   }
 }
 
-// What the branch `n` binds its own temp `v` to, or `NdNull` where it binds it to nothing.
-fn hoisted_subject(n: ir::Node, v: integer) -> ir::Node {
+// What the branch `n` first binds its own temp `v` to; empty where it binds it to nothing.  (A temp
+// that starts at null, as a copied view's does, is bound: it holds no value the arm built.)
+fn hoisted_subject(n: ir::Node, v: integer) -> vector<ir::Node> {
   match el_ir::unspan(n) {
-    NdSet { var, inner } => if var == v { return inner; },
+    NdSet { var, inner } => if var == v { return [inner]; },
     NdBlock { block } => {
       for o in block[0].operators {
         hb = hoisted_subject(o, v);
-        if !(hb is NdNull) {
+        if len(hb) > 0 {
           return hb;
         }
       }
@@ -2866,18 +2868,18 @@ fn hoisted_subject(n: ir::Node, v: integer) -> ir::Node {
     NdInsert { items } => {
       for o in items {
         hi = hoisted_subject(o, v);
-        if !(hi is NdNull) {
+        if len(hi) > 0 {
           return hi;
         }
       }
     },
     NdIf { t, f: el } => {
       ht = hoisted_subject(t, v);
-      return if ht is NdNull { hoisted_subject(el, v) } else { ht };
+      return if len(ht) > 0 { ht } else { hoisted_subject(el, v) };
     },
     _ => {}
   }
-  ir::NdNull
+  []
 }
 
 pub fn bare_param_leaf(f: ir::Function, n: ir::Node) -> boolean {

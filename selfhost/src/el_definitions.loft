@@ -3127,6 +3127,12 @@ pub fn reserve_late_return_buffers(e: el::El) {
     if held {
       continue;
     }
+    // A first pass that calls a parameter's default gives it no buffer, for there is none yet.
+    // Its file's header says so, or a caller that places the file numbers the buffer's variable
+    // elsewhere than one that reads it (`el_ex_call`).
+    if ir::def_label(d).contains("___dflt_") {
+      per_file::set_declared(e.placed, d#index, len(d.attributes));
+    }
     a = el::attribute("__retbuf", rt);
     a.hidden = true;
     a.name_made = true;
