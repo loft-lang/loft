@@ -117,7 +117,8 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> el_vars::KeyRang
   }
   pre: vector<ir::Node> = [];
   // (A call of a program function answering a sorted or an index, or a field of its answer that is
-  // one (loft#3283), is evaluated once, its answer held in `_vector_N` — `hold_loop_source`, loft#2579 — and walked there.)
+  // one (loft#3283), is evaluated once, its answer held in `_vector_N` — `hold_loop_source`,
+  // loft#2579 — and walked there.)
   if cv < 0 && keyed_call_source(e, n) {
     cx = el_ex_assign::expression(e, vars, n);
     if el_types::unlink(cx.tp) is TyOptional {
