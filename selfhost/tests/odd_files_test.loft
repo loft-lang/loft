@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — `loft` among files that are made with the tools of the machine: a link that leads nowhere, and a file with
+// more bytes than a list can count.
+//
+// CHANNEL: what `loft` prints and its exit code.
+// WITNESS: a list that misses a name, a read that goes on.
+// HOLDS: how a file is read or listed in the ordinary case, which the tests of the file library hold.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use process;
+use said;
+
+fn windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn folder() -> text {
+  d = "{temp_dir() ?? "."}/loft_odd_files_{ticks()}";
+  assert(mkdir_all(d).ok(), "the folder {d}");
+  d
+}
+
+fn run(dir: text, words: vector<text>) -> process::Run {
+  c: process::Command = "env";
+  c.argv += ["-C", dir] + words;
+  c.run(timeout: 120000)
+}
+
+// (Windows makes a link only for a user who may.)
+fn test_a_link_that_leads_nowhere_is_listed() {
+  if windows() { return; }
+  d = folder();
+  assert(mkdir_all("{d}/in").ok(), "in");
+  _ = file("{d}/in/a.txt").write("a");
+  _ = file("{d}/in/c.txt").write("c");
+  link: process::Command = "ln -s /nonexistent_target {process::path("{d}/in/b_dangle")}";
+  assert(link.run().ok, "a link");
+  _ = file("{d}/p.loft").write("fn main() {{\n  list = file(\"in\").files();\n  println(\"{{list.len()}}\");\n}}\n");
+  for backend in ["--interpret", "--native"] {
+    r = run(d, [beside(), "--no-warnings", backend, "p.loft"]);
+    assert(r.stdout == "3\n", "{backend}: {r.stdout}{r.stderr}");
+  }
+  said::clear_dir(d);
+}
+
+// 4 GiB and 10 bytes, with no block on the disk: refused by its size, before a byte is read.  (Where the file system
+// gives the file its blocks no test makes one.)
+fn test_a_file_of_more_bytes_than_a_list_counts_is_not_read() {
+  if windows() { return; }
+  d = folder();
+  _ = file("{d}/small.bin").write("0123456789");
+  _ = file("{d}/p.loft").write("fn main() {{\n  b = read_bytes(env_variable(\"F\") ?? \"\");\n  println(\"read {{len(b)}}\");\n}}\n");
+  big = run(d, ["sh", "-c", "dd if=/dev/zero of=big.bin bs=1 count=1 seek=4294967305 2> /dev/null; du -k big.bin"]);
+  if big.ok && ((big.stdout.split('\t')[0] ?? "") as integer? ?? 9999) < 1024 {
+    for backend in ["--interpret", "--native"] {
+      small = run(d, ["F=small.bin", beside(), "--no-warnings", backend, "p.loft"]);
+      assert(small.stdout == "read 10\n", "{backend}: {small.stdout}{small.stderr}");
+      r = run(d, ["F=big.bin", beside(), "--no-warnings", backend, "p.loft"]);
+      assert(!r.ok && r.stdout == "", "{backend}: {r.stdout}{r.stderr}");
+      assert(r.stderr.contains("Vector capacity overflow: count=4294967295 size=1"), "{backend}: {r.stderr}");
+    }
+  }
+  said::clear_dir(d);
+}

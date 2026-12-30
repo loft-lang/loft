@@ -128,10 +128,13 @@ pub fn seeded_function_types() -> Vec<String> {
 
 /// Is a native program to be built file by file?  Yes, unless `LOFT_PER_FILE=0` (or empty),
 /// which builds it as one front end, for bisecting.  Which builds take it is the caller's:
-/// `main` and the test runner, each of which [`want`]s it once it has decided.
+/// `main` and the test runner, each of which [`want`]s it once it has decided.  Never with
+/// `cl`: units are compiled apart with gcc's command line alone (`c_driver::split_build`), and
+/// `cl`, handed the units in one file, finds the runtime in it once per unit.
 #[must_use]
 pub fn asked() -> bool {
     crate::env_once!(std::env::var("LOFT_PER_FILE").map_or(true, |v| !v.is_empty() && v != "0"))
+        && !crate::platform::c_compiler_is_msvc(&crate::platform::c_unit_compiler())
 }
 
 /// Set when this process has decided to build per file, before its first parse.

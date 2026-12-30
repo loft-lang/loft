@@ -267,3 +267,33 @@ fn main() { a: vector<A690> = [A690{v:1}]; b: vector<B690> = [B690{v:2}];
 n = 0; for _ in a { n += 1; } for _ in b { n += 1; } }
 --- both 0
 Warning[never-read]: Variable n is never read at issue_690_loop_variable_binds_its_own_type.9.loft:4:4
+=== main_releases_a_struct_it_answers
+struct P { x: integer }
+fn main() -> P { P { x: 1 } }
+--- native 0 LOFT_NATIVE_LEAK_CHECK=1
+=== main_releases_a_nullable_struct_it_answers
+struct P { x: integer, t: text }
+fn mk(c: boolean) -> P? { if c { P { x: 1, t: "a" } } else { null } }
+fn main() -> P? { mk(true) }
+--- native 0 LOFT_NATIVE_LEAK_CHECK=1
+=== main_releases_an_enum_with_data_it_answers
+enum E { A { n: integer, v: vector<integer> }, B }
+fn main() -> E { A { n: 3, v: [1,2] } }
+--- native 0 LOFT_NATIVE_LEAK_CHECK=1
+=== main_releases_a_tuple_it_answers
+fn main() -> (integer, text) { (3, "a") }
+--- native 0 LOFT_NATIVE_LEAK_CHECK=1
+=== main_releases_a_constant_it_answers
+struct P { x: integer }
+const Q = P { x: 4 };
+fn main() -> P { Q }
+--- native 0 LOFT_NATIVE_LEAK_CHECK=1
+=== main_releases_a_struct_with_a_hash_it_answers
+struct P { x: integer }
+struct H { h: hash<P[x]> }
+fn main() -> H { a = H {}; a.h += [P { x: 1 }]; a }
+--- native 0 LOFT_NATIVE_LEAK_CHECK=1
+=== main_answers_a_struct_of_numbers_in_a_shipped_build
+struct P { x: integer }
+fn main() -> P { P { x: 1 } }
+--- native 0 --ship

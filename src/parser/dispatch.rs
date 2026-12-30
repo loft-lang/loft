@@ -1816,11 +1816,17 @@ impl Parser {
         if main == u32::MAX || self.data.def_type(main) != DefType::Dynamic {
             return None;
         }
-        let fallback = match self.select_overload(source, &name, &routed) {
+        let sel = self.select_overload(source, &name, &routed);
+        let fallback = match sel {
             Selection::One(d) => Some(d),
             _ => None,
         };
         let positions = self.dynamic_positions(main, &routed, fallback.is_some());
+        // A call whose kinds are known has no caller here to say what it cannot decide.
+        if positions.is_empty() && !matches!(sel, Selection::One(_) | Selection::NotDecidable) {
+            self.report_dynamic_leaf(&name, &routed, &routed, &sel);
+            return None;
+        }
         let dyn_name = format!("{bare}__w{world}");
         let built =
             self.build_specialisation(source, &name, &routed, &positions, &dyn_name, fallback);
