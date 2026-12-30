@@ -70,18 +70,14 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   tests of `selfhost/tests/` stand first and took its whole time.  The order of the run is changed by another hand;
   yours are the long tests: `called_test`, `pages_run_test`, `env_switches_test`, `placement_test` and `images_test`
   took five minutes or more each, `op_names_test` and `publish_test` came past their limit or near it.
-- **New in that run**, both halves: `debug_reverse_test` and `profile_inproc_test` end with exit 1 (`selfhost/tests/`).
-  `image_reads_test` interpreted, `test_a_page_fetched_ahead_is_not_fetched_again` ("store_load_keys"), right compiled;
-  `serve_test` compiled, `test_a_program_beside_the_session`, right interpreted.  Past their limit as well: `fill_test`,
-  `lazy_facts_test`, `types_test`, `bodies` and, interpreted only, `slot_matrix_test`.
-  `said_lints_test` and `small_programs_test` failed there with the Rust loft too: those are not yours.
-- **Past their time limit in the last full round**, in `selfhost/tests/`: nine tests are inside it on this machine since
-  their module lists were cut; the next round says whether they are on GitHub (`store_records_test` had 240 of 300 s).
-  A module list is cut by moving a shared rule to where both can read it, never by writing it twice:
-  `one_op_wrapper` stands in `opt_split_table.loft` and again in `scope_wrapper.loft`; give it one home in `lib/loft_ir`.
-  Interpreted past the limit and compiled with a failing test: `abstract_alias_test`, `env_switches_test`,
-  `superseded_lib_test` and `placement_test`; read that failure first, it may be the limit inside the test.  Look
-  whether they pull in the umbrella packages, as the eight did.  The limit stays.
+- **Joined since**: one home for `one_op_wrapper` in `lib/loft_ir`, `debug_reverse_test` and `profile_inproc_test`, the
+  package and registry tests without the elaborator, `image_reads_test`, `serve_test`, and shorter module lists for
+  `types_test`, `frame_test` and `lazy_facts_test`.  The next round on the base says what is still past its limit: read
+  that first.  The limit stays, and a module list is cut by moving a shared rule to where both can read it.
+- **Perhaps left of that run**: `bodies`, and interpreted only `slot_matrix_test`; interpreted past the limit and compiled
+  with a failing test: `abstract_alias_test`, `env_switches_test`, `superseded_lib_test` and `placement_test`.  Read that
+  failure first, it may be the limit inside the test.  `said_lints_test` and `small_programs_test` failed there with
+  the Rust loft too: those are not yours.
 - **A right program is refused**: `return g(mk, n);` before the end of a named function that answers a list.  The Rust
   runs it; three cells of `H-Drop` with a generic that answers a list show it.
 - **`E-Place/a-read-beside-a-key-that-moves-its-list-has-the-record-as-it-was`**: `test_a_hash` fails, "bound null".

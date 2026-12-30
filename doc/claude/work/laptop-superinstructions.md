@@ -20,8 +20,8 @@ is right.  What is wrong, and is the work:
 | Program, with `n = 300` | Answers | By the rule |
 |---|---|---|
 | `vector<i8>` from `n + i` | `[-128,-128]` | `[0,0]` |
-| `vector<u32>` from `i - 5` | `[4294967291,4294967292]` | `[0,0]`, (I-Narrow-U32) |
-| `vector<i32>` from `5000000000 + i` | `[705032704,705032705]` | null, what an `i32` element answers for `+=` (C127's `templates()` row) |
+| `vector<u32>` from `i - 5` | the two numbers plus 2³² | `[0,0]`, (I-Narrow-U32) |
+| `vector<i32>` from `n * n * n * n + i` | the low 32 bits | null, what an `i32` element answers for `+=` (C127's `templates()` row) |
 | `vector<u8>` from `(n + i) ?? 7` | `[0,0]` | `[7,7]` |
 | `vector<u8?>` from `n + i` | `[null,null]` | right |
 
