@@ -502,6 +502,8 @@ fn terms_findings(extra: &[(&str, &str)]) -> Vec<String> {
         .env("LOFT_NO_NCC_ADVANCE_SUBJECT", "1")
         // The witness of the arm that owns covers the lift as well.
         .env("LOFT_NO_NCC_ARM_OWNER_BASE", "1")
+        // So does the lift's guard against the store each arm answers.
+        .env("LOFT_NO_NCC_REF_ARM_WITNESS", "1")
         .env("LOFT_NO_CACHE", "1");
     for (k, v) in extra {
         cmd.env(k, v);
@@ -522,7 +524,8 @@ fn terms_findings(extra: &[(&str, &str)]) -> Vec<String> {
 /// @falsified-at: hand-measured by the run that wrote this test.
 ///   CHANNEL: the checker's `RED` / `SHAPE` lines on stderr.
 ///   ARMED: LOFT_NO_NCC_LITERAL_WITNESS=1 + LOFT_NO_NCC_ADVANCE_SUBJECT=1 +
-///   LOFT_NO_NCC_ARM_OWNER_BASE=1 (set by the test: the defect the findings report).
+///   LOFT_NO_NCC_ARM_OWNER_BASE=1 + LOFT_NO_NCC_REF_ARM_WITNESS=1 (set by the test: the
+///   defect the findings report).
 ///   WITNESS: with `terms::raw` answering true, the lines name `__ref_1` and the test fails.
 ///   HOLDS: the interpreter (the checker is the same on every backend).
 #[test]
