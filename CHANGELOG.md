@@ -1184,6 +1184,12 @@ and so did `(a, b) = f()` where `f` answers a list that may be absent (loft#3474
 **A hash, index or sorted list in a tuple takes what is written to it.**  `t.0 = [L { n: 7 }]` left it empty,
 or stopped the program, and records appended from a name or a `[for …]` were lost (loft#3504).
 
+**A slice that nothing reads is warned about.**  `e.v[0..1];` as a statement of its own stopped the compiler.
+It now runs, and gives the warning that other unused values give (loft#3477).
+
+**A `null` in a tuple with nothing to say its type is an error.**  `t = (null, 5)` was accepted and stopped the
+compiler later.  Give the tuple a type: `t: (integer?, integer) = (null, 5)` (loft#3489).
+
 **The filter of a loop can take the fields of a variant, and braces that are taken as fields say so.**
 `for d in shapes if d is Dot { r } { total += r; }` and `[for d in shapes if d is Dot { r } { r * 2 }]` stopped the
 compiler, and so did `[for d in shapes if d is Dot { d }]`, where the braces name fields of `Dot` and no body is

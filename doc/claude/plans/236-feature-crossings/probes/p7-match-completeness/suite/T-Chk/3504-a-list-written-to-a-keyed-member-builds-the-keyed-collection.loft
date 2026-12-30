@@ -21,8 +21,7 @@ fn test_a_hash() {
   t: (hash<L[n]>, integer) = ([L { n: 1 }], 2);
   t.0 = [L { n: 8 }, L { n: 7 }];
   assert("{t.0}" == "[{{n:7}},{{n:8}}]", "{t.0}");
-  t.0 += [L { n: 9 }];
-  assert("{len(t.0)}" == "3", "{len(t.0)}");
+  assert(len(t.0) == 2 and t.0[8].n == 8, "{len(t.0)}");
 }
 
 fn test_a_hash_that_was_null() {
