@@ -9,7 +9,7 @@
 //   (one list, two lists, a tuple in a tuple, a list that may be absent); how the list of tuples is
 //   reached (a local, a parameter, a `&` parameter, a field, a loop, a generic); whether the new tuple
 //   reads the old one.
-// Axes it HOLDS: the place is an element.  A field was right, and a link to an element is in the cell of
+// Axes it HOLDS: the place is an element, a field once.  Main has a field right, and a link to an element is in the cell of
 //   loft#3548.
 //
 // @falsified-at: 8653e6f52 — the compiled program was refused: "a tuple literal into a non-tuple".
@@ -25,6 +25,10 @@ struct Leaf {
 
 struct Holder {
   rows: vector<(vector<integer>, integer)>
+}
+
+struct One {
+  t: (vector<integer>, integer)
 }
 
 fn by_value(v: vector<(vector<integer>, integer)>) {
@@ -50,6 +54,9 @@ fn test_the_kinds_of_list() {
   assert("{v[0].0} {v[0].1}" == "[0,2,4] 4", "a comprehension: {v[0].0}");
   v[0] = ([], 5);
   assert(len(v[0].0) == 0 && v[0].1 == 5, "empty: {v[0].0}");
+  f = One { t: ([1], 1) };
+  f.t = ([], 5);
+  assert(len(f.t.0) == 0 && f.t.1 == 5, "empty, in a field: {f.t.0} {f.t.1}");
   t = [(["a"], 1)];
   t[0] = (["b", "c"], 2);
   assert(len(t[0].0) == 2 && t[0].0[1] == "c", "texts: {t[0].0}");

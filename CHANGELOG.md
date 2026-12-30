@@ -1253,6 +1253,14 @@ generic struct, `b.t = (x, 2)` (loft#3536).
 **A generic's list of tuples takes a member that may be absent.**  `fn mk<T>(x: T) -> vector<(T?, integer)> {
 [(x, 2)] }` was refused, while the same function written for one type was accepted (loft#3537).
 
+**A tuple with a record in it keeps its numbers where the widths differ.**  A function's `(u8, u16, L)` that
+went into an `(integer, integer, L)` gave wrong numbers, and 300 went into a `u8` as 44 without a word.  The
+first is right now, and the second is refused, as it was for a tuple of only numbers (loft#3556).
+
+**A list built from another list's tuples leaves them there.**  `w: vector<(integer, float)> = [for x in v { x }]`
+over a list of `(integer, integer)` gave the right numbers and then stopped with an error, and with a filter it
+crashed (loft#3557).
+
 **The prompt takes the names a file takes.**  `struct Other { z: integer }` was refused at the prompt because
 the standard library has an enum variant of that name, while a file accepts it.  Your own names go first now,
 as in a file (loft#3516).

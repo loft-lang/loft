@@ -1,0 +1,59 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rule: `@FR-O-Borrow` with `@FR-C-Tuple` (loft#3557).
+// A comprehension that answers its loop's tuple, into a list whose tuples have a member of another type,
+// reads the item through the list that owns it: that list keeps it.
+//
+// Axes it MOVES: the member (a float, a number that may be absent, beside a record, a record that may be
+//   absent); the comprehension (plain, filtered, over an index, a function's answer); the way around (a
+//   declared local in the body).
+// Axes it HOLDS: the source list lives on and is read after.
+//
+// @falsified-at: 0a1dcdde8 — right values, then "a store was freed twice"; the filtered one panics
+//   interpreted: "Store access out of bounds".
+//   CHANNEL: the double release, exit 1; both backends.
+//   WITNESS: `w: vector<(integer, float)> = [for x in v { x }];`.
+//   ARMED: LOFT_REFREE_FAILS=1.
+//   HOLDS: a list whose tuple type is the same, and one filled by `+=`, pass there.
+// @catches: LOFT_NO_TUPLE_CHOICE_COPY — the switch gives the place that holds the item an owner's release
+//   beside the list's own.
+
+struct Leaf {
+  n: integer
+}
+
+fn floats(v: vector<(integer, integer)>) -> vector<(integer, float)> {
+  [for x in v { x }]
+}
+
+#test
+fn test_the_member() {
+  v = [(7, 8), (5, 6)];
+  a: vector<(integer, float)> = [for x in v { x }];
+  assert("{a[0].0} {a[0].1} {a[1].0} {a[1].1}" == "7 8 5 6", "a float: {a[0].1} {a[1].1}");
+  b: vector<(integer?, integer)> = [for x in v { x }];
+  assert("{b[0].0 ?? -1} {b[1].1}" == "7 6", "one that may be absent: {b[0].0 ?? -1}");
+  assert("{v[0].0} {v[1].1}" == "7 6", "the source stays: {v[0].0}");
+  r = [(Leaf { n: 1 }, 2), (Leaf { n: 3 }, 4)];
+  c: vector<(Leaf, float)> = [for x in r { x }];
+  assert("{c[0].0.n} {c[1].0.n} {c[1].1}" == "1 3 4", "beside a record: {c[0].0.n} {c[1].0.n}");
+  c[0].0.n = 9;
+  d: vector<(Leaf?, integer)> = [for x in r { x }];
+  assert("{d[0].0.n ?? -1} {d[1].1}" == "1 4", "a record that may be absent: {d[0].0.n ?? -1}");
+  assert("{r[0].0.n} {r[1].0.n}" == "1 3", "the records stay: {r[0].0.n}");
+}
+
+#test
+fn test_the_comprehension() {
+  v = [(7, 8), (0, 1), (5, 6)];
+  a: vector<(integer, float)> = [for x in v if x.0 > 1 { x }];
+  assert(len(a) == 2 && a[0].1 == 8.0 && a[1].1 == 6.0, "filtered: {len(a)}");
+  b: vector<(integer, float)> = [for i in 0..2 { v[i] }];
+  assert(len(b) == 2 && b[0].1 == 8.0 && b[1].1 == 1.0, "over an index: {len(b)}");
+  c = floats(v);
+  assert(len(c) == 3 && c[2].1 == 6.0, "a function's answer: {len(c)}");
+  d: vector<(integer, float)> = [for x in v { t: (integer, float) = x; t }];
+  assert(len(d) == 3 && d[0].1 == 8.0, "a local in the body: {len(d)}");
+  assert(v[2].1 == 6, "the source stays: {v[2].1}");
+}
