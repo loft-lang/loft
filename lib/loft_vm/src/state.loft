@@ -46,6 +46,8 @@ pub struct State {
   // asserting.  "" when no such call ended the run.
   pub asked_path: text,
   pub asked_line: integer,
+  // Where the code a running program took over begins (`extended`), 0 for none.
+  pub taken_from: integer,
   pub asked_col: integer,
   pub relayed_frames: vector<text>,
   // `@FR-R-DispatchStop` — set with `fault` (`stop`): what the dispatch loop tests each step.
@@ -457,7 +459,7 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, asked_path: "", asked_line: 0, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on() || crt::trace_db() || crt::told_stores() || (env_variable("LOFT_REFREE_FAILS") ?? "0") != "0", trace_db: crt::trace_db(), soft_halt: soft_halt_on(), fnref_nat: [], fnref_dest: [], lazy_on: false, lazy_drivers: [], lazy_refusal: "", lazy_at: [], lazy_key: null, text_slots: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false, asked_col: 1, relayed_frames: [], upgrades: img.upgrades, version: img.version, placed_slot: [], placed_def: -1, placed_args: 0 };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, asked_path: "", asked_line: 0, taken_from: 0, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on() || crt::trace_db() || crt::told_stores() || (env_variable("LOFT_REFREE_FAILS") ?? "0") != "0", trace_db: crt::trace_db(), soft_halt: soft_halt_on(), fnref_nat: [], fnref_dest: [], lazy_on: false, lazy_drivers: [], lazy_refusal: "", lazy_at: [], lazy_key: null, text_slots: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false, asked_col: 1, relayed_frames: [], upgrades: img.upgrades, version: img.version, placed_slot: [], placed_def: -1, placed_args: 0 };
   unlike = op_names::unlike(img.ops, op_table::names());
   if unlike != "" {
     s.stop(unlike);
@@ -547,6 +549,7 @@ fn add_consts(s: State, img: ir::RunImage, from: integer) {
 // `starts` may say another place for a function.  The run goes on with it; what it stands in stays as it was.
 pub fn extended(self: State, img: ir::RunImage, consts_from: integer) {
   self.held_before += [self.code_held];
+  if self.taken_from == 0 { self.taken_from = self.code_len; }
   self.code = img.code;
   self.code_len = len(img.code);
   self.code_held = crt::hold_bytes(img.code);
@@ -1352,13 +1355,7 @@ pub fn load_table(self: State) {
   if self.table_loaded {
     return;
   }
-  rows: vector<types::Row> = [];
-  for tp in 0..len(self.types) {
-    if len(self.types[tp]!.parts) > 0 {
-      rows += [types::row(self.types, tp)];
-    }
-  }
-  _ = crt::load_types(types::flat(rows), len(self.types));
+  _ = crt::load_types(types::flat_of(self.types), len(self.types));
   self.table_loaded = true;
 }
 

@@ -348,7 +348,9 @@ static void loft_sock_nap(loft_cx *cx, int64_t ms) {
 #endif
 }
 
-/* Connect within `ms`: 1 when the TCP handshake completed. */
+/* Connect within `ms`: 1 when the TCP handshake completed.  What is written then leaves at once (`TCP_NODELAY`): each
+ * message here is one write, and a TLS handshake ends in three, of which the third waited 40 ms or more for an answer
+ * to the second. */
 static int loft_sock_connect_within(loft_cx *cx, int fd, const struct sockaddr *a, socklen_t al, int64_t ms) {
     loft_sock_blocking(cx, fd, 0);
 #if defined(_WIN32)
@@ -363,6 +365,7 @@ static int loft_sock_connect_within(loft_cx *cx, int fd, const struct sockaddr *
         if (loft_sock_pending_error(cx, fd) != 0) return 0;
     }
     loft_sock_blocking(cx, fd, 1);
+    loft_sock_flag(cx, fd, IPPROTO_TCP, TCP_NODELAY, 1);
     return 1;
 }
 #endif

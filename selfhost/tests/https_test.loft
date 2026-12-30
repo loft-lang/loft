@@ -7,8 +7,8 @@
 //
 // CHANNEL: the program's lines, its error output, and what the server saw: a request it saw crossed the handshake,
 // and the bytes it sent say whether the image crossed whole.
-// Each case is a program of its own, for the certificates are read once.  The server is Python with its `ssl`; the
-// tests stop at their first line where there is no bash or no such Python.
+// Each case is a program of its own, for the certificates are read once; the programs of one server run at one time.
+// The server is Python with its `ssl`; the tests stop at their first line where there is no bash or no such Python.
 // @ARGS: --lib lib/process/src --no-warnings
 use process;
 
@@ -29,14 +29,15 @@ fn beside() -> text {
 }
 
 // `server.py <directory> <address> tls|plain ranges|whole <certificates>`: its port is its first line, and each
-// request that reached it another: `<path> <range or -> <bytes sent>`.
-const SERVER = `import http.server, ssl, sys, os
+// request that reached it another: `<program> <path> <range or -> <bytes sent>`, asked as `/<program><path>`.
+const SERVER = `import http.server, socketserver, ssl, sys, os
 root, bind, tls, ranges, certs = sys.argv[1:6]
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
-        p = os.path.join(root, self.path.lstrip("/"))
-        data = b"hello-tls" if self.path == "/probe" else open(p, "rb").read() if os.path.isfile(p) else None
+        who, name = self.path.lstrip("/").split("/", 1)
+        p = os.path.join(root, name)
+        data = b"hello-tls" if name == "probe" else open(p, "rb").read() if os.path.isfile(p) else None
         asked = self.headers.get("Range")
         body, code, more = data or b"", 200 if data is not None else 404, None
         if asked and ranges == "ranges" and data is not None:
@@ -49,10 +50,13 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         if more: self.send_header("Content-Range", more)
         self.send_header("Content-Length", str(len(body))); self.send_header("Connection", "close"); self.end_headers()
-        print(self.path, asked or "-", len(body), flush=True)
+        # (In one write: the lines of two requests at one time stay whole.)
+        os.write(1, (" ".join([who, "/" + name, asked or "-", str(len(body))]) + chr(10)).encode())
         self.wfile.write(body)
 class S(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    # (Without a name for this address looked up, which a Mac takes seconds for.)
+    def server_bind(self): socketserver.TCPServer.server_bind(self)
     def handle_error(self, *a): pass
     def finish_request(self, sock, who):
         if tls == "tls": sock = made.wrap_socket(sock, server_side=True)
@@ -150,27 +154,53 @@ fn dropped(d: text) {
   _ = gone.run();
 }
 
-// The program of `d`, with the shell's `names` beside it when there are any, against a server at `bind`, asked for by the name `host`.
-fn asked(d: text, backend: text, bind: text, host: text, tls: boolean, ranges: boolean, trusted: boolean) -> Case {
+// One run of a program of the folder: `names` are the shell's, and hold for it alone.
+struct Run {
+  backend: text,
+  program: text = "p.loft",
+  host: text = "127.0.0.1",
+  trusted: boolean = true,
+  names: text = "",
+}
+
+struct Server { bind: text = "127.0.0.1", tls: boolean = false, ranges: boolean = true }
+
+// The programs of `d` against one server, four at a time: each asks under a name of its own, so what the server saw
+// of it is known.
+fn asked(d: text, s: Server, runs: const vector<Run>) -> vector<Case> {
   certs = "{top()}/tests/fixtures/tls";
+  scheme = if s.tls { "https" } else { "http" };
+  for r in runs {
+    k = 100 + r#index;
+    trust = if r.trusted { "export SSL_CERT_FILE=\"$CERTS/ca.pem\"" } else { ":" };
+    _ = file("{d}/j{k}").write(`unset SSL_CERT_DIR SSL_CERT_FILE; {trust}
+export BASE="{scheme}://{r.host}:$P/{k}"; {r.names}
+WS=$((P < 40000 ? P + 9000 + {k} : P - 9000 - {k})) LOFT_TIMEOUT=120 "$L" --{r.backend} --no-warnings --lib "$LIB" {r.program} > out{k} 2> err{k}
+`);
+  }
   script = `cd "$1" || exit 9; : > seen
-python3 server.py "$1" "$4" "$6" "$7" "$8" > seen 2> server.err & s=$!
+python3 server.py "$1" "$3" "$4" "$5" "$6" > seen 2> server.err & s=$!
 k=0; while [ $k -lt 200 ] && [ ! -s seen ]; do sleep 0.05; k=$((k+1)); done
-p=$(head -1 seen); unset SSL_CERT_DIR SSL_CERT_FILE
-[ "$9" = trusted ] && export SSL_CERT_FILE="$8/ca.pem"
-[ "$6" = tls ] && scheme=https || scheme=http
-export BASE="$scheme://$5:$p"; [ -f names ] && . ./names
-WS=$((p < 40000 ? p + 9000 : p - 9000)) LOFT_TIMEOUT=120 "$2" "--$3" --no-warnings --lib "${{10}}" p.loft > out 2> err
-kill $s; echo ran`;
-  words = [script, "sh", d, beside(), backend, bind, host, if tls { "tls" } else { "plain" }, if ranges { "ranges" } else { "whole" }, certs, if trusted { "trusted" } else { "not" }, "{top()}/lib"];
+P=$(head -1 seen); L=$2; CERTS=$6; LIB=$7; export P L CERTS LIB
+ls j[0-9]* | xargs -n 1 -P 4 bash
+kill $s; rm j[0-9]*; echo ran`;
+  words = [script, "sh", d, beside(), s.bind, if s.tls { "tls" } else { "plain" }, if s.ranges { "ranges" } else { "whole" }, certs, "{top()}/lib"];
   c: process::Command = "bash {process::flag("-c")} {process::args(words)}";
-  r = c.run(timeout: 250000);
-  assert(r.stdout.contains("ran"), "{r.stdout}{r.stderr}");
-  seen: vector<text> = [];
+  ran = c.run(timeout: 250000);
+  assert(ran.stdout.contains("ran"), "{ran.stdout}{ran.stderr}");
   lines = (file("{d}/seen").content() ?? "").split('\n');
   assert(len(lines) > 1, "the server began: {file("{d}/server.err").content() ?? ""}");
-  for i in 1..len(lines) { if lines[i] != "" { seen += [lines[i] ?? ""]; } }
-  Case { out: file("{d}/out").content() ?? "", err: file("{d}/err").content() ?? "", seen: seen }
+  out: vector<Case> = [];
+  for r in runs {
+    k = 100 + r#index;
+    seen = [for l in lines if l.starts_with("{k} ") { l[4..] }];
+    out += [Case { out: file("{d}/out{k}").content() ?? "", err: file("{d}/err{k}").content() ?? "", seen: seen }];
+  }
+  out
+}
+
+fn on_both(names: text = "", trusted: boolean = true) -> vector<Run> {
+  [for b in BACKENDS { Run { backend: b, names: names, trusted: trusted } }]
 }
 
 const BACKENDS = ["interpret", "native"];
@@ -178,11 +208,10 @@ const BACKENDS = ["interpret", "native"];
 fn test_a_certificate_the_machine_trusts_lets_a_load_and_a_fetch_across() {
   if !ready() { return; }
   d = made(WHOLE, "WROTE true");
-  for backend in BACKENDS {
-    for host in ["127.0.0.1", "localhost"] {
-      r = asked(d, backend, "127.0.0.1", host, true, true, true);
-      assert(r.out.contains("LOAD ok=true h13=1300") && r.out.contains("FETCH status=200 body=hello-tls"), "{backend} {host}: {r}");
-    }
+  runs: vector<Run> = [];
+  for backend in BACKENDS { for host in ["127.0.0.1", "localhost"] { runs += [Run { backend: backend, host: host }]; } }
+  for r in asked(d, Server { tls: true }, runs) {
+    assert(r.out.contains("LOAD ok=true h13=1300") && r.out.contains("FETCH status=200 body=hello-tls"), "{runs[r#index]}: {r}");
   }
   dropped(d);
 }
@@ -190,8 +219,8 @@ fn test_a_certificate_the_machine_trusts_lets_a_load_and_a_fetch_across() {
 fn test_a_certificate_that_is_not_trusted_lets_nothing_across() {
   if !ready() { return; }
   d = made(WHOLE, "WROTE true");
-  for backend in BACKENDS {
-    r = asked(d, backend, "127.0.0.1", "127.0.0.1", true, true, false);
+  for r in asked(d, Server { tls: true }, on_both(trusted: false)) {
+    backend = BACKENDS[r#index]!;
     assert(len(r.seen) == 0, "{backend}: {r}");
     assert(r.out.contains("LOAD ok=false") && r.out.contains("FETCH status=-1"), "{backend}: {r}");
     // It is the fetch that failed: a reader who is told of a missing file looks in the wrong place.
@@ -208,8 +237,8 @@ fn test_a_certificate_of_another_address_lets_nothing_across() {
   c: process::Command = "python3 {process::flag("-c")} {process::args(["import socket; socket.socket().bind(('127.0.0.2', 0))"])}";
   if !c.run().ok { return; }
   d = made(WHOLE, "WROTE true");
-  for backend in BACKENDS {
-    r = asked(d, backend, "0.0.0.0", "127.0.0.2", true, true, true);
+  for r in asked(d, Server { bind: "0.0.0.0", tls: true }, [for b in BACKENDS { Run { backend: b, host: "127.0.0.2" } }]) {
+    backend = BACKENDS[r#index]!;
     assert(len(r.seen) == 0, "{backend}: {r}");
     assert(r.out.contains("LOAD ok=false") && r.out.contains("FETCH status=-1"), "{backend}: {r}");
   }
@@ -226,9 +255,9 @@ fn test_a_paged_load_reads_its_pages_by_range() {
   if !ready() { return; }
   d = made(PAGED, "WROTE true true");
   image = file("{d}/big.store").size;
-  for backend in BACKENDS {
-    for tls in [false, true] {
-      r = asked(d, backend, "127.0.0.1", "127.0.0.1", tls, true, true);
+  for tls in [false, true] {
+    for r in asked(d, Server { tls: tls }, on_both()) {
+      backend = BACKENDS[r#index]!;
       answers(r, "{backend} tls={tls}");
       sent = 0;
       asks = 0;
@@ -239,35 +268,35 @@ fn test_a_paged_load_reads_its_pages_by_range() {
         assert(words[1] != "-", "{backend} tls={tls}: asked whole: {l}");
         sent += words[2]! as integer? ?? 0;
       }
-      assert(asks > 0 && sent * 4 < image, "{backend} tls={tls}: {sent} of {image} bytes in {asks} requests");
+      // Five questions take about 1.2 to 1.6 MB of its 5.8, by where the hash puts the records.
+      assert(asks > 0 && sent * 2 < image, "{backend} tls={tls}: {sent} of {image} bytes in {asks} requests");
     }
-    // A host that knows no ranges sends the whole image, and the answers are the same.
-    answers(asked(d, backend, "127.0.0.1", "127.0.0.1", false, false, true), "{backend} without ranges");
   }
+  // A host that knows no ranges sends the whole image, and the answers are the same.
+  for r in asked(d, Server { ranges: false }, on_both()) { answers(r, "{BACKENDS[r#index]} without ranges"); }
   dropped(d);
 }
 
 fn test_a_paged_load_says_what_it_does_not_trust() {
   if !ready() { return; }
   d = made(PAGED, "WROTE true true");
-  for backend in BACKENDS {
-    r = asked(d, backend, "127.0.0.1", "127.0.0.1", true, true, false);
+  for r in asked(d, Server { tls: true }, on_both(trusted: false)) {
+    backend = BACKENDS[r#index]!;
     assert(len(r.seen) == 0, "{backend}: {r}");
     assert(r.out.contains("KEY hit=false miss=false rec=null len=0") && r.out.contains("RANGE n=0 sum=0"), "{backend}: {r}");
     assert(r.err.contains("could not be fetched") && !r.err.contains("no layout sidecar"), "{backend}: {r}");
   }
   kept = file("{d}/big.store.dschema").content() ?? "";
   assert(kept != "" && delete("{d}/big.store.dschema").ok(), "the sidecar was there");
-  for backend in BACKENDS {
-    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
-    assert(r.out.contains("KEY hit=false") && r.err.contains("no layout sidecar"), "{backend}: {r}");
+  for r in asked(d, Server {}, on_both()) {
+    assert(r.out.contains("KEY hit=false") && r.err.contains("no layout sidecar"), "{BACKENDS[r#index]}: {r}");
   }
   _ = file("{d}/big.store.dschema").write(kept);
   x = "x";
   for _ in 0..17 { x += x; }
   _ = file("{d}/big.store").write(x);
-  for backend in BACKENDS {
-    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+  for r in asked(d, Server {}, on_both()) {
+    backend = BACKENDS[r#index]!;
     assert(r.out.contains("KEY hit=false") && r.err.contains("it cannot be opened as a paged source"), "{backend}: {r}");
     assert(r.out[r.out.find("LAZY") ?? 0..].contains("does not begin with the store signature"), "{backend}: {r}");
   }
@@ -279,21 +308,36 @@ fn image_of(script: text) -> text {
   d = "{temp_dir() ?? "."}/loft-https-{now()}-{ticks()}";
   assert(mkdir_all(d).ok(), d);
   _ = file("{d}/server.py").write(SERVER);
-  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/i.store", "LOFT_PERSIST_TEST_MODE=write"])} {process::path(beside())} --no-warnings --interpret {process::path("{top()}/tests/scripts/{script}")}";
+  own = own_copy(d, script);
+  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/i.store", "LOFT_PERSIST_TEST_MODE=write"])} {process::path(beside())} --no-warnings --native {process::path("{d}/{own}")}";
   r = c.run(timeout: 60000);
   assert(r.stdout.contains("write ") && exists("{d}/i.store.dschema"), "{r.stdout}{r.stderr}");
   d
 }
 
-// `tests/scripts/<script>` in `mode` over that image, which `at` names after the server or as a file, on each
-// road: each of `wants` is in what it prints.
-fn reads(d: text, script: text, mode: text, at: text, sum: text, wants: vector<text>) {
-  _ = file("{d}/p.loft").write(file("{top()}/tests/scripts/{script}").content() ?? "");
-  _ = file("{d}/names").write("export LOFT_PERSIST_TEST_PATH=\"{at}\" LOFT_PERSIST_TEST_URL=\"{at}\" LOFT_PERSIST_TEST_MODE={mode} LOFT_PERSIST_TEST_SHA={sum}\n");
-  for backend in BACKENDS {
-    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
-    for want in wants { assert(r.out.contains(want), "{backend} {script} {mode} {at} {sum}: `{want}` in {r}"); }
-    assert(!at.starts_with("$BASE") || len(r.seen) > 0, "{backend} {script} {mode}: the server was asked");
+fn own_copy(d: text, script: text) -> text {
+  if !exists("{d}/{script}") { _ = file("{d}/{script}").write(file("{top()}/tests/scripts/{script}").content() ?? ""); }
+  script
+}
+
+// `tests/scripts/<script>` in `mode` over that image, which `at` names after the server or as a file: each of
+// `wants` is in what it prints.
+struct Reading { script: text, mode: text, at: text, sum: text, wants: vector<text> }
+
+// Each on each road.
+fn reads(d: text, all: const vector<Reading>) {
+  runs: vector<Run> = [];
+  for a in all {
+    own = own_copy(d, a.script);
+    for b in BACKENDS {
+      runs += [Run { backend: b, program: own, names: "export LOFT_PERSIST_TEST_PATH=\"{a.at}\" LOFT_PERSIST_TEST_URL=\"{a.at}\" LOFT_PERSIST_TEST_MODE={a.mode} LOFT_PERSIST_TEST_SHA={a.sum}" }];
+    }
+  }
+  for r in asked(d, Server {}, runs) {
+    a = all[r#index / 2]!;
+    what = "{BACKENDS[r#index % 2]} {a.script} {a.mode} {a.at} {a.sum}";
+    for want in a.wants { assert(r.out.contains(want), "{what}: `{want}` in {r}"); }
+    assert(!a.at.starts_with("$BASE") || len(r.seen) > 0, "{what}: the server was asked");
   }
 }
 
@@ -307,21 +351,27 @@ fn sha_of(path: text) -> text {
 // One key of an image, and the whole of it without a sum of it given.
 fn test_an_image_of_another_run_is_read_over_http() {
   if !ready() { return; }
-  d = image_of("store_load_smoke.loft");
-  reads(d, "store_load_smoke.loft", "loadkey", "$BASE/i.store", "trusted", ["loadkey keys=13\n", "loadkey lookup h[13]=1300", "loadkey len=1", "loadkey verify=true"]);
-  reads(d, "store_load_smoke.loft", "loadurltrusted", "$BASE/i.store", "trusted", ["urltrusted keys=7,13,42", "urltrusted lookup h[13]=1300", "urltrusted verify=true"]);
+  smoke = "store_load_smoke.loft";
+  d = image_of(smoke);
+  reads(d, [
+    Reading { script: smoke, mode: "loadkey", at: "$BASE/i.store", sum: "trusted", wants: ["loadkey keys=13\n", "loadkey lookup h[13]=1300", "loadkey len=1", "loadkey verify=true"] },
+    Reading { script: smoke, mode: "loadurltrusted", at: "$BASE/i.store", sum: "trusted", wants: ["urltrusted keys=7,13,42", "urltrusted lookup h[13]=1300", "urltrusted verify=true"] },
+  ]);
   dropped(d);
 }
 
 // Nothing of an image is taken when its sum is not the one asked for.
 fn test_an_image_with_another_sum_is_refused() {
   if !ready() { return; }
-  d = image_of("store_load_smoke.loft");
+  smoke = "store_load_smoke.loft";
+  d = image_of(smoke);
   sum = sha_of("{d}/i.store");
+  all: vector<Reading> = [];
   for at in ["file://{d}/i.store", "$BASE/i.store"] {
-    reads(d, "store_load_smoke.loft", "loadurl", at, sum, ["loadurl ok=true", "loadurl keys=7,13,42", "loadurl lookup h[13]=1300", "loadurl verify=true"]);
-    reads(d, "store_load_smoke.loft", "loadurl", at, "0000{sum[4..]}", ["loadurl ok=false", "loadurl lookup h[13]=null"]);
+    all += [Reading { script: smoke, mode: "loadurl", at: at, sum: sum, wants: ["loadurl ok=true", "loadurl keys=7,13,42", "loadurl lookup h[13]=1300", "loadurl verify=true"] }];
+    all += [Reading { script: smoke, mode: "loadurl", at: at, sum: "0000{sum[4..]}", wants: ["loadurl ok=false", "loadurl lookup h[13]=null"] }];
   }
+  reads(d, all);
   dropped(d);
 }
 
@@ -329,17 +379,22 @@ fn test_an_image_with_another_sum_is_refused() {
 // cannot, or where it asks for one key: that one is read as it lies.
 fn test_a_changed_record_is_converted_or_refused_over_http() {
   if !ready() { return; }
-  d = image_of("store_load_layout_gate.loft");
-  reads(d, "store_load_layout_gate.loft", "load", "$BASE/i.store", "trusted", ["gate ok=true"]);
-  reads(d, "store_load_layout_gate_changed.loft", "load", "$BASE/i.store", "trusted", ["changed ok=false", "changed len=0"]);
-  sum = sha_of("{d}/i.store");
-  for given in ["trusted", sum] {
+  gate = "store_load_layout_gate.loft";
+  changed = "store_load_layout_gate_changed.loft";
+  refused = "store_load_layout_gate_refused.loft";
+  d = image_of(gate);
+  all = [
+    Reading { script: gate, mode: "load", at: "$BASE/i.store", sum: "trusted", wants: ["gate ok=true"] },
+    Reading { script: changed, mode: "load", at: "$BASE/i.store", sum: "trusted", wants: ["changed ok=false", "changed len=0"] },
+  ];
+  for given in ["trusted", sha_of("{d}/i.store")] {
     for at in ["file://{d}/i.store", "$BASE/i.store"] {
-      reads(d, "store_load_layout_gate.loft", "url", at, given, ["gate url ok=true", "gate url len=2", "gate url name=forty-two"]);
-      reads(d, "store_load_layout_gate_changed.loft", "url", at, given, ["changed url ok=true", "changed url len=2", "changed url tile=42/forty-two/7"]);
-      reads(d, "store_load_layout_gate_refused.loft", "url", at, given, ["refused url ok=false", "refused url len=0"]);
+      all += [Reading { script: refused, mode: "url", at: at, sum: given, wants: ["refused url ok=false", "refused url len=0"] }];
+      all += [Reading { script: gate, mode: "url", at: at, sum: given, wants: ["gate url ok=true", "gate url len=2", "gate url name=forty-two"] }];
+      all += [Reading { script: changed, mode: "url", at: at, sum: given, wants: ["changed url ok=true", "changed url len=2", "changed url tile=42/forty-two/7"] }];
     }
   }
+  reads(d, all);
   dropped(d);
 }
 
@@ -382,18 +437,16 @@ fn waits(r: Case, call: text, what: text, most: integer) {
 fn test_pages_that_do_not_wait_for_one_another_are_asked_for_together() {
   if !ready() { return; }
   d = made(HOLDS, "WROTE true");
-  _ = file("{d}/names").write("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096\n");
-  for backend in BACKENDS {
-    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+  for r in asked(d, Server {}, on_both("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096")) {
+    backend = BACKENDS[r#index]!;
     assert(r.out.contains("KEYS 1 sum=75150\n"), "{backend}: {r}");
     waits(r, "store_load_keys:", backend, 6);
   }
   _ = file("{d}/p.loft").write(file("{top()}/tests/scripts/1064-load-keys-text.loft").content() ?? "");
-  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/pack", "P1064_MODE=write"])} {process::path(beside())} --no-warnings --interpret {process::path("{d}/p.loft")}";
+  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/pack", "P1064_MODE=write"])} {process::path(beside())} --no-warnings --native {process::path("{d}/p.loft")}";
   assert(c.run(timeout: 60000).stdout.contains("seeded="), d);
-  _ = file("{d}/names").write("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096 LOFT_PERSIST_TEST_PATH=$BASE/pack P1064_MODE=batch\n");
-  for backend in BACKENDS {
-    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+  for r in asked(d, Server {}, on_both("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096 LOFT_PERSIST_TEST_PATH=$BASE/pack P1064_MODE=batch")) {
+    backend = BACKENDS[r#index]!;
     assert(r.out.contains("loaded=24 chars=1282 len=24 verify=true"), "{backend}: {r}");
     waits(r, "store_load_keys_text:", backend, 14);
   }

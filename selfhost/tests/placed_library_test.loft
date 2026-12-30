@@ -1,0 +1,209 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F134 — a library in a process of its own, and behind a server (`[library] placement`, doc/claude/PLACEMENT.md):
+// the program answers what it answers with the library beside it, and a library that is gone, that cannot be read or
+// that is another than the program was made for is an error that names it, never a hang and never a wrong value.
+//
+// CHANNEL: what one consumer prints with its library placed in each of the three ways, and the refusal of each fault.
+// WITNESS: the way whose output is another; a run that is ended by the clock.
+// HOLDS: every value.  Beside `placement_test.loft`, which asks for the relayed fault and the unknown word.
+// @ARGS: --lib lib/process/src
+use process;
+
+const LIBRARY = `
+use process;
+pub struct P {{ pub x: integer, pub label: text }}
+pub fn add(a: integer, b: integer) -> integer {{ a + b }}
+pub fn e_i8(v: i8) -> i8 {{ v }}
+pub fn e_u16(v: u16) -> u16 {{ v }}
+pub fn e_single(v: single) -> single {{ v }}
+pub fn flag(b: boolean) -> boolean {{ !b }}
+pub fn shout(s: text) -> text {{ "<{{s}}>" }}
+pub fn sum_p(p: P) -> integer {{ p.x + len(p.label) }}
+pub fn make_p(x: integer) -> P {{ P {{ x: x, label: "m{{x}}" }} }}
+pub fn make_v(n: integer) -> vector<P> {{
+  out: vector<P> = [];
+  for i in 0..n {{ out += [P {{ x: i, label: "e{{i}}" }}]; }}
+  out
+}}
+pub fn total(v: vector<P>) -> integer {{ t = 0; for e in v {{ t += e.x; }} t }}
+pub fn bump(p: P) -> integer {{ p.x = p.x + 100; p.label = "{{p.label}}!"; p.x }}
+pub fn push(v: vector<P>) -> integer {{ v += [P {{ x: 99, label: "new" }}]; len(v) }}
+pub fn maybe(p: P?) -> integer {{ if p == null {{ -1 }} else {{ p.x }} }}
+pub fn range_v(n: integer) -> vector<integer> {{ out: vector<integer> = []; for i in 0..n {{ out += [i]; }} out }}
+pub fn sum_v(v: vector<integer>) -> integer {{ t = 0; for e in v {{ t += e; }} t }}
+// The process that serves the call ends in the midst of it, by the system's hand.
+pub fn dies(v: vector<P>) -> integer {{
+  c: process::Command = "sh -c {{"kill -KILL $PPID; sleep 20"}}";
+  _ = c.run();
+  total(v)
+}}
+`;
+
+const CONSUMER = `use svc::*;
+fn main() {{
+  println("scalars {{add(2, 3)}} {{add(-9007199254740993, 0)}} {{e_i8(-128)}} {{e_u16(65535)}} {{e_single(0.5 as single)}} {{flag(true)}} {{flag(false)}}");
+  long = ""; for _ in 0..4096 {{ long += "x"; }}
+  println("text {{shout("")}} {{shout("héllo — ünïcøde ✓")}} {{size(shout(long))}}");
+  p = P {{ x: 7, label: "abc" }};
+  println("struct {{sum_p(p)}}");
+  q = make_p(4);
+  println("made {{q.x}} {{q.label}}");
+  v = make_v(5);
+  println("vector {{total(v)}} {{len(v)}} {{v[4].label}}");
+  empty: vector<P> = [];
+  println("empty {{total(empty)}} {{len(empty)}}");
+  absent: P? = null;
+  println("null {{maybe(q)}} {{maybe(absent)}}");
+  println("write {{bump(p)}} sees {{p.x}} {{p.label}}");
+  println("append {{push(v)}} sees {{len(v)}} {{v[5].label}}");
+  acc = 0;
+  for i in 0..50 {{ acc += total(v) + add(i, 1); }}
+  println("loop {{acc}}");
+  big = range_v(50000);
+  println("big {{len(big)}} {{big[49999]}} {{sum_v(big)}}");
+  println("after {{add(1, 1)}}");
+  many = 0;
+  for i in 0..600 {{ r = make_p(i); many += sum_p(r) + len(range_v(4)); }}
+  println("many {{many}}");
+}}
+`;
+
+// Worked out by hand: 0+1+2+3+4 = 10 with 99 behind it 109; 50 * 109 + (1 + … + 50) = 6725; 0 + … + 49999 =
+// 1249975000; 0 + … + 599 = 179700, the labels 10 * 2 + 90 * 3 + 500 * 4 = 2290, and 600 * 4 = 2400.
+const ANSWER = `scalars 5 -9007199254740993 -128 65535 0.5 false true
+text <> <héllo — ünïcøde ✓> 4098
+struct 10
+made 4 m4
+vector 10 5 e4
+empty 0 0
+null 4 -1
+write 107 sees 107 abc!
+append 6 sees 6 new
+loop 6725
+big 50000 49999 1249975000
+after 2
+many 184390
+`;
+
+const DYING = "use svc::*;\nfn main() {{\n  v = make_v(2000);\n  println(\"before {{len(v)}} {{v[1999].x}}\");\n  println(\"after {{dies(v)}}\");\n}}\n";
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn shared() -> text { if exists("lib/process") { "lib/process" } else { "{program_directory()}/../../lib/process" } }
+
+fn put(at: text, what: text) {
+  assert(mkdir_all(at.dir()).ok(), at);
+  assert(file(at).write(what).ok(), at);
+}
+
+fn place(d: text, way: text, library: text) {
+  put("{d}/libs/svc/loft.toml", "[package]\nname = \"svc\"\nversion = \"0.1.0\"\n\n[library]\nplacement = \"{way}\"\n");
+  put("{d}/libs/svc/src/svc.loft", library);
+  // (The process that holds the library finds what it uses beside it.)
+  if library.contains("use process;") && !exists("{d}/libs/process") {
+    beside_it: process::Command = "cp -R {process::path(shared())} {process::path("{d}/libs/process")}";
+    assert(beside_it.run().ok, "a copy of lib/process");
+  }
+}
+
+fn folder(tag: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-placed-{tag}-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  d
+}
+
+fn away(d: text) { all: process::Command = "rm -rf {process::path(d)}"; _ = all.run(); }
+
+// Program `name` of folder `d`; `more` is what stands before the options, as `NAME=value`.
+fn call(d: text, name: text, more: vector<text>) -> process::Run {
+  c: process::Command = "env LOFT_TIMEOUT=100 LOFT_STRICT_STORES=1 {process::args(more)} {process::path(beside())} --no-warnings --interpret --lib {process::path("{d}/libs")} {process::path("{d}/{name}")}";
+  c.run(timeout: 110000)
+}
+
+struct Server { run: process::Lines, address: text }
+
+fn serve(d: text) -> Server {
+  c: process::Command = "{process::path(beside())} --lib-server 127.0.0.1:0 {process::path("{d}/libs/svc")}";
+  l = c.lines();
+  at = "";
+  for line in l { at = line; break; }
+  where = at.find(" on ") ?? -1;
+  if where < 0 { r = l.stop(); assert(false, "a server says where it is: `{at}` {r.stderr}"); }
+  Server { run: l, address: at[where + 4..].trim() }
+}
+
+fn same(way: text, r: process::Run) {
+  assert(r.ok && r.stdout == "{ANSWER}\n" && r.stderr == "", "{way}: {r.code}\n{r.stdout}\n{r.stderr}");
+}
+
+fn test_a_library_answers_the_same_wherever_it_runs() {
+  d = folder("same");
+  put("{d}/consumer.loft", CONSUMER);
+  place(d, "inproc", LIBRARY);
+  same("beside", call(d, "consumer.loft", []));
+  place(d, "process", LIBRARY);
+  same("a process", call(d, "consumer.loft", []));
+  // (Windows has no library behind a server.)
+  if (env_variable("OS") ?? "") == "Windows_NT" { away(d); return; }
+  place(d, "remote", LIBRARY);
+  s = serve(d);
+  r = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}"]);
+  _ = s.run.stop();
+  same("a server", r);
+  away(d);
+}
+
+fn refused(way: text, r: process::Run, words: vector<text>) {
+  assert(r.code == 1 && !r.stdout.contains("after"), "{way}: {r.code}\n{r.stdout}\n{r.stderr}");
+  for w in words { assert(r.stderr.contains(w), "{way}: `{w}` is not said\n{r.stderr}"); }
+  assert(!r.stderr.contains("[strict-store]") && !r.stderr.contains("did not survive"), "{way}: {r.stderr}");
+}
+
+fn test_a_library_that_dies_in_a_call_is_an_error() {
+  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  d = folder("dies");
+  put("{d}/consumer.loft", DYING);
+  place(d, "process", LIBRARY);
+  r = call(d, "consumer.loft", []);
+  assert(r.stdout == "before 2000 1999\n", "{r.stdout}\n{r.stderr}");
+  refused("a process", r, ["svc", "worker died"]);
+  place(d, "remote", LIBRARY);
+  s = serve(d);
+  r2 = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}"]);
+  _ = s.run.stop();
+  assert(r2.stdout == "before 2000 1999\n", "{r2.stdout}\n{r2.stderr}");
+  refused("a server", r2, ["svc", "stopped answering"]);
+  refused("no server", call(d, "consumer.loft", ["LOFT_REMOTE_SVC=127.0.0.1:1"]), ["svc", "127.0.0.1:1"]);
+  away(d);
+}
+
+fn test_a_library_that_does_not_fit_is_refused() {
+  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  d = folder("fits");
+  put("{d}/consumer.loft", "use svc::*;\nfn main() {{ println(\"after {{take(P {{ a: 1, b: 2 }})}}\"); }}\n");
+  one = "pub struct P {{ pub a: integer, pub b: u8 }}\npub fn take(p: P) -> integer {{ p.a * 10 + p.b }}\n";
+  place(d, "remote", "pub struct P {{ pub b: u8, pub c: u8, pub a: integer }}\npub fn take(p: P) -> integer {{ p.a * 10 + p.b }}\n");
+  s = serve(d);
+  place(d, "remote", one);
+  r = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}"]);
+  _ = s.run.stop();
+  // (Run here instead, or refused by the name of the library: loft#3608.)
+  assert(if r.ok { r.stdout == "after 12\n" } else { r.stdout == "" && r.stderr.contains("svc::take") }, "another layout: {r.code}\n{r.stdout}\n{r.stderr}");
+  s2 = serve(d);
+  r2 = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s2.address}"]);
+  _ = s2.run.stop();
+  assert(r2.ok && r2.stdout == "after 12\n", "the same library: {r2.stdout}\n{r2.stderr}");
+  // A library that does not parse is served by nobody, and the line at fault is told.
+  place(d, "remote", "pub fn broken( -> integer {{\n");
+  bad: process::Command = "{process::path(beside())} --lib-server 127.0.0.1:0 {process::path("{d}/libs/svc")}";
+  r3 = bad.run(timeout: 60000);
+  assert(!r3.ok && r3.stderr.contains("svc.loft:1:") && !r3.stdout.contains("serving"), "a library that does not parse: {r3.code}\n{r3.stdout}\n{r3.stderr}");
+  away(d);
+}

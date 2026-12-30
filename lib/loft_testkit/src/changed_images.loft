@@ -1,0 +1,91 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — saved stores with a number changed, and what a program that loads them says (@FR-S-Sound).  The tests are
+// `selfhost/tests/image_sound_test.loft` and `image_types_test.loft`.
+// Where a number stands: the root's value begins at byte 16, a slot of a record is its number (a word is 8 bytes), and
+// a list's record holds its room at byte 0, its length at 4 and its elements from 8.
+
+use process;
+use said;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+pub fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+pub fn loft(d: text, words: vector<text>) -> process::Run {
+  c: process::Command = "env";
+  c.argv += ["-C", d] + words;
+  c.run(timeout: 140000)
+}
+
+// A folder with these programs, in which `writer` wrote its images.
+pub fn folder(writer: text, reader: text) -> text {
+  d = "{temp_dir() ?? "."}/loft_image_sound_{ticks()}";
+  assert(mkdir_all(d).ok(), "the folder {d}");
+  _ = file("{d}/write.loft").write(writer);
+  _ = file("{d}/read.loft").write(reader);
+  r = loft(d, ["IMG=img.store", "MODE=write", beside(), "--interpret", "--no-warnings", "write.loft"]);
+  assert(r.ok && !r.stdout.contains("false") && r.stdout.contains("true"), "{r.stdout}{r.stderr}");
+  d
+}
+
+pub fn number(image: const vector<u8>, at: integer) -> integer {
+  (image[at] ?? 0) + (image[at + 1] ?? 0) * 256 + (image[at + 2] ?? 0) * 65536 + (image[at + 3] ?? 0) * 16777216
+}
+
+pub fn bytes_of(d: text, name: text) -> vector<u8> { read_bytes("{d}/{name}.store") ?? [] }
+
+// The image `base` with the numbers `values` at `ats`, as image `tag`.
+pub fn changed(d: text, base: text, tag: text, ats: vector<integer>, values: vector<integer>) {
+  image = bytes_of(d, base);
+  for at in ats {
+    v = values[at#index]!;
+    if v < 0 { v += 4294967296; }
+    for k in 0..4 {
+      image[at + k] = (v & 255) as u8;
+      v = (v / 256)!;
+    }
+  }
+  assert(write_bytes("{d}/{tag}.store", image), tag);
+  _ = file("{d}/{tag}.store.dschema").write(file("{d}/{base}.store.dschema").content() ?? "");
+}
+
+// One image: what the reader prints of it and what stands on its error output, "" for nothing.
+pub struct Want { pub image: text, pub out: text, pub why: text }
+
+pub const WALK = "store_load: refusing";
+
+// `program` over all of `wants` in one run.
+pub fn asked(d: text, backends: vector<text>, program: text, mode: text, wants: vector<Want>) {
+  for backend in backends {
+    list = join([for w in wants { "{w.image}.store" }], " ");
+    r = loft(d, ["IMG={list}", "MODE={mode}", "LOFT_TIMEOUT=140", beside(), backend, "--no-warnings", program]);
+    lines = r.stdout.split('\n');
+    whys = r.stderr.split_text("@");
+    for w in wants {
+      got = lines[w#index] ?? "";
+      why = whys[w#index + 1] ?? "";
+      assert(got == w.out, "{backend} {program} {w.image}: {got}, not {w.out}\n{why}");
+      if w.why == "" { assert(why.trim() == "{w.image}.store", "{backend} {w.image}: {why}"); }
+      else { assert(why.contains(w.why), "{backend} {w.image}: {w.why} in\n{why}"); }
+      if w.why == WALK { assert(why.contains("[cr-check]"), "{backend} {w.image}: which number? {why}"); }
+    }
+    assert(r.ok && len(lines) == len(wants) + 1, "{backend} {program}: {r.stdout}{r.stderr}");
+  }
+}
+
+pub const BOTH: vector<text> = ["--interpret", "--native"];
+pub const FAR = 15728640;
+
+// Copies of `base`, each with one number changed, which the reader refuses as `out`.
+pub struct Cells { pub d: text, pub base: text, pub out: text, pub wants: vector<Want> }
+
+pub fn cell(self: Cells, tag: text, at: integer, value: integer) {
+  changed(self.d, self.base, tag, [at], [value]);
+  self.wants += [Want { image: tag, out: self.out, why: WALK }];
+}

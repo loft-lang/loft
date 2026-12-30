@@ -1237,6 +1237,16 @@ of `s.v` between the two saw the new list instead of the old one (loft#3612).
 **A block may open with a declaration where a record is expected.**  `p: P = { t: P = make(); t }` was refused with
 "Unknown field P.t".
 
+**A record written below a call runs that call once, and first.**  In `rows(c)[at(c)] = made(c)`, `person(c).home =
+made(c)` and the same with a value that may be absent, `made` ran before `rows` and `person`; a tuple written into an
+element ran them once for each member; `rows(c) += [made(c)]` ran `rows` twice.  All run from left to right now, each
+part once, on both backends.  Through a function that answers a link this holds where the value moves no list
+(loft#3592).
+
+**A list written into an element below a call releases the call's answer once.**  `people().names[1] = ["Ann"]` and
+`people().names[1]! += ["Ann"]` released the answer twice, and in a loop the next write could land in released room.
+An append to a list in a tuple below a call, `pairs()[1]!.1 += [9]`, runs the call once (loft#3600).
+
 **An index outside a list is reported once, and not where you ask for it.**  `v[9]` was reported twice where the
 records of the list belong to a hash or an index as well, and in a list of an enum with fields.  A read that the
 program tests, `x = v[9]; if x == null { … }`, was reported there too, and in a library function that answers a text

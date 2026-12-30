@@ -64,3 +64,69 @@ pub fn place_from(p: text, cwd: text, windows: boolean) -> text {
   at = absolute_from(p, cwd, windows);
   if windows { at.to_lowercase() } else { at }
 }
+
+// The directories a list in the environment names, parted as `PATH` is: by a `;` on Windows, where a `:`
+// belongs to a drive.
+pub fn directories(listed: text, windows: boolean) -> vector<text> {
+  [for d in listed.split(if windows { ';' } else { ':' }) if d != "" { d }]
+}
+
+pub fn dir_end(f: text) -> integer {
+  last = -1;
+  for c in f {
+    if c == '/' {
+      last = c#index;
+    }
+  }
+  last
+}
+
+pub fn dir_of(f: text) -> text {
+  i = dir_end(f);
+  if i < 0 { "" } else if i == 0 { "/" } else { f[..i] }
+}
+
+fn as_tested(pl: text) -> text {
+  d = pl;
+  #decreases len(d)
+  while d != "" && d != "/" {
+    parent = dir_of(d);
+    last = if parent == "/" { d[1..] } else if parent == "" { d } else { d[size(parent) + 1..] };
+    if last == "tests" {
+      return if parent == "/" { "/src" } else if parent == "" { "src" } else { "{parent}/src" };
+    }
+    d = parent;
+  }
+  ""
+}
+
+// `#package` (`@FR-F-Package`, `Data::note_package_file`).
+pub fn note_package_file_in(package_files: &vector<text>, file: text) {
+  f = place(file);
+  if !package_files.contains(f) {
+    package_files += [f];
+  }
+}
+
+// `@FR-F-Package` (`Data::shares_internals`): `owner` declares `#package` and `user` sits in
+// `owner`'s directory or in the one directly above it (or in a package `tests/` beside `src/`).
+pub fn shares_internals_in(package_files: const vector<text>, owner: text, user: text) -> boolean {
+  if len(package_files) == 0 {
+    return false;
+  }
+  ow = place(owner);
+  if !package_files.contains(ow) {
+    return false;
+  }
+  us = place(user);
+  here = dir_of(ow);
+  pl = dir_of(us);
+  if ow == us || here == "" || pl == "" {
+    return false;
+  }
+  up = dir_of(here);
+  reaches = pl == here || (up != "" && up == pl);
+  tested = as_tested(pl);
+  reaches_tested = tested != "" && (tested == here || (up != "" && up == tested));
+  reaches || reaches_tested
+}

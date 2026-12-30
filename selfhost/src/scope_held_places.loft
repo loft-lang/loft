@@ -593,7 +593,7 @@ pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, befo
   ir::NdCall { def_nr: d, args: out }
 }
 
-fn new_temp(s: scope_scan::Scopes?, f: ir::Function, tp: ir::TypeT) -> integer {
+pub fn new_temp(s: scope_scan::Scopes?, f: ir::Function, tp: ir::TypeT) -> integer {
   if s == null {
     scope_fn::add_temp_var(f, "__at_{scope_fn::count(f)}", tp)
   } else {
@@ -830,7 +830,7 @@ pub fn element_of(b: ir::Bundle, row: integer) -> ir::TypeT? {
 
 // port: held_element — does `bl` start by binding the element a `!` (`ncr`) or a `?` (`ncc`) reads?
 // A `?? d` whose default runs a call is no such read, as that call has a turn of its own.
-fn holds_an_element(b: ir::Bundle, bl: ir::Block) -> boolean {
+pub fn holds_an_element(b: ir::Bundle, bl: ir::Block) -> boolean {
   at = held_bind_at(bl);
   if at < 0 {
     return false;
@@ -851,7 +851,7 @@ fn holds_an_element(b: ir::Bundle, bl: ir::Block) -> boolean {
 
 // port: held_bind_at — where in `bl` the bind of the element stands, behind the null starts of the
 // names its path uses; -1 where another statement comes first.
-fn held_bind_at(bl: ir::Block) -> integer {
+pub fn held_bind_at(bl: ir::Block) -> integer {
   for op in bl.operators {
     match scope_fn::unspan(op) {
       NdSet { inner } => if !(inner is NdNull) { return op#index; },
@@ -861,7 +861,7 @@ fn held_bind_at(bl: ir::Block) -> integer {
   -1
 }
 
-fn held_bind(bl: ir::Block) -> ir::Node {
+pub fn held_bind(bl: ir::Block) -> ir::Node {
   scope_fn::unspan(bl.operators[held_bind_at(bl)]!)
 }
 
@@ -869,22 +869,8 @@ fn held_bind(bl: ir::Block) -> ir::Node {
 // function value, a loft function that disturbs what a parameter reaches, a native handed a heap
 // value it may write, or an operator that reshapes a list?
 pub fn may_move_a_list(b: ir::Bundle, n: ir::Node, disturbs: vector<boolean>) -> boolean {
-  match n {
-    NdCallRef => { return true; },
-    NdCall { def_nr: d } => {
-      nm = def_name(b, d);
-      moves = if nm.starts_with("Op") {
-        scope_args::is_vector_mutator(nm) || is_growth_op(nm) || nm == "OpCopyRecord"
-      } else if ir_pass_tree::has_body(b.data.definitions[d]!) {
-        disturbs[d] ?? true
-      } else {
-        !scope_pure_reuse::pure_native(b, d) && writes_a_heap_parameter(b, d)
-      };
-      if moves {
-        return true;
-      }
-    },
-    _ => {}
+  if moves_a_list_here(b, n, disturbs) {
+    return true;
   }
   for c in scope_fn::children(n) {
     if may_move_a_list(b, c, disturbs) {
@@ -892,6 +878,24 @@ pub fn may_move_a_list(b: ir::Bundle, n: ir::Node, disturbs: vector<boolean>) ->
     }
   }
   false
+}
+
+// port: may_move_here — `may_move_a_list` of node `n` alone, its operands left out.
+pub fn moves_a_list_here(b: ir::Bundle, n: ir::Node, disturbs: vector<boolean>) -> boolean {
+  match n {
+    NdCallRef => true,
+    NdCall { def_nr: d } => {
+      nm = def_name(b, d);
+      if nm.starts_with("Op") {
+        scope_args::is_vector_mutator(nm) || is_growth_op(nm) || nm == "OpCopyRecord"
+      } else if ir_pass_tree::has_body(b.data.definitions[d]!) {
+        disturbs[d] ?? true
+      } else {
+        !scope_pure_reuse::pure_native(b, d) && writes_a_heap_parameter(b, d)
+      }
+    },
+    _ => false
+  }
 }
 
 // Has native `d` a parameter that is a heap value it may write?

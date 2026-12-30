@@ -1,0 +1,1064 @@
+=== a_read_no_path_reaches_is_no_later_use_interpret
+--- file paths.loft
+
+enum Node { NdNull, NdText { s: text }, NdCall { d: integer, args: vector<Node> } }
+struct Acc { src: vector<Node> }
+fn cl(d: integer, args: vector<Node>) -> Node { NdCall { d: d, args: args } }
+fn marm(k: integer, x: Node) -> Node {
+  pos = NdText { s: "p" };
+  code = NdNull;
+  match k {
+    1 => { code = cl(1, [x, pos]); },
+    2 => { code = cl(2, [x, pos]); },
+    _ => { code = cl(3, [x, pos]); }
+  }
+  code
+}
+fn lex(n: integer) -> Acc {
+  r = Acc { src: [] };
+  at = 0;
+  while at < n {
+    t = if at == 0 { NdNull } else { NdText { s: "{at}" } };
+    r.src += [t];
+    at += 1;
+  }
+  r
+}
+fn control(k: integer) -> integer {
+  w = NdText { s: "w" };
+  h = Acc { src: [] };
+  if k > 0 {
+    h.src += [w];
+    seen = w is NdText;
+    return if seen { len(h.src) } else { 0 };
+  }
+  0
+}
+fn main() {
+  c = marm(2, NdNull);
+  n = match c { NdCall { d, args } => d * 10 + len(args), _ => -1 };
+  print("{n} {len(lex(3).src)} {control(1)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/paths.loft
+22 3 1
+advice[avoidable-copy]: copy of NdText — `w` is used again at line 30, so it could not be moved
+  --> paths.loft:29
+   |
+29 |     h.src += [w];
+   |     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- or
+22 3 1
+advice[avoidable-copy]: copy of NdText — `w` is used again at line 29, so it could not be moved
+  --> paths.loft:29
+   |
+29 |     h.src += [w];
+   |     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_read_no_path_reaches_is_no_later_use_native
+--- file paths.loft
+
+enum Node { NdNull, NdText { s: text }, NdCall { d: integer, args: vector<Node> } }
+struct Acc { src: vector<Node> }
+fn cl(d: integer, args: vector<Node>) -> Node { NdCall { d: d, args: args } }
+fn marm(k: integer, x: Node) -> Node {
+  pos = NdText { s: "p" };
+  code = NdNull;
+  match k {
+    1 => { code = cl(1, [x, pos]); },
+    2 => { code = cl(2, [x, pos]); },
+    _ => { code = cl(3, [x, pos]); }
+  }
+  code
+}
+fn lex(n: integer) -> Acc {
+  r = Acc { src: [] };
+  at = 0;
+  while at < n {
+    t = if at == 0 { NdNull } else { NdText { s: "{at}" } };
+    r.src += [t];
+    at += 1;
+  }
+  r
+}
+fn control(k: integer) -> integer {
+  w = NdText { s: "w" };
+  h = Acc { src: [] };
+  if k > 0 {
+    h.src += [w];
+    seen = w is NdText;
+    return if seen { len(h.src) } else { 0 };
+  }
+  0
+}
+fn main() {
+  c = marm(2, NdNull);
+  n = match c { NdCall { d, args } => d * 10 + len(args), _ => -1 };
+  print("{n} {len(lex(3).src)} {control(1)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/paths.loft
+22 3 1
+advice[avoidable-copy]: copy of NdText — `w` is used again at line 30, so it could not be moved
+  --> paths.loft:29
+   |
+29 |     h.src += [w];
+   |     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- or
+22 3 1
+advice[avoidable-copy]: copy of NdText — `w` is used again at line 29, so it could not be moved
+  --> paths.loft:29
+   |
+29 |     h.src += [w];
+   |     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== n_store_keeps_its_hard_error_for_a_narrow_tuple_element_1284
+--- file w42_nstore_narrow.loft
+fn main() {
+  n: (integer, u8) = (1, 5);
+  n.1 = null;
+  print("v={n.1}\n");
+}
+--- loft 3 --interpret <d>/w42_nstore_narrow.loft
+error: `null` cannot be stored into the tuple element of the non-null scalar type `u8` — declare it `u8?` to allow null
+  --> w42_nstore_narrow.loft:3:9
+  |
+3 |   n.1 = null;
+  |         ^
+
+warning: `null` is stored into a slot of the non-null scalar type `u8` — the slot holds null; declare it `u8?` to make that explicit
+  --> w42_nstore_narrow.loft:3:14
+  |
+3 |   n.1 = null;
+  |              ^
+
+error: aborting due to 1 previous error
+--- or
+error: `null` cannot be stored into the slot of the non-null scalar type `u8` — declare it `u8?` to allow null
+  --> w42_nstore_narrow.loft:3:3
+  |
+3 |   n.1 = null;
+  |   ^
+
+error: aborting due to 1 previous error
+=== n_store_warns_on_a_non_null_tuple_element_1284
+--- file w42_nstore_tuple.loft
+fn maybe(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn main() {
+  a = (1, 5);                       a.1 = null;      print("1={a.1}\n");
+  b: (integer, integer?) = (1, 5);  b.1 = null;      print("2={b.1}\n");
+  c = (1, 5);                       c.1 = maybe(0);  print("3={c.1}\n");
+  d: (integer, integer?) = (1, 5);  d.1 = maybe(0);  print("4={d.1}\n");
+  e = (1, "s");                     e.1 = null;      print("5={e.1}\n");
+}
+--- loft 0 --interpret <d>/w42_nstore_tuple.loft
+1=null
+2=null
+3=null
+4=null
+5=null
+warning: `null` is stored into the tuple element of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit
+  --> w42_nstore_tuple.loft:3:43
+  |
+3 |   a = (1, 5);                       a.1 = null;      print("1={a.1}\n");
+  |                                           ^
+
+warning: `null` is stored into a slot of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit
+  --> w42_nstore_tuple.loft:3:48
+  |
+3 |   a = (1, 5);                       a.1 = null;      print("1={a.1}\n");
+  |                                                ^
+
+warning: a nullable `integer?` is stored into the tuple element of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the tuple element `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> w42_nstore_tuple.loft:5:43
+  |
+5 |   c = (1, 5);                       c.1 = maybe(0);  print("3={c.1}\n");
+  |                                           ^
+
+warning: `null` is stored into the tuple element of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit
+  --> w42_nstore_tuple.loft:7:43
+  |
+7 |   e = (1, "s");                     e.1 = null;      print("5={e.1}\n");
+  |                                           ^
+
+warning: `null` is stored into a slot of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit
+  --> w42_nstore_tuple.loft:7:48
+  |
+7 |   e = (1, "s");                     e.1 = null;      print("5={e.1}\n");
+  |                                                ^
+--- or
+1=null
+2=null
+3=null
+4=null
+5=null
+warning: `null` is stored into the slot of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit
+  --> w42_nstore_tuple.loft:3:37
+  |
+3 |   a = (1, 5);                       a.1 = null;      print("1={a.1}\n");
+  |                                     ^
+
+warning: a nullable `integer?` is stored into the slot of the non-null type `integer` — it becomes null there; `maybe` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the slot `integer?`
+  --> w42_nstore_tuple.loft:5:50
+  |
+5 |   c = (1, 5);                       c.1 = maybe(0);  print("3={c.1}\n");
+  |                                                  ^
+
+warning: `null` is stored into the slot of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit
+  --> w42_nstore_tuple.loft:7:37
+  |
+7 |   e = (1, "s");                     e.1 = null;      print("5={e.1}\n");
+  |                                     ^
+=== w4_redundant_amp_warns
+--- file redundant.loft
+struct Obj { x: integer }
+fn f(o: &Obj) { o.x = 1; }
+fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+--- loft 3 LOFT_WARN_REDUNDANT_AMP=1 --interpret <d>/redundant.loft
+advice[slow-reference-parameter]: `&` on parameter `o` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> redundant.loft:2:16
+  |
+2 | fn f(o: &Obj) { o.x = 1; }
+  |                ^
+
+error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression
+  --> redundant.loft:3:36
+  |
+3 | fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+  |                                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- or
+advice[slow-reference-parameter]: `&` on parameter `o` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> redundant.loft:2:16
+  |
+2 | fn f(o: &Obj) { o.x = 1; }
+  |                ^
+
+error: Cannot pass a literal or expression to a '&' parameter — assign to a variable first
+  --> redundant.loft:3:31
+  |
+3 | fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+  |                               ^
+
+error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression
+  --> redundant.loft:3:36
+  |
+3 | fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+  |                                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 2 previous errors
+--- file redundant_explain.loft
+struct Obj { x: integer }
+fn f(o: &Obj) { o.x = 1; }
+fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+--- loft 3 LOFT_WARN_REDUNDANT_AMP=1 --interpret --explain <d>/redundant_explain.loft
+advice[slow-reference-parameter]: `&` on parameter `o` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> redundant_explain.loft:2:16
+  |
+2 | fn f(o: &Obj) { o.x = 1; }
+  |                ^
+  fix  drop the `&`   needs: you never REASSIGN the whole binding (`x = …`), which is the one thing `&` is for   [reference · @F21]
+
+error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression
+  --> redundant_explain.loft:3:36
+  |
+3 | fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+  |                                    ^
+
+error: aborting due to 1 previous error
+--- or
+advice[slow-reference-parameter]: `&` on parameter `o` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> redundant_explain.loft:2:16
+  |
+2 | fn f(o: &Obj) { o.x = 1; }
+  |                ^
+  fix  drop the `&`   needs: you never REASSIGN the whole binding (`x = …`), which is the one thing `&` is for   [reference · @F21]
+
+error: Cannot pass a literal or expression to a '&' parameter — assign to a variable first
+  --> redundant_explain.loft:3:31
+  |
+3 | fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+  |                               ^
+
+error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression
+  --> redundant_explain.loft:3:36
+  |
+3 | fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+  |                                    ^
+
+error: aborting due to 2 previous errors
+=== w4_scalar_amp_no_warn
+--- file w4_w4_scalar.loft
+fn f(n: &integer) { n = 5; }
+fn main() { x = 0; f(&x); print("{x}\n"); }
+--- loft 3 LOFT_WARN_REDUNDANT_AMP=1 --interpret <d>/w4_w4_scalar.loft
+error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression
+  --> w4_w4_scalar.loft:2:25
+  |
+2 | fn main() { x = 0; f(&x); print("{x}\n"); }
+  |                         ^
+
+error: aborting due to 1 previous error
+--- or
+error: Cannot pass a literal or expression to a '&' parameter — assign to a variable first
+  --> w4_w4_scalar.loft:2:20
+  |
+2 | fn main() { x = 0; f(&x); print("{x}\n"); }
+  |                    ^
+
+error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression
+  --> w4_w4_scalar.loft:2:25
+  |
+2 | fn main() { x = 0; f(&x); print("{x}\n"); }
+  |                         ^
+
+error: aborting due to 2 previous errors
+=== w4_writeback_amp_no_warn
+--- file w4_w4_writeback.loft
+struct Obj { x: integer }
+fn f(o: &Obj) { o = Obj { x: 9 }; }
+fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+--- loft 3 LOFT_WARN_REDUNDANT_AMP=1 --interpret <d>/w4_w4_writeback.loft
+error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression
+  --> w4_w4_writeback.loft:3:36
+  |
+3 | fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+  |                                    ^
+
+error: aborting due to 1 previous error
+--- or
+error: Cannot pass a literal or expression to a '&' parameter — assign to a variable first
+  --> w4_w4_writeback.loft:3:31
+  |
+3 | fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+  |                               ^
+
+error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression
+  --> w4_w4_writeback.loft:3:36
+  |
+3 | fn main() { a = Obj { x: 0 }; f(&a); print("{a.x}\n"); }
+  |                                    ^
+
+error: aborting due to 2 previous errors
+=== no_main_runs_zero_param_fns_and_never_panics
+--- file t.loft
+fn host_thing();
+#native "loft_test_host_thing"
+
+fn helper() { print("HELPER_RAN"); }
+fn other() { print("TEST_RAN"); }
+--- loft 0 --interpret <d>/t.loft
+HELPER_RANTEST_RAN
+loft: no native library provides 1 #native function(s) of '<unknown library>' (loft_test_host_thing), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.
+loft: no native library provides 1 #native function(s) of '<unknown library>' (loft_test_host_thing), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.
+loft: no native library provides 1 #native function(s) of '<unknown library>' (loft_test_host_thing), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.
+--- or
+HELPER_RANTEST_RAN
+loft: no native library provides 1 #native function(s) of '<unknown library>' (loft_test_host_thing), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.
+=== on_narrow_u8_stays_hard_error
+--- file nf_on_narrow.loft
+struct N { x: u8 }
+fn main() {
+  y = 2;
+  n = N { x: 0 };
+  n.x = 10 / y;
+  print("x={n.x}\n");
+}
+--- loft 3 --interpret <d>/nf_on_narrow.loft
+error: a nullable `integer?` cannot be stored into the assignment target of the non-null type `u8` — write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the assignment target `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> nf_on_narrow.loft:5:13
+  |
+5 |   n.x = 10 / y;
+  |             ^
+
+error: aborting due to 1 previous error
+--- or
+error: a nullable `integer?` cannot be stored into the assignment target of the non-null type `u8` — write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the assignment target `u8?` (`?` takes the type's default — only when that default is the answer)
+  --> nf_on_narrow.loft:5:13
+  |
+5 |   n.x = 10 / y;
+  |             ^
+
+error: aborting due to 1 previous error
+=== native_does_not_place_and_says_so_when_asked_to_insist
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file compound/consumer.loft
+use parity::*;
+fn main() {
+    p = make_p(3, 4);
+    println("struct {sum_p(p)} {p.x} {p.y}");
+    n = make_n(7, "héllo");
+    println("text-field {describe(n)} / {n.id} {n.label}");
+    v = range_v(5);
+    println("vector {sum_v(v)} {len(v)} {v[4]}");
+    o = make_o("tag", 4);
+    println("nested-struct {show_o(o)} / {o.inner.y} {o.tail[3]}");
+    vn = names(3);
+    println("vec-struct {join_names(vn)} {len(vn)} {vn[1].label}");
+    vw = words(3);
+    println("vec-text {join_words(vw)} {len(vw)} {vw[2]}");
+    empty: vector<integer> = [];
+    println("empty {sum_v(empty)} {len(empty)}");
+    absent: P? = null;
+    println("null {maybe(p)} {maybe(absent)}");
+    g = nested(3);
+    println("depth2 {sum_nested(g)} {len(g)} {g[1][1]}");
+}
+--- file compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub y: integer }
+pub struct N { pub id: integer, pub label: text }
+pub struct O { pub tag: text, pub inner: P, pub tail: vector<integer> }
+pub fn sum_p(p: P) -> integer { p.x + p.y }
+pub fn make_p(x: integer, y: integer) -> P { P { x: x, y: y } }
+pub fn describe(n: N) -> text { "{n.id}:{n.label}" }
+pub fn make_n(id: integer, label: text) -> N { N { id: id, label: label } }
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn make_o(tag: text, n: integer) -> O {
+    v: vector<integer> = [];
+    for i in 0..n { v += [i * 2]; }
+    O { tag: tag, inner: P { x: n, y: n * 10 }, tail: v }
+}
+pub fn show_o(o: O) -> text {
+    t = 0;
+    for e in o.tail { t += e; }
+    "{o.tag}|{o.inner.x + o.inner.y}|{t}|{len(o.tail)}"
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn join_names(v: vector<N>) -> text {
+    s = "";
+    for e in v { s += "{e.id}={e.label};"; }
+    s
+}
+pub fn words(n: integer) -> vector<text> {
+    out: vector<text> = [];
+    for i in 0..n { out += ["w{i}"]; }
+    out
+}
+pub fn join_words(v: vector<text>) -> text {
+    s = "";
+    for e in v { s += "{e},"; }
+    s
+}
+pub fn maybe(p: P?) -> integer { if p == null { -1 } else { p.x + p.y } }
+pub fn nested(n: integer) -> vector<vector<integer>> {
+    out: vector<vector<integer>> = [];
+    for i in 0..n {
+        row: vector<integer> = [];
+        for j in 0..n { row += [i * 10 + j]; }
+        out += [row];
+    }
+    out
+}
+pub fn sum_nested(v: vector<vector<integer>>) -> integer {
+    t = 0;
+    for row in v { for e in row { t += e; } }
+    t
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file constret/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {version()}");
+    w = version();
+    println("w = {w} / {add(1, 2)}");
+}
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constret/libs/parity/src/parity.loft
+pub fn version() -> text { "1.0.0" }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file death_compound/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(2000);
+    println("before {len(v)} {v[1999].x}");
+    println("after {grind(v, 4000000000)}");
+}
+--- file death_compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file death_compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "p{i}" }]; }
+    out
+}
+pub fn grind(v: vector<P>, n: integer) -> integer {
+    acc = 0;
+    for e in v { acc += e.x; }
+    for i in 0..n { acc += i; }
+    acc
+}
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file grow/consumer.loft
+use parity::*;
+fn main() {
+    big = range_v(200000);
+    println("big {len(big)} {big[199999]} {sum_v(big)}");
+    ns = names(20000);
+    println("names {count(ns)} {ns[19999].label}");
+    acc = 0;
+    for i in 0..500 {
+        v = range_v(50);
+        acc += sum_v(v);
+    }
+    println("loop {acc}");
+}
+--- file grow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file grow/libs/parity/src/parity.loft
+pub struct N { pub id: integer, pub label: text }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn count(v: vector<N>) -> integer { len(v) }
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file narrow/consumer.loft
+use parity::*;
+fn main() {
+    println("u8  {e_u8(255)} {e_u8(0)}");
+    println("i8  {e_i8(-128)} {e_i8(-1)} {e_i8(127)}");
+    println("u16 {e_u16(65535)}");
+    println("i16 {e_i16(-32768)} {e_i16(-1)}");
+    println("u32 {e_u32(4294967294)}");
+    println("i32 {e_i32(-2147483647)} {e_i32(-1)}");
+    println("mix {mixed(200, true, "abc", -9, 7)}");
+}
+--- file narrow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file narrow/libs/parity/src/parity.loft
+pub fn e_u8(v: u8) -> u8 { v }
+pub fn e_i8(v: i8) -> i8 { v }
+pub fn e_u16(v: u16) -> u16 { v }
+pub fn e_i16(v: i16) -> i16 { v }
+pub fn e_u32(v: u32) -> u32 { v }
+pub fn e_i32(v: i32) -> i32 { v }
+pub fn mixed(a: u8, b: boolean, c: text, d: i16, e: integer) -> integer {
+    r = e + d + a + len(c);
+    if b { r += 1000; }
+    r
+}
+--- file native_require/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {add(2, 3)}");
+}
+--- file native_require/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file native_require/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- file warned/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {ok(21, 5)}");
+}
+--- file warned/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file warned/libs/parity/src/parity.loft
+pub fn ok(a: integer, unused: integer) -> integer {
+    a * 2
+}
+--- loft 1 LOFT_REQUIRE_PLACEMENT=1 --native --lib <d>/native_require/libs <d>/native_require/consumer.loft
+loft: LOFT_REQUIRE_PLACEMENT is set, but `--native` compiles a library's own body into the program binary, so its calls do not cross a process boundary, so 1 library/libraries that declared `placement = "process"` would run in-process without isolation.
+=== an_unimported_type_both_constructed_and_annotated_names_the_import_cure
+--- file bare.loft
+use lat;
+fn a(q: integer) -> integer {
+  x = lat::nb(Hex { q: q, r: 0 }, 1);
+  x.q
+}
+fn g() -> integer {
+  d: vector<Hex> = [];
+  for i in 0..3 { d += [Hex { q: i, r: 0 }]; }
+  n = 0;
+  for h in d { n += h.q; }
+  n
+}
+fn main() { print("{g()} {a(5)}") }
+--- file libs/lat.loft
+pub struct Hex { pub q: integer, pub r: integer }
+pub fn nb(h: Hex, d: integer) -> Hex { Hex { q: h.q + d, r: h.r } }
+--- loft 3 LOFT_ERRORS=compact --interpret --lib <d>/libs <d>/bare.loft
+Error: Undefined type Hex — it is in `lat`, and a bare `use lat;` brings in only the `lat::` qualifier: write `lat::Hex`, or import the name with `use lat::(Hex);` at bare.loft:3:15
+--- or
+Error: Undefined type Hex — it is in `lat`, and a bare `use lat;` brings in only the `lat::` qualifier: write `lat::Hex`, or import the name with `use lat::(Hex);` at bare.loft:7:17
+--- file cured.loft
+use lat;
+fn a(q: integer) -> integer {
+  x = lat::nb(lat::Hex { q: q, r: 0 }, 1);
+  x.q
+}
+fn g() -> integer {
+  d: vector<lat::Hex> = [];
+  for i in 0..3 { d += [lat::Hex { q: i, r: 0 }]; }
+  n = 0;
+  for h in d { n += h.q; }
+  n
+}
+fn main() { print("{g()} {a(5)}") }
+--- loft 0 LOFT_ERRORS=compact --interpret --lib <d>/libs <d>/cured.loft
+3 6
+=== issue853_a_library_free_fn_outranks_a_stdlib_method_of_the_same_name
+--- root 0 LOFT_ERRORS=compact --interpret --lib tests/lib tests/lib/issue853_main.loft
+qualified=5 stdlib_free=3 stdlib_method=true
+Warning[shadowed-by-method]: `split` is also a method on `text` (defined at %%/02_files.loft:220:50), and a call `split(<text>, …)` resolves the method — so this function is unreachable by its bare name, here and in anything that imports it at tests/lib/issue853lib.loft:8:44
+--- root 0 LOFT_ERRORS=compact --native --lib tests/lib tests/lib/issue853_main.loft
+qualified=5 stdlib_free=3 stdlib_method=true
+Warning[shadowed-by-method]: `split` is also a method on `text` (defined at default/02_files.loft:220:50), and a call `split(<text>, …)` resolves the method — so this function is unreachable by its bare name, here and in anything that imports it at tests/lib/issue853lib.loft:8:44
+=== a_function_values_vector_buffer_claims_its_root_as_any_vector_does
+--- file fnbuf.loft
+
+fn grown(seed: integer, n: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for i in 0..n { out += [seed + i]; }
+  out
+}
+fn main() {
+  f = grown;
+  g = f(1, 5);
+  println("{len(g)}");
+  println(store_memory());
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_PUSH_FILL=1 --interpret <d>/fnbuf.loft
+5
+stores: 1 live | cap 0.00 MB | data 0.00 MB (14%) | free 0.00 MB | records 2 | free-blocks 1 | mergeable-pairs 0
+  #2        0.001 MB  used  14%  recs 2     free-blk 1    mergeable 0    largest-free 85     w  tail  85% inner   1%  type main_vector<integer> bc:%%
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_PUSH_FILL=1 --native <d>/fnbuf.loft
+5
+stores: 1 live | cap 0.00 MB | data 0.00 MB (14%) | free 0.00 MB | records 2 | free-blocks 1 | mergeable-pairs 0
+  #0        0.001 MB  used  14%  recs 2     free-blk 1    mergeable 0    largest-free 85     w  tail  85% inner   1%  type main_vector<integer> bc:%%
+=== the_store_report_counts_the_programs_stores_on_every_backend
+--- file report.loft
+
+PRIMES = [2, 3, 5, 7, 11];
+fn main() {
+  t = 0;
+  for p in PRIMES { t += p; }
+  println("{t}");
+  println(store_memory());
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/report.loft
+28
+stores: 1 live | cap 0.00 MB | data 0.00 MB (14%) | free 0.00 MB | records 2 | free-blocks 1 | mergeable-pairs 0
+  #%%        0.001 MB  used  14%  recs 2     free-blk 1    mergeable 0    largest-free 85     w  tail  85% inner   1%  type ? bc:%%
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/report.loft
+28
+stores: 1 live | cap 0.00 MB | data 0.00 MB (14%) | free 0.00 MB | records 2 | free-blocks 1 | mergeable-pairs 0
+  #%%        0.001 MB  used  14%  recs 2     free-blk 1    mergeable 0    largest-free 85     w  tail  85% inner   1%  type ? bc:%%
+=== a_holder_copied_into_itself_compiles_in_bounded_memory
+--- file self_copies.loft
+struct Log { s: text }
+struct St { log: reference<Log>, vars: vector<integer> }
+fn put(v: vector<integer>, k: integer) -> vector<integer> { v += [k]; v }
+fn grow(l: Log) -> integer {
+  s = St { log: l, vars: [] };
+  s.vars = put(s.vars, 0);
+  s.vars = put(s.vars, 1);
+  s.vars = put(s.vars, 2);
+  s.vars = put(s.vars, 3);
+  s.vars = put(s.vars, 4);
+  s.vars = put(s.vars, 5);
+  s.vars = put(s.vars, 6);
+  s.vars = put(s.vars, 7);
+  s.vars = put(s.vars, 8);
+  s.vars = put(s.vars, 9);
+  s.vars = put(s.vars, 10);
+  s.vars = put(s.vars, 11);
+  s.vars = put(s.vars, 12);
+  s.vars = put(s.vars, 13);
+  s.vars = put(s.vars, 14);
+  s.vars = put(s.vars, 15);
+  s.vars = put(s.vars, 16);
+  s.vars = put(s.vars, 17);
+  s.vars = put(s.vars, 18);
+  s.vars = put(s.vars, 19);
+  s.vars = put(s.vars, 20);
+  s.vars = put(s.vars, 21);
+  s.vars = put(s.vars, 22);
+  s.vars = put(s.vars, 23);
+  s.vars = put(s.vars, 24);
+  s.vars = put(s.vars, 25);
+  s.vars = put(s.vars, 26);
+  s.vars = put(s.vars, 27);
+  s.vars = put(s.vars, 28);
+  s.vars = put(s.vars, 29);
+  s.vars = put(s.vars, 30);
+  s.vars = put(s.vars, 31);
+  s.vars = put(s.vars, 32);
+  s.vars = put(s.vars, 33);
+  s.vars = put(s.vars, 34);
+  s.vars = put(s.vars, 35);
+  s.vars = put(s.vars, 36);
+  s.vars = put(s.vars, 37);
+  s.vars = put(s.vars, 38);
+  s.vars = put(s.vars, 39);
+  len(s.vars)
+}
+fn main() { l = Log { s: "" }; println("{grow(l)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/self_copies.loft
+40
+=== a_shipped_build_records_nothing
+--- file p.loft
+fn mix(h: integer, x: integer) -> integer { h * 31 + x }
+fn big(n: integer) -> integer { n * n }
+fn share(a: integer, b: integer) -> integer { a / b }
+fn never(n: integer) -> integer { n - 7 }
+fn main() {
+  h = 0;
+  for x in 0..10 { h = mix(h, x) % 1000003; }
+  m: integer = null;
+  println("{h} {big(4000000000)} {m + 1} {share(7, 2)} {share(7, 0)} {-h}");
+}
+--- loft 0 LOFT_LEDGER=<d>/s.ledger --ship <d>/p.loft
+364560 null null 3 null -364560
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> p.loft:3:50
+  |
+3 | fn share(a: integer, b: integer) -> integer { a / b }
+  |                                                  ^
+
+warning: `null` is stored into the local `m` of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit
+  --> p.loft:8:16
+  |
+8 |   m: integer = null;
+  |                ^
+--- has s.ledger?
+(no such file)

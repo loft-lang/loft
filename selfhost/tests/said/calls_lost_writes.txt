@@ -456,6 +456,27 @@ warning: a nullable `Tree?` is stored into the parameter `fp_s` of the non-null 
 %%^
 
 note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- or
+walk-or-write ok
+warning[walk-or-write]: to step down, write `fg_c = &fg_c.left` — `fg_c = fg_c.left` writes the field `fg_c` names and drops `fg_c.right` with the node; to drop it on purpose, write `fg_c.right = null;` first
+  --> tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:44:38
+   |
+44 |     if k < fg_c.k { fg_c = fg_c.left; } else { fg_c = &fg_c.right; }
+   |                                      ^
+
+warning[walk-or-write]: to step down, write `tr_c = &tr_c.right` — `tr_c = tr_c.right` writes the field `tr_c` names and drops `tr_c.left` with the node; to drop it on purpose, write `tr_c.left = null;` first
+  --> tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:71:57
+   |
+71 |   while tr_c != null && tr_c.k < 75 { tr_c = tr_c.right; }
+   |                                                         ^
+
+warning[walk-or-write]: to step down, write `fp_s = &fp_s.left` — `fp_s = fp_s.left` writes the field `fp_s` names and drops `fp_s.right` with the node; to drop it on purpose, write `fp_s.right = null;` first
+  --> tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:94:38
+   |
+94 |     if k < fp_s.k { fp_s = fp_s.left; } else { fp_s = &fp_s.right; }
+   |                                      ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
 === a_forgotten_amp_in_a_walk_warns_native_c
 --- loft 0 LOFT_NO_CACHE=1 --native-c <loft>/tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft
 walk-or-write ok
@@ -482,6 +503,27 @@ warning: a nullable `Tree?` is stored into the parameter `fp_s` of the non-null 
    |
 94 |     if k < fp_s.k { fp_s = fp_s.left; } else { fp_s = &fp_s.right; }
 %%^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- or
+walk-or-write ok
+warning[walk-or-write]: to step down, write `fg_c = &fg_c.left` — `fg_c = fg_c.left` writes the field `fg_c` names and drops `fg_c.right` with the node; to drop it on purpose, write `fg_c.right = null;` first
+  --> tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:44:38
+   |
+44 |     if k < fg_c.k { fg_c = fg_c.left; } else { fg_c = &fg_c.right; }
+   |                                      ^
+
+warning[walk-or-write]: to step down, write `tr_c = &tr_c.right` — `tr_c = tr_c.right` writes the field `tr_c` names and drops `tr_c.left` with the node; to drop it on purpose, write `tr_c.left = null;` first
+  --> tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:71:57
+   |
+71 |   while tr_c != null && tr_c.k < 75 { tr_c = tr_c.right; }
+   |                                                         ^
+
+warning[walk-or-write]: to step down, write `fp_s = &fp_s.left` — `fp_s = fp_s.left` writes the field `fp_s` names and drops `fp_s.right` with the node; to drop it on purpose, write `fp_s.right = null;` first
+  --> tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:94:38
+   |
+94 |     if k < fp_s.k { fp_s = fp_s.left; } else { fp_s = &fp_s.right; }
+   |                                      ^
 
 note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
 === a_mutated_copy_of_a_parameter_is_a_lost_write
@@ -1548,6 +1590,99 @@ warning[lost-write]: 've' is mutated but its value is never read — the write i
    |
 69 |   ve = cc.cs[1];  // value-struct element COPY
 %%^
+
+note: 7 diagnostics above suggest what to write instead — re-run with `--explain`
+--- or
+W-copy   b.data[0] = 1  (0-index still 1 → write was dead)
+W-reassign first a = 3
+W-vsfld  p.lo.n = 1  (1 → write was dead)
+W-vselm  cc.cs[1].n = 20  (20 → write was dead)
+N-read   d[0] = 9  (9 → observed, not dead)
+N-wthru  b.data[0] = 9  (9 → persisted)
+N-fresh  use_vec(e) = 9  (9 → e observed)
+N-cpread use_vec(d) = 1  (1 → copy observed)
+N-vsread vr.n = 99  (99 → copy observed)
+N-refals rv.cells[0].rn = 42  (42 → alias write persisted)
+N-effect (binding x unread; RHS effect would stay)
+N-escape-call r = 9
+N-cond-read d[0] = 9
+N-loop-read buf[3] = 4
+N-escape-return er[0] = 9
+dead-store-dbg: fn=n_w_scalar var=a uses=0 reads=1 write_targets=0
+dead-store-dbg: fn=n_w_copy var=b uses=0 reads=3 write_targets=1
+dead-store-dbg: fn=n_w_copy var=d uses=0 reads=0 write_targets=1
+dead-store-dbg: fn=n_w_accumulator var=total uses=0 reads=1 write_targets=0
+dead-store-dbg: fn=n_w_accumulator var=xs uses=0 reads=2 write_targets=0
+dead-store-dbg: fn=n_w_accumulator var=i uses=0 reads=1 write_targets=0
+dead-store-dbg: fn=n_w_reassign var=a uses=0 reads=1 write_targets=0
+dead-store-dbg: fn=n_w_vstruct_field var=p uses=0 reads=3 write_targets=2
+dead-store-dbg: fn=n_w_vstruct_field var=vf uses=0 reads=0 write_targets=1
+dead-store-dbg: fn=n_w_vstruct_elem var=cc uses=0 reads=3 write_targets=1
+dead-store-dbg: fn=n_w_vstruct_elem var=ve uses=0 reads=0 write_targets=1
+dead-store-dbg: fn=n_n_read var=b uses=0 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_read var=d uses=0 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_write_through var=b uses=0 reads=2 write_targets=2
+dead-store-dbg: fn=n_n_copy_read var=b uses=0 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_copy_read var=d uses=0 reads=1 write_targets=0
+dead-store-dbg: fn=n_n_vstruct_read var=p uses=0 reads=2 write_targets=2
+dead-store-dbg: fn=n_n_vstruct_read var=vr uses=0 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_ref_alias var=rv uses=0 reads=3 write_targets=1
+dead-store-dbg: fn=n_n_ref_alias var=al uses=0 reads=0 write_targets=1
+dead-store-dbg: fn=n_n_effectful var=x uses=0 reads=0 write_targets=0
+dead-store-dbg: fn=n_n_construct_unread var=z uses=0 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_escape_return var=d uses=0 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_escape_call var=b uses=0 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_escape_call var=d uses=0 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_escape_call var=r uses=0 reads=1 write_targets=0
+dead-store-dbg: fn=n_n_cond_read var=b uses=0 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_cond_read var=d uses=0 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_loop_read var=b uses=0 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_loop_read var=buf uses=0 reads=2 write_targets=2
+dead-store-dbg: fn=n_n_loop_read var=i uses=0 reads=2 write_targets=0
+dead-store-dbg: fn=n_main var=showln uses=0 reads=15 write_targets=0
+dead-store-dbg: fn=n_main var=eb uses=0 reads=2 write_targets=1
+dead-store-dbg: fn=n_main var=er uses=0 reads=1 write_targets=0
+warning[never-read]: Variable a is never read
+  --> doc/claude/plans/107-dead-code-lint/spec.loft:26:6
+   |
+26 |   a = 3;
+   |      ^
+
+warning[never-read]: Variable total is never read
+  --> doc/claude/plans/107-dead-code-lint/spec.loft:42:10
+   |
+42 |   total = 0;
+   |          ^
+
+warning[never-read]: Variable x is never read
+  --> doc/claude/plans/107-dead-code-lint/spec.loft:128:6
+    |
+128 |   x = use_int(42);   // pretend use_int had side effects: x is the dead part, not the call
+    |      ^
+
+warning[never-read]: Variable z is never read
+  --> doc/claude/plans/107-dead-code-lint/spec.loft:140:6
+    |
+140 |   z = Box { data: [1, 2, 3] };
+    |      ^
+
+warning[lost-write]: 'd' is mutated but its value is never read — the write is LOST. A whole-value bind (`d = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> doc/claude/plans/107-dead-code-lint/spec.loft:35:6
+   |
+35 |   d = b.data;      // copy
+   |      ^
+
+warning[lost-write]: 'vf' is mutated but its value is never read — the write is LOST. A whole-value bind (`vf = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> doc/claude/plans/107-dead-code-lint/spec.loft:61:7
+   |
+61 |   vf = p.lo;      // value-struct field COPY
+   |       ^
+
+warning[lost-write]: 've' is mutated but its value is never read — the write is LOST. A whole-value bind (`ve = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> doc/claude/plans/107-dead-code-lint/spec.loft:69:7
+   |
+69 |   ve = cc.cs[1];  // value-struct element COPY
+   |       ^
 
 note: 7 diagnostics above suggest what to write instead — re-run with `--explain`
 === s4a_aliases_stay_silent

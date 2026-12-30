@@ -382,6 +382,9 @@ static int loft_child_pump(loft_cx *cx, loft_child *c, loft_text *out, loft_text
  * what is waiting (`PeekNamedPipe`), napping between rounds when nothing moved, and the input is
  * written by a thread of its own.  A pipe is held as a CRT descriptor; the bytes go through
  * its handle (`_get_osfhandle`), never the CRT's text translation. */
+/* What a pipe holds: the system's own answer to 0 is 4 KiB, which a nap of the pump (a tick of
+ * the clock, 15 ms) then lets through once: 8 MiB took 23 seconds. */
+#define LOFT_WIN_PIPE (1 << 18)
 typedef int loft_pid; /* 1 + the child's row in `loft_win_children`; 0 for none */
 typedef struct { HANDLE proc, job; } loft_win_child;
 LOFT_STATE loft_win_child loft_win_children[256];
@@ -493,8 +496,9 @@ static int loft_spawn(loft_cx *cx, char **argv, const size_t *lens, size_t n, in
     sa.nLength = sizeof sa;
     sa.bInheritHandle = TRUE;
     HANDLE in_r = 0, in_w = 0, out_r = 0, out_w = 0, err_r = 0, err_w = 0;
-    int ok = (!pin || CreatePipe(&in_r, &in_w, &sa, 0)) && (!pout || CreatePipe(&out_r, &out_w, &sa, 0)) &&
-             (!perr || CreatePipe(&err_r, &err_w, &sa, 0));
+    int ok = (!pin || CreatePipe(&in_r, &in_w, &sa, LOFT_WIN_PIPE)) &&
+             (!pout || CreatePipe(&out_r, &out_w, &sa, LOFT_WIN_PIPE)) &&
+             (!perr || CreatePipe(&err_r, &err_w, &sa, LOFT_WIN_PIPE));
     HANDLE child_in = pin ? in_r : CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
                                                OPEN_EXISTING, 0, 0);
     HANDLE child_out = pout ? out_w : loft_win_inherit(cx, STD_OUTPUT_HANDLE);
@@ -620,7 +624,7 @@ static DWORD WINAPI loft_win_feed_run(LPVOID arg) {
  * closed its end).  `ms` -1 waits until something moves.  Answers whether any pipe is still open. */
 static int loft_child_pump(loft_cx *cx, loft_child *c, loft_text *out, loft_text *err, const char *in, size_t inlen,
                            size_t *fed, int ms) {
-    int64_t until = ms < 0 ? -1 : loft_now_us(cx) + (int64_t) ms * 1000, step = 500;
+    int64_t began = loft_now_us(cx), until = ms < 0 ? -1 : began + (int64_t) ms * 1000, step = 500;
     char buf[65536];
     for (;;) {
         if (c->out < 0 && c->err < 0 && c->in < 0) return 0;
@@ -670,6 +674,11 @@ static int loft_child_pump(loft_cx *cx, loft_child *c, loft_text *out, loft_text
         if (moved) break;
         int64_t now = loft_now_us(cx);
         if (until >= 0 && now >= until) break;
+        /* A child that talks on has more in a moment: its turn first, and only then a nap. */
+        if (now - began < 1000) {
+            Sleep(0);
+            continue;
+        }
         loft_proc_nap(cx, until >= 0 && until - now < step ? until - now : step);
         step = step * 2 < 10000 ? step * 2 : 10000;
     }

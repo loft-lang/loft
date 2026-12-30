@@ -30,6 +30,7 @@ use lower;
 use scope_backings;
 use ir_fill_loop;
 use scope_place_result;
+use scope_place_turn;
 use held;
 use scope_displaced_closure;
 use ir_pass_tree;
@@ -2575,6 +2576,10 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       hoisted_from += [0];
     }
     hoisted_from += [len(preamble)];
+  }
+  // (`@FR-E-Asgn`: a record copy whose place starts at a call has its place's code ahead of its value's.)
+  copies = outer_call >= 0 && len(ls) == len(args) && def_name(b, outer_call) == "OpCopyRecord";
+  if !(copies && scope_place_turn::turn_copied_place(s, b, args[1]!, hoisted_from, preamble, ls, f)) && len(preamble) > 0 && len(ls) == len(args) {
     keep_operand_order(s, b, outer_call, preamble, hoisted_from, ls, f);
   }
   if outer_call >= 0 && len(ls) == len(args) {

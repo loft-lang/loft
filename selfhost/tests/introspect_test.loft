@@ -150,7 +150,8 @@ fn names_of(args: vector<text>) -> text {
 // @falsified-at: 3cc82334c — loft in loft took both options and told nothing.
 fn test_the_names_a_source_can_see() {
   s = section(names_of(["--show-resolution"]), "resolution");
-  assert(s.contains("context: stdlib=") && s.contains("tests/lib\"]"), s);
+  // (A path is written as the system spells it.)
+  assert(s.contains("context: stdlib=") && s.replace("\\\\", "/").contains("tests/lib\"]"), s);
   assert(s.contains("sources:") && s.contains(" defined 4 ") && s.contains(" visible 4 ") && s.contains(" std ("), s);
   assert(s.contains(" import binding") && s.contains("n_ts_touch") && s.contains("  src 1    <- src 2 "), s);
   keyed = json_parse(names_of(["--json", "--show-resolution"]));

@@ -13,16 +13,33 @@ use process;
 use said;
 
 const BOTH = ["--interpret", "--native"];
+PLACES = 8;
 
 fn top() -> text { "{source_dir()}/../..".replace("\\", "/") }
 
-fn call(words: vector<text>) -> process::Run {
+fn cmd_of(words: vector<text>) -> process::Command {
   c: process::Command = "x";
   // (From the root of the repository: some of the guide's programs read files of it.)
   c.argv = ["sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", top(), said::beside()];
   c.argv += words;
   c.refused = "";
-  c.run(timeout: 300000)
+  c
+}
+
+fn call(words: vector<text>) -> process::Run {
+  cmd_of(words).run(timeout: 300000)
+}
+
+fn drain_lines(p: process::Lines) -> process::Run {
+  got = "";
+  #ends "the program's output ends when it does"
+  while true {
+    l = p.read_line();
+    if l == null { break; }
+    got += "{l}\n";
+  }
+  r = p.done();
+  process::Run { ok: r.ok, code: r.code, stdout: got, stderr: r.stderr, timed_out: r.timed_out }
 }
 
 // The texts a program says its refusal holds.
@@ -31,10 +48,8 @@ fn wanted(src: text) -> vector<text> {
   [for l in src.split('\n') if l.trim().starts_with(mark) { l.trim()[size(mark)..].trim() }]
 }
 
-// What is wrong with the program `path` on `backend`, "" where it holds.
-fn amiss(path: text, backend: text) -> text {
-  errors = wanted(file(path).content() ?? "");
-  r = call(["--no-warnings", backend, path]);
+fn check_outcome(path: text, backend: text, errors: const vector<text>, r0: process::Run) -> text {
+  r = r0;
   // (A program of tests alone has nothing to run.)
   if r.code == 0 && r.stderr.contains("defines no `main`") { r = call(if backend == "--native" { ["--no-warnings", "--tests", backend, path] } else { ["--no-warnings", "--tests", path] }); }
   if len(errors) == 0 { return if r.code == 0 { "" } else { "\n{path} {backend}: ends with {r.code}\n{r.stdout}{r.stderr}" }; }
@@ -43,11 +58,34 @@ fn amiss(path: text, backend: text) -> text {
   ""
 }
 
+// What is wrong with the program `path` on `backend`, "" where it holds.
+fn amiss(path: text, backend: text) -> text {
+  src = file(path).content() ?? "";
+  errors = wanted(src);
+  check_outcome(path, backend, errors, call(["--no-warnings", backend, path]))
+}
+
 fn holds(folder: text, least: integer, backend: text) {
   files = [for f in file("{top()}/tests/{folder}").files() if f.path.ends_with(".loft") && !f.path.ends_with("/.loft") { f.path }];
   assert(len(files) >= least, "{folder} holds {len(files)} programs");
   wrong = "";
-  for p in files { wrong += amiss(p, backend); }
+  from = 0;
+  #ends "from grows by PLACES in each round"
+  while from < len(files) {
+    chunk = files[from..min(from + PLACES, len(files))];
+    open: vector<process::Lines> = [];
+    errs: vector<vector<text>> = [];
+    for p in chunk {
+      src = file(p).content() ?? "";
+      errs += [wanted(src)];
+      open += [cmd_of(["--no-warnings", backend, p]).lines()];
+    }
+    for pr in open {
+      idx = pr#index;
+      wrong += check_outcome(chunk[idx]!, backend, errs[idx]!, drain_lines(pr));
+    }
+    from += PLACES;
+  }
   assert(wrong == "", wrong);
 }
 
