@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): its loft twin
 //
 // What a tail reads as in the source, before it is lowered: the arms of a branch that can be
 // delivered, the parameters at its leaves, the last statement, a constant.  A part of
