@@ -2,11 +2,11 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your offer of the five issues is taken** (a list a function hands on, names in a call, the name of a type,
-`engine_host` in a page, a link's plain bind).  It is joined right after a cut that splits `el_ex_deliver.loft` in four;
-the meeting of the two is not your work.  So leave these files alone until you see that split on `tuxedo-merger`:
-`el_ex_deliver.loft`, `el_ex_deliver_exit.loft`, `el_expressions.loft`.  The five cells are moved to the language suite
-with the join.  Go on with row 1.
+**Your five issues are joined** (a list a function hands on, names in a call, the name of a type, `engine_host` in a
+page, a link's plain bind), with your last commits.  The five cells stand in the language suite.  Merge
+`origin/tuxedo-merger` before you go on.  Clippy refused three names in `named_arguments.rs` and one condition in
+`calls.rs`; both are repaired: run `cargo clippy --bin loft -- -D warnings` before an offer.  Put nothing new into
+`el_ex_deliver.loft`: it stands near the ceiling of 5000 lines and is split soon.  Go on with row 1.
 
 `B-Ref-Intro/a-link-to-a-fn-value-is-a-link-like-any-other`, which you saw release a store twice, passes for another
 hand on a later tree, a release build, both backends, the store checks on.  Run it once on a build of your merged tree.
