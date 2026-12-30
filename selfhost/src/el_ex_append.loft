@@ -530,8 +530,12 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   // whole literal is built apart, ahead of the clear, as `literal_part_may_write_destination`
   // has it.)
   gives_value = !e.first_pass && replaces && rec >= 0 && len([for it_gv in items if gives_place_to_a_value(e, vars, it_gv, el_vars::name_of(vars, rec), place) { 1 }]) > 0;
+  // (A keyed field is given no copy its reads could go to.  A record literal's values are read ahead
+  // of its clear; an item that is another read of the field, or a call that asks a function value
+  // that may read it, has the whole list built apart.)
+  keyed_apart = !e.first_pass && replaces && to_keyed && rec >= 0 && len([for it_ka in items if !(e.p.nodes[it_ka] is SStructLit) && ((!call_item(e, it_ka) && names_place(e, vars, it_ka, el_vars::name_of(vars, rec), place, false)) || (el_ex_elsewhere::value_reaches(vars, rec, param: true) && calls_value(e, vars, it_ka))) { 1 }]) > 0;
   // (A text item is built before its element is claimed, so it reads the field as it stood.)
-  if (by_other && push0 == "" && !(el_types::base(inner) is TyText) && (!to_keyed || replaces || len(items) > 1)) || writes_fld || gives_value {
+  if (by_other && push0 == "" && !(el_types::base(inner) is TyText) && (!to_keyed || replaces || len(items) > 1)) || writes_fld || gives_value || keyed_apart {
     built = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
     if to_keyed {
       return el_group::filed_apart(e, vars, place, built.code, inner, replaces);
@@ -574,6 +578,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   copies: vector<Ex> = [];
   copies_at: vector<integer> = [];
   copies_of = -1;
+  // (What an item reads of the field is the place as it is written, not the local that holds it.)
+  read_place = place;
   if !e.first_pass && push != "" && len(items) > 1 && !el_ex_name::repeatable_place(e, place) {
     phold = el_vars::work_ref(vars, el_types::without_deps(p.tp));
     el_vars::set_skip_free(vars, phold, "field_append_place");
@@ -977,12 +983,12 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       }
       x = ex(cx_it2, in_t);
     }
-    if !e.first_pass && !staged_items && el_place_node::contains_place_node(e, x.code, place) {
+    if !e.first_pass && !staged_items && el_place_node::contains_place_node(e, x.code, read_place) {
       if field_snap_src < 0 {
-        field_snap_src = field_snapshot(e, vars, place, inner, snap_lead);
+        field_snap_src = field_snapshot(e, vars, read_place, inner, snap_lead);
       }
       if field_snap_src >= 0 {
-        x = ex(el_place_node::replace_place_node(e, x.code, place, field_snap_src), x.tp);
+        x = ex(el_place_node::replace_place_node(e, x.code, read_place, field_snap_src), x.tp);
       }
     }
     // An item read ahead of the append (`stage_literal_parts`): every scalar or text item but a
@@ -1165,12 +1171,12 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       }
       // The count reads the field as the items do, before the statement changes it.
       fa_count = fa_rcx.code;
-      if !staged_items && el_place_node::contains_place_node(e, fa_count, place) {
+      if !staged_items && el_place_node::contains_place_node(e, fa_count, read_place) {
         if field_snap_src < 0 {
-          field_snap_src = field_snapshot(e, vars, place, inner, snap_lead);
+          field_snap_src = field_snapshot(e, vars, read_place, inner, snap_lead);
         }
         if field_snap_src >= 0 {
-          fa_count = el_place_node::replace_place_node(e, fa_count, place, field_snap_src);
+          fa_count = el_place_node::replace_place_node(e, fa_count, read_place, field_snap_src);
         }
       } else if staged_items && !(el_ir::unspan(fa_count) is NdInt) {
         fa_held = el_vars::work_ref(vars, ir::TyInteger { spec: wide_spec() });
@@ -1223,7 +1229,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
 }
 
 // `x` read into a `__ref_N` of type `tp` by an op added to `lead`; a constant is left where it is.
-fn item_ahead(e: el::El, vars: el_vars::Vars, x: Ex, tp: ir::TypeT, lead: &vector<ir::Node>) -> Ex {
+pub fn item_ahead(e: el::El, vars: el_vars::Vars, x: Ex, tp: ir::TypeT, lead: &vector<ir::Node>) -> Ex {
   if match el_ir::unspan(x.code) { NdInt => true, NdLong => true, NdFloat => true, NdSingle => true, NdBoolean => true, NdText => true, NdNull => true, _ => false } {
     return x;
   }

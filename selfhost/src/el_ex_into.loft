@@ -2422,7 +2422,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
     // `@FR-Col-Group`: after the whole body, every other member of a bulk-filled vector's group
     // is filled from it.  A second member the literal gives records to has filed them in the
     // vector's views already: those forget them first, and the walk of the vector finds them all.
-    list += el_group::literal_fills(e, r, def.known_type, bulk, handed);
+    list += el_group::literal_fills(e, r, def.known_type, bulk, handed, list);
   }
   // `parse_object`: every field constraint checked once the record is built.
   if !e.first_pass {

@@ -1847,7 +1847,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       return refused_build();
     }
     rep_code = cx.code;
-    if (append || (has_store0 && !value && !vars.vars[v].argument)) && !e.first_pass && el_ir::reads_var(cx.code, v) {
+    if (append || (has_store0 && !value && !vars.vars[v].argument)) && !e.first_pass && el_ir::reads_var(cx.code, v) && len(recs) == 0 {
+      // (Beside a record literal the count is read with its fields, below.)
       reads_dest = true;
     }
   }
