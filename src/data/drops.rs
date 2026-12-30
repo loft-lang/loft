@@ -5,7 +5,9 @@
 //! What happens when a value ends: its drop and copy hooks, the cascade that releases its members,
 //! and which types own a droppable or hold a generator.
 
-use super::{Attribute, Data, DefType, Deps, RETIRED, STD_SOURCE, ScopedSpan, Type, made_key};
+use super::{
+    Attribute, Data, DefType, Deps, RETIRED, STD_SOURCE, ScopedSpan, Type, Value, made_key,
+};
 use std::collections::{HashMap, HashSet};
 
 impl Data {
@@ -404,6 +406,35 @@ impl Data {
     pub fn owns_droppable(&self, type_def: u32) -> bool {
         let mut path = HashSet::new();
         self.owns_droppable_walk(type_def, &mut path)
+    }
+
+    /// `@FR-O-Owner`, `@FR-G-Mono` (loft#3554) — does a call of `d` answer a list in a store of its own,
+    /// which no buffer of the caller names?  A generic's instance does: its template decided the
+    /// return before `T` had a shape, so it takes no return buffer.  One that lends (`-> vector<T>`
+    /// of a parameter) names what it lends in its deps, and an operator or a bodiless declaration
+    /// answers by its own rules.  `LOFT_NO_OWNED_LIST=1` answers no.
+    #[must_use]
+    pub fn answers_unnamed_list(&self, d: u32) -> bool {
+        if (d as usize) >= self.definitions.len()
+            || crate::env_once!(std::env::var_os("LOFT_NO_OWNED_LIST").is_some())
+        {
+            return false;
+        }
+        let def = self.def(d);
+        self.def_type(d) == DefType::Function
+            && *def.code() != Value::Null
+            && !def.returned_ref
+            && matches!(def.returned().base(), Type::Vector(_, _))
+            && def.returned().depend().is_empty()
+            && def.hidden_return_buffer_attr().is_none()
+    }
+
+    /// Is `n` a call whose list needs an owner made for it where it is bound: one through a function
+    /// value (loft#2984), or one of [`Self::answers_unnamed_list`]?
+    #[must_use]
+    pub fn answers_own_list(&self, n: &Value) -> bool {
+        n.value_call().is_some()
+            || matches!(n.unspan(), Value::Call(d, _) if self.answers_unnamed_list(*d))
     }
 
     /// `@FR-L-CapOwn` — the closure record a struct's fn FIELD is built into, where that record

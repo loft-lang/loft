@@ -302,7 +302,7 @@ impl Parser {
         data: &crate::data::Data,
         exit: bool,
     ) -> bool {
-        matches!(tail.unspan(), Value::Call(d, _) if {
+        matches!(tail.unspan(), Value::Call(d, _) if data.answers_unnamed_list(*d) || {
             let cd = data.def(*d);
             *cd.code() == Value::Null
                 && (!cd.native().is_empty() || !cd.rust().is_empty())

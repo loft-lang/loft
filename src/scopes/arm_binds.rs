@@ -150,7 +150,7 @@ impl Arms<'_> {
         }
         if let Value::Set(q, value) = n
             && self.asks(*q)
-            && value.value_call().is_some()
+            && self.data.answers_own_list(value)
         {
             let w = owned_value_call(&mut self.vars, *q, value);
             self.minted.push(w);
@@ -325,12 +325,12 @@ impl Sink<'_> {
     /// Write `n`, the value of an arm, as the statement that binds it.
     fn arm(&mut self, n: &mut Value) -> bool {
         let n = n.unspan_mut();
-        let value_call = n.value_call().is_some();
+        let value_call = self.data.answers_own_list(n);
         match n {
             // What a `??` already bound, or `q` itself: the arm keeps it.
             Value::Var(v) if *v == self.q => *n = Value::Insert(Vec::new()),
             Value::Null => *n = Value::Set(self.q, Box::new(Value::Null)),
-            Value::Call(..) => {
+            Value::Call(..) if !value_call => {
                 let Some(b) = call_buffer_of(n, self.vars) else {
                     return false;
                 };
@@ -355,6 +355,15 @@ impl Sink<'_> {
                 in_block(f);
             }
             Value::Block(bl) if matches!(bl.result.base(), Type::Never) => {}
+            // An arm's list the parser gave an owner (`{ __ref_p2_N = g(1); __ref_p2_N }`): that owner
+            // is the producer (loft#3554).
+            Value::Block(bl) if let Some(w) = self.owned_arm(bl) => {
+                self.calls = true;
+                self.binds(w);
+                bl.name = "owned_fresh_bind";
+                let own = std::mem::replace(n, Value::Null);
+                *n = Value::Set(self.q, Box::new(own));
+            }
             Value::Block(bl) => {
                 if bl.name == "ncc" && !self.holds(bl) {
                     return false;
@@ -369,6 +378,23 @@ impl Sink<'_> {
             _ => return false,
         }
         true
+    }
+
+    /// The owner `bl` holds a list in that no buffer named ([`Data::answers_unnamed_list`]).
+    fn owned_arm(&self, bl: &Block) -> Option<u16> {
+        match &bl.operators[..] {
+            [first, last] if bl.name == crate::parser::Parser::JOIN_ARM_OWNER => {
+                match (first.unspan(), last.unspan()) {
+                    (Value::Set(w, call), Value::Var(t))
+                        if w == t && self.data.answers_own_list(call) =>
+                    {
+                        Some(*w)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// The last of `ops` is the arm's value.
@@ -434,7 +460,12 @@ impl Sink<'_> {
 /// answers that producer.
 fn owned_value_call(vars: &mut Function, q: u16, value: &mut Value) -> u16 {
     let tp = vars.tp(q).base().without_deps();
-    let w = vars.value_call_buffer(&tp);
+    owned_list(vars, &tp, value)
+}
+
+/// [`owned_value_call`] for a list of type `tp` that no local names.
+pub(super) fn owned_list(vars: &mut Function, tp: &Type, value: &mut Value) -> u16 {
+    let w = vars.value_call_buffer(tp);
     let call = std::mem::replace(value, Value::Null);
     *value = Value::Block(Box::new(Block {
         name: "owned_fresh_bind",
