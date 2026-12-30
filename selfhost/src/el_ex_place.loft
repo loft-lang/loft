@@ -2122,11 +2122,28 @@ fn rhs_effect_free(e: el::El, n: integer) -> boolean {
   true
 }
 
+// port: held_answer — the temp that holds the answer of a call `place` lies in (`mk().y[1]`): a name
+// bound to that place views it (`@FR-B-View`); -1 for a place that starts elsewhere, and with
+// `LOFT_NO_PLACE_HOLDER=1`.
+fn held_answer(e: el::El, place: ir::Node) -> integer {
+  if env_variable("LOFT_NO_PLACE_HOLDER") != null {
+    return -1;
+  }
+  match el_ir::unspan(place) {
+    NdCall { def_nr: d, args } => if len(args) > 0 && el_ex_tuple::names_a_place(e, d) { held_answer(e, args[0]!) } else { -1 },
+    NdBlock { block } => if block[0]!.name == "inline_container" && len(block[0]!.operators) > 0 {
+      match el_ir::unspan(block[0]!.operators[-1]!) { NdVar { n: w } => w, _ => -1 }
+    } else { -1 },
+    _ => -1
+  }
+}
+
 // The type of the variable that holds the record place `at` for one statement.  It borrows the root of
 // the place (`@FR-B-View`): with no borrow the bind would copy the record and the write land in the copy.
 fn held_place_type(e: el::El, vars: el_vars::Vars, at: ir::Node) -> ir::TypeT {
   tp = el_types::base(place_type(e, vars, at));
-  root = place_root(e, at);
+  found = place_root(e, at);
+  root = if found >= 0 { found } else { held_answer(e, at) };
   if len(el_types::deps(tp)) == 0 && root >= 0 { el_types::with_deps(tp, [root]) } else { tp }
 }
 

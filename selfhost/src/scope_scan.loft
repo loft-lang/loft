@@ -38,6 +38,7 @@ use scope_capture_adoption;
 use scope_capture_keep;
 use scope_handles;
 use scope_store_flow;
+use scope_place_turn;
 use scope_link_reaim;
 use loop_shape;
 
@@ -1684,6 +1685,10 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
 // The `Value::Block` arm of `scan_inner`.
 #long "inherited"
 fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_place: boolean) -> ir::Node {
+  turned = scope_place_turn::turned_slot_write(b, bl, f, s.ops.disturbs);
+  if turned != null {
+    return scan_block(s, b, turned!, f, is_place);
+  }
   // (Where the captures keep what they matched, `scope_capture_keep` dropped the write backs past
   // the new value, and these stay.)
   if bl.name == "text_mirror" && len(bl.operators) == 1 && !scope_capture_keep::enabled() {

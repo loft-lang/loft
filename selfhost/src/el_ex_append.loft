@@ -38,6 +38,7 @@ use el_ex_copy;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_into;
+use el_ex_tuple;
 use el_ex_place;
 use el_place_node;
 use el_ex_substitute;
@@ -160,6 +161,28 @@ fn with_late_copies(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, items
     from = to;
   }
   filled + ops[from..]
+}
+
+// port: reads_an_answer — is `v` read out of a value a call made (`mk().t[1]!`), which no name of the
+// program holds?
+fn reads_an_answer(e: el::El, v: ir::Node) -> boolean {
+  match el_ir::unspan(v) {
+    NdCall { def_nr: d, args } => if el_ex_tuple::names_a_place(e, d) {
+      len(args) > 0 && reads_an_answer(e, args[0]!)
+    } else {
+      !starts_with(el::def(e, d).name, "Op") && !el::def(e, d).returned_ref
+    },
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        match el_ir::unspan(op) {
+          NdSet { inner: from } => if !(el_ir::unspan(from) is NdNull) { return reads_an_answer(e, from); },
+          _ => {}
+        }
+      }
+      false
+    },
+    _ => false
+  }
 }
 
 #long "inherited"
@@ -421,12 +444,22 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       }
       // Any other item — a local, a call, a choice, a `null`, a variant, a repeat — is built with
       // the rest of its literal as a list of its own, and that list is appended (`a[i] += list`).
-      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 {
+      // So is a literal appended to the list a call answers (`made(c) += [v(c)]`), whose call runs once.
+      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 || !starts_with(el::def(e, evd).name, "Op") && !el::def(e, evd).returned_ref && el_types::base(p.tp) is TyVector {
         given = el_ex_literal::read_against(e, vars, n, el_types::without_deps(p.tp));
         joined = place_collection_append(e, vars, p, given, false);
         if joined != null {
           return joined!;
         }
+      }
+    },
+    // A member of a tuple read below a call's answer (`mk().t[1]!.1 += [9]`): the tuple is in a temp
+    // already, so the append asks that temp and the call runs once.
+    NdBlock { block: held } => if !e.first_pass && held[0]!.name == "tuple_tmp" && len(held[0]!.operators) == 2 && el_types::base(p.tp) is TyVector && reads_an_answer(e, ev_place) {
+      kept = el_ex_literal::read_against(e, vars, n, el_types::without_deps(p.tp));
+      added = place_collection_append(e, vars, ex(held[0]!.operators[1]!, p.tp), kept, false);
+      if added != null {
+        return ex(ir::NdInsert { items: [held[0]!.operators[0]!, added!.code] }, ir::TyVoid);
       }
     },
     _ => {}
