@@ -1242,6 +1242,14 @@ same (loft#3480).
 **A record that may be absent comes through a returned tuple that converts another member.**  `may(4)`, an answer
 `(Leaf?, integer)`, in a function `-> (Leaf?, float)` answered `{n:2}` for the record, `{n:0}` where there was none,
 and `t = may(4); t` freed a store twice (loft#3485).
+
+**A record is no longer left behind, or released twice, by a second value.**  `keep = made(i).h!`, where `h` may be
+absent and `keep` was given a record written out before, left that record behind; a function that then answered
+`keep` stopped with *"a store was freed twice"* (loft#3499).  A function that answers a local from an `if`, as in
+`if ok { t } else { null }`, left one record behind per call when two or more elements had been written into a list
+of `t` (loft#3500).  `y = (if ok { R { id: 1 } } else { null })!`, or with `?? return`, `?? break` or `?? continue`
+in place of `!`, stopped with that same message (loft#3525).
+
 **A list and the hash beside it stay in step.**  With `struct Shop { items: vector<Item>, by_id: hash<Item[id]> }`,
 these changed `items` and not `by_id`: `insert`, `remove`, `clear` and `x#remove` on a list read through `!`, `?` or
 `?? []` (loft#3459); `items += [for …]` and `items = [for …]` (loft#3464); a list that may be absent, given a

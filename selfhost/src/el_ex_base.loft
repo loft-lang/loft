@@ -2516,6 +2516,15 @@ pub fn struct_ref(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
+// Is `t` a record: a plain struct, or ONE variant of a struct enum (`A { … }` beside `null`, whose
+// type is the variant's own until something widens it to the enum)?
+pub fn is_record(e: el::El, t: ir::TypeT) -> boolean {
+  match t {
+    TyReference { n } => n > 0 && (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE),
+    _ => false
+  }
+}
+
 // `Definition::returns_borrowed_view`: the result borrows one of the function's visible
 // parameters (a hidden buffer is no borrow).
 pub fn returns_argument_view(def: ir::Definition) -> boolean {
