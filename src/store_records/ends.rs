@@ -861,16 +861,19 @@ impl Run<'_> {
                         .any(|p| matches!(p, Pt::Param(_) | Pt::Slot(..)))
             });
             if relayed {
-                self.find_relayed_end(w, r.site);
+                self.find_relayed_end(
+                    w,
+                    r.site,
+                    "a capture its frame relayed from its own closure",
+                );
             }
         }
     }
 
-    fn find_relayed_end(&mut self, w: u16, site: u32) {
+    fn find_relayed_end(&mut self, w: u16, site: u32, what: &str) {
         let name = self.var_name(w);
         let detail = format!(
-            "the record `{name}` releases by its cascade a capture its frame relayed \
-             from its own closure: that store is the caller's"
+            "the record `{name}` releases by its cascade {what}: that store is the caller's"
         );
         self.relay_end_found.insert(super::Finding {
             kind: "wrong-end",
@@ -883,21 +886,30 @@ impl Run<'_> {
     /// loft#3049, `@FR-L-CapOwn` — [`Self::report_cascade_param_ends`] for a record that leaves
     /// the frame's hands where it is built (in a struct's fn field, or in what the frame
     /// answers): its host's release, or its receiver's, runs the cascade, and no release of `w`
-    /// itself is there to ask, so the capture is judged where it is written.
+    /// itself is there to ask, so the capture is judged where it is written.  So is a parameter
+    /// captured there (loft#3527): its caller releases it.
     pub(super) fn report_relay_into_leaving(&mut self, w: u16, off: Option<i32>, value: &Val) {
         let vars = &self.data.def(self.d_nr).variables;
-        let relayed = value
-            .pts
-            .iter()
-            .any(|p| matches!(p, Pt::Param(c) if vars.label(*c) == "__closure"));
-        if relayed
-            && self.is_closure_record(w)
+        let params = || {
+            value.pts.iter().filter_map(|p| match p {
+                Pt::Param(c) => Some(vars.label(*c)),
+                _ => None,
+            })
+        };
+        let what = if params().any(|c| c == "__closure") {
+            "a capture its frame relayed from its own closure".to_string()
+        } else if let Some(name) = params().next().filter(|_| super::field_slot_param()) {
+            format!("the parameter `{name}`")
+        } else {
+            return;
+        };
+        if self.is_closure_record(w)
             && self.leaving.contains(&w)
             && let Some(off) = off
             && let crate::data::Type::Reference(record, _) = vars.tp(w).base()
             && self.type_cascade_frees(*record).contains(&off)
         {
-            self.find_relayed_end(w, u32::MAX);
+            self.find_relayed_end(w, u32::MAX, &what);
         }
     }
 
@@ -1828,6 +1840,62 @@ impl Run<'_> {
                     .collect();
                 s.points.entry(holder).or_default().extend(held);
             }
+        }
+    }
+}
+
+impl Run<'_> {
+    /// `@FR-L-CapOwn` — `x = nest(f)`: the closure `x` holds keeps the one of `f` behind another
+    /// closure.  It names that store and does not own it, so a call through `x` after its end is
+    /// a read after the end.  One a moved variant takes over is not the caller's any more.
+    /// `LOFT_RECORDS_NO_DEEP_CLOSURE=1` reads the answer as naming none.
+    pub(super) fn closures_deep(&self, s: &mut State, d: u32, args: &[Value], x: u16) {
+        let def = self.data.def(d);
+        if !matches!(def.returned().base(), crate::data::Type::Function(..))
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DEEP_CLOSURE").is_some())
+        {
+            return;
+        }
+        let vars = &self.data.def(self.d_nr).variables;
+        let moved = def.moved_params();
+        for (i, a) in args.iter().enumerate() {
+            let Some(f) = Self::tail_var(a).filter(|&v| {
+                v < vars.count() && matches!(vars.tp(v).base(), crate::data::Type::Function(..))
+            }) else {
+                continue;
+            };
+            if (i < 64 && moved & (1 << i) != 0) || !crate::closure_depth::buried(self.data, d, i) {
+                continue;
+            }
+            let held: Pts = Self::stores_of(&Self::pts(s, f))
+                .into_iter()
+                .map(Pt::Store)
+                .collect();
+            if !held.is_empty() {
+                s.points.entry(x).or_default().extend(held);
+            }
+        }
+    }
+
+    /// What a call of `d` answers.  A closure that keeps the one of an argument behind another is a
+    /// store of its own: the callee's body names only what it reaches through that argument, and
+    /// reads as the argument handed back.
+    pub(super) fn call_summary(&self, d: u32) -> Option<super::Summary> {
+        let found = self.summaries.get(&d).copied();
+        let def = self.data.def(d);
+        let own = matches!(
+            found,
+            Some(super::Summary::Arg(_) | super::Summary::Args(_) | super::Summary::Join(_))
+        ) && matches!(def.returned().base(), crate::data::Type::Function(..))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DEEP_CLOSURE").is_some())
+            && (0..def.attributes().len()).any(|i| {
+                (i >= 64 || def.moved_params() & (1 << i) == 0)
+                    && crate::closure_depth::buried(self.data, d, i)
+            });
+        if own {
+            Some(super::Summary::Fresh)
+        } else {
+            found
         }
     }
 }

@@ -196,7 +196,8 @@ fn type_agrees(was: &crate::data::Type, is: &crate::data::Type) -> bool {
 }
 
 /// Every item kind, each used above its declaration: what the header sweep declares of it
-/// is what the program ends with.
+/// is what the program ends with.  A call read before a lambda (`Scaled.shown`, whose function
+/// stands further down) is not that lambda's answer.
 #[test]
 fn the_header_sweep_declares_every_signature_the_parse_ends_with() {
     let program = r#"
@@ -215,11 +216,15 @@ struct Bag { items: vector<Item>, tags: vector<text>, name: text = label_default
 struct Item { kind: Kind }
 enum Kind { Small, Large { w: integer } }
 fn label_default() -> text { "bag" }
+struct Scaled { n: integer = 4, by: integer = [1, 2].map(|x| { x * $.n })[1], shown: text = scaled_name($.n) }
+fn scaled_name(n: integer) -> text { "n{n}" }
 DEFAULT_EXTRA = 5;
 fn main() {
   b = Bag { items: [Item { kind: Small }, Item { kind: Large { w: 7 } }], tags: ["a", "bc"] };
   assert(total(b) == 5 + 1 + 7 + 2 + 7, "total {total(b)}");
   assert(label(b) == "2 items, first a", label(b));
+  s = Scaled {};
+  assert(s.by == 8 && s.shown == "n4", "{s}");
   assert(len(pairs(b)) == 2 && twice(4) == 8 && b.name == "bag", "the rest");
 }
 "#;
@@ -364,6 +369,56 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
         "{} of {n} programs:\n{}",
         found.len(),
         found.join("\n")
+    );
+}
+
+/// `@FR-F-Default` — a default that becomes a function is read twice, the second time from the
+/// tokens of the first.  What the scanner said of its text is said once all the same.
+#[test]
+fn what_the_scanner_says_of_a_default_is_said_once() {
+    let bundle = stdlib_bundle();
+    let path = std::env::temp_dir().join(format!("loft_scan_said_{}.loft", std::process::id()));
+    let hole = "Escape '\\n' is not allowed inside a {...} format expression";
+    let brace = "a literal `}` in a format string";
+    let mut wrong = Vec::new();
+    for (item, says) in [
+        (r#"fn g(a: text = "x{\n}") -> integer { 1 }"#, hole),
+        (r#"fn g(a: vector<text> = ["{\n}"]) -> integer { 1 }"#, hole),
+        (r#"fn g(a: text = "a" + "b}") -> integer { 1 }"#, brace),
+        (
+            r#"struct S { a: vector<text> = ["{\n}"], b: integer }"#,
+            hole,
+        ),
+        (r#"struct S { b: integer, a: text = "{$.b}{\n}" }"#, hole),
+        (
+            r#"struct S { a: vector<text> = ["b}"], b: integer }"#,
+            brace,
+        ),
+    ] {
+        for program in [
+            format!("fn main() {{ }}\n{item}"),
+            format!("{item}\nfn main() {{ }}\n"),
+        ] {
+            crate::file_access::write(&path, &program).expect("write the program");
+            let p = parsed_on(path.to_str().expect("a path"), &[], bundle.as_deref());
+            let lines = p.lexer.diagnostics().lines();
+            let said: Vec<&String> = lines.iter().filter(|l| l.contains(says)).collect();
+            // (A line holds its place: two loose braces are two lines.)
+            let places: std::collections::BTreeSet<&String> = said.iter().copied().collect();
+            if said.is_empty() || places.len() != said.len() {
+                wrong.push(format!("{program}\n  {lines:?}"));
+            }
+        }
+    }
+    let _ = crate::file_access::remove_file(&path);
+    if let Some(bundle) = bundle {
+        let _ = crate::file_access::remove_file(std::path::Path::new(&bundle));
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
     );
 }
 

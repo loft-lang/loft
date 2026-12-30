@@ -130,8 +130,8 @@ impl Parser {
             return None;
         }
         let (elems, declared) = (
-            self.stored_tuple_elements(t),
-            self.stored_tuple_elements(result),
+            self.declared_tuple_elements(t),
+            self.declared_tuple_elements(result),
         );
         if elems.len() != declared.len()
             || !elems
@@ -249,6 +249,67 @@ impl Parser {
         );
     }
 
+    /// `@FR-C-Tuple` — a leaf that is a stack tuple of another type than the record `w` holds: a
+    /// member with a `?` the leaf lacks, or one that is converted (`integer` into `float`).  The
+    /// leaf's own type gives no offset of the record, so it is written as the literal of its
+    /// members, read from the local it is in or from one that holds it.  Answers `false`, leaving
+    /// the leaf, where the two types are one.
+    fn write_other_tuple_leaf(
+        &mut self,
+        synthetic_d_nr: u32,
+        known_type: u16,
+        w: u16,
+        tail: &mut Value,
+    ) -> bool {
+        let Some(elems) = Self::stack_tuple_leaf_in(tail, &self.data, &self.vars) else {
+            return false;
+        };
+        let may_be_absent = matches!(tail.unspan(), Value::Var(v)
+            if matches!(self.vars.tp(*v), Type::Optional(_)));
+        let declared: Vec<Type> = self
+            .data
+            .def(synthetic_d_nr)
+            .attributes()
+            .iter()
+            .map(|a| a.typedef.clone())
+            .collect();
+        if self.first_pass
+            || may_be_absent
+            || declared.len() != elems.len()
+            || self.data.is_open_instance(synthetic_d_nr)
+            || elems.iter().any(|e| self.data.mentions_type_var(e))
+            || self.data.tuple_key(&elems) == self.data.def(synthetic_d_nr).name()
+        {
+            return false;
+        }
+        let (held, v) = if let Value::Var(v) = tail.unspan() {
+            (None, *v)
+        } else {
+            let v = self.create_unique("_tret", &Type::Tuple(elems.clone()));
+            self.vars.defined(v);
+            (Some(v_set(v, tail.clone())), v)
+        };
+        let mut members = Vec::with_capacity(elems.len());
+        for (i, (s, d)) in elems.iter().zip(&declared).enumerate() {
+            let mut member = Value::TupleGet(v, i as u16);
+            if self.member_changes_representation(s, d) {
+                self.convert(&mut member, s, d);
+            }
+            members.push(member);
+        }
+        *tail = Value::Tuple(members);
+        self.rewrite_tail_tuple_with_work_ref(synthetic_d_nr, known_type, w, tail);
+        if let Some(held) = held {
+            let built = std::mem::replace(tail, Value::Null);
+            *tail = v_block(
+                vec![held, built],
+                Type::Reference(synthetic_d_nr, Deps::frame1(w)),
+                "tuple_return_unbox",
+            );
+        }
+        true
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one walk over the shapes a tuple tail takes, each arm writing the same work reference"
@@ -292,38 +353,10 @@ impl Parser {
         // loft#821 — a leaf that IS a stack tuple but is not written as one.  Reading it
         // element-by-element is what the literal path does too; `emit_tuple_set_ops`
         // stashes the source once and writes each element at the record's own offset.
-        // `@FR-C-Tuple` over `@FR-C-Num` — a returned tuple variable whose member changes
-        // REPRESENTATION on the way into the declared return (`integer` → `float`) is written
-        // member by member below at the VARIABLE's types, which stored an `integer`'s bits into
-        // the `float` slot.  It is rewritten into the literal of its converted member reads,
-        // which the literal path writes at the declared types.
-        if !self.first_pass
-            && let Value::Var(v) = tail.unspan()
-            && let Type::Tuple(elems) = self.vars.tp(*v).base()
-        {
-            let v = *v;
-            let elems = elems.clone();
-            let declared: Vec<Type> = self
-                .data
-                .def(synthetic_d_nr)
-                .attributes()
-                .iter()
-                .map(|a| a.typedef.clone())
-                .collect();
-            if declared.len() == elems.len()
-                && elems
-                    .iter()
-                    .zip(&declared)
-                    .any(|(s, d)| self.member_changes_representation(s, d))
-            {
-                let mut members = Vec::with_capacity(elems.len());
-                for (i, (s, d)) in elems.iter().zip(&declared).enumerate() {
-                    let mut member = Value::TupleGet(v, i as u16);
-                    self.convert(&mut member, s, d);
-                    members.push(member);
-                }
-                *tail = Value::Tuple(members);
-            }
+        // One of ANOTHER tuple type (`(L, integer)` into `(L?, float)`) is written member by member at
+        // the record's own fields first.
+        if self.write_other_tuple_leaf(synthetic_d_nr, known_type, w, tail) {
+            return;
         }
         if let Some(mut elems) = Self::stack_tuple_leaf_in(tail, &self.data, &self.vars) {
             // A nested generic call is still aimed at its template here, whose answer is written in

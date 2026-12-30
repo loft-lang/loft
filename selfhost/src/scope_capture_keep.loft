@@ -16,6 +16,8 @@
 // A `text` payload's capture holds its characters already, and each write to it is written back
 // into the subject (the `text_mirror` blocks).  A write reached after the place got its new value
 // loses that write back; the ones in front of it keep theirs.
+// Where only some paths gave the place its new value, the write back goes through a view of the
+// text's slot, which those paths point at a cell of its own (`write_through_places`).
 
 use ir;
 use own;
@@ -27,6 +29,12 @@ use ir_pass_tree;
 
 // The prefix of the local that holds a capture's copy.
 const KEEP = "__keep_capture_";
+
+// The prefix of the local that views the slot of a `text` capture.
+const PLACE = "__text_place_";
+
+// The record of one text a view of a slot is pointed at once the slot has another value.
+pub const TEXT_CELL = "__cell_text";
 
 // `Keeps::inner` of a name no bind gave a place, and of one whose place the walk cannot say.
 pub const UNBOUND = -1;
@@ -56,6 +64,8 @@ pub struct Keeps {
   // The statements that read a `text` capture where it may have ended: a write back among them is
   // dropped.
   pub past: vector<integer> = [],
+  // The ends of a `text` capture that a later statement reads where not every path ended it.
+  pub halves: vector<Kept> = [],
   // The appends spelled against the field a linked group's capture projects, where the capture may
   // have ended.
   pub grouped: vector<Kept> = [],
@@ -341,8 +351,14 @@ pub fn read(k: Keeps, v: integer) {
 
 // The `text` capture `v` is read where it may have ended.
 pub fn read_text(k: Keeps, v: integer) {
-  if len(k.ended[v]!.at) > 0 {
-    k.past += [k.at];
+  if len(k.ended[v]!.at) == 0 {
+    return;
+  }
+  k.past += [k.at];
+  if !k.ended[v]!.always {
+    for at in k.ended[v]!.at {
+      note(k.halves, at, v);
+    }
   }
 }
 
@@ -537,18 +553,185 @@ fn any_in(kids: vector<scope_link_reaim::IdTree>, past: vector<integer>) -> bool
 }
 
 // The statements to write in front of statement `at`.
-struct Before {
+pub struct Before {
   at: integer,
   stmts: vector<ir::Node>
 }
 
+// The statements to write in front of the ones that need them, and the locals that are null from
+// the entry of the body.
+pub struct Plan {
+  pub stmts: vector<Before> = [],
+  pub nulls: vector<integer> = []
+}
+
+// `@FR-P-Cap-View` — a `text` capture written where only SOME paths gave its place a new value:
+// on the others the write is the subject's.  The write back goes through a view of the slot,
+// taken where the capture is bound, and a statement that ends the capture first points that view
+// at a cell of its own.  `LOFT_NO_TEXT_CAPTURE_PLACE=1` drops the write back on every path.
+pub fn write_through_places(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, keeps: Keeps) -> Plan {
+  plan = Plan {};
+  cell = scope_fn::made_nr(b, TEXT_CELL);
+  if len(keeps.halves) == 0 || cell < 0 || env_variable("LOFT_NO_TEXT_CAPTURE_PLACE") != null {
+    return plan;
+  }
+  row = b.data.definitions[cell]!.known_type;
+  get_field = scope_fn::def_nr(b, "OpGetField");
+  get_text = scope_fn::def_nr(b, "OpGetText");
+  code = b.data.definitions[d]!.code[0]!;
+  f = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  for v in 0..scope_fn::count(f) {
+    if !any_of(keeps.halves, v) {
+      continue;
+    }
+    binds: vector<TextBind> = [];
+    text_binds(code, idt, v, get_text, binds);
+    // Only where each bind of the capture is a statement the view can stand in front of.
+    if len(binds) == 0 || len(binds) != count_binds(code, v, get_text) {
+      continue;
+    }
+    deps: vector<integer> = [];
+    for t in binds {
+      note_reads(t.args[0]!, deps);
+    }
+    own_type = ir::TyReference { n: cell, dep: [] };
+    spare = scope_fn::add_temp_var(f, "{KEEP}{scope_fn::count(f)}", own_type);
+    place = scope_fn::add_temp_var(f, "{PLACE}{scope_fn::count(f)}", ir::TyReference { n: cell, dep: [spare] + deps });
+    f.variables[place].skip_free = true;
+    plan.nulls += [spare];
+    for t in binds {
+      slot = [t.args[0]!, t.args[1]!, ir::NdInt { n: row }];
+      add_before(plan.stmts, t.at, [scope_fn::v_set(place, ir::NdCall { def_nr: get_field, args: slot })]);
+    }
+    for h in keeps.halves {
+      if h.v == v {
+        add_before(plan.stmts, h.at, [
+          ir::NdCall { def_nr: scope_fn::def_nr(b, "OpDatabase"), args: [ir::NdVar { n: spare }, ir::NdInt { n: row }] },
+          ir::NdCall { def_nr: scope_fn::def_nr(b, "OpSetText"), args: [ir::NdVar { n: spare }, ir::NdInt { n: 0 }, ir::NdText { s: "" }] },
+          scope_fn::v_set(place, ir::NdCall { def_nr: get_field, args: [ir::NdVar { n: spare }, ir::NdInt { n: 0 }, ir::NdInt { n: row }] })
+        ]);
+      }
+    }
+    code = write_back_to(code, idt, v, place, keeps.past);
+  }
+  b.data.definitions[d].variables = f;
+  b.data.definitions[d].code = [code];
+  plan
+}
+
+fn any_of(list: vector<Kept>, v: integer) -> boolean {
+  for x in list {
+    if x.v == v {
+      return true;
+    }
+  }
+  false
+}
+
+// A bind `v = OpGetText(args)` that is the statement `at` of a block.
+struct TextBind {
+  at: integer,
+  args: vector<ir::Node>
+}
+
+// The arguments of the `OpGetText` that `n` binds the capture `v` to; none for another node.
+fn binds_text(n: ir::Node, v: integer, get_text: integer) -> vector<ir::Node> {
+  match n {
+    NdSet { var, inner } => if var == v {
+      match scope_fn::unspan(inner) {
+        NdCall { def_nr, args } => if def_nr == get_text && len(args) == 2 {
+          return [for a in args { a }];
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  []
+}
+
+// The binds of `v` in `n` that are statements of a block.
+fn text_binds(n: ir::Node, idt: scope_link_reaim::IdTree, v: integer, get_text: integer, out: &vector<TextBind>) {
+  kids = scope_fn::children(n);
+  if (n is NdBlock) || (n is NdLoop) || (n is NdInsert) {
+    for o in kids {
+      found = binds_text(scope_fn::unspan(o), v, get_text);
+      if len(found) > 0 {
+        out += [TextBind { at: idt.kids[o#index]!.id, args: found }];
+      }
+    }
+  }
+  for c in kids {
+    text_binds(c, idt.kids[c#index]!, v, get_text, out);
+  }
+}
+
+fn count_binds(n: ir::Node, v: integer, get_text: integer) -> integer {
+  k = if len(binds_text(n, v, get_text)) > 0 { 1 } else { 0 };
+  for c in scope_fn::children(n) {
+    k += count_binds(c, v, get_text);
+  }
+  k
+}
+
+// The locals `n` reads, each once, in order.
+fn note_reads(n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdVar { n: x } => if !out.contains(x) { out += [x]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    note_reads(c, out);
+  }
+}
+
+// The write backs of `v` among the statements `past` go to the slot `place` views.  They are no
+// `drop_write_backs`'s any more: the block's name says so.
+fn write_back_to(n: ir::Node, idt: scope_link_reaim::IdTree, v: integer, place: integer, past: vector<integer>) -> ir::Node {
+  if writes_back(n) && mirrored(n) == v && (past.contains(idt.id) || any_in(idt.kids, past)) {
+    match n {
+      NdBlock { block } => {
+        b0 = block[0]!;
+        match b0.operators[0]! {
+          NdCall { def_nr, args } => {
+            b0.operators = [ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: place }, ir::NdInt { n: 0 }, args[2]!] }];
+          },
+          _ => {}
+        }
+        b0.name = "text_place";
+        return ir::NdBlock { block: [b0] };
+      },
+      _ => {}
+    }
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { write_back_to(c, idt.kids[c#index]!, v, place, past) }])
+}
+
+// The capture a `text_mirror` block writes back, -1 for another node.
+fn mirrored(n: ir::Node) -> integer {
+  match n {
+    NdBlock { block } => if len(block[0]!.operators) == 1 {
+      match block[0]!.operators[0]! {
+        NdCall { args } => if len(args) == 3 { return named_var(args[2]!); },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
 // Give each capture of `found` its local, and write `keep = capture; capture = keep` in front of
 // each statement that ends it.
-pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, found: vector<Kept>) {
+pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, found: vector<Kept>, planned: Plan) {
   code = b.data.definitions[d]!.code[0]!;
   f = scope_fn::copy_function(b.data.definitions[d]!.variables);
   keeps: vector<integer> = [];
-  plan: vector<Before> = [];
+  plan = planned.stmts;
   get_field = scope_fn::def_nr(b, "OpGetField");
   for v in 0..scope_fn::count(f) {
     k = -1;
@@ -565,7 +748,7 @@ pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, fou
     }
   }
   b.data.definitions[d].variables = f;
-  b.data.definitions[d].code = [scope_link_reaim::prepend_entry_nulls(insert_before(code, idt, plan), keeps)];
+  b.data.definitions[d].code = [scope_link_reaim::prepend_entry_nulls(insert_before(code, idt, plan), keeps + planned.nulls)];
 }
 
 // A record copies at the bind, and the capture is a place in the copy; a collection's copy is

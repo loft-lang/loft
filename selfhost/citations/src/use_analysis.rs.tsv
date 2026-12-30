@@ -18,6 +18,7 @@ port	selfhost/src/scope_scan_set.loft
 port	selfhost/src/scope_text_replace.loft
 port	selfhost/src/scope_use_analysis.loft
 port	selfhost/src/scope_witness.loft
+port	selfhost/src/written_params.loft
 registered	@PLN166	Names the hasher the Rust pass's own maps use; the port's maps are the runtime's and have no hasher to choose.
 registered	COPY_DIAGNOSTICS.md	The copy diagnostic rows and their report (`--report-copies`, `LOFT_WARN_COPIES`) are host tooling the port does not replace, as its header says.
 registered	@FR-B-Ref-Alias	The in-versus-to fact `view_source_place_indexed` answers is read in the port by the reshape refusal itself, from the view depth.	selfhost/src/scope_reshape_refusals.loft

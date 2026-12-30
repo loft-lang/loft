@@ -856,6 +856,21 @@ pub fn answers_own_store(e: el::El, d: integer, nargs: integer) -> boolean {
   el_ir::is_null(def.code[0] ?? ir::NdNull) && def.rust != "" && dret is TyVector && len(el_types::deps(dret)) == 0
 }
 
+// port: written_tail
+// `@FR-F-Ret` — the value a block written as the tail answers (`{ mk().xs }`), read past any number
+// of them; any other tail is itself.  The record a call gave such a block ends with the block, so
+// its list is copied out inside it.  `LOFT_NO_WRITTEN_BLOCK_TAIL=1` reads the block as the value.
+pub fn written_tail(tail: ir::Node) -> ir::Node {
+  match el_ir::unspan(tail) {
+    NdBlock { block } => if is_written_block(block[0]) && len(block[0].operators) > 0 { written_tail(block[0].operators[-1]!) } else { el_ir::unspan(tail) },
+    _ => el_ir::unspan(tail)
+  }
+}
+
+pub fn is_written_block(bl: ir::Block) -> boolean {
+  bl.name == "block" && env_variable("LOFT_NO_WRITTEN_BLOCK_TAIL") == null
+}
+
 // `tail_forwards_own_store`: the tail selector's wider question — a bodiless callee (a Rust or
 // native body) answering a record, a vector or a reference enum, as its declaration types it.
 // Such a tail hands back a store of its own, never the buffer, and is copied in (`ForwardCopy`).
@@ -2175,7 +2190,7 @@ pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -
         items += [sub_rd!];
       },
       _ => {
-        if keyed_kind(mt) && !(ta.typedef[0] is TyOptional) {
+        if keyed_kind(mt) {
           items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, mt) } }])];
         } else if el_types::struct_enum_def(mt) >= 0 && !(ta.typedef[0] is TyOptional) {
           items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }])];
@@ -2461,7 +2476,7 @@ pub fn mints_var(n: ir::Node, v: integer, db: integer) -> boolean {
     NdBlock { block } => {
       // (A template's record is `__fmt_N`'s, which the frame releases: the arm that answers it lends it,
       // `@FR-F-Target-Pos`, where a literal's `__ref_p2_N` hands its record over.)
-      if block[0].name == "synthetic_tuple_return" || block[0].name == "Formatted object" { return false; }
+      if block[0].name == "Formatted object" { return false; }
       for o in block[0].operators { if mints_var(o, v, db) { return true; } }
       false
     },
@@ -3224,6 +3239,10 @@ pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolea
       if rvd >= 0 && rtd >= 0 {
         e.b.data.definitions[rvd].parent = rtd;
       }
+    }
+    if len([for je in jelems if el_types::base(je) is TyNull { 1 }]) > 0 {
+      el::diag_past(e, diagnostics::DG_FATAL, "", cb + 1, "a member of this tuple is `null` and has no type — write the type of the tuple, as in `r: (text?, integer) = (null, 5)`");
+      return null;
     }
     el::refuse(e, "a vector of tuples with a member of this kind");
     return null;

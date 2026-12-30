@@ -447,7 +447,7 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   match_deps: vector<integer> = [];
   if e.first_pass {
     match tail {
-      NdBlock { block: mb } => if mb[0].name == "scalar_match" && len(mb[0].operators) > 0 && el_ir::unspan(mb[0].operators[-1]!) is NdIf { tail = el_ir::unspan(mb[0].operators[-1]!); was_match = true; match_deps = el_types::deps(mb[0].result[0] ?? ir::TyVoid); },
+      NdBlock { block: mb } => if (mb[0].name == "scalar_match" || mb[0].name == "match") && len(mb[0].operators) > 0 && el_ir::unspan(mb[0].operators[-1]!) is NdIf { tail = el_ir::unspan(mb[0].operators[-1]!); was_match = true; match_deps = el_types::deps(mb[0].result[0] ?? ir::TyVoid); },
       _ => {}
     }
     // A match over a struct enum answers `null` on the first pass: its arms, kept by the match,

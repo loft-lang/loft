@@ -1238,6 +1238,8 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
     }
   }
   null_answer = pts_has(bound_pts, pt_null()) && !env_on("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER");
+  // A tuple's null init is its members' (`assign_var`).
+  emptied = (tp_x is TyTuple) && (tail_node_of(val) is NdNull);
 
   gs_in = st.shapes.gs;
   out: vector<Graph> = [];
@@ -1266,6 +1268,14 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
         }
       }
       g_put(g, x, t);
+      if emptied {
+        for i in 0..16 {
+          mk = member_key(x, i);
+          if mk != null && g_get(g, mk!) != TGT_UNKNOWN {
+            g_put(g, mk!, TGT_NULL);
+          }
+        }
+      }
       g_rem(g, RESULT_VAR);
       minted_here = fresh != null || (is_node_tgt(t) && call_fresh != null && g.nodes[t]!.site == call_fresh!);
       hold = bind_hold_of(r, g, x, t, has_verdict, verdict, minted_here, view_type);

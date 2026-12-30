@@ -37,9 +37,12 @@ fn owner_block_call(bl: &Block) -> Option<&Value> {
     }
 }
 
-/// Is `bl` the construction of a record: a struct literal, or a variant without fields (`Z`)?
+/// Is `bl` the construction of a record: a struct literal, a tuple literal written into a record
+/// of its own, or a variant without fields (`Z`)?
 fn constructs(bl: &Block) -> bool {
     bl.name == "Object"
+        || bl.name == "synthetic_tuple_return"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_LITERAL_SINK").is_some())
         || bl.name == "EnumUnitLit"
             && !crate::env_once!(std::env::var_os("LOFT_NO_UNIT_VARIANT_SINK").is_some())
 }
@@ -977,7 +980,7 @@ impl Scopes<'_> {
         // `@FR-H-Move` — a temp whose store the bind takes is reset behind it: the binding borrows
         // none of those, and releases what it took.
         if !crate::keys::moved_arm_store_off() {
-            let moved = super::scan_set::moved_join_holders(node, function);
+            let moved = super::scan_set::moved_join_holders(node, function, data);
             deps.retain(|d| !moved.contains(d));
         }
         function.depend_on_all(bound, &deps);

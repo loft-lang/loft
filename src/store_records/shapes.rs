@@ -85,6 +85,9 @@ pub(super) const RESULT: u16 = u16::MAX;
 const LIVE: u8 = 0;
 const FREED: u8 = 1;
 const MAYBE: u8 = 2;
+/// Taken over by the closure a call answered (`Run::answer_keeps`): alive with that closure, and
+/// not the frame's to release.
+const KEPT: u8 = 3;
 
 /// What a local or a slot names.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -99,7 +102,7 @@ pub(super) enum Tgt {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) struct Node {
     site: u32,
-    /// `LIVE`, `FREED`, or `MAYBE` (two graphs merged past the cap, `widen`).
+    /// `LIVE`, `FREED`, `KEPT`, or `MAYBE` (two graphs merged past the cap, `widen`).
     freed: u8,
     slots: BTreeMap<i32, Tgt>,
     /// The parameter whose store this is, the caller's (`u16::MAX`: a store this frame
@@ -215,6 +218,8 @@ pub(super) struct ShapeRun {
     /// The parameters the records say an `OpFreeRef`'s local may name, read before the free
     /// (`Run::shapes_pre_free`).
     pub(super) free_params: BTreeSet<u16>,
+    /// The locals that name a store and never own it (`read_beside_wrapper::second_names`).
+    beside: std::cell::OnceCell<crate::fxhash::FxHashSet<u16>>,
     /// How deep the blocks being evaluated nest (`shapes_level_enter`).
     level: u16,
     /// Where a state first gave up: its line, and whether inside an arm the records rule out.
@@ -403,6 +408,15 @@ pub(super) fn cleared(sh: Shapes) -> Shapes {
 impl Graph {
     pub(super) fn get_pub(&self, x: u16) -> Tgt {
         self.get(x)
+    }
+
+    /// The names of `keys` this graph holds name nothing now.
+    fn empty_names(&mut self, keys: &[u16]) {
+        for k in keys {
+            if let Some(held) = self.names.get_mut(k) {
+                *held = Tgt::Null;
+            }
+        }
     }
 
     fn get(&self, x: u16) -> Tgt {
@@ -891,8 +905,14 @@ impl Run<'_> {
         // the node numbers of the graph it reads, only adding nodes.
         let mut out = Vec::new();
         let mut held: Vec<BTreeSet<u16>> = Vec::new();
+        let def = self.data.def(self.d_nr);
+        let beside = self.shape.beside.get_or_init(|| {
+            crate::scopes::read_beside_wrapper::second_names(&def.code, &def.variables, self.data)
+        });
+        // A name that owns nothing lets nothing go, whenever it is given another store.
+        let beside = beside.clone();
         for g in gs {
-            let in_slot: BTreeSet<u16> = g
+            let mut in_slot: BTreeSet<u16> = g
                 .nodes
                 .iter()
                 .flat_map(|n| n.slots.values())
@@ -901,6 +921,10 @@ impl Run<'_> {
                     _ => None,
                 })
                 .collect();
+            in_slot.extend(beside.iter().filter_map(|v| match g.names.get(v) {
+                Some(Tgt::Node(m)) => Some(*m),
+                _ => None,
+            }));
             let next = f(self, g);
             held.extend(std::iter::repeat_n(in_slot, next.len()));
             out.extend(next);
@@ -962,6 +986,19 @@ impl Run<'_> {
         }
         st.shapes = Shapes::from_graphs(out);
         self.shapes_note(st);
+    }
+
+    /// The members the bind `x = null` of a tuple empties (`Run::empty_members`).
+    fn emptied_members(&self, x: u16, tail: &Value) -> Vec<u16> {
+        let tuple = matches!(
+            self.data.def(self.d_nr).variables.tp(x).base(),
+            crate::data::Type::Tuple(_)
+        );
+        if tuple && matches!(tail, Value::Null) {
+            super::member_keys(x).collect()
+        } else {
+            Vec::new()
+        }
     }
 
     /// `x = val` (the bind `node`), after the records bound it.  A store the records minted AT
@@ -1076,6 +1113,7 @@ impl Run<'_> {
                     run.shape.subject = None;
                 }
                 g.names.insert(x, t);
+                g.empty_names(&run.emptied_members(x, tail));
                 g.names.remove(&RESULT);
                 let minted_here = fresh.is_some()
                     || matches!((t, call_fresh), (Tgt::Node(n), Some(site)) if g.nodes[n as usize].site == site);
@@ -1479,7 +1517,7 @@ impl Run<'_> {
             .get(&(std::ptr::from_ref(node) as usize))
             .copied()
             .unwrap_or(u32::MAX);
-        let summary = self.summaries.get(&d).copied();
+        let summary = self.call_summary(d);
         // A `-> T?` callee a return of which answers null may do so instead, as the records read
         // it (`Run::call`): a graph of its own, so the arms a null test of the answer opens are
         // followed (`LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` mints the record alone).
@@ -1521,7 +1559,8 @@ impl Run<'_> {
                     && let Tgt::Node(n) = arg(run, g, i as u16)
                     && g.nodes[n as usize].param == u16::MAX
                 {
-                    g.nodes[n as usize].freed = FREED;
+                    let kept = super::Run::answer_keeps(run.data, d, i);
+                    g.nodes[n as usize].freed = if kept { KEPT } else { FREED };
                 }
             }
             let mut alts = match summary {
@@ -3164,6 +3203,7 @@ impl Run<'_> {
             match node.freed {
                 FREED => " (freed)",
                 MAYBE => " (maybe freed)",
+                KEPT => " (kept by an answer)",
                 _ => "",
             }
         )

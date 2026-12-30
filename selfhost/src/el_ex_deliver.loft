@@ -372,21 +372,6 @@ fn deliver_apart(e: el::El, vars: el_vars::Vars, bl_in: ir::Block, rb: integer, 
   ir::NdBlock { block: [bl] }
 }
 
-// `Delivery::Materialize` for a generic template's tail: each arm of an `if`, a `match` or a `??`
-// is copied into the buffer `rb`, which the result then borrows; any other tail stays as built.
-pub fn template_join(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
-  bl = match code { NdBlock { block } => block[0]!, _ => return code };
-  if len(bl.operators) == 0 || !el_ex_tail_view::tail_is_join(bl.operators[-1]!) {
-    return code;
-  }
-  elem = match el_types::base(result) { TyVector { inner } => inner, _ => return code };
-  consumed: vector<integer> = [];
-  bl.operators[-1] = vector_arms_into(e, vars, bl.operators[-1]!, rb, el_ex_vector::append_row(e, elem), consumed);
-  delivered = ir::TyVector { inner: elem, dep: [attr_nr(el::def(e, e.context), "__retbuf")] };
-  e.b.data.definitions[e.context].returned = [if result is TyOptional { ir::TyOptional { inner: delivered } } else { delivered }];
-  ir::NdBlock { block: [bl] }
-}
-
 // A vector result delivered through the return buffer: its type takes the buffer's deps through
 // `with_deps`, which keeps the declared `?` — the deps belong to the storage, the `?` to the value,
 // so the pass that delivers and the pass that does not publish one type (loft#1347).
@@ -1279,7 +1264,9 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         mpl = if len(ob.operators) > 0 { match el_ir::unspan(ob.operators[-1]) { NdVar { n: mpv } => if !vars.vars[mpv].argument && (el_types::base(el_vars::tp(vars, mpv)) is TyVector) { mpv } else { -1 }, _ => -1 } } else { -1 };
         mpd = if mpl >= 0 { el_types::deps(el_vars::tp(vars, mpl)) } else { [] };
         param_view = mpl >= 0 && len(mpd) > 0 && len([for mq in mpd if mq < 0 || mq >= len(vars.vars) || !vars.vars[mq]!.argument || hidden_param(e, vars, mq) { 1 }]) == 0 && !defined_by_projection_or_call(e, ob.operators, mpl);
-        if was_return && param_view && el_ex_copy::returns_in(mids) == 0 {
+        // `@FR-F-Ret` — the caller owns the list it is answered, so such a list is copied in too
+        // (`Parser::views_an_argument_list`); `LOFT_NO_LIST_PART_ANSWER_COPY=1` hands it up.
+        if was_return && param_view && !el_types::lists_answered_whole(el_vars::tp(vars, mpl)) && el_ex_copy::returns_in(mids) == 0 {
           mret = el::def(e, d).returned[0];
           mds = el_types::deps(mret);
           for mq in mpd {
@@ -1392,9 +1379,11 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         }
         // (A field read off what a call answered, `made(n).v`, stands in no local: it runs into
         // `__fwd`, which fills the buffer, as the dense result's does below.)
-        ptd = match ptl { NdCall { def_nr: ptdn } => ptdn, _ => -1 };
-        if !was_return && ptd >= 0 && el::def(e, ptd).name == "OpGetField" && place_root(e, ptl) < 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_base::tail_answers_own_store(e, ptd) && len(el_types::deps(ob.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, ptl)) == 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
-          return el_ex_deliver_exit::forward_copy_tail(e, vars, ob, ptl, rb, ba, result);
+        // (…and so is one a written block answers, `{ made(n).v }`.)
+        pwl = el_ex_base::written_tail(ptl);
+        ptd = match pwl { NdCall { def_nr: ptdn } => ptdn, _ => -1 };
+        if !was_return && ptd >= 0 && el::def(e, ptd).name == "OpGetField" && place_root(e, pwl) < 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_base::tail_answers_own_store(e, ptd) && len(el_types::deps(ob.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, ptl)) == 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
+          return el_ex_deliver_exit::forward_copy_tail(e, vars, ob, pwl, rb, ba, result);
         }
         // (The member of a call's answer, `mk(k).ys`: copied before this frame frees the record, an
         // absent one as absent, as `return mk(k).ys;` is.)
@@ -1750,6 +1739,11 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // "captured_fn_ref_call" block, the call its last operator.  The same for a tail whose
   // bodiless callee answers a store of its own (`tail_forwards_own_store`): a field read of a
   // fresh call, `s2_mk(0).bounds`, is copied in, never handed back as it stands.
+  // (…and so is one a written block answers, `{ mk().xs }`, copied inside the block.)
+  wtail = el_ex_base::written_tail(tail);
+  if tail is NdBlock && rb >= 0 && ba >= 0 && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, tail)) == 0 && match wtail { NdCall { def_nr: wtd } => el_ex_base::tail_answers_own_store(e, wtd), _ => false } {
+    return el_ex_deliver_exit::forward_copy_tail(e, vars, bl, wtail, rb, ba, result);
+  }
   if rb >= 0 && ba >= 0 && (el_ex_base::calls_through_a_value(vars, tail) || (tcd >= 0 && el_ex_base::tail_answers_own_store(e, tcd) && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0)) {
     return el_ex_deliver_exit::forward_copy_tail(e, vars, bl, tail, rb, ba, result);
   }
@@ -1957,6 +1951,8 @@ fn syn_is_projection(e: el::El, n: integer) -> boolean {
     SIndex { range } => !range,
     STupleGet { index: _ } => true,
     SParen { e: pe } => pe != null && syn_is_projection(e, pe!),
+    SBlock { stmts } => len(stmts) > 0 && syn_is_projection(e, stmts[-1]!),
+    SStmt { e: se, semi } => !semi && se != null && syn_is_projection(e, se!),
     _ => false
   }
 }
@@ -2614,8 +2610,9 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
       if len(bl.operators) == 0 {
         return n;
       }
-      // (A template lambda's read of a capture is one value, copied in as the read it becomes.)
-      if el_ex_base::reads_a_capture_whole(e, n) {
+      // (A template lambda's read of a capture is one value, copied in as the read it becomes; so
+      // is a template's field read, whose offset its instances fill in.)
+      if bl.name == "tvfield" || el_ex_base::reads_a_capture_whole(e, n) {
         return ir::NdInsert { items: el_ex_base::copy_view_into(e, b, n, rec) + [b] };
       }
       if bl.name == "Vector" && literal_backing_store(bl) >= 0 {

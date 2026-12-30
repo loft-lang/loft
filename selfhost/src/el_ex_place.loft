@@ -13,6 +13,7 @@ use el;
 use el_ir;
 use fold;
 use el_vars;
+use el_cell;
 use el_rebind;
 use el_types;
 use el_schema;
@@ -518,8 +519,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if !e.first_pass && op != "=" && e.p.nodes[target] is SIndex {
     match el_ir::unspan(p.code) {
       NdCall { def_nr: gd, args: ga } => {
+        // (An element that is a list itself, `def(e, 1).vv[0] += w`, the same: read as field 0 of the
+        // element.  `field_append` holds the place of a list written out.)
+        appends_whole = op == "+=" && el::def(e, gd).name == "OpGetField" && el_ir::unspan(ga[1]!) == ir::NdInt { n: 0 } && el_types::base(p.tp) is TyVector && !(e.p.nodes[rhs] is SVecLit);
         // (So where the accessor writes — a block index with a side effect, loft#2581.)
-        if starts_with(el::def(e, gd).name, "OpGet") && (len(ga) == 2 || len(ga) == 3 && scope_nested_refs::is_narrow_get_op(el::def(e, gd).name)) && calls(e, el_ir::unspan(ga[0]!), "OpGetVector") && (el_ex_into::any_user_call(e, [el_ir::unspan(ga[0]!)]) || addressing_has_effects(e, el_ir::unspan(ga[0]!))) {
+        if starts_with(el::def(e, gd).name, "OpGet") && (len(ga) == 2 || len(ga) == 3 && (scope_nested_refs::is_narrow_get_op(el::def(e, gd).name) || appends_whole)) && calls(e, el_ir::unspan(ga[0]!), "OpGetVector") && (el_ex_into::any_user_call(e, [el_ir::unspan(ga[0]!)]) || addressing_has_effects(e, el_ir::unspan(ga[0]!))) {
           // (Typed as the vector itself — `parent_tp.base()` — its element's own `?` kept.)
           f2vt = match el_ir::unspan(ga[0]!) { NdCall { args: f2a } => el_types::base(place_type(e, vars, f2a[0] ?? ir::NdNull)), _ => ir::TyVoid };
           f2in = match f2vt { TyVector { inner: f2i } => el_types::without_deps(f2i), _ => el_types::without_deps(el_types::base(p.tp)) };
@@ -977,7 +981,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       return ex(ncopy, ir::TyVoid);
     }
+    kept_node = vars.expect_node;
+    kept_tp = ex(ir::NdNull, vars.expect);
+    el_ex_if::arm_expect(e, vars, rhs, p.tp);
     x = el_ex_assign::expression(e, vars, rhs);
+    vars.expect_node = kept_node;
+    vars.expect = kept_tp.tp;
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -1803,7 +1812,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   ex(w!, ir::TyVoid)
 }
 
-fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
+pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
   pl = match el_types::base(place_tp) { TyRefVar { inner } => inner, _ => place_tp };
   cb = el_types::base(composed);
   pb = el_types::base(pl);
@@ -2487,6 +2496,34 @@ pub fn unqualify_literal(e: el::El, n: integer) {
       }
     },
     _ => {}
+  }
+}
+
+// `Parser::parse_object` builds what an alias names, in place wherever the type's own literal is:
+// `Round { r: 3 }` over `type Round = Dot` is written as `Dot { r: 3 }` before a body is read, so
+// every reader of the node sees the type.  Only where this source reaches the type by its name.
+pub fn name_aliased_literals(e: el::El) {
+  if len([for d in e.b.data.definitions if d.def_type == el::DT_TYPE && d.source != el::STD_SOURCE { 1 }]) == 0 {
+    return;
+  }
+  for n in 0..len(e.p.nodes) {
+    match e.p.nodes[n] {
+      SStructLit { at, name, member, via, fields, base } => {
+        if name == "" || member != "" || via != "" {
+          continue;
+        }
+        w = el::def_nr(e, name);
+        d = if w >= 0 && el::def(e, w).def_type == el::DT_TYPE { el_ex_object::follow_type_alias(e, w) } else { -1 };
+        if d < 0 || d == w || el::def(e, d).instance_of >= 0 || !el_ex_object::literal_def(e, d) {
+          continue;
+        }
+        plain = el::def(e, d).name;
+        if el::def_nr(e, plain) == d {
+          e.p.nodes[n] = SStructLit { at: at, name: plain, member: "", fields: fields, base: base };
+        }
+      },
+      _ => {}
+    }
   }
 }
 
@@ -3279,7 +3316,8 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
           }
         }
       }
-      ir::TyVoid
+      // (A `-> &T` call is the place its body answers, `@FR-B-RefType-Return`.)
+      if el::def(e, def_nr).returned_ref { el_types::peel_link(el::def(e, def_nr).returned[0] ?? ir::TyVoid) } else { ir::TyVoid }
     },
     _ => ir::TyVoid
   }
@@ -3543,6 +3581,10 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   opt_elem = match vt { TyOptional { inner: oi } => match oi { TyVector { inner: oe } => oe, _ => ir::TyVoid }, _ => ir::TyVoid };
   if !(opt_elem is TyVoid) && !vars.vec_links.contains(v) && !vars.amp_vectors.contains(v) && bin == "+" && e.p.nodes[rhs] is SVecLit && !vars.vars[v].argument {
     el_vars::drop_use(vars, v);
+    // (An append of nothing leaves the local absent.)
+    if match e.p.nodes[rhs] { SVecLit { items: ois } => len(ois) == 0, _ => false } {
+      return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+    }
     if e.first_pass {
       return el_ex_literal::vector_append(e, vars, v, rhs);
     }
@@ -4210,13 +4252,19 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
 // re-evaluable (`OpGetText(subj, off)` with no user call).
 pub fn text_payload_mirror(e: el::El, vars: el_vars::Vars, v: integer, assign_code: ir::Node) -> ir::Node {
   out = assign_code;
-  if !e.first_pass && v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyText && starts_with(el_vars::label(vars, v), "_mv_") {
+  if v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyText && starts_with(el_vars::label(vars, v), "_mv_") {
     for mvo in vars.mv_origins {
       if mvo == v {
         mread = el_ir::unspan(vars.mv_origin_reads[mvo#index] ?? ir::NdNull);
         match mread {
           NdCall { def_nr: md, args: ma } => {
             if el::def(e, md).name == "OpGetText" && len(ma) == 2 && !el_ex_into::any_user_call(e, [ma[0]!]) {
+              if e.first_pass {
+                // The place the write goes to where only one branch gave the field a new value
+                // (`scope_capture_keep::write_through_places`, loft#3132).
+                _ = el_cell::ensure_cell(e, ir::TyText, el::pos_at(e, e.at));
+                break;
+              }
               mirror = el_ir::v_block([el::cl(e, "OpSetText", [ma[0]!, ma[1]!, ir::NdVar { n: v }])], ir::TyVoid, "text_mirror");
               out = match assign_code {
                 NdInsert { items } => ir::NdInsert { items: items + [mirror] },

@@ -1788,8 +1788,15 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       held1 = ncr_temp(e, vars, x.code, b);
     }
     // (The names a test of a tuple inside the tuple takes are taken on this pass too.)
-    if held1 >= 0 && b is TyTuple {
-      _ = el_ex_binary::present_check(e, vars, ir::NdVar { n: held1 }, b, false, false);
+    if held1 >= 0 {
+      match b {
+        TyTuple { elems: b_elems } => if read_off_record(e, vars, x.code) {
+          el_ex_operator::record_test_names(e, vars, b_elems);
+        } else {
+          _ = el_ex_binary::present_check(e, vars, ir::NdVar { n: held1 }, b, false, false);
+        },
+        _ => {}
+      }
     }
     // A record's `!` is a block typed as what it borrows on this pass too: a tail `t!` answers
     // a view of the parameter `t` (`MergeAttr`) from the first pass on, so a call of this
@@ -1888,6 +1895,7 @@ pub fn discharged_at_record_jump(e: el::El, vars: el_vars::Vars, x: Ex, jump: ir
           held = el_vars::create_unique(vars, "ncr", ct);
           el_vars::set_var_type(vars, held, ct);
           if e.first_pass {
+            match el_types::base(x.tp) { TyTuple { elems } => el_ex_operator::record_test_names(e, vars, elems), _ => {} }
             return ex(ir::NdNull, el_types::base(x.tp));
           }
           read = el_ir::unspan(place);
@@ -1903,6 +1911,18 @@ pub fn discharged_at_record_jump(e: el::El, vars: el_vars::Vars, x: Ex, jump: ir
       }
     },
     _ => null
+  }
+}
+
+// Is `code` a tuple read off a place that holds it as a record (`discharged_at_record`)?
+fn read_off_record(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdBlock { block } => block[0]!.name == "tuple_unbox" && len(block[0]!.operators) == 2 && match el_ir::unspan(block[0]!.operators[0]!) {
+      NdSet { var: cursor } => el_vars::tp(vars, cursor) is TyReference && len(el_types::deps(el_vars::tp(vars, cursor))) > 0,
+      _ => false
+    },
+    NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "OpGetVector") || starts_with(el::def(e, def_nr).name, "OpVectorRef"),
+    _ => false
   }
 }
 
@@ -2109,6 +2129,7 @@ pub fn node_start(e: el::El, n: integer) -> integer {
     SLambda { at } => at,
     SIf { at } => at,
     SMatch { at } => at,
+    SDollar { at } => at,
     _ => 0
   }
 }

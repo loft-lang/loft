@@ -614,36 +614,42 @@ fn report_cascade_param_ends(r: Run, st: State, w: integer) {
       }
     }
     if relayed {
-      find_relayed_end(r, w, skey_site(rk));
+      find_relayed_end(r, w, skey_site(rk), "a capture its frame relayed from its own closure");
     }
   }
 }
 
-fn find_relayed_end(r: Run, w: integer, site: integer) {
-  add_finding(r, "wrong-end", site, "the record `{var_name(r, w)}` releases by its cascade a capture its frame relayed from its own closure: that store is the caller's");
+fn find_relayed_end(r: Run, w: integer, site: integer, what: text) {
+  add_finding(r, "wrong-end", site, "the record `{var_name(r, w)}` releases by its cascade {what}: that store is the caller's");
 }
 
 // loft#3049, `@FR-L-CapOwn` — `report_cascade_param_ends` for a record that leaves the frame's
 // hands where it is built (in a struct's fn field, or in what the frame answers): its host's
 // release, or its receiver's, runs the cascade, and no release of `w` itself is there to ask, so
-// the capture is judged where it is written.
+// the capture is judged where it is written.  So is a parameter captured there (loft#3527): its
+// caller releases it.
 pub fn report_relay_into_leaving(r: Run, w: integer, off: integer?, value: Val) {
   if off == null || !is_closure_record(r, w) || !iset_has(r.leaving, w) {
     return;
   }
   f = r.b.data.definitions[r.d_nr]!.variables;
-  relayed = false;
+  what = "";
   for p in value.pts {
-    if p.kind == PT_PARAM && p.param >= 0 && p.param < len(f.variables) && own::label_of(f.variables[p.param]!) == "__closure" {
-      relayed = true;
+    if p.kind == PT_PARAM && p.param >= 0 && p.param < len(f.variables) {
+      named = own::label_of(f.variables[p.param]!);
+      if named == "__closure" {
+        what = "a capture its frame relayed from its own closure";
+      } else if what == "" && !env_on("LOFT_RECORDS_NO_FIELD_SLOT_PARAM") {
+        what = "the parameter `{named}`";
+      }
     }
   }
   record = match scope_fn::tp(f, w) {
     TyReference { n } => n,
     _ => -1
   };
-  if relayed && record >= 0 && iset_has(type_cascade_frees(r, record), off!) {
-    find_relayed_end(r, w, UMAX);
+  if what != "" && record >= 0 && iset_has(type_cascade_frees(r, record), off!) {
+    find_relayed_end(r, w, UMAX, what);
   }
 }
 

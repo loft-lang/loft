@@ -1,0 +1,334 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): the store an absent list is given.
+//
+// Expression elaboration, part: a collection that may be absent and is written in place.  The home
+// a local or a tuple's member that holds null gets before an append (`@FR-Col-Insert-Absent`), an
+// append to a member of a tuple at any depth (`@FR-Col-Insert`, `@FR-E-Asgn-Compound`), and which
+// store a member names once a list is assigned to it (`@FR-O-Owner`).
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_schema;
+use el_ex_assign;
+use el_ex_append;
+use el_ex_bind;
+use el_ex_literal;
+use el_ex_loop;
+use el_ex_vector;
+
+// A member of a tuple local, at any depth (`t.1.0`).
+pub struct MemberPlace {
+  // The tuple local.
+  pub root: integer,
+  // The number of each member on the way, the one written last.
+  pub path: vector<integer>,
+  // The local that holds each inner tuple on the way.
+  pub works: vector<integer>,
+  // The code that reads the member.
+  pub at: ir::Node
+}
+
+// port: extract_nested_tuple_lhs
+// The place the read `code` names, or null where it is no member of a tuple local.
+pub fn member_place(code: ir::Node) -> MemberPlace? {
+  match el_ir::unspan(code) {
+    NdTupleGet { var, idx } => MemberPlace { root: var, path: [idx], works: [], at: code },
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if len(ops) != 2 {
+        return null;
+      }
+      w = -1;
+      held = ir::NdNull;
+      match el_ir::unspan(ops[0]) {
+        NdSet { var, inner } => {
+          w = var;
+          held = inner;
+        },
+        _ => { return null; }
+      }
+      leaf = match el_ir::unspan(ops[1]) { NdTupleGet { var, idx } => if var == w { idx } else { -1 }, _ => -1 };
+      if leaf < 0 {
+        return null;
+      }
+      up = member_place(held) ?? return null;
+      MemberPlace { root: up.root, path: up.path + [leaf], works: up.works + [w], at: code }
+    },
+    _ => null
+  }
+}
+
+// port: build_nested_tuple_assign
+// `value` written to the member `p`: each inner tuple is read, written, and written back.
+pub fn member_put(p: MemberPlace, value: ir::Node) -> ir::Node {
+  if len(p.works) == 0 {
+    return ir::NdTuplePut { var: p.root, idx: p.path[0]!, inner: value };
+  }
+  read = match el_ir::unspan(p.at) { NdBlock { block } => block[0].operators[0], _ => ir::NdNull };
+  ops = [read, ir::NdTuplePut { var: p.works[-1]!, idx: p.path[-1]!, inner: value }];
+  for k in rev(0..len(p.works)) {
+    holder = if k == 0 { p.root } else { p.works[k - 1]! };
+    ops += [ir::NdTuplePut { var: holder, idx: p.path[k]!, inner: ir::NdVar { n: p.works[k]! } }];
+  }
+  el_ir::v_block(ops, ir::TyVoid, "nested_tuple_assign")
+}
+
+// The type of member `p`, as the tuple's local declares it.
+fn member_type(vars: el_vars::Vars, p: MemberPlace) -> ir::TypeT {
+  at = el_vars::tp(vars, p.root);
+  for i in p.path {
+    at = match el_types::base(at) { TyTuple { elems } => elems[i] ?? ir::TyVoid, _ => ir::TyVoid };
+  }
+  at
+}
+
+fn with_member_deps(t: ir::TypeT, path: vector<integer>, deps: vector<integer>) -> ir::TypeT {
+  if len(path) == 0 {
+    return el_types::with_deps(t, deps);
+  }
+  members = match el_types::base(t) { TyTuple { elems } => elems, _ => return t };
+  out = ir::TyTuple { elems: [for m in members { if m#index == path[0] { with_member_deps(m, path[1..len(path)], deps) } else { m } }] };
+  if t is TyOptional { ir::TyOptional { inner: out } } else { out }
+}
+
+// port: set_member_deps
+// Writes `deps` as the stores of member `p`, in the type of the tuple and of every copy of an inner
+// one the statement goes through.
+pub fn set_member_deps(vars: el_vars::Vars, p: MemberPlace, deps: vector<integer>) {
+  for v in [p.root] + p.works {
+    d = v#index;
+    el_vars::set_type(vars, v, with_member_deps(el_vars::tp(vars, v), p.path[d..len(p.path)], deps));
+  }
+}
+
+// port: member_names_its_list
+// `@FR-O-Owner` — a list assigned to a tuple's member lives in a buffer of this function, which
+// releases it.  A member bound to null names no store, so its tuple released the list a second
+// time: from here on the member names the buffer (`value`, of type `t`).
+pub fn member_names_its_list(e: el::El, vars: el_vars::Vars, p: MemberPlace, value: ir::Node, t: ir::TypeT) {
+  if e.first_pass || !(el_types::base(t) is TyVector) {
+    return;
+  }
+  from = match el_ir::unspan(value) {
+    NdBlock { block } => {
+      held = block[0].result[0] ?? ir::TyVoid;
+      if el_types::base(held) is TyVector { el_types::deps(held) } else { el_types::deps(t) }
+    },
+    _ => el_types::deps(t)
+  };
+  if len(from) > 0 && len(el_types::deps(member_type(vars, p))) == 0 {
+    set_member_deps(vars, p, from);
+  }
+}
+
+// A store for a list of `elm`, its slot saying absent, released by this function: the local that
+// holds it and the ops that make it.
+struct Home { db: integer, make: vector<ir::Node>, slot: ir::Node }
+
+fn list_home(e: el::El, vars: el_vars::Vars, elm: ir::TypeT) -> Home? {
+  rows = vector_rows(e, elm, 0, true);
+  if rows == null {
+    el::refuse(e, "an append to a list that may be absent, of an element with no row");
+    return null;
+  }
+  db = el_vars::work_vec_db(vars, ir::TyReference { n: rows!.main_def, dep: [] });
+  el_vars::mark_inline(vars, db, "absent_list_home");
+  at = ir::NdVar { n: db };
+  Home {
+    db: db,
+    make: [el::cl(e, "OpDatabase", [at, ir::NdInt { n: rows!.main_known }]), el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }])],
+    slot: el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, ir::NdInt { n: rows!.vec_known }])
+  }
+}
+
+// port: absent_list_home
+// `@FR-Col-Insert-Absent` — what has to run before a whole list is appended to the local `v`, which
+// may be absent: it is given a store whose slot says absent, and an append of nothing leaves it so.
+pub fn local_list_home(e: el::El, vars: el_vars::Vars, v: integer, elm: ir::TypeT) -> vector<ir::Node> {
+  if e.first_pass || vars.vars[v].argument || vars.vec_links.contains(v) || vars.amp_vectors.contains(v) {
+    return [];
+  }
+  // A local that names no store may hold one a call handed it, which it releases: it keeps doing
+  // so, and releases this one the same way (loft#1486).  `@FR-O-Proxy` asks alloc: does the local
+  // name a store yet.
+  fresh = len(el_types::deps(el_vars::tp(vars, v))) == 0;
+  h = list_home(e, vars, elm);
+  if h == null {
+    return [];
+  }
+  el_vars::release_guarded_backings(vars, v);
+  el_vars::depend(vars, v, h!.db);
+  if fresh {
+    el_vars::set_skip_free(vars, h!.db, "absent_list_home");
+  }
+  [el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), ir::NdInsert { items: h!.make + [el_ir::v_set(v, h!.slot)] }, ir::NdNull)]
+}
+
+// The same for the member `p` of a tuple.  A tuple in a tuple releases no member's store, so this
+// function releases it at either depth and the member names it.
+fn member_list_home(e: el::El, vars: el_vars::Vars, p: MemberPlace, elm: ir::TypeT) -> vector<ir::Node> {
+  h = list_home(e, vars, elm);
+  if h == null {
+    return [];
+  }
+  had = el_types::deps(member_type(vars, p));
+  set_member_deps(vars, p, had + [h!.db]);
+  [el_ir::v_if(el::cl(e, "OpRefIsNull", [p.at]), ir::NdInsert { items: h!.make + [member_put(p, h!.slot)] }, ir::NdNull)]
+}
+
+// port: absent_keyed_mint
+// `@FR-Col-Insert-Absent` — the guarded build of the keyed member `p` ahead of the records filed
+// into it; nothing where its type holds no null.
+fn absent_keyed_mint(e: el::El, vars: el_vars::Vars, p: MemberPlace, mt: ir::TypeT, kt: integer) -> vector<ir::Node> {
+  if !(mt is TyOptional) {
+    return [];
+  }
+  kvb = el_vars::work_keyed(vars, el_types::base(mt));
+  el_vars::mark_inline(vars, kvb, "keyed_place_materialise");
+  // `@FR-H-FreeTwice` — a tuple releases its own members, so the vehicle of the mint frees nothing.
+  // A tuple in a tuple releases no member's store: there the vehicle stays the owner.
+  if len(p.works) == 0 {
+    el_vars::set_skip_free(vars, kvb, "keyed_place_materialise");
+  } else {
+    set_member_deps(vars, p, [kvb]);
+  }
+  at = ir::NdVar { n: kvb };
+  [el_ir::v_if(el::cl(e, "OpVectorIsNull", [p.at]), ir::NdInsert { items: [el_ir::v_set(kvb, ir::NdNull), el::cl(e, "OpDatabase", [at, ir::NdInt { n: kt }]), member_put(p, at)] }, ir::NdNull)]
+}
+
+// The tuple local whose member `target` names (`t.1.0`), or -1; a parameter's is its copy
+// (`__tp_<name>`), made where the first pass meets the write.
+fn member_root(e: el::El, vars: el_vars::Vars, target: integer) -> integer {
+  at = target;
+  #ends "each round steps to the part before the dot"
+  while true {
+    up = match e.p.nodes[at] { STupleGet { e: a } => a ?? -1, _ => -1 };
+    if up < 0 {
+      break;
+    }
+    at = up;
+  }
+  root = match e.p.nodes[at] { SName { name, member } => if member == "" && at != target { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+  if root < 0 || !(el_types::base(el_vars::tp(vars, root)) is TyTuple) {
+    return -1;
+  }
+  if e.first_pass && vars.vars[root].argument && !hidden_param(e, vars, root) && !el_ex_bind::scalar_tuple(el_vars::tp(vars, root)) {
+    root = el_vars::promote_tuple_param(vars, root);
+  }
+  if vars.vars[root].argument { -1 } else { root }
+}
+
+// The type the tuple gives the member `target` names, or void.
+fn named_member_type(e: el::El, vars: el_vars::Vars, root: integer, target: integer) -> ir::TypeT {
+  match e.p.nodes[target] {
+    STupleGet { e: up, index } => match el_types::base(named_member_type(e, vars, root, up ?? -1)) {
+      TyTuple { elems } => elems[index] ?? ir::TyVoid,
+      _ => ir::TyVoid
+    },
+    _ => el_vars::tp(vars, root)
+  }
+}
+
+// The value `rhs`, read where a value of type `want` is expected.
+fn expected_value(e: el::El, vars: el_vars::Vars, rhs: integer, want: ir::TypeT) -> Ex {
+  outer_node = vars.expect_node;
+  outer_type = ex(ir::NdNull, vars.expect);
+  vars.expect_node = rhs;
+  vars.expect = want;
+  x = el_ex_assign::expression(e, vars, rhs);
+  vars.expect_node = outer_node;
+  vars.expect = outer_type.tp;
+  x
+}
+
+// `target += rhs` where `target` is a list or a keyed collection in a tuple local, at any depth
+// (`@FR-Col-Insert`, `@FR-Col-Insert-Absent`): a value that is no literal is built apart and appended
+// or filed whole, once (`@FR-E-Asgn-Compound`).  Null for a target of another kind, and for the
+// literals the road of the one member writes in place.
+pub fn member_append(e: el::El, vars: el_vars::Vars, target: integer, rhs: integer) -> Ex? {
+  if !(e.p.nodes[target] is STupleGet) {
+    return null;
+  }
+  root = member_root(e, vars, target);
+  if root < 0 {
+    return null;
+  }
+  mt = named_member_type(e, vars, root, target);
+  bmt = el_types::base(mt);
+  elm = match bmt { TyVector { inner } => inner, _ => ir::TyVoid };
+  keyed = keyed_kind(bmt) && !(bmt is TyVector);
+  if !(bmt is TyVector) && !keyed || el_types::is_unknown(elm) {
+    return null;
+  }
+  value = el_ex_base::unparen(e, rhs);
+  nested = match e.p.nodes[target] { STupleGet { e: up } => e.p.nodes[up ?? -1] is STupleGet, _ => false };
+  literal = e.p.nodes[value] is SVecLit;
+  items = match e.p.nodes[value] { SVecLit { items: its } => its, _ => [] };
+  pushed = !keyed && (el_ex_literal::push_op(elm) != "" || el_types::base(elm) is TyText) && len([for it in items if (e.p.nodes[it] is SRepeat) { it }]) == 0;
+  if literal && (keyed && !nested || !keyed && len(items) > 0 && !(mt is TyOptional) && pushed) {
+    return null;
+  }
+  if !starts_with(el_vars::label(vars, root), "__tp_") && !vars.heap_member_written.contains(root) {
+    vars.heap_member_written += [root];
+  }
+  if literal && len(items) == 0 {
+    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+  }
+  place = member_place(el_ex_assign::expression(e, vars, target).code);
+  if keyed {
+    kd = el_types::keyed_elem(bmt);
+    rec = ir::TyReference { n: if kd < 0 { 0 } else { kd }, dep: [] };
+    kx = if e.p.nodes[value] is SComprehension {
+      el_ex_loop::comprehension_apart(e, vars, value, rec, deps: [root])
+    } else if literal {
+      expected_value(e, vars, value, ir::TyVector { inner: rec, dep: [] })
+    } else {
+      el_ex_assign::expression(e, vars, rhs)
+    };
+    if e.first_pass || place == null || kd < 0 {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    kx = el_ex_append::append_source(e, vars, mt, kx, rhs) ?? return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+    el_vars::in_use(vars, root, true);
+    kt = el_schema::keyed_type(e, el_types::without_deps(bmt));
+    mint = absent_keyed_mint(e, vars, place!, mt, kt);
+    return ex(ir::NdInsert { items: mint + [el::cl(e, "OpFillKeyed", [place!.at, kx.code, ir::NdInt { n: kt }, ir::NdInt { n: kt }, ir::NdInt { n: 65535 }])] }, ir::TyVoid);
+  }
+  if literal {
+    vt = el_types::with_deps(el_types::without_deps(bmt), [root]);
+    vec = el_vars::create_unique(vars, "vec", vt);
+    el_vars::set_defined(vars, vec);
+    if !e.first_pass {
+      el_vars::mark_inline(vars, vec, "build_vector_list");
+    }
+    from = if place == null { ir::NdNull } else { place!.at };
+    built = el_ex_literal::vector_build(e, vars, vec, value, elm, append: true, value: true, borrows: [root], seed: [el_ir::v_set(vec, from)]);
+    if e.first_pass || place == null {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    el_vars::in_use(vars, root, true);
+    lhome = if mt is TyOptional { member_list_home(e, vars, place!, elm) } else { [] };
+    return ex(ir::NdInsert { items: lhome + [built.x.code] }, ir::TyVoid);
+  }
+  x = if e.p.nodes[value] is SComprehension { expected_value(e, vars, value, ir::TyVector { inner: elm, dep: [] }) } else { el_ex_assign::expression(e, vars, rhs) };
+  if e.first_pass || place == null {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  if el_ex_append::check_vec_append_bare_elem(e, vars, bmt, x) {
+    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+  }
+  x = el_ex_append::append_source(e, vars, mt, x, rhs) ?? return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+  row = el_ex_vector::append_row(e, elm);
+  if row < 0 {
+    el::refuse(e, "a list of this element type appended to a tuple member");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  el_vars::in_use(vars, root, true);
+  home = if mt is TyOptional { member_list_home(e, vars, place!, elm) } else { [] };
+  ex(ir::NdInsert { items: home + [el::cl(e, "OpAppendVector", [place!.at, x.code, ir::NdInt { n: row }])] }, ir::TyVoid)
+}

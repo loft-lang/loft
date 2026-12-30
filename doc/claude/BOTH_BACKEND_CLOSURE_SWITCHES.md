@@ -272,14 +272,30 @@ closures (`a = wrap(wrap(f))`, `b = wrap(f); a = wrap(b)` in a block of the pass
 Guard: `L-CapOwn/3401-a-chain-of-closures-a-loop-makes-is-kept-whole.loft`.
 
 **`LOFT_NO_NAMED_WRAPPER_CALL=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves a call through a local that
-only ever names one function (`w = wrap; a = w(f)`) as a call through a function value (`wrapper_chains.rs`): what it
+only ever names one function, or closures of one lambda (`w = wrap; a = w(f)`, `w = mk(10)`), as a call through a function value (`wrapper_chains.rs`): what it
 makes is then unknown, and the pass releases `f`.
+
+**`LOFT_NO_READ_BESIDE_WRAPPER=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) reads a value the pass captured
+by its own name after a call wrapped the closure (`src/scopes/read_beside_wrapper.rs`): the frame then keeps the store, and
+the next pass releases it under the kept closure.
+Guard: `L-CapOwn/3481-a-value-read-after-a-wrapped-closure-took-it-stays-with-the-closure.loft`.
 
 **`LOFT_NO_CAPTURE_HANDED_ON=1`** (`@FR-L-CapOwn`, `@C180`, BOTH backends) reads no parameter that a function hands on to
 the call it answers (`fn nest(f) { wrap(f) }`, `src/capture_takeover.rs`): the caller then releases `f`.
 
 **`LOFT_NO_WRAPPED_BUILD_BORROW=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) takes a closure written in the frame and
 wrapped by a call for one the frame alone holds (`src/scopes/mixed_names.rs`).
+
+**`LOFT_NO_NESTED_CLOSURE_MOVE=1`** (`@FR-L-CapOwn`, the choice of a moved variant, BOTH backends) leaves the closure
+handed to a function whose answer holds it two or more closures deep (`fn nest(f) { wrap(wrap(f)) }`, `a = nest(f)`)
+with the caller (`src/closure_depth.rs`, `variants::decide_bound_closure`): no name of the caller reaches the closure made
+over `f`, so the pass releases `f` and `a` calls a released one.  Guards:
+`L-CapOwn/3442-a-closure-an-answer-holds-deep-goes-with-it.loft`,
+`L-CapOwn/3442b-a-closure-read-again-after-an-answer-took-it.loft`.
+
+**`LOFT_NO_NAMED_BUILT_ARGUMENT=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves a lambda written inside
+such a call without a name (`fn plus(f) { wrap(fn() -> integer { f() }) }`, `src/scopes/wrapped_builds.rs`), so nothing can
+hand it over and its frame releases it.  Guard: the first of the two above.
 
 **`LOFT_NO_WRITTEN_ANSWER=1`** (`@FR-L-CapOwn`, before the refusals and the scope pass, BOTH backends) keeps a call of a
 function that writes a closure to its `&` parameter (`fn sets(l: &fn() -> integer, f: fn() -> integer) { l = fn() ->

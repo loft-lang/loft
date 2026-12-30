@@ -1247,7 +1247,12 @@ impl Parser {
         {
             return None;
         }
-        let elem = Self::substitute_all((**elem).clone(), bindings);
+        let mut elem = Self::substitute_all((**elem).clone(), bindings);
+        // `@FR-L-Null-Tag` — a variable bound to `S?` has its elements behind their tag, as a
+        // written `vector<S?>` has: over the bare `S?` the wrapper's row had the width of `S`.
+        if matches!(&elem, Type::Optional(_)) && matches!(elem.base(), Type::Reference(..)) {
+            elem = self.data.element_binding(&mut self.lexer, elem);
+        }
         self.refuse_closure_carrying_collection(&elem);
         let fresh = self.data.vector_def(&mut self.lexer, &elem);
         self.vector_wrapper_known_type(fresh);
@@ -2176,7 +2181,11 @@ impl Parser {
                 let mut bl = *bl;
                 let subject = self.rewrite_generic_type_defaults(bl.operators.remove(0));
                 // `T` may be bound to a `τ?`: the test is `τ`'s, as at a concrete `??`.
-                let tp = bl.result.base().clone();
+                let mut tp = bl.result.base();
+                while let Type::RefVar(inner) = tp {
+                    tp = inner.base();
+                }
+                let tp = tp.clone();
                 self.coalesce_not_null(&subject, &tp)
             }
             // `@FR-G-Mono` — the deferred `null`.  `bl.result` came through type

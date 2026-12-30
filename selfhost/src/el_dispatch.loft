@@ -2475,6 +2475,13 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> 
       types += [el_types::element_binding(e, b.types[ev#index] ?? ir::TyVoid)];
     }
   }
+  // (`@FR-L-Null-Tag`: a variable bound to `S?` has the form a list stores it in made here.)
+  for sb in b.types {
+    tagged = match sb { TyOptional { inner: si } => match si { TyReference { n: sn } => sn >= 0 && el::def(e, sn).def_type == el::DT_STRUCT && el_types::type_var(e, si) < 0, _ => false }, _ => false };
+    if tagged {
+      _ = el_types::element_binding(e, sb);
+    }
+  }
   el_ex_generic::Binding { vars: vars, types: types, ok: true }
 }
 
@@ -3825,6 +3832,18 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
     } else if !(rb is TyTuple) {
       rbd = el_types::with_deps(el_types::without_deps(rb), [borrowed]);
       ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
+    }
+  }
+  // `@FR-O-Buffer` — the arms build their list in the buffer handed on to them, so the answer is
+  // the caller's own buffer, as any function's that hands on such a call
+  // (`LOFT_NO_DISPATCH_DELIVERY`: a store of the dispatcher's).
+  if el_types::base(ret) is TyVector && env_variable("LOFT_NO_DISPATCH_DELIVERY") == null {
+    for a in args {
+      if a.name_made && el_types::base(a.typedef) is TyVector {
+        lb = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [a#index]);
+        ret = if ret is TyOptional { ir::TyOptional { inner: lb } } else { lb };
+        break;
+      }
     }
   }
   el::set_returned(e, fd, ret);

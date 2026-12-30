@@ -425,6 +425,7 @@ impl Run<'_> {
                 };
                 if let Value::Call(d, args) = bound {
                     self.closures_put(&mut st, *d, args, Some(*x));
+                    self.closures_deep(&mut st, *d, args, *x);
                 }
                 let carried_from: Vec<u16> = match bound {
                     Value::Var(src) => vec![*src],
@@ -688,6 +689,8 @@ impl Run<'_> {
                 if !self.fn_record.contains_key(g) {
                     self.use_var(&s, *g, "a closure call");
                 }
+                // …and one that keeps another closure behind its own (`closures_deep`) calls it.
+                self.use_points(&s, *g);
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
                     let held: Vec<SKey> = Self::stores_of(&Self::held_by_called(&s, *g, w));
@@ -1347,6 +1350,20 @@ impl Run<'_> {
         Some((s, Val::null()))
     }
 
+    /// A tuple's null init is its members': a later pass of a loop finds none of what the pass
+    /// before left in them.
+    fn empty_members(&mut self, st: &mut State, arm: crate::bind_lowering::FirstArm, x: u16) {
+        if !matches!(arm, crate::bind_lowering::FirstArm::TupleNull) {
+            return;
+        }
+        let held: Vec<u16> = super::member_keys(x)
+            .filter(|k| st.vars.contains_key(k))
+            .collect();
+        for k in held {
+            self.bind(st, k, &Val::null());
+        }
+    }
+
     /// [`Self::assign`] once a tuple local's members are settled.
     fn assign_bound(
         &mut self,
@@ -1469,6 +1486,7 @@ impl Run<'_> {
                 FirstArm::CallAdopt | FirstArm::Plain => value,
             };
             self.bind(&mut s, x, &bound);
+            self.empty_members(&mut s, arm, x);
             return Some((s, Val::null()));
         }
         self.reassign(node, x, val, st)
@@ -2251,6 +2269,15 @@ impl Run<'_> {
             // whose other arm gave `x` a store of its own (`cur = match cur { C { a } =>
             // id(a[0]!), _ => Z }`).
             Self::read(s, x)
+        } else if in_place && stores > 0 && old.contains(&Pt::Null) && stores + 1 == old.len() {
+            // A path that gave `x` nothing yet (`if a { r = mk(5); }  if b { r = lent(g); }`)
+            // takes a store of its own, and the others the one `x` holds there.
+            let held = Self::read(s, x);
+            let mut cp = self.copied_into(s, node, true);
+            cp.pts
+                .extend(held.pts.into_iter().filter(|p| *p != Pt::Null));
+            cp.corr.extend(held.corr);
+            cp
         } else {
             // Outside the in-place case (a stash re-initialised in place, an exchange) the
             // code generator resets the slot before the copy's `OpDatabase` — before the
@@ -2450,8 +2477,9 @@ impl Run<'_> {
             Value::Set(..) | Value::Insert(_) | Value::Line(_) => true,
             Value::Call(..) => self.is_void_call(op) || self.is_void_release(op),
             Value::If(_, t, e) => {
-                self.statement_like(t)
-                    && (self.statement_like(e) || matches!(e.unspan(), Value::Null))
+                self.is_void_release(op)
+                    || (self.statement_like(t)
+                        && (self.statement_like(e) || matches!(e.unspan(), Value::Null)))
             }
             _ => false,
         }
@@ -2582,6 +2610,7 @@ impl Run<'_> {
     /// reading the C and rustc writers share): the value waits past it.
     pub(super) fn is_void_release(&self, op: &Value) -> bool {
         crate::op_sets::is_release_statement(self.data, op)
+            || crate::op_sets::is_release_guard(self.data, op)
     }
 
     /// A call that answers nothing.  A step and a look declare no result, as the item's type is

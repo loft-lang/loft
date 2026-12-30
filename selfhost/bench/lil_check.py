@@ -874,6 +874,10 @@ def _pkg_shim_sos(f, libs):
 
 
 def _with_preload_shims(vm_env, shims):
+    # `lil_vm` already carries `selfhost/crt` and opens its own `libcrt_shim_*` with `RTLD_LOCAL`;
+    # preloading another `libcrt_shim_*` via `LD_PRELOAD` interposes ELF PLT calls across two
+    # copies of `crt.c` (each with its own `loft_main_cx` and `loft_crt_types`).
+    shims = tuple(s for s in shims if not os.path.basename(s).startswith(("libcrt_shim_", "crt_shim_")))
     if not shims or os.name == "nt":
         return vm_env
     key = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
@@ -1044,12 +1048,8 @@ def _attic_cli_lib_flags(f):
 def _lib_flags(f):
     """The `--lib` directories the file's `@ARGS` names: without them a downloaded package of the same
     name as the module it uses is taken in its place."""
-    found = re.findall(r"^// @ARGS:(.*)$", open(f, encoding="utf-8", errors="replace").read(), re.M)
-    dirs = re.findall(r"--lib[ =](\S+)", " ".join(found))
-    out = [x for d in dirs for x in ("--lib", os.path.join(ROOT, d))]
-    for fl in _attic_cli_lib_flags(f):
-        out.append(fl)
-    return out
+    src = open(f, encoding="utf-8", errors="replace").read()
+    return [x for d in elab_gate.lib_dirs(src, f) for x in ("--lib", d)]
 
 
 def _parse_stage_row(line):

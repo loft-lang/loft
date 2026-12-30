@@ -1,0 +1,242 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Part 8, row 30 — `[library] placement = "process"` or `"remote"` and `LOFT_REQUIRE_PLACEMENT`
+// (`PLACEMENT.md`): one library and one consumer run indistinguishably across `"inproc"`,
+// `"process"` (`--lib-worker`), and `"remote"` (`--lib-server`), covering scalars, narrow widths,
+// `single`, `text`, >1 MiB `text` (`TEXT_IN_ARENA`), structs, vectors, by-reference parameter
+// mutation, aliased compound parameters, `const` parameter skip, `View` return fallback,
+// `LOFT_STRICT_STORES=1`, relayed multi-frame faults, worker `exit(code)` containment, unknown
+// `placement` diagnostics, missing `LOFT_REMOTE_<NAME>` refusal, and `LOFT_REQUIRE_PLACEMENT=1`
+// refusal under `--native`.
+// @ARGS: --lib lib/process/src
+
+use process;
+
+struct RunRes {
+  code: integer,
+  out: text,
+  err: text,
+}
+
+fn repo_root() -> text {
+  if exists("../../selfhost/bench/lil_loft.py") {
+    "../.."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "."
+  }
+}
+
+fn put(at: text, what: text) {
+  _ = mkdir_all(at.dir());
+  _ = file(at).write(what);
+}
+
+fn scratch_box(tag: text) -> text {
+  base = env_variable("LOFT_TMPDIR") ?? env_variable("TMPDIR") ?? "/tmp";
+  d = "{base}/loft-selfhost-placement-{tag}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn clean_py(extra_py: text) -> text {
+  py_plain = "import os, subprocess, sys; [os.environ.pop(k, None) for k in ("
+    + "'LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', "
+    + "'LOFT_NO_WARNINGS', 'LOFT_DENY_WARNINGS', 'LOFT_REQUIRE_PLACEMENT', 'LOFT_STRICT_STORES', "
+    + "'LOFT_REMOTE_SVC')]; ";
+  "{py_plain}{extra_py}sys.exit(subprocess.call(sys.argv[1:]))"
+}
+
+fn run_lil(driver: text, extra_py: text, mode: text, lib_dir: text, src: text) -> RunRes {
+  py_run = clean_py(extra_py);
+  c: process::Command = "python3 -c {py_run} python3 {process::path(driver)} --local-tools {process::flag(mode)} --lib {process::path(lib_dir)} {process::path(src)}";
+  r = c.run(timeout: 240000);
+  RunRes { code: r.code, out: r.stdout, err: r.stderr }
+}
+
+const LIB_SOURCE =
+  "pub struct Point {{ pub x: integer, pub y: integer }}\n"
+  + "pub struct Bag {{ pub label: text, pub pts: vector<Point> }}\n"
+  + "\n"
+  + "pub fn add_all(a: integer, b: u8, c: i16, ok: boolean, s: single) -> integer {{\n"
+  + "  base = if ok {{ a + (b as integer) + (c as integer) }} else {{ 0 }};\n"
+  + "  base + (s * 10.0f) as integer\n"
+  + "}}\n"
+  + "\n"
+  + "pub fn greet(who: text, n: integer) -> text {{\n"
+  + "  \"hi {{who}} #{{n}}\"\n"
+  + "}}\n"
+  + "\n"
+  + "pub fn big_text(n: integer) -> text {{\n"
+  + "  chunk = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\";\n"
+  + "  out = \"\";\n"
+  + "  for _ in 0..n {{ out += chunk; }}\n"
+  + "  out\n"
+  + "}}\n"
+  + "\n"
+  + "pub fn make_point(x: integer, y: integer) -> Point {{\n"
+  + "  Point {{ x: x, y: y }}\n"
+  + "}}\n"
+  + "\n"
+  + "pub fn bump_point(p: Point, dx: integer, dy: integer) {{\n"
+  + "  p.x += dx;\n"
+  + "  p.y += dy;\n"
+  + "}}\n"
+  + "\n"
+  + "pub fn alias_step(a: Point, b: Point) -> integer {{\n"
+  + "  a.x += 10;\n"
+  + "  b.x += 5;\n"
+  + "  a.x + b.x\n"
+  + "}}\n"
+  + "\n"
+  + "pub fn grow_bag(b: Bag, x: integer, y: integer) {{\n"
+  + "  b.pts += [Point {{ x: x, y: y }}];\n"
+  + "}}\n"
+  + "\n"
+  + "pub fn sum_const(xs: const vector<integer>) -> integer {{\n"
+  + "  tot = 0;\n"
+  + "  for x in xs {{ tot += x; }}\n"
+  + "  tot\n"
+  + "}}\n"
+  + "\n"
+  + "pub fn range_vec(n: integer) -> vector<integer> {{\n"
+  + "  [for i in 0..n {{ i * 3 }}]\n"
+  + "}}\n"
+  + "\n"
+  + "pub fn head_view(pts: vector<Point>) -> Point {{\n"
+  + "  pts[0]!\n"
+  + "}}\n";
+
+const CONSUMER_SOURCE =
+  "use svc::*;\n"
+  + "\n"
+  + "fn main() {{\n"
+  + "  println(\"scalar={{add_all(100, 25 as u8, -5 as i16, true, 1.5f)}}\");\n"
+  + "  g = greet(\"world\", 7);\n"
+  + "  println(\"greet={{g}}\");\n"
+  + "  big = big_text(18000);\n"
+  + "  println(\"big={{big.size()}}:{{big[0..8]}}:{{big[big.size() - 8..big.size()]}}\");\n"
+  + "  p = make_point(3, 4);\n"
+  + "  bump_point(p, 7, -2);\n"
+  + "  println(\"p={{p.x}},{{p.y}}\");\n"
+  + "  al = alias_step(p, p);\n"
+  + "  println(\"alias={{al}}:{{p.x}}\");\n"
+  + "  bag = Bag {{ label: \"box\", pts: [make_point(1, 2)] }};\n"
+  + "  grow_bag(bag, 8, 9);\n"
+  + "  println(\"bag={{bag.label}}:{{len(bag.pts)}}:{{bag.pts[1]!.x}},{{bag.pts[1]!.y}}\");\n"
+  + "  xs = range_vec(5);\n"
+  + "  println(\"sum={{sum_const(xs)}}\");\n"
+  + "  hv = head_view(bag.pts);\n"
+  + "  println(\"view={{hv.x}},{{hv.y}}\");\n"
+  + "}}\n";
+
+fn write_pkg(box_dir: text, mode: text, lib_src: text) {
+  manifest = "[package]\nname = \"svc\"\nversion = \"0.1.0\"\n\n[library]\nplacement = \"{mode}\"\n";
+  put("{box_dir}/libs/svc/loft.toml", manifest);
+  put("{box_dir}/libs/svc/src/svc.loft", lib_src);
+}
+
+#test
+fn test_inproc_process_and_remote_parity() {
+  root = repo_root();
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  assert(exists(driver), "missing {driver}");
+
+  d = scratch_box("parity");
+  consumer = "{d}/consumer.loft";
+  put(consumer, CONSUMER_SOURCE);
+
+  write_pkg(d, "inproc", LIB_SOURCE);
+  inproc = run_lil(driver, "os.environ['LOFT_STRICT_STORES']='1'; ", "--interpret", "{d}/libs", consumer);
+  assert(inproc.code == 0, "inproc failed ({inproc.code}): {inproc.out}\n{inproc.err}");
+
+  write_pkg(d, "process", LIB_SOURCE);
+  proc_res = run_lil(driver, "os.environ['LOFT_STRICT_STORES']='1'; os.environ['LOFT_REQUIRE_PLACEMENT']='1'; ", "--interpret", "{d}/libs", consumer);
+  assert(proc_res.code == inproc.code, "process exit mismatch: {proc_res.code} vs {inproc.code}\n{proc_res.err}");
+  assert(proc_res.out == inproc.out, "process stdout mismatch:\n--- inproc ---\n{inproc.out}\n--- process ---\n{proc_res.out}");
+  assert(proc_res.err == inproc.err, "process stderr mismatch:\n--- inproc ---\n{inproc.err}\n--- process ---\n{proc_res.err}");
+
+  // Remote placement via `--lib-server 127.0.0.1:0`, managed inside one python child so the server
+  // is guaranteed to be terminated on exit.
+  write_pkg(d, "remote", LIB_SOURCE);
+  rem_py = "import os, subprocess, sys\n"
+    + "for k in ('LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', 'LOFT_NO_WARNINGS', 'LOFT_DENY_WARNINGS'):\n"
+    + "    os.environ.pop(k, None)\n"
+    + "drv, pkg, libs, cons = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]\n"
+    + "srv = subprocess.Popen([sys.executable, drv, '--local-tools', '--lib-server', '127.0.0.1:0', pkg],\n"
+    + "                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n"
+    + "try:\n"
+    + "    line = srv.stdout.readline().strip()\n"
+    + "    assert ' on ' in line, 'no server banner: ' + line + ' / ' + srv.stderr.read()\n"
+    + "    addr = line.rsplit(' on ', 1)[1].strip()\n"
+    + "    env = dict(os.environ, LOFT_REMOTE_SVC=addr, LOFT_STRICT_STORES='1')\n"
+    + "    p = subprocess.run([sys.executable, drv, '--local-tools', '--interpret', '--lib', libs, cons], env=env)\n"
+    + "    sys.exit(p.returncode)\n"
+    + "finally:\n"
+    + "    srv.kill()\n"
+    + "    srv.wait()\n";
+  rem_script = "{d}/run_remote.py";
+  put(rem_script, rem_py);
+  c_rem: process::Command = "python3 {process::path(rem_script)} {process::path(driver)} {process::path("{d}/libs/svc")} {process::path("{d}/libs")} {process::path(consumer)}";
+  rem_res = c_rem.run(timeout: 240000);
+  assert(rem_res.code == inproc.code, "remote exit mismatch: {rem_res.code} vs {inproc.code}\n{rem_res.stderr}");
+  assert(rem_res.stdout == inproc.out, "remote stdout mismatch:\n--- inproc ---\n{inproc.out}\n--- remote ---\n{rem_res.stdout}");
+  assert(rem_res.stderr == inproc.err, "remote stderr mismatch:\n--- inproc ---\n{inproc.err}\n--- remote ---\n{rem_res.stderr}");
+}
+
+#test
+fn test_fault_relay_exit_isolation_and_refusals() {
+  root = repo_root();
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  d = scratch_box("faults");
+
+  fault_lib =
+    "fn inner(v: integer) -> integer {{\n"
+    + "  assert(v >= 0, \"negative: {{v}}\");\n"
+    + "  v + 1\n"
+    + "}}\n"
+    + "pub fn outer(v: integer) -> integer {{ inner(v) }}\n"
+    + "pub fn quit_worker() -> integer {{ exit(7); 0 }}\n";
+  fault_cons = "use svc::*;\nfn main() {{ println(\"{{outer(-3)}}\"); }}\n";
+  put("{d}/fault_cons.loft", fault_cons);
+
+  write_pkg(d, "inproc", fault_lib);
+  f_in = run_lil(driver, "", "--interpret", "{d}/libs", "{d}/fault_cons.loft");
+  write_pkg(d, "process", fault_lib);
+  f_pr = run_lil(driver, "", "--interpret", "{d}/libs", "{d}/fault_cons.loft");
+  assert(f_in.code != 0 && f_pr.code == f_in.code, "fault exit codes: {f_in.code} vs {f_pr.code}");
+  assert(f_pr.err.contains("negative: -3"), "expected relayed assertion message, got:\n{f_pr.err}");
+  assert(f_pr.err.contains("svc.loft:2:"), "expected relayed library file:line, got:\n{f_pr.err}");
+  assert(f_pr.err.contains("in fn inner()") && f_pr.err.contains("fn outer()") && f_pr.err.contains("fn main()"),
+    "expected joined cross-process call chain, got:\n{f_pr.err}");
+
+  // Worker `exit(7)` terminates only the worker OS process; caller reports worker death (exit 1, not 7).
+  exit_cons = "use svc::*;\nfn main() {{ println(\"{{quit_worker()}}\"); }}\n";
+  put("{d}/exit_cons.loft", exit_cons);
+  ex_pr = run_lil(driver, "", "--interpret", "{d}/libs", "{d}/exit_cons.loft");
+  assert(ex_pr.code == 1, "expected caller exit 1 when worker calls exit(7), got {ex_pr.code}:\n{ex_pr.err}");
+  assert(ex_pr.err.contains("worker died during the call to 'quit_worker'"), "expected worker death report, got:\n{ex_pr.err}");
+
+  // `LOFT_REQUIRE_PLACEMENT=1` refuses `--native` with exit 1.
+  ok_cons = "use svc::*;\nfn main() {{ println(\"{{outer(4)}}\"); }}\n";
+  put("{d}/ok_cons.loft", ok_cons);
+  req_nat = run_lil(driver, "os.environ['LOFT_REQUIRE_PLACEMENT']='1'; ", "--native", "{d}/libs", "{d}/ok_cons.loft");
+  assert(req_nat.code == 1, "expected exit 1 for LOFT_REQUIRE_PLACEMENT on --native, got {req_nat.code}:\n{req_nat.err}");
+  assert(req_nat.err.contains("LOFT_REQUIRE_PLACEMENT is set") && req_nat.err.contains("--native"),
+    "expected LOFT_REQUIRE_PLACEMENT --native refusal, got:\n{req_nat.err}");
+
+  // Missing `LOFT_REMOTE_SVC` refuses cleanly rather than falling back to in-process.
+  write_pkg(d, "remote", fault_lib);
+  no_addr = run_lil(driver, "", "--interpret", "{d}/libs", "{d}/ok_cons.loft");
+  assert(no_addr.code == 1, "expected exit 1 for unconfigured remote library, got {no_addr.code}:\n{no_addr.err}");
+  assert(no_addr.err.contains("LOFT_REMOTE_SVC=host:port"), "expected LOFT_REMOTE_SVC hint, got:\n{no_addr.err}");
+
+  // Typo in `[library] placement` is a compile error.
+  write_pkg(d, "proces", fault_lib);
+  bad_pl = run_lil(driver, "", "--check", "{d}/libs", "{d}/ok_cons.loft");
+  bad_combined = "{bad_pl.out}\n{bad_pl.err}";
+  assert(bad_pl.code != 0, "expected non-zero exit on unknown placement");
+  assert(bad_combined.contains("unknown placement \"proces\""), "expected unknown placement diagnostic, got:\n{bad_combined}");
+}

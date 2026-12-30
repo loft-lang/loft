@@ -65,19 +65,21 @@ impl Parser {
             return None;
         }
         let record_member = matches!(member.base(), Type::Reference(_, _));
-        let Value::Call(pd, args) = code.unspan() else {
-            return None;
+        // (In a template the read of an open record's field is a block, lowered per instance.)
+        let read_from = match code.unspan() {
+            Value::Call(pd, args) if self.data.def(*pd).name() == "OpGetField" => args.first(),
+            Value::Block(bl) if bl.name == Self::TV_FIELD => bl.operators.get(2),
+            _ => None,
         };
-        if self.data.def(*pd).name() != "OpGetField"
-            || !args.first().is_some_and(|a| match a.unspan() {
-                Value::If(..) => true,
-                Value::Block(bl) => match bl.name {
-                    "Object" => !record_member,
-                    name => name != "ncc" && !name.starts_with("inline ref"),
-                },
-                _ => false,
-            })
-        {
+        if !read_from.is_some_and(|a| match a.unspan() {
+            Value::If(..) => true,
+            Value::Block(bl) => match bl.name {
+                "Object" => !record_member,
+                // (`tv…`: a place or a value the instance decides.)
+                name => name != "ncc" && !name.starts_with("inline ref") && !name.starts_with("tv"),
+            },
+            _ => false,
+        }) {
             return None;
         }
         self.hold_projected(code, holder)
@@ -235,14 +237,16 @@ impl Parser {
         while let Value::Span(spanned) = read {
             read = &mut spanned.1;
         }
-        let Value::Call(_, args) = read else {
-            return None;
+        let slot = match read {
+            Value::Call(_, args) => &mut args[0],
+            Value::Block(bl) if bl.name == Self::TV_FIELD => &mut bl.operators[2],
+            _ => return None,
         };
         let holder = holder.base().clone();
         let w = self.vars.work_refs(&holder, &mut self.lexer);
         self.vars.mark_inline_ref(w);
-        let record = std::mem::replace(&mut args[0], Value::Null);
-        args[0] = v_block(
+        let record = std::mem::replace(slot, Value::Null);
+        *slot = v_block(
             vec![v_set(w, record), Value::Var(w)],
             holder.with_deps(&crate::data::Deps::frame1(w)),
             "inline ref",
@@ -1355,9 +1359,14 @@ impl Parser {
     }
 
     /// Is this operand's type still a TYPE VARIABLE — a template's `T` / `T?`, whose
-    /// placeholder is an attribute-less struct rather than a real type (loft#1020)?
+    /// placeholder is an attribute-less struct rather than a real type (loft#1020)?  A link to
+    /// one (`s: &T?`) is one too: it is read through (`@FR-B-Ref-Uniform`).
     fn is_type_var_operand(&self, tp: &Type) -> bool {
-        matches!(tp.base(), Type::Reference(d, _) if self.data.is_type_var_placeholder(*d))
+        match tp.base() {
+            Type::RefVar(inner) => self.is_type_var_operand(inner),
+            Type::Reference(d, _) => self.data.is_type_var_placeholder(*d),
+            _ => false,
+        }
     }
 
     /// The lowering of `x == null` / `x != null` for an operand of CONCRETE type `tp`
@@ -4763,7 +4772,8 @@ impl Parser {
         })
     }
 
-    fn record_tuple_def(data: &crate::data::Data, t: &Type) -> Option<u32> {
+    /// The `__tuple<…>` record `t` names, straight or through a link.
+    pub(crate) fn record_tuple_def(data: &crate::data::Data, t: &Type) -> Option<u32> {
         let d = match t {
             Type::Reference(d, _) => *d,
             Type::RefVar(inner) => match **inner {

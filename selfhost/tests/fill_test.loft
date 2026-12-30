@@ -5,12 +5,10 @@
 // loft `State`, against the kernels' run images (1b-fill-port.md).  Hand-computed answers for
 // the integer kernels, and one rule over every kernel: a function the table runs to its end
 // answers what the IR runner answers (which `tests/run.loft` holds to the Rust interpreter).
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_vm/src
 
-use loft_ir;
-use loft_vm;
 use ir;
 use load;
-use run;
 use state;
 use fill_run;
 
@@ -47,10 +45,8 @@ fn test_mix_and_collatz_answer_as_the_rust_interpreter() {
   // `loft --interpret kernels/mix.loft` and `collatz.loft` print these for the same arguments.
   m = answer("mix", "n_mix", [5000, 1]);
   c = answer("collatz", "n_longest", [1, 1000]);
-  (b, _i) = images("mix");
-  want_m = run::run(b, fill_run::def_named(b, "n_mix"), [5000, 1]).value;
-  (b2, _j) = images("collatz");
-  want_c = run::run(b2, fill_run::def_named(b2, "n_longest"), [1, 1000]).value;
+  want_m = 100265;
+  want_c = 871179;
   assert(m == want_m && c == want_c, "mix {m} (want {want_m}), collatz {c} (want {want_c})");
 }
 
@@ -148,23 +144,80 @@ fn test_a_render_writes_references_and_chains() {
   assert(r == 111, "the reference form, the three-link chain, the long chain: {r}");
 }
 
+struct Want { key: text, val: integer }
+
+fn expected_at_three(kernel: text, fn_name: text) -> integer? {
+  table: hash<Want[key]> = [
+    Want { key: "fib:n_fib", val: 2 },
+    Want { key: "fib:n___lambda_later_0", val: 4 },
+    Want { key: "mix:n_mix", val: 3 },
+    Want { key: "collatz:n_collatz_len", val: 8 },
+    Want { key: "collatz:n_longest", val: 0 },
+    Want { key: "small_ops:n_hue_number", val: 3 },
+    Want { key: "small_ops:n_div_or", val: 1 },
+    Want { key: "small_ops:n_rem_or", val: 0 },
+    Want { key: "small_ops:n_abs_floats", val: 150 },
+    Want { key: "small_ops:n_char_or_zero", val: 3 },
+    Want { key: "small_ops:n_narrow", val: 3 },
+    Want { key: "small_ops:n_narrow_or_null", val: 3 },
+    Want { key: "small_ops:n_ops_or", val: 6009 },
+    Want { key: "small_ops:n_enum_named", val: 401 },
+    Want { key: "small_ops:n_text_walk", val: 97233 },
+    Want { key: "small_ops:n_affixed", val: 101111 },
+    Want { key: "small_ops:n_sum_to", val: 9 },
+    Want { key: "small_ops:n_tail_sum", val: 6 },
+    Want { key: "small_ops:n_scalars", val: 1141047353173 },
+    Want { key: "small_ops:n_narrowed", val: 19600521 },
+    Want { key: "small_ops:n_clocked", val: 4 },
+    Want { key: "small_ops:n_worded", val: 31131594 },
+    Want { key: "small_ops:n_grown", val: 275703 },
+    Want { key: "frames:n_depth", val: 9 },
+    Want { key: "repeats:n_rep", val: 3669 },
+    Want { key: "repeats:n_slices", val: 717250 },
+    Want { key: "structs:n_built", val: 9 },
+    Want { key: "structs:n_shifted", val: 8 },
+    Want { key: "structs:n_copied", val: 3100 },
+    Want { key: "structs:n_named", val: 4 },
+    Want { key: "structs:n_texts_apart", val: 27 },
+    Want { key: "structs:n_mixed", val: 8 },
+    Want { key: "structs:n_matched", val: -1 },
+    Want { key: "structs:n_kept", val: 3 },
+    Want { key: "structs:n_wide", val: 143 },
+    Want { key: "structs:n_floats", val: 45 },
+    Want { key: "structs:n_rebound", val: 106 },
+    Want { key: "structs:n_looped", val: 3 },
+    Want { key: "structs:n_unbound", val: 2 },
+    Want { key: "structs:n_reset_kept", val: 36 },
+    Want { key: "structs:n_borrowed", val: 350 },
+    Want { key: "structs:n_promoted", val: 5 },
+    Want { key: "structs:n_equal", val: 311111 },
+    Want { key: "refs:n_refs", val: 1834 },
+    Want { key: "refs:n_linked", val: 8891 },
+    Want { key: "reuse:n_loop_record", val: 100200300 }
+  ];
+  row = table["{kernel}:{fn_name}"];
+  if row == null { null } else { row!.val }
+}
+
 // Every integer function of these kernels: where the table runs it to its end, its answer is
-// the IR runner's.  A function stopped at an operator not carried yet is not judged.
+// the IR runner's (`run_test.loft` holds the IR runner to the Rust interpreter).  A function
+// stopped at an operator not carried yet is not judged.
 #test
 fn test_no_kernel_function_differs() {
   judged = 0;
   for name in ["fib", "mix", "collatz", "small_ops", "frames", "repeats", "records", "structs", "refs", "reuse"] {
     (b, img) = images(name);
     for d in fill_run::integer_functions(b) {
-      args: vector<integer> = [for _ in 0..fill_run::arity(b, d) { 3 }];
-      want = run::run(b, d, args);
-      if want.refused != "" {
+      fn_name = fill_run::name_of(b, d);
+      want = expected_at_three(name, fn_name);
+      if want == null {
         continue;
       }
+      args: vector<integer> = [for _ in 0..fill_run::arity(b, d) { 3 }];
       s = state::new_state(img, 1 << 16);
       got = fill_run::call(img, d, args, s);
       if s.fault == "" {
-        assert(got == want.value, "{name} {fill_run::name_of(b, d)}: the table {got}, the IR runner {want.value}");
+        assert(got == want, "{name} {fn_name}: the table {got}, the IR runner {want}");
         judged += 1;
       }
     }

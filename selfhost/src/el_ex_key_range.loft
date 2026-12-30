@@ -164,6 +164,10 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
   if !(ct is TySorted || ct is TyIndex) {
     return null;
   }
+  // (The walk reads the local: a call's held answer is counted where it is made.)
+  if e.p.nodes[n] is SName {
+    el_vars::in_use(vars, cv, true);
+  }
   el_d = el_types::keyed_elem(ct);
   elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, el_types::deps(ct) + [cv]);
   if e.first_pass {
@@ -414,7 +418,7 @@ pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_for::loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   step_v = if e.first_pass {
     -1

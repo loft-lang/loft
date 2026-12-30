@@ -1131,7 +1131,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   }
   read = ir::NdNull;
   proj_rec = proj != null && (struct_ref(e, proj!.ft) >= 0 || el_convert::struct_enum(proj!.ft));
-  proj_vec = proj != null && proj!.ft is TyVector;
+  proj_vec = proj != null && el_types::base(proj!.ft) is TyVector;
   if proj == null {
     // (A plain struct's element is the slot itself, read through no field; a type variable's
     // stays bare at its stride marker for monomorph to wrap.)
@@ -1150,7 +1150,8 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
       }
       el_schema::make_vector_def(e, el_types::without_deps(proj!.ft), pnm, el::pos_at(e, fa), false);
     }
-    if fr == null || !(el_convert::plain_scalar(proj!.ft) || proj!.ft is TyText || proj_rec || proj_vec) {
+    pbase = el_types::base(proj!.ft);
+    if fr == null || !(el_convert::plain_scalar(pbase) || el_convert::plain_enum(pbase) || pbase is TyText || proj_rec || proj_vec) {
       el::refuse(e, "a projected repetition field of this type: {type_kind(proj!.ft)}");
       return null;
     }
@@ -1204,7 +1205,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
     init
   ] };
-  if vt_inner is TyText {
+  if el_types::base(vt_inner) is TyText {
     ops += [el_ir::v_set(fv, ir::NdText { s: "" })];
   }
   ops += [el_ir::v_loop(body, "Slice materialise")];
@@ -1639,9 +1640,9 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   // root where the subject is read in place (`match_borrow_source`).
                   sroot = el_ex_match::match_borrow_source(e, vars, subj);
                   ft = el_types::with_deps(ft, if sroot >= 0 { [sroot] } else { [] });
-                } else if ft is TyText {
+                } else if el_types::base(ft) is TyText {
                   ft = el_types::without_deps(ft);
-                } else if keyed_kind(ft) && !(ft is TyOptional) {
+                } else if keyed_kind(el_types::base(ft)) {
                   // (A keyed field binds as the collection the field holds, read in place — a view
                   // the binding never frees, its type borrowing nothing.)
                   ft = el_types::without_deps(ft);
@@ -1704,7 +1705,8 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   r.aliases += [el_vars::VarName { name: bname, nr: el_vars::var(vars, bname) }];
                   el_vars::set_name(vars, bname, mv);
                 }
-                if !e.first_pass && !vars.mv_origins.contains(mv) {
+                // (A text's on both passes: `text_payload_mirror` makes the cell of its place on the first.)
+                if (!e.first_pass || (el_types::base(ft) is TyText)) && !vars.mv_origins.contains(mv) {
                   vars.mv_origins += [mv];
                   vars.mv_origin_reads += [field_get(e, vd, fa, subj) ?? ir::NdNull];
                   vars.mv_origin_defs += [vd];
@@ -1968,7 +1970,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
     // (Under a keyed expectation the block arm's literal is built as the collection, `arm_expect`.)
     bkn = vars.expect_node;
     bkt = vars.expect;
-    if keyed_kind(el_types::base(vars.arm_expect)) || el_types::base(vars.arm_expect) is TyFunction || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 {
+    if keyed_kind(el_types::base(vars.arm_expect)) || el_types::base(vars.arm_expect) is TyFunction || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 || is_nullable_wrapper(e, vars.arm_expect) {
       el_ex_if::arm_expect(e, vars, body, vars.arm_expect);
     }
     b = el_ex_assign::parse_block(e, vars, body, "match_arm", expected);
@@ -2427,8 +2429,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   w_aliases = vars.is_aliases;
   vars.is_bindings = [];
   vars.is_aliases = [];
-  vars.is_neg_bindings = [];
-  vars.is_neg_captures = [];
+  el_ex_if::refuse_negated_captures(e, vars, cond);
   _ = start_loop(e, vars);
   ordinal = vars.loops_started - 1;
   if !e.first_pass && env_variable("LOFT_NO_CONSTANT_CONDITION") == null {
@@ -2472,19 +2473,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
     el_ex_assign::parse_block(e, vars, body!, "while", ir::TyVoid)
   };
   vars.loop_ords = vars.loop_ords[..-1];
-  if len(w_bindings) > 0 {
-    match b.code {
-      NdBlock { block: wbl } => {
-        wb0 = wbl[0]!;
-        wb0.operators = w_bindings + wb0.operators;
-        b.code = ir::NdBlock { block: [wb0] };
-      },
-      _ => {}
-    }
-  }
-  for wal in w_aliases {
-    el_vars::restore_name(vars, wal.name, wal.nr);
-  }
+  b = el_ex_if::place_captures(vars, w_bindings, w_aliases, b);
   el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   vars.whiles -= 1;

@@ -6505,6 +6505,56 @@ impl Function {
         }
     }
 
+    /// `@FR-T-Record` — a tuple's type is its members' types, and a written `null` names none.
+    /// Where a context gives one (a parameter, another arm, a declared local) the member has it;
+    /// a value the body still holds at `(null, integer)` has no layout, so it is refused here,
+    /// once, and the cure is to write the type.  Asked of what the body holds rather than of the
+    /// literal, which may still meet its context after it is parsed.
+    pub fn refuse_untyped_members(&self, lexer: &mut Lexer, data: &Data, body: &Value) {
+        for (nr, var) in self.variables.iter().enumerate() {
+            let nr = u16::try_from(nr).unwrap_or(u16::MAX);
+            if var.argument
+                || !Self::holds_untyped_member(data, &var.type_def, false)
+                || !body.reads_var(nr)
+            {
+                continue;
+            }
+            let spelled = self.written_name(nr);
+            let holder = if spelled.starts_with('_') || spelled.contains(['#', ' ']) {
+                "this tuple".to_string()
+            } else {
+                format!("the tuple in `{spelled}`")
+            };
+            lexer.to(var.source);
+            let said = Self::untyped_member_message(&holder);
+            diagnostic!(lexer, Level::Error, "{said}");
+            return;
+        }
+    }
+
+    /// What `refuse_untyped_members` says of `holder`, and a list literal of its element.
+    pub(crate) fn untyped_member_message(holder: &str) -> String {
+        format!(
+            "a member of {holder} is `null` and has no type — write the type of the tuple, \
+             as in `r: (text?, integer) = (null, 5)`"
+        )
+    }
+
+    /// Is a member of a tuple in `tp` typed by nothing but a written `null`?
+    pub(crate) fn holds_untyped_member(data: &Data, tp: &Type, member: bool) -> bool {
+        match tp.base() {
+            Type::Null => member,
+            Type::Tuple(elems) => elems
+                .iter()
+                .any(|e| Self::holds_untyped_member(data, e, true)),
+            Type::Vector(inner, _) => Self::holds_untyped_member(data, inner, false),
+            Type::Reference(d, _) => data
+                .boxed_tuple(*d)
+                .is_some_and(|t| Self::holds_untyped_member(data, &t, false)),
+            _ => false,
+        }
+    }
+
     /// Does any parameter's stored default read the parameter called `name`?
     ///
     /// A default is held on the SIGNATURE and replayed in the caller's frame, so it

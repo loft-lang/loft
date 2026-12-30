@@ -514,7 +514,8 @@ fn held_projection(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node? {
   match el_ir::unspan(n) {
     NdCall { def_nr: pd, args: pa } => match el_ir::unspan(pa[0] ?? ir::NdNull) {
       NdCall { def_nr: cd } => {
-        if !el_ex_assign::minting_call(e, pa[0]!) {
+        // (A `-> &T` call is a place in its argument already, `@FR-B-RefType-Return`: read as it is.)
+        if !el_ex_assign::minting_call(e, pa[0]!) || el_ex_assign::linked_container(e, ex(n, ir::TyVoid)) >= 0 {
           return null;
         }
         rt = el::def(e, cd).returned[0] ?? ir::TyVoid;
@@ -850,7 +851,7 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_for::loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   step_v = if e.first_pass {
     -1

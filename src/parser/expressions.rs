@@ -338,10 +338,10 @@ fn inline_ref_set_in(val: &Value, r: u16) -> bool {
 ///   - chain = []
 ///   - leaf_idx = 0
 pub(super) struct NestedTupleLhs {
-    root: u16,
+    pub(super) root: u16,
     /// Pairs of `(work_var, index_into_parent)`, ordered root → leaf.
-    chain: Vec<(u16, u16)>,
-    leaf_idx: u16,
+    pub(super) chain: Vec<(u16, u16)>,
+    pub(super) leaf_idx: u16,
 }
 
 /// Walk a Value that might be a chained tuple read (single `TupleGet`
@@ -2211,28 +2211,9 @@ impl Parser {
         // A reassignment inside the body drops the proof at the write (`narrowed_non_null` is
         // retained-against on assignment), which is what keeps the `cur = cur.next` step
         // honest: the proof covers the reads BEFORE the advance, and nothing after it.
-        if !self.is_neg_captures.is_empty() {
-            let names: Vec<String> = self.is_neg_captures.drain(..).map(|(n, _)| n).collect();
-            self.is_neg_capture_bindings.clear();
-            let pos = self.is_neg_capture_pos.take();
-            if !self.first_pass {
-                let msg = diagnostic_format(
-                    Level::Error,
-                    format_args!(
-                        "`is not … {{ {} }}` field capture is only supported in an `if` statement",
-                        names.join(", ")
-                    ),
-                );
-                if let Some(p) = pos {
-                    self.lexer.pos_diagnostic(Level::Error, &p, &msg);
-                } else {
-                    diagnostic!(self.lexer, Level::Error, "{msg}");
-                }
-            }
-        }
+        self.refuse_negated_captures();
         let while_facts = self.assume_condition(&cond, true);
-        let while_is_aliases = std::mem::take(&mut self.is_capture_aliases);
-        let mut while_is_bindings = std::mem::take(&mut self.is_capture_bindings);
+        let captures = self.take_is_captures();
         let not_cond = self.cl("OpNot", &[cond]);
         let break_if = v_if(
             not_cond,
@@ -2247,21 +2228,7 @@ impl Parser {
         self.parse_block("while", &mut body, &Type::Void);
         self.loop_writes_end(loop_writes);
         Self::add_loop_round(&mut body, round);
-        if !while_is_bindings.is_empty()
-            && let Value::Block(bl) = &mut body
-        {
-            while_is_bindings.append(&mut bl.operators);
-            bl.operators = while_is_bindings;
-        }
-        for (name, old) in &while_is_aliases {
-            if let Some(old_nr) = old {
-                self.vars
-                    .set_name(crate::variables::VarName::written(name), *old_nr);
-            } else {
-                self.vars
-                    .remove_name(crate::variables::VarName::written(name));
-            }
-        }
+        self.place_is_captures(captures, &mut body);
         self.forget_facts(while_facts);
         self.vars.restore_write_state(&loop_write_state);
         self.in_loop = in_loop;
@@ -6316,8 +6283,15 @@ use a separate collection or add after the loop"
             && Self::is_collection_type(f_type)
             && f_type.depend().contains(&self.closure_param)
             && self.is_captured_dbref(to);
+        // A tuple's member takes a comprehension as the vector it is, and one of a tuple in a
+        // tuple every literal: the literal's own route puts its store into the outer member.
+        let keyed_member = var_nr == u16::MAX
+            && op == "+="
+            && crate::parser::vectors::keyed_kind(f_type)
+            && extract_nested_tuple_lhs(to)
+                .is_some_and(|l| !l.chain.is_empty() || self.comprehension_follows());
         if op == "+="
-            && (var_nr != u16::MAX || captured_keyed)
+            && (var_nr != u16::MAX || captured_keyed || keyed_member)
             && crate::parser::vectors::keyed_kind(f_type)
             && self.lexer.peek_token("[")
         {
@@ -6332,7 +6306,7 @@ use a separate collection or add after the loop"
             // `(I-Comp)` — `h += [for …]` cannot know a record's key before its body runs: it
             // is built as the `vector<E>` value it is and each record filed by its key, the
             // route `h += <vector>` takes (@PLN236 P4-D18).
-            if self.lexer.peek_token("for") {
+            if keyed_member || self.lexer.peek_token("for") {
                 self.lexer.revert(before);
                 let vec_tp = Type::Vector(Box::new(elm_tp.clone()), Deps::none());
                 let mut src = Value::Null;
@@ -6368,7 +6342,8 @@ use a separate collection or add after the loop"
                 } else {
                     self.fill_keyed_op(to, &lhs_parent_tp, kt, i32::from(kt), &src, 0)
                 };
-                *code = Value::Insert(vec![fill]);
+                let absent = self.absent_keyed_mint(to, kt, f_type);
+                *code = Value::Insert(absent.into_iter().chain([fill]).collect());
                 return Type::Void;
             }
             // Every item is parsed into ONE element variable and the items are built by ONE
@@ -8666,8 +8641,9 @@ use a separate collection or add after the loop"
         // (native: `encode_map_ic`'s second `+= head()` clips the result to len 1;
         // interp tolerated the aliasing).  Preserve `buf`'s pre-append backing dep
         // across `change_var` so the append never changes ownership.
-        let preserve_append_backing =
-            op == "+=" && var_nr != u16::MAX && matches!(self.vars.tp(var_nr), Type::Vector(_, _));
+        let preserve_append_backing = op == "+="
+            && var_nr != u16::MAX
+            && matches!(self.vars.tp(var_nr).base(), Type::Vector(_, _));
         let saved_backing: Vec<u16> = if preserve_append_backing {
             self.vars.tp(var_nr).depend()
         } else {
@@ -8970,8 +8946,10 @@ use a separate collection or add after the loop"
         // statement on the very pass whose refusal is the bug, and pass 2 was never reached.
         // `holds_element` is the same predicate the append classifier uses and answers on
         // both passes.
+        // A tuple's member is such a place too: it is no field, so no twin further down takes it.
+        let keyed_member = var_nr == u16::MAX && extract_nested_tuple_lhs(to).is_some();
         let keyed_local_fill = op == "+="
-            && var_nr != u16::MAX
+            && (var_nr != u16::MAX || keyed_member)
             && crate::parser::vectors::keyed_kind(f_type)
             && !matches!(code, Value::Insert(_))
             && match s_type.base() {
@@ -8997,8 +8975,9 @@ use a separate collection or add after the loop"
                     #[cfg(feature = "wasm")]
                     let tp_val = i32::from(kt);
                     let src = code.clone();
+                    let absent = self.absent_keyed_mint(to, kt, f_type);
                     let fill = self.fill_keyed_op(to, &lhs_parent_tp, kt, tp_val, &src, 0);
-                    *code = Value::Insert(vec![fill]);
+                    *code = Value::Insert(absent.into_iter().chain([fill]).collect());
                     return Type::Void;
                 }
                 // Pass 1 emits nothing and still CLAIMS the statement — pass 1's IR is
@@ -13107,7 +13086,13 @@ use a separate collection or add after the loop"
                 _ => None,
             };
             let mut member_for_null = member_tp.clone();
-            let seeding = member_tp.as_ref().is_some_and(Self::seeds_lambda_hint);
+            // `@FR-T-Chk` — so does a collection member name what a `[…]` written to it builds.
+            let seeding = member_tp.as_ref().is_some_and(|m| {
+                Self::seeds_lambda_hint(m)
+                    || (crate::parser::vectors::is_keyed(m) || matches!(m.base(), Type::Vector(..)))
+                        && self.lexer.peek_token("[")
+                    || matches!(m.base(), Type::Tuple(_)) && self.lexer.peek_token("(")
+            });
             let saved_expected = if seeding {
                 let m = member_tp
                     .expect("seeding implies a member type")
@@ -13162,6 +13147,14 @@ use a separate collection or add after the loop"
                 // makes it hold null rather than whatever the eval stack had.
                 if matches!(rhs_tp, Type::Null) && !matches!(member.base(), Type::Null) {
                     self.convert(&mut rhs, &Type::Null, member);
+                }
+                // `@FR-T-Sub` — any other value meets the member's type as a store into a local
+                // or a field does: converted where it converts, refused where it does not.
+                else if !rhs_tp.is_unknown()
+                    && !member.is_unknown()
+                    && !self.convert(&mut rhs, &rhs_tp, member)
+                {
+                    self.validate_convert("assignment", &rhs_tp, member, &rhs_at);
                 }
             }
             // `@FR-F-ParamTuple` — a by-value tuple PARAMETER carrying text is promoted to an owned
@@ -13232,6 +13225,7 @@ use a separate collection or add after the loop"
                 rhs = Value::Var(*w);
             }
             self.hold_unowned_members(&mut rhs, &rhs_tp, !lhs.chain.is_empty());
+            self.member_names_its_list(&lhs, &rhs, &rhs_tp);
             let write = build_nested_tuple_assign(code, &lhs, rhs);
             let mut ops: Vec<Value> = member_snapshot.into_iter().collect();
             ops.extend(fill);
@@ -13788,6 +13782,11 @@ use a separate collection or add after the loop"
                         Value::Insert(vec![seed, assign])
                     };
                 }
+                if op == "+="
+                    && let Some(home) = self.absent_list_home(&to, &f_type, code)
+                {
+                    f2_setup.push(home);
+                }
                 // @PLN102 F2 — run the once-evaluated place binding before the compound.
                 if !f2_setup.is_empty() {
                     let assign = std::mem::replace(code, Value::Null);
@@ -13803,6 +13802,9 @@ use a separate collection or add after the loop"
                     && let Some(read) = self.text_payload_views.get(&(self.context, *v)).cloned()
                     && let Value::Call(_, read_args) = &read
                 {
+                    // The place the write goes to where only one branch gave the field a new
+                    // value (`scopes::capture_keep`, loft#3132).
+                    self.ensure_cell_struct(crate::scopes::TEXT_CELL, &Type::Text(Deps::none()));
                     // Marked, so the scope pass can drop it where `(B-View)` materialises the
                     // binding — the subject disturbed while the binding is still used — and
                     // tell it from an author's own `e.v = v`, which is the same op (loft#1665).
@@ -15814,6 +15816,14 @@ use a separate collection or add after the loop"
                 let rec_tp = Value::Int(self.append_elem_tp(&elm_tp));
                 ops.push(self.cl("OpAppendVector", &[Value::Var(v_nr), view, rec_tp]));
                 Value::Insert(ops)
+            }
+            // A list that may be absent is copied where it is there, and stays absent where not.
+            Type::Optional(inner) if matches!(**inner, Type::Vector(..)) => {
+                let mut read = view;
+                if let Some(owned) = self.tuple_member_bound_copy(&mut read, elem) {
+                    self.change_var_type(v_nr, &owned);
+                }
+                Value::Set(v_nr, Box::new(read))
             }
             _ => self.materialize_nested_tuple(v_nr, tmp, elem, view),
         }

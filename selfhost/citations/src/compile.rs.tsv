@@ -13,7 +13,7 @@ registered	@PLN201	the test ledger's sites are named only under the host's ledge
 registered	@PLN130	the copy manifest is a host instrument the port does not have
 registered	loft#2620	a cost memo of the host's codegen loop; the port's writer asks its callee facts through the ownership table built once per image
 registered	STORE_RECORDS.md	the port observes the store records after closing the program, in its store-records module	selfhost/src/store_records.loft
-registered	@FR-B-Scope	the port keeps the out-of-scope check in its store-records module	selfhost/src/store_records.loft
+registered	@FR-B-Scope	the port keeps the out-of-scope check in its scope-check module	selfhost/src/store_scope_check.loft
 registered	@PLN228	the port keeps the one lifetime report in its store-records module	selfhost/src/store_records.loft
 registered	@PLN199	the port has no native stubs to register; its writer emits the destination-passing call in its text-call module	lib/loft_bgen/src/bgen_text.loft
 registered	loft#920	the port's runner has no native-symbol stubs: its natives are a fixed table run on the C runtime

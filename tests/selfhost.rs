@@ -97,6 +97,7 @@ selfhost_files! {
     the_selfhost_build_plan_tests_pass => "build_plan_test.loft",
     the_selfhost_debug_tests_pass => "debug_test.loft",
     the_selfhost_profile_tests_pass => "profile_test.loft",
+    the_selfhost_profile_inproc_tests_pass => "profile_inproc_test.loft",
     the_selfhost_width64_tests_pass => "width64_test.loft",
     the_selfhost_esp_tests_pass => "esp_test.loft",
     the_selfhost_android_tests_pass => "android_test.loft",
@@ -163,6 +164,7 @@ selfhost_files! {
     the_selfhost_said_json_tests_pass => "said_json_test.loft",
     the_selfhost_said_parse_tests_pass => "said_parse_test.loft",
     the_selfhost_scratch_tests_pass => "scratch_test.loft",
+    the_selfhost_paged_computed_default_tests_pass => "paged_computed_default_test.loft",
     the_selfhost_store_compact_load_tests_pass => "store_compact_load_test.loft",
     the_selfhost_upgrade_notice_tests_pass => "upgrade_notice_test.loft",
 }
@@ -173,6 +175,7 @@ selfhost_files! {
 const PORT_CHECK_FILES: &[&str] = &[
     "abstract_alias_test.loft",
     "env_switches_test.loft",
+    "placement_test.loft",
     "superseded_lib_test.loft",
 ];
 

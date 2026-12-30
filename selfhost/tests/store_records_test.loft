@@ -158,6 +158,9 @@ fn test_a_keyed_remint_ends_the_record_that_holds_it() {
   has(told([], locals, [mint(0), view, mint(1), call(LOOK, [read(0)]), call(FREE, [read(0)])]), "use-after-end", "`q`", "H-Read");
   got = told([], locals, [mint(0), view, call(LOOK, [read(0)]), call(FREE, [read(0)])]);
   assert(!got.contains("use-after-end"), "not made again: {got}");
+  // On a caller parameter's store, re-minting its keyed field flags `wrong-end` at the statement line.
+  caller_view = ir::NdSet { var: 1, inner: call(FIELD, [read(0), ir::NdInt { n: 0 }]) };
+  has(told([local("c", bag(), argument: true)], [local("k", items([0]))], [ir::NdLine { n: 12 }, caller_view, mint(1)]), "wrong-end", "clears the caller's store `c`", "O-Borrow", site: "line 12");
 }
 
 // `k` is bound, after the end of `h`, from a name that may still name its store.

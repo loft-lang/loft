@@ -265,7 +265,8 @@ local then names a record it does not own, and its release frees it
 that holds one in a slot its cascade frees releases the caller's store: a wrong end, the
 record having adopted a capture it only relays (`@FR-L-CapOwn`; one built in a struct's fn field
 or in what the frame answers has no release of its own here, so it is judged where the capture is
-written, `Run::report_relay_into_leaving`;
+written, `Run::report_relay_into_leaving`, a parameter captured there with it:
+`LOFT_RECORDS_NO_FIELD_SLOT_PARAM=1` leaves that one unreported;
 `LOFT_RECORDS_NO_CLOSURE_SLOT_PARAM=1` reads the slot as unknown).  A stored reference read
 off any other parameter (`h.link`) names the record that slot holds, a store of its own, not
 the holder's: a callee answering it beside a fresh store answers `JoinSlot`, and the caller
@@ -288,7 +289,7 @@ A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { 
 `Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
 releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
 leaves every factory-shared store unowned by any fn-ref).  A call handed no function value, or one it only calls, is
-followed wherever it stands, called through or handed on too (`LOFT_RECORDS_NO_DISPLACED_FN=1`).
+followed wherever it stands, called through or handed on too (`LOFT_RECORDS_NO_DISPLACED_FN=1`).  An answer that keeps a closure behind another is such a store too, and names it (`Run::closures_deep`, `LOFT_RECORDS_NO_DEEP_CLOSURE=1`); a variant that takes it over takes its captures along (`LOFT_RECORDS_NO_HANDED_CAPTURES=1`).
 A callee's answer may hold a store the callee made: a closure in a field or a payload of the
 record it answers captured it (`fn mk() -> E { v = […]; F { f: fn() -> integer { len(v) } } }`).
 Its records say so (`LOFT_STORE_TABLE` prints `holding a store it made`), and each caller mints

@@ -831,7 +831,48 @@ pub fn out_of_home(b: ir::Bundle, home: text, d: integer) -> boolean {
 // Can another file's unit call function `d` (`Data::callable_elsewhere`), in a per-file build?
 pub fn callable_elsewhere(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  b.per_file && (def.pub_visible || def.operator_form || def.name.starts_with("Op") || b.copied_callees.contains(d) || b.package_sources.contains(def.source))
+  b.per_file && (def.pub_visible || def.operator_form || def.name.starts_with("Op") || b.copied_callees.contains(d) || b.package_sources.contains(def.source) || dispatches_callable(b, d))
+}
+
+// Is `d` the dispatcher the compiler wrote for an enum's method, one of whose variants' own can be
+// called from another file (`Data::dispatches_callable`)?  `m(x)` on the enum is then a call of `d`
+// there.  Read off the variants' member tables: a placed file has them, and no body.
+fn dispatches_callable(b: ir::Bundle, d: integer) -> boolean {
+  for m in dispatched_methods(b, d) {
+    if callable_elsewhere(b, m) {
+      return true;
+    }
+  }
+  false
+}
+
+// The variants' own methods dispatcher `d` chooses from; none where `d` is no dispatcher.
+pub fn dispatched_methods(b: ir::Bundle, d: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  def = b.data.definitions[d]!;
+  if def.synthetic != "enum_dispatcher" || len(def.attributes) == 0 {
+    return out;
+  }
+  self_t = base(def.attributes[0]!.typedef[0] ?? ir::TyVoid);
+  recv = match self_t { TyRefVar { inner } => base(inner), _ => self_t };
+  en = match recv { TyEnum { n } => n, _ => -1 };
+  if en < 0 {
+    return out;
+  }
+  name = original_name(def);
+  for v in b.data.definitions {
+    if v.parent == en && v.def_type == 4 {
+      for a in v.attributes {
+        if a.name == name {
+          match base(a.typedef[0] ?? ir::TyVoid) {
+            TyRoutine { n: m } => { out += [m]; },
+            _ => {},
+          }
+        }
+      }
+    }
+  }
+  out
 }
 
 // Does a call of `d` answer a generator's handle: a loft function answering an iterator?

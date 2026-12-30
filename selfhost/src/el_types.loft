@@ -333,6 +333,17 @@ fn type_carries_closure_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> 
       }
       false
     },
+    // (A value of an enum may be any of its variants, loft#3523.)
+    TyEnum { n, is_ref } => {
+      if is_ref {
+        for v in el::def(e, n).attributes {
+          if def_carries_closure_in(e, el::variant_of(e, n, v.name), seen) {
+            return true;
+          }
+        }
+      }
+      false
+    },
     _ => false
   }
 }
@@ -941,7 +952,7 @@ fn plain_enum(e: el::El, en: integer) -> boolean {
 
 // `Parser::behind_alias`: what definition `d` names — itself, or what the alias `d` stands for.  An alias
 // used above its declaration was noted as the alias.
-fn behind_alias(e: el::El, d: integer) -> integer {
+pub fn behind_alias(e: el::El, d: integer) -> integer {
   at = d;
   for _ in 0..len(e.b.data.definitions) {
     if el::def(e, at).def_type != el::DT_TYPE {
@@ -1823,8 +1834,9 @@ pub fn tuple_spelling(elems: vector<ir::TypeT>, sep: text) -> text {
 // -1 (Rust's `u32::MAX`) while a member is unresolved: the pass after mints it, so a member
 // declared below never gives one shape a second, `unknown`-named definition (loft#944).
 pub fn tuple_def(e: el::El, elems: vector<ir::TypeT>, pos: ir::Position) -> integer {
+  // (Nor has a member typed by a bare `null` a layout: `el_diag::refuse_untyped_members`.)
   for t in elems {
-    if type_has_unresolved(t) {
+    if type_has_unresolved(t) || base(t) is TyNull {
       return -1;
     }
   }
@@ -2898,9 +2910,15 @@ pub fn open_instance_bindings(e: el::El, g: integer, vars: vector<integer>, boun
   _ = closed_instances(e, g, vars, bounds, at: at);
 }
 
-// The definitions `open_instance_bindings` closes to, in creation order.
-pub fn closed_instances(e: el::El, g: integer, vars: vector<integer>, bounds: vector<ir::TypeT>, at: integer = -1) -> vector<integer> {
-  closed: vector<integer> = [];
+// A generic type over a variable a monomorph binds (`Q<T>`), and what it is there (`Q<integer>`).
+pub struct ClosedInstance {
+  pub open: integer,
+  pub closed: integer
+}
+
+// The definitions `open_instance_bindings` closes, in creation order.
+pub fn closed_instances(e: el::El, g: integer, vars: vector<integer>, bounds: vector<ir::TypeT>, at: integer = -1) -> vector<ClosedInstance> {
+  closed: vector<ClosedInstance> = [];
   own: vector<integer> = [];
   own_known = false;
   binds: vector<TypeBinding> = [for h in vars { TypeBinding { holder: h, bound: bounds[h#index] ?? ir::TyVoid } }];
@@ -2927,7 +2945,7 @@ pub fn closed_instances(e: el::El, g: integer, vars: vector<integer>, bounds: ve
           bound = if tuple_record { tuple_def(e, args, if at >= 0 { el::pos_at(e, at) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } }) } else { instance_def(e, el::def(e, d).instance_of, args) };
           if bound >= 0 && bound != d {
             binds += [TypeBinding { holder: d, bound: e.b.data.definitions[bound]!.returned[0] ?? ir::TyReference { n: bound, dep: [] } }];
-            closed += [bound];
+            closed += [ClosedInstance { open: d, closed: bound }];
           }
         }
       }
@@ -3319,4 +3337,13 @@ pub fn variant_parent(e: el::El, t: ir::TypeT) -> integer {
     TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE { el::def(e, n).parent } else { -1 },
     _ => -1
   }
+}
+
+// port: lists_answered_whole
+// `@FR-F-Ret` — does an instance answering a `ret` copy the part of an argument it answers?  A
+// list's bind takes the store it is handed, so a borrowed one would be the caller's own list under
+// a second name; a record's bind copies a borrowed answer.
+// `LOFT_NO_LIST_PART_ANSWER_COPY=1` publishes the borrow.
+pub fn lists_answered_whole(ret: ir::TypeT) -> boolean {
+  (base(ret) is TyVector) && env_variable("LOFT_NO_LIST_PART_ANSWER_COPY") == null
 }

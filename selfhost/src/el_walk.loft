@@ -239,6 +239,57 @@ fn names_test(t: lex::Tok) -> boolean {
   match t { Ident { name } => name == "test", _ => false }
 }
 
+// Generic type `d` as a node of the walk (`Parser::has_default_function`): does a field of it, or
+// of a variant of it, hold a default that became a function?  That is a generic function, whose
+// body is read with the type, so a body that builds an instance is read after it.
+fn default_is_function(e: el::El, d: integer) -> boolean {
+  for a in el::def(e, d).attributes {
+    match a.value[0] ?? ir::NdNull {
+      NdCall { def_nr } => if def_nr >= 0 && el::def(e, def_nr).def_type == el::DT_GENERIC { return true; },
+      NdSpan { pos: _, inner } => match inner {
+        NdCall { def_nr: sd } => if sd >= 0 && el::def(e, sd).def_type == el::DT_GENERIC { return true; },
+        _ => {}
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+fn has_default_function(e: el::El, d: integer) -> boolean {
+  if default_is_function(e, d) {
+    return true;
+  }
+  if el::def(e, d).returned[0] is ir::TyEnum {
+    for v in 0..len(e.b.data.definitions) {
+      if e.b.data.definitions[v]!.parent == d && default_is_function(e, v) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// The generic struct or enum item `item` of the file being read declares, or -1.
+pub fn type_at(e: el::El, item: integer) -> integer {
+  name = match e.p.nodes[item] {
+    SStruct { name: sn, tvars: st } => if len(st) > 0 { sn } else { "" },
+    SEnum { name: en, tvars: et } => if len(et) > 0 { en } else { "" },
+    _ => ""
+  };
+  d = if name == "" { -1 } else { el::source_nr(e, e.source, name) };
+  if d >= 0 && el::def(e, d).def_type == el::DT_TYPE_TEMPLATE && el::def(e, d).source == e.source { d } else { -1 }
+}
+
+// The token item `item` starts at.
+pub fn item_at(e: el::El, item: integer) -> integer {
+  match e.p.nodes[item] {
+    SStruct { at: sa } => sa,
+    SEnum { at: ea } => ea,
+    _ => 0
+  }
+}
+
 // `Parser::note_walk_item`: the header sweep read item `item`, the `seq`-th of its file; if it is
 // a function the sweep declared, index it, by where it starts: at its marks or its `pub`, or after
 // the `pub` of the file's first definition (`opens`), which the `use` region reads.
@@ -269,7 +320,15 @@ pub fn note_item(e: el::El, item: integer, seq: integer, opens: boolean) {
         e.walk_list += [f!.def];
       }
     },
-    _ => {}
+    _ => {
+      t = type_at(e, item);
+      if t >= 0 && e.walk_fns[t] == null && has_default_function(e, t) {
+        public = match e.p.nodes[item] { SStruct { public: sp } => sp, SEnum { public: ep } => ep, _ => false };
+        from = item_at(e, item) + if opens && public { 1 } else { 0 };
+        e.walk_fns += [el::WalkFn { def: t, source: e.source, item: item, seq: seq, group: -1, line: e.p.line[from] ?? 0, col: e.p.col[from] ?? 0 }];
+        e.walk_list += [t];
+      }
+    }
   }
 }
 
@@ -344,7 +403,8 @@ pub fn rank(e: el::El) {
     return;
   }
   marks: vector<text> = [for _ in e.b.data.definitions { "" }];
-  for d in e.walk_list {
+  // (A header names functions alone.)
+  for d in [for wd in e.walk_list if el::def(e, wd).def_type != el::DT_TYPE_TEMPLATE { wd }] {
     marks[d] = "{e.walk_fns[d]!.line} {e.walk_fns[d]!.col} ";
   }
   for m in e.mention_defs {
@@ -571,7 +631,7 @@ fn item_def(e: el::El, item: integer) -> integer {
       f = e.swept_fns["{e.source}\t{at}"];
       if f == null { -1 } else { f!.def }
     },
-    _ => -1
+    _ => type_at(e, item)
   }
 }
 

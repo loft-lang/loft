@@ -35,7 +35,9 @@ fn test_a_key_signs_and_its_signature_holds() {
   asked = ["verify", "--in", doc, "--sig", "{doc}.sig", "--pub"];
   assert(lil_keygen::run(asked + [public]) == 0, "it holds");
   assert(lil_keygen::run(["verify", "--in", doc, "--sig", "{doc}.sig", "--pub-file", "{d}/registry-signing-key.pub"]) == 0, "by the file of the key");
-  assert(lil_keygen::run(asked + [public.replace(public[..2], "00")]) == 1, "by another key it does not");
+  other_pub = "{if public[..2] == "00" { "01" } else { "00" }}{public[2..]}";
+  assert(other_pub != public && size(other_pub) == 64, other_pub);
+  assert(lil_keygen::run(asked + [other_pub]) == 1, "by another key it does not");
   assert(lil_keygen::run(asked + ["12"]) == 1, "nor by what is no key");
   assert(lil_keygen::run(["sign", "--in", doc, "--key", private, "--out", d]) == 1, "not into a directory");
   assert(lil_keygen::run(["message", "--purpose", "index", "--in", doc, "--out", "{d}/msg"]) == 0, "the message");

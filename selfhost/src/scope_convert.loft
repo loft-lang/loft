@@ -54,6 +54,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       at_end = [];
     }
     // loft#1156 — a local a loop or a statement block first assigns that something after reads.
+    split_names_read_after(s, v, ops, i + 1, f);
     hoist: vector<integer> = [];
     locals_read_after(s, v, ops, i + 1, f, hoist);
     for h in hoist {
@@ -77,6 +78,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       },
       _ => {}
     }
+    match scope_fn::unspan(v) { NdSet { var: ov } => note_owned_in_block(s, b, ov, ops, i, f), _ => {} }
     ls += scope_drops::link_install_snapshot(s, b, v, ops, i + 1, f);
     rebuilt = scope_drops::in_place_rebuild(s, b, v, f);
     if !rebuilt.some {
@@ -98,7 +100,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
         keep_detach = wrapped;
       }
     }
-    moved_build = scope_closure_keep::closure_keep_moved_build(s, v);
+    moved_build = scope_closure_keep::closure_keep_moved_build(s, v, f);
     rebind_pre: vector<ir::Node> = [];
     rebind_post: vector<ir::Node> = [];
     call_rebind = scope_drops::vector_call_rebind(s, b, v, f);
@@ -388,6 +390,63 @@ pub fn is_record_local(f: ir::Function, w: integer) -> boolean {
 // `stmt`'s outer span around `n`, where `stmt` had one.
 fn respan(stmt: ir::Node, n: ir::Node) -> ir::Node {
   match stmt { NdSpan { pos } => ir::NdSpan { pos: pos, inner: n }, _ => n }
+}
+
+// port: note_owned_in_block
+// `@FR-B-Scope`, `@FR-O-Owner` — one name bound in several blocks is several bindings, and the
+// parser gives the name the deps of all of them (`{ r = mk(0); … }  { r = place(h); … }`).  The
+// binding the block starts with its bind of `ov` (statement `from`) owns what it holds where each
+// bind of it there takes a value a call made: the deps are another block's.
+// `LOFT_NO_BLOCK_OWN_BIND=1` leaves them on it.
+fn note_owned_in_block(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, ops: vector<ir::Node>, from: integer, f: ir::Function) {
+  v = scope_scan::mapped(s, ov);
+  // @FR-O-Proxy asks free — is there a dep list for `scan_set` to shed?
+  if scope_scan::in_scope(s, v) || scope_fn::is_skip_free(f, v) || len(scope_fn::deps(f, v)) == 0 || env_variable("LOFT_NO_BLOCK_OWN_BIND") != null {
+    return;
+  }
+  values: vector<ir::Node> = [];
+  for i in from..len(ops) {
+    scope_branches::binds_of(ops[i]!, ov, values);
+  }
+  for value in values {
+    made = match scope_fn::unspan(value) {
+      NdCall { def_nr } => binds::loft_defined(b, def_nr) && binds::return_adopts_fresh_store(b.data.definitions[def_nr]!),
+      _ => false
+    };
+    if !made {
+      return;
+    }
+  }
+  s.owned_in_block += [v];
+}
+
+// port: split_names_read_after
+// `@FR-B-Scope` — a name `op` binds inside a block of its own (the arms of a written out
+// `r = if … { … } else { … }`) and a later statement reads is one binding of the block both stand
+// in.  Where an earlier binding of the name has ended it gets its variable here: left to the
+// blocks, each took one of its own and the read found the last of them.
+// `LOFT_NO_SPLIT_READ_AFTER=1` leaves it to them.
+fn split_names_read_after(s: scope_scan::Scopes, op: ir::Node, ops: vector<ir::Node>, from: integer, f: ir::Function) {
+  n = scope_fn::unspan(op);
+  if from >= len(ops) || !((n is NdIf) || (n is NdBlock) || (n is NdLoop)) || env_variable("LOFT_NO_SPLIT_READ_AFTER") != null {
+    return;
+  }
+  bound: vector<integer> = [];
+  names_bound_in(n, bound);
+  for ov in bound {
+    if scope_branches::name_has_ended(s, ov) && !scope_fn::was_loop_var(f, ov) && first_use_from(ops, from, ov) == 1 {
+      values: vector<ir::Node> = [];
+      scope_branches::binds_of(n, ov, values);
+      scope_scan::put(s.var_mapping, ov, scope_branches::split_variable(s, f, ov, values));
+    }
+  }
+}
+
+fn names_bound_in(n: ir::Node, out: vector<integer>) {
+  match n { NdSet { var } => if !scope_fn::has(out, var) { out += [var]; }, _ => {} }
+  for c in scope_fn::children(n) {
+    names_bound_in(c, out);
+  }
 }
 
 // The locals a loop or a statement block first assigns

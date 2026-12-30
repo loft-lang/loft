@@ -333,14 +333,10 @@ impl Parser {
             } else if let Some(joined) =
                 self.join_null_tuple_arm(&result_type, &mut arm_code, &mut arm_type)
             {
-                for (prev, prev_tp) in arms.iter_mut().zip(arm_types.iter_mut()) {
-                    if self.arm_takes_join(prev_tp, &joined) {
-                        let prev_orig = prev_tp.clone();
-                        self.convert_arm_tail(&mut prev.code, &prev_orig, &joined);
-                        *prev_tp = joined.clone();
-                    }
-                }
                 result_type = joined;
+                for (prev, prev_tp) in arms.iter_mut().zip(arm_types.iter_mut()) {
+                    result_type = self.reconvert_arm(&mut prev.code, prev_tp, &result_type);
+                }
             }
             arm_types.push(arm_type.clone());
             // Without a guard the bindings fold into the body exactly as before; with one they
@@ -2020,14 +2016,10 @@ impl Parser {
             } else if let Some(joined) =
                 self.join_null_tuple_arm(&result_type, &mut arm_body, &mut arm_type)
             {
-                for (prev, prev_tp) in arms.iter_mut().zip(arm_types.iter_mut()) {
-                    if self.arm_takes_join(prev_tp, &joined) {
-                        let prev_orig = prev_tp.clone();
-                        self.convert_arm_tail(&mut prev.code, &prev_orig, &joined);
-                        *prev_tp = joined.clone();
-                    }
-                }
                 result_type = joined;
+                for (prev, prev_tp) in arms.iter_mut().zip(arm_types.iter_mut()) {
+                    result_type = self.reconvert_arm(&mut prev.code, prev_tp, &result_type);
+                }
             }
             // Each alternative runs a CLONE of the arm body under its own bindings, which
             // assign the same shared slots the first pattern's do — the hand-expanded form.

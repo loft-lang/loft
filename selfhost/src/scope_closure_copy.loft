@@ -232,6 +232,72 @@ pub fn known_target(f: ir::Function, code: ir::Node, v: integer) -> integer {
   found
 }
 
+struct Leaf { at: integer, n: ir::Node }
+
+fn leaves_of(at: integer, code: ir::Node, v: integer) -> vector<Leaf> {
+  leaves: vector<ir::Node> = [];
+  for x in given_to(code, v) {
+    arms(x, leaves);
+  }
+  [for l in leaves { Leaf { at: at, n: l } }]
+}
+
+// The one lambda that the values given to the local `v` in `d` are closures of: built there, or
+// answered by a function whose every exit answers a closure of that lambda; -1 for any other.
+pub fn known_lambda(b: ir::Bundle, d: integer, v: integer) -> integer {
+  def = b.data.definitions[d]!;
+  if scope_fn::is_argument(def.variables, v) {
+    return -1;
+  }
+  todo = leaves_of(d, def.code[0]!, v);
+  names: vector<integer> = [];
+  asked: vector<integer> = [];
+  found = -1;
+  // `todo` grows while it is read.
+  i = 0;
+  while i < len(todo) {
+    at = todo[i]!.at;
+    n = todo[i]!.n;
+    i += 1;
+    lambda = -1;
+    match n {
+      // A name with no closure is no value to call: the call of a null answers null.
+      NdNull => continue,
+      NdFnRef { def_nr, var } => if var != scope_fn::NONE { lambda = def_nr; },
+      NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" {
+        match scope_fn::unspan(block[0]!.operators[-1] ?? ir::NdNull) {
+          NdFnRef { def_nr, var } => if var != scope_fn::NONE { lambda = def_nr; },
+          _ => {}
+        }
+      },
+      NdVar { n: x } => if !scope_fn::is_argument(b.data.definitions[at]!.variables, x) {
+        if !scope_fn::has(names, at * 65536 + x) {
+          names += [at * 65536 + x];
+          todo += leaves_of(at, b.data.definitions[at]!.code[0]!, x);
+        }
+        continue;
+      },
+      NdCall { def_nr: g } => {
+        if scope_fn::has(asked, g) {
+          continue;
+        }
+        asked += [g];
+        more = answers(b, g);
+        if len(more) > 0 {
+          todo += [for l in more { Leaf { at: g, n: l } }];
+          continue;
+        }
+      },
+      _ => {}
+    }
+    if lambda < 0 || (found >= 0 && found != lambda) {
+      return -1;
+    }
+    found = lambda;
+  }
+  found
+}
+
 // The locals and parameters whose closure the value `n` may be: a name as it stands, at the end of
 // a block, in an arm of a branch, or handed back by a call.
 pub fn names_answered(b: ir::Bundle, n: ir::Node) -> vector<integer> {
@@ -651,12 +717,26 @@ fn last_of(n: ir::Node, of: Build) -> ir::Node {
 // The factory whose closure local `v` holds wherever it is read, -1 for none: every value it is given
 // is an answer of that one function, and no link to it is made.
 pub fn factory_of(b: ir::Bundle, from: integer, caller: integer, f: ir::Function, body: ir::Node, v: integer) -> integer {
+  factory_through(b, from, caller, f, body, v, [])
+}
+
+// `factory_of`, with the names of `asked` being answered already.
+fn factory_through(b: ir::Bundle, from: integer, caller: integer, f: ir::Function, body: ir::Node, v: integer, asked: vector<integer>) -> integer {
   if v < 0 || v >= scope_fn::count(f) || scope_fn::is_argument(f, v) || !is_fn(scope_fn::tp(f, v)) || linked(b, body, v) {
     return -1;
   }
   g = -1;
   for x in given_to(body, v) {
-    d = match x { NdCall { def_nr } => def_nr, _ => -1 };
+    d = match x {
+      NdCall { def_nr } => def_nr,
+      // `g = f`: the closure is the one `f` holds.
+      NdVar { n: w } => if w == v || scope_fn::has(asked, w) { -1 } else {
+        on_way = [for y in asked { y }];
+        on_way += [v];
+        factory_through(b, from, caller, f, body, w, on_way)
+      },
+      _ => -1
+    };
     if d < from || (g >= 0 && d != g) || binds::out_of_home(b, binds::home_of(b, caller), d) {
       return -1;
     }

@@ -3854,9 +3854,13 @@ impl FnWriter<'_> {
                         "OpCoroutineNext" | "OpCursorPeek"
                     )
             }
+            // Either branch may be the empty one: a release guard keeps the store in the first
+            // (`if OpDistinctStore(b, t.0) null else b = null`).
             Value::If(_, t, e) => {
-                matches!(e.unspan(), Value::Null)
-                    && (self.yields_nothing(t) || matches!(t.unspan(), Value::Set(..)))
+                let idle = |x: &Value| matches!(x.unspan(), Value::Null);
+                let acts =
+                    |x: &Value| self.yields_nothing(x) || matches!(x.unspan(), Value::Set(..));
+                (idle(e) && acts(t)) || (idle(t) && acts(e))
             }
             Value::Insert(items) => items.iter().all(|i| {
                 matches!(i.unspan(), Value::Set(..) | Value::Line(_)) || self.yields_nothing(i)

@@ -843,31 +843,107 @@ fn retarget_all_trim(ns: vector<ir::Node>, from: integer, to: integer, max_args:
   r
 }
 
-pub fn reconcile_monomorph_call_abis(e: el::El, f: ir::Function, code: ir::Node) -> ir::Node {
+pub fn reconcile_monomorph_call_abis(e: el::El, d: integer, code: ir::Node) -> ir::Node {
   ref_def = el::def_nr(e, "reference");
   promoted: vector<integer> = [];
-  out = reconcile_call_node(e, f, code, ref_def, promoted);
+  retired: vector<integer> = [];
+  f = e.b.data.definitions[d].variables;
+  out = reconcile_call_node(e, f, code, ref_def, promoted, retired);
   if len(promoted) > 0 {
     out = init_promoted_text_refs(out, promoted);
+  }
+  if len(retired) > 0 {
+    for vi in 0..len(e.b.data.definitions[d].variables.variables) {
+      vt = e.b.data.definitions[d].variables.variables[vi]!.type_def[0] ?? ir::TyVoid;
+      ds = el_types::deps(vt);
+      kept = [for dp in ds if !retired.contains(dp) { dp }];
+      if len(kept) != len(ds) {
+        e.b.data.definitions[d].variables.variables[vi].type_def = [el_types::with_deps(vt, kept)];
+      }
+    }
+    out = strip_retired_block_deps(out, retired);
   }
   out
 }
 
-fn reconcile_call_node(e: el::El, f: ir::Function, n: ir::Node, ref_def: integer, promoted: vector<integer>) -> ir::Node {
+fn strip_retired_block_deps(n: ir::Node, retired: vector<integer>) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: strip_retired_block_deps(inner, retired) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      rt = bl.result[0] ?? ir::TyVoid;
+      ds = el_types::deps(rt);
+      kept = [for dp in ds if !retired.contains(dp) { dp }];
+      if len(kept) != len(ds) {
+        bl.result = [el_types::with_deps(rt, kept)];
+      }
+      bl.operators = [for c in bl.operators { strip_retired_block_deps(c, retired) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for c in bl.operators { strip_retired_block_deps(c, retired) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for c in items { strip_retired_block_deps(c, retired) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for c in arms { strip_retired_block_deps(c, retired) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: strip_retired_block_deps(inner, retired) },
+    NdReturn { inner } => ir::NdReturn { inner: strip_retired_block_deps(inner, retired) },
+    NdIf { cond, t, f } => ir::NdIf { cond: strip_retired_block_deps(cond, retired), t: strip_retired_block_deps(t, retired), f: strip_retired_block_deps(f, retired) },
+    NdDrop { inner } => ir::NdDrop { inner: strip_retired_block_deps(inner, retired) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for c in args { strip_retired_block_deps(c, retired) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for c in args { strip_retired_block_deps(c, retired) }] },
+    NdTuple { items } => ir::NdTuple { items: [for c in items { strip_retired_block_deps(c, retired) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: strip_retired_block_deps(inner, retired) },
+    NdYield { inner } => ir::NdYield { inner: strip_retired_block_deps(inner, retired) },
+    _ => n
+  }
+}
+
+fn reconcile_call_node(e: el::El, f: ir::Function, n: ir::Node, ref_def: integer, promoted: vector<integer>, retired: vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: reconcile_call_node(e, f, inner, ref_def, promoted, retired) },
     NdCall { def_nr, args } => {
-      ra = [for c in args { reconcile_call_node(e, f, c, ref_def, promoted) }];
+      ra = [for c in args { reconcile_call_node(e, f, c, ref_def, promoted, retired) }];
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).def_type == el::DT_FUNCTION && !starts_with(el::def(e, def_nr).name, "Op") {
         attrs = el::def(e, def_nr).attributes;
+        if len(ra) > len(attrs) {
+          all_bufs = true;
+          for ex_a in ra[len(attrs)..] {
+            bv = match el_ir::unspan(ex_a) { NdVar { n: vn } => vn, _ => -1 };
+            lbl = if bv >= 0 && bv < len(f.variables) { own::label_of(f.variables[bv]!) } else { "" };
+            if !starts_with(lbl, "__ref_") && !starts_with(lbl, "__work_") {
+              all_bufs = false;
+            }
+          }
+          if all_bufs {
+            for ex_a in ra[len(attrs)..] {
+              bv = match el_ir::unspan(ex_a) { NdVar { n: vn } => vn, _ => -1 };
+              if bv >= 0 && !retired.contains(bv) {
+                retired += [bv];
+              }
+            }
+            ra = ra[0..len(attrs)];
+          }
+        }
+        ret_deps = el_types::deps(el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid));
         for a in attrs {
           if a#index >= len(ra) || !a.hidden {
             continue;
           }
-          is_tbuf = match el_types::base(a.typedef[0] ?? ir::TyVoid) {
+          at_base = el_types::base(a.typedef[0] ?? ir::TyVoid);
+          is_tbuf = match at_base {
             TyRefVar { inner: tbi } => el_types::base(tbi) is TyText,
             _ => false
           };
+          is_heap_buf = !is_tbuf && (at_base is TyVector || at_base is TyReference || (at_base is TyEnum && el_types::struct_enum_def(at_base) >= 0));
+          if is_heap_buf && !ret_deps.contains(a#index) {
+            bv = match el_ir::unspan(ra[a#index]!) { NdVar { n: vn } => vn, _ => -1 };
+            if bv >= 0 && !retired.contains(bv) {
+              retired += [bv];
+            }
+            continue;
+          }
           if !is_tbuf {
             continue;
           }
@@ -887,27 +963,27 @@ fn reconcile_call_node(e: el::El, f: ir::Function, n: ir::Node, ref_def: integer
       }
       ir::NdCall { def_nr: def_nr, args: ra }
     },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for c in args { reconcile_call_node(e, f, c, ref_def, promoted) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for c in args { reconcile_call_node(e, f, c, ref_def, promoted, retired) }] },
     NdBlock { block } => {
       bl = block[0]!;
-      bl.operators = [for c in bl.operators { reconcile_call_node(e, f, c, ref_def, promoted) }];
+      bl.operators = [for c in bl.operators { reconcile_call_node(e, f, c, ref_def, promoted, retired) }];
       ir::NdBlock { block: [bl] }
     },
     NdLoop { block } => {
       bl = block[0]!;
-      bl.operators = [for c in bl.operators { reconcile_call_node(e, f, c, ref_def, promoted) }];
+      bl.operators = [for c in bl.operators { reconcile_call_node(e, f, c, ref_def, promoted, retired) }];
       ir::NdLoop { block: [bl] }
     },
-    NdInsert { items } => ir::NdInsert { items: [for c in items { reconcile_call_node(e, f, c, ref_def, promoted) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for c in arms { reconcile_call_node(e, f, c, ref_def, promoted) }] },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
-    NdReturn { inner } => ir::NdReturn { inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
-    NdIf { cond, t, f: fn_ } => ir::NdIf { cond: reconcile_call_node(e, f, cond, ref_def, promoted), t: reconcile_call_node(e, f, t, ref_def, promoted), f: reconcile_call_node(e, f, fn_, ref_def, promoted) },
-    NdDrop { inner } => ir::NdDrop { inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: reconcile_call_node(e, f, create, ref_def, promoted), next: reconcile_call_node(e, f, next, ref_def, promoted), init: reconcile_call_node(e, f, init, ref_def, promoted) },
-    NdTuple { items } => ir::NdTuple { items: [for c in items { reconcile_call_node(e, f, c, ref_def, promoted) }] },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
-    NdYield { inner } => ir::NdYield { inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
+    NdInsert { items } => ir::NdInsert { items: [for c in items { reconcile_call_node(e, f, c, ref_def, promoted, retired) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for c in arms { reconcile_call_node(e, f, c, ref_def, promoted, retired) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: reconcile_call_node(e, f, inner, ref_def, promoted, retired) },
+    NdReturn { inner } => ir::NdReturn { inner: reconcile_call_node(e, f, inner, ref_def, promoted, retired) },
+    NdIf { cond, t, f: fn_ } => ir::NdIf { cond: reconcile_call_node(e, f, cond, ref_def, promoted, retired), t: reconcile_call_node(e, f, t, ref_def, promoted, retired), f: reconcile_call_node(e, f, fn_, ref_def, promoted, retired) },
+    NdDrop { inner } => ir::NdDrop { inner: reconcile_call_node(e, f, inner, ref_def, promoted, retired) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: reconcile_call_node(e, f, create, ref_def, promoted, retired), next: reconcile_call_node(e, f, next, ref_def, promoted, retired), init: reconcile_call_node(e, f, init, ref_def, promoted, retired) },
+    NdTuple { items } => ir::NdTuple { items: [for c in items { reconcile_call_node(e, f, c, ref_def, promoted, retired) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: reconcile_call_node(e, f, inner, ref_def, promoted, retired) },
+    NdYield { inner } => ir::NdYield { inner: reconcile_call_node(e, f, inner, ref_def, promoted, retired) },
     _ => n
   }
 }

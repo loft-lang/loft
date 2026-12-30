@@ -23,6 +23,7 @@ use scope_value_names;
 use scope_mixed_names;
 use scope_kept_closure;
 use scope_closure_copy;
+use own;
 
 // What the name of a closure a call answers inside another call begins with (`scope_held_answer`).
 const HANDED_BACK = "handed back ";
@@ -138,30 +139,47 @@ pub fn beside_what_it_wraps(b: ir::Bundle, value: ir::Node) -> Beside {
 
 // ---- Ahead of the moved variants ----------------------------------------------------------------
 
-// `w = wrap; a = w(f)` in a loop: a call through a name that holds one function on every run is a
-// call of that function, which tells what its closure is made over.  Only where the function takes
-// no more than the text gives it.  `LOFT_NO_NAMED_WRAPPER_CALL=1` leaves the call as it is.
+// `w = wrap; a = w(f)` in a loop: a call through a name that holds one function, or closures of one
+// lambda, on every run is a call of that one, which tells what its closure is made over; a lambda
+// takes the closure the name holds behind the arguments.  Only where it takes no more than that.
+// `LOFT_NO_NAMED_WRAPPER_CALL=1` leaves the call as it is.
 pub fn call_by_name(b: ir::Bundle, d_nr: integer) {
   def = b.data.definitions[d_nr]!;
   if env_variable("LOFT_NO_NAMED_WRAPPER_CALL") != null || def.def_type != 1 || len(def.code) == 0 {
     return;
   }
   code = def.code[0]!;
-  // `(name, function)` in pairs.
+  // `(name, function * 2 + 1 where it takes the closure the name holds)` in pairs.
   target: vector<integer> = [];
-  note_targets(b, code, code, def.variables, target);
+  note_targets(b, code, d_nr, target);
   if len(target) > 0 {
-    named = by_name(code, false, target);
+    named = by_name(code, false, target, scope_fn::def_nr(b, "OpFnRefClosure"));
     b.data.definitions[d_nr].code = [named];
   }
 }
 
-fn note_targets(b: ir::Bundle, n: ir::Node, code: ir::Node, f: ir::Function, target: vector<integer>) {
+// The function a call through `w` with `given` arguments reaches on every run, times two, and one
+// more where it takes the closure `w` holds behind them; -1 for none.
+fn called(b: ir::Bundle, d_nr: integer, w: integer, given: integer) -> integer {
+  def = b.data.definitions[d_nr]!;
+  g = scope_closure_copy::known_target(def.variables, def.code[0]!, w);
+  if g >= 0 {
+    return if len(b.data.definitions[g]!.attributes) == given { 2 * g } else { -1 };
+  }
+  l = scope_closure_copy::known_lambda(b, d_nr, w);
+  if l < 0 {
+    return -1;
+  }
+  takes = b.data.definitions[l]!.attributes;
+  if len(takes) == given + 1 && own::attr_label(takes[given]!) == "__closure" { 2 * l + 1 } else { -1 }
+}
+
+fn note_targets(b: ir::Bundle, n: ir::Node, d_nr: integer, target: vector<integer>) {
   match n {
     NdSet { inner } => match scope_fn::unspan(inner) {
       NdCallRef { var, args } => if target_of(target, var) < 0 {
-        g = scope_closure_copy::known_target(f, code, var);
-        if g >= 0 && len(b.data.definitions[g]!.attributes) == len(args) && len(scope_wrapped_builds::wrapped_params(b, g)) > 0 {
+        g = called(b, d_nr, var, len(args));
+        if g >= 0 && scope_fn::base(b.data.definitions[g / 2]!.returned[0] ?? ir::TyVoid) is TyFunction {
           target += [var, g];
         }
       },
@@ -170,7 +188,7 @@ fn note_targets(b: ir::Bundle, n: ir::Node, code: ir::Node, f: ir::Function, tar
     _ => {}
   }
   for c in scope_fn::children(n) {
-    note_targets(b, c, code, f, target);
+    note_targets(b, c, d_nr, target);
   }
 }
 
@@ -183,26 +201,32 @@ fn target_of(target: vector<integer>, v: integer) -> integer {
   -1
 }
 
-fn by_name(n: ir::Node, looped: boolean, target: vector<integer>) -> ir::Node {
+fn by_name(n: ir::Node, looped: boolean, target: vector<integer>, half: integer) -> ir::Node {
   kids = scope_fn::children(n);
   if len(kids) == 0 {
     return n;
   }
   inside = looped || n is NdLoop;
-  out = [for c in kids { by_name(c, inside, target) }];
+  out = [for c in kids { by_name(c, inside, target, half) }];
   if looped && n is NdSet {
-    out = [direct(out[0]!, target)];
+    out = [direct(out[0]!, target, half)];
   }
   ir_pass_tree::with_children(n, out)
 }
 
 // The call `n` through a name of `target` as a call of that function.
-fn direct(n: ir::Node, target: vector<integer>) -> ir::Node {
+fn direct(n: ir::Node, target: vector<integer>, half: integer) -> ir::Node {
   match n {
-    NdSpan { inner } => ir_pass_tree::with_children(n, [direct(inner, target)]),
+    NdSpan { inner } => ir_pass_tree::with_children(n, [direct(inner, target, half)]),
     NdCallRef { var, args } => {
       g = target_of(target, var);
-      if g >= 0 { ir::NdCall { def_nr: g, args: args } } else { n }
+      if g < 0 {
+        n
+      } else if g % 2 == 0 {
+        ir::NdCall { def_nr: g / 2, args: args }
+      } else {
+        ir::NdCall { def_nr: g / 2, args: args + [ir::NdCall { def_nr: half, args: [ir::NdVar { n: var }] }] }
+      }
     },
     _ => n
   }

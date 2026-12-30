@@ -1439,8 +1439,11 @@ pub fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn:
       } else if own && rebound.contains(v) {
         // A name bound in more than one place owns one store, and a part read into it
         // (`m = x; for … { b = D { … }; m = b.d; }`) is copied there (loft#3195).
-        if u < 0 && reads_a_part(e, inner) {
-          rep = collection_copy(e, v, inner, el_types::base(el_vars::tp(vars, v)));
+        // The `null` of a `r: T? = null` too, which marks the store absent: the template's own
+        // null (`tvnull`) is lowered after this pass, so it is written out here.
+        absent = answers_no_list(e, inner, el_vars::tp(vars, v)) || ((el_types::base(el_vars::tp(vars, v)) is TyVector) && match el_ir::unspan(inner) { NdBlock { block } => block[0].name == "tvnull", _ => false });
+        if u < 0 && (reads_a_part(e, inner) || absent) {
+          rep = collection_copy(e, v, if absent { el::cl(e, "OpNullRefSentinel", []) } else { inner }, el_types::base(el_vars::tp(vars, v)));
           if rep != null {
             return owning_bind(vars, v, rep!, first);
           }
@@ -1485,14 +1488,19 @@ pub fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn:
   }
 }
 
-// Does `n` read a part of a store a variable names — a field of an open instance, which is lowered
-// later (`tvfield`), included?
+// Does `n` read a part of a store, a variable's or that of a record no variable names
+// (`mo(x)!.xs`)?  A field of an open instance (`tvfield`) is one: it is lowered later.
 fn reads_a_part(e: el::El, n: ir::Node) -> boolean {
-  place = match el_ir::unspan(n) {
-    NdBlock { block } => if block[0].name == "tvfield" && len(block[0].operators) >= 3 { el_ir::unspan(block[0].operators[2]!) } else { ir::NdNull },
-    _ => ir::NdNull
-  };
-  place is NdVar || (binds::projection_container_var(e.b, if place is NdNull { el_ir::unspan(n) } else { place }) ?? -1) >= 0
+  match el_ir::unspan(n) {
+    NdVar => false,
+    NdBlock { block } => block[0].name == "tvfield" || is_projection(e, n),
+    _ => is_projection(e, n)
+  }
+}
+
+fn is_projection(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  (binds::projection_container_var(e.b, u) ?? -1) >= 0 || binds::projected_source(e.b, u, true) != null
 }
 
 // The copy of the collection `leaf`, of type `src`, into the local `v`; null where `src` is none.
@@ -1501,19 +1509,25 @@ pub fn collection_copy(e: el::El, v: integer, leaf: ir::Node, src: ir::TypeT) ->
   if src is TyVector || el_ex_base::keyed_kind(src) { replace_view_leaf_op(e, leaf, v, src, rec) } else { null }
 }
 
-// The bind of `v` to a store of its own that `replace` fills; its `first` one declares it.
+// The bind of `v` to a store of its own that `replace` fills; its `first` one declares it.  (A list
+// declared so is bare: a `τ?` local starts without the store `replace` writes into.)
 pub fn owning_bind(vars: el_vars::Vars, v: integer, replace: ir::Node, first: boolean) -> ir::Node {
   for dp in el_types::deps(el_vars::tp(vars, v)) {
     el_vars::make_independent(vars, v, dp);
+  }
+  if first && el_types::base(el_vars::tp(vars, v)) is TyVector {
+    el_vars::set_type(vars, v, el_types::base(el_vars::tp(vars, v)));
   }
   if first { ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), replace] } } else { replace }
 }
 
 // Is `v`, in return position, a projection of a store, or a read of one this frame keeps
-// (`views_kept_store`)?
+// (`views_kept_store`)?  What it is read out of does not matter: a variable, a call's answer, which
+// the frame holds and frees (`mk(x).xs`), an unwrapped element (`r[0]!.xs`) or a choice.
 pub fn is_view_return_leaf(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
   u = el_ir::unspan(v);
-  el_ex_record_answers::views_kept_store(e, vars, u) || views_argument(vars, u) || (!(u is NdVar) && (binds::projection_container_var(e.b, u) ?? -1) >= 0)
+  // (A tuple's member is a part of a variable to the first of the two alone.)
+  el_ex_record_answers::views_kept_store(e, vars, u) || views_argument(vars, u) || (!(u is NdVar) && ((binds::projection_container_var(e.b, u) ?? -1) >= 0 || binds::projected_source(e.b, u, true) != null))
 }
 
 // `@FR-F-Ret`, `@FR-B-View` — is `u` a local that views a store of the caller's: the element of a
@@ -1598,7 +1612,8 @@ pub fn owned_return_views(e: el::El, vars: el_vars::Vars, d: integer, g: integer
     }
   }
   selfs = if g >= 0 && g != d { [d, g] } else { [d] };
-  !el_ex_instance::leaves_view(e, code, params, selfs, false)
+  // A list is the caller's own whatever it was read out of, as the concrete twin's is.
+  el_types::lists_answered_whole(ret) || !el_ex_instance::leaves_view(e, code, params, selfs, false)
 }
 
 pub fn replace_view_leaf_op(e: el::El, leaf: ir::Node, copy: integer, owned: ir::TypeT, rec_tp: integer) -> ir::Node? {
@@ -1627,37 +1642,45 @@ fn fill_from_leaf(e: el::El, vars: el_vars::Vars, leaf: ir::Node, copy: integer,
   if fill == null { null } else { ir::NdInsert { items: [el_ir::v_set(held, leaf), fill!] } }
 }
 
-pub fn copy_returned_views_into(e: el::El, vars: el_vars::Vars, node: ir::Node, copy: integer, owned: ir::TypeT, rec_tp: integer, tail: boolean) -> ir::Node {
-  if tail && is_view_return_leaf(e, vars, node) {
+// Is the leaf `n` the `null` of a `vector<T>?`?  The local that owns the list is written absent there,
+// as a function that is no template writes its buffer: the frame made its store on every path.
+fn answers_no_list(e: el::El, n: ir::Node, owned: ir::TypeT) -> boolean {
+  (el_types::base(owned) is TyVector) && match el_ir::unspan(n) { NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel", _ => false }
+}
+
+// Each return leaf of `node` that views a store filled into `copy`.  Without `views` only the `null`
+// of a `-> vector<T>?` is written there (`answers_no_list`).
+pub fn copy_returned_views_into(e: el::El, vars: el_vars::Vars, node: ir::Node, copy: integer, owned: ir::TypeT, rec_tp: integer, views: boolean, tail: boolean) -> ir::Node {
+  if tail && ((views && is_view_return_leaf(e, vars, node)) || answers_no_list(e, node, owned)) {
     r = fill_from_leaf(e, vars, node, copy, owned, rec_tp);
     return if r == null { node } else { ir::NdInsert { items: [r!, ir::NdVar { n: copy }] } };
   }
   match node {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_returned_views_into(e, vars, inner, copy, owned, rec_tp, tail) },
-    NdReturn { inner } => if is_view_return_leaf(e, vars, inner) {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_returned_views_into(e, vars, inner, copy, owned, rec_tp, views, tail) },
+    NdReturn { inner } => if (views && is_view_return_leaf(e, vars, inner)) || answers_no_list(e, inner, owned) {
       r = fill_from_leaf(e, vars, inner, copy, owned, rec_tp);
       if r == null { node } else { ir::NdInsert { items: [r!, ir::NdReturn { inner: ir::NdVar { n: copy } }] } }
     } else {
-      ir::NdReturn { inner: copy_returned_views_into(e, vars, inner, copy, owned, rec_tp, true) }
+      ir::NdReturn { inner: copy_returned_views_into(e, vars, inner, copy, owned, rec_tp, views, true) }
     },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_views_into(e, vars, t, copy, owned, rec_tp, tail), f: copy_returned_views_into(e, vars, f, copy, owned, rec_tp, tail) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_views_into(e, vars, t, copy, owned, rec_tp, views, tail), f: copy_returned_views_into(e, vars, f, copy, owned, rec_tp, views, tail) },
     NdBlock { block } => {
       b0 = block[0];
       n = len(b0.operators);
-      b0.operators = [for op in b0.operators { copy_returned_views_into(e, vars, op, copy, owned, rec_tp, tail && op#index + 1 == n) }];
-      if tail {
+      b0.operators = [for op in b0.operators { copy_returned_views_into(e, vars, op, copy, owned, rec_tp, views, tail && op#index + 1 == n) }];
+      if tail && views {
         b0.result = [owned];
       }
       ir::NdBlock { block: [b0] }
     },
     NdLoop { block } => {
       b0 = block[0];
-      b0.operators = [for op in b0.operators { copy_returned_views_into(e, vars, op, copy, owned, rec_tp, false) }];
+      b0.operators = [for op in b0.operators { copy_returned_views_into(e, vars, op, copy, owned, rec_tp, views, false) }];
       ir::NdLoop { block: [b0] }
     },
     NdInsert { items } => {
       n = len(items);
-      ir::NdInsert { items: [for op in items { copy_returned_views_into(e, vars, op, copy, owned, rec_tp, tail && op#index + 1 == n) }] }
+      ir::NdInsert { items: [for op in items { copy_returned_views_into(e, vars, op, copy, owned, rec_tp, views, tail && op#index + 1 == n) }] }
     },
     _ => node
   }

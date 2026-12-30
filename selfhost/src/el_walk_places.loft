@@ -17,6 +17,7 @@ use el_types;
 use el_vars;
 use own;
 use el_ex_walk;
+use el_captured_slot;
 use el_ex_substitute;
 use el_schema;
 use ir_pass_tree;
@@ -352,6 +353,11 @@ pub fn holder_type(e: el::El, vars: const vector<ir::Variable>, base: ir::Node) 
       if hnm == "OpVectorRef" || hnm == "OpVectorRefNullable" || hnm == "OpGetVector" || hnm == "OpGetVectorNullable" {
         helem = vector_element_type(e, vars, args[0] ?? ir::NdNull);
         return if helem < 0 { -1 } else { el_schema::key_owner(e, helem) };
+      }
+      // A record a lambda captured, read from its slot.
+      if hnm == "OpGetDbRef" {
+        held = el_captured_slot::slot_type(e, through_null_arm(e, base));
+        return if held == null { -1 } else { record_type(e, held!) };
       }
       if hnm != "OpGetField" {
         return -1;

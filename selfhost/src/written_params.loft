@@ -1,0 +1,301 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which parameters a call writes (`@FR-B-Copy`, `@FR-F-ParamValue`): `callee_written_params`,
+// with the place reads it stands on.  Apart from the lints that ask it
+// (`post_scope_dead_stores`), as the scope pass asks it too and must not bring in the front end.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use own;
+use el_ir;
+use scope_fn;
+
+pub struct WrittenParamsMemo {
+  def_nr: integer,
+  vars: vector<integer>
+}
+
+// Argument `a` of a call is a place in the caller's parameter `b`.
+struct OnwardParam {
+  a: integer,
+  b: integer
+}
+
+pub fn def_name(b: ir::Bundle, op: integer) -> text {
+  if op < 0 || op >= len(b.data.definitions) {
+    return "";
+  }
+  b.data.definitions[op]!.name
+}
+
+// projection_ops
+pub fn is_proj_op(b: ir::Bundle, op: integer) -> boolean {
+  nm = def_name(b, op);
+  own::is_projection_op(b, op) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable" || nm == "OpGetDbRef" || nm == "OpWalkVec"
+}
+
+// OpSets::write_first_arg
+pub fn is_write_first_arg(b: ir::Bundle, op: integer) -> boolean {
+  nm = def_name(b, op);
+  starts_with(nm, "OpSet")
+    || starts_with(nm, "OpPush")
+    || starts_with(nm, "OpAppendStack")
+    || starts_with(nm, "OpClearStack")
+    || starts_with(nm, "OpFormat")
+    || nm == "OpNewRecord"
+    || nm == "OpNewRecordNP"
+    || nm == "OpAppendCopy"
+    || nm == "OpAppendVector"
+    || nm == "OpSliceVector"
+    || nm == "OpKeepVectorRange"
+    || nm == "OpPrependVector"
+    || nm == "OpAppendTextBytes"
+    || nm == "OpKeepRange"
+    || nm == "OpAppendText"
+    || nm == "OpAppendCharacter"
+    || nm == "OpClearVector"
+    || nm == "OpClearText"
+    || nm == "OpClearKeyed"
+    || nm == "OpFillKeyed"
+    || nm == "OpHashAdd"
+    || nm == "OpHashRemove"
+    || nm == "OpInsertVector"
+    || nm == "OpRemoveVector"
+    || nm == "OpReverseVector"
+    || nm == "OpSortVector"
+    || nm == "OpFinishRecord"
+    || nm == "OpAdoptChildRec"
+    || nm == "OpMoveChildRec"
+    || nm == "OpChildRecInPlace"
+    || nm == "OpDemoteRec"
+}
+
+// place_root
+pub fn place_root(b: ir::Bundle, node: ir::Node) -> integer {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n } => n,
+    NdTupleGet { var } => var,
+    NdCall { def_nr, args } => {
+      nm = def_name(b, def_nr);
+      if (is_proj_op(b, def_nr) || starts_with(nm, "OpGet") || nm == "OpRefFromChildRec" || nm == "OpVarRef" || nm == "OpCreateStack") && len(args) > 0 {
+        place_root(b, args[0]!)
+      } else {
+        -1
+      }
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 { place_root(b, ops[-1]!) } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+// collect_arg_roots & arg_roots
+fn collect_arg_roots(b: ir::Bundle, arg: ir::Node, env: vector<ir::Node>, depth: integer, out: &vector<integer>) {
+  if depth > 16 {
+    return;
+  }
+  u = el_ir::unspan(arg);
+  match u {
+    NdVar { n } => {
+      found = -1;
+      k = len(env) - 1;
+      #decreases k + 1
+      while k >= 0 {
+        match el_ir::unspan(env[k]!) {
+          NdSet { var: t, inner } => if t == n {
+            found = k;
+            break;
+          },
+          _ => {}
+        }
+        k -= 1;
+      }
+      if found >= 0 {
+        match el_ir::unspan(env[found]!) {
+          NdSet { inner } => collect_arg_roots(b, inner, env, depth + 1, out),
+          _ => {}
+        }
+      } else if !out.contains(n) {
+        out += [n];
+      }
+    },
+    NdCall { def_nr, args } => {
+      nm = def_name(b, def_nr);
+      if is_proj_op(b, def_nr) && len(args) > 0 {
+        collect_arg_roots(b, args[0]!, env, depth + 1, out);
+      } else if len(args) == 1 && (nm == "OpCreateStack" || nm == "OpVarRef") {
+        collect_arg_roots(b, args[0]!, env, depth + 1, out);
+      }
+    },
+    NdIf { t, f } => {
+      collect_arg_roots(b, t, env, depth + 1, out);
+      collect_arg_roots(b, f, env, depth + 1, out);
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        next_env = env + items[..len(items) - 1];
+        before = len(out);
+        last = items[-1]!;
+        collect_arg_roots(b, last, next_env, depth + 1, out);
+        if len(out) == before {
+          match el_ir::unspan(last) {
+            NdCall { args } => if len(args) > 0 {
+              match el_ir::unspan(args[0]!) {
+                NdVar { n: tv } => { out += [tv]; },
+                _ => {}
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        next_env = env + ops[..len(ops) - 1];
+        collect_arg_roots(b, ops[-1]!, next_env, depth + 1, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+pub fn arg_roots(b: ir::Bundle, arg: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  collect_arg_roots(b, arg, [], 0, out);
+  out
+}
+
+fn find_field_written_vars_walk(b: ir::Bundle, node: ir::Node, out: &vector<integer>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr, args } => {
+      nm = def_name(b, def_nr);
+      if is_write_first_arg(b, def_nr) && len(args) > 0 {
+        r = place_root(b, args[0]!);
+        if r >= 0 && !out.contains(r) {
+          out += [r];
+        }
+      } else if (nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpIndexGroup") && len(args) >= 2 {
+        r2 = place_root(b, args[1]!);
+        if r2 >= 0 && !out.contains(r2) {
+          out += [r2];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    find_field_written_vars_walk(b, c, out);
+  }
+}
+
+// links_reach_their_places
+fn links_reach_their_places(f: ir::Function, written: &vector<integer>) {
+  n = scope_fn::count(f);
+  for _ in 0..n + 2 {
+    to_add: vector<integer> = [];
+    for v in written {
+      if v >= 0 && v < n && !scope_fn::is_argument(f, v) {
+        vr = f.variables[v]!;
+        is_gen = !vr.user_named && (vr.made || starts_with(vr.name, "_"));
+        is_lnk = is_gen || vr.amp_link || vr.was_loop_var || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar);
+        if is_lnk {
+          for dv in scope_fn::depend(scope_fn::tp(f, v)) {
+            if dv >= 0 && dv < n && !written.contains(dv) && !to_add.contains(dv) {
+              to_add += [dv];
+            }
+          }
+        }
+      }
+    }
+    if len(to_add) == 0 {
+      break;
+    }
+    written += to_add;
+  }
+}
+
+fn lookup_written_memo(memo: vector<WrittenParamsMemo>, d: integer) -> integer {
+  for m in memo {
+    if m.def_nr == d {
+      return m#index;
+    }
+  }
+  -1
+}
+
+fn collect_onward_param_calls(b: ir::Bundle, f: ir::Function, node: ir::Node, out: &vector<OnwardParam>, callees: &vector<integer>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: c, args } => {
+      if !starts_with(def_name(b, c), "Op") {
+        for arg in args {
+          for v in arg_roots(b, arg) {
+            if v >= 0 && v < scope_fn::count(f) && scope_fn::is_argument(f, v) {
+              callees += [c];
+              out += [OnwardParam { a: arg#index, b: v }];
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_onward_param_calls(b, f, ch, out, callees);
+  }
+}
+
+// callee_written_params
+pub fn callee_written_params(b: ir::Bundle, callee: integer, memo: &vector<WrittenParamsMemo>, visiting: vector<integer>) -> vector<integer> {
+  mi = lookup_written_memo(memo, callee);
+  if mi >= 0 {
+    return memo[mi]!.vars;
+  }
+  if callee < 0 || callee >= len(b.data.definitions) || visiting.contains(callee) {
+    return [];
+  }
+  // A function placed from its header (@PLN249) has no body here: the header says what it writes.
+  placed = own::placed_numbers(b, callee, "writes");
+  if placed != null {
+    return placed!;
+  }
+  def = b.data.definitions[callee]!;
+  body = def.code[0] ?? ir::NdNull;
+  if el_ir::unspan(body) is NdNull {
+    return [];
+  }
+  next_vis = visiting + [callee];
+  raw: vector<integer> = [];
+  find_field_written_vars_walk(b, body, raw);
+  links_reach_their_places(def.variables, raw);
+  written: vector<integer> = [];
+  for v in raw {
+    if v >= 0 && v < scope_fn::count(def.variables) && scope_fn::is_argument(def.variables, v) && !(scope_fn::tp(def.variables, v) is TyRefVar) && !starts_with(scope_fn::fn_label(def.variables, v), "__") {
+      written += [v];
+    }
+  }
+  pairs: vector<OnwardParam> = [];
+  callees: vector<integer> = [];
+  collect_onward_param_calls(b, def.variables, body, pairs, callees);
+  for p in pairs {
+    c_nr = callees[p#index]!;
+    cw = callee_written_params(b, c_nr, memo, next_vis);
+    if cw.contains(p.a) && !written.contains(p.b) {
+      written += [p.b];
+    }
+    // A heap value handed to a native is written there (`scope_fn::native_writes`).
+    if scope_fn::native_writes(b, c_nr, p.a) && !written.contains(p.b) && !(scope_fn::tp(def.variables, p.b) is TyRefVar) && !starts_with(scope_fn::fn_label(def.variables, p.b), "__") {
+      written += [p.b];
+    }
+  }
+  memo += [WrittenParamsMemo { def_nr: callee, vars: written }];
+  written
+}
