@@ -1855,12 +1855,14 @@ fn lift_rebound_place(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, pre
 
 // `@FR-E-Place` — the address of an operand that is a path through a list's element is taken after
 // every operand has run: up to the last operand that may move a list, each index of a path and each
-// other value is evaluated into a temp, in source order.  `LOFT_NO_MOVED_PLACE_LIFT=1` leaves every
-// path where it stands.
+// other value is evaluated into a temp, in source order.  A path that starts at a pattern's capture
+// keeps its place: `c` in `if e.ds[0]!.s is Box { c } { c[0]!.l = grow(e, 9) }` names a list whose own
+// place lies in the room `grow` empties, so `c[0]` is found before it.  `LOFT_NO_MOVED_PLACE_LIFT=1`
+// leaves every path where it stands.
 fn lift_moved_places(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
   first = -1;
   for o in ls {
-    if first < 0 && scope_held_places::lies_in_a_list(b, o) {
+    if first < 0 && scope_held_places::moves_with_a_list(b, o, f) {
       first = o#index;
     }
   }
@@ -1877,7 +1879,7 @@ fn lift_moved_places(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::
     return;
   }
   for k in 0..last + 1 {
-    if scope_held_places::lies_in_a_list(b, ls[k]!) {
+    if scope_held_places::moves_with_a_list(b, ls[k]!, f) {
       ls[k] = scope_held_places::lift_indices(s, b, ls[k]!, preamble, f, true);
     } else if !scope_held_places::is_literal(ls[k]!) {
       tp = scope_held_places::operand_value_type(b, ls[k]!, f);

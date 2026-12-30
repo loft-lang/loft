@@ -15,6 +15,8 @@ use loft::file_access as fa;
 use std::path::PathBuf;
 
 fn loft() -> PathBuf {
+    // Ensure Cargo builds `loft-dap` beside `loft` whenever `selfhost` tests run (`debug_wire_test.loft`).
+    let _ = env!("CARGO_BIN_EXE_loft-dap");
     PathBuf::from(env!("CARGO_BIN_EXE_loft"))
 }
 
@@ -112,7 +114,6 @@ selfhost_files! {
     the_selfhost_pages_tests_pass => "pages_test.loft",
     the_selfhost_catalogue_tests_pass => "catalogue_test.loft",
     the_selfhost_crossed_tests_pass => "crossed_test.loft",
-    the_selfhost_slot_matrix_tests_pass => "slot_matrix_test.loft",
     the_selfhost_https_tests_pass => "https_test.loft",
     the_selfhost_prompt_line_tests_pass => "prompt_line_test.loft",
     the_selfhost_html_tests_pass => "html_test.loft",
@@ -177,7 +178,6 @@ selfhost_files! {
     the_selfhost_store_trace_tests_pass => "store_trace_test.loft",
     the_selfhost_soft_halt_tests_pass => "soft_halt_test.loft",
     the_selfhost_store_guard_tests_pass => "store_guard_test.loft",
-    the_selfhost_called_tests_pass => "called_test.loft",
     the_selfhost_introspect_tests_pass => "introspect_test.loft",
     the_selfhost_line_marks_tests_pass => "line_marks_test.loft",
     the_selfhost_git_tests_pass => "git_test.loft",
@@ -200,7 +200,6 @@ selfhost_files! {
     the_selfhost_said_lints_tests_pass => "said_lints_test.loft",
     the_selfhost_said_nulls_tests_pass => "said_nulls_test.loft",
     the_selfhost_small_programs_tests_pass => "small_programs_test.loft",
-    the_selfhost_pages_run_tests_pass => "pages_run_test.loft",
     the_selfhost_kernel_serves_tests_pass => "kernel_serves_test.loft",
     the_selfhost_processes_tests_pass => "processes_test.loft",
     the_selfhost_release_forms_tests_pass => "release_forms_test.loft",
@@ -217,7 +216,6 @@ selfhost_files! {
     the_selfhost_every_source_tests_pass => "every_source_test.loft",
     the_selfhost_program_end_words_tests_pass => "program_end_words_test.loft",
     the_selfhost_cert_store_tests_pass => "cert_store_test.loft",
-    the_selfhost_placement_tests_pass => "placement_test.loft",
     the_selfhost_no_compiler_tests_pass => "no_compiler_test.loft",
     the_selfhost_test_report_tests_pass => "test_report_test.loft",
     the_selfhost_wrong_programs_tests_pass => "wrong_programs_test.loft",
@@ -227,13 +225,18 @@ selfhost_files! {
     the_selfhost_upgrade_notice_tests_pass => "upgrade_notice_test.loft",
 }
 
-/// Files that run the loft-written compiler itself (`selfhost/bench/lil_loft.py`), which this run
-/// does not have: building its three programs takes tens of minutes.  The port check
-/// (`selfhost/bench/lil_check.py`) has them built and runs these files on both halves.
+/// Files the port check (`selfhost/bench/lil_check.py`) runs, on both halves, and this run does not.
+/// Four run the loft-written compiler itself (`selfhost/bench/lil_loft.py`), whose three programs
+/// take tens of minutes to build.  `called_test`, `pages_run_test` and `slot_matrix_test` run
+/// hundreds of programs, longer than the bound of one test on a debug build; the Rust tests they
+/// are the loft twin of stand in this run.
 const PORT_CHECK_FILES: &[&str] = &[
     "abstract_alias_test.loft",
+    "called_test.loft",
     "env_switches_test.loft",
+    "pages_run_test.loft",
     "placement_test.loft",
+    "slot_matrix_test.loft",
     "superseded_lib_test.loft",
 ];
 

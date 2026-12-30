@@ -1011,7 +1011,10 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // (A callee handing back a view of an argument made no store: its answer needs no owner,
   // `materialise_owned_call`.)
   lends = match el_ir::unspan(d.code) { NdCall { def_nr: ldc } => returns_argument_view(el::def(e, ldc)), _ => false };
-  dflt = if dbuf >= 0 && !lends { el_ir::v_block([el_ir::v_set(dbuf, d.code), ir::NdVar { n: dbuf }], arm_tp, "join-arm-owner") } else { d.code };
+  // Nor does one beside a subject that borrows nothing: the join is no view, and the call's buffer
+  // is reset behind the bind that takes its store (loft#3208).
+  views = owned || len(el_types::deps(res_base)) > 0;
+  dflt = if dbuf >= 0 && !lends && views { el_ir::v_block([el_ir::v_set(dbuf, d.code), ir::NdVar { n: dbuf }], arm_tp, "join-arm-owner") } else { d.code };
   // A record converts to no boolean of its own: its presence is its reference's `rec != 0`
   // (`OpConvBoolFromRef`, value-block-borrow-cleanup cluster IV).
   test = el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [subject]), subject, dflt);

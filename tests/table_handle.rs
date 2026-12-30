@@ -122,12 +122,17 @@ fn every_store_content_replacement_gives_a_new_table_generation() {
     const KEEPS: [&str; 3] = ["loft_map_resize", "loft_resize_store", "loft_st_shrink_to"];
     // The store is gone after it: its slot's next store is made through `loft_store_make`.
     const RELEASES: [&str; 2] = ["loft_st_close_mapped", "loft_store_drop"];
+    // No store's buffer: the parts of one network request, copied into the pages and freed.
+    const NO_STORE: [&str; 1] = ["loft_pg_warm"];
     let mut unclassified = Vec::new();
     for (name, src) in runtime_headers() {
         for pat in ["->buf = ", ".buf = "] {
             for (at, _) in src.match_indices(pat) {
                 let f = enclosing_function(&src, at);
-                if KEEPS.contains(&f.as_str()) || RELEASES.contains(&f.as_str()) {
+                if KEEPS.contains(&f.as_str())
+                    || RELEASES.contains(&f.as_str())
+                    || NO_STORE.contains(&f.as_str())
+                {
                     continue;
                 }
                 let body = function_body(&src, &f);

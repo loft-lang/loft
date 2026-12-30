@@ -341,7 +341,7 @@ pub fn fill_from_calls(e: el::El, vars: el_vars::Vars, bl: ir::Block, v: integer
 
 // `@FR-O-Buffer` (`fill_buffer_bound_to_forwarder`): a vector return buffer bound to a call that answers a store of its
 // own (`OpCastVectorFromText`) runs into `__fwd` and adopts its elements.  Null where no bind is one.
-fn fill_forwarder_binds(e: el::El, vars: el_vars::Vars, bl: ir::Block, v: integer) -> ir::Block? {
+pub fn fill_forwarder_binds(e: el::El, vars: el_vars::Vars, bl: ir::Block, v: integer) -> ir::Block? {
   if !some_forwarder_bind(e, ir::NdBlock { block: [bl] }, v) {
     return null;
   }
@@ -438,6 +438,7 @@ fn rewrite_forwarder_bind(e: el::El, n: ir::Node, v: integer, fwd: integer, rec_
     } else {
       ir::NdSet { var: var, inner: rewrite_forwarder_bind(e, inner, v, fwd, rec_tp) }
     },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_forwarder_bind(e, inner, v, fwd, rec_tp) },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: rewrite_forwarder_bind(e, t, v, fwd, rec_tp), f: rewrite_forwarder_bind(e, f, v, fwd, rec_tp) },
     NdBlock { block } => {
       bl = block[0];

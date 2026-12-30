@@ -6,7 +6,7 @@
 // from its sources (`lil_api_items`).  An install leaves the same text beside the project, one
 // `.loft/api/<name>.api` for each package its lock holds, and `_available.api` for all there is.
 
-use el;
+use crt;
 use lil_api_items;
 use lil_install;
 use lil_manifest;
@@ -88,7 +88,7 @@ pub fn write_stubs(lock_path: text, project: text, o: const lil_install::Options
     dir = "{lil_registry_cache::cache_in(o.home)}/{p.name}-{p.version}";
     if exists("{dir}/loft.toml") && file("{to}/{p.name}.api").write(surface(dir)).ok() { written += 1; }
   }
-  if written > 0 { println("wrote {written} API stub(s) to {el::absolute(to)} (agent-readable; commit them)"); }
+  if written > 0 { println("wrote {written} API stub(s) to {crt::followed_path(to)} (agent-readable; commit them)"); }
   look = lil_install::default_options(o.running);
   look.home = o.home;
   look.url = o.url;

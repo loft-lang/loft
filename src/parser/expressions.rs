@@ -13202,11 +13202,26 @@ use a separate collection or add after the loop"
                 }
                 // `@FR-T-Sub` — any other value meets the member's type as a store into a local
                 // or a field does: converted where it converts, refused where it does not.
-                else if !rhs_tp.is_unknown()
-                    && !member.is_unknown()
-                    && !self.convert(&mut rhs, &rhs_tp, member)
-                {
-                    self.validate_convert("assignment", &rhs_tp, member, &rhs_at);
+                // An integer of another width is equal to the member's type and is asked below,
+                // once: a second look refused the fallback of `t.0 = n ?? 0`.  So is the `?` of a
+                // value that may be absent, which the check above reported at the value.
+                else if !rhs_tp.is_unknown() && !member.is_unknown() {
+                    let have = match &rhs_tp {
+                        Type::Optional(inner) if !member.is_optional() => inner.as_ref().clone(),
+                        _ => rhs_tp.clone(),
+                    };
+                    if !have.is_equal(member)
+                        && !self.convert_store(
+                            &mut rhs,
+                            &have,
+                            member,
+                            "the tuple element",
+                            Some(&rhs_at),
+                        )
+                    {
+                        self.validate_convert("assignment", &have, member, &rhs_at);
+                    }
+                    self.implicit_checked_narrow(&mut rhs, &rhs_tp, member);
                 }
             }
             // `@FR-F-ParamTuple` — a by-value tuple PARAMETER carrying text is promoted to an owned

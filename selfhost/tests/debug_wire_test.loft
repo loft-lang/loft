@@ -10,15 +10,42 @@
 // @ARGS: --lib lib/process/src
 use process;
 
+// Git for Windows' `bash.exe` when present (avoiding `C:\Windows\System32\bash.exe`, the WSL
+// launcher `CreateProcessW` finds first on Windows even when Git Bash is on `PATH`).
+fn bash_bin() -> text {
+  for p in [
+    "C:/Program Files/Git/bin/bash.exe",
+    "C:/Program Files/Git/usr/bin/bash.exe",
+    "C:/Program Files (x86)/Git/bin/bash.exe"
+  ] {
+    if exists(p) { return p; }
+  }
+  "bash"
+}
+
 fn shell() -> boolean {
-  c: process::Command = "bash --version";
+  c: process::Command = "{process::path(bash_bin())} {process::flag("--version")}";
   c.run().ok
 }
 
 // The loft beside this program, or the one that is installed.
 fn beside(name: text) -> text {
-  for at in [program_directory(), "{program_directory()}/../../release"] {
-    if exists("{at}/{name}") { return "\"{at}/{name}\""; }
+  given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
+  if given != "" {
+    if name == "loft" && exists(given) { return "\"{given}\""; }
+    slash = given.rfind("/");
+    gdir = if slash != null { given[0..slash!] } else { "" };
+    if gdir != "" {
+      for cand in ["{gdir}/{name}", "{gdir}/{name}.exe"] {
+        if exists(cand) { return "\"{cand}\""; }
+      }
+    }
+  }
+  pdir = program_directory().replace("\\", "/");
+  for at in [pdir, "{pdir}/../../release", "{pdir}/../../../release", "../target/release", "target/release"] {
+    for cand in ["{at}/{name}", "{at}/{name}.exe"] {
+      if exists(cand) { return "\"{cand}\""; }
+    }
   }
   ""
 }
@@ -26,15 +53,16 @@ fn beside(name: text) -> text {
 fn quoted(t: text) -> text { json_string(t).to_json() }
 
 fn scratch() -> text {
-  d = "{temp_dir() ?? "."}/loft-debug-{now()}-{ticks()}";
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-debug-{now()}-{ticks()}";
   assert(mkdir_all(d).ok(), d);
   d
 }
 
 fn bash(script: text, dir: text) -> process::Run {
-  c: process::Command = "bash {process::flag("-c")} {process::args([script, "sh", dir])}";
+  sh = bash_bin();
+  c: process::Command = "{process::path(sh)} {process::flag("-c")} {process::args([script, "sh", dir])}";
   r = c.run(timeout: 280000);
-  away: process::Command = "rm -rf {process::path(dir)}";
+  away: process::Command = "{process::path(sh)} {process::flag("-c")} {process::args(["rm -rf \"$1\"", "sh", dir])}";
   _ = away.run();
   r
 }
@@ -54,10 +82,11 @@ fn wire_in(dir: text, source: text, requests: vector<text>) -> text {
   own = beside("loft");
   loft = if own == "" { "loft" } else { own };
   r = bash("cd \"$1\"; {loft} --lib \"$1\" debug --rpc < in 2> err; cat err >&2", dir);
-  for l in r.stdout.split('\n') { assert(l == "" || (l.starts_with("{{") && l.ends_with("}}")), "no JSON: {l}\n{r.stderr}"); }
+  out = r.stdout.replace("\r\n", "\n");
+  for l in out.split('\n') { assert(l == "" || (l.starts_with("{{") && l.ends_with("}}")), "no JSON: {l}\n{r.stderr}"); }
   // (@falsified-at: a9391e63d — a program that had ended was let go of again by the next request.)
   lacks(r.stderr, "freed twice");
-  r.stdout
+  out
 }
 
 fn wire(source: text, requests: vector<text>) -> text { wire_in(scratch(), source, requests) }
@@ -83,7 +112,10 @@ fn break_at(lines: text) -> text { "\"setBreakpoints\",\"file\":\"FILE\",\"break
 fn asks(e: text) -> text { "\"eval\",\"expr\":{quoted(e)}" }
 
 fn test_a_program_stops_is_asked_and_goes_on() {
-  if !shell() { return; }
+  if !shell() {
+    assert((env_variable("CI") ?? "") == "", "CI runner must have a working bash shell");
+    return;
+  }
   out = wire("fn helper(n: integer) -> integer {{\n  n * 2\n}}\nfn main() {{\n  a = helper(21);\n  print(\"a={{a}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":2}}"), RUN, asks("n"), GO, END]);
   holds(out, "\"id\":1,\"ok\":true");
   assert("{stops(out)}" == "[\"helper:2\"]", out);

@@ -31,19 +31,32 @@ fn beside() -> text {
   "loft{ext}"
 }
 
+// Git for Windows' `bash.exe` when present (avoiding `C:\Windows\System32\bash.exe`, the WSL
+// launcher `CreateProcessW` finds first on Windows even when Git Bash is on `PATH`).
+fn bash_bin() -> text {
+  for p in [
+    "C:/Program Files/Git/bin/bash.exe",
+    "C:/Program Files/Git/usr/bin/bash.exe",
+    "C:/Program Files (x86)/Git/bin/bash.exe"
+  ] {
+    if exists(p) { return p; }
+  }
+  "bash"
+}
+
 fn shell() -> boolean {
-  c: process::Command = "bash --version";
+  c: process::Command = "{process::path(bash_bin())} {process::flag("--version")}";
   c.run().ok
 }
 
 fn here(name: text) -> text {
-  dir = "{temp_dir() ?? "."}/loft_profile_test_{ticks()}_{name}";
+  dir = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_profile_test_{ticks()}_{name}";
   assert(mkdir_all(dir).ok(), dir);
   dir
 }
 
 fn away(dir: text) {
-  c: process::Command = "rm {process::flag("-rf")} {process::path(dir)}";
+  c: process::Command = "{process::path(bash_bin())} {process::flag("-c")} {process::args(["rm -rf \"$1\"", "sh", dir])}";
   assert(c.run().ok, dir);
 }
 
@@ -51,9 +64,9 @@ fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
 
 // The loft run in `dir` with the switches `env` and the arguments `args`.
 fn loft_in(dir: text, env: text, args: text) -> text {
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && {env} exec \"$2\" --no-warnings {args}", "sh", dir, beside()])}";
+  c: process::Command = "{process::path(bash_bin())} {process::flag("-c")} {process::args(["cd \"$1\" && {env} exec \"$2\" --no-warnings {args}", "sh", dir, beside()])}";
   r = c.run(timeout: 280000);
-  "{r.stdout}{r.stderr}"
+  "{r.stdout}{r.stderr}".replace("\r\n", "\n")
 }
 
 fn told(name: text, program: text, env: text) -> text {
@@ -95,7 +108,10 @@ fn share(rs: vector<text>, name: text) -> float {
 const TWO = "fn hot(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn cold(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn main() {{\n  println(\"result: {{hot(600000) + cold(6000)}}\");\n}}\n";
 
 fn test_the_hot_function_and_its_line() {
-  if !shell() { return; }
+  if !shell() {
+    assert((env_variable("CI") ?? "") == "", "CI runner must have a working bash shell");
+    return;
+  }
   out = told("hot", TWO, "LOFT_PROFILE=1");
   has(out, "result: 1817992");
   has(out, "loft CPU profile — ");
@@ -339,7 +355,7 @@ fn test_a_signal_asks_for_the_report() {
   dir = here("signal");
   put("{dir}/p.loft", ENDLESS);
   put("{dir}/go.sh", "LOFT_PROFILE=1 \"$1\" --no-warnings --interpret p.loft > out 2>&1 &\nfor i in $(seq 300); do [ -f up ] && break; sleep 0.2; done\nfor i in $(seq 100); do sleep 0.2; kill -USR1 $! ; grep -q 'loft CPU profile' out && break; done\nkill -TERM $!\nwait $!\necho \"code $?\"\ncat out\n");
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && exec bash go.sh \"$2\"", "sh", dir, beside()])}";
+  c: process::Command = "{process::path(bash_bin())} {process::flag("-c")} {process::args(["cd \"$1\" && exec \"$3\" go.sh \"$2\"", "sh", dir, beside(), bash_bin()])}";
   r = c.run(timeout: 120000);
   away(dir);
   has(r.stdout, "code 143");
