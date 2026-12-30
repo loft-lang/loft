@@ -3950,7 +3950,11 @@ use a separate collection or add after the loop"
             };
             if let Some(at) = at {
                 let holders = self.group_holders(to, Some(parent_tp));
-                let resets = self.group_sibling_resets(&holders);
+                let resets = if holders.iter().any(|h| h.link.is_some()) {
+                    self.group_clear(&holders)
+                } else {
+                    self.group_sibling_resets(&holders)
+                };
                 let mut ls = match std::mem::replace(code, Value::Null) {
                     Value::Insert(ls) => ls,
                     other => vec![other],

@@ -1421,7 +1421,30 @@ impl Parser {
         self.vars.mark_inline_ref(found);
         self.vars.set_skip_free(found);
         ops.push(Value::Set(found, Box::new(to.clone())));
-        ops.extend(self.group_sibling_unlinks(&holders, &Value::Var(found)));
+        let unlinks = self.group_sibling_unlinks(&holders, &Value::Var(found));
+        let (lists, keyed): (Vec<Value>, Vec<Value>) =
+            unlinks.into_iter().partition(|u| self.proto_of_list(u));
+        ops.extend(keyed);
+        if !relink || holders[0].link.is_none() {
+            ops.extend(lists.clone());
+        }
+        if let Some(w) = holders[0].link {
+            let rec = Value::Var(found);
+            if relink {
+                ops.push(build(self, rec.clone(), &to));
+                ops.extend(lists);
+                ops.push(self.proto_finish(&holders[0], &rec));
+                let index = match to.unspan() {
+                    Value::Call(_, a) => a.last().cloned().unwrap_or(Value::Null),
+                    _ => Value::Null,
+                };
+                ops.extend(self.proto_place(w, &index));
+            } else {
+                ops.push(self.proto_release(&holders[0], &rec));
+                ops.push(Value::Boolean(true));
+            }
+            return Some(ops);
+        }
         ops.push(build(self, Value::Var(found), &to));
         if relink {
             ops.extend(self.group_relink(&holders, &Value::Var(found)));
@@ -10239,6 +10262,7 @@ use #count instead"
         if let Value::Var(vec_var) = &list[0] {
             self.vars.depend(tmp, *vec_var);
         }
+        let proto_index = index.clone();
         // tmp = OpInsertVector(v, elem_size, idx, db_tp)
         let insert_call = self.cl(
             "OpInsertVector",
@@ -10262,6 +10286,17 @@ use #count instead"
         } else {
             self.set_element(elm_tp, 0, Value::Var(tmp), elem)
         };
+        if grouped {
+            let holders = self.group_holders(&list[0], None);
+            if let Some((h, w)) = holders.first().and_then(|h| h.link.map(|w| (h, w))) {
+                let made = self.proto_new(h);
+                steps.push(v_set(tmp, made));
+                steps.push(set_val);
+                steps.push(self.proto_finish(h, &Value::Var(tmp)));
+                steps.extend(self.proto_place(w, &proto_index));
+                return v_block([ahead, steps].concat(), Type::Void, "insert");
+            }
+        }
         steps.push(v_set(tmp, insert_call));
         steps.push(set_val);
         // `@FR-Col-Group` — a record entering through any member is in every member, by any

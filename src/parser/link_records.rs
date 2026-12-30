@@ -159,6 +159,20 @@ impl Parser {
             || super::control::ends_in_halt(&self.data, code)
     }
 
+    /// PROTO: may `link` name one of several lists of one struct here?
+    pub(super) fn link_names_several(&self, link: u16) -> bool {
+        self.link_binds
+            .get(&(self.context, link))
+            .is_some_and(|binds| {
+                let off = |b: &LinkBind| match b.origin.as_ref().map(|(r, _)| r.unspan()) {
+                    Some(Value::Call(_, a)) => a.get(1).cloned(),
+                    _ => None,
+                };
+                binds.iter().all(|b| b.same_struct(&binds[0]))
+                    && binds.iter().any(|b| off(b) != off(&binds[0]))
+            })
+    }
+
     /// A write to a member of the group behind the link `link`.
     pub(super) fn note_link_write(&self, link: u16) {
         let key = (self.context, link);

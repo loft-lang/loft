@@ -21,6 +21,8 @@ pub(crate) struct GroupHolder {
     place: Value,
     pub(crate) tp: u16,
     pub(crate) off: u16,
+    /// PROTO: the link whose member is not known.
+    pub(crate) link: Option<u16>,
 }
 
 impl GroupHolder {
@@ -46,7 +48,13 @@ impl Parser {
                 self.note_link_write(*v);
                 match self.vars.mv_field_origin.get(v) {
                     Some((origin, parent)) if !matches!(origin.unspan(), Value::Var(_)) => {
-                        self.group_holders(origin, Some(parent))
+                        let mut hs = self.group_holders(origin, Some(parent));
+                        if self.link_names_several(*v) {
+                            for h in &mut hs {
+                                h.link = Some(*v);
+                            }
+                        }
+                        hs
                     }
                     _ => Vec::new(),
                 }
@@ -106,6 +114,7 @@ impl Parser {
             place: place.clone(),
             tp,
             off,
+            link: None,
         })
     }
 
@@ -154,6 +163,7 @@ impl Parser {
                 place: read.clone(),
                 tp: *tp,
                 off,
+                link: None,
             });
         }
         out
@@ -768,7 +778,7 @@ impl Parser {
         self.by_holder(holders, |this, h| {
             let mut ops = Vec::new();
             for (off, tp, _) in this.database.keyed_group_members(h.tp, h.off) {
-                if off != h.off {
+                if off != h.off || h.link.is_some() {
                     ops.push(op(this, h, Self::field_at(&h.place, off, tp), tp));
                 }
             }
@@ -785,6 +795,66 @@ impl Parser {
             }
             vec![this.on_field("OpLinkRecord", h, &[h.base(), rec.clone()], 0)]
         })
+    }
+
+    /// PROTO: the last record of the list `w` names stands at `index`.
+    pub(crate) fn proto_place(&mut self, w: u16, index: &Value) -> Vec<Value> {
+        let int4 = Value::Int(i32::from(self.database.name("single")));
+        let wide = Type::Integer(crate::data::IntegerSpec::wide());
+        let list = Value::Var(w);
+        let len = self.cl("OpLengthVector", &[list.clone()]);
+        let last = self.cl("OpMinInt", &[len, Value::Long(1)]);
+        let at = self.create_unique("place_at", &wide);
+        self.vars.defined(at);
+        let nr = self.create_unique("place_nr", &wide);
+        self.vars.defined(nr);
+        let slot = self.cl(
+            "OpGetVectorNullable",
+            &[list.clone(), Value::Int(4), Value::Var(at)],
+        );
+        let read = self.cl("OpGetInt4Full", &[slot, Value::Int(0)]);
+        let drop = self.cl(
+            "OpRemoveVector",
+            &[list.clone(), int4.clone(), Value::Var(at)],
+        );
+        let room = self.cl(
+            "OpInsertVector",
+            &[list, Value::Int(4), index.clone(), int4],
+        );
+        let write = self.cl("OpSetInt4Raw", &[room, Value::Int(0), Value::Var(nr)]);
+        vec![
+            v_set(at, last),
+            v_set(nr, read),
+            Value::Drop(Box::new(drop)),
+            write,
+        ]
+    }
+
+    pub(crate) fn proto_of_list(&self, unlink: &Value) -> bool {
+        matches!(unlink.unspan(), Value::Call(_, a) if matches!(a.last(), Some(Value::Int(tp))
+            if matches!(self.database.types[(*tp as u16 & !crate::database::CLEAR_KEYED_VIEW) as usize].parts, Parts::Array(_))))
+    }
+
+    /// PROTO: `rec` joins every member.
+    pub(crate) fn proto_finish(&mut self, h: &GroupHolder, rec: &Value) -> Value {
+        self.on_field("OpFinishRecord", h, &[h.base(), rec.clone()], 0)
+    }
+
+    pub(crate) fn proto_new(&mut self, h: &GroupHolder) -> Value {
+        self.on_field("OpNewRecord", h, &[h.base()], 0)
+    }
+
+    /// PROTO: `rec`, unlinked everywhere, is released.
+    pub(crate) fn proto_release(&mut self, h: &GroupHolder, rec: &Value) -> Value {
+        let tp = self
+            .database
+            .field_content_at(h.tp, h.off)
+            .unwrap_or(u16::MAX);
+        let field = Self::field_at(&h.place, h.off, tp);
+        self.cl(
+            "OpHashRemove",
+            &[field, rec.clone(), Value::Int(i32::from(tp))],
+        )
     }
 
     /// `op(args…, record type, field)` for the holder's field; `flag` goes with the record type.
