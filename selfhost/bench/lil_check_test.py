@@ -142,6 +142,34 @@ class SlowPrograms(unittest.TestCase):
         )
 
 
+    def test_given_stages_without_run_front_still_hand_a_runner_shim_and_ephemeral_cache(self):
+        """`loft-in-loft.yml` builds `stages/<tool>/<tool>` without `run_front`: child `lil_loft.py`
+        tests must still receive `LOFT_LIL_RUNNER`, and `verdict_cache` redirects to the run's
+        scratch directory so 24-file warm-up batching works without touching the checkout cache."""
+        with tempfile.TemporaryDirectory() as d:
+            stages = tuple(os.path.join(d, "stages", n, n) for n in lil_check.scratch.STAGES)
+            for s in stages:
+                os.makedirs(os.path.dirname(s), exist_ok=True)
+                with open(s, "w", encoding="utf-8") as fh:
+                    fh.write("#!/bin/sh\necho 'usage: stage'\n")
+                os.chmod(s, 0o755)
+            shim = lil_check.scratch.write_runner_shim(lil_check.ROOT, stages, os.path.join(d, "tmp"))
+            self.assertTrue(os.access(shim, os.X_OK))
+            with open(shim, encoding="utf-8") as fh:
+                txt = fh.read()
+            for k, exe in zip(("LOFT_LIL_ELAB", "LOFT_LIL_MIDDLE", "LOFT_LIL_VM"), stages):
+                self.assertIn(f'{k}="{exe}"', txt)
+            default_root = lil_check.verdict_cache.cache_root()
+            ephemeral = os.path.join(d, "ephemeral-vc")
+            try:
+                lil_check.verdict_cache.set_cache_root(ephemeral)
+                self.assertEqual(lil_check.verdict_cache.cache_root(), ephemeral)
+                self.assertNotEqual(ephemeral, default_root)
+            finally:
+                lil_check.verdict_cache.set_cache_root(None)
+            self.assertEqual(lil_check.verdict_cache.cache_root(), default_root)
+
+
 class CutOff(unittest.TestCase):
     """A run that takes too long says how far it came."""
 

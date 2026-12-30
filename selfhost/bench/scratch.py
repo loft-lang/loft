@@ -1536,6 +1536,38 @@ def must_start(*exes):
             sys.exit(f"{os.path.basename(exe)} does not start here, so no program was checked: {why}\n  ({exe})")
 
 
+def write_runner_shim(root, stages, out_dir):
+    """Write an executable `run_front` shim in `out_dir` wrapping `(lil_elab, lil_middle, lil_vm)`."""
+    el_exe, mid_exe, vm_exe = stages
+    driver_py = os.path.join(os.path.abspath(root), "selfhost", "bench", "lil_front_driver.py")
+    os.makedirs(out_dir, exist_ok=True)
+    wrap_name = "run_front" + (".cmd" if os.name == "nt" else "")
+    wrap_path = os.path.join(out_dir, wrap_name)
+    if not os.path.isfile(wrap_path):
+        tmp_w = os.path.join(out_dir, f".wrap-{os.getpid()}")
+        if os.name == "nt":
+            body = (
+                f'@set "LOFT_LIL_ELAB={el_exe}"\r\n'
+                f'@set "LOFT_LIL_MIDDLE={mid_exe}"\r\n'
+                f'@set "LOFT_LIL_VM={vm_exe}"\r\n'
+                f'@"{sys.executable}" "{driver_py}" %*\r\n'
+            )
+        else:
+            body = (
+                "#!/bin/sh\n"
+                f'export LOFT_LIL_ELAB="{el_exe}"\n'
+                f'export LOFT_LIL_MIDDLE="{mid_exe}"\n'
+                f'export LOFT_LIL_VM="{vm_exe}"\n'
+                f'exec "{sys.executable}" "{driver_py}" "$@"\n'
+            )
+        with open(tmp_w, "w", encoding="utf-8") as fh:
+            fh.write(body)
+        if os.name != "nt":
+            os.chmod(tmp_w, 0o755)
+        os.replace(tmp_w, wrap_path)
+    return wrap_path
+
+
 def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     """Build only the needed decoupled self-host stage binary/binaries (`lil_elab`, `lil_middle`,
     `lil_vm`) in parallel and return an executable shim for `role` (`'run_front'`, `'elab'`,
@@ -1583,31 +1615,8 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     wrap_key = h.hexdigest()[:16]
     cache_base = own_cache_base(root)
     wrap_dir = os.path.join(cache_base, f"run_front-{wrap_key}")
-    os.makedirs(wrap_dir, exist_ok=True)
     wrap_name = "run_front" + (".cmd" if os.name == "nt" else "")
-    wrap_path = os.path.join(wrap_dir, wrap_name)
-    if not os.path.isfile(wrap_path):
-        tmp_w = os.path.join(wrap_dir, f".wrap-{os.getpid()}")
-        if os.name == "nt":
-            body = (
-                f'@set "LOFT_LIL_ELAB={el_exe}"\r\n'
-                f'@set "LOFT_LIL_MIDDLE={mid_exe}"\r\n'
-                f'@set "LOFT_LIL_VM={vm_exe}"\r\n'
-                f'@"{sys.executable}" "{driver_py}" %*\r\n'
-            )
-        else:
-            body = (
-                "#!/bin/sh\n"
-                f'export LOFT_LIL_ELAB="{el_exe}"\n'
-                f'export LOFT_LIL_MIDDLE="{mid_exe}"\n'
-                f'export LOFT_LIL_VM="{vm_exe}"\n'
-                f'exec "{sys.executable}" "{driver_py}" "$@"\n'
-            )
-        with open(tmp_w, "w", encoding="utf-8") as fh:
-            fh.write(body)
-        if os.name != "nt":
-            os.chmod(tmp_w, 0o755)
-        os.replace(tmp_w, wrap_path)
+    wrap_path = write_runner_shim(root, (el_exe, mid_exe, vm_exe), wrap_dir)
     _prune_wrappers(cache_base)
     if out is None:
         return wrap_path
