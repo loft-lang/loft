@@ -4388,15 +4388,16 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  dead-store lint's subject; an ENTRY POINT, which no caller hands a buffer,
                  and a HOOK (`OpDrop`, the cascade that calls it, `OpCopy`), whose calls the
                  scope pass places after the rewrite with the record alone;
-                 a local numbered before an argument in a function whose RETURN TYPE
-                 carries deps — the swap that puts it after the arguments renumbers frame
-                 numbers, and those deps are attribute-space (the debug-assertions gate
-                 caught the swap rewriting `text[0]` to `text[3]`); a mention in a return or a tail,
+                 a mention in a return or a tail,
                  in a literal, a tuple, a link or a capture, a second assignment, a copy
                  into a local that is then not so used; an element type that is a
                  record or a text; a body that suspends or forks; `main`; a generic, a
                  synthetic, a lambda, a function a `FnRef` node names (a capturing
                  closure, a function value an iterator yields); a `par` worker.
+                 NUMBERING: attributes follow argument numbers, so a local numbered before
+                 an argument (a record that became the return buffer) first takes a new number
+                 past them all.  The result types of the body's own value keep their deps,
+                 which are attribute numbers.
                  TRANSITIVELY: a caller's work-ref minted for such a buffer, whose only
                  mentions are its entry null-init and work-buffer argument positions, is
                  itself a local that never leaves the frame and becomes a hidden
