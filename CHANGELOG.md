@@ -1268,6 +1268,10 @@ where `may` can answer its argument, freed a record twice (loft#3376).
 `d` and `f(2) == null` was false.  So did a closure whose `q: vector<text>? = null` never took a list.  Outside a
 generic both were right.
 
+**A part of an unwrapped or chosen answer is read from a record that is held, in a generic.**  Every part two
+steps below a `!` (`mo(x)!.b.xs`, `mo(x)!.b.n`) freed a store twice or read a released one, as did `w = mo(x)!.xs`
+where `w` is bound again or outlives the block (loft#3514).
+
 **A list inside a chosen or unwrapped call's answer is released once in a generic.**  `w = (if c { mk(x) } else {
 mk(x) }).xs` and `w = mo(x)!.xs` in a generic function stopped the program with a store freed twice (loft#3509).
 

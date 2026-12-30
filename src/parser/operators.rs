@@ -65,19 +65,21 @@ impl Parser {
             return None;
         }
         let record_member = matches!(member.base(), Type::Reference(_, _));
-        let Value::Call(pd, args) = code.unspan() else {
-            return None;
+        // (In a template the read of an open record's field is a block, lowered per instance.)
+        let read_from = match code.unspan() {
+            Value::Call(pd, args) if self.data.def(*pd).name() == "OpGetField" => args.first(),
+            Value::Block(bl) if bl.name == Self::TV_FIELD => bl.operators.get(2),
+            _ => None,
         };
-        if self.data.def(*pd).name() != "OpGetField"
-            || !args.first().is_some_and(|a| match a.unspan() {
-                Value::If(..) => true,
-                Value::Block(bl) => match bl.name {
-                    "Object" => !record_member,
-                    name => name != "ncc" && !name.starts_with("inline ref"),
-                },
-                _ => false,
-            })
-        {
+        if !read_from.is_some_and(|a| match a.unspan() {
+            Value::If(..) => true,
+            Value::Block(bl) => match bl.name {
+                "Object" => !record_member,
+                // (`tv…`: a place or a value the instance decides.)
+                name => name != "ncc" && !name.starts_with("inline ref") && !name.starts_with("tv"),
+            },
+            _ => false,
+        }) {
             return None;
         }
         self.hold_projected(code, holder)
@@ -235,14 +237,16 @@ impl Parser {
         while let Value::Span(spanned) = read {
             read = &mut spanned.1;
         }
-        let Value::Call(_, args) = read else {
-            return None;
+        let slot = match read {
+            Value::Call(_, args) => &mut args[0],
+            Value::Block(bl) if bl.name == Self::TV_FIELD => &mut bl.operators[2],
+            _ => return None,
         };
         let holder = holder.base().clone();
         let w = self.vars.work_refs(&holder, &mut self.lexer);
         self.vars.mark_inline_ref(w);
-        let record = std::mem::replace(&mut args[0], Value::Null);
-        args[0] = v_block(
+        let record = std::mem::replace(slot, Value::Null);
+        *slot = v_block(
             vec![v_set(w, record), Value::Var(w)],
             holder.with_deps(&crate::data::Deps::frame1(w)),
             "inline ref",
