@@ -1342,6 +1342,8 @@ fn walk_fn_syn_diags(
         }
       }
       if filter != null {
+        // The filter's `is V { f }` binds its fields for the body, as a condition's does (`@FR-E-Is`).
+        collect_is_binders(cx.p, filter!, false, st);
         walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st);
       }
       if body != null {
@@ -1372,7 +1374,10 @@ fn walk_fn_syn_diags(
         st.loop_vars += [bn];
         add_live_var(st, bn);
       }
-      if filter != null { walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st); }
+      if filter != null {
+        collect_is_binders(cx.p, filter!, false, st);
+        walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st);
+      }
       if body != null {
         st.loop_depth += 1;
         walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
