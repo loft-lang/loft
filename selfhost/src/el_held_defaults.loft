@@ -12,6 +12,7 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_ex_call;
+use el_convert;
 use el_held_args;
 use scope_fn;
 
@@ -117,7 +118,8 @@ pub fn fill(e: el::El, vars: el_vars::Vars, v: integer, name: text, params: inte
     if x == null {
       return none;
     }
-    code += [x!.code];
+    // (No callee is named here for the writers to read a bare null's type of.)
+    code += [if el_ir::is_null(x!.code) { el_convert::null_value(e, x!.tp) ?? x!.code } else { x!.code }];
     types += [x!.tp];
   }
   if !e.first_pass {

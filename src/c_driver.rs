@@ -868,9 +868,11 @@ fn wasm_build_failure(cc: &str, said: &str) -> String {
         "unable to find",
         // A header found on the HOST's path: no WASI sysroot was found at all.
         "/usr/include/",
-    ]
-    .iter()
-    .any(|m| said.contains(m));
+    ];
+    // (Debian keeps the WASI libc itself under `/usr/include/wasm32-wasi`, so an error of the C
+    // that names one of its headers is no missing toolchain.)
+    let said_elsewhere = said.replace("/usr/include/wasm32", "");
+    let missing = missing.iter().any(|m| said_elsewhere.contains(m));
     if missing {
         return format!(
             "--native-wasm: the wasm32 toolchain is incomplete; {}.\n{}",

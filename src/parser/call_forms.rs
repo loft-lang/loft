@@ -497,7 +497,9 @@ impl Parser {
                 // #432 — a named vector-literal argument (`f(v: [10, 255, 20])`)
                 // builds at the parameter's element width too.  Map the name to its
                 // parameter to seed the hint, then clear it after parsing.
-                let hint_d_nr = self.free_call_hint(source, name, &types);
+                let hint_d_nr = self
+                    .named_hint(source, name, types.len(), &named_args, &arg_name)
+                    .unwrap_or_else(|| self.free_call_hint(source, name, &types));
                 if hint_d_nr != u32::MAX {
                     for a in 0..self.data.attributes(hint_d_nr) {
                         if self.data.attr_name(hint_d_nr, a) == arg_name {

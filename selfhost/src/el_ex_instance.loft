@@ -2215,6 +2215,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         sel_name = match el_ir::unspan(ops[2]!) { NdText { s: snm } => snm, _ => "" };
         sel_list: vector<ir::Node> = [];
         sel_tps: vector<ir::TypeT> = [];
+        sel_names: vector<text> = [];
         rhs_s = if len(ahs) > 0 { ahs } else { [h] };
         rbs_s = if len(abounds) > 0 { abounds } else { [bound] };
         for sop in ops[3..] {
@@ -2228,6 +2229,8 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
               }
               sel_list += [sab[0].operators[0] ?? ir::NdNull];
               sel_tps += [satp];
+            } else if sab[0].name == "tvselectnames" {
+              sel_names = [for snn in sab[0].operators { match snn { NdText { s: sns } => sns, _ => "" } }];
             },
             _ => {}
           }
@@ -2239,7 +2242,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           }
         }
         if el_types::any_names_type_var(e, sel_tps) {
-          re_ops: vector<ir::Node> = [ops[0]!, ops[1]!, ops[2]!] + [for sv0 in sel_list { el_ir::v_block([sv0], sel_tps[sv0#index] ?? ir::TyVoid, "tvselectarg") }];
+          re_ops: vector<ir::Node> = [ops[0]!, ops[1]!, ops[2]!] + [for sv0 in sel_list { el_ir::v_block([sv0], sel_tps[sv0#index] ?? ir::TyVoid, "tvselectarg") }] + (if len(sel_names) == 0 { [] } else { [ops[len(ops) - 1]!] });
           bl.operators = re_ops;
           bl.result = [exp_ret];
           return ir::NdBlock { block: [bl] };
@@ -2252,7 +2255,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         sel_set = if sel_set0 >= 0 && el::def(e, sel_set0).def_type == el::DT_DYNAMIC { sel_set0 } else { -1 };
         sel_pos = if ctx_d >= 0 { ir::Position { ..el::def(e, ctx_d).position } } else { ir::Position { file: e.file, line: 1, pos: 1 } };
         sel_d = if sel_set >= 0 || len(el_ex_substitute::visible_iface_defaults(e, sel_src, sel_name)) > 0 {
-          el_dispatch::select(e, sel_set, sel_name, sel_tps, sel_pos, only: sel_src, arg_vals: sel_list)
+          el_dispatch::select(e, sel_set, sel_name, sel_tps, sel_pos, only: sel_src, arg_vals: sel_list, names: sel_names)
         } else {
           el_ex_member::find_fn(e, sel_name, if len(sel_tps) > 0 { el_ex_member::routed_receiver(sel_tps[0]!, sel_tps) } else { ir::TyVoid }, sel_src)
         };

@@ -140,7 +140,7 @@ pub fn fn_end(e: el::El, vars: el_vars::Vars, d: integer) {
 // (`el::trace_pos`).  Rust prints where its lexer stands when the handler is entered, which is
 // not where the construct starts, so the two sides are joined by line and handler.
 pub fn route(e: el::El, name: text) {
-  if e.source == el::STD_SOURCE {
+  if !on() || e.source == el::STD_SOURCE {
     return;
   }
   eprintln("state {if e.first_pass { 1 } else { 2 }} {el::trace_pos(e)} route {name}");
@@ -177,7 +177,7 @@ pub fn literal_end(e: el::El, at: integer, named: boolean) -> integer {
 // destination (`literal_into_place`): the token after the literal's closing `}`.  `at` is the
 // literal's first token.
 pub fn route_after_literal(e: el::El, at: integer, name: text) {
-  if e.source == el::STD_SOURCE {
+  if !on() || e.source == el::STD_SOURCE {
     return;
   }
   i = at;

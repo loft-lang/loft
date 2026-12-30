@@ -484,7 +484,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     NdCallRef { var: through, args: _ } => through,
     _ => -1,
   };
-  opaque = if fv >= 0 { binds::opaque_callref_bind(b, w.defs, tp, bare_value) } else { null };
+  opaque = if fv >= 0 { binds::opaque_callref_bind(b, w.defs, f, tp, bare_value) } else { null };
   // `rebinds_a_place`: a rebind bound plainly with nothing to release holds the PLACE a `-> &T`
   // function answered (`@FR-B-RefType-Return`), and owns neither that store nor the last one.
   if rb != null && !v_arg && arm == "R3" && rb!.free == "none" && binds::owner_witness(f, var) == null
@@ -527,11 +527,9 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   // `call_copy` (`@FR-B-RefType-Return`: copies when stripped deps or non-skip-free local takes a `-> &Record` place).
   call_copy_ok = false;
   call_copy_frees = false;
-  if (first || arm == "R2b" || arm == "R1") && record >= 0 {
-    fn_ret_ref = fv >= 0 && match binds::base(f.variables[fv]!.type_def[0] ?? ir::TyVoid) {
-      TyFunction { args: _, result: _, dep: _, consts } => ((consts >> 32) & 1) != 0,
-      _ => false,
-    };
+  // The place a function value answers takes the element copy's arm (`R2d`), copied here too.
+  fn_ret_ref = binds::callref_answers_a_place(f, bare_value);
+  if (first || arm == "R2b" || arm == "R1" || (arm == "R2d" && fn_ret_ref)) && record >= 0 {
     if fn_ret_ref {
       if !((first && len(own::tp_depend(f, var)) > 0) || own::is_skip_free(f, var)) {
         call_copy_ok = true;

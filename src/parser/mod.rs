@@ -1847,8 +1847,8 @@ pub struct Parser {
     /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
     /// header sweep declared mentions, by that function.  `LOFT_TRACE_MENTIONS=1` prints them.
     mentions: std::collections::BTreeMap<u32, std::collections::BTreeSet<String>>,
-    /// What the header sweep declared, read by `header_sweep_tests` against the finished parse.
-    #[cfg(test)]
+    /// What the header sweep declared, held against the finished parse by `sweep_check`; empty
+    /// where nothing asks.
     swept_declarations: Vec<crate::data::Definition>,
     /// How many identifiers pass 1 could not resolve to anything, and so turned into a
     /// fresh variable of unknown type.
@@ -1963,6 +1963,9 @@ pub struct Parser {
     /// Set by `dynamic_dispatcher` when it refused a leaf, so the call site returns rather
     /// than falling to the ladder and reporting the same site a second way.
     pub(crate) reported_dynamic_refusal: bool,
+    /// While a call that names arguments is selected: what each argument of the ordered list was
+    /// given as (`named_arguments`).  Empty for every other call.
+    pub(crate) placed_names: Vec<String>,
     /// Whether the function whose annotations are being read was written with a body: a
     /// `#c` binding has none, a `#c_twin` must have one.
     pub(crate) fn_has_body: bool,
@@ -2778,6 +2781,7 @@ mod match_sequences;
 mod members;
 mod method_calls;
 mod monomorph;
+mod named_arguments;
 mod nullable_slots;
 mod packages;
 mod par_input;
@@ -2801,6 +2805,7 @@ mod store_check;
 pub(super) mod store_else;
 pub(super) mod store_text;
 mod suggest;
+mod sweep_check;
 mod text_return;
 mod tuple_return;
 mod type_intrinsics;
@@ -2936,7 +2941,6 @@ impl Parser {
             read_untyped_constant: false,
             walk: walk_order::Walk::default(),
             mentions: std::collections::BTreeMap::new(),
-            #[cfg(test)]
             swept_declarations: Vec::new(),
             unresolved_names: 0,
             unresolved_types: 0,
@@ -3286,6 +3290,7 @@ impl Parser {
             reread_literals: HashSet::new(),
             expected: Type::Unknown(0),
             reported_dynamic_refusal: false,
+            placed_names: Vec::new(),
             fn_has_body: false,
             unhinted_set: None,
             unhinted_set_refused: false,

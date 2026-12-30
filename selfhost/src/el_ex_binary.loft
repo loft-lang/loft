@@ -924,8 +924,9 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // the subject, so a default left without an owner would leak its store on the absent path
   // (loft#1013, and loft#1506 for an owned record subject the join views).
   // (An operator's read — `k[6]`'s `OpGetVector` — is a view of a record some store holds,
-  // not a call answering one.)
-  dbuf = match el_ir::unspan(d.code) { NdCall { def_nr: dc, args } => if starts_with(el::def(e, dc).name, "Op") || el_ex_call::fresh_native_call(e, d.code) || el_types::type_var(e, el_types::without_deps(lhs)) >= 0 { -2 } else { hidden_ref_arg(vars, args) }, _ => -2 };
+  // not a call answering one; so is the place a `-> &S` function answers,
+  // `@FR-B-RefType-Return`.)
+  dbuf = match el_ir::unspan(d.code) { NdCall { def_nr: dc, args } => if starts_with(el::def(e, dc).name, "Op") || el::def(e, dc).returned_ref || el_ex_call::fresh_native_call(e, d.code) || el_types::type_var(e, el_types::without_deps(lhs)) >= 0 { -2 } else { hidden_ref_arg(vars, args) }, _ => -2 };
   // A default that is itself a `??` chain ending in a call (`a ?? b ?? make()`) owns that arm
   // as a view of the chain (`own_joined_call_arms`) — not carried.
   if !e.first_pass && chain_ends_in_call(vars, d.code) {

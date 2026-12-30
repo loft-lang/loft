@@ -1734,9 +1734,9 @@ pub fn parse_errors_of(out: vector<integer>, s: integer, r: integer, p: integer)
 // The JsonValue natives, by `which` (`loft_crt_jv`): `jv_ref` answers a reference in `out`,
 // `jv_int` an integer (a boolean as 0, 1 or 255 for null), `jv_float` a float, `jv_text` a text.
 // `s`, `r`, `p` name the receiver or the reference argument, `t` the text argument, `i` an
-// integer or boolean one, `f` a float one.
-pub fn jv_ref(which: integer, out: vector<integer>, s: integer, r: integer, p: integer, t: text, i: integer, f: float) {
-  c_jv(which, out, s, r, p, t, t.size(), i, [f], []);
+// integer or boolean one, `f` a float one, a null one as NaN.
+pub fn jv_ref(which: integer, out: vector<integer>, s: integer, r: integer, p: integer, t: text, i: integer, f: float?) {
+  c_jv(which, out, s, r, p, t, t.size(), i, [f ?? 0.0 / 0.0], []);
 }
 
 pub fn jv_int(which: integer, s: integer, r: integer, p: integer, t: text) -> integer {

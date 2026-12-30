@@ -1186,19 +1186,25 @@ fn moved_join_walk(b: ir::Bundle, val: ir::Node, f: ir::Function, out: vector<in
 
 // ── the decision ──
 
-// The lifted temp's type, null for `None`.
-#long "inherited"
-pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, outer_call: integer, f: ir::Function) -> ir::TypeT? {
-  // `@FR-B-RefType-Return` — a place-returning call yields a DbRef into a caller store, never a
-  // temporary to lift and free.
-  place_ret = match scope_fn::unspan(val) {
+// `@FR-B-RefType-Return` — is `value` a call that answers a place, of a function by its name or of a
+// function value?
+pub fn answers_a_place(b: ir::Bundle, f: ir::Function, value: ir::Node) -> boolean {
+  match scope_fn::unspan(value) {
     NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref,
     NdCallRef { var: fv } => match scope_fn::base(scope_fn::tp(f, fv)) {
       TyFunction { consts } => (consts & 4294967296) != 0,
       _ => false
     },
     _ => false
-  };
+  }
+}
+
+// The lifted temp's type, null for `None`.
+#long "inherited"
+pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, outer_call: integer, f: ir::Function) -> ir::TypeT? {
+  // `@FR-B-RefType-Return` — a place-returning call yields a DbRef into a caller store, never a
+  // temporary to lift and free.
+  place_ret = answers_a_place(b, f, val);
   if place_ret {
     return null;
   }

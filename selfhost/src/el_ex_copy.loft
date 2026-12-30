@@ -1549,7 +1549,7 @@ pub fn null_returns_in(e: el::El, ops: vector<ir::Node>) -> integer {
 pub fn forward_returns_in(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
   r = 0;
   for op in ops {
-    if el_ir::unspan(op) is NdReturn && (match peel_return(op) { NdCall { def_nr: fd, args: fa } => el_ex_base::answers_own_store(e, fd, len(fa)), _ => false } || el_ex_base::calls_without_a_buffer(e, vars, peel_return(op)) || el_ex_base::calls_through_a_value(vars, peel_return(op))) {
+    if el_ir::unspan(op) is NdReturn && el_ex_base::answers_beside_buffer(e, vars, peel_return(op)) {
       r += 1;
     }
     r += forward_returns_in(e, vars, el_ir::children(op));

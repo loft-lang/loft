@@ -241,10 +241,37 @@ pub fn callref_declared_borrow_base(s: scope_scan::Scopes, b: ir::Bundle, call: 
   if base == scope_fn::NONE || base == own::MAX { -1 } else { base }
 }
 
+// `@FR-H-DropOnce` — has record `rec` a drop hook and no copy of its own?  The place a call answers
+// stays a view then: a temp copied from it runs the hook of a record its owner still holds
+// (loft#3185).  `LOFT_NO_LENT_ANSWER_COPY=1` copies it.
+fn lent_without_a_copy(b: ir::Bundle, rec: integer) -> boolean {
+  rec >= 0 && env_variable("LOFT_NO_LENT_ANSWER_COPY") == null
+    && type_hooks::drop_cascade_nr(b, rec) != type_hooks::NONE && !opt_lease::leases_whole(b, rec)
+}
+
+// The record of its own an arm takes from the place a function value answered.
+fn place_arm_bind(b: ir::Bundle, ret: ir::TypeT) -> ArmBind {
+  rec = own::heap_def_nr(ret);
+  if rec == null || lent_without_a_copy(b, rec!) {
+    return no_bind();
+  }
+  tp = scope_inline_returns::with_deps(scope_fn::base(ret), []);
+  ArmBind { kind: 1, tp: scope_inline_returns::reopt(ret is TyOptional, tp), elem: 0 }
+}
+
 // The binding an arm's fn-ref call takes, typed as the single bind of that call would leave it: the
 // target must resolve and capture no store the oracle cannot name (`@FR-O-Complete`).
 fn arm_callref_lift_type(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> ArmBind {
   v_nr = match scope_fn::unspan(val) { NdCallRef { var } => var, _ => return no_bind() };
+  // `@FR-B-RefType-Return` — a function value that answers a place gives the arm a record copied
+  // from it, as `call_arm_bind` gives the same call by name; a collection is copied where the
+  // walk names the binding.
+  if binds::callref_answers_a_place(f, val) {
+    return match scope_fn::base(scope_fn::tp(f, v_nr)) {
+      TyFunction { result } => place_arm_bind(b, result),
+      _ => no_bind()
+    };
+  }
   callee = own::fnref_target(scope_scan::defs(s, b), v_nr);
   if callee == null || callee! == own::UMAX {
     // `@FR-O-Owner` — a function value nothing resolves (a parameter, a local bound to two
@@ -316,6 +343,10 @@ fn arm_callref_lift_type(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f:
 // materialise: there it holds the subject projection (`@FR-B-View-Depth`) and copies as the
 // inline spelling does.
 fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer, f: ir::Function) -> ArmBind {
+  // `@FR-B-RefType-Return` — a list in a place a call answers is copied as a list in a member is (loft#3567).
+  if bound != scope_fn::NONE && bound >= 0 && scope_fn::base(scope_fn::tp(f, bound)) is TyVector && scope_scan::get(s.views_to_materialise, bound) >= 0 && scope_inline_returns::answers_a_place(b, f, tail) {
+    return member_arm_bind(s, b, bound, f);
+  }
   match scope_fn::unspan(tail) {
     NdCallRef => return arm_callref_lift_type(s, b, tail, f),
     // A tuple's member is a place too: the tuple releases it (loft#3074).
@@ -427,15 +458,9 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
   if t is TyVoid {
     return no_bind();
   }
-  // `@FR-B-RefType-Return`, `@FR-H-DropOnce` — a call that answers a place binds as that place
-  // does.  A record with a drop hook and no copy of its own stays a view: a temp copied from
-  // it runs the hook of a record its owner still holds (loft#3185).
-  // `LOFT_NO_LENT_ANSWER_COPY=1` copies it.
-  if d!.returned_ref && env_variable("LOFT_NO_LENT_ANSWER_COPY") == null {
-    r = match t { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
-    if r >= 0 && type_hooks::drop_cascade_nr(b, r) != type_hooks::NONE && !opt_lease::leases_whole(b, r) {
-      return no_bind();
-    }
+  // `@FR-B-RefType-Return` — a call that answers a place binds as that place does.
+  if d!.returned_ref && lent_without_a_copy(b, own::heap_def_nr(t) ?? -1) {
+    return no_bind();
   }
   match scope_scan::ownership(s, b, tail) {
     Owned => if bound == scope_fn::NONE || bound < 0 { ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, t), elem: 0 } } else { no_bind() },
@@ -672,7 +697,25 @@ pub fn lifts_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v:
     _ => false
   };
   // (A write place is the record the write lands in, `@FR-E-Asgn-Compound`: never lifted.)
-  !scope_fn::is_place_temp(f, v) && (is_value_branch(value) || local_tail || witnessed_copy(s, b, value, v, f)) && arm_tails_need_binding(s, b, value, v, f)
+  place_tail = scope_scan::get(s.views_to_materialise, v) >= 0 && block_answers_a_place(b, value, f);
+  !scope_fn::is_place_temp(f, v) && (is_value_branch(value) || local_tail || place_tail || witnessed_copy(s, b, value, v, f)) && arm_tails_need_binding(s, b, value, v, f)
+}
+
+// `@FR-B-RefType-Return` — does the block `value` end in a call that answers a place
+// (`b = { f(n.m) }`)?  It is bound as the call alone is, in a temp of its own (loft#3567).
+fn block_answers_a_place(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(value) {
+    NdBlock { block } => last_answers_a_place(b, block[0]!.operators, f),
+    _ => false
+  }
+}
+
+fn last_answers_a_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> boolean {
+  tail = scope_fn::unspan(ops[-1] ?? ir::NdNull);
+  match tail {
+    NdInsert { items } => last_answers_a_place(b, items, f),
+    _ => scope_inline_returns::answers_a_place(b, f, tail)
+  }
 }
 
 // `@FR-B-Copy` — a plain read of a place that has to be a copy, into a record local whose stores

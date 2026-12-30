@@ -108,6 +108,40 @@ impl Parser {
         arg_pos: &[Position],
         name_pos: &Position,
     ) -> Type {
+        // A name is part of what the call says (`@FR-Disp-Applicable`): the arguments of a call of
+        // an overload set are put in the order of the parameters, and the call is then chosen as
+        // any other, among the definitions that have those names there.
+        if !(named_args.is_empty() || self.default && is_op(name)) {
+            use crate::parser::named_arguments::Named;
+            let qualified = source != u16::MAX;
+            match self.place_named(
+                source,
+                name,
+                qualified,
+                (list, types),
+                named_args,
+                Some(name_pos),
+            ) {
+                Named::Apart => {}
+                Named::Refused if self.first_pass => return Type::Unknown(0),
+                Named::Refused => return Type::Never,
+                Named::Placed(placed) => {
+                    self.placed_names = placed.names;
+                    let tp = self.call(
+                        code,
+                        source,
+                        name,
+                        &placed.list,
+                        &placed.types,
+                        &[],
+                        &[],
+                        name_pos,
+                    );
+                    self.placed_names.clear();
+                    return tp;
+                }
+            }
+        }
         let written = std::mem::take(&mut self.written_call);
         // Create a new list of parameters based on the current ones
         // We still need to know the types.
@@ -168,13 +202,39 @@ impl Parser {
                             self.reported_dynamic_refusal = false;
                             return Type::Never;
                         }
-                        None => self.data.select_fn(source, name, types),
+                        None => {
+                            // (The name's ladder knows no names.)
+                            let d = self.data.select_fn(source, name, types);
+                            if !self.placed_names.is_empty()
+                                && (d == u32::MAX || !self.placed_as(d))
+                            {
+                                if self.first_pass {
+                                    return Type::Unknown(0);
+                                }
+                                let sel = crate::parser::dispatch::Selection::NoneApplicable;
+                                self.report_selection_with(
+                                    name,
+                                    &routed,
+                                    &sel,
+                                    Some(name_pos),
+                                    list,
+                                );
+                                return Type::Never;
+                            }
+                            d
+                        }
                     }
                 }
                 crate::parser::dispatch::Selection::NotDecidable => {
-                    self.data.select_fn(source, name, types)
+                    let d = self.data.select_fn(source, name, types);
+                    if d == u32::MAX || self.placed_as(d) {
+                        d
+                    } else {
+                        u32::MAX
+                    }
                 }
             };
+            self.placed_names.clear();
             // `@FR-F-Std` (C23-R6) — a bare name the program wrote reaches the standard
             // library's `pub` items only: a private one (an operator function, a lowering
             // target) leaves the name to the program's own definition, or to none.  A call

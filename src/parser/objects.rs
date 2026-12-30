@@ -171,6 +171,24 @@ impl Parser {
             )
     }
 
+    /// `@FR-T-Syn` — what is said of the type `d`, whose name stands where a value is wanted,
+    /// or `None` where `d` is no type.  Taken for `null`, it reached the program as a value
+    /// nobody wrote (loft#3456).
+    fn type_as_value(&self, d: u32, name: &str) -> Option<String> {
+        let def = self.data.def(d);
+        let cure = match def.def_type() {
+            DefType::Struct => format!(" — `{name} {{ … }}` makes one"),
+            DefType::Enum => match def.attributes().first() {
+                Some(v) => format!(" — name one of its variants, as in `{name}.{}`", v.name),
+                None => String::new(),
+            },
+            DefType::Type | DefType::Vector | DefType::TypeTemplate => String::new(),
+            DefType::Interface => return Some(format!("`{name}` is an interface, not a value")),
+            _ => return None,
+        };
+        Some(format!("`{name}` is a type, not a value{cure}"))
+    }
+
     /// The refusal for a GENERIC function named where a value is wanted (`f = idf`), or
     /// `None` when `name` names no generic.  A template has a body only once a call has
     /// fixed its type variables, so there is no one function to bind; one call of it
@@ -1365,7 +1383,13 @@ impl Parser {
                 let mut p = Value::Null;
                 let et = self.expression(&mut p);
                 self.lexer.token(")");
-                let tp = self.data.def(self.data.type_def_nr(&et)).known_type();
+                // (A refused argument, the name of a type, has no type to answer.)
+                let td = self.data.type_def_nr(&et);
+                let tp = if td == u32::MAX {
+                    0
+                } else {
+                    self.data.def(td).known_type()
+                };
                 t = Type::Integer(IntegerSpec {
                     min: 0,
                     max: 65536,
@@ -3848,6 +3872,19 @@ impl Parser {
                 && self.data.variant_attr(en, name).is_some()
             {
                 return self.emit_variant_value(en, name, code);
+            }
+            if !self.first_pass
+                && !self.lexer.peek_token(".")
+                // (A function may carry the name of a built-in type: `radix(…)` is its call.)
+                && !self.lexer.peek_token("(")
+                && !self.at_binding_name()
+                && !self
+                    .vars
+                    .name_exists(crate::variables::VarName::written(name))
+                && let Some(msg) = self.type_as_value(d_nr, name)
+            {
+                diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+                return self.reported_call(code);
             }
         }
         // #271 — a brace-construction `Name { … }` of a type that exists in a

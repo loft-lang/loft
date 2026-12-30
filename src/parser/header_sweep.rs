@@ -146,8 +146,7 @@ impl Parser {
             let n = u16::try_from(self.data.def(d).attributes().len()).unwrap_or(u16::MAX);
             self.data.declared_attrs.insert(d, n);
         }
-        #[cfg(test)]
-        {
+        if super::sweep_check::on() {
             self.swept_declarations = (0..self.data.definitions())
                 .map(|d| crate::headers::declaration(self.data.def(d)))
                 .collect();

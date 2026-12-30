@@ -290,7 +290,7 @@ no Rust, no network and no real key.
 | Order | What is left | State |
 |---|---|---|
 | 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day.  `self-update` says of a release of its own month that it cannot tell | run |
-| 3 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
+| 3 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries.  It needs a unit written for a library, a loader for it and a check that it is fresh.  Which functions run compiled is written (`probes/native_gate.loft`, a module for `lib/loft_ir/src`) and not yet asked by anything | begun |
 
 **Done when** each row is ported with a test that needs no Rust, and the package tool's rows in
 `src-ledger-judged.tsv` read `covered`.
@@ -389,12 +389,12 @@ Open, found by reading the rows that were to leave once more against R20:
 |---|---|---|
 | 18 | `LOFT_LIVE_FLIP`: a function of a compiled program is handed to the interpreter while the program runs (`src/live_dispatch.rs`) | read |
 | 24 | What the port answers on Windows and a Mac is asked by `selfhost/tests/{places,host_paths,bash,shim}_test.loft`, on every system as far as the rules are about texts.  Open: no job runs them on Windows or a Mac by itself, and no port has been built there yet | **begun** |
-| 25 | The checks of the repository that stand in `src/`: the corpus of the fuzzer (`selfhost/tests/every_source_test.loft` now), the reviewed list of operations that write, the times of the suites.  What only one system can run is counted by `selfhost/tests/windows_hazards_test.loft`; its three lists still lie in `src/` | read |
+| 25 | The checks of the repository that stand in `src/`: the corpus of the fuzzer (`selfhost/tests/every_source_test.loft` now), the reviewed list of operations that write.  The report of a build's cost is guarded (`selfhost/tests/build_times_test.loft`).  What only one system can run is counted by `selfhost/tests/windows_hazards_test.loft`; its three lists still lie in `src/` | read |
 | 26 | A unit without code never stands for one with code, in a build per file (@PLN253 has that build in hand) | read |
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
-| 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
+| 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | **done**: `selfhost/tests/release_test.loft` |
 | 36 | Without a C compiler `--native` interprets and says why, `LOFT_REQUIRE_NATIVE` refuses that, `--check --native` needs none (`@C102`); the port stopped, or interpreted in silence.  `--out` stays an error in the port, where the Rust runs the program | `selfhost/tests/no_compiler_test.loft` |
-| 37 | A game's client in a page (`run_client`, `run_local` of `lib/engine_host`): its connection, its events and its ticks are `engine_host::browser`, in the Rust's wasm bundle alone.  A page built from C, by either half, does not compile (loft#3476); without the Rust there is no page that has it | measured: `loft --html` |
+| 37 | A game's client in a page (`run_client`, `run_local` of `lib/engine_host`): its connection, its events and its ticks, in a page built from C by either half (loft#3476) | `selfhost/tests/page_kernel_test.loft` |
 
 **A program in a directory its user cannot write to does not run**, on either half (loft#3395); the port fails there
 with `LOFT_PER_FILE=0` too, which cures the Rust.
@@ -496,6 +496,7 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | 18 | A refusal of the sandbox was told again for each designated caller and once more at column 1, and a raw write without its cure | `selfhost/tests/sandbox_check_test.loft` |
 | 19 | `St { items: [] }` and `St { items: 3 }` of a generic `St<T>` with nothing else that names `T` were accepted, and the statement did nothing | `selfhost/tests/said/wrong_programs.txt` |
 | 20 | In a generic function `q.n += x`, with `q: Bag<T>`, `n: integer` and `x: T`: the Rust judges it for each type the function is used with, the port refuses it, as both refuse `q.n = q.n + x` and `s += x` | measured; open, which of the two is the rule is not decided |
+| 21 | `fn g(n: &N) -> M { inner(n.mm) }`, where `inner(m: &M) -> &M` only answers its link: the Rust says that `n` has `&` but is never modified, the port takes every hand-over to a `&` parameter for a change and accepts it (`el_amp_advice.loft`, `body_modifies_any`).  What the callee writes must be known first, also of a function that is read later | measured, ten forms: four differ |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim
@@ -828,6 +829,12 @@ written by hand in `src-ledger-judged.tsv`; `probes/src_tests.py --ledger` makes
   directory and a `--path` that are not there, and the switch of each warning (`selfhost/tests/cli_outcomes_test.loft`).  Left: `--native`
   does not count the values that wait in nested calls for the frame cap, where the C compiler lays out its
   own frame.
+  The switches: 496 of the Rust's `LOFT_*` names stand in no source of the port.  About half put a cure or an
+  improvement off ([QUESTIONS.md](QUESTIONS.md), 33); nearly all others trace or count inside the Rust's own
+  passes and leave with them; `LOFT_MAX_OPS` is in no build but one with debug assertions.  One is promised
+  to a reader and still owed: `LOFT_HOSTED_VERIFY`, which the libraries' CI runs (it comes with compiled
+  libraries under an interpreted program, Part 5, 3).  And
+  `switch-ab.yml` and `miri.yml` set switches of the Rust alone: they go when it goes.
 
 Then bring the counts and the "not ported" sentences of [README.md](README.md) in line with it, and likewise
 the rows of [test-ledger-tests.tsv](test-ledger-tests.tsv) that are not closed.  `loft --check` and reading

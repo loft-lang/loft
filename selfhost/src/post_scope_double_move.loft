@@ -13,10 +13,13 @@ use el;
 use el_ir;
 use own;
 use el_ex_base;
+use el_ex_instance;
+use lower;
 use diagnostics;
 use scope_fn;
 use scope_handoff;
 use scope_join_rewrite;
+use scope_lease_calls;
 use opt_lease;
 
 // The type number an `OpCopyRecord` names beside its two flag bits (`keys::COPY_TP_MASK`), and
@@ -374,6 +377,25 @@ fn answer(n: ir::Node) -> ir::Node {
   }
 }
 
+// The tuple local that body `n` answers whole as its last expression, or -1: its members go to the caller, and its
+// scope's end releases none.  After a `return` elsewhere it does (loft#3583).
+fn tuple_answered(b: ir::Bundle, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 { return -1; }
+      if block[0]!.name == "synthetic_tuple_return" {
+        return scope_lease_calls::tuple_returned_by_members(ops, lower::find(b, "OpCopyRecord") ?? -1);
+      }
+      for op in ops {
+        if op#index + 1 < len(ops) && el_ex_instance::has_return(op) { return -1; }
+      }
+      tuple_answered(b, ops[len(ops) - 1]!)
+    },
+    _ => -1
+  }
+}
+
 // Walk a subtree that is certain to run, given what `st` has already been handed off.
 fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
   match n {
@@ -524,6 +546,8 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
     };
     scan(b, w, body, Pending { l: [] });
     returned(b, w, answer(body));
+    moved = tuple_answered(b, body);
+    if moved >= 0 { w.given += [moved]; }
     report_all_projections(w);
     file = if def.position.file == "" { e.file } else { def.position.file };
     for p in w.found {

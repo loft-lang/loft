@@ -5110,7 +5110,9 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     };
     if unloaded {
         // A page supplies a library's natives as host imports (@PLN203 C6).
+        // (The kernel's natives are not among them: the runtime has them in a page too.)
         if cx.browser
+            && !in_binary_native(def.native()).is_some_and(|r| r.starts_with("loft_kernel_"))
             && let Some(imp) =
                 crate::host_imports::host_import(cx.data, d, &std::iter::once(d).collect())
         {

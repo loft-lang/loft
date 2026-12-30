@@ -111,6 +111,12 @@ fn vector_element_row(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
+// The first token of the element that syntax node `n` writes.
+fn element_start(e: el::El, n: integer) -> integer {
+  first = el_ex_null::node_start(e, n);
+  if first > 0 { first } else { e.p.nodes[n].at }
+}
+
 // `Parser::vector_of` on the first pass: the store type `vector<T>` of an element that has one
 // already (a scalar), made where it is missing.  A record element is not laid out yet; its
 // placeholder `vector<integer>` exists.
@@ -1795,7 +1801,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       cx = x.code;
     }
     if ((!e.first_pass && el_ir::is_null(cx)) || (e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(in_t) && !(in_t is TyOptional && el_types::base(x.tp) is TyInteger && el_types::base(in_t) is TyInteger) && el_convert::convert_store(e, vars, x.code, x.tp, in_t, quiet: true) == null)) && (el_types::base(x.tp) is TyFloat || el_types::base(x.tp) is TySingle || el_types::base(x.tp) is TyInteger) && (el_types::base(in_t) is TyInteger || el_types::base(in_t) is TySingle) {
-      el_tok2 = match e.p.nodes[n] { SVecLit { at: lt2 } => closing_bracket(e, lt2), _ => -1 };
+      // (At the element itself: two wrong ones are two faults.)
+      el_tok2 = match e.p.nodes[n] { SVecLit { at: lt2, items: lits } => if len(lits) == len(xs) { element_start(e, lits[raw_x#index]!) } else { closing_bracket(e, lt2) }, _ => -1 };
       // loft#1146 — a float item in a `vector<single>` is refused naming the `1.0f` suffix first.
       if x.tp is TyFloat && el_types::base(in_t) is TySingle && !(in_t is TyOptional) {
         el::diag_error(e, el_tok2, "cannot store float elements in a vector<single> (would lose precision); write `single` literals with the `f` suffix (`[1.0f, 2.0f]`), or cast each element with 'as single'");

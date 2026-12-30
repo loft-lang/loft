@@ -157,9 +157,11 @@ pub fn build(tc: const Toolchain, c_file: text, out: text, shims: vector<text>, 
     return "";
   }
   said = r.stderr.trim();
-  // A header of this machine's own means that no WASI libc was found.
+  // A header of this machine's own means that no WASI libc was found.  (Debian keeps the WASI libc in
+  // `/usr/include/wasm32-wasi`, so an error of the C that names a header there is not that.)
+  elsewhere = said.replace("/usr/include/wasm32", "");
   for m in ["wasm-ld", "sysroot", "libclang_rt", "stdio.h", "cannot find", "unable to find", "/usr/include/"] {
-    if said.contains(m) { return "the wasm32 toolchain is incomplete; {cure()}.\n{said}"; }
+    if elsewhere.contains(m) { return "the wasm32 toolchain is incomplete; {cure()}.\n{said}"; }
   }
   "`{tc.cc}` rejected the C this program was written as for wasm32 — a defect of the C backend (LOFT_KEEP_NATIVE_C=1 keeps the source).\n{said}"
 }

@@ -1,0 +1,136 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Order` — a call may stand above what it names, so all that a caller reads of a definition is known
+// before any body is read.  The header sweep declares that, and the finished program must hold the same:
+// `LOFT_CHECK_SWEEP=1` of the loft this test runs names each definition that does not (`el_sweep_check`).
+//
+// `LOFT_SWEEP_CORPUS=all` asks it of every program of `tests/scripts` and of the language suite; without it
+// of a few of them.
+//
+// @falsified-at: 598114535 — no build is known that had the defect: a compiler whose header sweep kept, for each definition,
+// another answer, another `const`, type or name of its first member, or one member too few turns the first test red,
+// each of the five by the name of the definition and the part.
+// CHANNEL: what the compiler says on stderr, and how many definitions it held side by side.
+// WITNESS: the same compiler with nothing changed.
+// @ARGS: --lib lib/process/src
+use process;
+
+struct Said { swept: integer, wrong: vector<text>, out: text, code: integer }
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+PROGRAM = "fn total(b: Bag, extra: integer = DEFAULT_EXTRA) -> integer {{\n"
+  + "  t = extra;\n"
+  + "  for i in b.items {{ t += weight(i); }}\n"
+  + "  t + len(b.tags) + weight(pick(b, 1))\n"
+  + "}}\n"
+  + "fn weight(i: Item) -> integer {{ match i.kind {{ Small => 1, Large {{ w }} => w }} }}\n"
+  + "fn pick(b: Bag, k: integer) -> Item {{ b.items[k] ?? Item {{ kind: Small }} }}\n"
+  + "fn label(b: Bag) -> text {{ \"{{len(b.items)}} items, first {{b.tags[0] ?? \"none\"}}\" }}\n"
+  + "fn pairs(b: Bag) -> vector<(integer, text)> {{ [for t in b.tags {{ (len(t), t) }}] }}\n"
+  + "fn apply(f: fn(integer) -> integer, x: integer) -> integer {{ f(x) }}\n"
+  + "fn twice(x: integer) -> integer {{ apply(|v| {{ v * 2 }}, x) }}\n"
+  + "struct Bag {{ items: vector<Item>, tags: vector<text>, name: text = label_default() }}\n"
+  + "struct Item {{ kind: Kind }}\n"
+  + "enum Kind {{ Small, Large {{ w: integer }} }}\n"
+  + "fn label_default() -> text {{ \"bag\" }}\n"
+  + "struct Scaled {{ n: integer = 4, by: integer = [1, 2].map(|x| {{ x * $.n }})[1], shown: text = scaled_name($.n) }}\n"
+  + "fn scaled_name(n: integer) -> text {{ \"n{{n}}\" }}\n"
+  + "DEFAULT_EXTRA = 5;\n"
+  + "fn main() {{\n"
+  + "  b = Bag {{ items: [Item {{ kind: Small }}, Item {{ kind: Large {{ w: 7 }} }}], tags: [\"a\", \"bc\"] }};\n"
+  + "  assert(total(b) == 5 + 1 + 7 + 2 + 7, \"total {{total(b)}}\");\n"
+  + "  assert(label(b) == \"2 items, first a\", label(b));\n"
+  + "  s = Scaled {{}};\n"
+  + "  assert(s.by == 8 && s.shown == \"n4\", \"{{s}}\");\n"
+  + "  assert(len(pairs(b)) == 2 && twice(4) == 8 && b.name == \"bag\", \"the rest\");\n"
+  + "}}\n";
+
+// The program in `path` read by that loft, with the libraries in `lib` and `more`.
+fn read(path: text, lib: text, more: text) -> Said {
+  c: process::Command = "env LOFT_CHECK_SWEEP=1 LOFT_NO_CACHE=1 {process::path(beside())} --no-warnings --check --lib {process::path(lib)} --lib {process::path(more)} {process::path(path)}";
+  r = c.run(timeout: 120000);
+  said = Said { swept: 0, wrong: [], out: "{r.stdout}{r.stderr}", code: r.code };
+  for line in r.stderr.split('\n') {
+    if line.starts_with("sweep: ") && line.ends_with(" definitions declared before any body") {
+      said.swept = line.split(' ')[1]! as integer ?? 0;
+    } else if line.starts_with("sweep: ") {
+      said.wrong += [line];
+    }
+  }
+  said
+}
+
+// Every kind of item, each used above its declaration.
+fn test_the_header_sweep_declares_every_signature_the_parse_ends_with() {
+  path = "{temp_dir() ?? "."}/loft-sweep-{now()}-{ticks()}.loft";
+  _ = file(path).write(PROGRAM);
+  got = read(path, ".", ".");
+  _ = delete(path);
+  assert(got.code == 0, got.out);
+  assert(got.swept > 20, "the header sweep declared {got.swept} definitions: {got.out}");
+  assert(len(got.wrong) == 0, got.wrong.join("\n"));
+}
+
+fn programs(dir: text, into: &vector<text>) {
+  for n in list_dir(dir) ?? [] {
+    at = "{dir}/{n}";
+    if n.ends_with(".loft") {
+      if !n.ends_with("_lib.loft") { into += [at]; }
+    } else if list_dir(at) != null {
+      programs(at, into);
+    }
+  }
+}
+
+// The `--lib` directory the program names in its `@ARGS`, from `root`; `root` itself where it names none.
+fn lib_of(src: text, root: text) -> text {
+  for line in src.split('\n') {
+    if line.trim().starts_with("// @ARGS:") {
+      words = line.trim().split(' ');
+      for w in words {
+        if w == "--lib" && w#index + 1 < len(words) { return "{root}/{words[w#index + 1]!}"; }
+      }
+    }
+  }
+  root
+}
+
+fn test_the_header_sweep_declares_what_every_program_ends_with() {
+  repo = if exists("tests/scripts") { "." } else if exists("../tests/scripts") { ".." } else { "../.." };
+  whole = env_variable("LOFT_SWEEP_CORPUS") == "all";
+  files: vector<text> = [];
+  programs("{repo}/tests/scripts", files);
+  own = len(files);
+  suite = env_variable("LOFT_SUITE_DIR") ?? "{repo}/../loft-suite";
+  if whole { programs("{suite}/rules", files); }
+  assert(own > 500, "the programs are there: {own}");
+  wrong: vector<text> = [];
+  read_well = 0;
+  for f in files {
+    if !whole && f#index % 100 != 7 { continue; }
+    src = file(f).content() ?? "";
+    // Refused on purpose: what it declares is not finished.
+    if src.contains("@EXPECT_ERROR") || src.contains("@EXPECT_FAIL") { continue; }
+    root = if f#index < own { repo } else { suite };
+    got = read(f, lib_of(src, root), "{repo}/tests/fixtures/libs");
+    if got.code != 0 {
+      wrong += ["{f}: does not compile: {got.out}"];
+    } else if got.swept == 0 {
+      wrong += ["{f}: the header sweep declared nothing"];
+    } else {
+      read_well += 1;
+      if len(got.wrong) > 0 { wrong += ["{f}:\n" + got.wrong.join("\n")]; }
+    }
+  }
+  assert(len(wrong) == 0, "{len(wrong)} beside {read_well} good ones:\n" + wrong.join("\n"));
+  assert(read_well > 3, "programs were read: {read_well}");
+}

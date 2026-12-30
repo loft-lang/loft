@@ -82,8 +82,7 @@ fn fnref_kept(cx: &super::super::Cx, d: u32) -> HashMap<u16, (u16, Vec<usize>)> 
             && !vars.is_argument(*v)
             && vars.owner_witness(*v).is_none()
             && vars.entry_witness(*v).is_none()
-            && crate::use_analysis::opaque_callref_bind(data, d, vars.tp(*v), rhs.unspan())
-                .is_some()
+            && crate::use_analysis::opaque_callref_bind(data, d, vars, *v, rhs.unspan()).is_some()
         {
             cands.insert(*v);
         }
@@ -98,7 +97,7 @@ fn fnref_kept(cx: &super::super::Cx, d: u32) -> HashMap<u16, (u16, Vec<usize>)> 
     def.code().walk(&mut |n| match n {
         Value::Set(v, rhs) if cands.contains(v) => {
             let ok = matches!(rhs.unspan(), Value::Null)
-                || crate::use_analysis::opaque_callref_bind(data, d, vars.tp(*v), rhs.unspan())
+                || crate::use_analysis::opaque_callref_bind(data, d, vars, *v, rhs.unspan())
                     .is_some();
             if !ok {
                 bad.insert(*v);
@@ -219,7 +218,7 @@ fn scan_loops(
         }
         Value::Set(lv, rhs) if cands.contains(lv) => {
             if !matches!(rhs.unspan(), Value::Null)
-                && crate::use_analysis::opaque_callref_bind(data, d, vars.tp(*lv), rhs.unspan())
+                && crate::use_analysis::opaque_callref_bind(data, d, vars, *lv, rhs.unspan())
                     .is_some()
             {
                 binds.entry(*lv).or_default().insert(loops.first().copied());

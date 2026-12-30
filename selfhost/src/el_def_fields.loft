@@ -226,7 +226,10 @@ fn stored_default(e: el::El, d: integer, fname: text, tn: integer, t: ir::TypeT,
   of_record = reads_dollar(e, init) || (dflt_nr >= 0 && el::def(e, dflt_nr).attributes[0]?.name == el::RECORD_PARAM);
   // Each instance of a generic enum lays its variants out for itself.
   laid_out_apart = of_record && rec != d && el::def(e, d).def_type == el::DT_ENUM_VALUE;
-  if below || laid_out_apart || (of_record && dollar_hoists(e, init, t)) || (!of_record && (hoists_field_default(e, d, init, t) || builds_nullable_record(e, init, t) || needs_a_frame(e, init, t))) {
+  // (What is said of the value stands where it is written: no statement around it has a place.)
+  stood = e.at;
+  e.at = el::past_node(e, init) - 1;
+  given = if below || laid_out_apart || (of_record && dollar_hoists(e, init, t)) || (!of_record && (hoists_field_default(e, d, init, t) || builds_nullable_record(e, init, t) || needs_a_frame(e, init, t))) {
     // (A value of type `vector<T>` names its `T` through the record.)
     if of_record || el_types::field_names_type_var(e, d, t) {
       dollar_as_param(e, init, false);
@@ -240,7 +243,9 @@ fn stored_default(e: el::El, d: integer, fname: text, tn: integer, t: ir::TypeT,
     }
   } else {
     field_default_value(e, init, t)
-  }
+  };
+  e.at = stood;
+  given
 }
 
 // `Parser::parse_field` for each field of struct or struct variant `d`, on the first pass: an
@@ -1680,7 +1685,10 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
     if tc == null { default_does_not_fit(e, init, pt, x.tp); }
     return tc;
   }
+  stood = e.at;
+  e.at = el::past_node(e, init) - 1;
   c = el_convert::convert_store(e, vars, x.code, x.tp, pt);
+  e.at = stood;
   if c == null { default_does_not_fit(e, init, pt, x.tp); }
   c
 }
