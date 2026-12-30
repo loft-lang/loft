@@ -1555,6 +1555,7 @@ impl Run<'_> {
         | crate::bind_lowering::FirstArm::CallJoin { base, .. } = arm
         {
             bound.pts.extend(Self::join_adopts_slots(s, base, value));
+            bound.pts.extend(self.join_adopts_buffer(s, base, value));
         }
         bound
     }
@@ -1579,6 +1580,29 @@ impl Run<'_> {
             .copied()
             .filter(|p| matches!(p, Pt::Slot(..)) && !witness.contains(p))
             .collect()
+    }
+
+    /// `@FR-O-Buffer` — the buffer this frame got from its own caller, where a call answers in it
+    /// and the join's witness is another variable: the bind finds it outside the witness's store
+    /// and ADOPTS it, so `x` names the caller's store, and a plain free of `x` releases that.
+    /// `LOFT_RECORDS_NO_JOIN_ADOPT_BUFFER=1` reads the answer as copied.
+    fn join_adopts_buffer(&self, s: &State, base: u16, value: &Val) -> Vec<Pt> {
+        let witness = Self::pts(s, base);
+        if base == u16::MAX
+            || witness.contains(&Pt::Unknown)
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_JOIN_ADOPT_BUFFER").is_some())
+        {
+            return Vec::new();
+        }
+        let hidden = |x: u16| {
+            let at = self.params.iter().position(|p| *p == x);
+            at.is_some_and(|i| {
+                let attrs = self.data.def(self.d_nr).attributes();
+                attrs.get(i).is_some_and(|a| a.hidden)
+            })
+        };
+        let lent = |p: &Pt| matches!(p, Pt::Param(x) if hidden(*x)) && !witness.contains(p);
+        value.pts.iter().copied().filter(|p| lent(p)).collect()
     }
 
     /// The witness of a join at a first bind; `u16::MAX` for none.
@@ -2181,6 +2205,7 @@ impl Run<'_> {
                     .extend(held.iter().copied().filter(|k| value.corr.contains(k)));
                 bound.pts.extend(held.into_iter().map(Pt::Store));
                 bound.pts.extend(Self::join_adopts_slots(&s, base, &value));
+                bound.pts.extend(self.join_adopts_buffer(&s, base, &value));
                 bound
             }
             ReArm::OpaqueCallRef { .. } => {
