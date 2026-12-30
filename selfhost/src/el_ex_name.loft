@@ -1646,6 +1646,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           ca = attr_nr(el::def(e, e.closure_rec), cslot);
           in_cell = ca >= 0 && el_cell::cell_of(e, el::def(e, e.closure_rec).attributes[ca]!.typedef[0] ?? ir::TyVoid) >= 0;
           if el_ex_proof::capture_proven(e, vars, c, in_cell, cr.code) {
+            e.capture_proven += [el_ir::unspan(cr.code)];
             cr.tp = el_types::base(cr.tp);
           }
         }

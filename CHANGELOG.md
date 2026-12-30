@@ -27,6 +27,13 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
+stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
+With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes
+the test out: *"`if` needs a `boolean`, and this is a value of type `integer`, … write the test: `n != 0`"*.  Write
+`n != 0`, `s != ""`, `len(v) > 0`, `r != null`, or `.ok()` for the answer of a file operation.  The two hints that
+warned of such a test, `constant-condition` and `redundant-null-negation`, are gone with it (loft#3225).
+
 **The name of a type is not a value.**  `x = Point`, `area(Shape)` and `return Color` compiled, and the name stood for
 `null`, so a forgotten `{ … }` or variant showed only much later.  All are refused now: *"`Point` is a type, not a
 value — `Point { … }` makes one"*.  Write the value that was meant, or `null` (loft#3456).
@@ -1234,6 +1241,16 @@ place (loft#3575).
 
 **An element outside a list of an enum with fields counts as absent.**  `if v[9] { … }`, `!v[9]` and a `match` with
 a `null` arm took it for a value that is there (loft#3519).
+
+**A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
+memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
+`null` without a type, was refused with *"Expect token ;"*; the message now asks for the type, as in
+`x: vector<integer?> = [null]` (loft#3596).
+
+**A write into the answer of a call runs the call first again.**  In `mk(c)[at(c)] = grow(c)` the index and the value
+ran before `mk` where one of them lengthened a list, on both backends.  It runs from left to right now, each part
+once, also for a literal, a comprehension or a slice.  For a choice it decided which list was written:
+`(if c.log == "" { c.ks } else { c.ms })[i(c)] = grow(c)` took the branch that held after `i` had run.
 
 **A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
 wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native

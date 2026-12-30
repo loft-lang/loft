@@ -2951,8 +2951,8 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           ag: ir::Node? = null;
           if guard != null {
             agx = el_ex_assign::expression(e, vars, guard!);
-            if !e.first_pass && !(agx.tp is TyBoolean) && !el_types::is_unknown(agx.tp) {
-              el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, agx.tp)}");
+            if !e.first_pass && !(agx.tp is TyBoolean) {
+              agx = el_ex_pattern::condition(e, vars, agx, "a guard", el_ex_null::node_start(e, guard!)) ?? agx;
             }
             ag = agx.code;
             el_ex_match_checks::record_guard(e, guard!, agx.code);
@@ -3086,8 +3086,8 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         // (`match_guard`); a guarded arm covers no length, and a guarded `_` is its guard alone.
         if guard != null {
           g = el_ex_assign::expression(e, vars, guard!);
-          if !e.first_pass && !(g.tp is TyBoolean) && !el_types::is_unknown(g.tp) {
-            el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, g.tp)}");
+          if !e.first_pass && !(g.tp is TyBoolean) {
+            g = el_ex_pattern::condition(e, vars, g, "a guard", el_ex_null::node_start(e, guard!)) ?? g;
           }
           el_ex_match_checks::record_guard(e, guard!, g.code);
           gc = if len(binds) > 0 { el_ir::v_block(binds + [g.code], ir::TyBoolean, "match_guard") } else { g.code };

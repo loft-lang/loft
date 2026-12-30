@@ -1998,7 +1998,7 @@ impl Parser {
         let mut test = Value::Null;
         let at = self.lexer.peek().position;
         let tp = self.expression(&mut test);
-        self.convert_condition_at(&mut test, &tp, Some(&at));
+        self.convert_condition_at(&mut test, &tp, "the filter of a loop", Some(&at));
         self.refuse_negated_captures();
         test
     }

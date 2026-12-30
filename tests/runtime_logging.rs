@@ -401,14 +401,14 @@ fn main() {
 }
 
 /// Phase 4d.2 — same shape but using bare truthy `if x { … }`
-/// (loft's truthy check is `false` for null DbRef, so this also
+/// (of a value with a `?` it asks whether the value is there, `@FR-E-Truthy`, so this also
 /// counts as a defensive check).
 #[test]
 fn prod_vector_oob_with_bare_truthy_check_does_not_log() {
     let source = "\
 fn main() {
   v = [10, 20, 30];
-  x = v[5];
+  x: integer? = v[5];
   if x { print(\"hit\\n\"); }
   else { print(\"rescued\\n\"); }
 }

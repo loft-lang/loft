@@ -396,13 +396,13 @@ error: aborting due to 1 previous error
 --- loft 0 fix e.loft
 === coalesce_of_a_test
 --- file e.loft
-fn main() { k = 3; print("{k == 1 ?? 5}"); }
+fn main() { k = 3; print("{k == 1 ?? false}"); }
 --- loft 0 --interpret --check --explain e.loft
 ok
 warning[coalesce-of-a-test]: the left side of this `??` is a whole test — a comparison, `&&` or `||` — which is never null, so its default never runs; `??` binds looser than all three, so parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`
   --> e.loft:1:%%
   |
-1 | fn main() { k = 3; print("{k == 1 ?? 5}"); }
+1 | fn main() { k = 3; print("{k == 1 ?? false}"); }
   |%%^
   fix  parenthesise the coalesce around the operand it gives a default to   needs: the default is meant for the last operand of the test — if the whole test was meant, the `?? <default>` can never run and is deleted instead   [null coalescing · @F2]
 --- loft 0 fix e.loft
@@ -707,31 +707,20 @@ warning[redundant-null-check]: Redundant null check — 'a' is 'not null', so th
   fix  delete the check   needs: no overflow, NaN or out-of-range read can have reached this slot   [nullable values · @F1]
   fix  compare the VALUE instead (`x == 0`)   needs: you meant to test what the value IS, not whether it is present   [nullable values · @F1]
 --- loft 0 fix e.loft
-=== redundant_null_negation
+=== test_not_written
 --- file e.loft
 struct S { a: u8 }
 fn main() { s = S { a: 1 }; if !s.a { print("n") } }
---- loft 0 --interpret --check --explain e.loft
-ok
-warning[redundant-null-negation]: '!' on a 'not null' u8 is always false — '!x' tests whether x is null, and a 'not null' value is never null
+--- loft 3 --interpret --check --explain e.loft
+error[test-not-written]: `!` needs a `boolean`, and this is a value of type `u8`, which becomes one by itself only with a `?` in its type — write the test: `x != 0`
   --> e.loft:2:%%
   |
 2 | fn main() { s = S { a: 1 }; if !s.a { print("n") } }
   |%%^
-  fix  compare the VALUE instead (`x == 0`)   needs: you meant to test what the value IS, not whether it is present   [nullable values · @F1]
---- loft 0 fix e.loft
-=== constant_condition
---- file e.loft
-fn main() { v: vector<integer> = [1]; if v { print("x") } }
---- loft 0 --interpret --check --explain e.loft
-ok
-warning[constant-condition]: a non-null `vector<integer>` is always true in a `if` condition — a heap value is falsy only when absent, and this one cannot be
-  --> e.loft:1:42
-  |
-1 | fn main() { v: vector<integer> = [1]; if v { print("x") } }
-  |                                          ^
-  fix  compare explicitly — `if d != 0`, `if len(v) > 0`, `if s != ""`   needs: a value of this type has no `false` state, so the branch it guards always runs   [truthiness · @F12]
-  fix  for a PRESENCE test the value must be nullable (`d: integer?`)   needs: `(E-Truthy)` reads an absent value as false, which is the two-state test this spelling looks like   [truthiness · @F12]
+  fix  write the test — `n != 0`, `len(v) > 0`, `s != ""`   needs: the question is what the value holds   [truthiness · @F12]
+  fix  declare the value with a `?` (`n: integer?`)   needs: the question is whether the value is there   [truthiness · @F12]
+
+error: aborting due to 1 previous error
 --- loft 0 fix e.loft
 === dead_assignment
 --- file e.loft

@@ -812,7 +812,8 @@ impl Parser {
         // true.  Converted as a plain boolean, a heap operand had no `OpConv*FromX` and
         // reached the jump as its raw `DbRef`: a vector LEFT operand read false on the
         // interpreter (its pointer's first byte) and a RIGHT one did not compile natively.
-        if !self.convert_condition(code, tp) && !self.first_pass {
+        let spelled = if is_or { "`||`" } else { "`&&`" };
+        if !self.convert_condition_at(code, tp, spelled, None) && !self.first_pass {
             self.can_convert(tp, &Type::Boolean);
         }
         // `@FR-N-Guard` — the right operand runs only where the left one decided it: `a && b`
@@ -832,7 +833,9 @@ impl Parser {
         );
         self.forget_facts(facts);
         self.known_var_or_type(&second_code, &second_pos);
-        if !self.convert_condition(&mut second_code, &second_type) && !self.first_pass {
+        if !self.convert_condition_at(&mut second_code, &second_type, spelled, Some(&second_pos))
+            && !self.first_pass
+        {
             self.can_convert(&second_type, &Type::Boolean);
         }
         // `&&`/`||` do not route through `call_op_as`, so its deferral counter cannot see an
@@ -971,55 +974,9 @@ impl Parser {
                 // …and the operand really is nullable now, which is the fact the
                 // transient field-read marker was still carrying from the place.
                 self.expr_not_null = false;
-            }
-            // `!x` on a non-boolean reads as "is x null?" — the null
-            // sentinel is in-band (LOFT.md "!value asymmetry").  On an operand whose
-            // type kept no code back for null the value can never BE the sentinel, so
-            // `!x` is *always false* — a silent no-op (`f = 0; if !f` never runs,
-            // because 0 is a real value, not null).  Warn, don't error: a nullable
-            // operand (`!both` in stdlib min/max) is a legitimate null test, and boolean
-            // `!` is ordinary negation (`false` is a valid value there).
-            let eff = if let Type::RefVar(inner) = &t {
-                (**inner).clone()
-            } else {
-                t.clone()
-            };
-            // @PLN152 step 5 — the question is `IntegerSpec::non_null_reads_null`, not
-            // `not_null`.  That flag is set only where a DECLARATION gave the sentinel up
-            // to widen the range — a struct field's spelling of it — so it answered the
-            // field `!f.i` and left the two other spellings of the identical type silent:
-            // `a: u8 = 250; if !a { … }` and `if !v[0] { … }` over a `vector<u8>` were
-            // always-false code with nothing said about them.  This lint is the adjacency
-            // gate the fused form above relies on, so a hole in it is a hole in that
-            // promise: move the `if` one line away from its store and the check must start
-            // reporting itself, whichever spelling of the place it names.
-            let operand_not_null = self.expr_not_null
-                || matches!(&eff, Type::Integer(spec) if !spec.non_null_reads_null());
-            if !self.first_pass
-                && operand_not_null
-                && !matches!(eff, Type::Boolean | Type::Null | Type::Unknown(_))
-            {
-                // @C69 — `!x` on a non-boolean is a null test, so on a non-null operand it is
-                // always false.
-                diagnostic!(
-                    self.lexer,
-                    Level::Warning,
-                    code = "redundant-null-negation",
-                    "'!' on a 'not null' {} is always false — '!x' tests whether x \
-                     is null, and a 'not null' value is never null",
-                    t.source_name(&self.data)
-                );
-                self.lexer.fix_last(crate::diagnostics::Fix {
-                    kind: crate::diagnostics::FixKind::Conditional,
-                    title: "compare the VALUE instead (`x == 0`)".to_string(),
-                    condition: Some(
-                        "you meant to test what the value IS, not whether it is present"
-                            .to_string(),
-                    ),
-                    edit: None,
-                    concept: "nullable values",
-                    concept_ref: "@F1",
-                });
+            } else if self.refuse_truth_of_present(val, &t, "`!`", Some(&operand_pos)) {
+                *val = Value::Boolean(false);
+                return Type::Boolean;
             }
             let arg = val.clone();
             // LOFT_OPERATORS.md § Type-conversion rules lists `!v` beside `if` / `while` /
@@ -6483,6 +6440,35 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         t
     }
 
+    /// `@FR-N-List` — whether the items `res` are all `null` and nothing gives the element a type
+    /// (`in_t`), so the join over them has none; the second pass says so.  A local whose element
+    /// type a later append gave it is one of them: the list would hold that type's own value for
+    /// each `null`, where the rule asks for `T?`.  An item is also a `null` here where its own
+    /// error left it no type, and that error is then the one report.
+    fn untyped_nulls(&mut self, vec: u16, is_var: bool, in_t: &Type, res: &[Value]) -> bool {
+        let inferred = is_var && !self.has_declared_collection_type(vec);
+        let key = (self.context, self.lexer.at());
+        let typed_later = !self.first_pass
+            && self.null_lists.contains(&key)
+            && res.iter().all(|r| Self::written_null(&self.data, r));
+        if *in_t != Type::Null && !typed_later {
+            return false;
+        }
+        if self.first_pass {
+            if inferred {
+                self.null_lists.insert(key);
+            }
+        } else if self.lexer.diagnostics().level() < Level::Error {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "a list of only `null` has no element type — write the type where it goes, \
+                 as in `x: vector<integer?> = [null]`"
+            );
+        }
+        true
+    }
+
     /// An empty `[]` where a value of `want` is asked.  It has no element to be typed by, so only a
     /// place that holds a collection says what it is; any other place is the program's error.  Taken
     /// silently it wrote 0 into a number and handed a function a reference for one.  A type the first
@@ -6680,8 +6666,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.type_placeholder_element(elm, &in_t);
         // convert parts to the common type
-        if in_t == Type::Null {
-            return in_t;
+        if self.untyped_nulls(vec, is_var, &in_t, &res) {
+            self.lexer.token("]");
+            if self.first_pass {
+                return Type::Null;
+            }
+            *val = Value::Insert(Vec::new());
+            return Type::Unknown(0);
         }
         // loft#703 — a KEYED destination keeps its own type.  The elements are added
         // THROUGH it: `new_record` reads the local's type to pick `hash::add` /

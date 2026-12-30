@@ -44,7 +44,7 @@ true
 === a_reference_field_is_tested_and_coalesced
 struct Leaf { n: integer }
 struct Node { r: reference<Leaf> }
-fn main() { l = Leaf { n: 1 }; a = Node { r: l }; b = a.r ?? l; println("{b.n} {a.r!.n}"); if a.r { println("y"); } a.r = null; if !a.r { println("n"); } }
+fn main() { l = Leaf { n: 1 }; a = Node { r: l }; b = a.r ?? l; println("{b.n} {a.r!.n}"); if a.r != null { println("y"); } a.r = null; if a.r == null { println("n"); } }
 --- run 0
 1 1
 y

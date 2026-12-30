@@ -40,6 +40,8 @@ pub(crate) struct CaptureProofs {
     /// Each capture read so far on pass 2, as the read of its record field; the key its proofs
     /// are kept under is [`capture_key`] of its place here.
     pub(crate) reads: Vec<(Value, String)>,
+    /// The captures declared with a `?` that a proof read without it, as those reads.
+    pub(crate) proven: Vec<Value>,
 }
 
 impl CaptureProofs {
@@ -564,6 +566,15 @@ impl Parser {
             return false;
         };
         self.narrowed_non_null.contains(&key)
+    }
+
+    /// `@FR-N-Guard` — did a guard prove this capture present, so that it reads without the `?`
+    /// it was declared with?
+    pub(super) fn proven_capture(&self, n: &Value) -> bool {
+        self.capture_proofs
+            .proven
+            .iter()
+            .any(|r| super::report_once::same_place(&self.data, r, n))
     }
 
     /// The number the proofs about `n` are kept under: a variable's own, or the key of a capture

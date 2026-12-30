@@ -932,7 +932,7 @@ fn type_def(self: Parser, define: boolean) -> u16 {
     id += "?";
   }
   t = self.code.get_type(id);
-  if !t && define {
+  if t == null && define {
     _ = self.code.define(false, id, code::TypeDef, (self.cur_file & 65535) as u16, self.lexer.get_line() as i32);
     for param in parameters {
       self.code.field(null, param);
@@ -992,7 +992,7 @@ fn value(self: Parser) -> boolean {
     self.formatting();
     return true;
   }
-  if self.lexer.constant_character() {
+  if self.lexer.constant_character() != null {
     return true;
   }
   false

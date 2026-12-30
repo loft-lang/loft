@@ -145,7 +145,14 @@ impl Parser {
         {
             // @FR-C-Var — a variant satisfies its enum: the one widening the enum lattice has.
             WIDENED
-        } else if self.can_convert(a, p) || self.converts_implicitly(a, p) {
+        } else if matches!(p.base(), Type::Boolean) && !arg_opt && !a.is_unknown() {
+            // `@FR-E-Truthy` — only a value with a `?` becomes a `boolean` by itself, so the lone
+            // twin refuses any other.
+            return None;
+        } else if self.can_convert(a, p)
+            || self.converts_implicitly(a, p)
+            || (matches!(p.base(), Type::Boolean) && Self::is_heap_handle(a))
+        {
             CONVERTED
         } else {
             return None;

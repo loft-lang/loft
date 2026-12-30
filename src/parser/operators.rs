@@ -3953,6 +3953,10 @@ impl Parser {
                 && !self.vars.is_argument(*nr)
                 // `read-in-own-binding` named the read already.
                 && !self.starts_binding(*nr)
+                // The element a list's item is built in stands where the item itself has no
+                // value: the name that left it so has its report.
+                && !(self.vars.name(*nr).starts_with("_elm_")
+                    && self.lexer.diagnostics().level() >= Level::Error)
             {
                 // Name it, like every sibling site does (`objects.rs` reports `Unknown
                 // variable 'x' — did you mean 'y'?`).  A bare "Unknown variable" leaves
@@ -5707,6 +5711,7 @@ impl Parser {
         // not contain.  The parenthesised `(v?)[0]` escaped only because a sub-expression
         // parse enters with no expected type, which falls through to the same `lhs_type.base()`
         // this now takes directly.
+        let default_at = *self.lexer.peek_pos();
         let postfix_default = self.pending_default_src.is_some();
         let rhs_hint = if postfix_default || matches!(var_tp, Type::Unknown(_) | Type::Null) {
             lhs_type.base()
@@ -5988,8 +5993,13 @@ impl Parser {
         // unknown function, an undefined type — so there is no value type for the default to
         // miss, and a report here is that one error said again for every `??` downstream of
         // it (a library's one unresolved name gave sixteen).
-        if !self.convert_admitting(&mut rhs, &rhs_type, &result_type)
-            && !self.first_pass
+        if !self.convert_joined(
+            &mut rhs,
+            &rhs_type,
+            &result_type,
+            "the default of `??`",
+            Some(&default_at),
+        ) && !self.first_pass
             && !matches!(result_type.unrewritten(), Type::Never)
         {
             // @PLN102 arc-E — `convert` FAILED: the default `d` is not assignable to the
@@ -6039,6 +6049,12 @@ impl Parser {
                 concept: "null coalescing",
                 concept_ref: "@F2",
             });
+            if precedence {
+                // Read as it was meant, a test: its reader has nothing more to report.
+                *code = Value::Boolean(false);
+                *ctp = Type::Boolean;
+                return;
+            }
         }
         // `convert(value → result_type)` widens the value branch when widen_ints,
         // and is a no-op otherwise (result_type == lhs_type).

@@ -1087,12 +1087,12 @@ pub operator remainder(self: f64, other: f64) -> f64? { self % other }
 /// tolerance, e.g. comparing computed transcendentals: `approx(sqrt(2.0) * sqrt(2.0), 2.0, 1e-9)`.
 /// A null (NaN) operand is not approximately equal to anything, so the result is false.
 pub fn approx(self: f64, b: f64, eps: f64) -> boolean {
-  if !self || !b { false } else { abs(self - b) <= eps }
+  if self == null || b == null { false } else { abs(self - b) <= eps }
 }
 #pure
 /// Approximate equality for single-precision floats (see the float overload).
 pub fn approx(self: single, b: single, eps: single) -> boolean {
-  if !self || !b { false } else { abs(self - b) <= eps }
+  if self == null || b == null { false } else { abs(self - b) <= eps }
 }
 #pure
 // --- Text ---

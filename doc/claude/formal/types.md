@@ -271,8 +271,8 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                    only where `lo <= k < n`, so with `lo >= 0` the end `n` is at least 1, and
                    with `lo >= 1` (`lo..=n` too) the counter `k` is — each a divisor proven
                    non-zero (`(N-Div)`).  The proof ends where the body writes `n`.
-               A test of one name proves it: `v != null`, a truthy `v`, or `v == null` /
-               `!v` on the side where it fails.  `t₁ && t₂` proves, where it holds, what
+               A test of one name proves it: `v != null`, a bare `v` whose type has a `?`, or
+               `v == null` / `!v` on the side where it fails.  `t₁ && t₂` proves, where it holds, what
                each tᵢ proves where it holds, and `t₁ || t₂`, where it fails, what each
                proves where it fails: `if len(c) >= cap && t != null { t.k }` reads `t`
                as present.  `!t` proves on each side what `t` proves on the other.  Any other

@@ -48,17 +48,18 @@ independent value, on both backends.  **Why.** `value struct` (@PLN101) is loft'
 **Holds at:** `@C65` — `loft-suite/attic/scripts/a-tuple-member-destructures-as-its-type-binds.loft`.
 **Catalogue:** @F11 (tuples).
 
-## C69 — `!x` on a non-boolean is a null test, not logical-not
+## C69 — only a value whose type has a `?` becomes a `boolean` by itself
 
-**Decision.** `!x` on a non-boolean asks "is `x` null?", so `!0` is `false`; boolean `!` negates,
-with `!null == true`.  `!x` on a statically non-null operand warns that it is always false.
-**Why.** Null is in-band and the null-test idiom carries load (`!both` in the stdlib's
-`min`/`max`/`clamp`); C-style coercion would invert it, a compile error reject it.
+**Decision.** Where a `boolean` is wanted — a condition, `!`, `&&`, `||`, a `boolean` slot — a value
+whose type has a `?` asks "is it there?".  A value without one is refused, with the test to write:
+`x != 0`, `len(x) > 0`, `x != null`.  Boolean `!` negates, with `!null == true`.
+**Why.** The conversion exists to detect null.  Read on any other value it looks like a test of the
+value (`if count`, `if !handle`) and is one of nothing: `0`, `""` and `[]` are all there.  The type
+says which of the two a reader has.
 
-**Revisit when.** The idiom is shown to cause a recurring class of bugs the warning and the
-documentation miss, AND a replacement is prototyped that does not churn the stdlib ("I expected
-C semantics" is not evidence).  Decided 2026-06-03 — [record](DESIGN_DECISIONS-history.md#c69--x-on-a-non-boolean-is-a-null-test-not-logical-not).
-**Holds at:** `tests/parse_errors.rs::gh253_bang_on_not_null_warns`, `gh253_bang_on_nullable_is_quiet`.
+**Revisit when.** Consumers' programs show a kind of value whose written test is wrong or cannot be
+written.  Replaces the null test on every type — [record](DESIGN_DECISIONS-history.md#c69--only-a-value-whose-type-has-a--becomes-a-boolean-by-itself).
+**Holds at:** `src/parser/truth.rs`, `loft-suite/rules/operational/E-Truthy/3225-a-value-without-a-question-mark-is-no-test-refused.loft`.
 **Catalogue:** @F37 (operators — unary `!`), @F1 (null model).
 
 ## C73 — `boolean` is three-state (false / true / null); `==` is raw, truthiness coerces
