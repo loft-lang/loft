@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Circles of functions over a record: does a caller free a record it was only lent?
 
-    LOFT=<binary> WORK=<empty directory> python3 record_circles.py SEED COUNT [REFERENCE]
+    LOFT=<binary> WORK=<empty directory> python3 record_circles.py [--absent] SEED COUNT [REFERENCE]
 
 Each program runs on the interpreter with the store checks on, and on `--native`.  It is wrong when
 a run fails, when a store check speaks, or when the two backends answer differently.  With a
-REFERENCE binary its answers are compared too.
+REFERENCE binary its answers are compared too.  `--absent` makes other programs: a function may
+answer nothing, its answer is taken inside a block or a loop, and a literal ends in a choice.
 """
 import multiprocessing
 import os
@@ -17,9 +18,12 @@ import sys
 if "--help" in sys.argv:
     print(__doc__)
     sys.exit(0)
+ABSENT = "--absent" in sys.argv
+if ABSENT:
+    sys.argv.remove("--absent")
 LOFT, REFERENCE = os.environ["LOFT"].split(), sys.argv[3:]
 SEED, COUNT = int(sys.argv[1]), int(sys.argv[2])
-DIR = f"{os.environ['WORK']}/records{SEED}"
+DIR = f"{os.environ['WORK']}/{'absent' if ABSENT else 'records'}{SEED}"
 os.makedirs(DIR, exist_ok=True)
 H='''enum N { Leaf { v: integer }, Span { inner: vector<N>, w: integer }, Pair { items: vector<integer>, w: integer } }
 fn show(n: N) -> text { match n { Leaf { v } => "L{v}", Span { inner, w } => "S{w}({show(inner[0]!)})", Pair { items, w } => "P{items}{w}", _ => "-" } }
@@ -39,14 +43,64 @@ def body(r,me,n):
     return "fn f%d(p: N, k: integer, d: integer) -> N { if d <= 0 { %s } %s %s }"%(me,stop," ".join(r.sample(st,r.randint(0,3))),tail)
 
 
+HA = H.replace(", w: integer }, Pair", ", w: integer }, Last { w: integer, kids: vector<N> }, Pair").replace(", _ =>", ", Last { w, kids } => \"K{w}({show(kids[0]!)})\", _ =>")
+HA += '''struct G { n: N, k: integer }
+fn lent(p: N, k: integer) -> G? { if k == 6 { return null; } G { n: p, k: k } }
+'''
+
+
+def absent_body(r, me, n, optional):
+    """Function `me` of `n`; the ones in `optional` answer `N?`."""
+    def call(arg, k="k", d="d - 1"):
+        o = r.randrange(n)
+        c = f"f{o}({arg}, {k}, {d})"
+        return f"({c} ?? {r.choice(['p', 'Leaf { v: 40 }'])})" if o in optional else c
+
+    def taken(arg):
+        o = r.randrange(n)
+        c = f"f{o}({arg}, k, d - 1)"
+        q = "q = Pair { items: [8, k], w: 3 }; "
+        if o in optional:
+            return f"wn = {c}; if wn != null {{ {q}if show(q) != \"\" {{ return wn!; }} }}"
+        return f"w = {c}; {q}if show(q) != \"\" && k != 2 {{ return w; }}"
+
+    def last():
+        return "Last { w: k, kids: %s }" % r.choice(
+            ["[p]", "if k > 2 { [p] } else { [Leaf { v: k }] }", f"[{call('p')}]", "if k > 3 { [p, p] } else { [%s] }" % call("p")])
+
+    k = lambda: r.randint(0, 6)
+    st = [f"if k == {k()} {{ return p; }}", f"if k == {k()} {{ return {call('p', 'k + 1')}; }}",
+          f"if k < {k()} {{ {taken('p')} }}", f"for i in 0..2 {{ if i + k == {k()} {{ {taken('p')} }} }}",
+          f"if k == {k()} {{ return {last()}; }}", f"l = Leaf {{ v: k }}; if k == {k()} {{ {taken('l')} }}",
+          "h = lent(p, k); if h != null && k > 3 { return %s; }" % r.choice(["h!.n", call("h!.n")])]
+    if me in optional:
+        st.append(f"if k == {k()} {{ return null; }}")
+    stop = r.choice(["return p;", "return Leaf { v: d };", "return Last { w: d, kids: [Leaf { v: d }] };"])
+    tail = r.choice([call("p"), "p", last(), f"if k > 3 {{ {call('p')} }} else {{ {last()} }}", f"z = {call('p')}; z",
+                     f"g = lent(p, k) ?? G {{ n: Leaf {{ v: 41 }}, k: 1 }}; {call('g.n')}"])
+    mark = "?" if me in optional else ""
+    return f"fn f{me}(p: N, k: integer, d: integer) -> N{mark} {{ if d <= 0 {{ {stop} }} {' '.join(r.sample(st, r.randint(1, 3)))} {tail} }}"
+
+
+def absent_program(r, n):
+    optional = {j for j in range(3, n) if r.random() < 0.7}
+    fns = [absent_body(r, j, n, optional) for j in range(n)]
+    r.shuffle(fns)
+    return HA.replace("CALLER", "f1") + "\n".join(fns) + "\n"
+
+
 def one(i):
     r = random.Random(i + SEED)
     n = r.randint(3, 5)
-    fns = [body(r, j, n) for j in range(n)]
-    r.shuffle(fns)
+    if ABSENT:
+        text = absent_program(r, n + 1)
+    else:
+        fns = [body(r, j, n) for j in range(n)]
+        r.shuffle(fns)
+        text = H.replace("CALLER", f"f{r.randrange(n)}") + "\n".join(fns) + "\n"
     path = f"{DIR}/{i}.loft"
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write(H.replace("CALLER", f"f{r.randrange(n)}") + "\n".join(fns) + "\n")
+        fh.write(text)
     env = dict(os.environ, LOFT_NO_WARNINGS="1", LOFT_NO_CACHE="1", LOFT_TIMEOUT="30")
     run = lambda cmd, **more: subprocess.run(cmd + [path], env=dict(env, **more), capture_output=True, text=True)
     a, b = run(LOFT + ["--interpret"], LOFT_STRICT_STORES="1"), run(LOFT + ["--native"])

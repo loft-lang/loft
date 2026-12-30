@@ -574,10 +574,11 @@ pub fn late_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_LATE_BORROWS").is_some())
 }
 
-/// `LOFT_NO_CALLER_BUFFER_WITNESS=1` — a lift releases what its call answered also where that is
-/// the buffer this frame got from its own caller (`scopes::scan::callers_buffer`).
-pub fn caller_buffer_witness() -> bool {
-    !crate::env_once!(std::env::var_os("LOFT_NO_CALLER_BUFFER_WITNESS").is_some())
+/// `LOFT_NO_FRAME_BUFFER_FOR_CALL=1` — a returned call whose answer is copied keeps the buffer this
+/// frame got from its own caller, unless the copy fills that same one
+/// (`Parser::hand_call_a_frame_buffer`).
+pub fn frame_buffer_for_call() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_BUFFER_FOR_CALL").is_some())
 }
 
 /// `LOFT_UAF_SRC` — the cheap companion to `LOFT_UAF`: record each free's pc and
