@@ -71,6 +71,11 @@ before you take a `MISS` of the sweep in hand, and take an item out when its cel
     records ask alone, get a join on nothing and read a copy.  Owed: a class settled for the whole
     circle, the record of a join that adopts the caller's buffer, and `@catches:` on the cell.
     `refs/keep/tuxedo-loft2-circle-class-wip` holds both as an experiment that reads CAUGHT.
+    With it belong the returns whose borrow the two passes of the parser still read apart
+    (`scripts/return_drift.py`); neither kind answers wrong, and the first costs a copy.  In loft in
+    loft's elaborator they are 15 where pass 1 names a parameter and pass 2 finds every exit copied
+    (`deliver_arms`, `fill_return_copy`), and 3 where only pass 2 names one, through a local that
+    holds a copy (`visit`, `held_slot`, `own_handed_binds`).
   - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
     cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
     - `z0`, one value dropped twice, read only under the opt-in `LOFT_RECORDS_HOOK_TWICE=1`: a
