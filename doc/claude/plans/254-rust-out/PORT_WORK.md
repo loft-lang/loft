@@ -74,6 +74,7 @@ group by itself as soon as it passes: a small offer is joined the same evening.
 - **`E-Place/a-write-beside-a-key-that-leaves-its-list-lands`**: the two tests of a member of a group write another value
   than the Rust.  The half of `src/parser/group_holders.rs` for a linked group is registered as not ported
   (`selfhost/citations/src/parser/group_holders.rs.tsv`): port it, and see whether the `Col-Group` cell above goes with it.
+  **Not yet:** the Rust file is about to change (issue #3550), and this line says so when it is joined.
 
 Not yours any more: `F-Default-Held/3240-…` ("unwritten"), which `cloud-no-rust` has cured on its branch.
 
