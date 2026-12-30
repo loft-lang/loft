@@ -439,12 +439,18 @@ impl Sink<'_> {
         }
         // The subject's call fills a producer as an arm's does (loft#3133): uncounted, a literal
         // default was the only one, and the branch was left bound as one value.
-        if let Some(Value::Set(_, subject)) = bl.operators.first_mut().map(Value::unspan_mut)
-            && matches!(subject.unspan(), Value::Call(..))
-            && let Some(b) = call_buffer_of(subject, self.vars)
-        {
-            self.calls = true;
-            self.binds(b);
+        if let Some(Value::Set(_, subject)) = bl.operators.first_mut().map(Value::unspan_mut) {
+            if self.data.answers_own_list(subject) {
+                let w = owned_value_call(self.vars, self.q, subject);
+                self.minted.push(w);
+                self.calls = true;
+                self.binds(w);
+            } else if matches!(subject.unspan(), Value::Call(..))
+                && let Some(b) = call_buffer_of(subject, self.vars)
+            {
+                self.calls = true;
+                self.binds(b);
+            }
         }
         true
     }
@@ -454,6 +460,11 @@ impl Sink<'_> {
             self.producers.push(producer);
         }
     }
+}
+
+/// `LOFT_NO_OWNED_LIST=1` ([`Data::answers_unnamed_list`]) switches the element's half off too.
+pub(super) fn owned_lists() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_OWNED_LIST").is_some())
 }
 
 /// Give the vector a function value answers a producer of its own, the bind's value after it;

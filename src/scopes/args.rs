@@ -831,7 +831,11 @@ impl Scopes<'_> {
             && (outer_call == data.def_nr("OpAppendVector")
                 || outer_call == data.def_nr("OpReplaceVector"));
         let copied_arg = if outer_call == copy_record_nr
-            && super::handoff::copy_record_moves_source(args, function, data)
+            && (super::handoff::copy_record_moves_source(args, function, data)
+                || super::arm_binds::owned_lists()
+                    && args
+                        .get(1)
+                        .is_some_and(|d| super::handoff::is_list_element(d, function, data)))
         {
             Some(0)
         } else {

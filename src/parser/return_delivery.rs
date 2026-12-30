@@ -318,6 +318,27 @@ impl Parser {
         })
     }
 
+    /// Is `tail` a choice each arm of which answers a list in a store of its own
+    /// (`match n { 1 => g(n), _ => gg(n) }` over generics, loft#3554)?  An arm that answers `null` or
+    /// leaves the function answers no store.
+    fn arms_answer_own_lists(tail: &Value, data: &crate::data::Data) -> bool {
+        fn arm(n: &Value, data: &crate::data::Data, any: &mut bool) -> bool {
+            match n.unspan() {
+                Value::Null | Value::Return(_) => true,
+                Value::Call(d, _) if data.answers_unnamed_list(*d) => {
+                    *any = true;
+                    true
+                }
+                Value::If(_, t, f) => arm(t, data, any) && arm(f, data, any),
+                Value::Block(bl) if matches!(bl.result.base(), Type::Never) => true,
+                Value::Block(bl) => bl.operators.last().is_some_and(|l| arm(l, data, any)),
+                _ => false,
+            }
+        }
+        let mut any = false;
+        !matches!(tail.unspan(), Value::Call(..)) && arm(tail, data, &mut any) && any
+    }
+
     /// `@FR-O-Opaque`'s vector exception — does the tail call through a function value for a
     /// vector, its answer owned (the classifier asks this only of a tail whose deps are empty)?
     /// Such a call answers the buffer it hands its target (every function made a value answers
@@ -406,7 +427,8 @@ impl Parser {
                 if self.callee_forwards_foreign_store(*d));
             let native_forwarder =
                 Self::tail_forwards_own_store(Self::written_tail(last), &self.data)
-                    || self.tail_calls_through_a_value(last);
+                    || self.tail_calls_through_a_value(last)
+                    || Self::arms_answer_own_lists(last, &self.data);
             if !extra.is_empty() && !callee_forwards {
                 Delivery::Rename(extra)
             } else if native_forwarder {
