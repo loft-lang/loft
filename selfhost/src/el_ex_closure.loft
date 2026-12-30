@@ -44,7 +44,7 @@ use el_ex_pattern;
 use el_ex_vector;
 use el_link_records;
 use el_cell;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_assign;
 use el_ex_proof;
 use el_ex_tuple;
@@ -1212,7 +1212,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   // whose answer READS a shared record capture it also writes (`p.n = "z"; p.n`) borrows the
   // closure record (`text["__closure", "__work_ret"]`), which this port does not reproduce:
   // refused by name.  (Writing the capture and answering something else is carried.)
-  ltail = el_ex_deliver::tail_syntax(e, body);
+  ltail = el_ex_deliver_syntax::tail_syntax(e, body);
   if !e.first_pass && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyText {
     for c in caps {
       if record_type(e, c.tp) && writes_through(e, body, c.name) && ltail >= 0 && answers_field_of(e, ltail, c.name) && el_cell::cell_of(e, c.tp) < 0 {

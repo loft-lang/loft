@@ -31,7 +31,7 @@ use el_schema;
 use el_cell;
 use el_held_defaults;
 use el_trace;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_tuple;
 use el_ex_link;
 use el_walk_replace;
@@ -1433,7 +1433,7 @@ pub fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
     _ => {}
   }
   lit = sole_literal_node(e, body);
-  lit >= 0 && el_ex_deliver::constant_literal(e, lit)
+  lit >= 0 && el_ex_deliver_syntax::constant_literal(e, lit)
 }
 
 fn const_elem_unsupported(e: el::El, elem: ir::TypeT) -> text {
