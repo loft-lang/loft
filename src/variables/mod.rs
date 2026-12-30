@@ -8049,6 +8049,14 @@ impl Function {
         }
     }
 
+    /// Does the program name `v` ([`Self::mark_user_named`])?
+    #[must_use]
+    pub fn is_user_named(&self, v: u16) -> bool {
+        self.variables
+            .get(v as usize)
+            .is_some_and(|var| var.user_named)
+    }
+
     /// Does `v` own the store it points at — i.e. may a site allocate into its
     /// slot and free it independently?
     ///

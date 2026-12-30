@@ -574,6 +574,12 @@ pub fn late_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_LATE_BORROWS").is_some())
 }
 
+/// `LOFT_NO_NAMED_COPY_FLOW=1` — a local the program names is read as a view of what a call
+/// answered it (`Parser::note_answer_flow`).
+pub fn named_copy_flow_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_NAMED_COPY_FLOW").is_some())
+}
+
 /// `LOFT_NO_FRAME_BUFFER_FOR_CALL=1` — a returned call whose answer is copied keeps the buffer this
 /// frame got from its own caller, unless the copy fills that same one
 /// (`Parser::hand_call_a_frame_buffer`).

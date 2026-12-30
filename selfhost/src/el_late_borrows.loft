@@ -149,6 +149,11 @@ fn flow_local(e: el::El, vars: el_vars::Vars, w: AnswerWalk, from: integer, n: i
   for d in el_types::deps(vars.vars[n]!.type_def[0] ?? ir::TyVoid) {
     flow_local(e, vars, w, to, d, -1, 0);
   }
+  // `@FR-B-Copy` — what a call answers is copied into a local the program names, so the local
+  // answers a record of its own (`z = f(p) ?? d; z`); only a link names the place.
+  if vars.vars[n]!.user_named && !vars.vars[n]!.amp_link && len(env_variable("LOFT_NO_NAMED_COPY_FLOW")) == 0 {
+    return;
+  }
   given = w.sets[n];
   if given != null {
     for v in given!.values {

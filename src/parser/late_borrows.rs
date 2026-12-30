@@ -131,6 +131,11 @@ impl<'a> AnswerWalk<'a> {
         for d in vars.tp(n).depend() {
             self.local(to, d, None);
         }
+        // `@FR-B-Copy` — what a call answers is copied into a local the program names, so the
+        // local answers a record of its own (`z = f(p) ?? d; z`); only a link names the place.
+        if vars.is_user_named(n) && !vars.is_amp_link(n) && !crate::keys::named_copy_flow_off() {
+            return;
+        }
         for v in self.set.get(&n).cloned().unwrap_or_default() {
             self.value(to, v, None);
         }
