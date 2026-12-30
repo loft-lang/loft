@@ -1509,10 +1509,14 @@ pub fn put_field_text(self: State, v1: DbRef, fld: integer) {
 }
 
 // `vector::get_vector`: a reference to element `index` of `size` bytes of the vector `r` — null
-// past either end, the null reference that spells absence (`@FR-L-Null`).
+// past either end, the null reference that spells absence (`@FR-L-Null`).  It is the reported null:
+// a plain read has written its line, and a guard owns the null of a silent one (`@FR-E-Report`).
 pub fn vec_get(r: DbRef, size: integer, index: integer?) -> DbRef {
   io: vector<integer> = [NULL_STORE, 0, 0];
   crt::vec_get(io, r.store_nr, r.rec, r.pos, size, index);
+  if (io[1] ?? 0) == 0 {
+    return DbRef { store_nr: NULL_STORE, rec: 0, pos: REPORTED };
+  }
   DbRef { store_nr: io[0] ?? NULL_STORE, rec: io[1] ?? 0, pos: io[2] ?? 0 }
 }
 
@@ -1527,13 +1531,17 @@ pub fn vec_has(store: integer, rec: integer, pos: integer, index: integer?) -> b
   at >= 0 && at < n
 }
 
-// The report of an index `vec_has` refused.
+// The report of an index `vec_has` refused.  A vector in a place whose absence was reported adds
+// no line (`@FR-E-Report`).
 pub fn raise_vec_index(self: State, store: integer, rec: integer, pos: integer, index: integer?) {
   self.raise_vec_index_at(self.code_pos, self.depth, store, rec, pos, index);
 }
 
 // The same from the loop, which holds the code position and the depth itself.
 pub fn raise_vec_index_at(self: State, code_pos: integer, depth: integer, store: integer, rec: integer, pos: integer, index: integer?) {
+  if rec == 0 && pos >= REPORTED {
+    return;
+  }
   self.raise_index_at(code_pos, depth, crt::vec_len(store, rec, pos) ?? 0, index ?? 0);
 }
 

@@ -204,8 +204,9 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
 // `confined` is the confinement rescan's map, `late` the late owners of an earlier phase;
 // `sunk` the bindings an earlier phase wrote out per arm.
 #long "inherited"
-pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::VWCache, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node) -> Phase {
+pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::VWCache, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node, standing: vector<integer> = []) -> Phase {
   s = new_scopes(b, ops, d_nr, orig_code, orig_vars, stale, confined, late, sunk, def_code);
+  s.standing_places = standing;
   // @PLN85 `local_source` — read before any dep strip below.  A right-hand side the oracle
   // classified reads a refused callee's summary through the stale-callee guard.
   if env_variable("LOFT_NO_JOIN_OWN") == null {

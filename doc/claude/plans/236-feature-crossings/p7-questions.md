@@ -33,6 +33,7 @@ with no answer stays as it is today.  Part of [p7-match-completeness.md](p7-matc
 | P7-Q13 | A default after a value that is always there: `f()! ?? d`, `S { … } ?? d`, `[1, 2] ?? d` | warned, `redundant-coalesce`; a default behind a plain call stays silent, since it can still run | decided: warn (`(N-Coal)`) |
 | P7-Q14 | `fn f() -> text { c: text? = null; c }`: a `text?` local answered where `text` is declared | warned, as `return c;` and an `integer?` are; a parameter after `t += "x"` too | decided: warn (`(N-Store)`) |
 | P7-Q15 | `r + f()` where `r: text?` is null and `f` does something | `f` runs, and the sum is null | decided: run it (`(E-Left)`) |
+| P7-Q16 | `v: vector<u8> = [for i in 0..2 { n + i }]` with `n = 300`: refuse it, as `[n]` is, or store what the type has for it? | the default, `[0,0]`, or null where the type has one; `?? 7` answers 7, an `else` behind the store runs, and the advice `narrow-fallback` says it.  A loop over constant bounds proves its variable, so `0..10` says nothing | decided by the owner: never refused (@C127, loft#3575) |
 
 ## Rules added
 

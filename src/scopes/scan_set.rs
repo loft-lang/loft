@@ -118,42 +118,6 @@ fn tuple_member_backings_of(rhs: &Value, function: &Function) -> Option<HashMap<
     Some(out)
 }
 
-/// `@FR-H-Materialise` with `@FR-E-Report` — the projection chain `value` with its SILENT
-/// element read (`OpGetVectorNullable` / `OpVectorRefNullable`) respelled as the plain one, or
-/// `None` when the chain has none.  A following `if` that mentions a bound element turns its
-/// read silent (`Parser::rewrite_defended_fault_sites`), and E-Report calls the two an emission
-/// choice no program can tell apart — but only the plain read is a projection the materialise
-/// copy recognises (`projection_container_var`, kept narrow on purpose), so a view tested that
-/// way stayed a live alias across a `remove` and read the element that moved into its place
-/// (`c = v[0]; v.remove(0); if c.n == 1 …` answered from `v[1]`).
-/// Asked only of a binding the walk has already decided to copy, so the one thing the respell
-/// changes beside the copy is that an index out of range is reported rather than silent.
-fn plain_element_read(value: &Value, data: &Data) -> Option<Value> {
-    match value {
-        Value::Span(b) => Some(Value::Span(Box::new((
-            b.0,
-            plain_element_read(&b.1, data)?,
-        )))),
-        Value::Call(d, args) if !args.is_empty() => {
-            let plain = match data.def(*d).name() {
-                "OpGetVectorNullable" => Some(data.def_nr("OpGetVector")),
-                "OpVectorRefNullable" => Some(data.def_nr("OpVectorRef")),
-                _ => None,
-            };
-            if let Some(p) = plain {
-                return Some(Value::Call(p, args.clone()));
-            }
-            if !crate::use_analysis::is_projection_op(data, *d) {
-                return None;
-            }
-            let mut out = args.clone();
-            out[0] = plain_element_read(&args[0], data)?;
-            Some(Value::Call(*d, out))
-        }
-        _ => None,
-    }
-}
-
 /// Is `v = value` a bind that COPIES a record into a `v` that owns it — a dep-empty `v` bound
 /// to a variable whose record codegen copies at this bind (`record_copy_source`, the question
 /// its copy arm asks; `@FR-B-Copy`)?  The copy is a structure this function OWNS
@@ -368,6 +332,30 @@ impl Scopes<'_> {
         Some(Value::Insert(out))
     }
 
+    /// `@FR-H-Move` — does the store of lift `t`, which an arm of `v`'s value hands up, move into
+    /// `v`?  The one answer the arm lifts ([`Scopes::lift_join_arm_tails`]) and the bind
+    /// ([`Scopes::scan_set`]) read: `v` then releases it plainly, and elsewhere `v`'s frees decline
+    /// where it names the lift ([`Scopes::note_lift_viewers`]).
+    pub(super) fn lift_moves_into(&self, v: u16, t: u16, function: &Function, data: &Data) -> bool {
+        self.owns_what_moves_in(v, function, data) && is_movable_lift(t, function, data)
+    }
+
+    /// The binding's half of [`Scopes::lift_moves_into`]: a record that no owner witness and no
+    /// closure capture holds, with no hook anywhere.  A witness or a capture keeps a release of
+    /// its own that a move would double, and `v`'s release runs its own type's hook, which is not
+    /// the lift record's.  `LOFT_NO_LIFT_VIEW_MOVE=1` answers no.
+    fn owns_what_moves_in(&self, v: u16, function: &Function, data: &Data) -> bool {
+        !crate::keys::env_set("LOFT_NO_LIFT_VIEW_MOVE")
+            && !self.owner_witness.contains_key(&v)
+            && !function.is_captured(v)
+            // @FR-O-Proxy asks free — `v` releases what moves in: a borrower or an
+            // @FR-O-Override binding releases nothing, and the lift would leak.
+            && function.tp(v).depend().is_empty()
+            && !function.is_skip_free(v)
+            && matches!(function.tp(v).base(), Type::Reference(_, _))
+            && !data.type_owns_droppable_anywhere(function.tp(v))
+    }
+
     /// `@FR-H-FreeTwice` — `v` names the store of a `__lift_N` its value handed it on some
     /// path (a hoisted arm block, or an arm the lift copied for a binding assigned elsewhere
     /// too), which the lift releases: record the lifts in `lift_viewers`, so `v`'s own frees
@@ -443,19 +431,6 @@ impl Scopes<'_> {
         }
         // A handle view given a member's handle on one arm and one of its own on another
         // (loft#1585) records which in the arm itself: after the `Set` nothing tells them apart.
-        // A view the walk will copy, read through the silent element peer: respelled so the
-        // copy below recognises it (`plain_element_read`).
-        let respelled;
-        let value = if self.views_to_materialise.contains_key(&v)
-            && !crate::use_analysis::is_copyable_projection(data, value)
-            && let Some(plain) = plain_element_read(value, data)
-            && crate::use_analysis::is_copyable_projection(data, &plain)
-        {
-            respelled = plain;
-            &respelled
-        } else {
-            value
-        };
         let tagged;
         let value = if self.handle_views.contains(&v)
             && let Some(&flag) = self.handed_off.get(&v)
@@ -2123,19 +2098,8 @@ impl Scopes<'_> {
         // (a rebind's displaced free, the scope end) instead of declining where it names the
         // lift.  Only a lift an arm's TAIL names (the lift, or a projection of it): a lift the
         // value merely reads (`np(mk(0))`, whose answer is a store of its own) is not `d`'s, and
-        // moved it would leak.  Only where no hook is anywhere: `d`'s release runs its own
-        // type's hook, which is not the lift record's.  A witnessed, captured or borrowing `d`
-        // keeps the view.  `LOFT_NO_LIFT_VIEW_MOVE=1`.
-        if !crate::keys::env_set("LOFT_NO_LIFT_VIEW_MOVE")
-            && !self.owner_witness.contains_key(&v)
-            && !function.is_captured(v)
-            // @FR-O-Proxy asks free — `d` releases what moves in: a borrower or an
-            // @FR-O-Override binding releases nothing, and the lift would leak.
-            && function.tp(v).depend().is_empty()
-            && !function.is_skip_free(v)
-            && matches!(function.tp(v).base(), Type::Reference(_, _))
-            && !data.type_owns_droppable_anywhere(function.tp(v))
-        {
+        // moved it would leak.
+        if self.owns_what_moves_in(v, function, data) {
             // A lift made for the arm's own call (`ident(V { … })`) is hoisted by nobody, and `v`
             // names its store on that path all the same.
             for t in branch_tail_vars(&scanned) {
@@ -2144,10 +2108,8 @@ impl Scopes<'_> {
                 }
             }
             viewed.retain(|&t| {
-                let moves = function.is_lift_temp(t)
-                    && arm_tail_names_store_of(&scanned, t, data)
-                    && !data.type_owns_droppable_anywhere(function.tp(t))
-                    && matches!(function.tp(t).base(), Type::Reference(_, _));
+                let moves = is_movable_lift(t, function, data)
+                    && arm_tail_names_store_of(&scanned, t, data);
                 if moves {
                     self.moved_temps.push((ov, t));
                 }
@@ -3345,6 +3307,13 @@ fn lifted_view_root(value: &Value, data: &Data) -> Option<u16> {
     crate::use_analysis::projection_root(value, data).or_else(|| call_view_root(value, data))
 }
 
+/// The lift's half of [`Scopes::lift_moves_into`]: a record with no hook anywhere.
+fn is_movable_lift(t: u16, function: &Function, data: &Data) -> bool {
+    function.is_lift_temp(t)
+        && matches!(function.tp(t).base(), Type::Reference(_, _))
+        && !data.type_owns_droppable_anywhere(function.tp(t))
+}
+
 /// Does some arm of `value` END in `t` or a projection of it, so that the binding it is assigned
 /// to names `t`'s store on that path?  Through `if` arms and block tails only; any other tail
 /// (a call, a literal) is a value of its own, and a lift it reads is not the binding's —
@@ -3601,18 +3570,13 @@ impl Scopes<'_> {
         let unspanned = value.unspan();
         if !keyed_payload_view(function, v)
             && self.views_to_materialise.contains_key(&v)
-            && (crate::use_analysis::projects_from_choice(data, unspanned)
-                || plain_element_read(value, data)
-                    .is_some_and(|p| crate::use_analysis::projects_from_choice(data, &p)))
+            && crate::use_analysis::projects_from_choice(data, unspanned)
         {
             return true;
         }
         if !keyed_payload_view(function, v)
             && self.views_to_materialise.contains_key(&v)
-            && let Some(container) = base_container_var(unspanned, data).or_else(|| {
-                plain_element_read(value, data)
-                    .and_then(|plain| base_container_var(plain.unspan(), data))
-            })
+            && let Some(container) = base_container_var(unspanned, data)
             && function
                 .tp(v)
                 .depend()

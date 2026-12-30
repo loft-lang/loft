@@ -5,6 +5,7 @@
 // `selfhost/bench/tool_cache_test.py` reads too, and the table of costs per file, `times.tsv`.
 //
 // CHANNEL: the assertions — the text of a line, and what stands in the table afterwards.
+// @ARGS: --lib lib/loft_ir/src
 use lil_build_times;
 
 fn same(got: text, want: text) { assert(got == want, "got\n{got}\nwant\n{want}"); }

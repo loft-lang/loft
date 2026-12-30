@@ -281,7 +281,7 @@ static void loft_eh_park(loft_cx *cx, int64_t id, int64_t status, const char *bo
 
 #if defined(LOFT_BROWSER)
 /* The requests of a page: each one's `fetch`, asked every turn, and when it is given up. */
-typedef struct { int64_t id, by; int32_t h; } loft_eh_fetch;
+typedef struct { loft_word id, by; int32_t h; } loft_eh_fetch;
 LOFT_STATE loft_eh_fetch *loft_eh_fetches LOFT_INIT(0);
 LOFT_STATE size_t loft_eh_nfetch LOFT_INIT(0);
 

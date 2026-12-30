@@ -206,7 +206,6 @@ src/resolution_inputs.rs	host
 src/resolution_scope.rs	not ported
 src/rewrite_census.rs	host
 src/rpc.rs	host
-src/scopes/acting_links.rs	not ported
 src/scopes/leak_check.rs	not ported
 src/scopes/text_return_check.rs	not ported
 src/serve.rs	host

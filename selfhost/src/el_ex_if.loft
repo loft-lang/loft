@@ -45,6 +45,7 @@ use el_ex_format;
 use el_ex_text_return;
 use el_ex_substitute;
 use el_link_records;
+use el_ex_report;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
@@ -382,13 +383,6 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // the second resolves it to the bound's stub.
   if !(e.first_pass && el_ex_substitute::generic_holder(e, c.tp) >= 0) {
     cc = el_ex_pattern::condition(e, vars, c, "`if`", el_ex_null::node_start(e, cond));
-    // A struct enum value is present by its own null test (`coalesce_not_null`'s enum arm).
-    if cc == null && el_convert::struct_enum(el_types::base(el_types::peel_link(c.tp))) {
-      absent = el_ex_null::enum_null_test(e, vars, c.code, el_types::base(el_types::peel_link(c.tp)));
-      if absent != null {
-        cc = ex(el::cl(e, "OpNot", [absent!]), ir::TyBoolean);
-      }
-    }
     if cc == null {
       el::refuse(e, "an `if` condition that is not a boolean: {type_kind(c.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -937,7 +931,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     return ex(el_ir::v_if(c.code, t.code, number), joined);
   }
   if !(t.tp is TyOptional) && !(f.tp is TyOptional) {
-    fits_named = match t.tp { TyInteger { spec: ts } => ts.forced_size > 0 && f.tp is TyInteger && !(t.tp == f.tp) && el_convert::value_fits(e, vars, f.code, t.tp), _ => false };
+    fits_named = match t.tp { TyInteger { spec: ts } => ts.forced_size > 0 && f.tp is TyInteger && !(t.tp == f.tp) && el_convert::value_fits(e, vars, f.code, t.tp, proven: false), _ => false };
     if fits_named {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }

@@ -10,7 +10,7 @@
 // HOLDS: the check switched off, which `calls_replayed` holds.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
 use said;
-use images::*;
+use changed_images::*;
 
 const WRITER = `struct R {{ label: text, v: integer }}
 struct W {{ name: text, items: vector<R> }}

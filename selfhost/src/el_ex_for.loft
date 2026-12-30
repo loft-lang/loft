@@ -112,6 +112,8 @@ pub struct RangeWalk {
   // end where it is a plain local of an exclusive range (else -1) — what `assume_range` reads.
   pub lo: integer?,
   pub end_var: integer,
+  // The highest value the walk yields, where the end is a constant (`assume_counter`).
+  pub last: integer?,
   pub prelude: vector<ir::Node>,
   pub steps: vector<ir::Node>,
   pub counter: ir::Node,
@@ -391,7 +393,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     }
     rls += [range_item(e, i, enum_d, char_r)];
     rend = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
-    return RangeWalk { lo: lc, end_var: rend, prelude: prelude, steps: rls, counter: rcounter, next_init: rnext, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code };
+    return RangeWalk { lo: lc, end_var: rend, last: walk_last(e, h.code, incl), prelude: prelude, steps: rls, counter: rcounter, next_init: rnext, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code };
   }
   // `plain_init`: only an `i32` literal start (`Value::Int`) seeds the counter at `lo - 1`; a
   // 64-bit literal takes the `next` counter, as a computed start does.
@@ -419,7 +421,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   }
   ls += [range_item(e, i, enum_d, char_r)];
   end_var = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
-  RangeWalk { lo: lc, end_var: end_var, prelude: prelude, steps: ls, counter: counter, next_init: if next_init == null { [] } else { [next_init!] }, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code }
+  RangeWalk { lo: lc, end_var: end_var, last: walk_last(e, h.code, incl), prelude: prelude, steps: ls, counter: counter, next_init: if next_init == null { [] } else { [next_init!] }, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code }
 }
 
 // `@FR-I-Range`, `@FR-I-RangeFrom`, `@FR-I-Enum` — why a range cannot start at a value of `tp`,
@@ -505,6 +507,16 @@ fn range_item(e: el::El, i: ir::Node, enum_d: integer, char_r: boolean) -> ir::N
   }
 }
 
+// The highest value of a walk to `end`, where that is a constant (`last_range_till`); an inclusive
+// end is read from a literal alone.
+fn walk_last(e: el::El, end: ir::Node, inclusive: boolean) -> integer? {
+  if inclusive {
+    return match end { NdInt { n } => n, _ => null };
+  }
+  c = el_convert::const_int(e, end);
+  if c == null { null } else { c! - 1 }
+}
+
 // The statements that start a range walk: the hoisted bounds, `_next_N`'s first value, the index.
 pub fn range_init(rw: RangeWalk) -> vector<ir::Node> {
   rw.prelude + rw.next_init + [el_ir::v_set(rw.idx, rw.counter)]
@@ -551,6 +563,7 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
   fc = loop_filter(e, vars, h.filter);
   facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);
+  el_ex_proof::assume_counter(vars, rw.lo, rw.last, lv);
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
@@ -814,6 +827,7 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
   fc = loop_filter(e, vars, h.filter);
   facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);
+  el_ex_proof::assume_counter(vars, rw.lo, rw.last, lv);
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);

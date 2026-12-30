@@ -198,7 +198,7 @@ pub fn adopt_program_for_session(
             let src = fa::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
             let mut p = crate::parser::Parser::open_program(default_dir_given, &parser.lib_dirs)
                 .map_err(|e| format!("the standard library: {e}"))?;
-            p.parse_str(&src, path, false);
+            p.parse_input(&src, path);
             if p.diagnostics.level() >= crate::diagnostics::Level::Error {
                 return Err("the program does not parse alone".into());
             }
