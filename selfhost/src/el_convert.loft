@@ -40,31 +40,33 @@ pub fn narrowing_int(src: ir::TypeT, dst: ir::TypeT) -> boolean {
 // `Parser::int_value_fits`: every value the expression can take lies in the target's range —
 // both arms of a conditional, a block's last statement, the integer null, else `int_range`.  A
 // literal is checked at its expected width (`@FR-I-Lit`), and a value `if` hands that width to
-// each arm (`@FR-T-Chk`), so a conditional whose every arm fits fits.
-pub fn value_fits(e: el::El, vars: el_vars::Vars, code: ir::Node, dst: ir::TypeT) -> boolean {
+// each arm (`@FR-T-Chk`), so a conditional whose every arm fits fits.  Where the answer decides a
+// TYPE it is asked without `proven`, what a loop proves of its variable: a proof ends at a write,
+// and a type must read the same on both passes.
+pub fn value_fits(e: el::El, vars: el_vars::Vars, code: ir::Node, dst: ir::TypeT, proven: boolean = true) -> boolean {
   match dst {
     TyInteger { spec: d } => match code {
-      NdSpan { inner } => value_fits(e, vars, inner, dst),
-      NdIf { cond: _, t, f } => value_fits(e, vars, t, dst) && value_fits(e, vars, f, dst),
+      NdSpan { inner } => value_fits(e, vars, inner, dst, proven),
+      NdIf { cond: _, t, f } => value_fits(e, vars, t, dst, proven) && value_fits(e, vars, f, dst, proven),
       NdBlock { block } => {
         bl = block[0];
         n = len(bl.operators);
         if bl.name == "ncc" {
           // (A `??` block is asked of `int_range`, which reads its two sides.)
-          r = int_range(e, vars, code);
+          r = int_range(e, vars, code, proven);
           return r != null && r!.lo >= d.min && r!.hi <= d.max;
         }
-        n > 0 && value_fits(e, vars, bl.operators[-1], dst)
+        n > 0 && value_fits(e, vars, bl.operators[-1], dst, proven)
       },
       NdCall { def_nr, args } => {
         if len(args) == 0 && el::def(e, def_nr).name == "OpConvIntFromNull" {
           return true;
         }
-        r = int_range(e, vars, code);
+        r = int_range(e, vars, code, proven);
         r != null && r!.lo >= d.min && r!.hi <= d.max
       },
       _ => {
-        r = int_range(e, vars, code);
+        r = int_range(e, vars, code, proven);
         r != null && r!.lo >= d.min && r!.hi <= d.max
       }
     },
@@ -124,6 +126,17 @@ pub fn const_int(e: el::El, code: ir::Node) -> integer? {
   }
 }
 
+// What an open loop proves of its variable `v` (`Parser::counter_ranges`).
+fn counter_range(vars: el_vars::Vars, v: integer) -> Range? {
+  at = -1;
+  for c in vars.ranges.counters {
+    if c.var == v {
+      at = c#index;
+    }
+  }
+  if at < 0 { null } else { Range { lo: vars.ranges.counters[at]!.lo, hi: vars.ranges.counters[at]!.hi } }
+}
+
 fn wrap32(x: integer) -> integer {
   r = x & 4294967295;
   if r >= 2147483648 { r - 4294967296 } else { r }
@@ -134,17 +147,17 @@ fn wrap32(x: integer) -> integer {
 // read its width, `+ - *` the interval arithmetic, `a & c` (c ≥ 0) `[0, c]`, `a % c` by `|c|`.
 // Null is "anything an integer holds".
 #long "inherited"
-pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
+pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node, proven: boolean = false) -> Range? {
   c = const_int(e, code);
   if c != null {
     return Range { lo: c!, hi: c! };
   }
   match code {
-    NdSpan { inner } => int_range(e, vars, inner),
-    NdVar { n } => declared_range(el_vars::tp(vars, n)),
+    NdSpan { inner } => int_range(e, vars, inner, proven),
+    NdVar { n } => (if proven { counter_range(vars, n) } else { null }) ?? declared_range(el_vars::tp(vars, n)),
     NdIf { cond: _, t, f } => {
-      a = int_range(e, vars, t);
-      b = int_range(e, vars, f);
+      a = int_range(e, vars, t, proven);
+      b = int_range(e, vars, f, proven);
       if a == null || b == null {
         return null;
       }
@@ -157,7 +170,7 @@ pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
         return null;
       }
       if bl.name != "ncc" {
-        return int_range(e, vars, bl.operators[-1]);
+        return int_range(e, vars, bl.operators[-1], proven);
       }
       // `@FR-N-Coal` — `x ?? d` lowers to `{ tmp = x; if tmp { tmp } else { d } }`: it answers
       // the subject's values or the default's, so its range is their union, read from the
@@ -170,8 +183,8 @@ pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
       if subject == ir::NdNull || dflt == ir::NdNull {
         return null;
       }
-      a = int_range(e, vars, subject);
-      b = int_range(e, vars, dflt);
+      a = int_range(e, vars, subject, proven);
+      b = int_range(e, vars, dflt, proven);
       if a == null || b == null {
         return null;
       }
@@ -188,8 +201,8 @@ pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
         return if m == null { null } else { Range { lo: m!, hi: m! + 65535 } };
       }
       if nm == "OpAddInt" || nm == "OpMinInt" || nm == "OpMulInt" {
-        a = int_range(e, vars, args[0]);
-        b = int_range(e, vars, args[1] ?? ir::NdNull);
+        a = int_range(e, vars, args[0], proven);
+        b = int_range(e, vars, args[1] ?? ir::NdNull, proven);
         if a == null || b == null {
           return null;
         }
@@ -214,7 +227,7 @@ pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
       if nm == "OpLandInt" {
         hi = -1;
         for a in args {
-          r = int_range(e, vars, a);
+          r = int_range(e, vars, a, proven);
           if r != null && r!.lo >= 0 && (hi < 0 || r!.hi < hi) {
             hi = r!.hi;
           }
@@ -224,8 +237,8 @@ pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
       // `a | b` and `a ^ b` of two non-negative operands set no bit above the wider one's
       // highest: `[0, 2ᵏ-1]`, k that operand's bit length.
       if nm == "OpLorInt" || nm == "OpEorInt" {
-        a = int_range(e, vars, args[0]);
-        b = int_range(e, vars, args[1] ?? ir::NdNull);
+        a = int_range(e, vars, args[0], proven);
+        b = int_range(e, vars, args[1] ?? ir::NdNull, proven);
         if a == null || b == null || a!.lo < 0 || b!.lo < 0 {
           return null;
         }
@@ -240,7 +253,7 @@ pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
       // range whose ends overflow proves nothing — or, for a non-negative operand, divided.
       if nm == "OpSLeftInt" || nm == "OpSRightInt" {
         c = const_int(e, args[1] ?? ir::NdNull);
-        a = int_range(e, vars, args[0]);
+        a = int_range(e, vars, args[0], proven);
         if c == null || a == null || c! < 0 || c! >= 63 {
           return null;
         }
@@ -259,7 +272,7 @@ pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
       // `@FR-W-Op` — a regime file's 32-bit operation reads null outside i32, so it keeps its
       // operand's range only when that range is inside i32.
       if nm == "OpNarrow32" {
-        a = int_range(e, vars, args[0]);
+        a = int_range(e, vars, args[0], proven);
         return if a != null && a!.lo > -2147483648 && a!.hi <= 2147483647 { a } else { null };
       }
       if nm == "OpRemInt" {
@@ -268,7 +281,7 @@ pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
           return null;
         }
         bound = (if k! < 0 { 0 - k! } else { k! }) - 1;
-        a = int_range(e, vars, args[0]);
+        a = int_range(e, vars, args[0], proven);
         return Range { lo: if a != null && a!.lo >= 0 { 0 } else { 0 - bound }, hi: bound };
       }
       declared_range(el::def(e, def_nr).returned[0])
@@ -2251,7 +2264,7 @@ pub fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::
   }
   src_nm = int_alias_name(e, src);
   dst_nm = int_alias_name(e, should);
-  rng = int_range(e, vars, code);
+  rng = int_range(e, vars, code, true);
   decl_same = match el_types::base(src) {
     TyInteger { spec } => rng != null && (spec.min > -2147483647 || spec.max < 2147483647) && rng!.lo == spec.min && rng!.hi == spec.max,
     _ => false

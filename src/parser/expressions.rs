@@ -10537,7 +10537,7 @@ use a separate collection or add after the loop"
             // exactly when the assignment would otherwise be a narrowing error.  A wider
             // value that PROVABLY fits (a constant) needs no widen; widening it anyway
             // over-widens width-sensitive locals, of which the engine_host kernel is one.
-            && !self.int_value_fits(code, f_type)
+            && !self.int_shape_fits(code, f_type)
         {
             self.vars.widen_int(var_nr, &crate::data::I64);
             widened_int = crate::data::I64.clone();

@@ -79,6 +79,22 @@ pub struct Proven {
   pub then: boolean = true
 }
 
+// `Parser::counter_ranges` (`@FR-N-Guard`): the lowest and the highest value of a loop's variable,
+// where both ends of its range are constants (`el_ex_proof::assume_counter`).
+pub struct CounterRange {
+  pub var: integer,
+  pub lo: integer,
+  pub hi: integer
+}
+
+pub struct LoopRanges {
+  // What the loops that are open prove of their variables, until the body writes one.
+  pub counters: vector<CounterRange>,
+  // The ranges the comprehensions of the statement being read may leave, told when it ends: an
+  // `else` behind it answers for them instead.
+  pub advice: vector<RangeAdvice>
+}
+
 // `Parser::index_bounded`: an index local a test proved in range for the vector `vec` (its read,
 // a local or a field of one), so `vec[var]` reads its element as present (`@FR-N-Index`).
 pub struct Bound {
@@ -797,9 +813,7 @@ pub struct Vars {
   // step just stored into (empty for none), the `_fit_N` temp a `!place` in the next `if`'s
   // condition took (-1 until one did), and whether that condition is being read.
   pub fit_read: vector<ir::Node> = [],
-  // The ranges the comprehensions of the statement being read may leave, told when it ends: an
-  // `else` behind it answers for them instead.
-  pub range_advice: vector<RangeAdvice> = [],
+  pub ranges: LoopRanges = LoopRanges { counters: [], advice: [] },
   pub fit_var: integer = -1,
   pub fit_cond: boolean = false,
   // The plain enum a bare variant name resolves in first (`enum_hint`, `@FR-T-Chk-Var`): set
@@ -1712,6 +1726,11 @@ pub fn put_out_proofs(v: Vars, nr: integer, all: boolean) {
   if !all {
     return;
   }
+  for cr in v.ranges.counters {
+    if cr.var == nr {
+      cr.var = -1;
+    }
+  }
   for pvi in 0..len(v.proven) {
     if el_ir::mentions(v.proven[pvi]!.place, nr) > 0 {
       v.proven[pvi].place = ir::NdNull;
@@ -2130,6 +2149,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.absent = [];
   v.link_edges = [];
   v.bounded = [];
+  v.ranges.counters = [];
   v.vec_links = [];
   v.vec_link_pairs = [];
   v.work_ctext = 0;

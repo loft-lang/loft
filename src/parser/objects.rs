@@ -5622,6 +5622,7 @@ impl Parser {
             let loop_nr = self.vars.start_loop();
             let mut expr = Value::Null;
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
             // A `&vector` ends on its length, as the vector does (`walk_link_as_vector`).
             Self::walk_link_as_vector(&mut in_type);
             let orig_coll_expr = expr.clone();
@@ -5706,12 +5707,15 @@ impl Parser {
             let captures = self.take_is_captures();
             // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
             let body_at = self.lexer.peek().position;
+            let range_facts = self.fact_mark();
+            self.assume_counter(&range_bounds, for_var);
             let loop_writes = self.loop_writes_begin(&body_at);
             let filter_facts = self.assume_filter(&if_step);
             let format_type = self.parse_block("for", &mut block, &Type::Unknown(0));
             self.loop_writes_end(loop_writes);
             self.place_is_captures(captures, &mut block);
             self.forget_facts(filter_facts);
+            self.forget_facts(range_facts);
             self.change_var_type(*append_value, &format_type);
             self.in_loop = in_loop;
             let is_coro = matches!(in_type.base(), Type::Iterator(..))
@@ -5975,7 +5979,7 @@ impl Parser {
         // counting from its end; read as the integers `0..-1` they made
         // `[for x in v[..-1] { x }]` an empty range, folded to `[]` (`@FR-Slice-Value`).
         let pure_range = *data == Value::Null;
-        self.last_range_from = pure_range.then(|| expr.clone());
+        let start = pure_range.then(|| expr.clone());
         let mut till = Value::Null;
         // `@FR-I-RangeFrom` — `for i in a.. { … }` has no end: it counts up until the body
         // leaves (`break`, `return`), as a Rust `RangeFrom` does.  With nothing
@@ -6159,7 +6163,9 @@ impl Parser {
             matches!(in_type.base(), Type::Integer(spec)
                 if last <= spec.max && last >= i64::from(spec.min))
         });
-        // O8.5: store till value (adjusted for inclusive ranges).
+        // O8.5: store the bounds (the end adjusted for inclusive ranges), after the end was read:
+        // a range inside it recorded its own.
+        self.last_range_from = start;
         if !pure_range {
             self.last_range_till = None;
         } else if incl {
@@ -6909,6 +6915,10 @@ impl Parser {
         };
         self.iterable_context = prev_iterable_context;
         if !self.lexer.has_token("..") {
+            // `@FR-I-Range` — a range read inside this source (`g([for j in 0..3 { j }])`) is not
+            // the source: its bounds are no bounds of this loop.
+            self.last_range_from = None;
+            self.last_range_till = None;
             if reverse {
                 // if the inner expression was a subscript that already produced
                 // a range iterator (parse_key consumed the `..`), the Value::Iter is

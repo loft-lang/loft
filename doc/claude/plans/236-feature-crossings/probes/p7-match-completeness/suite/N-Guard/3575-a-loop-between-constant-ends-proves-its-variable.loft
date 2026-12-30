@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rules: `@FR-N-Guard`, `@FR-N-Arith` (loft#3575, @C127).
+// A loop over a range with two constant ends runs its body only for the numbers between them, so its variable
+// fits a narrow slot that holds them all, and needs no `?? d`, no mask and no cast.
+//
+// Axes it MOVES: the loop (a statement, one in a comprehension, one in a text, `rev`, an inclusive end, a start
+//                below zero, a named constant as the end), the store (`+=`, a declared local, a field, an argument,
+//                an answer), arithmetic on the variable, a filter, a loop in the loop.
+// Axes it HOLDS: the ends are constants and no body writes its variable: its twin
+//                `3575-a-loop-variable-that-may-leave-its-range-is-refused.loft` has the others.
+//
+// @falsified-at: 0a1dcdde8 — refused: "cannot implicitly narrow integer to u8", for each store but the
+//   comprehensions' own; both backends.
+//   CHANNEL: the program does not compile.
+//   WITNESS: `for i in 0..3 { m += [i]; }` into a `vector<u8>`.
+//   ARMED: nothing.
+//   HOLDS: every assertion on both backends, no leak.
+
+const LAST = 200;
+
+struct Held {
+  a: u8
+}
+
+fn twice(x: u8) -> integer { x * 2 }
+
+fn third() -> u8 {
+  for i in 0..9 {
+    if i == 3 { return i; }
+  }
+  0
+}
+
+fn main() {
+  m: vector<u8> = [];
+  for i in 0..3 { m += [i]; }
+  assert("{m}" == "[0,1,2]", "appended: {m}");
+  h = Held { a: 9 };
+  sum = 0;
+  for i in 0..=255 {
+    x: u8 = i;
+    h.a = i;
+    sum += x;
+  }
+  assert(sum == 32640 and h.a == 255, "to the last of a u8: {sum} {h.a}");
+  t = 0;
+  for i in 0..LAST { t += twice(i); }
+  assert(t == 39800, "an argument, to a named end: {t}");
+  assert(third() == 3, "an answer: {third()}");
+  back: vector<u8> = [];
+  for i in rev(5..8) { back += [i - 5]; }
+  assert("{back}" == "[2,1,0]", "walked back, less five: {back}");
+  below: vector<i8> = [for i in -3..0 { i * 40 }];
+  assert("{below}" == "[-120,-80,-40]", "below zero: {below}");
+  grid: vector<u8> = [];
+  for i in 0..2 { for j in 0..3 if j != 1 { grid += [i * 10 + j]; } }
+  assert("{grid}" == "[0,2,10,12]", "a loop in a loop, with a filter: {grid}");
+  shown = "{for i in 0..3 { twice(i) }}";
+  assert(shown == "[0,2,4]", "a loop in a text: {shown}");
+}

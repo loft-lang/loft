@@ -2389,7 +2389,7 @@ pub fn join_int_arm(e: el::El, vars: el_vars::Vars, result: ir::TypeT, arm: Ex, 
   at = arm.tp;
   match result {
     TyInteger { spec: rs } => {
-      if rs.forced_size > 0 && arm.tp is TyInteger && !(arm.tp == result) && el_convert::value_fits(e, vars, arm.code, result) {
+      if rs.forced_size > 0 && arm.tp is TyInteger && !(arm.tp == result) && el_convert::value_fits(e, vars, arm.code, result, proven: false) {
         at = result;
       }
     },

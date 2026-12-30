@@ -508,7 +508,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   both32 = el_types::regime32(e) && el_types::width32_int(lhs) && el_types::width32_int(d.tp);
   // (A float default for an integer is no integer: the coalesce answers the value's own type, so the
   // default is refused below rather than the value widened.)
-  if lhs is TyInteger && d.tp is TyInteger && lhs != d.tp && !both32 && !el_convert::value_fits(e, vars, d.code, lhs) {
+  if lhs is TyInteger && d.tp is TyInteger && lhs != d.tp && !both32 && !el_convert::value_fits(e, vars, d.code, lhs, proven: false) {
     result = ir::TyInteger { spec: wide_spec() };
   }
   dc = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, result) };

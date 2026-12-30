@@ -2483,7 +2483,7 @@ pub fn truncate_nonzero(vars: el_vars::Vars, n: integer) {
 }
 
 // `Parser::fact_mark`: where each stack of proven facts stands, for `forget_facts` to return to.
-pub struct FactMark { pub nonzero: integer, pub present: integer, pub present_exprs: integer, pub proven: integer, pub bounded: integer, pub signs: integer = 0, pub absent: integer = 0 }
+pub struct FactMark { pub nonzero: integer, pub present: integer, pub present_exprs: integer, pub proven: integer, pub bounded: integer, pub signs: integer = 0, pub absent: integer = 0, pub counters: integer = 0 }
 
 // `Parser::forget_facts`: every fact assumed since `m` taken back.
 pub fn forget_facts(vars: el_vars::Vars, m: FactMark) {
@@ -2493,6 +2493,7 @@ pub fn forget_facts(vars: el_vars::Vars, m: FactMark) {
   vars.present_exprs = vars.present_exprs[0..m.present_exprs];
   vars.proven = vars.proven[0..m.proven];
   vars.bounded = vars.bounded[0..m.bounded];
+  vars.ranges.counters = vars.ranges.counters[0..m.counters];
   vars.sign_vars = vars.sign_vars[0..m.signs];
   vars.sign_vals = vars.sign_vals[0..m.signs];
 }

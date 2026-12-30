@@ -5886,7 +5886,7 @@ impl Parser {
             // arise.  Keeping the result narrow lets `vec_of_u8[i] ?? 0` stay `u8`
             // — no `as u8` cast and no spurious narrowing error at a later
             // `out += [x]`.  A non-const or non-fitting default still widens.
-            && !self.int_value_fits(&rhs, lhs_type);
+            && !self.int_shape_fits(&rhs, lhs_type);
         // NB (@PLN25 E2 gap 2): do NOT coalesce a `__nullable<S> ?? dense_S` to dense
         // here.  It is tempting (it would make `chosen = v[i] ?? mk()` infer dense
         // `S` and dodge the return-boundary unwrap), but it BREAKS the common
@@ -5902,7 +5902,7 @@ impl Parser {
         let checked_narrow = self
             .dn4_checked_narrow
             .take()
-            .filter(|nt| self.int_value_fits(&rhs, nt));
+            .filter(|nt| self.int_shape_fits(&rhs, nt));
         let result_type = if let Some(Type::Integer(nspec)) = &checked_narrow {
             // The discharged value is provably in N's range, but both `??` branches are
             // full 8-byte integers (the cast block keeps its i64 null sentinel). So type
