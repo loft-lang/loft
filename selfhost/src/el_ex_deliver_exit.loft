@@ -26,6 +26,7 @@ use el_ex_deliver;
 use el_ex_text_return;
 use el_ex_tail_view;
 use el_ex_return;
+use el_walk;
 
 // Is a body's last statement `return <vector literal or comprehension>`?
 pub fn trailing_literal_return(e: el::El, body: integer) -> boolean {
@@ -443,6 +444,135 @@ fn rewrite_forwarder_bind(e: el::El, n: ir::Node, v: integer, fwd: integer, rec_
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for it in items { rewrite_forwarder_bind(e, it, v, fwd, rec_tp) }] },
+    _ => n
+  }
+}
+
+// `Parser::fill_buffer_at_exits` (`@FR-O-Buffer`, `@FR-F-Ret`): a function that is handed a return
+// buffer answers it on every exit.  An exit that hands on a list of its own — a native's, one of a
+// call that takes no buffer or of a function value, as the tail, behind `return`, behind `!` or in
+// an arm — is bound to a local the scope frees and copied in.  Handed on as it stood, each place
+// that takes the answer had to know that the buffer was left alone (loft#3540).
+// `LOFT_NO_MID_FORWARD_DELIVERY=1` hands the call's list on.
+pub fn fill_buffer_at_exits(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
+  buf = el_ex_return::vector_buffer(e, vars);
+  def = el::def(e, e.context);
+  if buf < 0 || def.def_type == el::DT_GENERIC || env_variable("LOFT_NO_MID_FORWARD_DELIVERY") != null {
+    return code;
+  }
+  bl = match code { NdBlock { block } => block[0], _ => return code };
+  elm = match el_types::base(def.returned[0] ?? ir::TyVoid) { TyVector { inner } => inner, _ => return code };
+  at = Exits { buf: buf, elm: elm, rec_tp: el_ex_vector::append_row(e, elm), filled: 0 };
+  bl.operators = [for o in bl.operators { fill_returns(e, vars, at, o) }];
+  before = at.filled;
+  if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]) is NdReturn) {
+    bl.operators[-1] = fill_exit(e, vars, at, bl.operators[-1]!);
+  }
+  if at.filled == 0 {
+    return code;
+  }
+  if at.filled > before {
+    bl.result = [answers_buffer_type(at, bl.result[0] ?? ir::TyVoid)];
+  }
+  ret = def.returned[0] ?? ir::TyVoid;
+  attr = attr_nr(def, el_vars::name_of(vars, buf));
+  if attr >= 0 && len(el_types::deps(ret)) == 0 {
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, [attr])];
+  }
+  if e.first_pass { code } else { ir::NdBlock { block: [bl] } }
+}
+
+struct Exits { buf: integer, elm: ir::TypeT, rec_tp: integer, filled: integer }
+
+fn answers_buffer_type(at: Exits, had: ir::TypeT) -> ir::TypeT {
+  own: ir::TypeT = ir::TyVector { inner: at.elm, dep: [at.buf] };
+  if had is TyOptional { ir::TyOptional { inner: own } } else { own }
+}
+
+// Does the call `n` answer a list of its own, which is not the buffer?
+fn answers_beside_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || el_ir::is_null(n) {
+        return false;
+      }
+      def = el::def(e, def_nr);
+      ret = def.returned[0] ?? ir::TyVoid;
+      by_name = !starts_with(def.name, "Op") && el_walk::native_here(e, def_nr) && (binds::hidden_return_buffer_attr(def) ?? -1) < 0 && el_types::base(ret) is TyVector && len(el_types::deps(ret)) == 0;
+      by_name || el_ex_base::answers_own_store(e, def_nr, len(args)) || el_ex_base::calls_without_a_buffer(e, vars, n)
+    },
+    _ => el_ex_base::calls_through_a_value(vars, n)
+  }
+}
+
+// The exit `n` answered into the buffer, through the arms and blocks it ends in.
+fn fill_exit(e: el::El, vars: el_vars::Vars, at: Exits, n: ir::Node) -> ir::Node {
+  if !(n is NdSpan) && answers_beside_buffer(e, vars, n) {
+    at.filled += 1;
+    if e.first_pass {
+      return n;
+    }
+    fwd = el_vars::create_unique(vars, "__fwd", ir::TyVector { inner: at.elm, dep: [] });
+    el_vars::set_defined(vars, fwd);
+    return el_ir::v_block([el_ir::v_set(fwd, n)] + fill_buffer_from(e, at.buf, fwd, at.rec_tp) + [ir::NdVar { n: at.buf }], ir::TyVector { inner: at.elm, dep: [at.buf] }, "fwd_copy_exit");
+  }
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: fill_exit(e, vars, at, inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: fill_exit(e, vars, at, t), f: fill_exit(e, vars, at, f) },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        items[-1] = fill_exit(e, vars, at, items[-1]!);
+      }
+      ir::NdInsert { items: items }
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) == 0 {
+        return n;
+      }
+      before = at.filled;
+      held = match el_ir::unspan(bl.operators[-1]!) { NdVar { n: hv } => if bl.name == "ncr" && hv != at.buf { hv } else { -1 }, _ => -1 };
+      if held >= 0 {
+        // (`read_bytes(p)!`: the name the test reads holds the call's list.)
+        if len([for o in bl.operators if match el_ir::unspan(o) { NdSet { var, inner } => var == held && answers_beside_buffer(e, vars, inner), _ => false } { 1 }]) > 0 {
+          at.filled += 1;
+          bl.operators[-1] = ir::NdInsert { items: fill_buffer_from(e, at.buf, held, at.rec_tp) + [ir::NdVar { n: at.buf }] };
+        }
+      } else {
+        bl.operators[-1] = fill_exit(e, vars, at, bl.operators[-1]!);
+      }
+      if at.filled > before {
+        bl.result = [answers_buffer_type(at, bl.result[0] ?? ir::TyVoid)];
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    _ => n
+  }
+}
+
+// Every `return x` in `n`, its value answered into the buffer.
+fn fill_returns(e: el::El, vars: el_vars::Vars, at: Exits, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: fill_returns(e, vars, at, inner) },
+    NdReturn { inner } => ir::NdReturn { inner: fill_exit(e, vars, at, fill_returns(e, vars, at, inner)) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: fill_returns(e, vars, at, inner) },
+    NdDrop { inner } => ir::NdDrop { inner: fill_returns(e, vars, at, inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: fill_returns(e, vars, at, cond), t: fill_returns(e, vars, at, t), f: fill_returns(e, vars, at, f) },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { fill_returns(e, vars, at, x) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { fill_returns(e, vars, at, x) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { fill_returns(e, vars, at, x) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { fill_returns(e, vars, at, x) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for x in args { fill_returns(e, vars, at, x) }] },
+    NdBlock { block } => {
+      bl = block[0];
+      bl.operators = [for x in bl.operators { fill_returns(e, vars, at, x) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      bl.operators = [for x in bl.operators { fill_returns(e, vars, at, x) }];
+      ir::NdLoop { block: [bl] }
+    },
     _ => n
   }
 }

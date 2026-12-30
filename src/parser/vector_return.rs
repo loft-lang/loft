@@ -1139,7 +1139,7 @@ impl Parser {
 
     /// Is `v` a call of a loft function that answers a vector in a store of its own and takes no
     /// buffer for it?  An instance of a generic is one.
-    fn calls_without_a_buffer(&self, v: &Value) -> bool {
+    pub(super) fn calls_without_a_buffer(&self, v: &Value) -> bool {
         let Value::Call(d, args) = v.unspan() else {
             return false;
         };

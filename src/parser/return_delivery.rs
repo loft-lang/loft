@@ -1985,6 +1985,138 @@ impl Parser {
             }
         });
     }
+
+    /// `@FR-O-Buffer`, `@FR-F-Ret` — a function that is handed a return buffer answers it on
+    /// every exit.  An exit that hands on a list of its own — a native's, one of a call that
+    /// takes no buffer or of a function value, as the tail, behind `return`, behind `!` or in an
+    /// arm — is bound to a local the scope frees and copied in.  Handed on as it stood, each
+    /// place that takes the answer had to know that the buffer was left alone (loft#3540).
+    /// `LOFT_NO_MID_FORWARD_DELIVERY=1` hands the call's list on.
+    pub(crate) fn fill_buffer_at_exits(&mut self, body: &mut Value) {
+        let Some((buf_attr, buf)) = self.return_buffer() else {
+            return;
+        };
+        let def = self.data.def(self.context);
+        let Type::Vector(elm, _) = def.returned().base().clone() else {
+            return;
+        };
+        if def.def_type == crate::data::DefType::Generic
+            || crate::env_once!(std::env::var_os("LOFT_NO_MID_FORWARD_DELIVERY").is_some())
+        {
+            return;
+        }
+        let mut filled = false;
+        body.map_nodes(&mut |n| {
+            if let Value::Return(inner) = n {
+                filled |= self.fill_exit(inner, buf, &elm);
+            }
+        });
+        if let Value::Block(bl) = body
+            && let Some(last) = bl.operators.last_mut()
+            && !matches!(last.unspan(), Value::Return(_))
+            && self.fill_exit(last, buf, &elm)
+        {
+            filled = true;
+            if !self.first_pass {
+                bl.result = Self::answers_buffer_type(&bl.result, &elm, buf);
+            }
+        }
+        let ret = self.data.def(self.context).returned();
+        if filled && ret.depend().is_empty() {
+            self.set_delivered_vector_return(*elm, buf_attr);
+        }
+    }
+
+    fn answers_buffer_type(had: &Type, elm: &Type, buf: u16) -> Type {
+        let own = Type::Vector(Box::new(elm.clone()), Deps::frame1(buf));
+        if matches!(had, Type::Optional(_)) {
+            Type::optional(own)
+        } else {
+            own
+        }
+    }
+
+    /// Does the call `v` answer a list of its own, which is not the buffer?
+    fn answers_beside_buffer(&self, v: &Value) -> bool {
+        if self.is_null_value(v) {
+            return false;
+        }
+        // A native registered under its own name (`keys`) has no text that says so.
+        let by_name = matches!(v.unspan(), Value::Call(d, _) if {
+            let def = self.data.def(*d);
+            !def.name.starts_with("Op")
+                && def.loft_named()
+                && *def.code() == Value::Null
+                && def.hidden_return_buffer_attr().is_none()
+                && matches!(def.returned().base(), Type::Vector(_, deps) if deps.is_empty())
+        });
+        by_name
+            || Self::call_answers_own_store(v, &self.data, true)
+            || self.calls_without_a_buffer(v)
+            || self.tail_calls_through_a_value(v)
+    }
+
+    /// The exit `v` answered into the buffer, through the arms and blocks it ends in.  Says
+    /// whether there was one; the first pass, whose code is not kept, leaves `v` as it is.
+    fn fill_exit(&mut self, v: &mut Value, buf: u16, elm: &Type) -> bool {
+        if !matches!(v, Value::Span(_)) && self.answers_beside_buffer(v) {
+            if !self.first_pass {
+                let fwd =
+                    self.create_unique("__fwd", &Type::Vector(Box::new(elm.clone()), Deps::none()));
+                self.vars.defined(fwd);
+                let call = std::mem::replace(v, Value::Null);
+                let mut ops = vec![crate::data::v_set(fwd, call)];
+                ops.extend(self.fill_buffer_from(buf, fwd, elm));
+                ops.push(Value::Var(buf));
+                *v = crate::data::v_block(
+                    ops,
+                    Type::Vector(Box::new(elm.clone()), Deps::frame1(buf)),
+                    "fwd_copy_exit",
+                );
+            }
+            return true;
+        }
+        match v {
+            Value::Span(b) => self.fill_exit(&mut b.1, buf, elm),
+            Value::If(_, t, f) => {
+                let then = self.fill_exit(t, buf, elm);
+                self.fill_exit(f, buf, elm) || then
+            }
+            Value::Insert(ops) => ops
+                .last_mut()
+                .is_some_and(|last| self.fill_exit(last, buf, elm)),
+            Value::Block(bl) => {
+                // `read_bytes(p)!`: the name the test reads holds the call's list.
+                let held = match bl.operators.last().map(Value::unspan) {
+                    Some(Value::Var(h)) if bl.name == "ncr" && *h != buf => Some(*h),
+                    _ => None,
+                };
+                let filled = if let Some(h) = held {
+                    let own = bl.operators.iter().any(|o| {
+                        matches!(o.unspan(), Value::Set(w, rhs)
+                            if *w == h && self.answers_beside_buffer(rhs))
+                    });
+                    if own && !self.first_pass {
+                        let mut ops = self.fill_buffer_from(buf, h, elm);
+                        ops.push(Value::Var(buf));
+                        if let Some(last) = bl.operators.last_mut() {
+                            *last = Value::Insert(ops);
+                        }
+                    }
+                    own
+                } else {
+                    bl.operators
+                        .last_mut()
+                        .is_some_and(|last| self.fill_exit(last, buf, elm))
+                };
+                if filled && !self.first_pass {
+                    bl.result = Self::answers_buffer_type(&bl.result, elm, buf);
+                }
+                filled
+            }
+            _ => false,
+        }
+    }
 }
 
 /// `LOFT_NO_SLICE_TAIL_DELIVERY=1` (loft#2998): a tail that is a slice or a file read hands back

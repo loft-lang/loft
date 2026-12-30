@@ -3628,6 +3628,7 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       code = match code { NdBlock { block: fb } => ir::NdBlock { block: [el_ex_deliver_exit::fill_forwarder_binds(e, vars, fb[0]!, buf) ?? fb[0]!] }, _ => code };
     }
   }
+  code = el_ex_deliver_exit::fill_buffer_at_exits(e, vars, code);
   match code {
     NdBlock { block } => {
       bl = block[0];

@@ -935,6 +935,7 @@ fn rewrite(
     let kbuf = inner.hidden_return_buffer_attr();
     let buf_tp = kbuf.map(|k| inner.attributes()[k].typedef.clone());
     let vector = crate::shared_call::vector_buffer(data, key.inner).is_some();
+    let in_buffer = !inner.returned.depend().is_empty();
     let vars = &mut data.definitions[f as usize].variables;
     let mut args: Vec<Value> = key.args.iter().map(|a| Value::Var(*a)).collect();
     let mut prelude = Vec::new();
@@ -946,6 +947,11 @@ fn rewrite(
         if vector {
             // Declared in the body's prologue beside the parser's own buffers.
             prologue = Some(Value::Set(buf, Box::new(Value::Null)));
+            // A callee that answers the buffer it is handed leaves the list there: the local
+            // names it and the buffer's own release ends it, as for `v = f(…)` (loft#3540).
+            if in_buffer {
+                vars.set_type(local, ret_tp.with_deps(&crate::data::Deps::frame1(buf)));
+            }
         } else {
             prelude.push(Value::Set(buf, Box::new(Value::Null)));
         }

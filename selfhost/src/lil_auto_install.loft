@@ -214,7 +214,7 @@ fn newest(name: text, kept: el_ask_registry::Kept) -> text {
   if is_set("LOFT_OFFLINE") || is_set("LOFT_NO_UPGRADE_NOTICE") {
     return "";
   }
-  newest_known(name, kept, lil_install::default_options(LOFT_VERSION))
+  newest_known(name, kept, lil_install::default_options(lil_version::effective_version()))
 }
 
 pub fn newest_known(name: text, kept: el_ask_registry::Kept, o: const lil_install::Options) -> text {
