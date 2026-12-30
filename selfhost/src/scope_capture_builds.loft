@@ -1890,7 +1890,7 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   adopted_work_refs(b, rhs, f, scope_fn::def_nr(b, "OpDatabase"), minted);
   // A buffer reset behind a bind that took its store (`@FR-H-Move`) holds nothing: the local is
   // that store's one name (loft#3239).
-  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  moved = scope_inline_returns::moved_join_holders(b, rhs, f);
   bufs = [for m in minted if !scope_fn::has(moved, m) { m }];
   if len(bufs) == 0 {
     list_remove(w.minted, v);
@@ -2040,7 +2040,7 @@ fn join_arm_stores(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> vector<inte
   }
   // A `??` whose value the bind took whole (`@FR-H-Move`) is no join: its temps were reset behind
   // the bind, and the destination owns whichever store ran (loft#3239).
-  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  moved = scope_inline_returns::moved_join_holders(b, rhs, f);
   for a in out {
     if !scope_fn::has(moved, a) { return out; }
   }

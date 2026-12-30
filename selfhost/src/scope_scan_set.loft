@@ -892,7 +892,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   }
   // `@FR-H-Move`: the owned-join `??` a bind took moves into `v`; its
   // subject temp and the temps holding its defaults are reset behind the bind.
-  moved_joins = scope_inline_returns::moved_join_holders(value, f);
+  moved_joins = scope_inline_returns::moved_join_holders(b, value, f);
   if len(moved_joins) > 0 {
     unmoved: vector<integer> = [];
     for vt in viewed {
@@ -1925,7 +1925,7 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
   adopted: vector<integer> = [];
   scope_capture_builds::adopted_work_refs(b, unspanned, f, s.ops.database, adopted);
   // `@FR-H-Move` — a work-ref an owned-join bind took is reset behind it: never paired.
-  moved_joins = scope_inline_returns::moved_join_holders(rhs, f);
+  moved_joins = scope_inline_returns::moved_join_holders(b, rhs, f);
   for av in adopted {
     if av == v || scope_fn::has(moved_joins, av) {
       continue;
