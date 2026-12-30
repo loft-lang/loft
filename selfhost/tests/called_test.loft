@@ -202,10 +202,10 @@ fn test_each_change_of_a_layout_is_told_next() { called::part_holds("calls_upgra
 
 // One by one again: a constant that is written, an elided copy with its hooks, an overflow nobody defends, writes that
 // land nowhere, a fault without a place, a default of a function, a name of two libraries, and what is misspelt.
-fn test_what_a_program_of_its_own_answers() { called::part_holds("calls_answers", 43, 0, 4); }
-fn test_what_a_program_of_its_own_answers_next() { called::part_holds("calls_answers", 43, 1, 4); }
-fn test_what_a_program_of_its_own_answers_last() { called::part_holds("calls_answers", 43, 2, 4); }
-fn test_what_a_program_of_its_own_answers_at_the_end() { called::part_holds("calls_answers", 43, 3, 4); }
+fn test_what_a_program_of_its_own_answers() { called::part_holds("calls_answers", 44, 0, 4); }
+fn test_what_a_program_of_its_own_answers_next() { called::part_holds("calls_answers", 44, 1, 4); }
+fn test_what_a_program_of_its_own_answers_last() { called::part_holds("calls_answers", 44, 2, 4); }
+fn test_what_a_program_of_its_own_answers_at_the_end() { called::part_holds("calls_answers", 44, 3, 4); }
 
 // Sessions of the prompt: what is whole and what waits for more, and what each kind of value reads as in a later input.
 fn test_what_a_session_keeps() { called::holds("calls_sessions", 12); }

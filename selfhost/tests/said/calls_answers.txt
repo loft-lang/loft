@@ -2159,3 +2159,25 @@ level = info
 --- counts log.txt
 7   used 
 --- gone log.txt
+=== a_thousand_dropped_writes_at_one_place_are_rate_limited
+--- file p.loft
+struct P { x: integer, t: text }
+fn main() {
+  q: P? = null;
+  for _ in 0..1000 { q.x = 9; }
+  println("q={q == null}");
+}
+--- file log.conf
+[log]
+file = log.txt
+level = info
+--- loft 0 --interpret p.loft
+q=true
+--- counts log.txt
+5 [write_dropped]
+--- gone log.txt
+--- loft 0 --native p.loft
+q=true
+--- counts log.txt
+5 [write_dropped]
+--- gone log.txt
