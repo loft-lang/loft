@@ -69,6 +69,7 @@ selfhost_files! {
     the_selfhost_frame_tests_pass => "frame_test.loft",
     the_selfhost_frame_step_tests_pass => "frame_step_test.loft",
     the_selfhost_governing_lock_tests_pass => "governing_lock_test.loft",
+    the_selfhost_host_call_tests_pass => "host_call_test.loft",
     the_selfhost_integrity_tests_pass => "integrity_test.loft",
     the_selfhost_key_names_tests_pass => "key_names_test.loft",
     the_selfhost_kept_file_tests_pass => "kept_file_test.loft",
