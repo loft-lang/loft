@@ -134,11 +134,19 @@ fn over_type_var(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
+// Is `t` a tuple with a member `T?` of a type variable (`vector<(T?, integer)>`)?
+fn absent_member_of_var(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyTuple { elems } => len([for m in elems if m is TyOptional && el_types::type_var(e, el_types::base(m)) >= 0 { 1 }]) > 0,
+    _ => false
+  }
+}
+
 // `Parser::open_literal_element`: the element a parameter `vector<T?>` of a template declares, at
 // any depth of vectors; `TyVoid` for a parameter over anything else.
 fn open_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match el_types::base(t) {
-    TyVector { inner } => if el_types::stores_nullable(e, inner) || !(open_element(e, inner) is TyVoid) { inner } else { ir::TyVoid },
+    TyVector { inner } => if el_types::stores_nullable(e, inner) || absent_member_of_var(e, inner) || !(open_element(e, inner) is TyVoid) { inner } else { ir::TyVoid },
     _ => ir::TyVoid
   }
 }

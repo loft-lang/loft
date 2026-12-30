@@ -1,0 +1,96 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rule: `@FR-B-Ref-Uniform` (loft#3548).
+// A link is the place it names whatever that place is, so a tuple written whole through a local link to
+// a list element or to a field is written there, member by member.
+//
+// Axes it MOVES: the place (an element, a field, a local tuple, an element behind a `&` parameter); what
+//   the members are (numbers, a text, a record, a list, two lists); how the new tuple comes (written out,
+//   a local, another element, a call, its own members changed over).
+// Axes it HOLDS: no member may be absent: a link to such a tuple is refused where it is made.
+//
+// @falsified-at: 8653e6f52 — the write went over the start of the store, not to the place.
+//   CHANNEL: a wrong value, and nothing said, or a crash; compiled, a refusal.
+//   WITNESS: `v = [(1, 1)]; e = &v[0]; e = (9, 2); v[0].0`.
+//   ARMED: no instrument; the values are asserted.
+//   HOLDS: interpreted, `test_what_was_right` passes there; compiled, the whole file was refused.
+
+struct Leaf {
+  n: integer
+}
+
+struct Box {
+  t: (vector<integer>, integer)
+}
+
+fn made() -> (vector<integer>, integer) {
+  ([1, 2], 2)
+}
+
+fn put(t: &(vector<integer>, integer)) {
+  t = ([9], 2);
+}
+
+#test
+fn test_the_members() {
+  a = [(1, 1), (5, 5)];
+  e = &a[1];
+  e = (9, 2);
+  assert("{a[0].0} {a[0].1} {a[1].0} {a[1].1}" == "1 1 9 2", "numbers: {a[0].0} {a[1].0}");
+  e.0 = 4;
+  assert("{a[1].0} {e.0}" == "4 4", "still the link: {a[1].0}");
+  b = [("a", 1)];
+  f = &b[0];
+  f = ("a text of its own", 2);
+  assert("{b[0].0} {b[0].1}" == "a text of its own 2", "a text: {b[0].0}");
+  c = [(Leaf { n: 1 }, 1)];
+  g = &c[0];
+  g = (Leaf { n: 9 }, 2);
+  assert("{c[0].0.n} {c[0].1}" == "9 2", "a record: {c[0].0.n}");
+  d = [([1], 1), ([7], 7)];
+  h = &d[0];
+  h = ([9, 8], 2);
+  assert("{d[0].0} {d[0].1} {d[1].0}" == "[9,8] 2 [7]", "a list: {d[0].0} {d[1].0}");
+}
+
+#test
+fn test_how_the_tuple_comes() {
+  v = [([1], 1), ([7], 7)];
+  e = &v[0];
+  l = [3];
+  e = (l, 2);
+  l += [4];
+  assert("{v[0].0} {v[0].1}" == "[3] 2", "a list of a local: {v[0].0}");
+  t = ([5], 3);
+  e = t;
+  assert("{v[0].0} {v[0].1}" == "[5] 3", "a local: {v[0].0}");
+  e = v[1];
+  assert("{v[0].0} {v[0].1} {v[1].0}" == "[7] 7 [7]", "another element: {v[0].0}");
+  w = [([1], [2])];
+  f = &w[0];
+  f = (f.1, f.0);
+  assert("{w[0].0} {w[0].1}" == "[2] [1]", "changed over: {w[0].0} {w[0].1}");
+}
+
+#test
+fn test_a_field() {
+  b = Box { t: ([1], 1) };
+  e = &b.t;
+  e = ([9], 2);
+  assert("{b.t.0} {b.t.1}" == "[9] 2", "{b.t.0} {b.t.1}");
+}
+
+#test
+fn test_what_was_right() {
+  v = [([5], 1)];
+  e = &v[0];
+  e = made();
+  assert("{v[0].0} {v[0].1}" == "[1,2] 2", "a call: {v[0].0}");
+  put(v[0]);
+  assert("{v[0].0} {v[0].1}" == "[9] 2", "a parameter: {v[0].0}");
+  t = ([1], 1);
+  f = &t;
+  f = ([9], 2);
+  assert("{t.0} {t.1}" == "[9] 2", "a local tuple: {t.0}");
+}

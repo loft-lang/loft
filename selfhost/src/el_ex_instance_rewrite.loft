@@ -232,6 +232,9 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       bl.operators = write_triplets(e, vars, [for o in bl.operators { rewrite_vector_writes(e, vars, o, stale, bound) }], stale, bound);
       ir::NdLoop { block: [bl] }
     },
+    // (A list in a tuple literal is filled there: `v[0] = ([x], 2)`.)
+    NdTuple { items } => ir::NdTuple { items: [for o in items { rewrite_vector_writes(e, vars, o, stale, bound) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
     NdInsert { items } => ir::NdInsert { items: write_triplets(e, vars, [for o in items { rewrite_vector_writes(e, vars, o, stale, bound) }], stale, bound) },
     NdParallel { arms } => ir::NdParallel { arms: [for o in arms { rewrite_vector_writes(e, vars, o, stale, bound) }] },
     NdSet { var, inner } => ir::NdSet { var: var, inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
@@ -417,7 +420,8 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
 // `OpPreAllocVector(v, n, size)`, takes the element width of the vector it reserves as that
 // vector's type stands in the instance — its storage element row's size — where the template
 // sized it for the parameter's placeholder.  A vector with no element row keeps the reservation
-// as written (capacity, which no read observes: `@FR-Col-Capacity`).
+// as written (capacity, which no read observes: `@FR-Col-Capacity`).  A `&vector<…>` parameter is
+// the vector it reaches.
 pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: instance_preallocs(e, vars, inner) },
@@ -428,7 +432,7 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
       if (el::def(e, def_nr).name == "OpPreAllocVector" || el::def(e, def_nr).name == "OpReserveVector") && len(a2) == 3 && a2[2]! is NdInt {
         match a2[0]! {
           NdVar { n: pv } => {
-            match el_types::base(el_vars::tp(vars, pv)) {
+            match el_types::base(el_types::unlink(el_vars::tp(vars, pv))) {
               // (Sized in the round that binds the last type variable: the width of a half-bound
               // element is nobody's, and asking for it would lay that element out.)
               TyVector { inner: pin } => if !el_types::names_type_var(e, pin) {
@@ -447,7 +451,7 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
       if el::def(e, def_nr).name == "OpAppendCopy" && len(a2) == 3 {
         match el_ir::unspan(a2[0]!) {
           NdVar { n: rpv } => {
-            match el_types::base(el_vars::tp(vars, rpv)) {
+            match el_types::base(el_types::unlink(el_vars::tp(vars, rpv))) {
               TyVector { inner: rpin } => if !el_types::names_type_var(e, rpin) {
                 rperow = el_schema::content_type(e, el_types::without_deps(rpin));
                 rpvrow = if rperow >= 0 { el_schema::vector_type(e, rperow) } else { -1 };
@@ -464,7 +468,7 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
       if (el::def(e, def_nr).name == "OpNewRecord" || el::def(e, def_nr).name == "OpFinishRecord") && len(a2) >= 3 && a2[len(a2) - 2]! == ir::NdInt { n: el_schema::NO_TYPE } && a2[len(a2) - 1]! == ir::NdInt { n: el_schema::NO_TYPE } {
         match el_ir::unspan(a2[0]!) {
           NdVar { n: nrv } => {
-            match el_types::base(el_vars::tp(vars, nrv)) {
+            match el_types::base(el_types::unlink(el_vars::tp(vars, nrv))) {
               // (An element that still names a type variable waits for the round that binds it:
               // a row written now would stay, and be a half-bound element's.)
               TyVector { inner: nrin } => if !el_types::names_type_var(e, nrin) {
@@ -515,7 +519,7 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
       if (el::def(e, def_nr).name == "OpGetVector" || el::def(e, def_nr).name == "OpGetVectorNullable") && len(a2) == 3 && a2[1]! == ir::NdInt { n: 0 } {
         match el_ir::unspan(a2[0]!) {
           NdVar { n: gpv } => {
-            match el_types::base(el_vars::tp(vars, gpv)) {
+            match el_types::base(el_types::unlink(el_vars::tp(vars, gpv))) {
               TyVector { inner: gpin } => if !el_types::names_type_var(e, gpin) {
                 match el_types::base(gpin) {
                   TyTuple { elems: gpte } => {

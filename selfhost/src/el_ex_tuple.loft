@@ -114,7 +114,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     saved_lh = ex(ir::NdNull, vars.lambda_hint);
     // (A vector literal against a member declared `vector<τ?>` takes that element type too: its
     // own items are dense, and `vector<τ>` is no `vector<τ?>`, `@FR-N-Shape`.)
-    opt_vec_want = n#index < len(want_elems) && (e.p.nodes[n] is SVecLit) && match el_types::base(want_elems[n#index]!) { TyVector { inner: ovi } => ovi is TyOptional, _ => false };
+    opt_vec_want = n#index < len(want_elems) && (e.p.nodes[n] is SVecLit) && match el_types::base(want_elems[n#index]!) { TyVector { inner: ovi } => holds_absent(e, ovi), _ => false };
     if n#index < len(want_elems) && (keyed_kind(el_types::base(want_elems[n#index]!)) || opt_vec_want || el_ex_format::interpolation_target(e, want_elems[n#index]!) >= 0) {
       vars.expect_node = n;
       vars.expect = want_elems[n#index]!;
@@ -4012,6 +4012,19 @@ fn untag_nested_tuple_read(e: el::El, vars: el_vars::Vars, node: ir::Node, elems
   }
 }
 
+// Does a list's element hold a value that may be absent: the element itself, or a member of the tuple
+// it is (`vector<(τ?, σ)>`), at any depth?
+pub fn holds_absent(e: el::El, tp: ir::TypeT) -> boolean {
+  if tp is TyOptional || is_nullable_wrapper(e, tp) {
+    return true;
+  }
+  match tp {
+    TyTuple { elems } => len([for m in elems if holds_absent(e, m) { 1 }]) > 0,
+    TyVector { inner } => holds_absent(e, inner),
+    _ => false
+  }
+}
+
 fn has_nullable_wrapper(e: el::El, tp: ir::TypeT) -> boolean {
   if is_nullable_wrapper(e, tp) {
     return true;
@@ -4274,6 +4287,22 @@ fn first_member_offset(e: el::El, elems: vector<ir::TypeT>) -> integer {
     TyTuple { elems: sub } => off + first_member_offset(e, sub),
     _ => off
   }
+}
+
+// A whole tuple written into a tuple field of a generic's record, in an instance (`b.t = (x, 2)`,
+// `@FR-E-Asgn`): each member at its place, as the concrete twin's write is.
+pub fn open_tuple_field_write(e: el::El, vars: el_vars::Vars, read: ir::Node, tp: ir::TypeT, x: Ex) -> ir::Node? {
+  want = match tp { TyTuple { elems } => elems, _ => return null };
+  first = match peel_leaf_tuple_lhs(e, el_ir::unspan(read)) { NdCall { args } => args, _ => return null };
+  at = match el_ir::unspan(first[1] ?? ir::NdNull) { NdInt { n } => n, _ => return null };
+  saved = e.first_pass;
+  e.first_pass = false;
+  held = unbox_for_declared(e, vars, x, tp);
+  made = if held.tp is TyTuple { el_ex_closure::tuple_declared(e, vars, held, want) } else { null };
+  given = if made == null { held } else { ex(made!, el_ex_closure::converted_tuple_type(made!, held, want)) };
+  out = el_place_write::tuple_place_write(e, vars, want, first[0]!, at - first_member_offset(e, want), given.code, given.tp, "tuple_field_set_via_assign");
+  e.first_pass = saved;
+  out
 }
 
 pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple_reads: vector<ir::Node>, rhs: integer, element: boolean = false) -> Ex {

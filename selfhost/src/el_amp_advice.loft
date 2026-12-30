@@ -332,6 +332,10 @@ fn body_modifies_any(e: el::El, vtypes: vector<ir::TypeT>, amp_links: vector<int
       if bnm == "tvparamset" && len(bops) > 0 && direct.contains(match el_ir::unspan(bops[0]!) { NdInt { n: pvn } => pvn, _ => -1 }) {
         return true;
       }
+      // (…and so does a tuple of a type variable into an element, `v[0] = (x, 2)`.)
+      if bnm == "tvtupleelem" && len(bops) > 0 && reads_any(bops[0]!, field_targets) {
+        return true;
+      }
       if (bnm == "tvinsert" || bnm == "tvreverse") && len(bops) > 0 && reads_any(bops[0]!, field_targets) {
         return true;
       }

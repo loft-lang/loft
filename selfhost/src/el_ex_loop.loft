@@ -2324,6 +2324,16 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       converted = true;
     } else if declared is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(declared)), in_t) {
       in_t = el_types::without_deps(declared);
+    } else if el_types::base(declared) is TyTuple && el_types::base(in_t) is TyTuple && !el_types::is_equal(e, el_types::without_deps(declared), in_t) {
+      // `@FR-C-Tuple`: a tuple whose member may be absent in the list the result declares is
+      // converted member by member, as a list literal's item is.
+      wide_ms = match el_ex_tuple::tuple_hint_type(e, declared) { TyTuple { elems: wms } => wms, _ => [] };
+      wide_code = if e.first_pass { null } else { el_ex_closure::tuple_declared(e, vars, ex(conv_body, b.tp), wide_ms) };
+      if wide_code != null {
+        in_t = el_types::without_deps(declared);
+        conv_body = wide_code!;
+        converted = true;
+      }
     }
   }
   if el_types::is_unknown(in_t) || el_types::is_unknown(elem) {

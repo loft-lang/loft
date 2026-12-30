@@ -2217,6 +2217,12 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   ft = el::def(e, cd).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
   read = field_get(e, cd, fnr, recv) ?? ir::NdNull;
   fb = el_types::base(ft);
+  if fb is TyTuple && len(val_tp) == 1 && !append {
+    written = el_ex_tuple::open_tuple_field_write(e, vars, read, fb, ex(val, val_tp[0]!));
+    if written != null {
+      return written!;
+    }
+  }
   if fb is TyVector {
     // `@FR-E-Asgn`: the field is emptied and refilled from the value, as the twin's write does.
     if len(val_tp) == 1 && (el_types::base(val_tp[0]!) is TyVector) {
