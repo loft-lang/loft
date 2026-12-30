@@ -204,3 +204,75 @@ loft: test base shared — use alpha;
 loft: test base shared — use beta;
 loft: test base shared — use base925;
 loft: test base shared — #cwd use alpha;
+=== the_advice_is_given_where_a_write_follows_the_disturbance
+--- file order.loft
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn add(s: S, n: N) -> integer { s.nodes += [n]; len(s.nodes) - 1 }
+fn after(s: S) -> integer {
+  match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+}
+fn ahead(s: S) -> integer {
+  match s.nodes[0] { N { xs } => { xs += [7]; k = add(s, N { xs: [] }); k + len(xs) } }
+}
+fn alone(s: S) -> integer {
+  match s.nodes[0] { N { xs } => { xs += [7]; len(xs) } }
+}
+fn main() {
+  a = S { nodes: [N { xs: [1, 2] }] }; print("{after(a)} {a.nodes[0].xs} ");
+  b = S { nodes: [N { xs: [1, 2] }] }; print("{ahead(b)} {b.nodes[0].xs} ");
+  c = S { nodes: [N { xs: [1, 2] }] }; print("{alone(c)} {c.nodes[0].xs}\n");
+}
+--- loft 0 --interpret order.loft
+4 [1,2] 4 [1,2,7] 3 [1,2,7]
+advice[view-copied]: in `after`, `xs` was copied out of `s` because `s` grows inside the call to `add` while `xs` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `xs` no longer reach `s`.
+  --> order.loft:5
+  |
+5 |   match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+  |   ^
+
+warning[lost-write]: 'xs' keeps the value it matched, and nothing reads it after this write — the write is LOST. The place it was matched in has got a new value, so the write lands in the old one.
+  --> order.loft:5
+  |
+5 |   match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+  |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 --native order.loft
+4 [1,2] 4 [1,2,7] 3 [1,2,7]
+advice[view-copied]: in `after`, `xs` was copied out of `s` because `s` grows inside the call to `add` while `xs` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `xs` no longer reach `s`.
+  --> order.loft:5
+  |
+5 |   match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+  |   ^
+
+warning[lost-write]: 'xs' keeps the value it matched, and nothing reads it after this write — the write is LOST. The place it was matched in has got a new value, so the write lands in the old one.
+  --> order.loft:5
+  |
+5 |   match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+  |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_nullable_scalar_local_reads_its_value_or_null
+--- file q.loft
+fn shown(v: ArgValue) -> text {
+  match v {
+    NullVal => "null",
+    BoolVal { b } => "{b}",
+    IntVal { n } => "{n}",
+    LongVal { n } => "{n}",
+    FloatVal { f } => "{f}",
+    CharVal { c } => "{c}",
+    OtherVal { description } => "other {description}",
+    _ => "?"
+  }
+}
+fn main() {
+  a: integer? = null; b: integer? = 5; c: float? = null; d: boolean? = true; e: character? = 'k';
+  st = stack_trace();
+  got = "";
+  for v in st[0].variables { if len(v.name) == 1 { got += "{v.name}={shown(v.value)};"; } }
+  println("{got} {a ?? 0}{b ?? 0}{c ?? 0.0}{d ?? false}{e ?? 'q'}");
+}
+--- loft 0 --interpret q.loft
+a=null;b=5;c=null;d=true;e=k; 050truek

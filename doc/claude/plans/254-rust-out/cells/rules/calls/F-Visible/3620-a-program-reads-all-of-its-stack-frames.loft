@@ -1,0 +1,42 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Visible, loft#3620 — what the standard library hands out, a program may read: the file of a stack frame, the
+// type of a variable and the value of every kind.  The file is named from the program's directory on both backends.
+//
+// @falsified-at: 0a1dcdde88 — `--interpret` and `--native`: "field `file` of `StackFrame` is not `pub`".
+// CHANNEL: a compile error, and the asserts.
+// WITNESS: "field `file` of `StackFrame` is not `pub` in `04_stacktrace`"; a path from the root of the machine.
+// HOLDS: a compiled frame has no variables (STACKTRACE.md, ST-6), so there the loop over them runs zero times.
+fn shown(v: ArgValue) -> text {
+  match v {
+    NullVal => "null",
+    BoolVal { b } => "{b}",
+    IntVal { n } => "{n}",
+    LongVal { n } => "{n}",
+    FloatVal { f } => "{f}",
+    SingleVal { f } => "{f}",
+    CharVal { c } => "{c}",
+    TextVal { t } => t,
+    RefVal { store, rec, pos } => if store >= 0 && rec >= 0 && pos >= 0 { "record" } else { "no record" },
+    FnVal { d_nr } => if d_nr >= 0 { "function" } else { "no function" },
+    OtherVal { description } => description
+  }
+}
+
+fn within(flag: boolean, half: float, short: single, letter: character) -> text {
+  st = stack_trace();
+  here = st[len(st) - 1]!;
+  assert(here.function == "within", here.function);
+  assert(here.file.ends_with("3620-a-program-reads-all-of-its-stack-frames.loft") && !here.file.starts_with("/"), here.file);
+  got = "";
+  for v in here.arguments { got += "{v.name}:{v.type_name}={shown(v.value)} "; }
+  // (Read again, so that none of them ends before the frames are taken.)
+  assert(flag && half > 0.0 && short > 0.0 as single && letter == 'k');
+  got
+}
+
+fn main() {
+  got = within(true, 0.5, 0.25 as single, 'k');
+  assert(got == "" || got == "flag:boolean=true half:float=0.5 short:single=0.25 letter:character=k ", got);
+}

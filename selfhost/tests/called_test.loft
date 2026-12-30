@@ -122,6 +122,12 @@ fn test_a_release_reads_no_freed_memory() { called::holds("calls_poison", 4); }
 // Which of two copies of one value could have been a move.
 fn test_which_copy_is_named() { called::holds("calls_copies", 13); }
 
+// What a frame holds: the place, the life and the borrows of each variable, as `introspect` and the debugger tell them.
+fn test_what_a_frame_holds() { called::holds("calls_frames", 15); }
+
+// Which name a refusal gives, and what a library's function tells in a log and in the reports of its stores.
+fn test_what_a_library_is_told_by() { called::holds("calls_libraries_told", 7); }
+
 // A library that asks for a process of its own (`placement`) answers as one beside the program does.
 fn test_a_library_in_another_process_answers_the_same() { called::holds("calls_placement", 19); }
 

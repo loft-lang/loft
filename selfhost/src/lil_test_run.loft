@@ -1051,6 +1051,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     crt::test_arm(true);
     crt::strict_reset();
     s = state::new_state(img, 1 << 16);
+    lil_fault::name_frames(s, img, b, lil_fault::program_root(canonical_path(def.position.file)));
     s.log_faults = (env_variable("LOFT_LOG_CONF") ?? "") != "";
     if ebase != 0 {
       s.ebase = ebase;
@@ -1403,6 +1404,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     return code;
   }
   s = state::new_state(img, 1 << 16);
+  lil_fault::name_frames(s, img, b, lil_fault::program_root(canonical_path(prog_path)));
   s.log_faults = true;
   crt::program_run(true);
   mark = crt::serial_now();
@@ -1489,6 +1491,7 @@ fn run_its_functions(b: ir::Bundle, img: ir::RunImage, ann: lil_test_ann::Annota
     name = b.data.definitions[d]!.name[2..];
     crt::strict_reset();
     s = state::new_state(img, 1 << 16);
+    lil_fault::name_frames(s, img, b, root);
     s.log_faults = true;
     mark = crt::serial_now();
     ok = fill_run::run_def(b, img, s, d) && s.fault == "";

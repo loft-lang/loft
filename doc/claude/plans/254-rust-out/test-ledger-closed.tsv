@@ -3805,3 +3805,78 @@ engine_host_probe.rs	persistent_state_repeated_dispatch	closed: selfhost/tests/k
 native_ext.rs	native_integer_function	leaves: the calls by which a Rust program gives loft its own functions
 native_ext.rs	native_symbol_name_differs_from_fn_name	leaves: the calls by which a Rust program gives loft its own functions
 native_abi_contract.rs	the_check_detects_a_deliberate_mismatch	leaves: what the crates of Rust export
+loop_binding_view.rs	the_fixture_still_declares_item_after_holder	leaves: it holds the order of two declarations in a file that only the Rust tests beside it read
+parse_errors.rs	emit_repro_produces_runnable_loft_file	leaves: how the Rust test harness writes the program of a test to a file, a feature of its build
+spans_on_ir.rs	binary_mod_wraps_in_span	leaves: the node by which the Rust tree carries a place; that a fault names its line is held over said/runtime_errors.txt
+spans_on_ir.rs	source_spans_populated_at_codegen	leaves: the table by which the Rust interpreter finds the place of an operator; that a fault names its line is held over said/runtime_errors.txt
+ir_schema_roundtrip.rs	a_const_parameter_survives_both_codecs	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
+frame_vars.rs	dump_format_smoke_test	leaves: a listing that no command and no switch asks for; `loft debug` shows the variables of a frame (said/calls_frames.txt)
+frame_vars.rs	execute_log_with_dump_does_not_crash	leaves: a listing that no command and no switch asks for; `loft debug` shows the variables of a frame (said/calls_frames.txt)
+frame_vars.rs	reserve_poison_fires_on_uninit_slot_read	leaves: it asks the stack of the Rust interpreter through its own functions; what LOFT_POISON finds in a program is held by said/calls_poison.txt
+frame_vars.rs	liveness_range_populated	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+plan25_nullable_enum.rs	null_variant_is_unit_some_carries_the_struct_payload	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+plan25_nullable_enum.rs	payload_field_types_match_the_struct	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+plan25_nullable_enum.rs	is_idempotent_and_marked_synthetic	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+frame_vars.rs	integer_variable_layout	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+frame_vars.rs	iter_yields_function_variables	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+frame_vars.rs	liveness_marks_dead_variables	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+frame_vars.rs	iter_does_not_mutate_state	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+frame_vars.rs	iter_var_nr_matches_codegen	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+frame_vars.rs	iter_var_nr_matches_codegen_file_content	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+frame_vars.rs	arg_text_uses_str_layout	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+frame_vars.rs	a_retargeted_append_source_is_not_a_runtime_local	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+frame_vars.rs	a_fn_ref_return_borrows_the_argument_in_the_callers_space_for_every_kind	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+frame_vars.rs	a_tuple_literal_projection_borrows_every_source_its_base_does	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+heap_sound.rs	a_buffer_whose_store_an_owner_took_is_never_released_twice	closed: selfhost/tests/called_test.loft::test_what_a_library_is_told_by
+imports.rs	a_constant_behind_a_bare_use_names_the_import_cure	closed: selfhost/tests/called_test.loft::test_what_a_library_is_told_by
+imports.rs	a_name_two_imports_deep_names_the_library_that_has_it	closed: selfhost/tests/called_test.loft::test_what_a_library_is_told_by
+log_threads.rs	a_changed_config_is_read_during_a_par	closed: selfhost/tests/called_test.loft::test_what_values_become
+nrvo_layout.rs	a_tail_local_is_handed_to_its_bind_whatever_the_layout	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+nrvo_layout.rs	a_statement_between_the_bind_and_the_tail_keeps_the_work_ref	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+nrvo_layout.rs	a_call_reading_the_tail_local_keeps_its_work_ref	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+package_layout.rs	i826_mutual_use_names_the_import_cure	closed: selfhost/tests/called_test.loft::test_what_a_library_is_told_by
+per_file_layouts.rs	a_test_file_that_adds_a_keyed_collection_still_passes	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer
+placement_parity.rs	the_lifetime_report_is_clean_over_a_placed_program	closed: selfhost/tests/called_test.loft::test_what_a_library_is_told_by
+placement_remote.rs	a_remote_library_with_no_address_refuses_and_says_which_variable	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer_next
+plan25_nullable_enum.rs	synthesises_a_two_variant_enum	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+qq_null_typing.rs	null_literal_into_nonnull_is_reported	closed: selfhost/tests/called_test.loft::test_what_programs_answer
+qq_null_typing.rs	nullable_var_into_nonnull_is_reported	closed: selfhost/tests/called_test.loft::test_what_programs_answer_next
+read_after_move.rs	a_legal_program_is_not_refused	closed: selfhost/tests/called_test.loft::test_what_programs_answer
+record_ptr.rs	the_cells_hold_on_both_backends_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer
+retbuf_reuse.rs	the_buffer_reuse_gate_is_what_keeps_an_escaping_result_alive	closed: selfhost/tests/called_test.loft::test_what_programs_answer_next
+retbuf_reuse.rs	the_buffer_reuse_gate_is_what_keeps_a_reassigned_result_alive	closed: selfhost/tests/called_test.loft::test_what_programs_answer_last
+runtime_logging.rs	an_index_out_of_range_is_logged_once_for_every_kind_of_list	closed: selfhost/tests/called_test.loft::test_what_a_library_is_told_by
+runtime_logging.rs	a_null_check_guards_a_read_in_a_library_function_that_answers_a_text	closed: selfhost/tests/called_test.loft::test_what_a_library_is_told_by
+slice_copy.rs	the_copy_and_the_loop_answer_the_same_lines_on_both_backends	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer_next
+stdlib_namespace.rs	a_program_defines_every_private_stdlib_name	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer
+store_lifetime_1522.rs	rebind_keeps_the_buffers_store_interpret	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer_next
+store_lifetime_1522.rs	rebind_keeps_the_buffers_store_native	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer
+store_lifetime_1522.rs	rebind_keeps_the_buffers_store_strict_interpret	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer_next
+store_lifetime_1522.rs	rebind_keeps_the_buffers_store_strict_native	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer
+store_memory_limit.rs	an_ordinary_test_run_is_not_disturbed_by_the_ceiling	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer_next
+store_memory_limit.rs	the_default_ceiling_reaches_a_compiled_test	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer_next
+store_upgrade.rs	an_unchanged_layout_is_the_identity	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	an_added_field_takes_its_default	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+store_upgrade.rs	a_removed_field_is_not_kept	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	a_removed_and_an_added_field_look_like_a_rename	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+store_upgrade.rs	a_widened_number_is_converted	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	a_narrowed_number_is_refused	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+store_upgrade.rs	a_shifted_range_of_the_same_width_is_refused	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	a_value_that_lost_its_question_mark_is_admitted	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+store_upgrade.rs	an_out_of_line_record_of_another_type_is_refused_by_its_kind	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	a_changed_enum_that_holds_itself_is_converted	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+store_upgrade.rs	a_changed_kind_is_refused	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	a_field_holding_another_struct_is_refused	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+store_upgrade.rs	a_value_held_out_of_line_is_carried	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	a_closure_with_other_captures_is_still_refused	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+store_upgrade.rs	a_nested_struct_change_is_found_through_its_field	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	an_enum_variant_added_or_removed	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+store_upgrade.rs	a_changed_key_rebuilds_the_collection	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	a_changed_collection_kind_is_refused	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+store_upgrade.rs	the_linked_flip_both_directions	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	a_reference_without_its_recorded_target_is_refused	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told
+store_upgrade.rs	a_reference_with_its_recorded_target_is_carried	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+store_upgrade.rs	an_added_or_removed_child_field_upgrades	closed: selfhost/tests/called_test.loft::test_each_change_of_a_layout_is_told_next
+vector_capacity.rs	a_vector_too_large_for_a_store_stops_the_program	closed: selfhost/tests/called_test.loft::test_what_programs_answer_last
+vector_literal_element.rs	a_nested_vector_has_one_definition_and_it_holds_the_store_type	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
+view_field.rs	a_tuple_leaves_the_free_that_asks_what_the_return_hands_up	closed: selfhost/tests/called_test.loft::test_what_replayed_programs_answer
