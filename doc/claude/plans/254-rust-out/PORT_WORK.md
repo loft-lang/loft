@@ -70,8 +70,13 @@ group by itself as soon as it passes: a small offer is joined the same evening.
 - **`G-Mono`, a lambda in a generic**: `2947-a-lambda-in-a-generic-answers-what-its-twin-answers-whatever-it-captured`
   answers "nullable 42", and `a-lambda-in-a-generic-answers-an-absent-list-as-absent` a list of 2233 where there is none.
 - **`B-Scope/a-read-in-its-own-binding-names-its-ways-out-refused`** ends with another text than the Rust.
-- **The corpus does not end**: your batches and the runner beside the stages are joined.  The next run on GitHub says
-  how many of the 4,290 programs it reaches; read it first, and take the slowest ten when it still stops at its time.
+- **The corpus does not end, and the ordinary programs are not the reason.**  In the last run one part of four came to
+  its end: 1153 of 1159 programs right, at 50 to 60 programs a minute.  Another part reached 44 of 1123, since the long
+  tests of `selfhost/tests/` stand first and took its whole time.  The order of the run is changed by another hand;
+  yours are the long tests: `called_test`, `pages_run_test`, `env_switches_test`, `placement_test` and `images_test`
+  took five minutes or more each, `op_names_test` and `publish_test` came past their limit or near it.
+- **New in that run**, both halves: `debug_reverse_test` and `profile_inproc_test` end with exit 1 (`selfhost/tests/`).
+  `said_lints_test` fails in `test_entry_signature` with the Rust loft too: that one is not yours.
 - **Past their time limit in the last full round**, in `selfhost/tests/`: nine tests are inside it on this machine since
   their module lists were cut; the next round says whether they are on GitHub (`store_records_test` had 240 of 300 s).
   A module list is cut by moving a shared rule to where both can read it, never by writing it twice:
