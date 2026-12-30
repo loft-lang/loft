@@ -67,7 +67,8 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   two package programs of `F-Surface` (`a-package-publishes-only-…`, `a-package-share-reaches-…`).
 - **Past their time limit**, eight programs: `selfhost/tests/run_test.loft`, `fill_test.loft`,
   `debug_reverse_test.loft`, `bodies.loft`, `scope_check_test.loft`, `op_names_test.loft`,
-  `lifetime_report_test.loft`, `profile_test.loft` (which ended with exit code 1 on the base before).  The limit
+  `lifetime_report_test.loft`, `profile_test.loft` (which ended with exit code 1 on the base before).  In `bodies.loft`
+  one test fails as well: `test_a_body_on_records_waits_for_the_type_table`, "no table loaded".  The limit
   stays; find what is slow, or cut the file in parts that each stay inside it.  `store_records_test.loft` was on
   this list and passes now, so it is near the limit.
 - **`selfhost/tests/keygen_test.loft`** passes in the port where the Rust ends with exit code 1: say which is right.
