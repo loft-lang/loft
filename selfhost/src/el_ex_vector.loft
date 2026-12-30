@@ -55,6 +55,7 @@ use el_link_records;
 use el_ex_elsewhere;
 use el_ex_slot;
 use el_group;
+use el_ex_report;
 
 // The first field of record `d_nr` with no fixed width, as a path (`Self::first_unserialisable_field`),
 // or "": binary I/O writes and reads fixed-width records only.
@@ -2693,10 +2694,8 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       if ab_ok {
         ab_base = el_types::base(a.tp);
         ab_rec = (struct_ref(e, ab_base) >= 0 && !starts_with(el::def(e, struct_ref(e, ab_base)).name, "__tuple<")) || el_convert::struct_enum(ab_base);
-        if !e.first_pass && ab_rec {
-          a = ex(el_ex_binary::nullable_getter(e, a.code), a.tp);
-        } else if !e.first_pass && !(ab_base is TyVector || keyed_kind(ab_base)) {
-          a = ex(el_ex_base::nullable_arith(e, a.code, true), a.tp);
+        if !e.first_pass {
+          a = ex(el_ex_report::silence_guarded(e, a.code), a.tp);
         }
         if (a.tp is TyOptional) || (ab_base is TyReference) {
           if e.first_pass {
@@ -3036,6 +3035,14 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     present = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [x.code])]);
     return ex(el::cl(e, "OpNot", [present]), ir::TyBoolean);
   }
+  // A struct enum, nullable or not, by its own null test (`null_test`'s enum arm), of a slot too.
+  if op == "!" && el_convert::struct_enum(el_types::base(x.tp)) {
+    absent = el_ex_null::enum_null_test(e, vars, x.code, el_types::base(x.tp));
+    if absent != null {
+      absent_q = if e.first_pass { absent! } else { el_ex_report::silence_tag_test(e, absent!) };
+      return ex(el::cl(e, "OpNot", [el::cl(e, "OpNot", [absent_q])]), ir::TyBoolean);
+    }
+  }
   // (A struct-enum VARIANT reference — a checked cast's answer — is a reference too.)
   variant_ref = match el_types::base(x.tp) { TyReference { n: vrn } => vrn > 0 && el::def(e, vrn).def_type == el::DT_ENUM_VALUE, _ => false };
   if op == "!" && x.tp is TyOptional {
@@ -3057,16 +3064,9 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   if op == "!" && match x.tp { TyRefVar { inner: rli } => struct_ref(e, el_types::base(rli)) >= 0, _ => false } {
     return ex(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [x.code])]), ir::TyBoolean);
   }
-  // A record that is not declared nullable is tested the same way (it may hold the sentinel);
-  // a struct enum, nullable or not, by its own null test (`null_test`'s enum arm).
+  // A record that is not declared nullable is tested the same way (it may hold the sentinel).
   if op == "!" && (variant_ref || struct_ref(e, el_types::base(x.tp)) >= 0 && !starts_with(el::def(e, struct_ref(e, el_types::base(x.tp))).name, "__tuple<")) {
     return ex(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [x.code])]), ir::TyBoolean);
-  }
-  if op == "!" && el_convert::struct_enum(el_types::base(x.tp)) {
-    absent = el_ex_null::enum_null_test(e, vars, x.code, el_types::base(x.tp));
-    if absent != null {
-      return ex(el::cl(e, "OpNot", [el::cl(e, "OpNot", [absent!])]), ir::TyBoolean);
-    }
   }
   // `@FR-Op-Back` for a unary form: `-x` on a program's own type is `x.negate()`
   // (`unary_through_operator`), its type the method's (`@FR-Op-Result`).

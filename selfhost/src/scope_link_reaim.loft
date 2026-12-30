@@ -1130,28 +1130,37 @@ fn is_reshape_op(nm: text) -> boolean {
     || nm == "OpReverseVector"
 }
 
-fn collect_calls_in(n: ir::Node, calls: &vector<integer>, unseen: &boolean) {
+fn collect_calls_in(b: ir::Bundle, f: ir::Function, n: ir::Node, calls: &vector<integer>, unseen: &boolean) {
   match n {
-    NdCall { def_nr: c } => { calls += [c]; },
+    NdCall { def_nr: c, args } => {
+      // The buffer a function builds its own answer in holds nothing of the caller's yet.
+      own_buf_clear = scope_args::def_name(b, c) == "OpClearVector" && len(args) > 0 && match scope_fn::unspan(args[0]!) {
+        NdVar { n: v } => scope_fn::is_argument(f, v) && scope_fn::is_compiler_generated(f, v),
+        _ => false
+      };
+      if !own_buf_clear {
+        calls += [c];
+      }
+    },
     NdCallRef => { unseen = true; },
     _ => {}
   }
   match n {
-    NdSpan { inner: sub } => { collect_calls_in(sub, calls, unseen); },
-    NdCall { args: kids } => for kid in kids { collect_calls_in(kid, calls, unseen); },
-    NdCallRef { args: kids } => for kid in kids { collect_calls_in(kid, calls, unseen); },
-    NdBlock { block: body } => for kid in body[0]!.operators { collect_calls_in(kid, calls, unseen); },
-    NdLoop { block: body } => for kid in body[0]!.operators { collect_calls_in(kid, calls, unseen); },
-    NdInsert { items: kids } => for kid in kids { collect_calls_in(kid, calls, unseen); },
-    NdTuple { items: kids } => for kid in kids { collect_calls_in(kid, calls, unseen); },
-    NdParallel { arms: kids } => for kid in kids { collect_calls_in(kid, calls, unseen); },
-    NdSet { inner: sub } => { collect_calls_in(sub, calls, unseen); },
-    NdReturn { inner: sub } => { collect_calls_in(sub, calls, unseen); },
-    NdDrop { inner: sub } => { collect_calls_in(sub, calls, unseen); },
-    NdYield { inner: sub } => { collect_calls_in(sub, calls, unseen); },
-    NdTuplePut { inner: sub } => { collect_calls_in(sub, calls, unseen); },
-    NdIf { cond: when, t: yes, f: no } => { collect_calls_in(when, calls, unseen); collect_calls_in(yes, calls, unseen); collect_calls_in(no, calls, unseen); },
-    NdIter { create: made, next: walked, init: start } => { collect_calls_in(made, calls, unseen); collect_calls_in(walked, calls, unseen); collect_calls_in(start, calls, unseen); },
+    NdSpan { inner: sub } => { collect_calls_in(b, f, sub, calls, unseen); },
+    NdCall { args: kids } => for kid in kids { collect_calls_in(b, f, kid, calls, unseen); },
+    NdCallRef { args: kids } => for kid in kids { collect_calls_in(b, f, kid, calls, unseen); },
+    NdBlock { block: body } => for kid in body[0]!.operators { collect_calls_in(b, f, kid, calls, unseen); },
+    NdLoop { block: body } => for kid in body[0]!.operators { collect_calls_in(b, f, kid, calls, unseen); },
+    NdInsert { items: kids } => for kid in kids { collect_calls_in(b, f, kid, calls, unseen); },
+    NdTuple { items: kids } => for kid in kids { collect_calls_in(b, f, kid, calls, unseen); },
+    NdParallel { arms: kids } => for kid in kids { collect_calls_in(b, f, kid, calls, unseen); },
+    NdSet { inner: sub } => { collect_calls_in(b, f, sub, calls, unseen); },
+    NdReturn { inner: sub } => { collect_calls_in(b, f, sub, calls, unseen); },
+    NdDrop { inner: sub } => { collect_calls_in(b, f, sub, calls, unseen); },
+    NdYield { inner: sub } => { collect_calls_in(b, f, sub, calls, unseen); },
+    NdTuplePut { inner: sub } => { collect_calls_in(b, f, sub, calls, unseen); },
+    NdIf { cond: when, t: yes, f: no } => { collect_calls_in(b, f, when, calls, unseen); collect_calls_in(b, f, yes, calls, unseen); collect_calls_in(b, f, no, calls, unseen); },
+    NdIter { create: made, next: walked, init: start } => { collect_calls_in(b, f, made, calls, unseen); collect_calls_in(b, f, walked, calls, unseen); collect_calls_in(b, f, start, calls, unseen); },
     _ => {}
   }
 }
@@ -1192,7 +1201,7 @@ pub fn callee_appends_only(b: ir::Bundle, d: integer, seen: &vector<SeenCallee>)
   put_seen(seen, d, true);
   calls: vector<integer> = [];
   unseen = false;
-  collect_calls_in(code, calls, unseen);
+  collect_calls_in(b, def.variables, code, calls, unseen);
   ok = !unseen;
   if ok {
     for c in calls {

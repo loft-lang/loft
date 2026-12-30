@@ -442,6 +442,14 @@ pub fn given_main_dir() -> text {
   (env_variable("LOFT_SOURCE_ROOTS") ?? "").split('\n')[0] ?? ""
 }
 
+// `per_file::addressed_entry`: whose author the lints of a compilation of `entry` are addressed to
+// (`@FR-F-Package`).  A library job's root lies among the build's own files, and what it says of the
+// file it builds is said by the program, so it speaks to the program's author.
+pub fn addressed_entry(entry: text) -> text {
+  dir = given_main_dir();
+  if dir == "" || len(unit_use_binds()) == 0 { entry } else { "{dir}/{entry.basename()}" }
+}
+
 pub fn link_seed_path() -> text {
   (env_variable("LOFT_C_LINK_SEED") ?? "").trim()
 }

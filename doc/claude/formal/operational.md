@@ -577,7 +577,10 @@ a / b?          // refused — `?` is TIGHTEST: this is `a / (b?)`, a divisor of
 **In words.** The fault stays a *value*, never a halt (E-Uncomp), but loft is not blind to it:
 an uncomputable you did **not** defend — a bare `a / 0` — also writes one Warn log so it is not
 invisible, while a site you *explicitly* defended (`a / b ?? 0`) is silent because you already
-said how to handle it. Overflow is silent everywhere — common enough that a per-site log would
+said how to handle it. A read bound to a name is guarded by the first statement that mentions the
+name, if that asks whether the value is there (`if x == null`, `if !x`, `absent = x == null`, a `match`
+with a `null` arm).  A comparison (`x == 3`) hands the null on, and a later `x ?? 0` has `x` for its
+operand and not the read, so the read reports. Overflow is silent everywhere — common enough that a per-site log would
 be spam, and the null result already shows it. The Warn is **silent on a default CLI run** (no
 logger attached) and surfaces when a logger is — which is how a test *validates* the fault fired
 (see `runtime_logging.rs::prod_divide_by_zero_logs_and_continues`). The opt-in `--dev-soft-halt`

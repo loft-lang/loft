@@ -1449,23 +1449,23 @@ pub fn tag_read_payload(b: ir::Bundle, cond: ir::Node, t: ir::Node, f: ir::Node)
   if g == null || len(g!) != 2 || !is_zero(g![1]!) {
     return false;
   }
-  same_slot(unspan_node(g![0]!), slot)
+  same_slot(b, unspan_node(g![0]!), slot)
 }
 
 // `Value ==` for the nodes a slot is made of: variables, calls and integer constants, spans
-// ignored.  Any other node answers false — the walk then stops at the `if`, as it did before.
-fn same_slot(x: ir::Node, y: ir::Node) -> boolean {
+// ignored, a read that reports equal to its silent twin (`@FR-E-Report`).  Any other node answers false — the walk then stops at the `if`, as it did before.
+fn same_slot(b: ir::Bundle, x: ir::Node, y: ir::Node) -> boolean {
   match unspan_node(x) {
     NdVar { n: a } => match unspan_node(y) { NdVar { n: c } => a == c, _ => false },
     NdInt { n: a } => match unspan_node(y) { NdInt { n: c } => a == c, _ => false },
     NdLong { n: a } => match unspan_node(y) { NdLong { n: c } => a == c, _ => false },
     NdCall { def_nr: d1, args: a1 } => match unspan_node(y) {
       NdCall { def_nr: d2, args: a2 } => {
-        if d1 != d2 || len(a1) != len(a2) {
+        if !same_read(b, d1, d2) || len(a1) != len(a2) {
           return false;
         }
         for a in a1 {
-          if !same_slot(a, a2[a#index]!) {
+          if !same_slot(b, a, a2[a#index]!) {
             return false;
           }
         }
@@ -1475,6 +1475,16 @@ fn same_slot(x: ir::Node, y: ir::Node) -> boolean {
     },
     _ => false
   }
+}
+
+// Are the operators `x` and `y` one read, or one and its silent twin?
+fn same_read(b: ir::Bundle, x: integer, y: integer) -> boolean {
+  if x == y {
+    return true;
+  }
+  xn = b.data.definitions[x]!.name;
+  yn = b.data.definitions[y]!.name;
+  xn == "{yn}Nullable" || yn == "{xn}Nullable"
 }
 
 // The arguments of `n` when it is a call to the operator named `op`, else null.
@@ -4413,4 +4423,22 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     rb.rec = hd!;
   }
   rb
+}
+
+// The growth ops (`is_growth_op`).
+pub fn is_growth_op(nm: text) -> boolean {
+  nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpFillKeyed" || nm == "OpPreAllocVector"
+    || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpSetKeyed"
+}
+
+// The ops that change a vector's elements or its length (`VECTOR_MUTATORS`).
+pub fn is_vector_mutator(nm: text) -> boolean {
+  nm == "OpClearVector" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector"
+    || nm == "OpInsertVector" || nm == "OpAppendVector" || nm == "OpSliceVector" || nm == "OpAdoptVector"
+    || nm == "OpReplaceVector" || nm == "OpMoveVector" || nm == "OpPreAllocVector" || nm == "OpReserveVector"
+}
+
+// Does operator `nm` add to, remove from or replace the room of its first argument (`moves_the_room`)?
+pub fn moves_the_room(nm: text) -> boolean {
+  nm.starts_with("Op") && (is_growth_op(nm) || is_vector_mutator(nm) || nm == "OpHashRemove")
 }

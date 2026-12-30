@@ -1323,13 +1323,13 @@ pub(crate) fn run_tests(
                     &stdlib_dir_of(default_dir),
                 ) {
                     Ok(prepared) => Some(prepared),
-                    // A library file the C backend refuses: the test file is built whole,
-                    // which answers for it as a whole build does.
-                    Err(crate::per_file_build::Stop::Refused(_)) => None,
+                    // A library file the C backend or its own job refuses: the test file is
+                    // built whole, which answers for it as a whole build does.
                     Err(
-                        crate::per_file_build::Stop::Diagnosed(why, _)
-                        | crate::per_file_build::Stop::Failed(why),
-                    ) => {
+                        crate::per_file_build::Stop::Refused(_)
+                        | crate::per_file_build::Stop::Diagnosed(_),
+                    ) => None,
+                    Err(crate::per_file_build::Stop::Failed(why)) => {
                         println!("  FAIL  {display_name}  ({why})");
                         dir_fail += 1;
                         total_files += 1;

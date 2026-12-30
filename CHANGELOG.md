@@ -1238,6 +1238,41 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**An index outside a list is reported once, and not where you ask for it.**  `v[9]` was reported twice where the
+records of the list belong to a hash or an index as well, and in a list of an enum with fields.  A read that the
+program tests, `x = v[9]; if x == null { … }`, was reported there too, and in a library function that answers a text
+(loft#3517, loft#3518, loft#3519).
+
+**A number that does not fit the list a `[for …]` fills takes the element's default.**  With `n = 300`,
+`m: vector<i8> = [for i in 0..2 { n + i }]` stored `[-128,-128]`, a `vector<u32>` took -5 as 4294967291, and an
+`i32` list lost the high part of each number.  They hold `[0,0]` now, and null in an `i32` list, as `x += n`
+does, in a local, a field, `+=`, an argument and an answer; the compiler says so with the advice
+`narrow-fallback`, and a log names each number.  A fallback in the body is used:
+`[for i in 0..2 { (n + i) ?? 7 }]` gave `[0,0]` and gives `[7,7]`.  `s.m = [for …] else { … }` and
+`s.m = other else { … }` were refused; the `else` runs when a number did not fit or when there is no such
+place (loft#3575).
+
+**A loop between two constants proves its variable.**  `for i in 0..10` counts from 0 to 9, so `v += [i]` into a
+`vector<u8>` and `x: u8 = i` compile, and `[for i in 0..10 { i }]` gives no advice.  They were refused, or
+advised about, as for any `integer`.  Where the body writes the variable (`i += 300`) they still are (loft#3575).
+
+**A list keeps its own length where its source holds another `[for …]`.**  `[for x in more([for j in 0..3 { j }]) { 5 }]`
+had three items whatever `more` answered: the outer list took the inner range for its own (loft#3601).
+
+**An element outside a list of an enum with fields counts as absent.**  `if v[9] { … }`, `!v[9]` and a `match` with
+a `null` arm took it for a value that is there (loft#3519).
+
+**Editing a library file no longer makes a right program refused.**  A module that names a type of the file that loads
+it (`pub use inner::*;`) ran the first time, and after an edit of the library `--native` answered `Undefined type …` at
+every run (loft#3598).
+
+**What a build says, it says once.**  A package that needs a newer loft was also called not found, after four times the
+real reason (loft#3595), and a program with a function the C backend refuses could say each of its warnings twice
+(loft#3594).
+
+**A library file keeps its warnings after you edit it.**  In a program without a `loft.toml`, the build after an edit of
+a file it imports said none of that file's warnings, and neither did any later `--native` run (loft#3590).
+
 **A changed copy of a list leaves the list it was copied from alone, also where the answer of the
 change is not used.**  In a function that copies its parameter, `v = list; v.remove(0);` took the
 element out of the caller's list, and so did a call of a function that changes `v` through a `&`

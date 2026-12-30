@@ -89,7 +89,7 @@ order	tie	tranche	script	lines	callers	contract	status
 1	cargo+rs	T5	scripts/profile.sh	383	make,script	gate+writes	—
 1	cargo+rs	T5	scripts/registry-heartbeat.sh	208	ci,script	gate	—
 1	cargo	T5	scripts/registry_validate.sh	154	ci,script	writes	—
-1	rs	T5	scripts/switch_ab.sh	218	ci,script	gate+writes	—
+1	rs	T5	scripts/switch_ab.py	218	ci,script	gate+writes	—
 1	rs	T5	scripts/test-timing-runner.sh	47		gate+writes	—
 1	rs	T5	scripts/try_gate.sh	84		gate	—
 1	cargo	T5	scripts/vet-lib.sh	185		gate+writes	—

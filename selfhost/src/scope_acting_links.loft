@@ -1,0 +1,765 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I60 — Scope & dependency/lifetime tracker (deps)
+// `@FR-E-Place` — a place behind a `-> &T` call that has an effect of its own, beside an operand
+// that moves the list the place lies in (`pick(e, 0).h[grow(e, 1)]`).
+//
+// Such a call runs once, in its turn, so its place cannot be addressed again after `grow` has run.
+// An operator that reads the place gets a copy of the record the call answered (`scope_link_keep`).
+// A write to a copy would be lost, so an operator that writes there is refused (`refusals`), as
+// `@FR-B-Ref-Reshape` refuses it for a function handed such an element.
+//
+// A write to a list of a linked group owes every other member the element, so the parser holds the
+// record the call answered over the key and the value (`HELD`).  Where one of them may move that
+// record the write is refused too.
+
+use ir;
+use own;
+use binds;
+use ir_pass_tree;
+use opt_vr_disturb;
+use opt_vr_fnvalue;
+use written_params;
+use scope_args;
+use scope_fn;
+use scope_held_places;
+use scope_link_keep;
+use scope_pure;
+use scope_reshape_refusals;
+use scope_view_walk;
+use scope_link_reaim;
+
+pub const HELD = "_called_";
+pub const GROUP_WRITE = "group_write";
+pub const GROUP_ELEM_WRITE = "group_elem_write";
+
+fn has_group_write_choice(n: ir::Node) -> boolean {
+  match n {
+    NdBlock { block } => if len(block) > 0 && (block[0]!.name == GROUP_WRITE || block[0]!.name == GROUP_ELEM_WRITE) {
+      return true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if has_group_write_choice(c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn settle_group_write_node(b: ir::Bundle, n: ir::Node, f: ir::Function, dist: scope_held_places::MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>) -> ir::Node {
+  kids = scope_fn::children(n);
+  out = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { settle_group_write_node(b, c, f, dist, defs, seen) }]) };
+  match out {
+    NdBlock { block } => {
+      if len(block) == 0 {
+        return out;
+      }
+      bl = block[0]!;
+      element = bl.name == GROUP_ELEM_WRITE;
+      if (!element && bl.name != GROUP_WRITE) || len(bl.operators) < 3 {
+        return out;
+      }
+      last = len(bl.operators) - 1;
+      places = scope_held_places::place_lists_of(b, [bl.operators[2]!]);
+      moves = false;
+      stands = true;
+      for k in 3..len(bl.operators) {
+        dm = scope_held_places::list_move(b, bl.operators[k]!, -1, places, f, dist, defs, seen);
+        if dm.does == scope_held_places::LM_OTHER {
+          moves = true;
+        }
+        if !dm.stands {
+          stands = false;
+        }
+        if dm.does == scope_held_places::LM_RENEWS && element && k == last {
+          moves = true;
+          stands = true;
+          break;
+        }
+      }
+      return bl.operators[if moves && stands { 1 } else { 0 }]!;
+    },
+    _ => {}
+  }
+  out
+}
+
+// `@FR-E-Place` — settles each `GROUP_WRITE` / `GROUP_ELEM_WRITE` block.
+pub fn choose_group_writes(b: ir::Bundle, std_end: integer) {
+  writing: vector<integer> = [];
+  for d in std_end..len(b.data.definitions) {
+    def = &b.data.definitions[d]!;
+    if def.def_type == 1 && ir_pass_tree::has_body(def) && has_group_write_choice(def.code[0]!) {
+      writing += [d];
+    }
+  }
+  if len(writing) == 0 {
+    return;
+  }
+  vw = scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b, std_end));
+  dist = scope_held_places::MoveDist { dmap: vw.dmap, dstart: vw.dstart, dend: vw.dend, dhas: vw.dhas };
+  ops = own::ops_of(b);
+  seen: vector<scope_link_reaim::SeenCallee> = [];
+  for d in writing {
+    f = b.data.definitions[d]!.variables;
+    defs = if has_fn_var(f) { own::function_defs(b, d, ops) } else { own::new_defs() };
+    b.data.definitions[d].code = [settle_group_write_node(b, b.data.definitions[d]!.code[0]!, f, dist, defs, seen)];
+  }
+}
+
+pub struct IdList {
+  pub ids: vector<integer>,
+}
+
+pub struct Tree {
+  pub nodes: vector<ir::Node>,
+  pub kids: vector<IdList>,
+  pub lines: vector<integer>,
+}
+
+pub fn index_tree(root: ir::Node, start_line: integer) -> Tree {
+  t = Tree { nodes: [], kids: [], lines: [] };
+  _ = add_tree_node(t, root, start_line);
+  t
+}
+
+fn add_tree_node(t: Tree, n: ir::Node, line: integer) -> integer {
+  id = len(t.nodes);
+  t.nodes += [n];
+  t.kids += [IdList { ids: [] }];
+  t.lines += [line];
+  cs = scope_fn::children(n);
+  sequential = n is NdBlock || n is NdLoop || n is NdInsert;
+  cur = line;
+  cks: vector<integer> = [];
+  for c in cs {
+    if sequential {
+      match scope_fn::unspan(c) {
+        NdLine { n: ln } => if ln > 0 { cur = ln; },
+        _ => {}
+      }
+    }
+    cks += [add_tree_node(t, c, cur)];
+  }
+  t.kids[id] = IdList { ids: cks };
+  id
+}
+
+pub fn unspan_id(t: Tree, id0: integer) -> integer {
+  id = id0;
+  #ends "each step descends to a strict child in the finite indexed tree"
+  while id >= 0 && id < len(t.nodes) && (t.nodes[id]! is NdSpan) && len(t.kids[id]!.ids) > 0 {
+    id = t.kids[id]!.ids[0]!;
+  }
+  id
+}
+
+pub struct LinkAt {
+  pub link: integer,
+  pub holder: integer,
+}
+
+// The call of a `-> &T` function the path at `id0` starts at, and the variable that holds its place.
+pub fn link_under_id(b: ir::Bundle, t: Tree, id0: integer) -> LinkAt {
+  id = unspan_id(t, id0);
+  if id < 0 || id >= len(t.nodes) {
+    return LinkAt { link: -1, holder: -1 };
+  }
+  match t.nodes[id]! {
+    NdCall { def_nr: d, args } => {
+      if b.data.definitions[d]!.returned_ref {
+        h = scope_link_keep::holder(b, d, args);
+        return if h >= 0 { LinkAt { link: id, holder: h } } else { LinkAt { link: -1, holder: -1 } };
+      }
+      if scope_held_places::names_a_place(b, d) && len(t.kids[id]!.ids) > 0 {
+        return link_under_id(b, t, t.kids[id]!.ids[0]!);
+      }
+    },
+    NdBlock { block } => {
+      nm = block[0]!.name;
+      if (nm == "ncr" || nm == "ncc") && len(t.kids[id]!.ids) > 0 {
+        first = unspan_id(t, t.kids[id]!.ids[0]!);
+        if t.nodes[first]! is NdSet && len(t.kids[first]!.ids) > 0 {
+          return link_under_id(b, t, t.kids[first]!.ids[0]!);
+        }
+      }
+    },
+    _ => {}
+  }
+  LinkAt { link: -1, holder: -1 }
+}
+
+pub struct Beside {
+  pub link: integer,
+  pub holder: integer,
+  pub later: vector<integer>,
+  pub path: integer,
+}
+
+pub fn beside_id(b: ir::Bundle, t: Tree, id: integer) -> Beside? {
+  match t.nodes[id]! {
+    NdCall { def_nr: d } => {
+      ks = t.kids[id]!.ids;
+      if len(ks) < 2 || !b.data.definitions[d]!.name.starts_with("Op") {
+        return null;
+      }
+      for i in 0..len(ks) - 1 {
+        path = ks[i]!;
+        lu = link_under_id(b, t, path);
+        if lu.link >= 0 {
+          l_def = match t.nodes[lu.link]! { NdCall { def_nr: ld } => ld, _ => -1 };
+          if l_def >= 0 && !scope_held_places::place_call_repeats(b, l_def) {
+            return Beside { link: lu.link, holder: lu.holder, later: [for x in ks[i + 1..] { x }], path: path };
+          }
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+fn written_operand(name: text) -> integer {
+  tw = scope_pure::text_write_target(name);
+  if tw >= 0 {
+    return tw;
+  }
+  if scope_args::is_vector_mutator(name) || scope_held_places::is_growth_op(name) || name == "OpHashRemove" || name == "OpCreateStack" {
+    return 0;
+  }
+  -1
+}
+
+fn var_names_a_place(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) {
+    return false;
+  }
+  lv = &f.variables[v]!;
+  lv.amp_link || lv.amp_container_link || lv.place_argument_link || scope_fn::is_place_link(f, v) || scope_fn::fn_label(f, v).starts_with("__place_")
+}
+
+// The operators of `t` that reach a place something writes.
+pub fn written_places(b: ir::Bundle, t: Tree, f: ir::Function, memo: &vector<written_params::WrittenParamsMemo>) -> vector<boolean> {
+  out = [for _ in t.nodes { false }];
+  names: vector<integer> = [];
+  for id in 0..len(t.nodes) {
+    match t.nodes[id]! {
+      NdCall { def_nr: d } => {
+        name = b.data.definitions[d]!.name;
+        ks = t.kids[id]!.ids;
+        if name.starts_with("Op") {
+          at = written_operand(name);
+          if at >= 0 {
+            out[id] = true;
+            if at < len(ks) {
+              steps(b, t, ks[at]!, out, names);
+            }
+            if name == "OpHashRemove" && len(ks) > 1 {
+              steps(b, t, ks[1]!, out, names);
+            }
+          }
+        } else if binds::loft_defined(b, d) {
+          written = written_params::callee_written_params(b, d, memo, []);
+          for j in 0..len(ks) {
+            if written.contains(j) {
+              steps(b, t, ks[j]!, out, names);
+            }
+          }
+        }
+      },
+      NdSet { var: x } => if var_names_a_place(f, x) && len(t.kids[id]!.ids) > 0 {
+        add_name(names, x);
+        steps(b, t, t.kids[id]!.ids[0]!, out, names);
+      },
+      _ => {}
+    }
+  }
+  before = -1;
+  #ends "each turn adds at least one variable of the finite function to names, or exits when unchanged"
+  while len(names) != before {
+    before = len(names);
+    for id in 0..len(t.nodes) {
+      match t.nodes[id]! {
+        NdSet { var: x } => if names.contains(x) && (scope_fn::is_compiler_generated(f, x) || var_names_a_place(f, x)) && len(t.kids[id]!.ids) > 0 {
+          steps(b, t, t.kids[id]!.ids[0]!, out, names);
+        },
+        _ => {}
+      }
+    }
+  }
+  out
+}
+
+fn add_name(names: &vector<integer>, x: integer) {
+  if !names.contains(x) {
+    names += [x];
+  }
+}
+
+fn steps(b: ir::Bundle, t: Tree, id: integer, out: vector<boolean>, names: &vector<integer>) {
+  if id < 0 || id >= len(t.nodes) {
+    return;
+  }
+  ks = t.kids[id]!.ids;
+  match t.nodes[id]! {
+    NdSpan => if len(ks) > 0 { steps(b, t, ks[0]!, out, names); },
+    NdVar { n: x } => add_name(names, x),
+    NdCall { def_nr: d } => if scope_held_places::names_a_place(b, d) {
+      out[id] = true;
+      if len(ks) > 0 {
+        steps(b, t, ks[0]!, out, names);
+      }
+    },
+    NdBlock { block } => {
+      nm = block[0]!.name;
+      if (nm == "ncr" || nm == "ncc") && len(ks) > 0 {
+        first = unspan_id(t, ks[0]!);
+        if t.nodes[first]! is NdSet && len(t.kids[first]!.ids) > 0 {
+          steps(b, t, t.kids[first]!.ids[0]!, out, names);
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+fn crosses_an_element(b: ir::Bundle, t: Tree, path0: integer, link: integer) -> boolean {
+  path = unspan_id(t, path0);
+  if path == link {
+    return false;
+  }
+  match t.nodes[path]! {
+    NdCall { def_nr: d } => b.data.definitions[d]!.name != "OpGetField" || (len(t.kids[path]!.ids) > 0 && crosses_an_element(b, t, t.kids[path]!.ids[0]!, link)),
+    _ => true
+  }
+}
+
+fn answers_from(b: ir::Bundle, t: Tree, link: integer, root: integer, field: integer) -> boolean {
+  match t.nodes[link]! {
+    NdCall { def_nr: l, args } => {
+      ks = t.kids[link]!.ids;
+      answers = false;
+      for p in 0..len(args) {
+        pl = opt_vr_disturb::call_arg_place(b, args[p]!);
+        if pl.v < 0 {
+          if p < len(ks) && link_under_id(b, t, ks[p]!).holder == root {
+            answers = true;
+          }
+          continue;
+        }
+        if pl.v != root {
+          continue;
+        }
+        if pl.f != opt_vr_disturb::ANY && pl.depth > 0 && pl.f != field {
+          continue;
+        }
+        inside = if pl.f == opt_vr_disturb::ANY { field } else { opt_vr_disturb::ANY };
+        ca = scope_reshape_refusals::callee_answers_element(b, l, p, inside);
+        if ca != 0 {
+          answers = true;
+        }
+      }
+      answers
+    },
+    _ => true
+  }
+}
+
+struct Mover {
+  written: boolean,
+  called: text,
+}
+
+fn subtree_ids(t: Tree, root: integer, out: &vector<integer>) {
+  out += [root];
+  for c in t.kids[root]!.ids {
+    subtree_ids(t, c, out);
+  }
+}
+
+fn mover(b: ir::Bundle, t: Tree, sub_root: integer, at: Beside, walker: scope_view_walk::VWCache, defs: own::Defs, f: ir::Function) -> Mover? {
+  record = match t.nodes[at.link]! {
+    NdCall { def_nr: l } => {
+      ret0 = b.data.definitions[l]!.returned[0] ?? ir::TyVoid;
+      rt = scope_fn::base(match ret0 { TyRefVar { inner } => inner, _ => ret0 });
+      match rt {
+        TyReference { n: rd } => rd,
+        TyEnum { n: ed, is_ref } => if is_ref { ed } else { -1 },
+        _ => -1
+      }
+    },
+    _ => -1
+  };
+  inner_moves = crosses_an_element(b, t, at.path, at.link);
+  ids: vector<integer> = [];
+  subtree_ids(t, sub_root, ids);
+  for id in ids {
+    callee = -1;
+    f_var = -1;
+    name = "";
+    cargs: vector<ir::Node> = [];
+    match t.nodes[id]! {
+      NdCall { def_nr: d, args } => {
+        if binds::loft_defined(b, d) {
+          callee = d;
+          cargs = args;
+          name = binds::original_name(b.data.definitions[d]!);
+        } else {
+          if scope_link_keep::moves_the_room(b.data.definitions[d]!.name) && len(args) > 0 {
+            pl = opt_vr_disturb::call_arg_place(b, args[0]!);
+            if pl.v == at.holder && (pl.depth == 0 || inner_moves) && answers_from(b, t, at.link, pl.v, pl.f) {
+              return Mover { written: true, called: "" };
+            }
+          }
+          continue;
+        }
+      },
+      NdCallRef { var: fv, args } => {
+        name = scope_fn::written_name(f, fv);
+        tgt = own::fnref_target(defs, fv) ?? -1;
+        if tgt < 0 || tgt >= len(b.data.definitions) {
+          for a in args {
+            pl = opt_vr_disturb::call_arg_place(b, a);
+            if pl.v == at.holder && opt_vr_fnvalue::may_be_disturbed(b, scope_fn::tp(f, pl.v)) {
+              return Mover { written: false, called: name };
+            }
+          }
+          continue;
+        }
+        callee = tgt;
+        f_var = fv;
+        cargs = args;
+      },
+      _ => { continue; }
+    }
+    moves = false;
+    if callee >= 0 && callee < len(walker.dend) {
+      for i in walker.dstart[callee]!..walker.dend[callee]! {
+        dp = walker.dmap[i]!;
+        if (dp.cause == opt_vr_disturb::GROWN || dp.cause == opt_vr_disturb::REMOVED) && (dp.depth == 0 || inner_moves) {
+          slot = opt_vr_disturb::slot_of(dp.slot);
+          base = opt_vr_disturb::Place { v: -1, f: opt_vr_disturb::ANY, depth: 0 };
+          if slot < opt_vr_fnvalue::CAPTURE {
+            if slot >= 0 && slot < len(cargs) {
+              base = opt_vr_disturb::call_arg_place(b, cargs[slot]!);
+            }
+          } else if f_var >= 0 {
+            off = (slot - opt_vr_fnvalue::CAPTURE) * 4;
+            for ci in 0..len(defs.cap_fn) {
+              if defs.cap_fn[ci] == f_var && defs.cap_off[ci] == off {
+                base = opt_vr_disturb::Place { v: defs.cap_var[ci]!, f: opt_vr_disturb::ANY, depth: 0 };
+              }
+            }
+          }
+          if base.v >= 0 {
+            comp = opt_vr_disturb::compose(base, dp.f, dp.depth, dp.at);
+            if comp.v == at.holder && answers_from(b, t, at.link, comp.v, comp.f) {
+              moves = true;
+            }
+          }
+        }
+      }
+    }
+    if !moves {
+      for a in cargs {
+        pl = opt_vr_disturb::call_arg_place(b, a);
+        if pl.v == at.holder && scope_link_keep::moves_through_a_name(b, callee, a#index, record, []) {
+          moves = true;
+        }
+      }
+    }
+    if moves {
+      return Mover { written: false, called: name };
+    }
+  }
+  null
+}
+
+struct GroupOperand {
+  id: integer,
+  is_key: boolean,
+}
+
+struct GroupWrite {
+  at: Beside,
+  operands: vector<GroupOperand>,
+  line: integer,
+}
+
+fn reads_var_in_tree(t: Tree, id: integer, v: integer) -> boolean {
+  match t.nodes[id]! {
+    NdVar { n: x } => if x == v { return true; },
+    _ => {}
+  }
+  for c in t.kids[id]!.ids {
+    if reads_var_in_tree(t, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+fn group_writes(b: ir::Bundle, t: Tree, op_ids: vector<integer>, f: ir::Function) -> vector<GroupWrite> {
+  out: vector<GroupWrite> = [];
+  for k in 0..len(op_ids) {
+    u = unspan_id(t, op_ids[k]!);
+    held = match t.nodes[u]! { NdSet { var } => if scope_fn::name(f, var).starts_with(HELD) { var } else { -1 }, _ => -1 };
+    if held < 0 || len(t.kids[u]!.ids) == 0 {
+      continue;
+    }
+    path = t.kids[u]!.ids[0]!;
+    lu = link_under_id(b, t, path);
+    if lu.link < 0 {
+      continue;
+    }
+    last = -1;
+    for j in k + 1..len(op_ids) {
+      if reads_var_in_tree(t, op_ids[j]!, held) {
+        last = j;
+      }
+    }
+    held_over: vector<integer> = if last < 0 { [] } else { [for x in op_ids[k + 1..last + 1] { x }] };
+    found = -1;
+    for o in held_over {
+      ou = unspan_id(t, o);
+      if found < 0 && (t.nodes[ou]! is NdSet) && len(t.kids[ou]!.ids) > 0 {
+        rhs = t.kids[ou]!.ids[0]!;
+        if reads_var_in_tree(t, rhs, held) {
+          found = unspan_id(t, rhs);
+        }
+      }
+    }
+    operands: vector<GroupOperand> = [];
+    for o in held_over {
+      ou = unspan_id(t, o);
+      is_key = match t.nodes[ou]! {
+        NdSet { var: sv } => found >= 0 && len(t.kids[ou]!.ids) > 0 && (unspan_id(t, t.kids[ou]!.ids[0]!) == found || reads_var_in_tree(t, found, sv)),
+        _ => false
+      };
+      operands += [GroupOperand { id: o, is_key: is_key }];
+    }
+    ln = -1;
+    for j in 0..k {
+      ju = unspan_id(t, op_ids[k - 1 - j]!);
+      match t.nodes[ju]! {
+        NdLine { n: l } => if ln < 0 && l > 0 { ln = l; },
+        _ => {}
+      }
+    }
+    out += [GroupWrite {
+      at: Beside { link: lu.link, holder: lu.holder, later: [], path: path },
+      operands: operands,
+      line: ln,
+    }];
+  }
+  out
+}
+
+// Only a link call with an effect of its own is held over what may move its record: the path of any
+// other is written out again where the held name stands, and finds the record where it is then.
+pub fn name_idle_paths_again(b: ir::Bundle, std_end: integer) {
+  for d in std_end..len(b.data.definitions) {
+    def = &b.data.definitions[d]!;
+    f = def.variables;
+    if !ir_pass_tree::has_body(def) {
+      continue;
+    }
+    has_held = false;
+    for v in 0..scope_fn::count(f) {
+      if scope_fn::name(f, v).starts_with(HELD) {
+        has_held = true;
+      }
+    }
+    if !has_held {
+      continue;
+    }
+    idle_vars: vector<integer> = [];
+    idle_paths: vector<ir::Node> = [];
+    collect_idle_paths(b, def.code[0]!, f, idle_vars, idle_paths);
+    if len(idle_vars) == 0 {
+      continue;
+    }
+    b.data.definitions[d].code = [rewrite_idle_paths(def.code[0]!, idle_vars, idle_paths)];
+  }
+}
+
+fn idle_link_def(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr: d, args } => {
+      if b.data.definitions[d]!.returned_ref {
+        return if scope_link_keep::holder(b, d, args) >= 0 { d } else { -1 };
+      }
+      if scope_held_places::names_a_place(b, d) && len(args) > 0 {
+        return idle_link_def(b, args[0]!);
+      }
+    },
+    NdBlock { block } => {
+      nm = block[0]!.name;
+      if (nm == "ncr" || nm == "ncc") && len(block[0]!.operators) > 0 {
+        match scope_fn::unspan(block[0]!.operators[0]!) {
+          NdSet { inner } => { return idle_link_def(b, inner); },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+fn collect_idle_paths(b: ir::Bundle, n: ir::Node, f: ir::Function, idle_vars: &vector<integer>, idle_paths: &vector<ir::Node>) {
+  match n {
+    NdSet { var: v, inner: path } => if scope_fn::name(f, v).starts_with(HELD) && !idle_vars.contains(v) {
+      ld = idle_link_def(b, path);
+      if ld < 0 || scope_held_places::place_call_repeats(b, ld) {
+        repl = match scope_fn::unspan(path) {
+          NdCall { def_nr: op, args } => {
+            zero = len(args) > 1 && match scope_fn::unspan(args[1]!) { NdInt { n: zn } => zn == 0, _ => false };
+            if b.data.definitions[op]!.name == "OpGetField" && zero { args[0]! } else { path }
+          },
+          _ => path
+        };
+        idle_vars += [v];
+        idle_paths += [repl];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect_idle_paths(b, c, f, idle_vars, idle_paths);
+  }
+}
+
+fn rewrite_idle_paths(n: ir::Node, idle_vars: vector<integer>, idle_paths: vector<ir::Node>) -> ir::Node {
+  match n {
+    NdSet { var: v } => if idle_vars.contains(v) {
+      return ir::NdInsert { items: [] };
+    },
+    NdVar { n: v } => {
+      for iv in idle_vars {
+        if iv == v {
+          return idle_paths[iv#index]!;
+        }
+      }
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { rewrite_idle_paths(c, idle_vars, idle_paths) }])
+}
+
+fn make_refusal(b: ir::Bundle, t: Tree, file: text, line: integer, at: Beside, by: Mover, is_key: boolean) -> scope_reshape_refusals::ReshapeRefusal {
+  called = match t.nodes[at.link]! {
+    NdCall { def_nr: l } => binds::original_name(b.data.definitions[l]!),
+    _ => ""
+  };
+  what = if is_key { "key" } else { "value" };
+  short = if is_key { "k" } else { "v" };
+  by_txt = if by.written { "its {what}" } else { "`{by.called}`" };
+  first = if by.written { "`{short} = …;`" } else { "`{short} = {by.called}(…);`" };
+  scope_reshape_refusals::ReshapeRefusal {
+    file: file,
+    line: line,
+    message: "cannot write to what `{called}` answers while {by_txt} moves the list it lies in — `{called}` has an effect of its own, so it runs once, before {by_txt}, and the write would be lost. Take the {what} first ({first}), then write",
+  }
+}
+
+fn has_fn_var(f: ir::Function) -> boolean {
+  for x in f.variables {
+    if opt_vr_fnvalue::is_fn_type(x.type_def[0] ?? ir::TyVoid) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusals::ReshapeRefusal> {
+  out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
+  if env_variable("LOFT_NO_CALLEE_DISTURB") != null || env_variable("LOFT_NO_LINK_IN_PLACE") != null {
+    return out;
+  }
+  walker = scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b, std_end));
+  ops = own::ops_of(b);
+  for d_nr in std_end..len(b.data.definitions) {
+    for r in def_refusals(b, d_nr, walker, ops) {
+      out += [r];
+    }
+  }
+  out
+}
+
+fn def_refusals(b: ir::Bundle, d_nr: integer, walker: scope_view_walk::VWCache, ops: own::Ops) -> vector<scope_reshape_refusals::ReshapeRefusal> {
+  out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
+  def = &b.data.definitions[d_nr]!;
+  if def.def_type != 1 || !ir_pass_tree::has_body(def) {
+    return out;
+  }
+  t = index_tree(def.code[0]!, def.position.line);
+  any_beside = false;
+  for id in 0..len(t.nodes) {
+    if (t.nodes[id]! is NdCall) && beside_id(b, t, id) != null {
+      any_beside = true;
+      break;
+    }
+  }
+  if !any_beside {
+    return out;
+  }
+  f = def.variables;
+  memo: vector<written_params::WrittenParamsMemo> = [];
+  written = written_places(b, t, f, memo);
+  defs = if has_fn_var(f) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
+  raw: vector<scope_reshape_refusals::ReshapeRefusal> = [];
+  for id in 0..len(t.nodes) {
+    if t.nodes[id]! is NdSpan {
+      continue;
+    }
+    line = t.lines[id]!;
+    if t.nodes[id]! is NdBlock || t.nodes[id]! is NdLoop || t.nodes[id]! is NdInsert {
+      for w in group_writes(b, t, t.kids[id]!.ids, f) {
+        for op in w.operands {
+          mv = mover(b, t, op.id, w.at, walker, defs, f);
+          if mv != null {
+            wline = if w.line > 0 { w.line } else { line };
+            raw += [make_refusal(b, t, def.position.file, wline, w.at, mv!, op.is_key)];
+            break;
+          }
+        }
+      }
+    }
+    match t.nodes[id]! {
+      NdCall { def_nr: op } => {
+        name = b.data.definitions[op]!.name;
+        if written[id]! && (scope_held_places::names_a_place(b, op) || name == "OpInsertVector" || name == "OpRemoveVector" || name == "OpSetKeyed") {
+          at = beside_id(b, t, id);
+          if at != null {
+            for li in 0..len(at!.later) {
+              mv = mover(b, t, at!.later[li]!, at!, walker, defs, f);
+              if mv != null {
+                is_key = name != "OpSetKeyed" || li > 0;
+                raw += [make_refusal(b, t, def.position.file, line, at!, mv!, is_key)];
+                break;
+              }
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  for r in raw {
+    i = r#index;
+    if i > 0 && raw[i - 1]!.line == r.line && raw[i - 1]!.message == r.message {
+      continue;
+    }
+    out += [r];
+  }
+  out
+}

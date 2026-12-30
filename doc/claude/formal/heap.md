@@ -222,7 +222,8 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    place's path, a value the slot cannot hold ((E-Uncomp-NN), a narrow non-nullable
                    slot), or a write (H-WriteLocked) discards where it is tested.  A write that landed never runs B,
                    whatever it wrote (a stored null is a landed write); a place discharged WITH A RECORD (`k[5]?.f`, (N-Default)) always lands, so its B never runs (warned `else-never-runs`).
-                   An APPEND is such a store (`c += [v]`, `c += other`, a keyed `h += [E { … }]`): a locked or absent collection is left unchanged
+                   An APPEND is such a store (`c += [v]`, `c += other`, `c += [for …]`, a keyed `h += [E { … }]`), and
+                   B runs once however many of a comprehension's numbers do not fit the element: a locked or absent collection is left unchanged
                    (H-WriteLocked-Whole) and B runs.  `else` belongs to the nearest statement that
                    takes one (the `if`'s in `x = if c { 1 } else { 2 }`); `if place = v` is refused.
   (H-TextReplace)  an ASSIGNMENT to a text field (`o.s = t`, `v[i].s = t`, `o.s += t`)

@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Store images of before that are still read: hashes laid out in another way, and keys in the order they had before
+// (doc/claude/DATABASE_STORES.md).
+//
+// @falsified-at: 57d896ef9, with a number of what the second run writes changed
+// CHANNEL: what each run prints.
+// WITNESS: the run that reads another answer than the one that wrote.
+// HOLDS: what each run prints.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use images;
+
+LAYOUTS = ["LOFT_NO_HASH_TAG=1", "LOFT_NO_HASH_INLINE=1", "LOFT_TIMEOUT=300"];
+
+fn written(tag: text) -> text {
+  "{tag} own=240/240/252000 named=150/150/45000 grp=100 by_k=100/100/55550 keep=10/385 late=0/0\n{tag} own35=null own36=252 own37=259 own600=null\n{tag} n6=18 n7=21 n8=null n399=null\n{tag} by64=704 by250=null keep10=100 late50=null\n"
+}
+
+fn updated(tag: text) -> text {
+  "{tag} own=460/460/1114050 named=250/250/194700 grp=250 by_k=250/250/345125 keep=10/385 late=50/141\n{tag} own35=null own36=null own37=259 own600=4200\n{tag} n6=18 n7=null n8=null n399=1197\n{tag} by64=704 by250=2750 keep10=100 late50=s50\n"
+}
+
+// An image whose hashes are laid out in one way takes the writes of a run that lays them out in another, and a
+// third run reads the mix: every pair, written by one road and written on by the other.
+fn layouts(first: text, second: text) {
+  src = "{images::scripts()}/a-store-holds-every-hash-layout-side-by-side.loft";
+  for a in LAYOUTS {
+    for b in LAYOUTS {
+      d = images::scratch();
+      at = "LOFT_PERSIST_TEST_PATH={d}/world.store";
+      r = images::passed(first, src, [at, "LOFT_PERSIST_TEST_MODE=write", a]);
+      assert(r.stdout == written("write"), "{first} {a}: {r.stdout}");
+      r = images::passed(second, src, [at, "LOFT_PERSIST_TEST_MODE=update", b]);
+      assert(r.stdout == "{written("loaded")}{updated("updated")}", "{second} {b} over {a}: {r.stdout}");
+      c = LAYOUTS[(a#index * 2 + b#index * 2) % 3] ?? "";
+      r = images::passed(first, src, [at, "LOFT_PERSIST_TEST_MODE=read", c]);
+      assert(r.stdout == "{updated("read")}read verify=true\n", "{first} {c} of {a} and {b}: {r.stdout}");
+      images::forget(d);
+    }
+  }
+}
+
+fn test_hash_layouts_live_in_one_image_1() { layouts("--interpret", "--native"); }
+
+fn test_hash_layouts_live_in_one_image_2() { layouts("--native", "--interpret"); }
+
+// An image from before texts and floats had the order they have now is put in that order as it is read.
+fn test_an_image_in_the_old_order_is_put_in_the_new() {
+  from = "{source_dir()}/../../tests/golden/key-order-before";
+  for how in ["--interpret", "--native"] {
+    d = images::scratch();
+    for name in ["sorted-text", "sorted-float-desc", "sorted-single", "index-text", "index-float", "nest"] {
+      for end in [".store", ".store.dschema"] { _ = write_bytes("{d}/{name}{end}", read_bytes("{from}/{name}{end}") ?? []); }
+    }
+    for name in ["read.loft", "read_nest.loft"] { _ = file("{d}/{name}").write(file("{from}/{name}").content() ?? ""); }
+    r = images::passed(how, "{d}/read.loft", ["LOFT_PERSIST_TEST_PATH={d}"]);
+    assert(r.stdout == "sorted-text true 2 3 4 1 | 2 3 1\nsorted-float-desc true 1 3 2 | 2 3\nsorted-single true 2 3 1 | 2\nindex-text true 2 3 1 | 2 3 1\nindex-float true first=999 n=301 ordered=true | 999 150\n", "{how}: {r.stdout}{r.stderr}");
+    r = images::passed(how, "{d}/read_nest.loft", ["LOFT_PERSIST_TEST_PATH={d}"]);
+    assert(r.stdout == "nest true r0:2341/2341/23/23 r1:2341/2341/23/23 r2:2341/2341/23/23 top:2341/2 box0:2341/2 box1:2341/2\n", "{how}: {r.stdout}{r.stderr}");
+    images::forget(d);
+  }
+}

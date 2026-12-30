@@ -535,32 +535,24 @@ defects (P17-D7, the C23 compiler-name cells) masked.  Script:
 | **C** a configuration of every pass | a row in the crossing set: every family cell run with each both-backend switch off, one at a time, the answer equal; the cost layer needs no ring and no lock of its own | finds the defect above on the cells it hit, whatever family they are in; about 75 s a switch for 1,260 cells on four cores (a debug build), so a family's few hundred cells cost minutes a switch, the 166 a few hours a pass |
 | **R3** a third ring | the cost layer locked last, with a pass of its own | a rewrite has no surface to cross; its answers are the cells of the families it acts on, which would by then be locked without it |
 
-**Ruled — the cost layer (owner, 2026-12-09): C, validated in the nightly only, never in the
+**Ruled — the cost layer (owner, 2026-12-09): C, validated by the switch run, never in the
 normal PR gate.**  A rewrite is right when every cell it touches answers as without it;
 the only instrument that can say so for a both-backend rewrite is the switch, and the place
 every cell already runs is the crossing pass.  `performance.md` stays outside as the release
 gate it is; complexity promises lock with their family.
 
-**Where the nightly run goes.**  A daily job already exists: `switch-ab`
-(`.github/workflows/switch-ab.yml`, 06:45, `CI_BUDGET.md`), `scripts/switch_ab.sh` over the
-corpus `scripts/corpus_files.sh` names (`tests/scripts`, `tests/docs`, every cell of the
-language suite) and the public consumers' suites.  It did not see the FORMAT_APPEND defect
-for two reasons, each a gap the ruling closes:
-
-- its matrix holds 33 of the 166 both-backend switches — the ownership and buffer family,
-  which has no in-process checking form — and `LOFT_NO_FORMAT_APPEND` is not among them;
-- its corpus has no crossing-pass cells until they graduate into the suite; the C10 cells
-  and `f01` are this plan's probes.
-
-So under C the nightly `switch-ab` runs every both-backend switch, and a family's crossing
-cells are in its corpus by the time the family locks (a pass graduates its cells to the
-suite, which the job already reads).  A pass itself runs no switch sweep; the nightly's
-report on the pass's cells is part of what LOCKED waits for.
+**Where the run goes.**  `switch-ab` (`.github/workflows/switch-ab.yml`) compares the
+optimisations added or changed in the week, and every one of them for a release, over the corpus
+`scripts/corpus_files.sh` names (`tests/scripts` and every cell of the language suite).  Which
+switch is an optimisation stands in `scripts/switch_kinds.tsv`, so a new one is in it from its
+first day.  A pass graduates its crossing cells to the suite, and the next run reads them there.
+A pass itself runs no switch sweep; the run's report on the pass's cells is part of what LOCKED
+waits for.
 
 Measured: the sweep (12 switches, 1,260 cells), `f01` and `f02` on both backends with the
 switch on and off, the three C10 cells, the chapters' scope lines.  Assumed: the 12 sampled
 switches say how often a switch moves an answer — one in twelve here; a full sweep is the
-first run of C.
+release gate's.
 
 ## See also
 

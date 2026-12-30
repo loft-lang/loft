@@ -68,3 +68,4 @@ registered	loft#917	The absent marker a text read writes for an omitted `vector<
 registered	loft#977	Store runtime code (record construction, keyed filing, field reads and writes, text reads into records, the cdylib bridge), which the port runs on the shared C runtime and has no function for.
 registered	loft#984	Store runtime code (record construction, keyed filing, field reads and writes, text reads into records, the cdylib bridge), which the port runs on the shared C runtime and has no function for.
 registered	@FR-E-Uncomp-NN	The value a text read or an upgrade writes where nothing gave one, store runtime the port runs on the shared C runtime.
+registered	@FR-E-Report	Store runtime code (record construction, keyed filing, field reads and writes, text reads into records, the cdylib bridge), which the port runs

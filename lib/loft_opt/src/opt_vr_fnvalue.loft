@@ -407,7 +407,7 @@ pub fn capture_view(b: ir::Bundle, d: integer) -> CapView? {
   for _ in offs {
     vars.variables += [ir::Variable {
       name: "cap",
-      type_def: [ir::TySorted { n: 0, keys: [], dep: [] }],
+      type_def: [ir::TySorted { n: -1, keys: [], dep: [] }],
       argument: false,
       ..def.variables.variables[clos]!
     }];
