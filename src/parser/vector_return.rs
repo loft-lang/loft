@@ -284,6 +284,14 @@ impl Parser {
                     _ => None,
                 }
             }
+            // `(boxed(i) ?? dense(5)).w`: the subject's local, or the default's work-ref beside it.
+            Value::Block(bl) if bl.name == "ncc" => match bl.operators.last()?.unspan() {
+                Value::If(_, subject, _) => match subject.unspan() {
+                    Value::Var(w) => Some(*w),
+                    _ => None,
+                },
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -305,6 +313,37 @@ impl Parser {
             Value::Var(v) => !matches!(self.vars.tp(*v), Type::Optional(_)),
             _ => false,
         }
+    }
+
+    /// The value that a tail of plain blocks, `{ { …; v } }`, answers, through spans and a
+    /// `return`: the last statement of the innermost block whose own answer may be null.  Any
+    /// other tail is itself.  `LOFT_NO_BLOCK_TAIL_DELIVERY=1` answers the tail as it stands.
+    pub(super) fn nullable_block_tail(tail: &mut Value) -> &mut Value {
+        let descends = match tail.unspan() {
+            Value::Return(inner) => matches!(inner.unspan(), Value::Block(_)),
+            Value::Block(bl) => {
+                bl.name == "block"
+                    && matches!(bl.result, Type::Optional(_))
+                    && !bl.operators.is_empty()
+            }
+            _ => false,
+        };
+        if !descends || crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_TAIL_DELIVERY").is_some())
+        {
+            return tail;
+        }
+        let last = match tail.unspan_mut() {
+            Value::Return(inner) => inner.as_mut(),
+            Value::Block(bl) => bl.operators.last_mut().expect("asked above"),
+            other => return other,
+        };
+        // (A field of a record that dies with the block is held in a copy first.)
+        if matches!(last, Value::Insert(ops) if !ops.is_empty())
+            && let Value::Insert(ops) = last
+        {
+            return Self::nullable_block_tail(ops.last_mut().expect("asked above"));
+        }
+        Self::nullable_block_tail(last)
     }
 
     pub(super) fn split_nullable_vector_tail(

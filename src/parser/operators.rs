@@ -6429,8 +6429,10 @@ impl Parser {
         // shape question answers alike for `τ` and `τ?`.  A `-> S?` callee delivers the same
         // record a `-> S` one does (`@FR-L-Null`: same layout, same store), so a bare
         // `matches!` here would answer NO for exactly the subjects `?` is written on.
+        // A branch of literals wears the first pass's marker around that shape, and the return's
+        // delivery is chosen in that pass.
         matches!(
-            lhs_type.base(),
+            lhs_type.peel_rewritten().base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
         ) && (self.every_tail_is_an_owned_call(code) || self.branch_mints_on_every_arm(code))
     }
@@ -6506,12 +6508,29 @@ impl Parser {
             Value::Null | Value::Enum(..) => true,
             Value::Call(d, _) if self.data.def(*d).name() == "OpNullRefSentinel" => true,
             Value::Block(bl) if bl.name == "Object" || bl.name == "EnumUnitLit" => true,
-            // The first pass writes a literal with no buffer (`default_is_owned`).
+            // The first pass writes a literal with no buffer (`default_is_owned`), one of a single
+            // field as the write of that field into nothing.
             Value::Insert(_) if self.first_pass => true,
-            Value::If(_, a, b) => self.arm_mints(a) && self.arm_mints(b),
-            Value::Block(bl) if bl.name != "ncc" => {
-                bl.operators.last().is_some_and(|t| self.arm_mints(t))
+            Value::Call(d, args)
+                if self.first_pass
+                    && matches!(args.first(), Some(Value::Null))
+                    && crate::parser::op_writes_first_arg(self.data.def(*d).name()) =>
+            {
+                true
             }
+            // A call which may hand back its argument, held in a temp and copied out
+            // (`Parser::lift_borrowing_call_value`); the first pass reads it as the call it is.
+            Value::Insert(ops) => {
+                matches!(ops.first().map(Value::unspan), Some(Value::Set(h, call))
+                if self.vars.name(*h).starts_with("___arm_call")
+                    && self.every_tail_is_an_owned_call(call))
+            }
+            Value::If(_, a, b) => self.arm_mints(a) && self.arm_mints(b),
+            // (A literal that names no field, `W { }`, is nothing at all in the first pass.)
+            Value::Block(bl) if bl.name != "ncc" => bl
+                .operators
+                .last()
+                .map_or(self.first_pass, |t| self.arm_mints(t)),
             other => self.every_tail_is_an_owned_call(other),
         }
     }
@@ -6531,6 +6550,7 @@ impl Parser {
             Type::Optional(inner) => {
                 Self::frame_view_of(inner, tmp).map(|v| Type::Optional(Box::new(v)))
             }
+            Type::Rewritten(inner) => Self::frame_view_of(inner, tmp),
             // A tuple subject arrives boxed in `__ncc_N` and is unboxed into member reads of
             // that store: each heap member views it as a record result does (attic 1451 — typed
             // owning, the binding freed `t.0`, a field of the box, and `__ncc_N` freed the box).

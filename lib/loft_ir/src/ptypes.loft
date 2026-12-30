@@ -33,39 +33,7 @@ pub fn function_name(t: const ir::DbType, nr: integer) -> text? {
 
 // `Stores::reaches_reference`: can a value of `tp` hold a stored reference?
 pub fn reaches_reference(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -> boolean {
-  t = ts[tp];
-  if t == null {
-    return false;
-  }
-  for s in seen {
-    if s == tp {
-      return false;
-    }
-  }
-  seen += [tp];
-  match t.parts[0]! {
-    PtDbRef => true,
-    PtStruct { fields } => any_field_reaches(ts, fields, seen),
-    PtEnumValue { value: _, fields } => any_field_reaches(ts, fields, seen),
-    PtEnum { values } => {
-      for v in values {
-        if v.nr != 65535 && reaches_reference(ts, v.nr, seen) {
-          return true;
-        }
-      }
-      false
-    }
-    PtVector { content } => reaches_reference(ts, content, seen),
-    PtArray { content } => reaches_reference(ts, content, seen),
-    PtSorted { content, keys: _ } => reaches_reference(ts, content, seen),
-    PtOrdered { content, keys: _ } => reaches_reference(ts, content, seen),
-    PtHash { content, fields: _ } => reaches_reference(ts, content, seen),
-    PtIndex { content, keys: _ } => reaches_reference(ts, content, seen),
-    PtRadix { content, fields: _ } => reaches_reference(ts, content, seen),
-    PtTrie { content, key: _ } => reaches_reference(ts, content, seen),
-    PtChildRec { content } => reaches_reference(ts, content, seen),
-    _ => false,
-  }
+  types::reaches_reference(ts, tp, seen)
 }
 
 // `Stores::leaves_computed`: can a read of a `tp` leave out a field whose default the program
@@ -103,15 +71,6 @@ pub fn leaves_computed(ts: vector<ir::DbType>, tp: integer, seen: vector<integer
 fn any_field_computed(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<integer>) -> boolean {
   for f in fields {
     if f.computed || leaves_computed(ts, f.content, seen) {
-      return true;
-    }
-  }
-  false
-}
-
-fn any_field_reaches(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<integer>) -> boolean {
-  for f in fields {
-    if reaches_reference(ts, f.content, seen) {
       return true;
     }
   }

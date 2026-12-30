@@ -4,7 +4,7 @@
 // The loader seen from outside, through its `pub` surface (@PLN91 S0.3).  The image is the
 // one `tests/selfhost.rs` emits, of a program with `fn twice` and `fn main`; its path comes
 // in `LOFT_SELFHOST_IMAGE`.
-use loft_ir;
+// @ARGS: --lib lib/loft_ir/src
 use load;
 use ir;
 

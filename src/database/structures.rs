@@ -3185,68 +3185,97 @@ impl Stores {
         if o_rec == 0 {
             return;
         }
+        for i in 0..o_length {
+            let src_rec = keys::store(o_db, &self.allocations).get_u32_raw(o_rec, 8 + 4 * i);
+            self.append_linked_copy(db, o_db.store_nr, src_rec, known, elem_size);
+        }
+    }
+
+    /// `[x; n]` of a linked element type: `extra` more elements, each a record of its own copied
+    /// from the last of the `length` there are.  A slot holds a record number, so filling the
+    /// slots as `fill_from_template` does would name one record `n` times.
+    /// Twin of the linked arm of the C's `loft_vec_append_copy`.
+    pub fn repeat_linked(&mut self, db: &DbRef, known: u16, length: u32, extra: u32) {
+        if length == 0 {
+            return;
+        }
+        let elem_size = u32::from(self.size(known));
+        let store = keys::store(db, &self.allocations);
+        let template = store.get_u32_raw(store.get_u32_raw(db.rec, db.pos), 8 + 4 * (length - 1));
+        for _ in 0..extra {
+            self.append_linked_copy(db, db.store_nr, template, known, elem_size);
+        }
+    }
+
+    /// One element more in the linked vector `db`: a fresh record holding a deep copy of record
+    /// `src_rec` of store `src_store`, or a null slot where that is 0.
+    fn append_linked_copy(
+        &mut self,
+        db: &DbRef,
+        src_store: u16,
+        src_rec: u32,
+        known: u16,
+        elem_size: u32,
+    ) {
         // Words to claim per element record: matches `record_new`'s Array
         // arm — 1 header word + ceil(content_size / 8) data words.
         let elem_words = 1 + elem_size.div_ceil(8);
-        for i in 0..o_length {
-            let src_rec = keys::store(o_db, &self.allocations).get_u32_raw(o_rec, 8 + 4 * i);
-            // Append a slot to the destination array (4-byte rec-id stride);
-            // `vector_append` allocates / resizes the dest vec_rec as needed.
-            let slot = vector::vector_append(db, 4, &mut self.allocations);
-            if src_rec == 0 {
-                // Preserve null elements as null slots in the destination.
-                self.store_mut(db).set_u32_raw(slot.rec, slot.pos, 0);
+        // Append a slot to the destination array (4-byte rec-id stride);
+        // `vector_append` allocates / resizes the dest vec_rec as needed.
+        let slot = vector::vector_append(db, 4, &mut self.allocations);
+        if src_rec == 0 {
+            // Preserve null elements as null slots in the destination.
+            self.store_mut(db).set_u32_raw(slot.rec, slot.pos, 0);
+        } else {
+            // Claim a fresh element record in the destination's store and
+            // copy the source record's data + nested heap into it.
+            let new_rec = self.allocations[db.store_nr as usize].claim(elem_words);
+            if db.store_nr == src_store {
+                self.store_mut(db)
+                    .copy_block(src_rec, 8, new_rec, 8, elem_size as isize);
             } else {
-                // Claim a fresh element record in the destination's store and
-                // copy the source record's data + nested heap into it.
-                let new_rec = self.allocations[db.store_nr as usize].claim(elem_words);
-                if db.store_nr == o_db.store_nr {
-                    self.store_mut(db)
-                        .copy_block(src_rec, 8, new_rec, 8, elem_size as isize);
-                } else {
-                    // Sound disjoint-borrow cross-store copy.
-                    self.copy_block_cross_store(
-                        o_db.store_nr,
-                        src_rec,
-                        8,
-                        db.store_nr,
-                        new_rec,
-                        8,
-                        elem_size as isize,
-                    );
-                }
-                self.copy_claims(
-                    &DbRef {
-                        store_nr: o_db.store_nr,
-                        rec: src_rec,
-                        pos: 8,
-                    },
-                    &DbRef {
-                        store_nr: db.store_nr,
-                        rec: new_rec,
-                        pos: 8,
-                    },
-                    known,
-                );
-                self.store_mut(db).set_u32_raw(slot.rec, slot.pos, new_rec);
-                // LOFT_WATCH_STORE — flag this element if the append left a garbage text-ptr.
-                self.watch_oob_text(
-                    &DbRef {
-                        store_nr: db.store_nr,
-                        rec: new_rec,
-                        pos: 8,
-                    },
-                    known,
-                    Some(&DbRef {
-                        store_nr: o_db.store_nr,
-                        rec: src_rec,
-                        pos: 8,
-                    }),
-                    "vector_add_array",
+                // Sound disjoint-borrow cross-store copy.
+                self.copy_block_cross_store(
+                    src_store,
+                    src_rec,
+                    8,
+                    db.store_nr,
+                    new_rec,
+                    8,
+                    elem_size as isize,
                 );
             }
-            vector::vector_finish(db, &mut self.allocations);
+            self.copy_claims(
+                &DbRef {
+                    store_nr: src_store,
+                    rec: src_rec,
+                    pos: 8,
+                },
+                &DbRef {
+                    store_nr: db.store_nr,
+                    rec: new_rec,
+                    pos: 8,
+                },
+                known,
+            );
+            self.store_mut(db).set_u32_raw(slot.rec, slot.pos, new_rec);
+            // LOFT_WATCH_STORE — flag this element if the append left a garbage text-ptr.
+            self.watch_oob_text(
+                &DbRef {
+                    store_nr: db.store_nr,
+                    rec: new_rec,
+                    pos: 8,
+                },
+                known,
+                Some(&DbRef {
+                    store_nr: src_store,
+                    rec: src_rec,
+                    pos: 8,
+                }),
+                "vector_add_array",
+            );
         }
+        vector::vector_finish(db, &mut self.allocations);
     }
 
     /// Make room for `adding` more elements of `size` bytes in the vector at `db`.

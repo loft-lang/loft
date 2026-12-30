@@ -988,6 +988,8 @@ pub enum WorkerArg {
     /// worker taking `(integer, integer)` was handed the row's `DbRef` and read the
     /// pointer's bits as its tuple — loft#1055.
     Wide { buf: [u8; 64], size: u32 },
+    /// The place of a hidden text buffer, which [`State::execute_host`] makes and hands over.
+    TextBuffer,
 }
 
 /// Thread-safe (`Send + Sync`) representation of a `par` worker's extra context argument
@@ -10254,7 +10256,9 @@ impl State {
     /// and matches [`Self::push_worker_arg`] byte-for-byte, so multi-argument frames never drift.
     fn worker_arg_size(&self, arg: &WorkerArg) -> u16 {
         match *arg {
-            WorkerArg::Ref(_) => self.stack_step(size_of::<DbRef>() as u32) as u16,
+            WorkerArg::Ref(_) | WorkerArg::TextBuffer => {
+                self.stack_step(size_of::<DbRef>() as u32) as u16
+            }
             WorkerArg::Primitive { size, .. } => self.stack_step(size) as u16,
             WorkerArg::Text(_) => self.stack_step(size_of::<Str>() as u32) as u16,
             WorkerArg::Wide { size, .. } => self.stack_step(size) as u16,
@@ -10265,6 +10269,7 @@ impl State {
     fn push_worker_arg(&mut self, arg: WorkerArg) {
         match arg {
             WorkerArg::Ref(r) => self.put_stack(r),
+            WorkerArg::TextBuffer => unreachable!("`execute_host` hands over the buffer it made"),
             WorkerArg::Primitive { value, size } => match size {
                 1 => self.put_stack(value as u8),
                 4 => self.put_stack(value as u32),
@@ -10382,12 +10387,12 @@ impl State {
     /// Rust→loft host call (the `loft::host` API's engine).  Invoke the function
     /// at `fn_pos` with `args` already marshalled into the stack ABI, and read the
     /// return per `ret`.  This is the GENERAL, top-level analogue of the par-worker
-    /// `execute_at_*` family: same stack convention (frame push → args → hidden text
-    /// buffers → return sentinel → run → read return), generalised to N arguments.
+    /// `execute_at_*` family: same stack convention (frame push → args → return
+    /// sentinel → run → read return), generalised to N arguments.
     ///
-    /// `n_hidden_text` is the count of hidden text work-buffer params the callee
-    /// carries (a `-> text` return needs them); allocated / pushed / dropped exactly
-    /// as `execute_at_text` does.  Priming (the `parallel_ctx` / `fn_positions` /
+    /// Each [`WorkerArg::TextBuffer`] in `args` stands where the callee declares a hidden text
+    /// buffer (a `-> text` return needs one), before or after its other hidden parameters;
+    /// the buffers are allocated and dropped as `execute_at_text` does.  Priming (the `parallel_ctx` / `fn_positions` /
     /// source-span setup `execute_argv` performs) is refreshed here each call, so the
     /// self-referential context pointers stay valid across an `Instance` move.
     pub fn execute_host(
@@ -10395,7 +10400,6 @@ impl State {
         data: impl crate::data_ref::IntoSharedData,
         fn_pos: u32,
         args: &[WorkerArg],
-        n_hidden_text: usize,
         ret: HostRetKind,
     ) -> HostReturn {
         let shared = data.into_shared();
@@ -10428,6 +10432,10 @@ impl State {
 
         let d_nr = self.worker_d_nr(fn_pos);
         let args_size: u16 = args.iter().map(|a| self.worker_arg_size(a)).sum();
+        let n_hidden_text = args
+            .iter()
+            .filter(|a| matches!(a, WorkerArg::TextBuffer))
+            .count();
         // Hidden text work-buffers below the entry frame, as `execute_at_text` places them —
         // a `-> text` callee reads/writes these before the return.
         let (work_crs, entry) = self.stack_work_buffers(n_hidden_text);
@@ -10438,11 +10446,14 @@ impl State {
             args_size,
         });
         self.stack_pos = entry;
+        let mut made = work_crs.iter();
         for a in args {
-            self.push_worker_arg(*a);
-        }
-        for cr in &work_crs {
-            self.put_stack(*cr);
+            self.push_worker_arg(match a {
+                WorkerArg::TextBuffer => {
+                    WorkerArg::Ref(made.next().copied().unwrap_or(DbRef::NULL))
+                }
+                other => *other,
+            });
         }
         self.put_stack(u32::MAX); // return address sentinel
         self.code_pos = fn_pos;

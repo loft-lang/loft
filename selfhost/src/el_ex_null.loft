@@ -1498,6 +1498,14 @@ pub fn halts_before(e: el::El, vars: el_vars::Vars, present: Ex, done: ir::Node)
           _ => {}
         }
       }
+      // (A statement that starts by binding the place reads it there: the bind is what is tested.)
+      match el_ir::unspan(parts[bound] ?? ir::NdNull) {
+        NdSet { var: pv2, inner: pi2 } => if len(parts) > 1 && el_ir::unspan(pi2) == el_ir::unspan(where) {
+          where = ir::NdVar { n: pv2 };
+          bound += 1;
+        },
+        _ => {}
+      }
       if place_calls(e, vars, where) {
         el::refuse(e, "a compound assignment through a `!` on a place whose addressing calls something");
         return done;
@@ -1506,7 +1514,9 @@ pub fn halts_before(e: el::El, vars: el_vars::Vars, present: Ex, done: ir::Node)
     },
     _ => {}
   }
-  ir::NdInsert { items: parts[..bound] + [test] + parts[bound..] }
+  // (A place that is there goes on to the write: the test's other arm holds no statement.)
+  halt = match test { NdIf { cond, t, f } => if el_ir::is_null(f) { el_ir::v_if(cond, t, ir::NdInsert { items: [] }) } else { test }, _ => test };
+  ir::NdInsert { items: parts[..bound] + [halt] + parts[bound..] }
 }
 
 // The postfix discharges of a nullable scalar (`handle_default_fallback`, `handle_present`):

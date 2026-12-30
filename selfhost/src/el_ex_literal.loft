@@ -25,6 +25,7 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
+use el_ex_append;
 use el_ex_place;
 use el_place_node;
 use el_ex_object;
@@ -47,6 +48,7 @@ use el_ex_format;
 use el_ex_substitute;
 use el_ex_elsewhere;
 use el_ex_slot;
+use el_ex_assign_link;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
 // laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).
@@ -1648,7 +1650,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         conv += [ex(ws!, in_t)];
         continue;
       }
-      if el_convert::narrowing_int(el_types::base(x.tp), in_t) && !el_convert::value_fits(e, vars, x.code, in_t) {
+      if !el_convert::discharge_guarded(x.code) && !el_convert::value_fits(e, vars, x.code, in_t) {
         ug = el_convert::into_u32_with_default(e, x.code, in_t);
         if ug != null {
           conv += [ex(ug!, in_t)];
@@ -1845,6 +1847,16 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       return refused_build();
     }
     rep_code = cx.code;
+    if (append || (has_store0 && !value && !vars.vars[v].argument)) && !e.first_pass && el_ir::reads_var(cx.code, v) && len(recs) == 0 {
+      // (Beside a record literal the count is read with its fields, below.)
+      reads_dest = true;
+    }
+  }
+  // The count is read as the items are, ahead of what the build changes: it stands behind them
+  // until the list is made.
+  count_at = if rep_code != null && !e.first_pass && len(recs) == 0 && len(nested) == 0 && !(el_ir::unspan(rep_code!) is NdInt) { len(xs) } else { -1 };
+  if count_at >= 0 {
+    xs += [ex(rep_code!, ir::TyInteger { spec: wide_spec() })];
   }
   // `@FR-I-Comp` (`literal_reads_dest`): an item that reads the vector it is appended to sees the
   // vector as the statement began.  For scalar items on a plain local, whose calls are all
@@ -1852,6 +1864,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // grows (@PLN157 § V-w); the staging of a call that may write the vector and the whole-vector
   // snapshot (`_build_src`) are not carried yet.
   staged: vector<ir::Node> = seed;
+  member = if append && !e.first_pass { seeded_member(seed) } else { ir::NdNull };
+  if !(member is NdNull) {
+    staged = stage_member_reads(e, vars, member, in_t, xs, count_at) + seed;
+  }
   // Route 4 of `snapshot_read_destination` (`stage_literal_parts`), ahead of route 5: a part
   // that reads the destination through a call that is neither primitive nor `#pure`
   // (`v += [last(v) + i]`, `g += [a_mk(g[0]?, 50)]`) — every non-constant part of a scalar or
@@ -1860,7 +1876,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // reading the destination is staged whether or not the call may write it (loft#2335).
   scalar_elem = el_convert::plain_scalar(el_types::base(in_t)) || el_types::base(in_t) is TyText;
   record_elem = struct_ref(e, el_types::base(in_t)) >= 0 || el_convert::struct_enum(el_types::base(in_t)) || el_types::base(in_t) is TyVector;
-  own_buf_append = append && !e.first_pass && v >= 0 && (vars.amp_vectors.contains(v) || vars.vec_links.contains(v) || (len(recs) == 0 && (el_types::base(el_vars::tp(vars, v)) is TyRefVar))) && may_read_vec_place(e, vars, v, xs, recs);
+  own_buf_append = append && !e.first_pass && v >= 0 && (vars.amp_vectors.contains(v) || vars.vec_links.contains(v) || (len(recs) == 0 && (el_types::base(el_vars::tp(vars, v)) is TyRefVar))) && (may_read_vec_place(e, vars, v, xs, recs) || el_ex_assign_link::reads_answered_place(e, vars, v, n));
   // `literal_part_may_write_destination` (`@FR-E-Asgn-Compound`): a part that may WRITE the
   // destination makes the literal a value of its own, appended after it is built.
   if append && !e.first_pass && v >= 0 && !own_buf_append {
@@ -1875,9 +1891,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   needs_append_snap = false;
   if !own_buf_append && reads_dest && !e.first_pass && (scalar_elem || record_elem) {
     for x in xs {
-      if el_ir::reads_var(x.code, v) && (hands_to_writer(e, x.code, v) || (record_elem && match el_ir::unspan(x.code) { NdCall { def_nr: rcd } => !starts_with(el::def(e, rcd).name, "Op"), _ => false })) {
+      if el_ir::reads_var(x.code, v) && (hands_to_writer(e, x.code, v) || (record_elem && x#index != count_at && match el_ir::unspan(x.code) { NdCall { def_nr: rcd } => !starts_with(el::def(e, rcd).name, "Op"), _ => false })) {
         route4 = true;
       }
+    }
+    if record_elem && count_at >= 0 && el_ir::reads_var(xs[count_at]!.code, v) {
+      route4 = false;
     }
   }
   // `@FR-O-Detach` — a literal in a buffer of its own that reads the local a loop replaces with
@@ -1925,7 +1944,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     for x in xs {
       xc = el_ir::unspan(x.code);
       constant = xc is NdInt || xc is NdLong || xc is NdFloat || xc is NdSingle || xc is NdBoolean || xc is NdText || xc is NdNull;
-      if constant || (record_elem && !(xc is NdCall)) {
+      if constant || (record_elem && x#index != count_at && !(xc is NdCall)) {
         s4 += [x];
         continue;
       }
@@ -1937,7 +1956,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       } else {
         el_types::without_deps(in_t)
       };
-      tmp = if scalar_elem { el_vars::work_ref(vars, in_t) } else { el_vars::work_ref_p2(vars, p2_tp) };
+      tmp = if x#index == count_at { el_vars::work_ref(vars, x.tp) } else if scalar_elem { el_vars::work_ref(vars, in_t) } else { el_vars::work_ref_p2(vars, p2_tp) };
       staged += [el_ir::v_set(tmp, x.code)];
       s4 += [ex(ir::NdVar { n: tmp }, x.tp)];
     }
@@ -1949,8 +1968,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       carried: vector<Ex> = [];
       for x in xs {
         if el_ir::reads_var(x.code, v) {
-          tmp = el_vars::create_unique(vars, "build_val", in_t);
-          gval = if match in_t { TyInteger { spec } => el_types::narrow_width(spec) > 0 && !el_convert::discharge_guarded(x.code), _ => false } { el_convert::guard_discharge(e, vars, x.code, in_t) ?? x.code } else { x.code };
+          tmp = el_vars::create_unique(vars, "build_val", if x#index == count_at { x.tp } else { in_t });
+          gval = if x#index != count_at && match in_t { TyInteger { spec } => el_types::narrow_width(spec) > 0 && !el_convert::discharge_guarded(x.code), _ => false } { el_convert::guard_discharge(e, vars, x.code, in_t) ?? x.code } else { x.code };
           staged += [el_ir::v_set(tmp, gval)];
           carried += [ex(ir::NdVar { n: tmp }, x.tp)];
         } else {
@@ -2067,7 +2086,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         carried: vector<Ex> = [];
         for x in xs {
           if el_ir::reads_var(x.code, v) {
-            tmp = el_vars::create_unique(vars, "build_val", in_t);
+            tmp = el_vars::create_unique(vars, "build_val", if x#index == count_at { x.tp } else { in_t });
             staged += [el_ir::v_set(tmp, x.code)];
             carried += [ex(ir::NdVar { n: tmp }, x.tp)];
           } else {
@@ -2094,6 +2113,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         xs = [for x in xs { ex(rename_reads(x.code, v, src), x.tp) }];
       }
     }
+  }
+  if count_at >= 0 {
+    rep_code = xs[count_at]!.code;
+    xs = xs[..count_at];
   }
   r = rows!;
   if own_buf_append {
@@ -2347,9 +2370,19 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // literal replaces or grows is no read a snapshot carries, so the literal is built apart.
     binds_anew = !append && has_store && !value && !vars.vars[v].argument;
     grows = append && v >= 0 && own_out < 0 && !append_init_store;
+    if !e.first_pass && rep_code != null && v >= 0 && el_ir::reads_var(rep_code!, v) {
+      rec_reads_dest = true;
+      rec_may_write = rec_may_write || hands_to_writer(e, rep_code!, v);
+    }
     if (binds_anew || grows) && !e.first_pass && (rec_reads_dest || mixed_apart)
       && (rec_may_write || mixed_apart || (binds_anew && len([for wi in rec_write_idxs if sets_var(ls[wi]!, v) { 1 }]) > 0)) {
-      return whole_apart(e, vars, v, in_t, r, ls, rec_write_idxs, old_staged_len, elm, append, dest);
+      return whole_apart(e, vars, v, in_t, r, ls, rec_write_idxs, old_staged_len, elm, append, dest, rep_code);
+    }
+    // (The count is read with the items, so it stands behind them while their reads are renamed.)
+    counted = rec_reads_dest && rep_code != null;
+    if counted {
+      rec_write_idxs += [len(ls)];
+      ls += [rep_code!];
     }
     if append && v >= 0 && own_out < 0 && !e.first_pass && rec_reads_dest {
       srow_app = el_ex_vector::append_row(e, in_t);
@@ -2371,6 +2404,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         return refused_build();
       }
       staged += rsnap!;
+    }
+    if counted {
+      rep_code = ls[-1]!;
+      ls = ls[..-1];
     }
     xs = [];
   }
@@ -2439,11 +2476,16 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
     if nested_may_write && !e.first_pass && ((!append && has_store && !value && !vars.vars[v].argument) || (append && v >= 0 && own_out < 0 && !append_init_store)) {
-      return whole_apart(e, vars, v, in_t, r, ls, fills, old_staged_len, elm, append, dest);
+      return whole_apart(e, vars, v, in_t, r, ls, fills, old_staged_len, elm, append, dest, rep_code);
     }
     // `@FR-I-Comp`, `@FR-O-Detach`: a literal replacing the local it reads reads what the local
     // held when the statement began.
     nested_grows = append && v >= 0 && own_out < 0 && !append_init_store;
+    nested_counted = !e.first_pass && rep_code != null && v >= 0;
+    if nested_counted {
+      fills += [len(ls)];
+      ls += [rep_code!];
+    }
     if (nested_grows || (!append && has_store && !value && !vars.vars[v].argument)) && !e.first_pass && len([for fi in fills if el_ir::reads_var(ls[fi]!, v) { 1 }]) > 0 {
       nsnap = rebind_snapshot(e, vars, v, in_t, r, ls, fills);
       if nsnap == null {
@@ -2454,6 +2496,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       } else {
         staged += nsnap!;
       }
+    }
+    if nested_counted {
+      rep_code = ls[-1]!;
+      ls = ls[..-1];
     }
     xs = [];
   }
@@ -2827,9 +2873,13 @@ fn link_value(e: el::El, set: ir::Node) -> ir::Node {
 
 // A literal whose items may write the vector `v` it replaces or grows, built in a buffer of its own
 // (`@FR-E-Asgn-Compound`): `ops` fill it, those at `item_ops` as the items were written and every
-// other one, from `lead` on, aimed at the buffer; `v` is then bound to it, or takes its elements.
-fn whole_apart(e: el::El, vars: el_vars::Vars, v: integer, in_t: ir::TypeT, r: VecRows, ops: vector<ir::Node>, item_ops: vector<integer>, lead: integer, elm: integer, append: boolean, dest: ir::Node) -> Built {
+// other one, from `lead` on, aimed at the buffer; the last item stands `count` times; `v` is then
+// bound to it, or takes its elements.
+fn whole_apart(e: el::El, vars: el_vars::Vars, v: integer, in_t: ir::TypeT, r: VecRows, ops: vector<ir::Node>, item_ops: vector<integer>, lead: integer, elm: integer, append: boolean, dest: ir::Node, count: ir::Node? = null) -> Built {
   reading = [for wi in item_ops { ops[wi]! }];
+  if count != null {
+    reading += [count!];
+  }
   before: vector<ir::Node> = [];
   if !append {
     // `@FR-O-Detach` — in a loop the buffer built in here is the store `v` was left naming by
@@ -2853,6 +2903,9 @@ fn whole_apart(e: el::El, vars: el_vars::Vars, v: integer, in_t: ir::TypeT, r: V
     } else {
       whole += [rename_reads(op, v, apart)];
     }
+  }
+  if count != null {
+    whole += [el::cl(e, "OpAppendCopy", [ir::NdVar { n: apart }, reading[-1]!, ir::NdInt { n: el_ex_base::made_row(e, r) }])];
   }
   el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, elm)), [apart]));
   apart_t = el_vars::tp(vars, apart);
@@ -3394,6 +3447,9 @@ pub fn place_prefix(e: el::El, given: ir::Node, place: ir::Node) -> boolean {
   for _depth in 0..64 {
     p = match p {
       NdCall { def_nr, args } => if starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 { el_ir::unspan(args[0]!) } else { return false },
+      // (A tuple member is held by its tuple; a deeper one by the member its work variable holds.)
+      NdTupleGet { var: tv } => ir::NdVar { n: tv },
+      NdBlock { block } => if el_place_node::is_tuple_member(p) { match block[0].operators[0]! { NdSet { inner: held } => el_ir::unspan(held), _ => return false } } else { return false },
       _ => return false
     };
     if el_place_node::same_place_node(e, a, p) {
@@ -3444,6 +3500,99 @@ pub fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
       false
     }
   }
+}
+
+// The tuple member a build that grows it starts from (`_vec_N = t.0`), else null.
+fn seeded_member(seed: vector<ir::Node>) -> ir::Node {
+  if len(seed) != 1 {
+    return ir::NdNull;
+  }
+  match seed[0]! { NdSet { inner } => if el_place_node::is_tuple_member(inner) { inner } else { ir::NdNull }, _ => ir::NdNull }
+}
+
+// `stage_literal_parts` for a literal appended to the tuple member `place` (`@FR-E-Asgn-Compound`):
+// where a part hands the member or its tuple to a call, or reads a deeper member of the tuple
+// through a work variable, the parts are evaluated into temps, answered here to stand ahead of the
+// build.  `count_at` is the part that is the count of `[x; n]`, or -1.  A read that is left is the
+// snapshot's (`member_snapshot`).
+pub fn stage_member_reads(e: el::El, vars: el_vars::Vars, place: ir::Node, in_t: ir::TypeT, xs: &vector<Ex>, count_at: integer) -> vector<ir::Node> {
+  bt = el_types::base(in_t);
+  scalars = el_convert::plain_scalar(bt) || bt is TyText;
+  root = el_place_node::root_of(e, place);
+  stage = false;
+  carried = true;
+  for x in xs {
+    names = el_place_node::contains_place_node(e, x.code, place) || hands_holder_to_call(e, x.code, place);
+    called = match el_ir::unspan(x.code) { NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op"), _ => false };
+    if hands_place_to_writer(e, x.code, place) || hands_holder_to_call(e, x.code, place) || (scalars && reads_through_work(e, vars, x.code, root, in_t)) || (!scalars && called && names && x#index != count_at) {
+      stage = true;
+    }
+    if names && !scalars && !called {
+      carried = false;
+    }
+  }
+  lead: vector<ir::Node> = [];
+  if !stage || !carried {
+    return lead;
+  }
+  ahead: vector<Ex> = [];
+  for x in xs {
+    xc = el_ir::unspan(x.code);
+    constant = xc is NdInt || xc is NdLong || xc is NdFloat || xc is NdSingle || xc is NdBoolean || xc is NdText || xc is NdNull;
+    if constant || (!scalars && x#index != count_at && !(xc is NdCall)) {
+      ahead += [x];
+      continue;
+    }
+    tmp = if x#index == count_at { el_vars::work_ref(vars, x.tp) } else if scalars { el_vars::work_ref(vars, in_t) } else { el_vars::work_ref_p2(vars, el_types::without_deps(in_t)) };
+    lead += [el_ir::v_set(tmp, x.code)];
+    ahead += [ex(ir::NdVar { n: tmp }, x.tp)];
+  }
+  xs = ahead;
+  lead
+}
+
+// Does `n` read a member of the tuple `root` through a work variable that may hold a list of `in_t`?
+fn reads_through_work(e: el::El, vars: el_vars::Vars, n: ir::Node, root: integer, in_t: ir::TypeT) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => if el_place_node::is_tuple_member(n) && el_place_node::root_of(e, n) == root {
+      work = match block[0].operators[0]! { NdSet { var } => var, _ => -1 };
+      if work >= 0 && el_ex_place::type_may_hold(e, el_vars::tp(vars, work), [ir::TyVector { inner: el_types::without_deps(in_t), dep: [] }], []) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if reads_through_work(e, vars, c, root, in_t) {
+      return true;
+    }
+  }
+  false
+}
+
+// `snapshot_read_destination` for a literal appended to the tuple member `place` (`@FR-I-Comp`):
+// `ops`, the build that starts by naming the member, with every other read of the member on a copy
+// taken ahead of it.
+pub fn member_snapshot(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, place: ir::Node, inner: ir::TypeT) -> vector<ir::Node> {
+  bind = -1;
+  reads = false;
+  for op in ops {
+    if bind < 0 && match op { NdSet { inner: from } => el_place_node::same_place_node(e, from, place), _ => false } {
+      bind = op#index;
+    } else if el_place_node::contains_place_node(e, op, place) {
+      reads = true;
+    }
+  }
+  if bind < 0 || !reads {
+    return ops;
+  }
+  lead: vector<ir::Node> = [];
+  src = el_ex_append::field_snapshot(e, vars, place, el_types::without_deps(inner), lead);
+  if src < 0 {
+    el::refuse(e, "an item appended to a tuple member that reads the member: of this element type");
+    return ops;
+  }
+  lead + [for op in ops { if op#index == bind { op } else { el_ex_append::replace_field_keeping_ref_places(e, op, false, -1, 0, place, src) } }]
 }
 
 // `stage_append_fields` for the pushes of an appended item's vector-literal field (each field's

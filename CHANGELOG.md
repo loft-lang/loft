@@ -27,6 +27,15 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A list of an enum that keeps a closure with captures is refused.**  With `enum V { A { n: integer, h: fn(integer) ->
+integer }, B }`, `l = [A { n: 1, h: |x| { x + k } }]` compiled.  Such a list was right where the closure captured one
+number.  With a captured text or list, with two such closures, or with an element taken from a variable it gave wrong
+answers or stopped the program.  All of it is refused now, for a list, a hash, a `sorted` and an `index`, also of a struct
+that holds the enum, as it was for a struct with such a closure: *"a collection cannot hold `A`: its field `h` stores a
+closure with captures"*.  Keep the value in a variable and pass it on, or put the captured value in a field and give it
+to the function: `A { n: k, h: |x, n| { x + n } }` with `h: fn(integer, integer) -> integer`.  A function without
+captures is accepted as before, as long as no closure with captures is stored in that field (loft#3523).
+
 **A list of values with a drop hook is not copied into a field.**  `b = Pool { open: a.open }` and
 `b.open += a.open` compiled, and each element was released twice; both are refused now, as `d = a.open`
 was.  Build new values, `Pool { open: [for h in a.open { Handle { id: h.id } }] }`, or read the list
@@ -1205,6 +1214,40 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A list written in parts reaches the hash beside it.**  In a struct whose list and hash share their records,
+`b.v = [x] + more` put `x` in the hash twice.  In a struct literal, `Box { h: [], v: [x] + more }` put only `x` in the
+hash, and `v: [for …]` put nothing there.  The hash now holds each record of the list once (loft#3549).
+
+**A list is read before the value made from it is written, whatever holds it.**  With `u` a variant that holds
+`[1, 2, 3]`, `u.w = [9] + u.w` gave `[9, 9]` and `u.w += [for x in u.w { … }]` never ended; a list in a tuple
+member's record, and `q.rs[i]!.w = [9] + q.rs[0]!.w`, lost their values the same way (loft#3560).
+
+**The count of `[x; n]` may read the list it goes into.**  `v += [7; len(v)]` ended the function there, without a
+word (loft#3561).
+
+**`[x; n]` works for a record type that a hash also holds.**  It made one record and left the rest of the list
+pointing at nothing, and a program built with `--native` was refused.  In a list that shares its records with a hash,
+the copies now reach the hash as well (loft#3562).
+
+**A field of one variant is asked for through a tuple too.**  `t.0.n`, where `n` belongs to another variant than the
+one `t.0` holds, read the bytes that stood there, and a write changed them.  It now answers `null` and ignores the
+write, as it does for a variable (loft#3563).
+
+**A closure in a field of an enum keeps what it captured.**  It answered a wrong value where the field stood before a
+number, where another variant had a function in the same place, and after the value was copied.  Two functions that
+stored a closure over the same name in one field released its list twice (loft#3522, loft#3523, loft#3527).
+
+**A list handed on by a generic function, or by a method that variants define, is released once.**  `fn f<T>(v: T) ->
+vector<T> { g(v) }` and a variant's method used in place stopped the program or read released memory
+(loft#3511, loft#3431).
+
+**A generic function may answer a list of a type declared below it.**  Called in a format string it was not run, and a
+default that a generic struct computes had to stand above its use (loft#3510).
+
+**A program builds a second time as it did the first.**  A changed program that calls a generic library function over a
+number stopped the compiler, one that imports it with `*` was told the function is unknown, and one that calls a
+library's method of a variant did not link after a build with `LOFT_DENY_WARNINGS=1` (loft#3506, loft#3515, loft#3493).
+
 **A function that is handed a list writes the hash beside it too.**  `add(s.es, 2)`, where `es` shares its records with
 a hash, an index or a sorted list of the same struct, wrote the list alone, and `s.by[2]` read null.  Every member is
 kept now, whatever the function does: add, insert, remove, sort, replace the list, or hand it on.  It holds for a method,
@@ -1351,6 +1394,15 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 where `ident` answers its argument, stopped the program with a store freed twice, and so did the method form
 `V { x: 1 }.me() ?? …`.  2026.12.0 was right (loft#3538).
 
+**A list read out of a default is answered as a copy.**  `return (may(k) ?? mk(7)).l;`, and the same as the
+last expression or given to a name that had a list already, answered a view of a record that was released
+right behind it: garbage on the interpreter, a crash of the compiled program (loft#3277).
+
+**A name bound again from a choice with a default is released once.**  `t = (if c { ident(V { … }) } else {
+mk() }) ?? d`, where `t` had a value or is answered, stopped the program with "a store was freed twice" or
+answered another record's value (loft#3546).  So did `k = find(b) ?? return x;` and `k = find(b)!;` in a
+function that returns `k` on one path (loft#3564).
+
 **A choice or a block in front of `??` is released once.**  `r = { c = w[i]; c } ?? V { … }` stopped the
 program with "a store was freed twice" (loft#3208).  So did a function that answers `(if c {
 ident(V { … }) } else { null }) ?? V { … }`, where `ident` hands its argument back; that one could
@@ -1369,6 +1421,12 @@ generic both were right.
 **A part of an unwrapped or chosen answer is read from a record that is held, in a generic.**  Every part two
 steps below a `!` (`mo(x)!.b.xs`, `mo(x)!.b.n`) freed a store twice or read a released one, as did `w = mo(x)!.xs`
 where `w` is bound again or outlives the block (loft#3514).
+**Two kinds of lost write are reported now (`lost-write`).**  A name given a call's answer holds a copy,
+so after `b = whole(a)` a `b.n = 7` that nothing reads is lost, however the function hands its parameter
+back; only some forms were reported (loft#3488).  And in a pattern's arm a write to a captured number
+(`n += 1`), or to a captured list, hash or text whose place got a new value (`e = B; xs += [2]`), changes
+only what the capture holds; where no path reads it afterwards, the warning says so (loft#3132).  Your
+program answers as before; under `LOFT_DENY_WARNINGS=1` such a line now stops the build.
 
 **A list inside a chosen or unwrapped call's answer is released once in a generic.**  `w = (if c { mk(x) } else {
 mk(x) }).xs` and `w = mo(x)!.xs` in a generic function stopped the program with a store freed twice (loft#3509).

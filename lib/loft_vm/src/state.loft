@@ -1935,8 +1935,8 @@ pub fn append_copy(self: State) {
   count = self.get_stack_i64();
   r = self.get_stack_dbref();
   etp = self.fact(F_CONTENT, tp);
-  if etp == null || (self.types[etp!]?.linked ?? false) {
-    self.stop("not carried: a repeat of a linked element");
+  if etp == null {
+    self.stop("not carried: a repeat of an unknown element");
     return;
   }
   self.load_table();

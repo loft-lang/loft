@@ -86,6 +86,8 @@ The two are therefore separate rows, in a fixed order:
 Stage P's Own parts may read declarations only.  Stage F's may read P's conclusions, and never F's.
 So a build runs *own P, solve P, rewrite, own F, solve F, write*, and nothing goes back.
 
+This is not true as it stands: stage P's Own parts do read conclusions (§ Answers, claim 2, with the change it needs).
+
 While bodies are still being parsed, functions that call each other read each other by
 declaration, as @PLN251's group rule already says ([design.md](../251-front-end-in-strata/design.md)
 § The group rule).  This design adds nothing to that stage.
@@ -208,6 +210,180 @@ a result: send the case.
 | 14 | no program needs a copy for its answer | one run of the suite with all switches of § Inlining set at once; afterwards the copying rules' own cells | that program is a defect of its own, cured before the copy across files goes |
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
+
+## Answers: claims 1, 2, 4, 5, 9, 10 and 11
+
+**1 holds for 29 of the 32 facts, and 2 falls.  4 holds for the three facts tried, 5 as far as it was tried.**
+9 is counted, 10 half measured, 11 read.  Claim 1 was read from the source; no term
+was built.
+
+### Claim 1: the facts as terms
+
+| Form | Facts | What to know |
+|---|---|---|
+| own body only (8) | `compound`, `reassigns_ref`, `frame_records`, `handed_on`, `fills_buffer`, `host_answers`, `late_text`, `tuple_reads` | `handed_on` is a relation per callee already.  `tuple_reads` leaves out the functions a plan over the whole program twins (`apart_value::plan`): that exception hangs on callers.  `late_text` is what a parser pass did, not a reading of the body |
+| `or` (11) | `swaps`, `whole_ref`, `removes`, `disturbs`, `keeps_closure`, `hands_on`, `held_by`, `walk_effects`, `vector_writes`, `return_places`, `c_refuses` | see the bounds and the texts below |
+| `and` (9) | `sub_rule_pure`, `appends_only`, `forwards_foreign`, `writes_buffer`, `keeps_offered`, `buffer_complete`, `buffer_exits`, `returns_non_sentinel`, `rebind_safe` | on a circle the first two answer yes today and the others no |
+| join (1) | `return_class` | a term over exits, a callee's borrow replaced by the caller's argument; whether its join gives one answer in every order is not checked |
+| text of a chain (1) | `par_write` | the first chain found is the refusal's words: a rule must choose one |
+| **no term (2)** | `dead_at`, `stored_pairs` | below |
+
+`@params` is an `or`, solved today by strongly connected groups (`ParamWalk`).  `@returns` is the return class
+and a delivery read off the declaration.  `@swept` is the declaration as the first sweep left it.
+
+- **`dead_at` breaks the claim.**  It walks the callee's body with the solved `disturbs` and `removes` as input, and
+  compares that walk with one without the parameter.  It can be had in a later stratum, by the file's own walk.
+- **`stored_pairs` probably does too.**  Each round walks the whole body again with the callees' pairs, and what a
+  pair adds is carried on to later calls.  Its own part would be a function from pairs to pairs.
+- **A promise does not always start at "holds".**  Seven promises answer "no" on a circle today.  Starting them
+  at "holds" is a gain, and it changes C: each fact has to state its start.
+- **Bounds.**  `vector_writes`, `return_places`, `forwards_foreign`, `buffer_complete` and `rebind_safe` stop
+  after a number of calls.  The bound counts from the asker, and a placed callee starts it again, so a chain longer
+  than the bound can answer otherwise alone than in a whole build (read, not run).  A term needs no bound, but for
+  `return_places` and `walk_effects`, whose places can grow without end on a recursion.
+- **Two answers depend on the order today.**  `callee_returns_non_sentinel` and `callee_appends_only` keep what
+  they concluded about a function while a circle through it was still open.  Two probes of the second gave
+  the same answers in both orders.  In `disturbs`, the cause that is met first stays, unless one is a reshape.
+  `c_refuses` picks the least text among the callees answered so far.  The solver cures the first two; the
+  other two need a rule that does not ask who came first.
+
+### Claim 2: stage P's own parts do need conclusions
+
+Counted over 686 suite programs (every sixth), front end only: questions asked about another function while
+a body was being parsed, each once per program, asker and callee.
+
+| Asked | Questions | Changes the body |
+|---|---|---|
+| the borrows of the callee's return (`call_dependencies`) | 13643 | yes |
+| the return class | 283 | yes |
+| `par_write`, `compound` | 76, 83 | a refusal only |
+| the parameters written, rebound, linked | 46 | yes |
+| `forwards_foreign`, `buffer_exits` | 36, 31 | yes |
+| `return_places` | 26 | yes |
+| `handed_on`, `frame_records` | 2, 2 | yes |
+
+The sites are the ones that carry a trace, so this is a lower bound; `forwards_foreign` and `buffer_exits`
+can be counted twice, as two traces see them.  `sub_rule_pure` was asked only after the walks.  Seven questions, six of `par_write` and one of
+`return_places`, met a function whose own walk had not ended.
+
+**The smallest change to the design** is one stage before P, for these answers, under the group rule of
+@PLN251: a function outside the asker's circle answers with its conclusion.  One inside it has no safe answer
+today: neither its declaration nor what its first reading found is enough (below).
+They stay closed answers in the header, and the list of asked answers rebuilds a file when one moves.  Within a
+circle nothing is taken from a conclusion, so nothing can support itself.  The price: an edit that moves
+such an answer parses the files that asked again, callees first, instead of once.  Between the stages the facts
+have an order too: `dead_at` comes after `disturbs` and `removes`.
+
+**The borrows of a return, inside a circle.**  Counted: the calls whose caller and callee are in one circle,
+where the callee's final return borrows a parameter the text names and the declaration says nothing of it.
+
+| | functions in a circle | calls inside one | the declaration loses a borrow | of those, to another function |
+|---|---|---|---|---|
+| 686 suite programs | 97 | 100 | 2 | 0 |
+| the elaborator | 4835 | 6554 | 334 | 123 |
+
+So a stage that answers with the declaration would tell 123 calls of the elaborator that a list or record is
+theirs when it is a view of what they handed in.  The first reading comes close and is not enough: of the 19062 functions it
+differs from the end in 80, of which 12 are in a circle.  In 11 the end borrows MORE, 4 of them in a circle
+(`convert_arm_tail`, `nested_first_pass`, `staged_arms`, `own_handed_binds`).
+
+**Those are wrong answers, in the whole build of today too.**  A function that answers its parameter by way of a
+member read later in its circle is taken to answer a fresh record; the caller copies it and frees it, and with it
+its own list.  Of 800 generated programs of 3 to 5 functions that call each other, 194 had such a late borrow and
+2 used a freed record, on both backends (loft#3582, `probes/late_borrow.loft`, twelve lines).  So the first reading is no
+answer for a circle either.  What a return borrows has to be solved like the other facts: a function's own part
+says which parameter it answers itself, and which call it answers with which of its parameters handed on; the
+borrows are the smallest set that satisfies those of the whole circle.  Nothing in that has a "not".  When the
+solved answer comes too late for the parser, that is the stage before P again.
+
+### Claims 4 and 5: solving from the rows
+
+Each function's own part was written to a file, and the answer solved from that file with no body
+read.  It was compared exactly with the answer of the whole build.
+
+| Fact | Solved over | Result |
+|---|---|---|
+| `disturbs`, with the slots a null is written into | finding 5's circle over two files, the edit that removes the fact and the one that adds it: new rows of the edited file, old rows of the others | equal to a fresh whole build, each in 20 of 20 orders |
+| the same | 229 suite programs, three shuffled orders each | all equal |
+| `appends_only` | the same circle and both edits, as a term on paper: own answer AND every callee's, started at "holds" | equal in 50 orders each; the own parts were written by hand |
+| hidden buffers | 37 suite programs with one (of 1176) | all 74 functions equal |
+| the same | the elaborator: 3526 functions with a buffer, 2265 of them only through what they call | all equal |
+
+- **How far claim 5 goes**: the order was shuffled for `disturbs` on suite programs and the small circle, and for
+  `appends_only` on paper.  Not for the hidden buffers, and there is no result yet for the elaborator.
+- **The rows need a function's file or number, not its name alone**: 4098 functions of the elaborator share a name
+  with another.  A row found by name joins two functions into one, and the solver then did not stop.
+- **The term of the hidden buffers** is, for each element type: a function's own number, plus the largest number
+  among the callees outside its circle.  It is the largest and not the sum, as one frame lends the same buffer to
+  each call in turn.  What a function shares with its own recursion is not handed on.  A function that can take no
+  buffer keeps its own number.
+- **One input of that rule reads callers, and there a file's code depends on its user**: "its address is taken"
+  looks at every body of the program.  A function passed by name does not count, but the worker of a `par` loop
+  does.  With a user that runs `sum_sq` as a worker the library's unit has `sum_sq(it)`, with any other user
+  `sum_sq(it, v)` (`probes/par_worker/`).  The answers are right, only because each program keeps units of its own.
+- **No declaration says it, and none has to.**  To take every public function as a worker costs the buffer of
+  about 1470 of the elaborator's 3526 functions.  The cure is at the loop: the user's file writes a small function
+  that hands the worker its buffers, as a call through a function value does, and the loop runs that one.  The
+  question then goes from the rule, and what it costs is one call for each element of a `par` loop.
+
+**A chain past each bound.**  Chains of 1 to 12 calls through one file, called from a second file that was built
+alone and whole, for `vector_writes`, `forwards_foreign`, `return_places`, `rebind_safe` and `buffer_complete`:
+every unit was equal, and so were the answers of the interpreter and of both C builds.  One HEADER differs: at 8 calls
+`forwards_foreign` is "yes" alone and not answered in the whole build.  A third file built on that header had the
+same unit.  The chain did not reach the bound of `buffer_complete`: only its last function is asked.
+
+### Claim 10: how much memory the bodies are
+
+The elaborator in one build to C, 488 files.
+
+| | |
+|---|---|
+| peak of the whole build | 4.1 GB, in 967 seconds on a loaded machine |
+| all bodies, before the rewrites | 234 MB, 5.9 million nodes |
+| all variables | 104 MB, 466 thousand |
+| the largest single file, bodies and variables | 5 MB (`el_ex_deliver.loft`) |
+
+The bodies and variables are counted by the size of their records, so the lists inside them come on top.  They are
+at least 340 MB of the 1.1 GB the process held at that moment.  What the other 3 GB of the peak are is not looked at,
+and neither is the second half of the claim: a file's visits with its IR kept, packed and parsed again.
+
+### Claim 11: who reads a body after its code is written
+
+Read in the source, not measured.  The claim falls as it is worded, but no reader stands in the way.
+
+| Reader | What it reads | What it needs instead |
+|---|---|---|
+| the run itself: `stack_trace()`, a stopped coroutine's closures, a compiled frame handed to the interpreter | the VARIABLES of a function: name, type, slot, whether the compiler made it | a variable table written with the bytecode |
+| the debugger's frame view, the store checker's names | the same | the same table |
+| the debugger, choosing what to interpret | only whether there is a body | one bit in the row |
+| `introspect` | the body and the variables, to print them | nothing: it prints while the file's bodies are there |
+| the C writer | every body, after the bytecode of the whole program | bytecode and C written in one visit to the file |
+| the program's image (`--emit-image`) | every body | written file by file, or this mode keeps them |
+| the prompt, and a debug session that starts again | writes the bytecode of EVERY function again on each line | keep the bytecode of what did not change, or parse those files again |
+| `loft test` with a dump or `LOFT_TEST_RECOMPILE` | every body, once for each test | this mode keeps them |
+| live reload | one new body, parsed against the running program | the rows of what it calls |
+
+So the variables outlive the code, and the body does not have to.  They cannot travel as one thing.
+
+Live reload has a question the rows would answer: a new body may do what its callers were compiled not to
+expect.  With a row for each version, "does the new one promise what the old one did" is one comparison.
+
+### Claim 9: the sites
+
+With `code` and `variables` private, and their two public readers with them, the library crate has **2672
+sites**.  About 490, in 239 functions, read another function's body: 273 of the 1703 direct ones, 215 of the 969
+through `code()` and `variables()`.  The rest is a function's own body, or a pass that visits every body in turn.
+
+The split was made by following callee numbers through the names of variables.  Of 40 sites drawn at random from
+the direct "own" ones, all 40 were right.  Of the direct 273, 29 only ask whether there is a body and 21 are
+templates and defaults.  `src/main.rs` is not counted.
+
+### A template as source text
+
+A body's names mean what they mean in its own file.  Read as the user's own text, `helper(x)` finds the
+user's `helper` where both files have one, and says nothing; a private function or constant, or a name
+the file took with `use`, is not found at all.  So the text needs its file's scope beside it: its `use` lines and the
+declarations of the private names it mentions.  Not probed.
 
 ## The order of building, if it holds
 

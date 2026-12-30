@@ -115,7 +115,9 @@ struct PathLiveState {
   // Report only a write that comes after this variable got its value on every path (-1: every
   // write), and whether it has it at the statement at hand (`PathLive::within`).
   keep: integer,
-  held: boolean
+  held: boolean,
+  // `PathLive::capture`: the pattern capture that names what `v` holds, -1 for a local.
+  capture: integer
 }
 
 // OpSets::frees + drop_functions
@@ -530,17 +532,31 @@ fn is_synth_buffer_label(lbl: text) -> boolean {
   starts_with(lbl, "__vdb") || starts_with(lbl, "__ref") || starts_with(lbl, "__kvb") || starts_with(lbl, "__lift") || starts_with(lbl, "__work")
 }
 
+fn is_record_local(f: ir::Function, v: integer) -> boolean {
+  match scope_fn::base(scope_fn::tp(f, v)) {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    _ => false
+  }
+}
+
 // `v = p` from a record parameter copies it, and `v`'s type keeps nothing of it; a projection's local
 // (`m = w.f`), a `&` link and a local with an owner witness lean on the parameter, so their write reaches it.
 fn copies_a_parameter(f: ir::Function, v: integer, base: integer) -> boolean {
-  t = scope_fn::base(scope_fn::tp(f, v));
-  record = (t is TyReference) || (match t { TyEnum { is_ref } => is_ref, _ => false });
-  base >= 0 && base < scope_fn::count(f) && scope_fn::is_argument(f, base) && !scope_fn::is_argument(f, v) && record && len(scope_fn::deps(f, v)) == 0 && scope_fn::owner_witness(f, v) < 0
+  base >= 0 && base < scope_fn::count(f) && scope_fn::is_argument(f, base) && !scope_fn::is_argument(f, v) && is_record_local(f, v) && len(scope_fn::deps(f, v)) == 0 && scope_fn::owner_witness(f, v) < 0
+}
+
+// `holds_a_reachable_copy`: does the local `v` hold a copy of its own of a place the program can still
+// reach, so that a write into it stays in the copy (`@FR-B-Copy`, `@FR-F-Ret`)?  A bind
+// by a link (`e = &w`) names a place as well, and keeps it in the local's type; so does a record
+// a call answered, until the scope pass makes its copy, and that one is a copy all the same.
+fn holds_a_reachable_copy(b: ir::Bundle, f: ir::Function, mat: vector<integer>, body: ir::Node, v: integer) -> boolean {
+  is_mat_or_copy(f, mat, v) || is_value_struct_local(b, scope_fn::base(scope_fn::tp(f, v))) || binds_a_returned_place_walk(b, f, body, v, len(scope_fn::depend(scope_fn::tp(f, v))) == 0)
 }
 
 fn local_owns_copy(b: ir::Bundle, d_nr: integer, f: ir::Function, mat: vector<integer>, v: integer) -> boolean {
   tp = scope_fn::tp(f, v);
-  if is_mat_or_copy(f, mat, v) || is_value_struct_local(b, tp) {
+  if holds_a_reachable_copy(b, f, mat, b.data.definitions[d_nr]!.code[0] ?? ir::NdNull, v) {
     return true;
   }
   ow = own::ownership_of(b, own::ops_of(b), d_nr, ir::NdVar { n: v });
@@ -737,16 +753,18 @@ fn copies_a_place(b: ir::Bundle, f: ir::Function, rhs: ir::Node, v: integer) -> 
   }
 }
 
-fn binds_a_returned_place_walk(b: ir::Bundle, f: ir::Function, node: ir::Node, v: integer) -> boolean {
+// `binds_a_returned_place`: with `apart` false, `v` leans on another local, and only a record answered
+// by a call counts.
+fn binds_a_returned_place_walk(b: ir::Bundle, f: ir::Function, node: ir::Node, v: integer, apart: boolean) -> boolean {
   u = el_ir::unspan(node);
   match u {
-    NdSet { var: to, inner: rhs } => if to == v && copies_a_place(b, f, rhs, v) {
+    NdSet { var: to, inner: rhs } => if to == v && ((apart && copies_a_place(b, f, rhs, v)) || (is_record_local(f, v) && copies_a_reachable_place(b, f, rhs))) {
       return true;
     },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if binds_a_returned_place_walk(b, f, c, v) {
+    if binds_a_returned_place_walk(b, f, c, v, apart) {
       return true;
     }
   }
@@ -1193,14 +1211,26 @@ fn block_value(n: ir::Node) -> ir::Node {
   }
 }
 
+// Is `tp` a number, a truth value, a character or an enum with no payload, so that it views no store?
+fn holds_a_number(tp: ir::TypeT) -> boolean {
+  match scope_fn::base(tp) {
+    TyInteger => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
 fn grow_path_group_walk(b: ir::Bundle, f: ir::Function, mat: vector<integer>, node: ir::Node, group: &vector<integer>) {
   u = el_ir::unspan(node);
   match u {
     NdSet { var: to, inner: rhs } => {
       if to >= 0 && to < scope_fn::count(f) && !group.contains(to) && !starts_with(scope_fn::fn_label(f, to), "__own_") {
         mat_proj = is_mat_or_copy(f, mat, to) && to != group[0]! && place_root(b, rhs) >= 0;
-        bt = scope_fn::base(scope_fn::tp(f, to));
-        plain_sc = (bt is TyInteger) || (bt is TyBoolean) || (bt is TyFloat) || (bt is TySingle) || (bt is TyCharacter) || (bt is TyText) || match bt { TyEnum { is_ref } => !is_ref, _ => false };
+        plain_sc = holds_a_number(scope_fn::tp(f, to)) || (scope_fn::base(scope_fn::tp(f, to)) is TyText);
         if !mat_proj && !plain_sc && mentions_any(block_value(rhs), group) && !answers_apart(b, rhs, group) {
           group += [to];
         }
@@ -1416,6 +1446,34 @@ fn path_record_lost(st: PathLiveState) {
   st.lost += [LostSite { has_pos: false, file: "", line: 0, col: 1 }];
 }
 
+// `PathLive::writes_the_capture`: does the statement `node` change what the capture holds
+// (`@FR-P-Cap-View`)?  An append, a clear or a store through it does, and so does a number given a
+// new value from its own (`n += 1`), which is a bind.  A method of the standard library
+// (`xs.clear()`) is still the call here: the scope pass puts its operator in the call's place.
+fn writes_the_capture(b: ir::Bundle, node: ir::Node, st: PathLiveState, wm: &vector<WrittenParamsMemo>) -> boolean {
+  if st.capture < 0 {
+    return false;
+  }
+  match el_ir::unspan(node) {
+    NdSet { var: to, inner: rhs } => (to == st.v || to == st.capture) && mentions_any(rhs, [to]),
+    NdCall { def_nr, args } => {
+      into = scope_pure::text_write_target(def_name(b, def_nr));
+      if into < 0 && is_write_first_arg(b, def_nr) {
+        into = 0;
+      }
+      if into < 0 && def_nr >= 0 && def_nr < len(b.data.definitions) && ir::is_stdlib_source(b.data.definitions[def_nr]!.position.file) {
+        into = callee_written_params(b, def_nr, wm, [])[0] ?? -1;
+      }
+      if into < 0 || into >= len(args) {
+        return false;
+      }
+      root = place_root(b, args[into]!);
+      root >= 0 && (root == st.v || root == st.capture)
+    },
+    _ => false
+  }
+}
+
 fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
   if holds_jump(node) {
     live = out || mentions_any(node, st.group);
@@ -1433,6 +1491,9 @@ fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out
     }
   }
   writes += path_call_writes(b, node, st.v, wm);
+  if writes_the_capture(b, node, st, wm) {
+    writes += 1;
+  }
   if report && writes > 0 && !out && (st.keep < 0 || st.held) {
     path_record_lost(st);
   }
@@ -1650,9 +1711,7 @@ fn lookup_var_pos(vpos: vector<VarDeclPos>, name: text, def_pos: ir::Position) -
 // report_writes_dead_after (`@FR-B-Copy`)
 fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
   f = def.variables;
-  bt = scope_fn::base(scope_fn::tp(f, v));
-  is_plain = (bt is TyInteger) || (bt is TyBoolean) || (bt is TyFloat) || (bt is TySingle) || (bt is TyCharacter) || match bt { TyEnum { is_ref } => !is_ref, _ => false };
-  if is_plain {
+  if holds_a_number(scope_fn::tp(f, v)) {
     return false;
   }
   body = def.code[0] ?? ir::NdNull;
@@ -1663,7 +1722,7 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
   if !copies || other || gen {
     return false;
   }
-  lost = writes_dead_after(b, def, mat, vs_copies, v, -1, confined, apart, wm);
+  lost = writes_dead_after(b, def, mat, vs_copies, v, -1, -1, confined, apart, wm);
   if len(lost) == 0 {
     return false;
   }
@@ -1676,8 +1735,10 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
 }
 
 // `writes_dead_after`: where a write to what `v` holds, or to a view of it, is read by no path
-// before it dies.  With `keep`, only a write that comes after that variable got its value.
-fn writes_dead_after(b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, keep: integer, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> vector<LostSite> {
+// before it dies.  `capture` is the pattern capture that names what `v` holds, -1 for a local:
+// every operator that changes what it holds counts there, an append as well as a store.  With
+// `keep`, only a write that comes after that variable got its value.
+fn writes_dead_after(b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, capture: integer, keep: integer, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> vector<LostSite> {
   f = def.variables;
   body = def.code[0] ?? ir::NdNull;
   group: vector<integer> = [v];
@@ -1702,7 +1763,8 @@ fn writes_dead_after(b: ir::Bundle, def: ir::Definition, mat: vector<integer>, v
     has_reach: false,
     reach: [],
     keep: keep,
-    held: false
+    held: false,
+    capture: capture
   };
   _ = path_live_in(b, f, body, body, false, true, st, confined, apart, wm);
   [for x in st.lost { x }]
@@ -1744,7 +1806,7 @@ fn report_lost_capture_writes(e: el::El, b: ir::Bundle, d: integer, mat: vector<
     if capture < 0 {
       continue;
     }
-    lost = writes_dead_after(b, b.data.definitions[d]!, mat, vs_copies, kept, kept, confined, apart, wm);
+    lost = writes_dead_after(b, b.data.definitions[d]!, mat, vs_copies, kept, capture, kept, confined, apart, wm);
     if len(lost) == 0 {
       continue;
     }
@@ -1753,6 +1815,54 @@ fn report_lost_capture_writes(e: el::El, b: ir::Bundle, d: integer, mat: vector<
     fix = "write through the subject of the match instead of `{name}`";
     report_lost_sites(e, lost, msg, fix, "the write is meant to change the new value", def_file, PairU16 { a: b.data.definitions[d]!.position.line, b: b.data.definitions[d]!.position.pos });
   }
+}
+
+// `captures_a_value`: is `v` a pattern capture that holds the value it matched, a scalar or a `text`,
+// and no view of its place (`@FR-P-Cap-View`)?
+fn captures_a_value(f: ir::Function, v: integer) -> boolean {
+  if !(scope_fn::is_pattern_capture(f, v) || starts_with(scope_fn::fn_label(f, v), "_mv_")) || scope_fn::is_captured(f, v) {
+    return false;
+  }
+  holds_a_number(scope_fn::tp(f, v)) || (scope_fn::base(scope_fn::tp(f, v)) is TyText)
+}
+
+// `read_beside_its_binds`: is `v` read in `node` anywhere but in a new value for itself (`v += 1`)?
+fn read_beside_its_binds(node: ir::Node, v: integer) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: to } => if to == v {
+      return false;
+    },
+    NdVar { n } => if n == v {
+      return true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if read_beside_its_binds(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// `report_lost_value_writes`: `lost-write` for a pattern capture that holds a value
+// (`@FR-P-Cap-View`): a write to it that no path reads afterwards.  Where the write to a `text`
+// reaches the subject, the statement that writes it back is such a read.  A number nothing reads at
+// all is `never-read`'s, which every name gets but the `_mv_` ones an enum's arm makes.
+fn report_lost_value_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+  f = def.variables;
+  if holds_a_number(scope_fn::tp(f, v)) && !starts_with(scope_fn::fn_label(f, v), "_mv_") && !read_beside_its_binds(def.code[0] ?? ir::NdNull, v) {
+    return;
+  }
+  lost = writes_dead_after(b, def, mat, vs_copies, v, v, -1, confined, apart, wm);
+  if len(lost) == 0 {
+    return;
+  }
+  name = vp_census::author_spelling(scope_fn::name(f, v));
+  msg = "'{name}' keeps the value it matched, and nothing reads it after this write — the write is LOST. A number or a text is captured as a value, so the write does not reach the place it was matched in.";
+  fix = "write through the subject of the match instead of `{name}`";
+  report_lost_sites(e, lost, msg, fix, "the write is meant to change the value the pattern matched", def_file, PairU16 { a: def.position.line, b: def.position.pos });
 }
 
 // report_lost_field_writes (`@FR-B-Copy`, `@FR-F-Ret`)
@@ -1766,8 +1876,7 @@ fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
     return;
   }
   body = def.code[0] ?? ir::NdNull;
-  copies = is_mat_or_copy(f, mat, v) || is_value_struct_local(b, scope_fn::base(scope_fn::tp(f, v))) || binds_a_returned_place_walk(b, f, body, v);
-  if !copies {
+  if !holds_a_reachable_copy(b, f, mat, body, v) {
     return;
   }
   st = FieldUsesState {
@@ -1904,6 +2013,10 @@ fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integ
           diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", pmsg, def_file, ppos.a, ppos.b);
           diagnostics::fix_last(e.diags, "declare the parameter `&`: `{pnm}: &…`", "the write is meant to reach the caller's `{pnm}`", "reference · @F21");
         }
+        continue;
+      }
+      if captures_a_value(f, v) {
+        report_lost_value_writes(e, b, def, mat, vs_copies, v, def_file, confined, apart, wm);
         continue;
       }
       raw_name = f.variables[v]!.name;

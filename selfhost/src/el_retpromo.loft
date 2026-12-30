@@ -1607,6 +1607,8 @@ fn borrows_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
       match el_ir::unspan(args[0] ?? ir::NdNull) {
         NdVar { n: bv } => bv >= 0 && bv < len(vars.vars) && !vars.vars[bv].argument && !starts_with(el_vars::label(vars, bv), "__vdb_"),
         NdCall { def_nr: bd } => if bd == gf || bd == gv { borrows_local(e, vars, args[0]!) } else { true },
+        // (…and so is a member of what a choice answers on such an arm.)
+        NdBlock => el_ex_base::coalesce_subject(args[0]!) >= 0 && el_ex_tail_view::choice_in_frame(e, vars, args[0]!),
         _ => false
       }
     },

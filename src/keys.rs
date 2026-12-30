@@ -4067,6 +4067,23 @@ pub fn loop_build_snapshot() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_BUILD_SNAPSHOT"))
 }
 
+/// `LOFT_NO_REPEAT_COUNT_STAGING=1` — the count of `[x; n]`, evaluated ahead of a list that is
+/// written from what it held, is taken for a `return` (`@FR-E-Asgn-Compound`).
+#[must_use]
+pub fn repeat_count_is_a_statement() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_REPEAT_COUNT_STAGING"))
+}
+
+/// `LOFT_NO_GUARDED_HOLDER_PLACE=1` — a list in a variant's record or a tuple member's record is no
+/// place of its own, so one written from what it held reads it after the clear
+/// (`@FR-E-Asgn-Compound`).
+#[must_use]
+pub fn guarded_holder_unnamed() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_GUARDED_HOLDER_PLACE"))
+}
+
 /// `LOFT_NO_RECORD_TESTS_DECIDED=1` — a release that asks whether a closure record was built asks it
 /// on every run, also where the text gives the answer (`@FR-L-CapOwn`).
 #[must_use]

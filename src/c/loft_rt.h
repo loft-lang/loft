@@ -6247,6 +6247,25 @@ static void loft_vec_replace(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint
     loft_vec_add(cx, T, tp, v, o);
 }
 
+/* Stores::repeat_linked: `extra` more elements of a linked element type, each a fresh record of
+ * the vector's store holding a deep copy of record `src` — a slot holds a record number, so a fill
+ * of the slots would name one record many times.  A null template (`src` 0) repeats the null. */
+static void loft_vec_repeat_linked(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref v, uint32_t src, uint32_t extra) {
+    uint32_t size = T[tp].size, words = 1 + (size + 7) / 8;
+    for (uint32_t i = 0; i < extra; i++) {
+        loft_ref slot = loft_vec_append(cx, v, 4);
+        uint32_t nr = 0;
+        if (src != 0) {
+            nr = loft_claim(cx, loft_store_of(cx, v), words);
+            loft_ref from = { v.store_nr, src, 8, 0 }, to = { v.store_nr, nr, 8, 0 };
+            loft_copy_bytes(cx, to, 0, from, 0, size);
+            loft_copy_claims(cx, T, tp, from, to);
+        }
+        loft_set_u32(cx, loft_store_of(cx, v), slot.rec, slot.pos, nr);
+        loft_vec_finish(cx, v);
+    }
+}
+
 /* OpAppendCopy (State::append_copy): `[x; n]` — the template is the vector's last element and
  * `n` counts it, so n - 1 deep copies of it follow; n <= 0 removes the template too.  As
  * Stores::fill_from_template: one append and one resize to exactly the total (the record the
@@ -6269,6 +6288,10 @@ static void loft_vec_append_copy(loft_cx *cx, const loft_tdesc *T, uint16_t ctp,
     uint32_t size = T[ctp].size;
     uint32_t extra = multiply - 1;
     if (extra == 0 || length == 0) return;
+    if (T[ctp].linked) {
+        loft_vec_repeat_linked(cx, T, ctp, v, loft_u32(cx, s, r, 8 + 4 * (length - 1)), extra);
+        return;
+    }
     (void) loft_vec_append(cx, v, size);
     loft_vec_set_size(cx, v, extra, size);
     s = loft_store_of(cx, v);

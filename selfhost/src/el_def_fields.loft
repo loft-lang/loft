@@ -1305,31 +1305,21 @@ pub fn read_in_place_lambdas(e: el::El, n: integer, earlier: vector<el_definitio
   }
 }
 
-// Does the type written at `tn` name a list or a keyed collection?
-fn answers_list(e: el::El, tn: integer) -> boolean {
-  t = el_types::parse_type(e, tn);
-  t != null && (el_types::base(t!) is TyVector || el_ex_base::keyed_kind(el_types::base(t!)))
-}
-
 // `default_value_fn`: the default at syntax node `init` as the body of a function `name` that
 // answers the type at `tn` — a definition of its own, parsed as any function's body is (its tail
 // delivered through its hidden buffer).  Answers the call that stands for the default: every
 // temporary the default needs is numbered in that function's own variables, so none crosses into
 // the frame that replays it (`@FR-F-Default-Field`).
 pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<el_definitions::Argument> = [], call_args: vector<ir::Node> = [], earlier: vector<el_definitions::Argument> = []) -> ir::Node? {
-  // (An `if` or a `match` default stands at its keyword.)
-  at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, SComprehension { at: ya } => ya, _ => leftmost_token(e, init) };
+  // (An `if` or a `match` default stands at its keyword, a block at its `{`.)
+  at = match e.p.nodes[init] { SVecLit { at: va } => va, SBlock { at: ba } => ba, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, SComprehension { at: ya } => ya, _ => leftmost_token(e, init) };
   // (The default is no statement of a block in Rust, so it carries no line marker: the
   // synthetic statement stands at token 0, which gives none.)
-  // (A block stands inside that body, its names in a scope of their own.  One that answers a list is
-  // the body itself: the delivery of a list from a block inside a made body is not carried.)
-  body = init;
-  if !(e.p.nodes[init] is SBlock) || !answers_list(e, tn) {
-    e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
-    stmt = len(e.p.nodes) - 1;
-    e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
-    body = len(e.p.nodes) - 1;
-  }
+  // (A block stands inside that body, its names in a scope of their own.)
+  e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
+  stmt = len(e.p.nodes) - 1;
+  e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
+  body = len(e.p.nodes) - 1;
   ctx = e.context;
   // `@FR-G-Gen` — over a type variable of the header it stands in, it is a generic function.
   tvs = e.type_vars;

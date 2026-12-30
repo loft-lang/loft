@@ -7,6 +7,13 @@ use loft::host::{LoftError, Program, Value};
 const SRC: &str = r#"
 fn add(a: integer, b: integer) -> integer { a + b }
 fn greet(name: text) -> text { "hi {name}" }
+fn dotted(src: text) -> text {
+  cs: vector<character> = [];
+  for c in src { cs += [c]; }
+  out = "";
+  for c in cs { out += "{c}."; }
+  if out == "" { out } else { out + "|" }
+}
 fn is_big(n: integer) -> boolean { n > 100 }
 fn dbl(x: single) -> single { x + x }
 fn boom(n: integer) -> integer { assert(n > 0, "must be positive"); n }
@@ -48,6 +55,19 @@ fn text_in_text_out() {
         p.call("greet", &[Value::Text("Ada".into())]).unwrap(),
         Value::Text("hi Ada".into())
     );
+}
+
+/// `@FR-R-WorkBuffer` — a function that answers a text and builds a list of its own takes two
+/// hidden buffers, the text's and then the list's; a host call hands each over in that place.
+#[test]
+fn a_text_answer_beside_a_list_built_in_the_function() {
+    let mut p = prog();
+    for (given, want) in [("ab", "a.b.|"), ("", ""), ("xyz", "x.y.z.|")] {
+        assert_eq!(
+            p.call("dotted", &[Value::Text(given.into())]).unwrap(),
+            Value::Text(want.into())
+        );
+    }
 }
 
 #[test]
