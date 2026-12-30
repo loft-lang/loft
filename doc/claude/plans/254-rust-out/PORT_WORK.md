@@ -290,7 +290,7 @@ no Rust, no network and no real key.
 | Order | What is left | State |
 |---|---|---|
 | 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day.  `self-update` says of a release of its own month that it cannot tell | run |
-| 3 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
+| 3 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries.  It needs a unit written for a library, a loader for it and a check that it is fresh.  Which functions run compiled is written (`probes/native_gate.loft`, a module for `lib/loft_ir/src`) and not yet asked by anything | begun |
 
 **Done when** each row is ported with a test that needs no Rust, and the package tool's rows in
 `src-ledger-judged.tsv` read `covered`.
@@ -394,7 +394,7 @@ Open, found by reading the rows that were to leave once more against R20:
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
 | 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | **done**: `selfhost/tests/release_test.loft` |
 | 36 | Without a C compiler `--native` interprets and says why, `LOFT_REQUIRE_NATIVE` refuses that, `--check --native` needs none (`@C102`); the port stopped, or interpreted in silence.  `--out` stays an error in the port, where the Rust runs the program | `selfhost/tests/no_compiler_test.loft` |
-| 37 | A game's client in a page (`run_client`, `run_local` of `lib/engine_host`): its connection, its events and its ticks are `engine_host::browser`, in the Rust's wasm bundle alone.  A page built from C, by either half, does not compile (loft#3476); without the Rust there is no page that has it | measured: `loft --html` |
+| 37 | A game's client in a page (`run_client`, `run_local` of `lib/engine_host`): its connection, its events and its ticks, in a page built from C by either half (loft#3476) | `selfhost/tests/page_kernel_test.loft` |
 
 **A program in a directory its user cannot write to does not run**, on either half (loft#3395); the port fails there
 with `LOFT_PER_FILE=0` too, which cures the Rust.
