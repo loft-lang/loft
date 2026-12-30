@@ -1322,7 +1322,7 @@ fn keyed_range_slice(e: el::El, vars: el_vars::Vars, n: integer, x: Ex, at: inte
   if !(bt is TySorted || bt is TyIndex || bt is TyHash || bt is TyRadix) {
     return null;
   }
-  if (bt is TySorted || bt is TyIndex) && vars.iterable_context && vars.range_site == n {
+  if (bt is TySorted || bt is TyIndex) && vars.source_of.context && vars.source_of.site == n {
     return el_ex_key_range::range_source(e, vars, n, x);
   }
   el_d = el_types::keyed_elem(bt);
@@ -1350,7 +1350,7 @@ fn keyed_range_slice(e: el::El, vars: el_vars::Vars, n: integer, x: Ex, at: inte
   }
   peek_tok = if dd < len(e.p.src) { dd + (if inclusive { 2 } else { 1 }) } else { at };
   if !e.first_pass {
-    if !vars.iterable_context {
+    if !vars.source_of.context {
       el::error_past(e, peek_tok, "a keyed range slice is a `for`-loop iterator, not a value — iterate it directly (`for x in coll[lo..hi] {{ … }}`) or materialise a vector with a comprehension (`[for x in coll[lo..hi] {{ x }}]`)");
     }
     if bt is TyHash {
@@ -1359,7 +1359,7 @@ fn keyed_range_slice(e: el::El, vars: el_vars::Vars, n: integer, x: Ex, at: inte
       el::error_past(e, peek_tok, "a `spatial` range is a COORDINATE slice, not a scalar one — write `s[(x1, y1)..(x2, y2)]` (the bounding box), or iterate the whole collection with `for x in s`");
     }
   }
-  if vars.iterable_context {
+  if vars.source_of.context {
     // (The bounds have no walk here to stand in: never answered as the whole collection.)
     if !e.first_pass && (bt is TySorted || bt is TyIndex) {
       el::refuse(e, "a key range read as something other than a loop's source");
@@ -2008,7 +2008,7 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // `@FR-Slice-KeyedIter` (loft#2035): a spatial or trie range slice is a `for`-loop iterator, not a value.
-  if !e.first_pass && !vars.iterable_context {
+  if !e.first_pass && !vars.source_of.context {
     if trie {
       el::diag_error(e, e.at, "a trie prefix slice is a `for`-loop iterator, not a value — iterate it directly (`for x in t[pre..] {{ … }}`) or materialise a vector with a comprehension (`[for x in t[pre..] {{ x }}]`)");
     } else {
@@ -2098,9 +2098,9 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
   names = el_types::key_names(ct);
   if len(keys) != len(names) {
     if (ct is TyIndex || ct is TySorted) && len(names) > 1 && len(keys) > 0 && len(keys) < len(names) {
-      part = vars.range_site >= 0 && match e.p.nodes[vars.range_site] { SIndex { at: pat, keys: pks } => pat == at && len(pks) == len(keys), _ => false };
-      if part && vars.iterable_context {
-        return el_ex_key_range::range_source(e, vars, vars.range_site, x);
+      part = vars.source_of.site >= 0 && match e.p.nodes[vars.source_of.site] { SIndex { at: pat, keys: pks } => pat == at && len(pks) == len(keys), _ => false };
+      if part && vars.source_of.context {
+        return el_ex_key_range::range_source(e, vars, vars.source_of.site, x);
       }
       pk_d0 = el_types::key_bearing_def(e, el_d);
       for pk_e in keys {

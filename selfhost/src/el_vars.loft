@@ -208,6 +208,17 @@ pub struct KeyRange {
   pub ct: ir::TypeT = ir::TyVoid
 }
 
+// The source a loop is about to read.
+pub struct LoopSource {
+  // Is what is parsed now a loop's source?
+  pub context: boolean = false,
+  // The source's syntax node, and whether `rev(…)` was written round it.
+  pub site: integer = -1,
+  pub rev: boolean = false,
+  // The walk a key range or a partial key over any place answered (box-of-one).
+  pub made: vector<KeyRange> = []
+}
+
 pub struct KeyLoop {
   pub lv: integer,
   pub iter: integer,
@@ -821,12 +832,7 @@ pub struct Vars {
   // The plain enum a bare variant name resolves in first (`enum_hint`, `@FR-T-Chk-Var`): set
   // while an item is checked at an enum element; -1 elsewhere.
   pub enum_hint: integer = -1,
-  pub iterable_context: boolean = false,
-  // The source a loop is about to read, whether `rev(…)` was written round it, and, when it is a
-  // key range or a partial key over any place, the walk it answered (box-of-one).
-  pub range_site: integer = -1,
-  pub range_rev: boolean = false,
-  pub range_made: vector<KeyRange> = [],
+  pub source_of: LoopSource = LoopSource {},
   pub wide_lit_ok: boolean = false,
   pub head_vars: vector<integer> = [],
   pub head_cells: vector<integer> = [],

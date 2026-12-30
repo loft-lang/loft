@@ -10,6 +10,19 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A loop over a key range holds its source in a local (loft#3281, loft#3283)
+
+`parser/collections.rs::hold_range_source` (in loft `el_ex_key_range::range_source`) binds the source of a key range or a
+partial key ahead of the walk, as `hold_loop_value` does for a whole collection, so `OpIterate` and every `OpStep` read
+one place (`@FR-I-For`).  A place that cannot move is read as it was.  `viewing_its_holder` names the record a `!` or a
+`??` holds as what such a local borrows, so it frees nothing of its own (`@FR-H-FreeTwice`).
+
+### A field written through its variant is watched for the place it replaces (loft#3278)
+
+A field typed `T?` of a record, or as an enum whose variants carry fields, is written through its place after its variant
+is zeroed.  `rebuild_watch` in `parser/objects.rs` (in loft `el_ex_place::variant_field_reads`) builds the literal apart
+where such a field names the place, as it did for a collection field (`@FR-E-Asgn`).
+
 ### A statement whose answer is dropped counts as the write it is (loft#3602)
 
 `use_analysis::Uses::visit` (in loft `scope_use_analysis::visit`), which finds the copies a view can stand in for

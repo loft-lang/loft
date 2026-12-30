@@ -397,13 +397,13 @@ fn key_range_over(e: el::El, vars: el_vars::Vars, n: integer, cx: Ex, holders: v
 }
 
 // A loop's source that is a key range or a partial key over any other place — a call's answer, an
-// element, what a `!` or a branch gives: the walk is left in `range_made` for the loop.  Its type
+// element, what a `!` or a branch gives: the walk is left in `source_of.made` for the loop.  Its type
 // is the collection's.
 //
 // `Parser::hold_range_source` (`@FR-I-For`, loft#3281): the source is evaluated once, into the
 // loop's `_vector_N`, which the start and every step then read; the records walked are in it.
 pub fn range_source(e: el::El, vars: el_vars::Vars, n: integer, x: Ex) -> Ex {
-  vars.range_site = -1;
+  vars.source_of.site = -1;
   ct = el_types::base(x.tp);
   if e.first_pass || reads_one_place(e, x.code) {
     holders = el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, ct));
@@ -411,11 +411,11 @@ pub fn range_source(e: el::El, vars: el_vars::Vars, n: integer, x: Ex) -> Ex {
       NdVar { n: cv } => { holders += [cv]; },
       _ => {}
     }
-    kr1 = key_range_over(e, vars, n, ex(x.code, ct), holders, rev: vars.range_rev);
+    kr1 = key_range_over(e, vars, n, ex(x.code, ct), holders, rev: vars.source_of.rev);
     if kr1 == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    vars.range_made = [kr1!];
+    vars.source_of.made = [kr1!];
     return ex(x.code, ct);
   }
   tp = el_ex_vector::viewing_its_holder(e, x.code, ct);
@@ -436,7 +436,7 @@ pub fn range_source(e: el::El, vars: el_vars::Vars, n: integer, x: Ex) -> Ex {
     el_vars::mark_inline(vars, held, "hold_range_source");
   }
   el_vars::set_defined(vars, held);
-  kr = key_range_over(e, vars, n, ex(ir::NdVar { n: held }, ct), [held], rev: vars.range_rev);
+  kr = key_range_over(e, vars, n, ex(ir::NdVar { n: held }, ct), [held], rev: vars.source_of.rev);
   if kr == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -444,7 +444,7 @@ pub fn range_source(e: el::El, vars: el_vars::Vars, n: integer, x: Ex) -> Ex {
   made.pre = [el_ir::v_set(held, x.code)];
   made.held = held;
   made.source = x.code;
-  vars.range_made = [made];
+  vars.source_of.made = [made];
   ex(x.code, ct)
 }
 
@@ -461,9 +461,9 @@ pub fn range_rewrite(kr: el_vars::KeyRange, lv: integer, step_v: integer) -> el_
 
 // The walk `range_source` left, taken by the loop that asked for it.
 pub fn taken_range(vars: el_vars::Vars) -> el_vars::KeyRange? {
-  made = if len(vars.range_made) > 0 { vars.range_made[0] } else { null };
-  vars.range_made = [];
-  vars.range_site = -1;
+  made = if len(vars.source_of.made) > 0 { vars.source_of.made[0] } else { null };
+  vars.source_of.made = [];
+  vars.source_of.site = -1;
   made
 }
 

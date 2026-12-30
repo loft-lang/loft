@@ -257,16 +257,16 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
     }
     outer_slice = vars.slice_node;
-    outer_ic = vars.iterable_context;
+    outer_ic = vars.source_of.context;
     vars.slice_node = el_ex_vector::slice_target(e, source);
-    vars.iterable_context = true;
-    vars.range_site = el_ex_base::unparen(e, source);
-    vars.range_rev = rev;
+    vars.source_of.context = true;
+    vars.source_of.site = el_ex_base::unparen(e, source);
+    vars.source_of.rev = rev;
     // (`rev(v[lo..hi])` starts at the slice's top and steps down to its start.)
     vars.rev_slice = rev && vars.slice_node >= 0;
     // (`@FR-I-Map`, `@FR-I-Filter`: over a chain the walk is its cursor's, `walk_chain_cursor`.)
     x = el_ex_chain::walk_chain_cursor(e, el_ex_assign::expression(e, vars, source), rev);
-    vars.iterable_context = outer_ic;
+    vars.source_of.context = outer_ic;
     vars.rev_slice = false;
     // A key range over any other place than a local or its field (loft#3281).
     over = el_ex_key_range::taken_range(vars);
@@ -1955,17 +1955,17 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     outer_slice = vars.slice_node;
-    outer_cic = vars.iterable_context;
+    outer_cic = vars.source_of.context;
     vars.slice_node = el_ex_vector::slice_target(e, source);
-    vars.iterable_context = true;
-    vars.range_site = el_ex_base::unparen(e, source);
-    vars.range_rev = rev;
+    vars.source_of.context = true;
+    vars.source_of.site = el_ex_base::unparen(e, source);
+    vars.source_of.rev = rev;
     vars.rev_slice = rev && vars.slice_node >= 0;
     // (`@FR-I-Map`, `@FR-I-Filter`: the comprehension that collects a stage walks the stage's
     // cursor, `chain_stage_source`; any other over a chain walks the chain's.)
     staged = el_ex_chain::chain_stage_source(e, source);
     x = if staged != null { staged! } else { el_ex_chain::walk_chain_cursor(e, el_ex_assign::expression(e, vars, source), rev) };
-    vars.iterable_context = outer_cic;
+    vars.source_of.context = outer_cic;
     over = el_ex_key_range::taken_range(vars);
     if over != null {
       kr = over;
@@ -4064,13 +4064,13 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   } else if slice_tgt >= 0 {
     _ = el_ex_base::start_loop(e, vars);
     outer_fsl = vars.slice_node;
-    outer_fic = vars.iterable_context;
+    outer_fic = vars.source_of.context;
     vars.slice_node = slice_tgt;
-    vars.iterable_context = true;
-    vars.range_site = slice_tgt;
-    vars.range_rev = false;
+    vars.source_of.context = true;
+    vars.source_of.site = slice_tgt;
+    vars.source_of.rev = false;
     sx = el_ex_assign::expression(e, vars, source);
-    vars.iterable_context = outer_fic;
+    vars.source_of.context = outer_fic;
     vars.slice_node = outer_fsl;
     fkr = el_ex_key_range::taken_range(vars);
     if fkr != null {
