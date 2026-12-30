@@ -211,9 +211,9 @@ a result: send the case.
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
-## Answers: claims 1, 2 and 9
+## Answers: claims 1, 2, 4, 5 and 9
 
-**1 holds for 29 of the 32 facts, and 2 falls.**  9 is counted.  Claim 1 was read from the source; no term
+**1 holds for 29 of the 32 facts, and 2 falls.  4 and 5 hold for the three facts tried.**  9 is counted.  Claim 1 was read from the source; no term
 was built.
 
 ### Claim 1: the facts as terms
@@ -266,11 +266,52 @@ can be counted twice, as two traces see them.  `sub_rule_pure` was asked only af
 `return_places`, met a function whose own walk had not ended.
 
 **The smallest change to the design** is one stage before P, for these answers, under the group rule of
-@PLN251: a function outside the asker's circle answers with its conclusion, one inside it with its declaration.
+@PLN251: a function outside the asker's circle answers with its conclusion, one inside it with what its first
+reading (the body sweep) found, which the header holds as `@swept`.  The declaration alone is not enough (below).
 They stay closed answers in the header, and the list of asked answers rebuilds a file when one moves.  Within a
 circle nothing is taken from a conclusion, so nothing can support itself.  The price: an edit that moves
 such an answer parses the files that asked again, callees first, instead of once.  Between the stages the facts
 have an order too: `dead_at` comes after `disturbs` and `removes`.
+
+**The borrows of a return, inside a circle.**  Counted: the calls whose caller and callee are in one circle,
+where the callee's final return borrows a parameter the text names and the declaration says nothing of it.
+
+| | functions in a circle | calls inside one | the declaration loses a borrow | of those, to another function |
+|---|---|---|---|---|
+| 686 suite programs | 97 | 100 | 2 | 0 |
+| the elaborator | 4835 | 6554 | 334 | 123 |
+
+So a stage that answers with the declaration would tell 123 calls of the elaborator that a list or record is
+theirs when it is a view of what they handed in.  The first reading is nearly right: of the 19062 functions it
+differs from the end in 80, of which 12 are in a circle.  In 11 the end borrows MORE, 4 of them in a circle
+(`convert_arm_tail`, `nested_first_pass`, `staged_arms`, `own_handed_binds`).  What a caller read before
+the end makes of those is not looked at.
+
+### Claims 4 and 5: solving from the rows
+
+Each function's own part was written to a file, and the answer solved from that file with no body
+read.  It was compared exactly with the answer of the whole build.
+
+| Fact | Solved over | Result |
+|---|---|---|
+| `disturbs`, with the slots a null is written into | finding 5's circle over two files, the edit that removes the fact and the one that adds it: new rows of the edited file, old rows of the others | equal to a fresh whole build, each in 20 of 20 orders |
+| the same | 229 suite programs, three shuffled orders each | all equal |
+| `appends_only` | the same circle and both edits, as a term on paper: own answer AND every callee's, started at "holds" | equal in 50 orders each; the own parts were written by hand |
+| hidden buffers | 37 suite programs with one (of 1176) | all 74 functions equal |
+
+- **The term of the hidden buffers** is, for each element type: a function's own number, plus the largest number
+  among the callees outside its circle.  It is the largest and not the sum, as one frame lends the same buffer to
+  each call in turn.  What a function shares with its own recursion is not handed on.  A function that can take no
+  buffer keeps its own number.
+- **One input of that rule reads callers**: "its address is taken" looks at every body of the program.  Two
+  programs that take the address of a library's function changed neither its unit nor its answer.  The rule still
+  has to go, or become the declaration's: a library built alone cannot see its users.
+
+**A chain past each bound.**  Chains of 1 to 12 calls through one file, called from a second file that was built
+alone and whole, for `vector_writes`, `forwards_foreign`, `return_places`, `rebind_safe` and `buffer_complete`:
+every unit was equal, and so were the answers of the interpreter and of both C builds.  One HEADER differs: at 8 calls
+`forwards_foreign` is "yes" alone and not answered in the whole build.  A third file built on that header had the
+same unit.  The chain did not reach the bound of `buffer_complete`: only its last function is asked.
 
 ### Claim 9: the sites
 
