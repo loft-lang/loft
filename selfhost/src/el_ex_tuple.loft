@@ -958,6 +958,10 @@ fn hold_projection_root(e: el::El, vars: el_vars::Vars, code: ir::Node) -> HeldR
   if rt == null {
     return HeldRoot { code: code, holder: -1 };
   }
+  linked = match code { NdCall { def_nr, args } => link_answer_holder(e, def_nr, args), _ => -1 };
+  if linked >= 0 {
+    return HeldRoot { code: code, holder: linked };
+  }
   held = el_vars::work_ref_p2(vars, rt!);
   el_vars::mark_inline(vars, held, "bind_inline_container");
   HeldRoot { code: el_ir::v_block([el_ir::v_set(held, code), ir::NdVar { n: held }], el_types::with_deps(rt!, [held]), "inline_container"), holder: held }
