@@ -129,7 +129,7 @@ impl Parser {
 
     /// The definition whose parameter `name` types the argument being read (a short lambda, a
     /// bare variant): any that takes the names so far, where they agree about that parameter, or
-    /// `u32::MAX`.  `None` for a name with no overload set.
+    /// `u32::MAX`.  `None` where no definition of an overload set takes them.
     pub(super) fn named_hint(
         &self,
         source: u16,
@@ -165,7 +165,7 @@ impl Parser {
                 Some(_) => return Some(u32::MAX),
             }
         }
-        Some(found.map_or(u32::MAX, |(d, _)| d))
+        found.map(|(d, _)| d)
     }
 
     /// Puts the arguments of a call of `called` in the order of the parameters.
@@ -195,7 +195,7 @@ impl Parser {
         all.extend(named.iter().map(|(_, _, t)| t.clone()));
         let routed = self.data.routed_types(&all);
         let given = types.len();
-        let fit: Vec<(u32, Vec<usize>)> = self
+        let mut fit: Vec<(u32, Vec<usize>)> = self
             .overload_members(source, called, &routed, own_only)
             .unwrap_or_default()
             .into_iter()
@@ -204,6 +204,20 @@ impl Parser {
                     .map(|slots| (d, slots))
             })
             .collect();
+        // The set need not hold the receiver's own one method (`Data::candidates`).
+        if fit.is_empty()
+            && given > 0
+            && let Some(own) = self
+                .data
+                .candidates(source, called, &routed[0])
+                .into_iter()
+                .find_map(|d| {
+                    self.named_places(d, given, &names, true)
+                        .map(|slots| (d, slots))
+                })
+        {
+            fit.push(own);
+        }
         // As the call reads, for a refusal.
         let mut written = vec![String::new(); given];
         written.extend(names.iter().map(|n| (*n).to_string()));
@@ -257,8 +271,10 @@ impl Parser {
     /// Does the run-time variant of an argument decide between `fit`?
     fn by_variant(&self, fit: &[(u32, Vec<usize>)], args: &[Type]) -> bool {
         args.iter().enumerate().any(|(i, t)| {
-            self.decided_enum_of(t)
-                .is_some_and(|e| fit.iter().any(|(d, s)| self.param_names_variant(*d, s[i], e)))
+            self.decided_enum_of(t).is_some_and(|e| {
+                fit.iter()
+                    .any(|(d, s)| self.param_names_variant(*d, s[i], e))
+            })
         })
     }
 

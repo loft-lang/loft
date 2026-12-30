@@ -237,8 +237,8 @@ impl Parser {
                         // Nor is there one when several members take this receiver: the
                         // slot's routine is only the FIRST of them (`@FR-Disp-Exhaustive`).
                         if !self.reported_dynamic_refusal
-                            && (!self.placed_names.is_empty()
-                                || *fallback == u32::MAX
+                            && (*fallback == u32::MAX
+                                || !self.placed_as(*fallback)
                                 || self.data.def(*fallback).def_type == DefType::Dynamic
                                 || self.data.receiver_shared_in_set(name, dispatch))
                         {

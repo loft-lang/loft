@@ -202,21 +202,36 @@ impl Parser {
                             self.reported_dynamic_refusal = false;
                             return Type::Never;
                         }
-                        // (The name's ladder knows no names.)
-                        None if !self.placed_names.is_empty() => {
-                            if self.first_pass {
-                                return Type::Unknown(0);
+                        None => {
+                            // (The name's ladder knows no names.)
+                            let d = self.data.select_fn(source, name, types);
+                            if !self.placed_names.is_empty()
+                                && (d == u32::MAX || !self.placed_as(d))
+                            {
+                                if self.first_pass {
+                                    return Type::Unknown(0);
+                                }
+                                let sel = crate::parser::dispatch::Selection::NoneApplicable;
+                                self.report_selection_with(
+                                    name,
+                                    &routed,
+                                    &sel,
+                                    Some(name_pos),
+                                    list,
+                                );
+                                return Type::Never;
                             }
-                            let sel = crate::parser::dispatch::Selection::NoneApplicable;
-                            self.report_selection_with(name, &routed, &sel, Some(name_pos), list);
-                            return Type::Never;
+                            d
                         }
-                        None => self.data.select_fn(source, name, types),
                     }
                 }
                 crate::parser::dispatch::Selection::NotDecidable => {
                     let d = self.data.select_fn(source, name, types);
-                    if self.placed_as(d) { d } else { u32::MAX }
+                    if d == u32::MAX || self.placed_as(d) {
+                        d
+                    } else {
+                        u32::MAX
+                    }
                 }
             };
             self.placed_names.clear();

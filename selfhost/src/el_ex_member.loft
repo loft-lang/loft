@@ -1912,6 +1912,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         }
         slot = len(list);
         sofar = types;
+        if len(given_names) > 0 && len(named_fit) == 0 && len(types) > 0 {
+          named_fit = el_ex_named::of_receiver(e, name, types[0]!, given_names);
+        }
         if len(named_fit) > 0 {
           if an != "" {
             hd = el_ex_named::hint(e, named_fit, an);
@@ -2778,6 +2781,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   }
   mfit: vector<integer> = if len(mnames) > 0 { el_ex_named::fitting(e, mset, mnames, -1) } else { [] };
+  if len(mnames) > 0 && len(mfit) == 0 {
+    mfit = el_ex_named::of_receiver(e, name, x.tp, mnames);
+  }
   set_hint = hint_nr;
   for a in reorder_named_args(e, mnamed_hd, 1, args) {
     match e.p.nodes[a] {

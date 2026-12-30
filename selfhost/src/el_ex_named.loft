@@ -75,6 +75,11 @@ pub fn fitting(e: el::El, set: integer, names: vector<text>, only: integer) -> v
   [for d in el_dispatch::members(e, set, [], only, "") if len(places(e, d, names)) > 0 { d }]
 }
 
+// The receiver's own one method, which the set need not hold, where it takes the names.
+pub fn of_receiver(e: el::El, called: text, receiver: ir::TypeT, names: vector<text>) -> vector<integer> {
+  [for d in el_dispatch::candidates(e, called, receiver) if len(places(e, d, names)) > 0 { d }]
+}
+
 // The definition whose parameter `name` types the argument given to it (a short lambda, a bare
 // variant): any of `fit` where they agree about that parameter, or -1.
 pub fn hint(e: el::El, fit: vector<integer>, name: text) -> integer {
@@ -100,6 +105,9 @@ fn parameter(e: el::El, d: integer, name: text) -> ir::TypeT {
 pub fn place(e: el::El, vars: el_vars::Vars, set: integer, called: text, names: vector<text>, list: &vector<ir::Node>, types: &vector<ir::TypeT>, built: &vector<ir::TypeT>, only: integer) -> vector<text>? {
   routed = el_dispatch::routed(types);
   fit = [for m in el_dispatch::members(e, set, routed, only, called) if len(places(e, m, names)) > 0 { m }];
+  if len(fit) == 0 && names[0] == "" {
+    fit = of_receiver(e, called, routed[0] ?? ir::TyVoid, names)[..1];
+  }
   d = if len(fit) == 0 { -1 } else if one_shape(e, fit, names) { fit[0]! } else { nearest(e, set, called, fit, names, routed, only) };
   if d < 0 {
     if len(fit) == 0 && !e.first_pass {
