@@ -58,7 +58,23 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_text_return;
 use el_ex_substitute;
+use ir_pass_tree;
+use scope_fn;
 use el_ex_slot;
+
+// `Parser::mark_copies_fresh`: every record copy in `n` flagged as writing a fresh destination
+// (`COPY_FRESH_DEST`): the slot the construction just minted has no previous value to release.
+pub fn mark_copies_fresh(e: el::El, n: ir::Node) -> ir::Node {
+  kids = scope_fn::children(n);
+  m = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for k in kids { mark_copies_fresh(e, k) }]) };
+  match m {
+    NdCall { def_nr, args } => {
+      raw = if el::def(e, def_nr).name == "OpCopyRecord" && len(args) == 3 { match args[2]! { NdInt { n: r } => r, _ => -1 } } else { -1 };
+      if raw < 0 { m } else { ir::NdCall { def_nr: def_nr, args: [args[0]!, args[1]!, ir::NdInt { n: raw | 16384 }] } }
+    },
+    _ => m
+  }
+}
 
 // `is_rewritable_append_target`: the bound types a parametric vector write is rewritten for —
 // a plain scalar, a nullable one (its own instance, `i_8integer?_…`, written as the scalar, its
@@ -315,6 +331,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
       _ => {}
     }
     src = ir::NdNull;
+    fresh = 0;
     matched = false;
     if elm >= 0 && !(place is NdNull) && i + 2 < len(ops) {
       match el_ir::unspan(ops[i + 1]!) {
@@ -329,6 +346,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
               fin = match el_ir::unspan(ops[i + 2]!) { NdCall { def_nr: fd, args: fa } => el::def(e, fd).name == "OpFinishRecord" && len(fa) == 4 && el_ir::unspan(fa[0]!) == place && el_ir::unspan(fa[1]!) == ir::NdVar { n: elm }, _ => false };
               if (row == stale || row == 0) && fin {
                 src = ca[0]!;
+                fresh = match el_ir::unspan(ca[2]!) { NdInt { n: r } => r & 16384, _ => 0 };
                 matched = true;
               }
             }
@@ -382,7 +400,9 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
       out += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: content }])];
     } else if cb is TyReference || el_types::struct_enum_def(cb) >= 0 {
-      out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, el_ex_substitute::type_def_nr(e, cb)).known_type }])];
+      // (The copy keeps the template's word on its destination, `COPY_FRESH_DEST`: the minted slot
+      // has no value to release.)
+      out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, el_ex_substitute::type_def_nr(e, cb)).known_type | fresh }])];
     } else if cb is TyTuple { elems } {
       tw_el = el_ex_object::tuple_field_set(e, vars, elems, at, 0, src, concrete, "tuple_elem_set");
       if tw_el != null {
