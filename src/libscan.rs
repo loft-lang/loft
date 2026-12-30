@@ -369,7 +369,7 @@ fn scan_declarations(content: &str) -> (Vec<String>, Vec<String>) {
                         inner = inner.saturating_sub(1);
                         i += 1;
                     }
-                    q if q == c && inner == 0 => {
+                    end if end == c && inner == 0 => {
                         i += 1;
                         break;
                     }

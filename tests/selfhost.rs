@@ -329,7 +329,7 @@ fn selfhost_file_passes(file: &str) {
     if module_dirs.is_empty() || source.lines().any(|l| l.trim() == "use crt;") {
         warm_libraries();
     }
-    if source.contains("\"--native\"") || source.contains("use images;") {
+    if source.contains("\"--native\"") || ["use images;", "use changed_images::"].iter().any(|u| source.contains(u)) {
         warm_runtime();
     }
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));

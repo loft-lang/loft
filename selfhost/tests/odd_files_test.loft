@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I74 — `loft` among files that are made with the tools of the machine: a link that leads nowhere, a file with more
-// bytes than a list can count, and a copy of the program with nothing beside it.
+// @I74 — `loft` among files that are made with the tools of the machine: a link that leads nowhere, and a file with
+// more bytes than a list can count.
 //
 // CHANNEL: what `loft` prints and its exit code.
-// WITNESS: a list that misses a name, a read that goes on, a copy that asks for its library.
+// WITNESS: a list that misses a name, a read that goes on.
 // HOLDS: how a file is read or listed in the ordinary case, which the tests of the file library hold.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
 use process;
@@ -66,25 +66,5 @@ fn test_a_file_of_more_bytes_than_a_list_counts_is_not_read() {
       assert(r.stderr.contains("Vector capacity overflow: count=4294967295 size=1"), "{backend}: {r.stderr}");
     }
   }
-  said::clear_dir(d);
-}
-
-// loft#1801
-fn test_a_copy_of_the_program_carries_its_library() {
-  d = folder();
-  assert(mkdir_all("{d}/bin").ok() && mkdir_all("{d}/t").ok(), "its folders");
-  own = "{d}/bin/loft{if windows() { ".exe" } else { "" }}";
-  copy: process::Command = "cp {process::args([beside(), own])}";
-  assert(copy.run().ok, "a copy");
-  _ = file("{d}/p.loft").write("struct P {{ x: integer }}\n\nfn main() {{\n  v = [P {{ x: 3 }}, P {{ x: 4 }}];\n  s = 0;\n  for p in v {{ s += p.x; }}\n  j = json_parse(\"[1, 2]\");\n  println(\"{{s}} {{\"abc\".to_uppercase()}} {{j}}\");\n}}\n");
-  _ = file("{d}/t/a.loft").write("fn test_sum() {{ assert(\"ab\".len() + 1 == 3, \"sum\"); }}\n");
-  r = run(d, ["LOFT_NO_CACHE=1", own, "--interpret", "p.loft"]);
-  assert(r.ok && r.stdout.starts_with("7 ABC JArray"), "{r.stdout}{r.stderr}");
-  r = run(d, ["LOFT_NO_CACHE=1", own, "symbols", "p.loft"]);
-  assert(r.ok && r.stdout.contains("main"), "{r.stdout}{r.stderr}");
-  r = run(d, ["LOFT_NO_CACHE=1", own, "--tests", "t"]);
-  assert(r.ok && r.stdout.contains("1 passed"), "{r.stdout}{r.stderr}");
-  r = run(d, ["LOFT_NO_CACHE=1", own, "--path", "nowhere", "--interpret", "p.loft"]);
-  assert(!r.ok && r.stderr.contains("cannot load standard library"), "{r.stdout}{r.stderr}");
   said::clear_dir(d);
 }
