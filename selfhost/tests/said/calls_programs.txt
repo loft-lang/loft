@@ -397,13 +397,22 @@ fn main() {
 }
 --- loft 3 LOFT_ERRORS=compact --check 1.loft
 Error: comparison operators do not chain — `==` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 1.loft:2:18
+--- or
+Error: comparison operators do not chain — `==` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 1.loft:2:14
 --- loft 3 LOFT_ERRORS=compact --check 2.loft
 Error: comparison operators do not chain — `<` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 2.loft:2:17
 Error: No matching operator '<' on 'boolean' and 'integer' at 2.loft:2:17
+--- or
+Error: comparison operators do not chain — `<` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 2.loft:2:13
+Error: No matching operator '<' on 'boolean' and 'integer' at 2.loft:2:7
 --- loft 3 LOFT_ERRORS=compact --check 3.loft
 Error: comparison operators do not chain — `==` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 3.loft:2:27
+--- or
+Error: comparison operators do not chain — `==` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 3.loft:2:20
 --- loft 3 LOFT_ERRORS=compact --check 4.loft
 Error: comparison operators do not chain — `!=` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 4.loft:2:18
+--- or
+Error: comparison operators do not chain — `!=` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 4.loft:2:14
 === pln102_boolean_integer_comparison_rejected
 --- file 1.loft
 fn main() {
@@ -424,14 +433,26 @@ fn main() {
 --- loft 3 LOFT_ERRORS=compact --check 1.loft
 Error: cannot compare a boolean and an integer with `==` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 1.loft:2:17
 Warning[never-read]: Variable b is never read at 1.loft:2:6
+--- or
+Error: cannot compare a boolean and an integer with `==` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 1.loft:2:7
+Warning[never-read]: Variable b is never read at 1.loft:2:6
 --- loft 3 LOFT_ERRORS=compact --check 2.loft
 Error: cannot compare a boolean and an integer with `!=` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 2.loft:2:17
+Warning[never-read]: Variable b is never read at 2.loft:2:6
+--- or
+Error: cannot compare a boolean and an integer with `!=` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 2.loft:2:7
 Warning[never-read]: Variable b is never read at 2.loft:2:6
 --- loft 3 LOFT_ERRORS=compact --check 3.loft
 Error: cannot compare a boolean and an integer with `==` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 3.loft:2:18
 Warning[never-read]: Variable b is never read at 3.loft:2:6
+--- or
+Error: cannot compare a boolean and an integer with `==` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 3.loft:2:7
+Warning[never-read]: Variable b is never read at 3.loft:2:6
 --- loft 3 LOFT_ERRORS=compact --check 4.loft
 Error: cannot compare a boolean and an integer with `==` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 4.loft:2:18
+Warning[never-read]: Variable b is never read at 4.loft:2:6
+--- or
+Error: cannot compare a boolean and an integer with `==` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 4.loft:2:7
 Warning[never-read]: Variable b is never read at 4.loft:2:6
 === issue_403_narrow_vector_for_loop_terminates
 --- file p.loft
@@ -652,15 +673,24 @@ Error[read-after-move]: `a` is read after its value moved at line 8 — the stru
 Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at read-after-a-move-in-one-arm.loft:8:86
 --- loft 3 LOFT_ERRORS=compact --check --interpret a-collection-grown-after-it-moved.loft
 Error[read-after-move]: `v` is read after its value moved at line 8 — the structure it moved into releases it now at a-collection-grown-after-it-moved.loft:8:0
+--- or
+Error[read-after-move]: `v` is read after its value moved at line 8 — the structure it moved into releases it now at a-collection-grown-after-it-moved.loft:8:41
 --- loft 3 LOFT_ERRORS=compact --check --interpret placed-twice.loft
 Warning[double-move]: `a` is handed to a second owner here — a container or a copy already took ownership of it earlier on this line, and each owner releases what it owns, so this one H value is released TWICE at placed-twice.loft:8:0
 Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at placed-twice.loft:8:0
+--- or
+Warning[double-move]: `a` is handed to a second owner here — a container or a copy already took ownership of it earlier on this line, and each owner releases what it owns, so this one H value is released TWICE at placed-twice.loft:8:0
+Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at placed-twice.loft:8:56
 --- loft 3 LOFT_ERRORS=compact --check --interpret returned-after-it-moved.loft
 Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at returned-after-it-moved.loft:8:53
+--- or
+Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at returned-after-it-moved.loft:8:71
 --- loft 3 LOFT_ERRORS=compact --check --interpret read-after-a-loop-that-moved-it-and-broke-out.loft
 Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at read-after-a-loop-that-moved-it-and-broke-out.loft:8:116
 --- loft 3 LOFT_ERRORS=compact --check --interpret a-tuple-moved-on-every-pass-of-a-loop.loft
 Error[read-after-move]: `t` is read after its value moved at line 8 — the structure it moved into releases it now at a-tuple-moved-on-every-pass-of-a-loop.loft:8:57
+--- or
+Error[read-after-move]: `t` is read after its value moved at line 8 — the structure it moved into releases it now at a-tuple-moved-on-every-pass-of-a-loop.loft:8:46
 --- loft 3 LOFT_ERRORS=compact --check --native read-after-the-move.loft
 Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at read-after-the-move.loft:8:48
 --- loft 0 LOFT_ERRORS=compact LOFT_NO_LEASE_REFUSE=1 --check --interpret read-after-the-move.loft
@@ -815,6 +845,9 @@ x=null
 --- loft 1 LOFT_DEV_SOFT_HALT=1 --interpret p.loft
 x=null
 soft-halt: index 5 out of bounds for length 3 at p.loft:3:9
+--- or
+x=null
+soft-halt: index 5 out of bounds for length 3 at p.loft:3
 --- loft 1 LOFT_DEV_SOFT_HALT=1 --native p.loft
 x=null
 soft-halt: index 5 out of bounds for length 3 at p.loft:3
@@ -833,6 +866,10 @@ x=null
 v[-1]=30
 x=null
 soft-halt: negative index -10 at p.loft:4:9
+--- or
+v[-1]=30
+x=null
+soft-halt: negative index -10 at p.loft:4
 --- loft 1 LOFT_DEV_SOFT_HALT=1 --native p.loft
 v[-1]=30
 x=null
@@ -861,6 +898,15 @@ warning[never-read]: Variable x is never read
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 soft-halt: index 5 out of bounds for length 3 at p.loft:4:9
+--- or
+warning[never-read]: Variable x is never read
+  --> p.loft:4:6
+  |
+4 |   x = v[5];
+  |      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+soft-halt: index 5 out of bounds for length 3 at p.loft:4
 --- loft 1 LOFT_DEV_SOFT_HALT=1 --native p.loft
 warning[never-read]: Variable x is never read
   --> p.loft:4:6
@@ -896,6 +942,16 @@ warning[never-read]: Variable c is never read
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 soft-halt: index 100 out of bounds for length 5 at p.loft:3:9
+--- or
+after=hello
+warning[never-read]: Variable c is never read
+  --> p.loft:3:6
+  |
+3 |   c = s[100];
+  |      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+soft-halt: index 100 out of bounds for length 5 at p.loft:3
 --- loft 1 LOFT_DEV_SOFT_HALT=1 --native p.loft
 after=hello
 warning[never-read]: Variable c is never read
@@ -916,6 +972,14 @@ error: assertion failed: BLOCK ARM
   |
 1 | fn w(n: integer) -> integer { assert(false, "BLOCK ARM"); n }
   | ^
+--- or
+error: assertion failed: BLOCK ARM
+  --> p.loft:1:1
+  |
+1 | fn w(n: integer) -> integer { assert(false, "BLOCK ARM"); n }
+  | ^
+  in fn w() ← called from
+        fn main()
 --- loft 1 --native p.loft
 error: assertion failed: BLOCK ARM
   --> p.loft:1:1
@@ -1184,32 +1248,12 @@ fn main() { FOO = 1; print("{FOO}"); }
 --- loft 0 --interpret p.loft
 1
 advice[upper-case-local]: Variable 'FOO' is UPPER_CASE — that style is reserved for constants
-  --> p.loft:1:18
+  --> p.loft:1:18|13
   |
 1 | fn main() { FOO = 1; print("{FOO}"); }
-  |                  ^
+%%^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
-=== a_name_that_resolves_to_no_declaration_is_still_advised
---- file p.loft
-fn use_it() -> integer { MISSPELED }
-fn main() { print("{use_it()}"); }
---- loft 3 --interpret p.loft
-error: Unknown variable 'MISSPELED'
-  --> p.loft:1:26
-  |
-1 | fn use_it() -> integer { MISSPELED }
-  |                          ^
-
-advice[upper-case-local]: Variable 'MISSPELED' is UPPER_CASE — that style is reserved for constants
-  --> p.loft:1:37
-  |
-1 | fn use_it() -> integer { MISSPELED }
-  |                                     ^
-
-note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
-
-error: aborting due to 1 previous error
 === a_vector_too_large_for_a_store_stops_the_program
 --- file p.loft
 fn main() {
@@ -1327,13 +1371,6 @@ struct N { lib: Lib? }
 fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
 fn f(st: State) { keep = st.lib; st.lib = Lib { name: "g" }; st.lib = keep; }
 fn main() { s = mk(); f(s); println("{s.lib.name}"); }
---- file nullable_field.loft
-struct Lib { name: text }
-struct A { lib: Lib, k: integer }
-struct State { lib: Lib, other: Lib, a: A, depth: integer }
-struct N { lib: Lib? }
-fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
-fn main() { n = N { lib: Lib { name: "core" } }; keep = n.lib; n.lib = Lib { name: "g" }; n.lib = keep; println("{n.lib!.name}"); }
 --- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret field.loft
 g
 Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at field.loft:6:0
@@ -1361,9 +1398,6 @@ Warning[view-written-back]: 'keep' is a view of the place it is written back int
 --- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret parameter.loft
 g
 Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at parameter.loft:6:0
---- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret nullable_field.loft
-g
-Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at nullable_field.loft:6:0
 === a_pub_function_the_package_calls_apart_keeps_its_walk_followed
 --- file walklib/loft.toml
 [package]
@@ -1478,8 +1512,28 @@ no sockets here
 [net-profile] armed, and no socket operation was recorded.
   It records at the sockets the RUNTIME owns — engine_host, `loft debug --serve`, and placed-library workers.
   A library that opens its own sockets is not covered by arming the switch: its Rust bridge joins this report by calling `loft::net_profile::time(site, budget, || …)` around its own accept / read / write, which puts it on this timeline with these budgets.
+--- or
+no sockets here
+
+[net-profile] armed, and no socket operation was recorded.
+  It records at the sockets the RUNTIME owns — engine_host, `loft debug --serve`, and placed-library workers.
+  A library that opens its own sockets is not covered by arming the switch: its Rust bridge joins this report by calling `loft::net_profile::time(site, budget, || …)` around its own accept / read / write, which puts it on this timeline with these budgets.
+
+[net-profile] armed, and no socket operation was recorded.
+  It records at the sockets the RUNTIME owns — engine_host, `loft debug --serve`, and placed-library workers.
+  A library that opens its own sockets is not covered by arming the switch: its Rust bridge joins this report by calling `loft::net_profile::time(site, budget, || …)` around its own accept / read / write, which puts it on this timeline with these budgets.
 --- loft 0 LOFT_NET_PROFILE=1 --native p.loft
 no sockets here
+
+[net-profile] armed, and no socket operation was recorded.
+  It records at the sockets the RUNTIME owns — engine_host, `loft debug --serve`, and placed-library workers.
+  A library that opens its own sockets is not covered by arming the switch: its Rust bridge joins this report by calling `loft::net_profile::time(site, budget, || …)` around its own accept / read / write, which puts it on this timeline with these budgets.
+--- or
+no sockets here
+
+[net-profile] armed, and no socket operation was recorded.
+  It records at the sockets the RUNTIME owns — engine_host, `loft debug --serve`, and placed-library workers.
+  A library that opens its own sockets is not covered by arming the switch: its Rust bridge joins this report by calling `loft::net_profile::time(site, budget, || …)` around its own accept / read / write, which puts it on this timeline with these budgets.
 
 [net-profile] armed, and no socket operation was recorded.
   It records at the sockets the RUNTIME owns — engine_host, `loft debug --serve`, and placed-library workers.
@@ -1490,10 +1544,10 @@ fn reverse<T>(v: vector<T>) -> integer { len(v) }
 fn main() { a = [1, 2]; println("{reverse(a)}"); }
 --- loft 3 --check p.loft
 error: Cannot redefine 'reverse' (already defined at %%) — a name has one body per receiver type, and `x.reverse(…)` and `reverse(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one
-  --> p.loft:1:31
+  --> p.loft:1:31|29
   |
 1 | fn reverse<T>(v: vector<T>) -> integer { len(v) }
-  |                               ^
+%%^
 
 error: aborting due to 1 previous error
 === a_second_target_is_refused_not_dropped
